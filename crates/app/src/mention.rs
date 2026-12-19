@@ -210,6 +210,40 @@ pub fn block_label(page_title: &str, block_text: &str) -> String {
     format!("{page} › {part}")
 }
 
+/// `Título#parte` or `Título › parte` in the `@` menu: (page part, block part). `None`: a plain page query.
+pub fn split_block_query(q: &str) -> Option<(&str, &str)> {
+    let i = q.find(['#', '›'])?;
+    let c = q[i..].chars().next()?;
+    let page = q[..i].trim();
+    (!page.is_empty()).then(|| (page, q[i + c.len_utf8()..].trim()))
+}
+
+/// A block the `@` menu offers once a page is chosen with `#`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockHit {
+    pub id: String,
+    /// Its text on one line, without marks.
+    pub text: String,
+    /// 1..=3 for a heading.
+    pub heading: Option<u8>,
+}
+
+/// The blocks of a page the `@` menu offers for `q` (in page order, headings and text blocks only: a canvas or a
+/// table has no line to show), at most [`MAX_HITS`] × 3.
+pub fn block_choices(blocks: &[folio_core::Block], q: &str) -> Vec<BlockHit> {
+    let q = crate::slash::fold(q);
+    blocks
+        .iter()
+        .filter(|b| !b.id.is_empty() && !b.text.trim_start().starts_with(['{', '[']))
+        .filter_map(|b| {
+            let text = crate::tasks::plain_text(&b.text).split_whitespace().collect::<Vec<_>>().join(" ");
+            let ok = !text.is_empty() && (q.is_empty() || crate::slash::fold(&text).contains(&q));
+            ok.then(|| BlockHit { id: b.id.clone(), text, heading: crate::page_embed_data::heading_level(&b.kind) })
+        })
+        .take(MAX_HITS * 3)
+        .collect()
+}
+
 /// The Markdown a chosen page is stored as, trailing space included.
 pub fn markdown(title: &str, page_id: &str) -> String {
     let t = title.trim();
@@ -389,6 +423,21 @@ mod tests {
         assert_eq!(block_label("", ""), "Sin título › bloque");
         let long = "a".repeat(60);
         assert_eq!(block_label("P", &long), format!("P › {}…", "a".repeat(40)));
+    }
+
+    #[test]
+    fn block_queries_and_choices() {
+        assert_eq!(split_block_query("Plan#det"), Some(("Plan", "det")));
+        assert_eq!(split_block_query("Plan de obra › "), Some(("Plan de obra", "")));
+        assert_eq!(split_block_query("Plan"), None);
+        assert_eq!(split_block_query("#x"), None);
+        let b = |id: &str, kind: &str, text: &str| folio_core::Block { id: id.into(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: Default::default() };
+        let blocks = vec![b("h", "h2", "Detalle"), b("p", "paragraph", "Un **párrafo**\nlargo"), b("c", "canvas", "{}"), b("e", "paragraph", "")];
+        let all = block_choices(&blocks, "");
+        assert_eq!(all.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["h", "p"]);
+        assert_eq!(all[0].heading, Some(2));
+        assert_eq!(all[1].text, "Un párrafo largo");
+        assert_eq!(block_choices(&blocks, "parrafo").len(), 1);
     }
 
     fn run(range: Range<usize>, mention: Option<&str>) -> InlineRun {

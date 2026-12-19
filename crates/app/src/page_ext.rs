@@ -96,6 +96,8 @@ pub struct SlashState {
     pub mode: PopMode,
     /// `@` menu: the last answer of the background search.
     pub hits: Vec<Hit>,
+    /// `@Título#…`: that page (id, title) and its blocks, instead of pages.
+    pub blocks: Option<(String, String, Vec<mention::BlockHit>)>,
 }
 
 /// What choosing a menu entry does.
@@ -104,6 +106,8 @@ pub enum PopAct {
     /// A `/` command, by its registry id.
     Slash(String),
     Mention { id: String, title: String },
+    /// A link to one block of a page (`@Título#…`).
+    MentionBlock { page: String, title: String, block: String, text: String },
     CreatePage(String),
     Url(paste::Choice),
 }
@@ -173,6 +177,8 @@ pub struct PageExt {
     pub cache_dir: Option<std::path::PathBuf>,
     /// Numbers the `@` searches so a late answer to an older query is dropped.
     pub mention_seq: u64,
+    /// The page the `@Título#…` menu last read (id, blocks): typing after `#` does not read it again.
+    pub mention_page: Option<(String, Arc<Vec<folio_core::Block>>)>,
     pub drag: Option<DragState>,
     pub resize: Option<Resize>,
     /// The block that was just dropped (settle animation) and the replay epoch.
@@ -210,6 +216,7 @@ impl PageExt {
             remote_allowed: std::collections::HashSet::new(),
             cache_dir: None,
             mention_seq: 0,
+            mention_page: None,
             drag: None,
             resize: None,
             settled: None,
@@ -970,7 +977,7 @@ impl PageView {
             }
             (Some((start, query, mode)), _) => {
                 let hits = Vec::new();
-                self.ext.slash = Some(SlashState { uid, start, query: query.clone(), selected: 0, mode: mode.clone(), hits });
+                self.ext.slash = Some(SlashState { uid, start, query: query.clone(), selected: 0, mode: mode.clone(), hits, blocks: None });
                 if mode == PopMode::Mention {
                     self.search_pages(query, cx);
                 }
@@ -998,6 +1005,10 @@ impl PageView {
         let Some(dir) = self.ext.dir.clone() else { return };
         self.ext.mention_seq += 1;
         let seq = self.ext.mention_seq;
+        if let Some((page_q, block_q)) = mention::split_block_query(&query) {
+            self.search_blocks(dir, query.clone(), page_q.to_string(), block_q.to_string(), seq, cx);
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let q = query.clone();
             let hits = cx.background_spawn(async move { dir.search(&q, mention::MAX_HITS) }).await;
@@ -1006,6 +1017,7 @@ impl PageView {
                     return;
                 }
                 if let Some(s) = p.ext.slash.as_mut().filter(|s| s.mode == PopMode::Mention && s.query == query) {
+                    s.blocks = None;
                     // Three words that match nothing were most likely ordinary text after an `@`.
                     let none = hits.is_empty() && query.chars().filter(|c| c.is_whitespace()).count() >= 3;
                     s.hits = hits;
@@ -1013,6 +1025,49 @@ impl PageView {
                     if none {
                         p.close_slash(cx);
                     }
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `@Título#…`: the page whose title is that (or the best match) and its blocks matching what follows.
+    /// The page is read through the writer once and kept while the menu asks about it.
+    fn search_blocks(&mut self, dir: Arc<Directory>, query: String, page_q: String, block_q: String, seq: u64, cx: &mut Context<Self>) {
+        let hits = dir.search(&page_q, mention::MAX_HITS);
+        let Some(hit) = hits.iter().find(|h| h.title.trim().eq_ignore_ascii_case(&page_q)).or(hits.first()).cloned() else {
+            if let Some(s) = self.ext.slash.as_mut() {
+                s.blocks = Some((String::new(), page_q, Vec::new()));
+                cx.notify();
+            }
+            return;
+        };
+        let cached = self.ext.mention_page.as_ref().filter(|(id, _)| *id == hit.id).map(|(_, b)| b.clone());
+        let writer = self.writer.clone();
+        cx.spawn(async move |this, cx| {
+            let blocks = match (cached, writer) {
+                (Some(b), _) => b,
+                (None, Some(w)) => {
+                    let pid = hit.id.clone();
+                    let rx = w.run_job("mention-blocks", move |s| s.load_blocks(&pid));
+                    match cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await {
+                        Ok(Ok(b)) => Arc::new(b),
+                        _ => Arc::new(Vec::new()),
+                    }
+                }
+                (None, None) => Arc::new(Vec::new()),
+            };
+            let choices = mention::block_choices(&blocks, &block_q);
+            this.update(cx, |p, cx| {
+                p.ext.mention_page = Some((hit.id.clone(), blocks));
+                if p.ext.mention_seq != seq {
+                    return;
+                }
+                if let Some(s) = p.ext.slash.as_mut().filter(|s| s.mode == PopMode::Mention && s.query == query) {
+                    s.blocks = Some((hit.id.clone(), hit.title.clone(), choices));
+                    s.selected = 0;
                     cx.notify();
                 }
             })
@@ -1042,7 +1097,7 @@ impl PageView {
     pub(crate) fn offer_url(&mut self, url: String, cx: &mut Context<Self>) {
         let Some(uid) = self.editing else { return };
         let Some((_, sel)) = self.editor_state(cx) else { return };
-        self.ext.slash = Some(SlashState { uid, start: sel.start, query: String::new(), selected: 0, mode: PopMode::Url(url), hits: Vec::new() });
+        self.ext.slash = Some(SlashState { uid, start: sel.start, query: String::new(), selected: 0, mode: PopMode::Url(url), hits: Vec::new(), blocks: None });
         self.show_popup(cx);
     }
 
@@ -1055,6 +1110,22 @@ impl PageView {
                 .into_iter()
                 .map(|it| PopItem { label: it.label().to_string(), icon: it.icon, act: PopAct::Slash(it.id().to_string()) })
                 .collect(),
+            PopMode::Mention if s.blocks.is_some() => {
+                let (page, title, blocks) = s.blocks.as_ref().unwrap();
+                blocks
+                    .iter()
+                    .map(|b| PopItem {
+                        label: mention::block_label(title, &b.text),
+                        icon: match b.heading {
+                            Some(1) => IconName::Heading1,
+                            Some(2) => IconName::Heading2,
+                            Some(_) => IconName::Heading3,
+                            None => IconName::AlignLeft,
+                        },
+                        act: PopAct::MentionBlock { page: page.clone(), title: title.clone(), block: b.id.clone(), text: b.text.clone() },
+                    })
+                    .collect()
+            }
             PopMode::Mention => {
                 let mut v: Vec<PopItem> = s
                     .hits
@@ -1118,6 +1189,10 @@ impl PageView {
             PopAct::Mention { id, title } => {
                 let md = mention::markdown(&title, &id);
                 self.replace_trigger_text(md, window, cx);
+            }
+            PopAct::MentionBlock { page, title, block, text } => {
+                let md = paste::link_markdown(&mention::block_label(&title, &text), &mention::block_uri(&page, &block));
+                self.replace_trigger_text(format!("{md} "), window, cx);
             }
             PopAct::CreatePage(title) => self.create_mention_page(title, window, cx),
             PopAct::Url(choice) => {

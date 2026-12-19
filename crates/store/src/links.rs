@@ -154,6 +154,8 @@ pub struct UnlinkedMention {
     pub emoji: Option<String>,
     pub block_id: String,
     pub snippet: String,
+    /// The block is inline text, so «Enlazar» can turn the mention into a link (not a canvas, a table…).
+    pub linkable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -490,9 +492,16 @@ pub fn extract_links(kind: &str, text: &str, extra_json: Option<&str>) -> Extrac
         }
     } else if text.contains("://") {
         let s = scan(text);
+        // A block kept as JSON (canvas, table…): the snippet is its readable text, never the JSON.
+        let readable = (!is_inline_text(kind)).then(|| scan(&readable_text(kind, text)));
         for (target, k, pos) in s.pages {
             if seen.insert(target.clone()) {
-                out.pages.push(PageLink { snippet: snippet_around(&s.plain, pos), target, kind: k });
+                let snippet = match &readable {
+                    // (around the link when it is in the readable text: a card's or a cell's)
+                    Some(r) => snippet_around(&r.plain, r.pages.iter().find(|p| p.0 == target).map_or(0, |p| p.2)),
+                    None => snippet_around(&s.plain, pos),
+                };
+                out.pages.push(PageLink { snippet, target, kind: k });
             }
         }
         for u in s.urls {
@@ -842,7 +851,7 @@ impl Store {
         let Some(m) = fts_query(&format!("\"{}\"", title.replace('"', ""))) else { return Ok(Vec::new()) };
         let needle: Vec<char> = title.chars().flat_map(char::to_lowercase).collect();
         let mut st = self.conn.prepare_cached(
-            "SELECT b.page_id, p.title, p.emoji, b.id, b.text
+            "SELECT b.page_id, p.title, p.emoji, b.id, b.text, b.kind
              FROM blocks_fts f JOIN blocks b ON b.seq = f.rowid JOIN pages p ON p.id = b.page_id
              WHERE blocks_fts MATCH ?1 AND p.trashed_at IS NULL AND b.page_id <> ?2 AND b.kind <> 'child_page'
                AND NOT EXISTS (SELECT 1 FROM links l WHERE l.block_seq = b.seq AND l.target = ?2)
@@ -852,7 +861,9 @@ impl Store {
         let mut out = Vec::new();
         while let Some(r) = q.next()? {
             let text: String = r.get(4)?;
-            let plain = scan(&text).plain;
+            let kind: String = r.get(5)?;
+            // Only what a reader sees counts: the cards of a canvas, the cells of a table, not their JSON.
+            let plain = scan(&readable_text(&kind, &text)).plain;
             let lower: Vec<char> = plain.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
             let Some(pos) = find_sub(&lower, &needle) else { continue };
             out.push(UnlinkedMention {
@@ -861,6 +872,7 @@ impl Store {
                 emoji: r.get(2)?,
                 block_id: r.get(3)?,
                 snippet: snippet_around(&plain, pos),
+                linkable: is_inline_text(&kind),
             });
             if out.len() >= limit {
                 break;
@@ -1039,7 +1051,7 @@ impl Store {
         let (kind, text): (String, String) = self
             .conn
             .query_row("SELECT kind, text FROM blocks WHERE id = ?1", [block_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        if kind == "child_page" || page == target_page {
+        if !is_inline_text(&kind) || page == target_page {
             return Ok(false);
         }
         let chars: Vec<char> = text.chars().collect();
@@ -1065,6 +1077,45 @@ impl Store {
         out.push_str(&format!("[{typed}]({})", folio_page_uri(target_page)));
         out.extend(&chars[pos + needle.len()..]);
         self.update_block_text(&page, block_id, &out)
+    }
+}
+
+/// Kinds whose text is inline Markdown. The others keep JSON (canvas, database, table, page embed…) or
+/// something else that is not prose.
+fn is_inline_text(kind: &str) -> bool {
+    matches!(
+        kind,
+        "paragraph" | "text" | "h1" | "h2" | "h3" | "bullet" | "bulleted" | "numbered" | "todo" | "checkbox" | "toggle" | "quote" | "callout" | "task"
+    )
+}
+
+/// The text of a block as a reader sees it: inline text as it is; a block kept as JSON (a canvas, a
+/// database, a table…), the strings people wrote in it (card texts, cell values, names), joined.
+fn readable_text(kind: &str, text: &str) -> String {
+    // `any`: inside cell values (a database row's `values`, a table's `cells`), whatever their keys.
+    fn walk(v: &serde_json::Value, key: Option<&str>, any: bool, out: &mut Vec<String>) {
+        use serde_json::Value;
+        match v {
+            Value::String(s) if any || key.is_none_or(|k| matches!(k, "text" | "title" | "name" | "label" | "content" | "value" | "caption")) => {
+                if !s.trim().is_empty() {
+                    out.push(s.trim().to_string());
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, None, any, out)),
+            Value::Object(m) => m.iter().for_each(|(k, x)| walk(x, Some(k), any || matches!(k.as_str(), "values" | "cells"), out)),
+            _ => {}
+        }
+    }
+    if is_inline_text(kind) {
+        return text.to_string();
+    }
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(v @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => {
+            let mut parts = Vec::new();
+            walk(&v, Some(""), false, &mut parts);
+            parts.join(" · ")
+        }
+        _ => text.to_string(),
     }
 }
 
@@ -1374,6 +1425,19 @@ mod tests {
         assert!(ids.contains(&"b1") && ids.contains(&"c1"));
         assert!(m.iter().find(|x| x.block_id == "b1").unwrap().snippet.contains("proyecto zeta"));
         assert_eq!(s.unlinked_mentions(&a.id, 1).unwrap().len(), 1);
+        // A canvas: its card's text, not its JSON, and no «Enlazar» (it would write into the JSON).
+        let canvas = r#"{"nodes":[{"id":"n1","x":0.0,"y":0.0,"width":560.0,"text":"Ideas del proyecto zeta"}]}"#;
+        add(&mut s, &c.id, "c2", "canvas", canvas);
+        let m = s.unlinked_mentions(&a.id, 20).unwrap();
+        let cv = m.iter().find(|x| x.block_id == "c2").expect("canvas mention");
+        assert_eq!(cv.snippet, "Ideas del proyecto zeta");
+        assert!(!cv.linkable && m.iter().find(|x| x.block_id == "c1").unwrap().linkable);
+        assert!(!s.link_unlinked_mention("c2", &a.id).unwrap());
+        // A link in a database cell: the snippet is around the cell's text, not the JSON.
+        let db = format!(r#"{{"properties":[{{"id":"p1","name":"Nombre"}}],"rows":[{{"id":"r_1","values":{{"p1":"[ver zeta]({})"}}}}]}}"#, folio_page_uri(&a.id));
+        let l = extract_links("database", &db, None);
+        assert_eq!(l.pages.len(), 1);
+        assert!(l.pages[0].snippet.ends_with("ver zeta") && !l.pages[0].snippet.contains('{'), "{:?}", l.pages[0].snippet);
     }
 
     #[test]

@@ -92,7 +92,7 @@ impl PageView {
                 self.content_changed(cx);
             }
             DbEvent::Fullscreen(on) => self.set_db_fullscreen(uid, *on, window, cx),
-            DbEvent::OpenPage { page_id, new_tab } => self.open_mention(page_id.clone(), *new_tab, cx),
+            DbEvent::OpenPage { page_id, block, new_tab } => self.open_link_target(page_id.clone(), block.clone(), *new_tab, cx),
         }
     }
 

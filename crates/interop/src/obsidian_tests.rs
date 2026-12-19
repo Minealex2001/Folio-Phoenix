@@ -146,6 +146,14 @@ fn links_to_blocks_and_headings_import_and_export() {
     // HTML: an anchor on the block and `Tarea.html#<id>`.
     let rep_h = export(&s, &ExportOptions { format: ExportFormat::Html, scope: ExportScope::Notebook, dest: dir.path().join("html"), zip: false, notebook_name: "x".into() }, &Progress::new()).unwrap();
     let html = std::fs::read_to_string(find(&rep_h.output, "Nota.html")).unwrap();
+    // PDF: a link to a block of the same page jumps inside the PDF; to another page, it opens that PDF.
+    let intro = tarea.iter().find(|b| b.text == "Intro.").unwrap();
+    assert!(s.update_block_text(&tid, &intro.id, &format!("Al [bloque](folio://open/{tid}#{}) de aquí.", marked.id)).unwrap());
+    let rep_p = export(&s, &ExportOptions { format: ExportFormat::Pdf, scope: ExportScope::Notebook, dest: dir.path().join("pdf"), zip: false, notebook_name: "x".into() }, &Progress::new()).unwrap();
+    let raw = |name: &str| String::from_utf8_lossy(&std::fs::read(find(&rep_p.output, name)).unwrap()).into_owned();
+    let (tp, np) = (raw("Tarea.pdf"), raw("Nota.pdf"));
+    assert!(tp.contains("/GoTo") && tp.contains("/XYZ"), "a jump inside Tarea.pdf");
+    assert!(np.contains("/URI") && np.contains("Tarea.pdf") && !np.contains("/GoTo"), "Nota.pdf opens Tarea.pdf");
     assert!(html.contains(&format!("Tarea.html#{}", marked.id)), "{html}");
     assert!(std::fs::read_to_string(find(&rep_h.output, "Tarea.html")).unwrap().contains(&format!("<a id=\"{}\"></a>", marked.id)));
 

@@ -42,8 +42,10 @@ falta para que «importar mi bóveda» salga bien sin retoques.
    bloque…». Los vínculos entrantes lo cuentan como enlace a la página. Importar: `[[nota#^id]]` y `[[nota#Título]]` (y
    `[x](nota.md#^id)`) van al bloque (el importador pone el id tras insertar, como en las incrustadas); si no está, a la
    página. Exportar: Markdown `nota.md#^id` (con `^id` en el bloque) o `nota.md#Título`; HTML `nota.html#<id>` con
-   un ancla en el bloque. Sin hacer: ofrecer «Título › bloque» en el menú `@`/`[[`; las celdas de base de datos y el
-   historial atrás/adelante abren la página, no el bloque; el PDF sigue sin enlaces entre páginas.
+   un ancla en el bloque. Después (2026-12-19): en el menú `@`, `Título#…` (o `Título › …`) lista los títulos y bloques
+   de esa página («Título › bloque…», con teclado y ratón); las celdas de base de datos y atrás/adelante llevan al
+   bloque; PDF: un enlace a un bloque de la misma página salta dentro del PDF (`/GoTo`), uno a otra página abre su PDF
+   (al principio: printpdf 0.13.1 solo escribe `/GoTo` y `/URI`, no `/GoToR` a un destino de otro fichero).
 5. **Formato en línea**: `==resaltado==` es una marca de Folio (hecho, 2026-12-19: `Marks::highlight`, se escribe
    `==así==` en el texto del bloque, botón «Resaltar» y Ctrl+Shift+H). Colores por resaltado (dueño, 2026-12-19): amarillo
    (por defecto), verde, rosa, azul y naranja, con tonos por tema (`Tokens::highlighters`); los demás se escriben

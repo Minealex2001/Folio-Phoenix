@@ -502,7 +502,9 @@ impl LinksPanel {
                 .icon(IconName::Link)
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, _, cx| this.link_mention(bid.clone(), btitle.clone(), cx)));
-            rows.push(div().w_full().flex().items_center().gap(t.space_1).child(div().min_w_0().flex_1().child(click)).child(div().flex_none().child(action)).into_any_element());
+            // (a canvas or a table: its text is JSON, a link cannot be written into it here)
+            let action = m.linkable.then(|| div().flex_none().child(action));
+            rows.push(div().w_full().flex().items_center().gap(t.space_1).child(div().min_w_0().flex_1().child(click)).children(action).into_any_element());
         }
         let count = if d.unlinked.len() >= UNLINKED_LIMIT { format!("{}+", d.unlinked.len()) } else { d.unlinked.len().to_string() };
         let header = self.header("links-h-unlinked", "Menciones sin enlazar", count, t);

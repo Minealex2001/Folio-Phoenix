@@ -4,10 +4,12 @@
 
 use folio_core::{Block, parse_inline};
 use printpdf::{
-    Actions, Color, PdfFontHandle, FontId, LinePoint, LinkAnnotation, Mm, Op, PaintMode, ParsedFont, PdfDocument, PdfPage, PdfSaveOptions,
+    Actions, Color, Destination, PdfFontHandle, FontId, LinePoint, LinkAnnotation, Mm, Op, PaintMode, ParsedFont, PdfDocument, PdfPage, PdfSaveOptions,
     Point, Polygon, PolygonRing, Pt, RawImage, Rect, Rgb, TextItem, TextRenderingMode, WindingOrder, XObjectTransform,
 };
 use serde_json::Value;
+
+use std::collections::HashMap;
 
 use crate::export::PageLinks;
 use crate::mdout::Links;
@@ -89,6 +91,10 @@ struct Writer<'a> {
     y: f32,
     doc: &'a mut PdfDocument,
     missing: usize,
+    /// Where each block of this PDF starts: (page index, y in points).
+    anchors: HashMap<String, (usize, f32)>,
+    /// Links to a block of this PDF, resolved once every block has its place: (page index, op index, block).
+    jumps: Vec<(usize, usize, String)>,
 }
 
 impl Writer<'_> {
@@ -290,10 +296,18 @@ impl Writer<'_> {
                 }
                 if let Some(u) = &w.style.link {
                     self.hline(x, x + w.width, base - 1.5, ACCENT, 0.4);
+                    // A block of this PDF: a jump inside it (its page is known once everything is laid out).
+                    let action = match u.strip_prefix(JUMP) {
+                        Some(block) => {
+                            self.jumps.push((self.pages.len(), self.ops.len(), block.to_string()));
+                            Actions::Goto(Destination::Xyz { page: 1, left: None, top: None, zoom: None })
+                        }
+                        None => Actions::Uri(u.clone()),
+                    };
                     self.ops.push(Op::LinkAnnotation {
                         link: LinkAnnotation::new(
                             Rect { x: Pt(x), y: Pt(base - 3.0), width: Pt(w.width + w.space), height: Pt(w.style.size + 4.0), mode: None, winding_order: None },
-                            Actions::Uri(u.clone()),
+                            action,
                             Some(printpdf::BorderArray::Solid([0.0, 0.0, 0.0])),
                             None,
                             None,
@@ -353,7 +367,14 @@ fn style(face: Face, size: f32, color: (u8, u8, u8)) -> Style {
     Style { face, size, bold: false, color, link: None, strike: false, code: false, mark: None }
 }
 
-/// Inline text to runs; links to exported pages point to their PDF (relative), web links stay.
+/// Marks a link (`Style::link`) to a block drawn in this same PDF: a jump, not a URI.
+const JUMP: &str = "\u{1}jump:";
+
+/// Inline text to runs; links to exported pages point to their PDF (relative), links to a block of this page
+/// jump to it inside the PDF, web links stay.
+///
+/// A link to a block of another page opens that page's PDF at its start: printpdf 0.13.1 only writes `/GoTo`
+/// (inside this file) and `/URI` actions, not `/GoToR` with a named destination in another file.
 fn runs(text: &str, base: &Style, links: &mut PageLinks) -> Vec<(String, Style)> {
     parse_inline(text)
         .into_iter()
@@ -371,7 +392,11 @@ fn runs(text: &str, base: &Style, links: &mut PageLinks) -> Vec<(String, Style)>
             }
             if let Some(u) = sp.link {
                 let target = if let Some(id) = u.strip_prefix("folio://open/") {
-                    links.page(&crate::names::decode_percent(id)).map(|p| crate::names::encode_path(&p))
+                    let (page, block) = id.split_once('#').map_or((id, None), |(p, b)| (p, Some(crate::names::decode_percent(b))));
+                    match block.filter(|b| links.here.contains(b)) {
+                        Some(b) => Some(format!("{JUMP}{b}")),
+                        None => links.page(&crate::names::decode_percent(page)).map(|p| crate::names::encode_path(&p)),
+                    }
                 } else if u.starts_with("attachments/") {
                     links.asset(&u).map(|p| crate::names::encode_path(&p))
                 } else if u.starts_with("http://") || u.starts_with("https://") || u.starts_with("mailto:") {
@@ -397,7 +422,7 @@ fn s<'a>(b: &'a Block, k: &str) -> &'a str {
 pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks) -> anyhow::Result<Vec<u8>> {
     let mut doc = PdfDocument::new(title);
     let ids = [doc.add_font(&fonts.faces[0]), doc.add_font(&fonts.faces[1]), doc.add_font(&fonts.faces[2])];
-    let mut w = Writer { fonts, ids, pages: Vec::new(), ops: Vec::new(), y: TOP, doc: &mut doc, missing: 0 };
+    let mut w = Writer { fonts, ids, pages: Vec::new(), ops: Vec::new(), y: TOP, doc: &mut doc, missing: 0, anchors: HashMap::new(), jumps: Vec::new() };
     let t = if title.trim().is_empty() { "Sin título" } else { title };
     w.para(vec![(t.to_string(), style(Face::Serif, 24.0, INK))], LEFT, 32.0, None, false);
     w.y -= 10.0;
@@ -405,6 +430,14 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
     let missing = w.missing;
     let last = std::mem::take(&mut w.ops);
     w.pages.push(last);
+    for (pi, oi, block) in std::mem::take(&mut w.jumps) {
+        let Some(&(page, y)) = w.anchors.get(&block) else { continue };
+        // (a block that starts at the very bottom is drawn on the next page)
+        let dest = if y - BODY * 2.0 < BOTTOM && page + 1 < w.pages.len() { (page + 1, TOP) } else { (page, y) };
+        if let Some(Op::LinkAnnotation { link }) = w.pages.get_mut(pi).and_then(|p| p.get_mut(oi)) {
+            link.actions = Actions::Goto(Destination::Xyz { page: dest.0 + 1, left: None, top: Some(dest.1 + 6.0), zoom: None });
+        }
+    }
     let pages: Vec<PdfPage> = std::mem::take(&mut w.pages).into_iter().map(|ops| {
         let mut all = vec![];
         all.extend(ops);
@@ -451,6 +484,9 @@ fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f
     let lh = BODY * 1.55;
     let mut counters: Vec<u32> = Vec::new();
     for b in blocks {
+        if !b.id.is_empty() {
+            w.anchors.entry(b.id.clone()).or_insert((w.pages.len(), w.y));
+        }
         let as_table = crate::table::database_as_table(b);
         let b = as_table.as_ref().unwrap_or(b);
         let d = b.depth as usize;
@@ -703,7 +739,7 @@ mod tests {
         let fonts = Fonts::load().unwrap();
         let mut doc = PdfDocument::new("t");
         let ids = [FontId::new(), FontId::new(), FontId::new()];
-        let w = Writer { fonts: &fonts, ids, pages: Vec::new(), ops: Vec::new(), y: TOP, doc: &mut doc, missing: 0 };
+        let w = Writer { fonts: &fonts, ids, pages: Vec::new(), ops: Vec::new(), y: TOP, doc: &mut doc, missing: 0, anchors: HashMap::new(), jumps: Vec::new() };
         for face in [Face::Sans, Face::Italic, Face::Serif] {
             let sp = w.glyph_w(face, ' ', 10.0).unwrap();
             let m = w.glyph_w(face, 'm', 10.0).unwrap();

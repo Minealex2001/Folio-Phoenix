@@ -205,6 +205,8 @@ pub(crate) struct PageLinks<'a> {
     embedded: &'a std::collections::HashSet<String>,
     /// Markdown: headings a link points at, by block id (the link names the heading: `Note.md#Heading`).
     headings: &'a HashMap<String, String>,
+    /// PDF: the block ids of the page being written (a link to one of them jumps inside the PDF).
+    pub(crate) here: std::collections::HashSet<String>,
     pub(crate) notes: &'a mut Tally,
     /// Markdown: canvas blocks go to `<stem>.canvas` files next to the page (`None`: other formats).
     stem: Option<&'a str>,
@@ -472,7 +474,7 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
                 blocks = crate::obsidian::expand_embeds(store, blocks, &mut vec![e.id.clone()]);
             }
             let stem = (opts.format == ExportFormat::Markdown).then_some(e.stem.as_str());
-            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, headings: &headings, notes: &mut notes, stem, canvases: Vec::new() };
+            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, headings: &headings, notes: &mut notes, stem, canvases: Vec::new(), here: Default::default() };
             let bytes: Vec<u8> = match opts.format {
                 ExportFormat::Markdown => {
                     let mut fm: Vec<(String, Value)> = vec![("title".into(), Value::String(e.title.clone())), ("id".into(), Value::String(e.id.clone()))];
@@ -518,6 +520,7 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
                     if pdf_fonts.is_none() {
                         pdf_fonts = Some(crate::pdf::Fonts::load()?);
                     }
+                    links.here = blocks.iter().map(|b| b.id.clone()).filter(|id| !id.is_empty()).collect();
                     crate::pdf::page(pdf_fonts.as_ref().unwrap(), &e.title, &blocks, &mut links)?
                 }
             };
