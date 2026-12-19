@@ -86,6 +86,8 @@ pub struct ImportReport {
     /// Sections made (Notion teamspaces, the wrapper or «Páginas» in a notebook with sections).
     pub sections: usize,
     pub notion: bool,
+    /// Pages read from OneNote (see `onenote`).
+    pub onenote: usize,
     /// The page to open afterwards (the wrapper, or the first imported page).
     pub first_page: Option<String>,
     pub approximations: Tally,
@@ -106,6 +108,7 @@ pub struct Prepared {
     /// The pages go under an existing page (no section rules apply).
     pub(crate) under_parent: bool,
     _unpacked: Unpacked,
+    _onenote: crate::onenote::Converted,
     t0: Instant,
 }
 
@@ -814,7 +817,10 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     if opts.sources.is_empty() {
         bail!("no hay nada que importar");
     }
-    let unpacked = unpack(&opts.sources, &opts.limits, opts.temp_dir.as_deref(), progress)?;
+    // OneNote notebooks are first written as folders of Markdown pages, then read like any folder.
+    let onenote = crate::onenote::convert_sources(&opts.sources, opts.temp_dir.as_deref(), &opts.limits, progress, &mut report.approximations, &mut report.skipped)?;
+    report.onenote = onenote.pages;
+    let unpacked = unpack(&onenote.sources, &opts.limits, opts.temp_dir.as_deref(), progress)?;
     report.skipped.merge(unpacked.notes.clone());
     let mut sources: Vec<Source> = Vec::new();
     let mut origins: Vec<&Path> = Vec::new();
@@ -1008,7 +1014,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         }
     }
     let wrappers = wrappers.iter().map(|&w| plans[w].id.clone()).collect();
-    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, t0 })
+    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, t0 })
 }
 
 /// Replace the asset placeholders of `s` (`folio-pending-asset:N;`) with their addresses.

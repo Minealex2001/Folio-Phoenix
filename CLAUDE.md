@@ -296,7 +296,7 @@ del evento externo y su proveedor.
   (aprender en segundos), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
   servidor de imitación), `FOLIO_TEST_NO_KEYRING=1`, `FOLIO_TEST_PASTE_TEXT=<fichero>`, `FOLIO_TEST_AREA_DRAFT`,
   `FOLIO_TEST_OEMBED=http://127.0.0.1:<puerto>` (solo debug: las consultas oEmbed de la vista previa de `embed`/`spotify` van a `/youtube`, `/vimeo` y `/spotify` de un servidor local; ver `embed_preview.rs`),
-  `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
+  `FOLIO_TEST_ONENOTE_DIR=<carpeta>` (muestras públicas de OneNote para `onenote_samples_from_env`), `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
   `FOLIO_LLM_WORKER` / `FOLIO_LLAMA_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
   `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado; cada evento admite `attendees`), y el actualizador contra un servidor local (solo debug):
@@ -412,7 +412,8 @@ Sin verificar o verde:
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);
   importa Markdown/Obsidian y el ZIP de Notion. Entradas: menú de la página, menú de libretas y pantalla
-  de nueva libreta. Pruebas con variables de entorno en lugar de los selectores nativos. Sin verificar:
+  de nueva libreta. Pruebas con variables de entorno en lugar de los selectores nativos. OneNote (2026-12-19,
+  `onenote.rs`): `.one`, `.onetoc2`, `.onepkg` y el ZIP de la web, sin internet; detalle en el plan. Sin verificar:
   una exportación real de Notion (solo un ejemplo hecho a mano), cancelar una exportación, una libreta
   cifrada de verdad, los selectores de fichero nativos. El PDF no lleva enlaces entre páginas, no parte
   palabras y una fila larga de tabla no se divide.

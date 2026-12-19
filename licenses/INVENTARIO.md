@@ -10,10 +10,10 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 435 | 471 | 588 |
+| folio | 444 | 480 | 597 |
 | folio-meeting-worker | 68 | 68 | 65 |
 | folio-llm-worker | 29 | 27 | 27 |
-| total (sin repetir) | | | 662 crates |
+| total (sin repetir) | | | 671 crates |
 
 ## Licencias elegidas (crates)
 
@@ -31,9 +31,9 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 4 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 551 |
+| MIT | 558 |
 | MIT OR Apache-2.0 | 17 |
-| MPL-2.0 | 6 |
+| MPL-2.0 | 8 |
 | Unicode-3.0 | 25 |
 | Unlicense | 3 |
 | Zlib | 4 |
@@ -118,6 +118,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | byteorder | 1.5.1 | Unlicense OR MIT | todos | folio | https://github.com/BurntSushi/byteorder |
 | byteorder-lite | 0.1.0 | Unlicense OR MIT | todos | folio | https://github.com/image-rs/byteorder-lite |
 | bytes | 1.12.2 | MIT | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/tokio-rs/bytes |
+| cab | 0.6.0 | MIT | todos | folio | https://github.com/mdsteele/rust-cab |
 | calloop | 0.14.5 | MIT | linux | folio | https://github.com/Smithay/calloop |
 | calloop-wayland-source | 0.4.1 | MIT | linux | folio | https://github.com/smithay/calloop-wayland-source |
 | cbc | 0.2.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/block-modes |
@@ -191,6 +192,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | emojis | 0.9.1 | (MIT OR Apache-2.0) AND Unicode-3.0 | todos | folio | https://github.com/rossmacarthur/emojis |
 | encoding_rs | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | todos | folio | https://github.com/hsivonen/encoding_rs |
 | endi | 1.1.1 | MIT | linux | folio | https://github.com/zeenix/endi |
+| enum-primitive-derive | 0.3.0 | MIT | todos | folio | https://gitlab.com/cardoe/enum-primitive-derive.git |
 | enumflags2 | 0.7.12 | MIT OR Apache-2.0 | todos | folio | https://github.com/meithecatte/enumflags2 |
 | enumflags2_derive | 0.7.12 | MIT OR Apache-2.0 | todos | folio | https://github.com/meithecatte/enumflags2 |
 | enumn | 0.1.14 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/enumn |
@@ -340,6 +342,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | lru | 0.18.5 | MIT | todos | folio | https://github.com/jeromefroe/lru-rs.git |
 | lyon_geom | 1.0.20 | MIT OR Apache-2.0 | todos | folio | https://github.com/nical/lyon |
 | lyon_path | 1.0.19 | MIT OR Apache-2.0 | todos | folio | https://github.com/nical/lyon |
+| lzxd | 0.2.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/Lonami/lzxd |
 | mac-notification-sys | 0.6.16 | MIT OR Apache-2.0 | macos | folio | https://github.com/h4llow3En/mac-notification-sys |
 | mach2 | 0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | macos | folio, folio-meeting-worker | https://github.com/JohnTitor/mach2 |
 | macro_rules_attribute | 0.2.3 | Apache-2.0 OR MIT OR Zlib | linux | folio | https://github.com/danielhenrymantilla/macro_rules_attribute-rs |
@@ -397,6 +400,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | objc2-user-notifications | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
 | object | 0.40.0 | Apache-2.0 OR MIT | linux, macos | folio | https://github.com/gimli-rs/object |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/matklad/once_cell |
+| onenote_parser | 2.1.1 | MPL-2.0 | todos | folio | https://github.com/msiemens/onenote.rs |
+| onenote_parser-macros | 2.1.1 | MPL-2.0 | todos | folio | https://github.com/msiemens/onenote.rs |
 | oo7 | 0.7.3 | MIT | linux | folio | https://github.com/linux-credentials/oo7 |
 | open | 5.4.5 | MIT | linux | folio | https://github.com/Byron/open-rs |
 | openssl-sys | 0.9.118 | MIT | todos | folio | https://github.com/rust-openssl/rust-openssl |
@@ -500,6 +505,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | linux | folio | https://github.com/dtolnay/rustversion |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | todos | folio | https://github.com/dtolnay/ryu |
 | same-file | 1.0.6 | Unlicense OR MIT | linux, macos | folio | https://github.com/BurntSushi/same-file |
+| sanitize-filename | 0.6.0 | MIT | todos | folio | https://github.com/kardeiz/sanitize-filename |
 | schemars | 1.2.3 | MIT | todos | folio | https://github.com/GREsau/schemars |
 | schemars_derive | 1.2.3 | MIT | todos | folio | https://github.com/GREsau/schemars |
 | scoped-tls | 1.0.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/alexcrichton/scoped-tls |
@@ -570,6 +576,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | tiff | 0.11.3 | MIT | todos | folio | https://github.com/image-rs/image-tiff |
 | time | 0.3.55 | MIT OR Apache-2.0 | todos | folio | https://github.com/time-rs/time |
 | time-core | 0.1.9 | MIT OR Apache-2.0 | todos | folio | https://github.com/time-rs/time |
+| time-macros | 0.2.32 | MIT OR Apache-2.0 | todos | folio | https://github.com/time-rs/time |
 | tiny-keccak | 2.0.2 | CC0-1.0 | linux | folio | https://github.com/debris/tiny-keccak |
 | tiny-skia | 0.12.0 | BSD-3-Clause | todos | folio | https://github.com/linebender/tiny-skia |
 | tiny-skia-path | 0.12.0 | BSD-3-Clause | todos | folio | https://github.com/linebender/tiny-skia/tree/master/path |
@@ -584,6 +591,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | tray-icon | 0.28.0 | MIT OR Apache-2.0 | linux, macos | folio | https://github.com/tauri-apps/tray-icon |
 | tree_magic_mini | 3.2.2 | MIT | linux | folio | https://github.com/mbrubeck/tree_magic/ |
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/harfbuzz/ttf-parser |
+| typed-path | 0.12.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/chipsenkbeil/typed-path |
 | typed-path | 0.13.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/chipsenkbeil/typed-path |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/paholg/typenum |
 | ucd-trie | 0.1.8 | MIT OR Apache-2.0 | todos | folio | https://github.com/BurntSushi/ucd-generate |
@@ -635,6 +643,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | which | 8.0.7 | MIT | windows | folio | https://github.com/harryfei/which-rs.git |
 | whisper-rs | 0.16.0 | Unlicense | todos | folio-meeting-worker | https://codeberg.org/tazz4843/whisper-rs |
 | whisper-rs-sys | 0.15.0 | Unlicense | todos | folio-meeting-worker | https://codeberg.org/tazz4843/whisper-rs |
+| widestring | 1.2.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/VoidStarKat/widestring-rs |
 | winapi | 0.3.9 | MIT OR Apache-2.0 | windows | folio | https://github.com/retep998/winapi-rs |
 | windows | 0.62.2 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
 | windows-collections | 0.3.2 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |

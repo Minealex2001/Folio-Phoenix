@@ -485,6 +485,7 @@ pub mod ids {
     pub const IMPORT_MARKDOWN: &str = "folio.import.markdown";
     pub const IMPORT_FOLDER: &str = "folio.import.folder";
     pub const IMPORT_NOTION: &str = "folio.import.notion";
+    pub const IMPORT_ONENOTE: &str = "folio.import.onenote";
     pub const IMPORT_BACKUP: &str = "folio.import.backup";
 }
 

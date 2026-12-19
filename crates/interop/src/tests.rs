@@ -746,6 +746,10 @@ fn registered_importers_name_what_the_engine_reads() {
     }
     assert!(reg.importer(folio_core::extensions::ids::IMPORT_FOLDER).unwrap().folders);
     assert!(reg.importer(folio_core::extensions::ids::IMPORT_NOTION).unwrap().reads_file("Export.zip"));
+    let one = reg.importer(folio_core::extensions::ids::IMPORT_ONENOTE).unwrap();
+    for name in ["Trabajo.one", "Libreta.onetoc2", "Libreta.ONEPKG"] {
+        assert!(one.reads_file(name) && crate::onenote::is_onenote_file(Path::new(name)), "{name}");
+    }
     assert!(reg.importer(folio_core::extensions::ids::IMPORT_BACKUP).unwrap().reads_file(&format!("x.{}", folio_store::backup::BACKUP_EXT)));
 }
 
@@ -1052,4 +1056,104 @@ fn real_notion_export_counts() {
     for (what, n, _) in r.approximations.0.iter().chain(r.skipped.0.iter()) {
         println!("REAL note: {what}: {n}");
     }
+}
+
+/// Imports every OneNote file and notebook folder under `FOLIO_TEST_ONENOTE_DIR` (public samples,
+/// for instance onenote.rs' `crates/parser/tests/samples`; never the owner's notebooks) and prints
+/// what came out. Without the variable it does nothing.
+#[test]
+fn onenote_samples_from_env() {
+    let Some(root) = std::env::var_os("FOLIO_TEST_ONENOTE_DIR") else { return };
+    let mut found: Vec<PathBuf> = Vec::new();
+    fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+        let mut rd: Vec<_> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.path()).collect();
+        rd.sort();
+        for p in rd {
+            if p.is_dir() {
+                walk(&p, out);
+            } else if crate::onenote::is_onenote_file(&p) && !p.to_string_lossy().contains("RecycleBin") && !p.to_string_lossy().contains("malformed") {
+                out.push(p);
+            }
+        }
+    }
+    walk(Path::new(&root), &mut found);
+    let mut failed = Vec::new();
+    for f in found {
+        if std::fs::metadata(&f).unwrap().len() > 50 * 1024 * 1024 {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = store(dir.path(), "n.folio");
+        match import_from(&mut s, vec![f.clone()], dir.path()) {
+            Ok(r) => {
+                let snap = snapshot(&s);
+                let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+                for p in &snap {
+                    for b in &p.1 {
+                        *kinds.entry(b.0.clone()).or_default() += 1;
+                    }
+                }
+                println!("OK {} pages={} onenote={} attachments={} kinds={kinds:?}", f.display(), r.pages, r.onenote, r.attachments);
+                for l in r.approximations.lines().iter().chain(r.skipped.lines().iter()) {
+                    println!("    {l}");
+                }
+                if std::env::var_os("FOLIO_TEST_ONENOTE_DUMP").is_some() {
+                    for p in &snap {
+                        println!("  # {}", p.0);
+                        for b in p.1.iter().take(40) {
+                            println!("    {} d{} {:?} {}", b.0, b.2, b.3, b.1.chars().take(100).collect::<String>());
+                        }
+                    }
+                }
+            }
+            Err(e) if e.to_string().contains("no tiene ninguna página") => println!("EMPTY {}", f.display()),
+            Err(e) => {
+                println!("ERR {} {e:#}", f.display());
+                failed.push(f);
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// A OneNote section with an attached Word file (MIT sample from Microsoft's Interop-TestSuites,
+/// `testdata/onenote/LICENSE`), imported as the `.one` file, as a notebook folder and as the ZIP
+/// that OneNote for the web exports.
+#[test]
+fn onenote_section_as_file_folder_and_zip() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/onenote/OneWithFileData.one");
+    let bytes = std::fs::read(&sample).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let folder = d.join("Mi libreta");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("Trabajo.one"), &bytes).unwrap();
+    let zip = d.join("Mi libreta.zip");
+    zip_with(&zip, &[("Mi libreta/Trabajo.one", &bytes)]);
+    for (src, top) in [(sample.clone(), "OneWithFileData"), (folder.clone(), "Trabajo"), (zip.clone(), "Trabajo")] {
+        let mut s = store(d, &format!("n{}.folio", top.len() + src.to_string_lossy().len()));
+        let r = import_from(&mut s, vec![src.clone()], d).unwrap();
+        assert_eq!(r.onenote, 1, "{src:?}");
+        assert_eq!(r.attachments, 1, "{src:?}");
+        let snap = snapshot(&s);
+        let titles: Vec<&str> = snap.iter().map(|p| p.0.as_str()).collect();
+        assert_eq!(titles, [top.to_string(), format!("{top} / Sin título")], "{src:?}");
+        // The OneNote section is a folder.
+        let section = s.page_tree().unwrap().into_iter().find(|e| e.meta.title == top).unwrap();
+        assert_eq!(s.page_meta(&section.meta.id).unwrap().unwrap().extra.get("isFolder"), Some(&Value::Bool(true)), "{src:?}");
+        let page = &snap[1].1;
+        assert_eq!(page.len(), 1, "{page:#?}");
+        assert_eq!(page[0].0, "file");
+        assert!(page[0].1.starts_with("attachments/") && page[0].1.ends_with(".docx"), "{page:#?}");
+    }
+}
+
+#[test]
+fn onenote_rejects_a_file_that_is_not_onenote() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    std::fs::write(d.join("falso.one"), b"not a OneNote file at all").unwrap();
+    let mut s = store(d, "n.folio");
+    assert!(import_from(&mut s, vec![d.join("falso.one")], d).is_err());
+    assert!(s.page_tree().unwrap().is_empty());
 }

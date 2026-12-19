@@ -232,6 +232,14 @@ fn importers() -> Vec<ImporterDesc> {
             false,
         ),
         imp(
+            ids::IMPORT_ONENOTE,
+            "Una libreta de OneNote",
+            "Un archivo .one (una sección), la carpeta de la libreta, su .onepkg o el ZIP que exporta OneNote para la web; la tinta llega como lienzo.",
+            &["one", "onetoc2", "onepkg"],
+            &["application/onenote", "application/msonenote"],
+            false,
+        ),
+        imp(
             ids::IMPORT_BACKUP,
             "Una copia de Folio",
             "Un archivo .foliobackup se restaura como libreta nueva, con su cifrado.",

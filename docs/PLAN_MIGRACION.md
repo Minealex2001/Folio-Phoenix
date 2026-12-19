@@ -575,6 +575,7 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 | Diseño | Catálogo de widgets y rejilla de Home | 6 |
 | Importar/Exportar | Importar Markdown y HTML | 6 |
 | Importar/Exportar | Importar Notion | 6 |
+| Importar/Exportar | Importar OneNote (nuevo, no estaba en la app antigua) | Hecho el 2026-12-19 |
 | Importar/Exportar | Importar PDF con anotaciones | 6 |
 | Importar/Exportar | Exportar MD, HTML, TXT, PDF | 6 |
 | Plantillas | Galería y plantillas de página | 6 |
@@ -1717,3 +1718,33 @@ Pedido por el dueño: algo parecido a los teamspaces de Notion, «secciones por 
   se eligen cuáles. Probado el importador actual con una exportación real (2026-12-19): sale una página titulada con
   el id de la carpeta contenedora de cada teamspace, y las páginas con subpáginas salen duplicadas porque la carpeta
   de subpáginas viene sin id (`Página/` junto a `Página <id>.md`). Las carpetas importadas no llevan `isFolder`.
+
+## Importar OneNote (2026-12-19, rama `claude/onenote`)
+
+Pedido por el dueño; la app antigua no lo tenía. Decidido con él: **desde los archivos**, sin internet (la API de
+Microsoft Graph queda para más adelante, para las libretas de trabajo que solo están en la nube: no trae la tinta y
+limita a unas 400 peticiones por hora).
+
+- Lee con `onenote_parser` 2.1 (MPL-2.0, sin modificar; función `onepkg` para los `.onepkg`): `.one` (una sección),
+  `.onetoc2` o la carpeta de la libreta, `.onepkg` (exportación del OneNote de escritorio de Windows) y el ZIP que da
+  «Exportar libreta» en OneNote para la web. Funciona con los archivos del OneNote de escritorio y los de OneDrive.
+- `crates/interop/src/onenote.rs` escribe la libreta como una carpeta de Markdown con marcadores `folio-block` (cada
+  bloque llega tal cual lo escribiría Folio) y el importador común la lee: mismas comprobaciones, misma transacción,
+  y hereda lo que haga el importador con las secciones de Folio (rama `claude/secciones`). El enganche en `import.rs`
+  son cuatro líneas, para no chocar con esa rama.
+- Equivalencias: grupos de secciones y secciones de OneNote → carpetas de Folio (`isFolder`); páginas y subpáginas
+  (niveles) → páginas y subpáginas, en su orden, con sus fechas; títulos h1–h3, cita y código por el estilo del
+  párrafo; listas con viñetas y numeradas con su sangría; casillas → `todo` (marcadas o no); demás etiquetas
+  (Importante, Pregunta…) → etiquetas de la página; negrita, cursiva, subrayado, tachado y enlaces web; tablas;
+  imágenes y archivos adjuntos; **tinta → lienzo** con los mismos trazos (los trazos seguidos de una página van
+  juntos; la escritura a mano dentro de un párrafo, en un lienzo debajo).
+- Aproximado y contado en el resumen: la disposición libre de la página (contenedores en columnas quedan uno debajo
+  de otro), colores y resaltados, ecuaciones (como texto), enlaces a otras páginas de OneNote (como texto), imágenes
+  o archivos dentro de celdas, vídeos incrustados (queda su imagen). La papelera de OneNote no se importa.
+- Pruebas: `onenote_section_as_file_folder_and_zip` con una muestra MIT de Microsoft (`crates/interop/testdata/onenote`,
+  con su licencia) y `FOLIO_TEST_ONENOTE_DIR=<carpeta>` para pasar todas las muestras públicas de onenote.rs (las de
+  Joplin son AGPL: solo en local, nunca en el repositorio). Probado en la app en Windows (diálogo Importar, árbol,
+  página con tinta, listas, casillas, tablas e imágenes). macOS y Linux: «solo compila» hasta que pase la CI.
+- Sin hacer: Graph para libretas solo en la nube; elegir una carpeta que tiene dentro varias libretas (hay que elegir
+  cada una); si el dueño quiere, cada libreta de OneNote como sección de Folio (hablarlo antes, como con Notion);
+  una libreta real grande (las muestras de más de 50 MB no se probaron en la app).

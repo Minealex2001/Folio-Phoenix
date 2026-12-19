@@ -24,6 +24,7 @@ mod mdin;
 mod mdout;
 mod notion_props;
 mod notion_spaces;
+pub mod onenote;
 pub mod names;
 mod pdf;
 mod table;

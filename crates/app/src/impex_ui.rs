@@ -52,6 +52,7 @@ fn importer_icon(id: &str) -> IconName {
         ids::IMPORT_MARKDOWN => IconName::FileText,
         ids::IMPORT_FOLDER => IconName::Folder,
         ids::IMPORT_NOTION => IconName::Inbox,
+        ids::IMPORT_ONENOTE => IconName::BookOpen,
         ids::IMPORT_BACKUP => IconName::ShieldCheck,
         _ => IconName::Puzzle,
     }
@@ -553,6 +554,9 @@ impl ImpexView {
                         )];
                         if r.notion {
                             lines.push("Reconocido como exportación de Notion (Markdown y CSV).".into());
+                        }
+                        if r.onenote > 0 {
+                            lines.push(format!("Leído de OneNote: {} página{}.", r.onenote, if r.onenote == 1 { "" } else { "s" }));
                         }
                         tally_lines("Lo que se importó de forma aproximada:", &r.approximations, &mut lines);
                         tally_lines("Lo que no se importó:", &r.skipped, &mut lines);
@@ -1401,7 +1405,7 @@ mod tests {
         assert_eq!(spoken_list(labels.into_iter()), "Markdown, HTML o PDF");
         assert_eq!(spoken_list(["A"].into_iter()), "A");
         assert_eq!(spoken_list(["A", "B"].into_iter()), "A o B");
-        assert_eq!(registry().importers().count(), 4);
+        assert_eq!(registry().importers().count(), 5);
         assert!(registry().importers().all(|i| importer_icon(&i.id) != IconName::Puzzle));
         assert!(registry().exporters().all(|e| exporter_icon(&e.id) != IconName::Puzzle));
     }
