@@ -257,6 +257,7 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   agentes con copia propia, comprobar el espacio libre: hace falta **30 GB por cada copia nueva más 30 GB de margen**.
   Si no hay, se lanzan menos agentes a la vez o se libera antes.
 - `./x.ps1` se niega a compilar con menos de 30 GB libres en su disco. No saltárselo.
+- En las copias de los agentes (donde `.git` es un fichero), `./x.ps1` compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, como la CI: el `target` ocupa más o menos la mitad y el código es el mismo. La copia principal sigue con depuración completa.
 - **En cuanto se fusiona el trabajo de un agente, se borra su copia y su rama** (`git worktree remove --force`,
   `git branch -D`, `git worktree prune`). También las copias de fusión (como `fobs`) una vez subida la rama. No se
   dejan copias «por si acaso»: la rama subida o el commit ya lo guardan.
