@@ -373,7 +373,7 @@ impl CompositeView {
     }
 
     /// Edit the first editable inner block (Enter from the label field, a new column...).
-    fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.lists.iter().enumerate().find_map(|(l, d)| d.blocks.iter().find(|b| editable(b)).map(|b| (l, b.uid, b.source.len())));
         if let Some((l, uid, len)) = first {
             self.start_inner(l, uid, len..len, false, window, cx);

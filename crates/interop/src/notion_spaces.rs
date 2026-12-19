@@ -70,7 +70,7 @@ pub(crate) fn teamspaces_in(files: &[(Vec<String>, FileKind)]) -> Vec<Teamspace>
         };
         // A database is one page however many CSV files it has.
         let page = match k {
-            FileKind::Md => true,
+            FileKind::Md | FileKind::Canvas => true,
             FileKind::Csv => {
                 let key = (p[..p.len() - 1].join("/").to_lowercase(), title_key(p.last().unwrap(), *k).0);
                 !seen.contains(&key) && {

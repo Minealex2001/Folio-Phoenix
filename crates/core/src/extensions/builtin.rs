@@ -219,8 +219,8 @@ fn importers() -> Vec<ImporterDesc> {
         imp(
             ids::IMPORT_MARKDOWN,
             "Archivos Markdown",
-            "Notas .md, .markdown o .txt, con sus imágenes y archivos enlazados.",
-            &["md", "markdown", "txt"],
+            "Notas .md, .markdown o .txt, con sus imágenes y archivos enlazados, y lienzos .canvas de Obsidian.",
+            &["md", "markdown", "txt", "canvas"],
             &["text/markdown", "text/plain"],
             false,
         ),

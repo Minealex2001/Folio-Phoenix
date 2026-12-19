@@ -102,10 +102,10 @@ impl PageView {
     /// The notebook around the canvases (its store and list of pages), for page cards and the
     /// page picker. Again whenever the list of pages changes (renames, new pages).
     pub(crate) fn canvas_context(&mut self, cx: &mut Context<Self>) {
-        let (writer, dir) = (self.writer.clone(), self.ext.dir.clone());
+        let (writer, dir, host) = (self.writer.clone(), self.ext.dir.clone(), self.page_id.clone());
         for (v, _) in self.ext.k.cv.views.values() {
-            let (writer, dir) = (writer.clone(), dir.clone());
-            v.update(cx, |v, cx| v.set_context(writer, dir, cx));
+            let (writer, dir, host) = (writer.clone(), dir.clone(), host.clone());
+            v.update(cx, |v, cx| v.set_context(writer, dir, host, cx));
         }
     }
 
@@ -156,6 +156,13 @@ impl PageView {
             CanvasEvent::Fullscreen(on) => self.set_canvas_fullscreen(uid, *on, window, cx),
             CanvasEvent::PickFile(at) => self.pick_canvas_image(uid, *at, window, cx),
             CanvasEvent::OpenPage(id) => {
+                if self.ext.k.cv.full.is_some() {
+                    self.set_canvas_fullscreen(uid, false, window, cx);
+                }
+                cx.emit(crate::page::PageEvent::OpenPage { page_id: id.clone() });
+            }
+            CanvasEvent::PageCreated(id) => {
+                cx.emit(crate::page::PageEvent::PageCreated);
                 if self.ext.k.cv.full.is_some() {
                     self.set_canvas_fullscreen(uid, false, window, cx);
                 }

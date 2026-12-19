@@ -166,8 +166,8 @@ impl CanvasDoc {
 
     // ------------------------------------------------------------------ queries
 
-    /// The nodes a move of `ids` carries: their groups, the content of frames (recursively),
-    /// never locked nodes.
+    /// The nodes a move of `ids` carries: their groups, the content of frames (their children and
+    /// anything wholly inside them, recursively), never locked nodes.
     pub fn move_set(&self, ids: &[String]) -> Vec<String> {
         let d = &self.data;
         let mut out: Vec<String> = Vec::new();
@@ -187,6 +187,19 @@ impl CanvasDoc {
             }
             if n.ty == NodeType::Frame {
                 stack.extend(n.frame_child_ids.iter().cloned());
+                // Like Obsidian's groups: whatever lies wholly inside the frame goes with it, even
+                // if `frameChildIds` (the old app's list, kept up to date by `refit_frames`) misses it.
+                let f = n.rect();
+                stack.extend(
+                    d.nodes
+                        .iter()
+                        .filter(|o| o.id != n.id && o.visible)
+                        .filter(|o| {
+                            let r = o.rect();
+                            r.x >= f.x && r.y >= f.y && r.x + r.w <= f.x + f.w && r.y + r.h <= f.y + f.h
+                        })
+                        .map(|o| o.id.clone()),
+                );
             }
         }
         // Keep the nodes' order (z) so callers can rely on it.

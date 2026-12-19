@@ -25,8 +25,9 @@
 //!   are counted in [`Exported`] so the caller can say so. Keys JSON Canvas does not define are kept
 //!   on import (in the Folio node's unknown keys) and are not written on export.
 //!
-//! Not wired into the importer here: `import.rs` calls [`from_json_canvas`] for each `.canvas` file
-//! and puts the result in a `canvas` block of a page named after the file.
+//! The importer (`import.rs`) calls [`from_json_canvas`] for each `.canvas` file and puts the
+//! result in a `canvas` block of a page named after the file; the Markdown export (`export.rs`)
+//! writes each canvas block as a `.canvas` next to its page with [`to_json_canvas`].
 
 use anyhow::{Context, Result, bail};
 use folio_core::canvas::{self as cv, CanvasData, ColorChoice, Edge, EdgeStyle, Node, NodeType, Rect, Side};
@@ -207,6 +208,13 @@ pub fn from_json_canvas(src: &str, resolve_file: &dyn Fn(&str) -> Resolved) -> R
     Ok(Imported { canvas: d.encode(), cards, groups, edges, missing })
 }
 
+const FOLIO_EXPORT: &str = "folioExport";
+
+/// A `.canvas` written by a Folio export (its page's Markdown carries the canvas whole).
+pub fn is_folio_export(src: &str) -> bool {
+    serde_json::from_str::<Value>(src).ok().and_then(|v| v.get(FOLIO_EXPORT).and_then(Value::as_bool)) == Some(true)
+}
+
 /// Write a Folio canvas as JSON Canvas. `file_of` gives the vault path of a page card (its `.md`)
 /// or of an image or file node; `None` falls back to the page's title + `.md`, or the stored path.
 pub fn to_json_canvas(folio: &str, file_of: &dyn Fn(&Node) -> Option<String>) -> Result<Exported> {
@@ -300,7 +308,9 @@ pub fn to_json_canvas(folio: &str, file_of: &dyn Fn(&Node) -> Option<String>) ->
             Value::Object(o)
         })
         .collect();
-    let json = serde_json::to_string_pretty(&json!({ "nodes": nodes, "edges": edges }))?;
+    // `folioExport`: a key JSON Canvas does not define (readers ignore it) that tells the importer
+    // this file sits next to the Folio page that holds the canvas (see [`is_folio_export`]).
+    let json = serde_json::to_string_pretty(&json!({ "nodes": nodes, "edges": edges, "folioExport": true }))?;
     Ok(Exported { json, as_text, strokes_left_out: d.strokes.len() })
 }
 

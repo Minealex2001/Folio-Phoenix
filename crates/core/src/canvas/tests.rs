@@ -74,8 +74,8 @@ fn groups_frames_and_locks() {
     // "b" is locked: a move of the group carries only "c".
     assert_eq!(doc.move_set(&["c".into()]), vec!["c".to_string()]);
     assert_eq!(doc.select_set("c"), vec!["b".to_string(), "c".to_string()]);
-    // The frame carries what is inside it.
-    assert_eq!(doc.move_set(&["f".into()]), vec!["a".to_string(), "f".to_string()]);
+    // The frame carries its children and whatever lies wholly inside it ("z", not in its list).
+    assert_eq!(doc.move_set(&["f".into()]), vec!["a".to_string(), "f".to_string(), "z".to_string()]);
     // Locked nodes are not deleted; deleting "c" dissolves the two-node group.
     doc.delete(&["b".into(), "c".into()], &[]);
     assert!(doc.data.node("b").is_some());
@@ -383,4 +383,24 @@ fn side_anchors_and_nearest_sides() {
     assert_eq!(doc.data.edges[0].arrows(), (true, true));
     assert!(doc.undo());
     assert_eq!(doc.data.edges[0].arrows(), (false, true));
+}
+
+#[test]
+fn a_frame_carries_what_lies_inside_it_and_takes_it_in() {
+    let src = r#"{"nodes":[{"id":"f","type":"frame","x":0,"y":0,"width":400,"height":300,"text":"G"},{"id":"in","type":"text","x":20,"y":20,"width":100,"height":80,"text":"a"},{"id":"half","type":"text","x":350,"y":20,"width":100,"height":80,"text":"b"},{"id":"out","type":"text","x":600,"y":20,"width":100,"height":80,"text":"c"}],"edges":[]}"#;
+    let mut doc = CanvasDoc::new(CanvasData::parse(src).unwrap());
+    let ids = doc.move_set(&["f".into()]);
+    assert_eq!(ids, vec!["f".to_string(), "in".to_string()]);
+    doc.checkpoint();
+    doc.move_by(&ids, 50., 10.);
+    doc.refit_frames(&ids);
+    assert!(doc.commit());
+    let n = doc.data.node("in").unwrap();
+    assert_eq!((n.x, n.y), (70., 30.));
+    assert_eq!(doc.data.node("half").unwrap().x, 350.);
+    assert_eq!(doc.data.node("f").unwrap().frame_child_ids, vec!["in".to_string()]);
+    // One undo step puts everything back.
+    assert!(doc.undo());
+    assert_eq!(doc.data.node("in").unwrap().x, 20.);
+    assert_eq!(doc.data.node("f").unwrap().x, 0.);
 }

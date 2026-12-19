@@ -95,7 +95,8 @@ fn fetch_preview(url: &str) -> Option<crate::embed_preview::Preview> {
 impl CanvasView {
     /// The notebook around the canvas (from the page): the store to read pages from and the list of
     /// pages (titles, icons).
-    pub fn set_context(&mut self, writer: Option<WriterHandle>, dir: Option<Arc<Directory>>, cx: &mut Context<Self>) {
+    pub fn set_context(&mut self, writer: Option<WriterHandle>, dir: Option<Arc<Directory>>, host_page: Option<String>, cx: &mut Context<Self>) {
+        self.host_page = host_page;
         let changed_dir = match (&self.dir, &dir) {
             (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
             (None, None) => false,
@@ -112,6 +113,14 @@ impl CanvasView {
         }
         if !self.polling && self.writer.is_some() {
             self.polling = true;
+            // A page edited anywhere (its page, an embed, another card): its cards read it at once.
+            let bus = crate::page_embed::bus(cx);
+            cx.subscribe(&bus, |v, _, ev: &crate::page_embed::Touched, cx| {
+                if v.page_ids().contains(&ev.page_id) {
+                    v.poll_pages(true, cx);
+                }
+            })
+            .detach();
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(POLL).await;
@@ -215,6 +224,59 @@ impl CanvasView {
             })
             .map(|n| n.id.clone())
             .collect()
+    }
+
+    // ------------------------------------------------------------------ links in cards
+
+    /// The link drawn at window point `at`.
+    pub(crate) fn link_at(&self, at: gpui::Point<gpui::Pixels>) -> Option<String> {
+        self.link_hits.iter().find(|(b, _)| b.contains(&at)).map(|(_, u)| u.clone())
+    }
+
+    pub(crate) fn link_under_pointer(&self) -> Option<String> {
+        let (x, y) = self.pointer?;
+        let o = self.bounds.get().origin;
+        self.link_at(o + gpui::point(gpui::px(x as f32), gpui::px(y as f32)))
+    }
+
+    /// Open what a link points at: a page (by id, or a `[[title]]` among the notebook's pages; a
+    /// title no page has offers to make it), or a web address in the browser.
+    pub(crate) fn follow_link(&mut self, url: &str, at: (f64, f64), cx: &mut Context<Self>) {
+        if let Some(id) = crate::mention::page_id_of(url) {
+            cx.emit(CanvasEvent::OpenPage(id));
+        } else if let Some(t) = md::wiki_target(url) {
+            let t = t.rsplit('/').next().unwrap_or(&t).trim();
+            let t = t.strip_suffix(".md").unwrap_or(t).to_string();
+            if t.is_empty() {
+                return;
+            }
+            let found = self.dir.as_ref().and_then(|d| d.search(&t, 20).into_iter().find(|h| h.title.trim().to_lowercase() == t.to_lowercase()));
+            match found {
+                Some(h) => cx.emit(CanvasEvent::OpenPage(h.id)),
+                None => {
+                    self.missing_link = Some((t, at));
+                    cx.notify();
+                }
+            }
+        } else if crate::attach::is_http_url(url) {
+            cx.open_url(url);
+        }
+    }
+
+    /// «Crear página» for a `[[link]]` to no page: made at the top (or in the first section), then opened.
+    pub(crate) fn create_linked_page(&mut self, cx: &mut Context<Self>) {
+        let (Some((title, _)), Some(w)) = (self.missing_link.take(), self.writer.clone()) else { return };
+        let rx = w.create_page(None, &title);
+        cx.spawn(async move |this, cx| {
+            let reply = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
+            this.update(cx, |v, cx| match reply {
+                Ok(Ok(meta)) => cx.emit(CanvasEvent::PageCreated(meta.id)),
+                _ => v.flash("No se pudo crear la página", cx),
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     // ------------------------------------------------------------------ adding cards

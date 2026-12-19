@@ -233,7 +233,19 @@ fn dashed_rect(window: &mut Window, b: Bounds<Pixels>, c: Hsla, w: f32) {
 }
 
 /// Paint `s` into `bounds`. Returns whether another frame is wanted (an animation runs).
+// ponytail: one list per thread, filled by the canvas being painted and taken by it right after
+// (`take_links`); a field of `Scene` if canvases ever paint interleaved.
+thread_local! {
+    static LINKS: std::cell::RefCell<Vec<(Bounds<Pixels>, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The links drawn by the last [`paint_scene`] (window coordinates, address), for clicks.
+pub fn take_links() -> Vec<(Bounds<Pixels>, String)> {
+    LINKS.with(|l| std::mem::take(&mut *l.borrow_mut()))
+}
+
 pub fn paint_scene(s: &Scene, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Window, cx: &mut App) -> bool {
+    LINKS.with(|l| l.borrow_mut().clear());
     let origin = bounds.origin;
     let (w, h) = (f32::from(bounds.size.width) as f64, f32::from(bounds.size.height) as f64);
     let k = s.cam.scale as f32;
@@ -614,15 +626,19 @@ fn md_style(kind: &md::Kind) -> (f32, FontWeight, bool, f32) {
 }
 
 /// The text and runs of one line's inline Markdown (bold, italic, code, struck, links).
-fn md_runs(src: &str, code: bool, base: &gpui::Font, color: Hsla, struck: bool, pal: &Pal) -> (String, Vec<TextRun>) {
+/// Also the links: byte range in the text, address.
+type MdLinks = Vec<(std::ops::Range<usize>, String)>;
+
+fn md_runs(src: &str, code: bool, base: &gpui::Font, color: Hsla, struck: bool, pal: &Pal) -> (String, Vec<TextRun>, MdLinks) {
     let strike = struck.then(|| gpui::StrikethroughStyle { thickness: px(1.), color: Some(color) });
     if code {
         let mut f = base.clone();
         f.family = pal.mono.clone();
-        return (src.to_string(), vec![TextRun { len: src.len(), font: f, color, background_color: None, underline: None, strikethrough: None }]);
+        return (src.to_string(), vec![TextRun { len: src.len(), font: f, color, background_color: None, underline: None, strikethrough: None }], Vec::new());
     }
     let mut text = String::new();
     let mut runs = Vec::new();
+    let mut links = Vec::new();
     for sp in folio_core::parse_inline(src) {
         if sp.text.is_empty() {
             continue;
@@ -642,10 +658,13 @@ fn md_runs(src: &str, code: bool, base: &gpui::Font, color: Hsla, struck: bool, 
         let underline = (link || sp.marks.underline).then(|| gpui::UnderlineStyle { thickness: px(1.), color: Some(alpha(c, 0.45)), wavy: false });
         let st = if sp.marks.strike { Some(gpui::StrikethroughStyle { thickness: px(1.), color: Some(c) }) } else { strike };
         let bg = sp.marks.code.then(|| alpha(pal.text, 0.08));
+        if let Some(url) = &sp.link {
+            links.push((text.len()..text.len() + sp.text.len(), url.clone()));
+        }
         text.push_str(&sp.text);
         runs.push(TextRun { len: sp.text.len(), font: f, color: c, background_color: bg, underline, strikethrough: st });
     }
-    (text, runs)
+    (text, runs, links)
 }
 
 /// Markdown lines drawn into `b` (screen), clipped to it, `k` the zoom. Text cards and page cards.
@@ -707,15 +726,30 @@ pub fn paint_md(lines: &[md::Line], b: Bounds<Pixels>, k: f32, color: Hsla, pad_
             };
             let mut base = gpui::font(if serif { pal.serif.clone() } else { pal.font.clone() });
             base.weight = weight;
-            let (text, runs) = md_runs(&l.text, l.kind == md::Kind::Code, &base, c, done, pal);
+            let (text, runs, links) = md_runs(&l.text, l.kind == md::Kind::Code, &base, c, done, pal);
             let top = y;
             let shaped = if text.is_empty() { None } else { window.text_system().shape_text(text.into(), px(fs), &runs, Some(px(w)), None).ok() };
             let mut h = lh;
             if let Some(shaped) = &shaped {
                 h = 0.;
+                let mut start = 0;
                 for sl in shaped.iter() {
                     let hh = f32::from(sl.size(px(lh)).height);
-                    let _ = sl.paint(point(x, px(y + h)), px(lh), TextAlign::Left, Some(Bounds::new(point(x, px(y + h)), size(px(w), px(hh)))), window, cx);
+                    let at = point(x, px(y + h));
+                    let _ = sl.paint(at, px(lh), TextAlign::Left, Some(Bounds::new(at, size(px(w), px(hh)))), window, cx);
+                    // Where this line's links are (a link that wraps: its first and last rows).
+                    let end = start + sl.len();
+                    for (r, url) in links.iter().filter(|(r, _)| r.start < end && r.end > start) {
+                        let (a, z) = (r.start.max(start) - start, r.end.min(end) - start);
+                        let (Some(pa), Some(pz)) = (sl.position_for_index(a, px(lh)), sl.position_for_index(z, px(lh))) else { continue };
+                        let rows = if pa.y == pz.y {
+                            vec![Bounds::new(at + pa, size(pz.x - pa.x, px(lh)))]
+                        } else {
+                            vec![Bounds::new(at + pa, size(px(w) - pa.x, px(lh))), Bounds::new(at + point(px(0.), pz.y), size(pz.x, px(lh)))]
+                        };
+                        LINKS.with(|l| l.borrow_mut().extend(rows.into_iter().filter(|b| b.intersects(&clip)).map(|b| (b.intersect(&clip), url.clone()))));
+                    }
+                    start = end + 1;
                     h += hh;
                 }
                 h = h.max(lh);

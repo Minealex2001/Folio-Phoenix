@@ -1,4 +1,4 @@
-# Importar Obsidian: plan (2026-12-19, sin empezar; decisiones del dueño en los puntos 3 y 7)
+# Importar Obsidian: plan (2026-12-19; decisiones del dueño en los puntos 3 y 7; estado al final)
 
 Pedido por el dueño después de las secciones y OneNote. La app antigua no importaba Obsidian (solo tenía un tema
 llamado así). Hoy el importador de Markdown (`crates/interop`) ya lee una bóveda como carpeta; este plan es lo que
@@ -73,3 +73,25 @@ falta para que «importar mi bóveda» salga bien sin retoques.
    `lienzo.html`, 2026-12-19); falta que el dueño las valide.
 3. Página incrustada (bloque, ajuste, importar y exportar) y lienzo con tarjetas en paralelo, compartiendo el
    componente de «página dentro». El 8 al final.
+
+## Estado (2026-12-19, rama `claude/obsidian`)
+
+- Importador (puntos 1, 2, 4, 5, 6 y 9), «Página incrustada» (punto 3, `page_embed.rs`) y lienzo con tarjetas
+  (punto 7, `canvas_cards.rs`, `jsoncanvas.rs`) hechos en tres ramas y unidos aquí.
+- **Lienzo, lo que faltaba** (probado en la app en una sola sesión con una bóveda de prueba):
+  - Doble clic en el cuerpo de una tarjeta de página: la página se edita dentro, con `PageEmbedView` sobre la tarjeta
+    (marco verde y aviso «Editas…»); Esc o un clic fuera terminan. La tarjeta se actualiza al momento cuando la página
+    cambia en cualquier sitio (`page_embed::page_changed`), además del sondeo de 2 s.
+  - Importar `.canvas`: cada uno es una página con el nombre del fichero y un lienzo que ocupa la página (`fullPage`);
+    las notas enlazadas son tarjetas de página, las imágenes y archivos se copian como adjuntos, lo que falta se
+    cuenta en el resumen. `![[Tablero.canvas]]` en una nota es una página incrustada del lienzo. Un `.canvas` suelto
+    también se importa.
+  - Exportar a Markdown: cada lienzo se escribe además como `<página>.canvas` junto a la página y se incrusta con
+    `![[…]]` (rutas desde la raíz, como Obsidian). El comentario `folio` sigue llevando el lienzo entero; al volver a
+    importar una exportación de Folio el `.canvas` (marcado con `folioExport`) no crea otra página.
+  - Grupos: arrastrar uno mueve todo lo que queda dentro de él por posición (además de `frameChildIds`, que se
+    mantiene al día); un solo paso de deshacer.
+  - Enlaces en las tarjetas (`[[nota]]`, menciones, direcciones web): un clic los abre; un `[[título]]` sin página
+    ofrece «Crear página».
+- Pendiente: arrastrar páginas de la barra lateral al lienzo (necesita `tree_ui.rs`); arrastrar un grupo desde su
+  fondo (hoy se arrastra desde su nombre o su borde); el punto 8 (plugins).

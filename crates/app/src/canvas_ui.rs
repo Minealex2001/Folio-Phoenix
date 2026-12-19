@@ -909,6 +909,56 @@ impl CanvasView {
         Some(el.into_any_element())
     }
 
+    /// A page card being edited in place: the page's live view over the card, scrolling inside it.
+    fn render_page_edit(&self, t: &Tokens) -> Option<AnyElement> {
+        let e = self.page_edit.as_ref()?;
+        let n = self.doc.data.node(&e.id)?;
+        let b = paint::screen_rect(&self.cam, point(px(0.), px(0.)), &cv::geom::node_aabb(n));
+        let (w, h) = (f32::from(b.size.width).max(320.), f32::from(b.size.height).max(220.));
+        // Inside the view, even when the card is partly off screen or smaller than the editor.
+        let view = self.bounds.get().size;
+        let x = f32::from(b.origin.x).min(f32::from(view.width) - w - 12.).max(8.);
+        let y = f32::from(b.origin.y).min(f32::from(view.height) - h - 12.).max(8.);
+        let el = div()
+            .id("cv-page-edit")
+            .size_full()
+            .p(px(6.))
+            .rounded(t.radius_md)
+            .bg(t.surface_raised)
+            .shadow(t.shadow_raised())
+            .overflow_y_scroll()
+            .child(div().flex().flex_col().flex_none().child(e.view.clone()));
+        // The animation moves its own element: the place is the outer one's.
+        let place = div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(w))
+            .h(px(h))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .child(pop_in(el, "cv-page-edit-in", t));
+        Some(place.into_any_element())
+    }
+
+    /// A `[[link]]` to no page was clicked: offer to make it.
+    fn render_missing_link(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (title, (x, y)) = self.missing_link.as_ref()?;
+        let el = bar(t)
+            .px(px(12.))
+            .gap(px(8.))
+            .text_size(t.text_sm)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(div().text_color(t.text_muted).child(SharedString::from(format!("No hay ninguna página «{title}»"))))
+            .child(folio_ui::primitives::Button::new("cv-mk-page", "Crear página").primary().sm().on_click(cx.listener(|v, _, _, cx| v.create_linked_page(cx))))
+            .child(IconButton::new("cv-mk-x", IconName::X).tooltip("Cerrar").on_click(cx.listener(|v, _, _, cx| {
+                v.missing_link = None;
+                cx.notify();
+            })));
+        Some(div().absolute().left(px(*x as f32)).top(px(*y as f32 + 12.)).child(pop_in(el, "cv-mk-in", t)).into_any_element())
+    }
+
     fn render_status(&self, t: &Tokens) -> Option<AnyElement> {
         let (msg, at) = self.status.as_ref()?;
         let el = div()
@@ -958,7 +1008,7 @@ impl CanvasView {
                 );
             }
         }
-        body = body.child(self.render_corner(t, cx)).children(self.render_editor(t, &pal)).children(self.render_search(t, cx)).children(self.render_popup(t, &pal, cx)).children(self.render_status(t));
+        body = body.child(self.render_corner(t, cx)).children(self.render_editor(t, &pal)).children(self.render_page_edit(t)).children(self.render_missing_link(t, cx)).children(self.render_search(t, cx)).children(self.render_popup(t, &pal, cx)).children(self.render_status(t));
         div()
             .id("canvas-full")
             .track_focus(&self.focus)
@@ -968,17 +1018,17 @@ impl CanvasView {
             .on_action(cx.listener(|v, _: &CanvasUndo, _, cx| v.undo(cx)))
             .on_action(cx.listener(|v, _: &CanvasRedo, _, cx| v.redo(cx)))
             .on_action(cx.listener(|v, _: &CanvasCopy, _, cx| {
-                if v.editing.is_none() {
+                if !v.typing() {
                     v.copy_selection(cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &CanvasCut, _, cx| {
-                if v.editing.is_none() {
+                if !v.typing() {
                     v.cut_selection(cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &CanvasPaste, window, cx| {
-                if v.editing.is_none() {
+                if !v.typing() {
                     v.paste(None, window, cx);
                 }
             }))

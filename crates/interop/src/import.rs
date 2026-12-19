@@ -91,6 +91,8 @@ pub struct ImportReport {
     pub onenote: usize,
     /// A vault (a `.obsidian` folder was found).
     pub obsidian: bool,
+    /// Pages made from JSON Canvas files (`.canvas`, Obsidian's canvases).
+    pub canvases: usize,
     /// Lines for the summary about the vault itself (template and daily-note folders).
     pub vault_notes: Vec<String>,
     /// The page to open afterwards (the wrapper, or the first imported page).
@@ -154,6 +156,8 @@ const PENDING: &str = "folio-pending-asset:";
 pub(crate) enum FileKind {
     Md,
     Csv,
+    /// A JSON Canvas file (`.canvas`): a page with a canvas block.
+    Canvas,
     Other,
 }
 
@@ -163,6 +167,8 @@ pub(crate) fn kind_of(name: &str) -> FileKind {
         FileKind::Md
     } else if l.ends_with(".csv") {
         FileKind::Csv
+    } else if l.ends_with(".canvas") {
+        FileKind::Canvas
     } else {
         FileKind::Other
     }
@@ -249,6 +255,8 @@ fn key(src: usize, parts: &[String]) -> String {
 
 enum Body {
     Md(String),
+    /// A `.canvas` file's JSON.
+    Canvas(String),
     Csv(Vec<Vec<String>>),
     Folder,
 }
@@ -458,6 +466,25 @@ impl Planner<'_> {
         ix
     }
 
+    /// A page for the `.canvas` file `rel`. A canvas a Folio export wrote next to its page (the page's
+    /// Markdown already carries the canvas whole) is not read again, unless it is in a vault or was
+    /// chosen on its own.
+    fn add_canvas(&mut self, s: usize, src: &Source, rel: &[String], parent: Option<usize>) -> Option<usize> {
+        let name = rel.last()?.clone();
+        let mut abs = src.root.clone();
+        abs.extend(rel);
+        let text = self.read_text(&abs, &name)?;
+        if src.obsidian.is_none() && !src.single && crate::jsoncanvas::is_folio_export(&text) {
+            return None;
+        }
+        let stem = stem_of(&name).to_string();
+        let ix = self.add_simple(s, &stem, rel[..rel.len() - 1].to_vec(), Body::Canvas(text), parent);
+        self.index.by_path.insert(key(s, rel), ix);
+        // `[[Tablero.canvas]]` from anywhere in the vault.
+        self.index.by_stem.entry(name.to_lowercase()).or_insert(ix);
+        Some(ix)
+    }
+
     /// A section at the top (a Notion teamspace).
     fn add_section(&mut self, s: usize, title: &str, dir: Vec<String>) -> usize {
         let ix = self.add_simple(s, title, dir, Body::Folder, None);
@@ -475,6 +502,7 @@ impl Planner<'_> {
         let here = |p: &Vec<String>| p.len() == depth && p[..dir.len()] == *dir;
         let mds: Vec<Vec<String>> = src.files.iter().filter(|(p, k)| *k == FileKind::Md && here(p) && !self.done.contains(&key(s, p))).map(|(p, _)| p.clone()).collect();
         let csvs: Vec<Vec<String>> = src.files.iter().filter(|(p, k)| *k == FileKind::Csv && here(p)).map(|(p, _)| p.clone()).collect();
+        let canvases: Vec<Vec<String>> = src.files.iter().filter(|(p, k)| *k == FileKind::Canvas && here(p)).map(|(p, _)| p.clone()).collect();
         let mut subdirs: Vec<Vec<String>> = Vec::new();
         let mut through: Vec<Vec<String>> = Vec::new();
         for d in src.dirs.iter().filter(|p| here(p)) {
@@ -563,6 +591,11 @@ impl Planner<'_> {
             if let Some(d) = pair(&base, &used_dirs, &shared_db) {
                 used_dirs.push(d.last().unwrap().to_lowercase());
                 self.folder(s, src, &d, Some(ix), progress)?;
+            }
+        }
+        for rel in canvases {
+            if self.add_canvas(s, src, &rel, parent).is_some() {
+                progress.step();
             }
         }
         for d in subdirs {
@@ -769,8 +802,9 @@ impl Links<'_> {
                     return Some(self.page(ix));
                 }
             }
-            // A Notion page that is not imported is not a file to attach.
-            if self.notion && p.last().is_some_and(|n| kind_of(n) != FileKind::Other) {
+            // A Notion page that is not imported is not a file to attach, nor is a canvas that was
+            // not imported (a Folio export's: the page carries it).
+            if (self.notion || p.last().is_some_and(|n| kind_of(n) == FileKind::Canvas)) && p.last().is_some_and(|n| kind_of(n) != FileKind::Other) {
                 continue;
             }
             if let Some(t) = self.asset(p) {
@@ -1019,6 +1053,9 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 FileKind::Md => {
                     pl.add_md(s, src, &rel, wrapper);
                 }
+                FileKind::Canvas => {
+                    pl.add_canvas(s, src, &rel, wrapper);
+                }
                 _ => {
                     let mut abs = src.root.clone();
                     abs.extend(&rel);
@@ -1112,6 +1149,9 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 report.approximations.merge(parsed.notes);
                 let mut blocks = parsed.blocks;
                 let mut refs = parsed.refs;
+                for b in blocks.iter_mut().filter(|b| b.kind == "canvas") {
+                    remap_canvas_pages(b, &index.old_ids);
+                }
                 let mut marks = if src.obsidian.is_some() { obsidian::strip_anchors(&mut blocks, &mut refs) } else { Vec::new() };
                 // Notion (and many notes) start with the title as a heading (any capitalisation: «nota.md» → «# Nota»).
                 if !p.has_fm_title && blocks.first().is_some_and(|b| b.kind == "h1" && crate::inline::plain(&b.text).trim().to_lowercase() == p.title.trim().to_lowercase()) {
@@ -1132,6 +1172,47 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                     }
                 }
                 (blocks, refs)
+            }
+            Body::Canvas(text) => {
+                let src = &sources[p.src];
+                let links = std::cell::RefCell::new(Links { s: p.src, src, dir: &p.dir, index: &index, plans: &ids, assets: &mut assets, notion: false, vault: src.obsidian.as_ref() });
+                let refs = std::cell::RefCell::new(Vec::new());
+                let resolve = |path: &str| -> crate::jsoncanvas::Resolved {
+                    use crate::jsoncanvas::Resolved;
+                    let parts: Vec<&str> = path.split(['/', '\\']).filter(|c| !c.is_empty()).collect();
+                    let Some(name) = parts.last().map(|n| n.to_string()) else { return Resolved::Missing };
+                    match links.borrow_mut().resolve(path, true) {
+                        Target::Page(id) => Resolved::Page { title: ids.iter().find(|(i, _)| *i == id).map(|(_, t)| t.clone()).unwrap_or_default(), id },
+                        Target::Asset { address, hash } => {
+                            if let Some(h) = hash {
+                                refs.borrow_mut().push((h, 0));
+                            }
+                            let mut abs = src.root.clone();
+                            abs.extend(&parts);
+                            let size = fs::metadata(&abs).ok().map(|m| m.len());
+                            Resolved::Attachment { image: crate::mdin::media_kind(&name) == "image", path: address, name, size }
+                        }
+                        _ => Resolved::Missing,
+                    }
+                };
+                match crate::jsoncanvas::from_json_canvas(&text, &resolve) {
+                    Ok(c) => {
+                        report.canvases += 1;
+                        for m in &c.missing {
+                            report.skipped.add("Archivos de lienzos que no estaban en la bóveda (la tarjeta lo dice)", Some(m));
+                        }
+                        let mut extra = Map::new();
+                        // Like Obsidian: the canvas is the whole page.
+                        extra.insert("fullPage".into(), Value::Bool(true));
+                        let block = Block { id: String::new(), kind: "canvas".into(), text: c.canvas, depth: 0, checked: None, extra };
+                        (vec![block], refs.into_inner())
+                    }
+                    Err(e) => {
+                        folio_log::warn("import: a .canvas file could not be read", &[("error", folio_log::err(&e))]);
+                        report.skipped.add("Lienzos (.canvas) que no se pudieron leer", Some(&p.title));
+                        (Vec::new(), Vec::new())
+                    }
+                }
             }
             Body::Csv(rows) => {
                 // A Notion database becomes a database block; the row pages stay as its subpages.
@@ -1190,6 +1271,22 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     }
     let wrappers = wrappers.iter().map(|&w| plans[w].id.clone()).collect();
     Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, fixups, t0 })
+}
+
+/// A canvas of a Folio export: its page cards point at the pages' new ids.
+fn remap_canvas_pages(b: &mut Block, old: &HashMap<String, String>) {
+    use folio_core::canvas::{CanvasData, NodeType};
+    let Ok(mut d) = CanvasData::parse(&b.text) else { return };
+    let mut changed = false;
+    for n in d.nodes.iter_mut().filter(|n| n.ty == NodeType::Page) {
+        if let Some(new) = n.page_id().and_then(|id| old.get(id)).cloned() {
+            n.set_ex("pageId", Some(new));
+            changed = true;
+        }
+    }
+    if changed {
+        b.text = d.encode();
+    }
 }
 
 /// An image block (or a file link) that points at an imported file the block kind does not fit: `![[doc.pdf]]`

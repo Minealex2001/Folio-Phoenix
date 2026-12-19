@@ -108,6 +108,8 @@ pub enum CanvasEvent {
     PasteImage { bytes: Vec<u8>, at: (f64, f64) },
     /// Image nodes pasted in: the block now uses these pictures too.
     UsesImages(Vec<String>),
+    /// A `[[link]]` to a page that did not exist: this page was made for it (open it).
+    PageCreated(String),
 }
 
 pub(crate) enum Gesture {
@@ -140,6 +142,14 @@ pub enum Popup {
     PagePick,
     /// Type the address of a new link card.
     LinkUrl,
+}
+
+/// A page card edited in place: the page's live view laid over the card.
+pub(crate) struct PageEdit {
+    /// The card.
+    pub id: String,
+    pub view: Entity<crate::page_embed::PageEmbedView>,
+    _sub: Subscription,
 }
 
 pub(crate) struct TextEdit {
@@ -193,6 +203,13 @@ pub struct CanvasView {
     pub(crate) gesture: Option<Gesture>,
     space: bool,
     pub(crate) editing: Option<TextEdit>,
+    pub(crate) page_edit: Option<PageEdit>,
+    /// The page the canvas is on (a page card of it is a loop).
+    pub(crate) host_page: Option<String>,
+    /// Links drawn in cards (window coordinates, address), from the last paint.
+    pub(crate) link_hits: Vec<(Bounds<Pixels>, String)>,
+    /// A `[[link]]` to no page was clicked: its title and where (view coordinates), to offer creating it.
+    pub(crate) missing_link: Option<(String, (f64, f64))>,
     pub(crate) search: Option<SearchState>,
     pub(crate) popup: Option<Popup>,
     pub(crate) popup_epoch: usize,
@@ -265,6 +282,10 @@ impl CanvasView {
             gesture: None,
             space: false,
             editing: None,
+            page_edit: None,
+            host_page: None,
+            link_hits: Vec::new(),
+            missing_link: None,
             search: None,
             popup: None,
             popup_epoch: 0,
@@ -355,6 +376,7 @@ impl CanvasView {
             self.full = full;
             if !full {
                 self.commit_edit(cx);
+                self.end_page_edit(cx);
                 self.gesture = None;
                 self.popup = None;
                 self.search = None;
@@ -576,7 +598,7 @@ impl CanvasView {
     // ------------------------------------------------------------------ operations from the bars
 
     pub(crate) fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.editing.is_some() || self.read_only() {
+        if self.typing() || self.read_only() {
             return;
         }
         self.gesture = None;
@@ -587,7 +609,7 @@ impl CanvasView {
     }
 
     pub(crate) fn redo(&mut self, cx: &mut Context<Self>) {
-        if self.editing.is_some() || self.read_only() {
+        if self.typing() || self.read_only() {
             return;
         }
         self.gesture = None;
@@ -905,6 +927,10 @@ impl CanvasView {
         if self.editing.is_some() {
             self.commit_edit(cx);
         }
+        self.end_page_edit(cx);
+        if self.missing_link.take().is_some() {
+            cx.notify();
+        }
         if self.popup.take().is_some() {
             cx.notify();
         }
@@ -1023,13 +1049,53 @@ impl CanvasView {
         self.side_handles(n).into_iter().filter(|(side, _)| top_free || *side != Side::Top).find(|(_, q)| ((q.0 - s.0).powi(2) + (q.1 - s.1).powi(2)).sqrt() <= 9.).map(|(side, _)| (n.id.clone(), side))
     }
 
-    /// Double click inside a page card's content.
-    // TODO(page-embed): when the reusable «página dentro de la página» view (`page_embed*.rs`,
-    // `PageEmbedView`) is merged, this is where the card becomes editable in place: mount that
-    // view over the card (like `render_editor` does for text) instead of this notice. Until then
-    // the card is a live, read-only preview and its title opens the page.
-    pub(crate) fn edit_page_inside(&mut self, _id: &str, cx: &mut Context<Self>) {
-        self.flash("Para editarla, ábrela: doble clic en su título", cx);
+    /// Text is being typed somewhere in the canvas (a node, a label or a page card).
+    pub(crate) fn typing(&self) -> bool {
+        self.editing.is_some() || self.page_edit.is_some()
+    }
+
+    /// Double click inside a page card's content: the page's live view goes over the card and the
+    /// caret into it. Escape or a click outside ends it.
+    pub(crate) fn edit_page_inside(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::page_embed::{EmbedEvent, EmbedOptions, PageEmbedView};
+        let Some(page_id) = self.doc.data.node(id).and_then(|n| n.page_id()).map(str::to_string) else { return };
+        if self.writer.is_none() || !matches!(self.pages.get(&page_id), Some(crate::canvas_cards::PageCard::Ready(_))) {
+            self.flash("Esta página no se puede editar aquí: doble clic en su título para abrirla", cx);
+            return;
+        }
+        self.end_page_edit(cx);
+        let spec = crate::page_embed_data::EmbedSpec::for_page(&page_id, &crate::page_embed_data::Part::Whole).encode();
+        let ancestors = self.host_page.iter().cloned().collect();
+        let (writer, dir, locked) = (self.writer.clone(), self.dir.clone(), self.locked);
+        let view = cx.new(|cx| {
+            let mut v = PageEmbedView::new(&spec, EmbedOptions { block_menu: false, clip: false }, ancestors, writer, window, cx);
+            v.set_dir(dir, window, cx);
+            v.set_host_locked(locked, cx);
+            v.focus_start(window, cx);
+            v
+        });
+        let sub = cx.subscribe(&view, |v, _, ev: &EmbedEvent, cx| match ev {
+            EmbedEvent::Done => v.end_page_edit(cx),
+            EmbedEvent::Open { page_id, .. } => {
+                let id = page_id.clone();
+                v.end_page_edit(cx);
+                cx.emit(CanvasEvent::OpenPage(id));
+            }
+            EmbedEvent::Notice(m) => v.flash(m.clone(), cx),
+            _ => cx.notify(),
+        });
+        self.page_edit = Some(PageEdit { id: id.to_string(), view, _sub: sub });
+        crate::diag::debug("canvas: page card edited in place", &[]);
+        cx.notify();
+    }
+
+    /// Stop editing a page card; the card shows the page as it is now.
+    pub(crate) fn end_page_edit(&mut self, cx: &mut Context<Self>) {
+        if self.page_edit.take().is_some() {
+            crate::diag::debug("canvas: page card editing ended", &[]);
+            self.poll_pages(true, cx);
+            cx.notify();
+        }
     }
 
     /// The check box of a to-do block was clicked: tick or untick it (one undo step).
@@ -1042,6 +1108,14 @@ impl CanvasView {
 
     fn press_select(&mut self, ev: &MouseDownEvent, s: (f64, f64), p: (f64, f64), shift: bool, window: &mut Window, cx: &mut Context<Self>) {
         let slop = 5. / self.cam.scale;
+        // A link in a card's Markdown (`[[page]]`, a page mention, a web address): a click follows it.
+        if !shift
+            && ev.click_count == 1
+            && let Some(url) = self.link_at(ev.position)
+        {
+            self.follow_link(&url, s, cx);
+            return;
+        }
         // The check box of a to-do block: a click ticks it, without selecting or moving the node.
         if !shift
             && let Some(id) = self.doc.node_at(p, slop)
@@ -1093,7 +1167,7 @@ impl CanvasView {
                 self.select(self.doc.select_set(&id), cx);
                 let page_body = self.doc.data.node(&id).is_some_and(|n| n.ty == NodeType::Page && cv::geom::local_point(n, p).1 > n.y + paint::CARD_HEADER as f64);
                 if page_body {
-                    self.edit_page_inside(&id, cx);
+                    self.edit_page_inside(&id, window, cx);
                 } else if !self.open_card(&id, cx) {
                     self.start_edit(&id, false, false, window, cx);
                 }
@@ -1439,7 +1513,7 @@ impl CanvasView {
         if self.full {
             self.cam_auto = None;
         }
-        if !self.full || self.editing.is_some() {
+        if !self.full || self.typing() {
             return;
         }
         if self.search.as_ref().is_some_and(|s| s.editor.focus_handle(cx).is_focused(window)) {
@@ -1698,6 +1772,7 @@ impl CanvasView {
         self.raster.borrow_mut().begin_frame();
         let t_paint = Instant::now();
         busy |= paint::paint_scene(&scene, bounds, &pal, window, cx);
+        self.link_hits = paint::take_links();
         self.raster.borrow_mut().drop_unused(window);
         if self.full {
             self.paint_live(bounds, &pal, window);
@@ -1715,7 +1790,7 @@ impl CanvasView {
                 Tool::Pen | Tool::Marker | Tool::Shape | Tool::Frame | Tool::Connector | Tool::Eraser => CursorStyle::Crosshair,
                 _ if matches!(self.gesture, Some(Gesture::Link { .. })) => CursorStyle::Crosshair,
                 _ if matches!(self.gesture, Some(Gesture::Move { moved: true, .. })) => CursorStyle::ClosedHand,
-                _ if self.hover.is_some() => CursorStyle::PointingHand,
+                _ if self.hover.is_some() || self.link_under_pointer().is_some() => CursorStyle::PointingHand,
                 _ => CursorStyle::Arrow,
             }
         };

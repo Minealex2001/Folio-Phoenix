@@ -108,7 +108,7 @@ enum Phase {
 
 /// A file that enters an open notebook as a page (anything else is a notebook of its own).
 fn loose_page(p: &std::path::Path) -> bool {
-    p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["md", "markdown", "txt", "csv"].contains(&e.to_ascii_lowercase().as_str()))
+    p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["md", "markdown", "txt", "csv", "canvas"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// A running old-notebook migration, shared with its worker thread.
@@ -601,6 +601,9 @@ impl ImpexView {
                         if r.obsidian {
                             lines.push("Reconocido como bóveda de Obsidian.".into());
                             lines.extend(r.vault_notes.iter().cloned());
+                        }
+                        if r.canvases > 0 {
+                            lines.push(format!("{} lienzo{} (.canvas), cada uno en su página.", r.canvases, if r.canvases == 1 { "" } else { "s" }));
                         }
                         tally_lines("Lo que se importó de forma aproximada:", &r.approximations, &mut lines);
                         tally_lines("Lo que no se importó:", &r.skipped, &mut lines);

@@ -204,6 +204,10 @@ pub(crate) struct PageLinks<'a> {
     /// Block ids a `pageEmbed` points at.
     embedded: &'a std::collections::HashSet<String>,
     pub(crate) notes: &'a mut Tally,
+    /// Markdown: canvas blocks go to `<stem>.canvas` files next to the page (`None`: other formats).
+    stem: Option<&'a str>,
+    /// The `.canvas` files of this page: path from the export root, JSON.
+    canvases: Vec<(Vec<String>, String)>,
 }
 
 impl crate::mdout::Links for PageLinks<'_> {
@@ -212,6 +216,40 @@ impl crate::mdout::Links for PageLinks<'_> {
     }
     fn page(&self, id: &str) -> Option<String> {
         self.pages.get(id).map(|p| relative(self.dir, p))
+    }
+    fn canvas(&mut self, text: &str) -> Option<String> {
+        use folio_core::canvas::NodeType;
+        let stem = self.stem?;
+        let pages = self.pages;
+        let assets = std::cell::RefCell::new(&mut *self.assets);
+        // Paths in a JSON Canvas go from the vault's root.
+        let file_of = |n: &folio_core::canvas::Node| -> Option<String> {
+            let p = match n.ty {
+                NodeType::Page => pages.get(n.page_id()?)?.clone(),
+                NodeType::Image => assets.borrow_mut().path_of(n.image_url.as_deref()?)?,
+                NodeType::File => assets.borrow_mut().path_of(n.ex("file")?)?,
+                _ => return None,
+            };
+            Some(p.join("/"))
+        };
+        let out = match crate::jsoncanvas::to_json_canvas(text, &file_of) {
+            Ok(o) => o,
+            Err(_) => return None,
+        };
+        if out.as_text > 0 {
+            self.notes.add("Lienzos en .canvas: las formas y los bloques de Folio van como tarjetas de texto (la página conserva el lienzo entero)", None);
+        }
+        if out.strokes_left_out > 0 {
+            self.notes.add("Lienzos en .canvas: los trazos a mano no caben en JSON Canvas (la página conserva el lienzo entero)", None);
+        }
+        // ponytail: `<stem> 2.canvas` could meet the canvas of a page called «<stem> 2»; rare enough.
+        let n = self.canvases.len();
+        let name = if n == 0 { format!("{stem}.canvas") } else { format!("{stem} {}.canvas", n + 1) };
+        let mut rel = self.dir.to_vec();
+        rel.push(name);
+        let shown = rel.join("/");
+        self.canvases.push((rel, out.json));
+        Some(shown)
     }
     fn asset(&mut self, address: &str) -> Option<String> {
         match self.assets.path_of(address) {
@@ -395,7 +433,8 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
             if opts.format != ExportFormat::Markdown && blocks.iter().any(|b| b.kind == "pageEmbed") {
                 blocks = crate::obsidian::expand_embeds(store, blocks, &mut vec![e.id.clone()]);
             }
-            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, notes: &mut notes };
+            let stem = (opts.format == ExportFormat::Markdown).then_some(e.stem.as_str());
+            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, notes: &mut notes, stem, canvases: Vec::new() };
             let bytes: Vec<u8> = match opts.format {
                 ExportFormat::Markdown => {
                     let mut fm: Vec<(String, Value)> = vec![("title".into(), Value::String(e.title.clone())), ("id".into(), Value::String(e.id.clone()))];
@@ -444,9 +483,15 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
                     crate::pdf::page(pdf_fonts.as_ref().unwrap(), &e.title, &blocks, &mut links)?
                 }
             };
+            let canvases = std::mem::take(&mut links.canvases);
             let mut rel = prefix.clone();
             rel.extend(pages[&e.id].iter().cloned());
             rep.bytes += sink.write(&rel, &mut bytes.as_slice())?;
+            for (p, json) in canvases {
+                let mut rel = prefix.clone();
+                rel.extend(p);
+                rep.bytes += sink.write(&rel, &mut json.as_bytes())?;
+            }
             rep.pages += 1;
             rep.blocks += blocks.len();
             note_kinds(&blocks, opts.format, &mut rep.approximations);
@@ -494,7 +539,7 @@ fn note_kinds(blocks: &[Block], f: ExportFormat, t: &mut Tally) {
             (ExportFormat::Markdown, "meeting_note") => "Reuniones: transcripción legible + datos completos en un comentario folio",
             (ExportFormat::Markdown, "database") => "Bases de datos: tabla legible de la vista activa + datos completos en un comentario folio",
             (_, "database") => "Bases de datos: tabla de la vista activa (sin filtros; fórmulas y rollups calculados)",
-            (ExportFormat::Markdown, "canvas") => "Lienzos: dibujo como imagen SVG (sin las fotos de dentro) y datos completos en un comentario folio",
+            (ExportFormat::Markdown, "canvas") => "Lienzos: un archivo .canvas junto a la página (JSON Canvas, se abre en Obsidian) y datos completos en un comentario folio",
             (ExportFormat::Markdown, "toggle") => "Desplegables escritos como listas",
             (ExportFormat::Markdown, "callout") => "Avisos escritos como «> [!NOTE]»",
             (_, "kanban") => "Tableros Kanban mostrados como nota (las tarjetas aparecen como tareas)",

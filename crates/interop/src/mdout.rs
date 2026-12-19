@@ -26,6 +26,11 @@ pub trait Links {
     fn embedded_block(&self, _block_id: &str) -> bool {
         false
     }
+    /// A canvas block written as a JSON Canvas file next to the page: the name to embed with
+    /// `![[…]]` (Obsidian's way). `None`: drawn as a picture in the Markdown.
+    fn canvas(&mut self, _text: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Rewrites made while writing one block: written destination → original address.
@@ -259,7 +264,10 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
         "kanban" => ("*Tablero Kanban: las tarjetas son las tareas de esta página.*".into(), None),
         "drive" => (drive_md(&b.text, rw), None),
         "column_list" | "template_button" => (composite_md(b, rw), None),
-        "canvas" => (crate::canvas::markdown(&b.text), None),
+        "canvas" => match rw.links.canvas(&b.text) {
+            Some(name) => (format!("![[{name}]]"), None),
+            None => (crate::canvas::markdown(&b.text), None),
+        },
         "meeting_note" => (meeting_md(b), None),
         "pageEmbed" => (page_embed_md(b, rw), None),
         "toc" => ("*Índice de la página*".into(), None),

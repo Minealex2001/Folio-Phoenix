@@ -83,7 +83,7 @@ struct BusGlobal(Entity<Bus>);
 
 impl Global for BusGlobal {}
 
-fn bus(cx: &mut App) -> Entity<Bus> {
+pub(crate) fn bus(cx: &mut App) -> Entity<Bus> {
     if let Some(b) = cx.try_global::<BusGlobal>() {
         return b.0.clone();
     }
@@ -179,6 +179,8 @@ pub struct PageEmbedView {
     doc: Option<(Entity<CompositeView>, Subscription)>,
     children: HashMap<String, (Entity<PageEmbedView>, Subscription)>,
     editing: bool,
+    /// Put the caret in the page as soon as it is loaded ([`PageEmbedView::focus_start`]).
+    focus_on_load: bool,
     picker: Option<Picker>,
     menu_at: Option<Point<Pixels>>,
     menu_presence: Presence,
@@ -233,6 +235,7 @@ impl PageEmbedView {
             doc: None,
             children: HashMap::new(),
             editing: false,
+            focus_on_load: false,
             picker: None,
             menu_at: None,
             menu_presence: Presence::new(false),
@@ -306,6 +309,18 @@ impl PageEmbedView {
 
     pub fn is_editing(&self) -> bool {
         self.editing
+    }
+
+    /// Start editing inside: the caret goes to the page's first block (now, or once it is loaded).
+    pub fn focus_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.doc {
+            Some((d, _)) if self.editable() => {
+                let d = d.clone();
+                d.update(cx, |d, cx| d.focus_first(window, cx));
+            }
+            Some(_) => self.locked_notice(cx),
+            None => self.focus_on_load = true,
+        }
     }
 
     /// Put the caret in the picker's search (a new embed made from `/`).
@@ -400,6 +415,9 @@ impl PageEmbedView {
                 crate::diag::debug("page-embed: loaded", &[("blocks", self.page.len().into())]);
                 if self.target == Target::Ready {
                     self.cut_part(window, cx);
+                    if std::mem::take(&mut self.focus_on_load) {
+                        self.focus_start(window, cx);
+                    }
                 }
             }
         }

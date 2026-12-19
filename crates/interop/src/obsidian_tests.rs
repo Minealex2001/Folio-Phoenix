@@ -175,3 +175,94 @@ fn a_zipped_vault_and_plain_folders_are_told_apart() {
     assert_eq!(s2.page_tree().unwrap().iter().find(|e| e.meta.title == "Carpeta").unwrap().meta.extra.get("isFolder"), Some(&json!(true)));
     assert_eq!(blocks_of(&s2, "n").1[0].text, "x ==y== #t");
 }
+
+/// A vault canvas: text, a note, a picture, a link, a group, a missing file, and edges with sides,
+/// ends, colours and labels. Imported as a full-page canvas; exported as `.canvas` next to its page.
+#[test]
+fn vault_canvas_imports_and_round_trips() {
+    use folio_core::canvas::{CanvasData, NodeType};
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path().join("Bóveda");
+    w(&v, ".obsidian/app.json", b"{}");
+    w(&v, "Notas/Idea.md", b"Una idea.\n");
+    w(&v, "media/foto.png", b"\x89PNG x");
+    w(&v, "Inicio.md", b"Mira el tablero:\n\n![[Tablero.canvas]]\n");
+    w(
+        &v,
+        "Mapas/Tablero.canvas",
+        br###"{"nodes":[
+ {"id":"g","type":"group","x":0,"y":0,"width":700,"height":500,"label":"Grupo","color":"4"},
+ {"id":"t","type":"text","x":20,"y":40,"width":200,"height":120,"text":"**Hola** [[Idea]]","color":"1"},
+ {"id":"n","type":"file","x":260,"y":40,"width":300,"height":300,"file":"Notas/Idea.md"},
+ {"id":"i","type":"file","x":20,"y":200,"width":200,"height":150,"file":"media/foto.png"},
+ {"id":"l","type":"link","x":800,"y":0,"width":280,"height":200,"url":"https://jsoncanvas.org"},
+ {"id":"m","type":"file","x":800,"y":300,"width":200,"height":100,"file":"Nada.md"}
+],"edges":[
+ {"id":"e1","fromNode":"t","fromSide":"right","toNode":"n","toSide":"left","label":"ver","color":"#123456"},
+ {"id":"e2","fromNode":"n","toNode":"l","fromEnd":"arrow","toEnd":"none","color":"2"}
+]}"###,
+    );
+    let mut s = Store::create(dir.path().join("c.folio"), StoreOptions::default()).unwrap();
+    let r = import(&mut s, &ImportOptions { sources: vec![v.clone()], temp_dir: Some(dir.path().to_path_buf()), ..Default::default() }, &Progress::new()).unwrap();
+    assert_eq!(r.canvases, 1);
+    assert!(r.skipped.lines().join("\n").contains("Nada.md"), "{:?}", r.skipped.lines());
+    let (idea_id, _) = blocks_of(&s, "Idea");
+    let (tab_id, tab) = blocks_of(&s, "Tablero");
+    assert_eq!(tab.len(), 1);
+    assert_eq!(tab[0].kind, "canvas");
+    assert_eq!(tab[0].extra.get("fullPage"), Some(&json!(true)));
+    let d = CanvasData::parse(&tab[0].text).unwrap();
+    let node = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap_or_else(|| panic!("node {id}"));
+    assert_eq!(node("n").ty, NodeType::Page);
+    assert_eq!(node("n").page_id(), Some(idea_id.as_str()));
+    assert_eq!(node("i").ty, NodeType::Image);
+    assert!(node("i").image_url.as_deref().unwrap().starts_with("attachments/"), "{:?}", node("i").image_url);
+    assert_eq!(node("g").ty, NodeType::Frame);
+    assert_eq!(node("g").text, "Grupo");
+    assert_eq!(node("l").ty, NodeType::Link);
+    assert_eq!(d.edges.len(), 2);
+    let e1 = d.edges.iter().find(|e| e.id == "e1").unwrap();
+    assert_eq!(e1.label, "ver");
+    assert!(e1.from_side().is_some() && e1.to_side().is_some());
+    assert_eq!(d.edges.iter().find(|e| e.id == "e2").unwrap().arrows(), (true, false));
+    // The canvas page is under its folder; the note's `![[Tablero.canvas]]` shows that page.
+    let (_, inicio) = blocks_of(&s, "Inicio");
+    assert!(inicio.iter().any(|b| b.kind == "pageEmbed" && embed(b)["pageId"] == json!(tab_id)), "{inicio:#?}");
+    assert_eq!(s.list_attachments().unwrap().len(), 1);
+
+    // Export: `Tablero.canvas` next to `Tablero.md`, embedded with `![[…]]`, paths from the root.
+    let out = dir.path().join("md");
+    let rep = export(&s, &ExportOptions { format: ExportFormat::Markdown, scope: ExportScope::Notebook, dest: out.clone(), zip: false, notebook_name: "x".into() }, &Progress::new()).unwrap();
+    let md = std::fs::read_to_string(find(&rep.output, "Tablero.md")).unwrap();
+    assert!(md.contains("![[Mapas/Tablero.canvas]]"), "{md}");
+    let json_file = find(&rep.output, "Tablero.canvas");
+    let jc: Value = serde_json::from_str(&std::fs::read_to_string(&json_file).unwrap()).unwrap();
+    let files: Vec<&str> = jc["nodes"].as_array().unwrap().iter().filter_map(|n| n["file"].as_str()).collect();
+    assert!(files.contains(&"Notas/Idea.md"), "{files:?}");
+    assert!(files.iter().any(|f| f.starts_with("adjuntos/")), "{files:?}");
+
+    // Folio export imported again: the canvas comes back once, inline in its page (the `.canvas`
+    // next to it is not a second page).
+    let mut again = Store::create(dir.path().join("c2.folio"), StoreOptions::default()).unwrap();
+    let r2 = import(&mut again, &ImportOptions { sources: vec![rep.output.clone()], temp_dir: Some(dir.path().to_path_buf()), ..Default::default() }, &Progress::new()).unwrap();
+    assert_eq!(r2.canvases, 0);
+    assert_eq!(again.page_tree().unwrap().iter().filter(|e| e.meta.title == "Tablero").count(), 1);
+    let (_, tab2) = blocks_of(&again, "Tablero");
+    let c2 = tab2.iter().find(|b| b.kind == "canvas").expect("canvas back");
+    let d2 = CanvasData::parse(&c2.text).unwrap();
+    assert_eq!(d2.nodes.len(), d.nodes.len());
+    let (idea2, _) = blocks_of(&again, "Idea");
+    assert!(d2.nodes.iter().any(|n| n.page_id() == Some(idea2.as_str())), "page card points at the new page");
+
+    // The exported `.canvas` in a vault (opened in Obsidian): read as a canvas page again.
+    w(&rep.output, ".obsidian/app.json", b"{}");
+    let mut third = Store::create(dir.path().join("c3.folio"), StoreOptions::default()).unwrap();
+    let r3 = import(&mut third, &ImportOptions { sources: vec![rep.output.clone()], temp_dir: Some(dir.path().to_path_buf()), ..Default::default() }, &Progress::new()).unwrap();
+    assert_eq!(r3.canvases, 1);
+    let tree3 = third.page_tree().unwrap();
+    let idea3 = tree3.iter().find(|e| e.meta.title == "Idea").unwrap().meta.id.clone();
+    let canvas_page = tree3.iter().filter(|e| e.meta.title == "Tablero").find(|e| third.load_blocks(&e.meta.id).unwrap().iter().any(|b| b.extra.get("fullPage").is_some())).expect("canvas page");
+    let d3 = CanvasData::parse(&third.load_blocks(&canvas_page.meta.id).unwrap()[0].text).unwrap();
+    assert!(d3.nodes.iter().any(|n| n.page_id() == Some(idea3.as_str())));
+    assert!(d3.nodes.iter().any(|n| n.ty == NodeType::Image && n.image_url.as_deref().is_some_and(|u| u.starts_with("attachments/"))));
+}
