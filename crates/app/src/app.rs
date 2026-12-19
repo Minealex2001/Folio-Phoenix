@@ -126,6 +126,10 @@ pub struct SidebarRow {
     pub folder: bool,
     /// «Ancho completo» (`fullWidth`): the page opens at its width without waiting for its meta.
     pub full_width: bool,
+    /// A section of the notebook (`isSection`, `folio_store::sections`): a header in the tree whose children
+    /// are its pages. Its `folder` is set too, so everything that treats folders as «no editor, opens in the
+    /// tree» treats it the same way.
+    pub section: bool,
 }
 
 impl SidebarRow {
@@ -135,16 +139,26 @@ impl SidebarRow {
 }
 
 fn rows_from(tree: Vec<PageTreeEntry>) -> Vec<SidebarRow> {
-    tree.into_iter()
-        .map(|e| SidebarRow {
-            id: e.meta.id,
-            title: e.meta.title.into(),
-            folder: e.meta.extra.get("isFolder").and_then(|v| v.as_bool()).unwrap_or(false),
-            full_width: e.meta.extra.get("fullWidth").and_then(|v| v.as_bool()).unwrap_or(false),
-            emoji: e.meta.emoji.filter(|s| !s.trim().is_empty()).map(Into::into),
-            depth: e.depth,
+    let flag = |e: &PageTreeEntry, k: &str| e.meta.extra.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let rows: Vec<SidebarRow> = tree
+        .into_iter()
+        .map(|e| {
+            let section = e.depth == 0 && flag(&e, "isSection");
+            SidebarRow {
+                folder: section || flag(&e, "isFolder"),
+                full_width: flag(&e, "fullWidth"),
+                section,
+                id: e.meta.id,
+                title: e.meta.title.into(),
+                emoji: e.meta.emoji.filter(|s| !s.trim().is_empty()).map(Into::into),
+                depth: e.depth,
+            }
         })
-        .collect()
+        .collect();
+    // Pages left at the top outside any section (restored from the trash…) come before the sections.
+    let order = tree::loose_first(&rows.iter().map(|r| r.depth).collect::<Vec<_>>(), |ix| rows[ix].section);
+    let mut slots: Vec<Option<SidebarRow>> = rows.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|ix| slots[ix].take()).collect()
 }
 
 /// Where a page opens.
@@ -161,8 +175,10 @@ pub enum MenuKind {
     Notebooks,
     /// Context menu of a tree row (page id).
     Tree(String),
-    /// The «+» of the «Notas» header: a page or a folder at the root.
+    /// The «+» of the «Notas» header: a page or a folder at the root, or a section.
     TreeNew,
+    /// The «…» (or right click) of a section's header (its page id).
+    Section(String),
     BlockType,
     /// The «⋯» over the page: undo, redo, its panels.
     PageMore,
@@ -215,13 +231,18 @@ pub struct FolioApp {
     pub(crate) rows: Vec<SidebarRow>,
     /// Nesting level of every row (for the tree maths).
     pub(crate) depths: Vec<u32>,
-    /// Rows whose children are shown.
+    /// Rows whose children are shown, except for sections: a section starts open, and being here means it
+    /// is folded (one remembered set for both, `tree_state.rs`). Open or fold rows with `expand_id` and
+    /// `toggle_row`, read with `row_expanded`.
     pub(crate) expanded: HashSet<String>,
     /// What the notebook has stored as open rows (`tree_state.rs`); `None` while no notebook's tree is
     /// tracked (nothing is written then).
     pub(crate) expanded_stored: Option<Vec<String>>,
     /// Rows currently shown in the sidebar (indices into `rows`).
     pub(crate) visible: Vec<usize>,
+    /// The lines of the sidebar's list: the visible rows plus, with sections, the hints of empty sections
+    /// and «Nueva sección» (`tree::items`). Scroll positions and the fold animation count these.
+    pub(crate) items: Vec<tree::Item>,
     /// The row of the open page (and the one the keyboard moves).
     pub(crate) selected: Option<usize>,
     pub(crate) sidebar_scroll: UniformListScrollHandle,
@@ -469,6 +490,7 @@ impl FolioApp {
             expanded: HashSet::new(),
             expanded_stored: None,
             visible: Vec::new(),
+            items: Vec::new(),
             selected: None,
             sidebar_scroll: UniformListScrollHandle::new(),
             sidebar_message: None,
@@ -645,6 +667,7 @@ impl FolioApp {
             depth: 0,
             folder: false,
             full_width: false,
+            section: false,
         }];
         self.rows_changed();
         self.selected = Some(0);
@@ -844,8 +867,44 @@ impl FolioApp {
     pub(crate) fn recompute_visible(&mut self) {
         let rows = &self.rows;
         let expanded = &self.expanded;
-        self.visible = tree::visible_rows(&self.depths, |ix| expanded.contains(&rows[ix].id));
+        let open = |ix: usize| expanded.contains(&rows[ix].id) != rows[ix].section;
+        self.visible = tree::visible_rows(&self.depths, open);
+        self.items = tree::items(&self.depths, &self.visible, |ix| rows[ix].section, open);
         self.store_expanded();
+    }
+
+    /// The notebook has sections (`folio_store::sections`).
+    pub(crate) fn has_sections(&self) -> bool {
+        self.rows.iter().any(|r| r.section)
+    }
+
+    /// Open row `id` (unfold it if it is a section). Takes effect at the next `recompute_visible`.
+    pub(crate) fn expand_id(&mut self, id: &str) {
+        if self.rows.iter().any(|r| r.id == id && r.section) {
+            self.expanded.remove(id);
+        } else {
+            self.expanded.insert(id.to_string());
+        }
+    }
+
+    /// The indent row `ix` is drawn at: the pages of a section one level to the left of their depth (the
+    /// section's header is not an indent level), everything else at its depth.
+    pub(crate) fn shown_depth(&self, ix: usize) -> u32 {
+        let d = self.depths.get(ix).copied().unwrap_or(0);
+        let in_section = d > 0 && tree::ancestors(&self.depths, ix).first().is_some_and(|&r| self.rows[r].section);
+        d - u32::from(in_section)
+    }
+
+    /// The line of the list that shows row `ix` (if it is shown).
+    pub(crate) fn item_of_row(&self, ix: usize) -> Option<usize> {
+        self.items.iter().position(|it| matches!(it, tree::Item::Row(v) if self.visible.get(*v) == Some(&ix)))
+    }
+
+    /// Scroll the list so that row `ix` is in sight (if it is shown).
+    pub(crate) fn scroll_to_row(&self, ix: usize) {
+        if let Some(i) = self.item_of_row(ix) {
+            self.sidebar_scroll.scroll_to_item(i, gpui::ScrollStrategy::Nearest);
+        }
     }
 
     /// Write the open rows to the notebook when they changed (through the writer, after the edits
@@ -865,7 +924,7 @@ impl FolioApp {
     }
 
     pub(crate) fn row_expanded(&self, ix: usize) -> bool {
-        self.expanded.contains(&self.rows[ix].id)
+        self.expanded.contains(&self.rows[ix].id) != self.rows[ix].section
     }
 
     pub(crate) fn has_children(&self, ix: usize) -> bool {
@@ -877,10 +936,10 @@ impl FolioApp {
         if !self.expanded.remove(&row.id) {
             self.expanded.insert(row.id.clone());
         }
-        let before = self.visible.len();
+        let before = self.items.len();
         self.recompute_visible();
-        let after = self.visible.len();
-        self.tree_ui.fold = self.visible.iter().position(|&v| v == ix).filter(|_| before != after).map(|at| crate::tree_ui::Fold {
+        let after = self.items.len();
+        self.tree_ui.fold = self.item_of_row(ix).filter(|_| before != after).map(|at| crate::tree_ui::Fold {
             at,
             count: before.abs_diff(after),
             opening: after > before,
@@ -891,8 +950,18 @@ impl FolioApp {
 
     /// Expand the ancestors of row `ix` so that it is shown.
     pub(crate) fn reveal_row(&mut self, ix: usize) {
+        self.reveal(ix, true);
+    }
+
+    /// `reveal_row`, but a folded section may stay folded (`sections = false`: opening a page keeps the
+    /// sections the user folded as they are, including on every start).
+    pub(crate) fn reveal(&mut self, ix: usize, sections: bool) {
         for a in tree::ancestors(&self.depths, ix) {
-            self.expanded.insert(self.rows[a].id.clone());
+            if !sections && self.rows[a].section {
+                continue;
+            }
+            let id = self.rows[a].id.clone();
+            self.expand_id(&id);
         }
         self.recompute_visible();
     }
@@ -900,7 +969,15 @@ impl FolioApp {
     pub(crate) fn crumbs_for(&self, ix: usize) -> Vec<(String, SharedString)> {
         tree::ancestors(&self.depths, ix)
             .into_iter()
-            .map(|a| (self.rows[a].id.clone(), self.rows[a].display_title()))
+            .map(|a| {
+                let r = &self.rows[a];
+                // A section shows its icon too (it has no page header of its own).
+                let title = match (&r.emoji, r.section) {
+                    (Some(e), true) => format!("{e} {}", r.display_title()).into(),
+                    _ => r.display_title(),
+                };
+                (r.id.clone(), title)
+            })
             .collect()
     }
 
@@ -1044,10 +1121,8 @@ impl FolioApp {
         self.links.update(cx, |l, cx| l.show_page(Some(id.clone()), cx));
         self.screens.graph_panel.update(cx, |g, cx| g.show_page(Some(id.clone()), cx));
         self.selected = Some(ix);
-        self.reveal_row(ix);
-        if let Some(vix) = self.visible.iter().position(|&v| v == ix) {
-            self.sidebar_scroll.scroll_to_item(vix, gpui::ScrollStrategy::Nearest);
-        }
+        self.reveal(ix, false);
+        self.scroll_to_row(ix);
         let page_id = id.clone();
         let crumbs = self.crumbs_for(ix);
         self.page.update(cx, |p, cx| {
@@ -1144,7 +1219,7 @@ impl FolioApp {
             this.update(cx, |this, cx| match reply {
                 Ok(Ok(meta)) => {
                     if let Some(p) = &parent {
-                        this.expanded.insert(p.clone());
+                        this.expand_id(p);
                     }
                     this.reload_tree(Some(OpenAfter { id: meta.id, dest, block: None, edit_title: true }), cx)
                 }
@@ -1160,7 +1235,14 @@ impl FolioApp {
         if self.writer.is_none() {
             return;
         }
-        self.trash_target = Some((row.id.clone(), row.display_title()));
+        let (id, title, section) = (row.id.clone(), row.display_title(), row.section);
+        // A section asks where its pages go: another section first, else out of sections, else nothing to ask.
+        self.tree_ui.section_fate = section.then(|| match self.other_sections(&id).first() {
+            Some(&r) => crate::tree_ui::SectionFate::To(self.rows[r].id.clone()),
+            None if !self.section_pages(ix).is_empty() => crate::tree_ui::SectionFate::Loose,
+            None => crate::tree_ui::SectionFate::Trash,
+        });
+        self.trash_target = Some((id, title));
         let hold = tokens(cx).motion_base;
         self.trash_dialog.set(true, hold, cx);
         window.focus(&self.confirm_focus, cx);
@@ -1184,6 +1266,11 @@ impl FolioApp {
         self.trash_dialog.set(false, hold, cx);
         window.focus(&self.sidebar_focus, cx);
         let (Some(writer), Some((id, title))) = (self.writer.clone(), self.trash_target.clone()) else { return };
+        if let Some(fate) = self.tree_ui.section_fate.take() {
+            self.delete_section(&id, fate, cx);
+            cx.notify();
+            return;
+        }
         let rx = writer.trash_page(&id);
         self.op_task = Some(cx.spawn(async move |this, cx| {
             let reply = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
@@ -1215,7 +1302,16 @@ impl FolioApp {
         let titles = self
             .rows
             .iter()
-            .map(|r| (r.id.clone(), crate::search::PageLook { title: r.display_title().to_string(), emoji: r.emoji.clone(), folder: r.folder }))
+            .enumerate()
+            .map(|(ix, r)| {
+                // The section a page is in: its top-level ancestor, when that is a section.
+                let section = tree::ancestors(&self.depths, ix).first().map(|&a| &self.rows[a]).filter(|a| a.section).map(|a| match &a.emoji {
+                    Some(e) => format!("{e} {}", a.display_title()),
+                    None => a.display_title().to_string(),
+                });
+                let detail = if r.section { None } else { section };
+                (r.id.clone(), crate::search::PageLook { title: r.display_title().to_string(), emoji: r.emoji.clone(), folder: r.folder, section: detail, is_section: r.section })
+            })
             .collect();
         let quill = self.quill_available(cx);
         let view = cx.new(|cx| SearchView::new(db, titles, window, cx).offer_quill(quill));
@@ -1349,6 +1445,7 @@ impl FolioApp {
 
     // -- sidebar keyboard -------------------------------------------------------------------
 
+    /// The arrows walk the visible rows, section headers included (Enter folds or unfolds one).
     pub(crate) fn sidebar_step(&mut self, delta: isize, cx: &mut Context<Self>) {
         if self.visible.is_empty() {
             return;
@@ -1360,7 +1457,7 @@ impl FolioApp {
             .unwrap_or(-1);
         let next = (cur + delta).clamp(0, self.visible.len() as isize - 1) as usize;
         self.selected = Some(self.visible[next]);
-        self.sidebar_scroll.scroll_to_item(next, gpui::ScrollStrategy::Nearest);
+        self.scroll_to_row(self.visible[next]);
         cx.notify();
     }
 

@@ -7,6 +7,10 @@
 //! root. A drop into the page itself or one of its descendants is refused (no indicator), and so is
 //! one that would nest deeper than [`MAX_DEPTH`]. The level of a line between rows follows the
 //! pointer's x when several levels are possible (after the last child of a group).
+//!
+//! In a notebook with sections (`sections = true`): a page never goes to the top level, a section header
+//! takes the whole row as «inside» (the page goes at its end), and a dragged section only moves among the
+//! top-level rows (a line before a top-level row or after the last one).
 
 /// Deepest nesting allowed (the previous Folio stopped drawing at 64 levels).
 pub const MAX_DEPTH: u32 = 64;
@@ -31,6 +35,16 @@ pub enum Indicator {
     Line { gap: usize, depth: u32 },
     /// The visible row `v` is highlighted: the page goes inside it.
     Inside { v: usize },
+}
+
+/// What a row is, for the drop rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Page,
+    /// Takes more of the row as «inside».
+    Folder,
+    /// A section header: all of the row is «inside», and it only moves among the top-level rows.
+    Section,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,32 +153,58 @@ fn gap_depths(depths: &[u32], visible: &[usize], gap: usize) -> (u32, u32) {
     }
 }
 
+/// A page dropped inside the section at row `sec` (visible at `v`): at its end.
+pub fn inside_section(depths: &[u32], dragged: usize, v: usize, sec: usize) -> Option<DropTarget> {
+    let place = validate(depths, dragged, Placement { parent: Some(sec), after: last_child(depths, sec) })?;
+    Some(DropTarget { indicator: Indicator::Inside { v }, place })
+}
+
 /// Where a drop at the pointer lands. `y_rows`: the pointer's height in the list measured in rows
 /// (`1.5` is the middle of the second visible row; scroll already taken into account). `level`: the
-/// pointer's x measured in indent steps from the first level. `folder(r)`: whether row `r` is a folder
-/// (a folder takes the whole row as «inside», except a thin edge).
+/// pointer's x measured in indent steps from the first level. `sections`: the notebook has sections (see
+/// the module doc). `kind(r)`: what row `r` is (a folder takes the whole row as «inside», except a thin
+/// edge; a section all of it).
 pub fn hit(
     depths: &[u32],
     visible: &[usize],
     dragged: usize,
     y_rows: f32,
     level: f32,
-    folder: impl Fn(usize) -> bool,
+    sections: bool,
+    kind: impl Fn(usize) -> Kind,
 ) -> Option<DropTarget> {
     let n = visible.len();
     if n == 0 || dragged >= depths.len() {
         return None;
     }
+    let moving_section = kind(dragged) == Kind::Section;
     let y = y_rows.max(0.);
     let v = y.floor() as usize;
     if v >= n {
-        // The empty area below the rows: the end of the root.
+        // The empty area below the rows: the end of the root (with sections, only for a section).
+        if sections && !moving_section {
+            return None;
+        }
         let place = validate(depths, dragged, Placement { parent: None, after: last_root(depths) })?;
         return Some(DropTarget { indicator: Indicator::Line { gap: n, depth: 0 }, place });
     }
     let frac = y - v as f32;
     let row = visible[v];
-    let edge = if folder(row) { EDGE * 0.8 } else { EDGE };
+    if moving_section {
+        // Before the top-level row under the pointer's upper half, else before the next top-level row.
+        let gap = if depths[row] == 0 && frac < 0.5 { v } else { (v + 1..n).find(|&g| depths[visible[g]] == 0).unwrap_or(n) };
+        let after = match gap.checked_sub(1) {
+            Some(g) => Some(ancestor_at(depths, visible[g], 0)?),
+            None => None,
+        };
+        let place = validate(depths, dragged, Placement { parent: None, after })?;
+        return Some(DropTarget { indicator: Indicator::Line { gap, depth: 0 }, place });
+    }
+    let edge = match kind(row) {
+        Kind::Section => 0.,
+        Kind::Folder => EDGE * 0.8,
+        Kind::Page => EDGE,
+    };
     let gap = if frac < edge {
         Some(v)
     } else if frac > 1. - edge {
@@ -179,6 +219,11 @@ pub fn hit(
         }
         Some(gap) => {
             let (lo, hi) = gap_depths(depths, visible, gap);
+            // With sections a page stays below the top level.
+            let lo = if sections { lo.max(1) } else { lo };
+            if lo > hi {
+                return None;
+            }
             let want = if level.is_finite() { level.floor().max(0.) as u32 } else { hi };
             let depth = want.clamp(lo, hi);
             let place = validate(depths, dragged, gap_placement(depths, visible, gap, depth))?;
@@ -222,8 +267,8 @@ mod tests {
     const D: [u32; 7] = [0, 1, 2, 1, 0, 1, 0];
     const ALL: [usize; 7] = [0, 1, 2, 3, 4, 5, 6];
 
-    fn no_folders(_: usize) -> bool {
-        false
+    fn no_folders(_: usize) -> Kind {
+        Kind::Page
     }
 
     fn place(t: Option<DropTarget>) -> Option<(Option<usize>, Option<usize>)> {
@@ -252,67 +297,67 @@ mod tests {
     #[test]
     fn the_middle_of_a_row_nests_at_the_end() {
         // g dragged onto the middle of e: inside e, after f
-        let t = hit(&D, &ALL, 6, 4.5, 0., no_folders).unwrap();
+        let t = hit(&D, &ALL, 6, 4.5, 0., false, no_folders).unwrap();
         assert_eq!(t.indicator, Indicator::Inside { v: 4 });
         assert_eq!(t.place, Placement { parent: Some(4), after: Some(5) });
         // onto a leaf: first child
-        assert_eq!(place(hit(&D, &ALL, 6, 2.5, 0., no_folders)), Some((Some(2), None)));
+        assert_eq!(place(hit(&D, &ALL, 6, 2.5, 0., false, no_folders)), Some((Some(2), None)));
     }
 
     #[test]
     fn edges_of_a_row_reorder_among_siblings() {
         // g onto the top edge of e: between d's group and e, at the root (level 0)
-        let t = hit(&D, &ALL, 6, 4.1, 0., no_folders).unwrap();
+        let t = hit(&D, &ALL, 6, 4.1, 0., false, no_folders).unwrap();
         assert_eq!(t.indicator, Indicator::Line { gap: 4, depth: 0 });
         assert_eq!(t.place, Placement { parent: None, after: Some(0) });
         // same gap, pointer further right: after d, inside a
-        let t = hit(&D, &ALL, 6, 4.1, 1.5, no_folders).unwrap();
+        let t = hit(&D, &ALL, 6, 4.1, 1.5, false, no_folders).unwrap();
         assert_eq!(t.indicator, Indicator::Line { gap: 4, depth: 1 });
         assert_eq!(t.place, Placement { parent: Some(0), after: Some(3) });
         // the level is clamped to what the gap allows (c is at 2 but d's subtree ends at 1... level 2 is c's)
-        let t = hit(&D, &ALL, 6, 4.1, 9., no_folders).unwrap();
+        let t = hit(&D, &ALL, 6, 4.1, 9., false, no_folders).unwrap();
         assert_eq!(t.indicator, Indicator::Line { gap: 4, depth: 1 });
         // very top: first at the root
-        assert_eq!(place(hit(&D, &ALL, 6, 0.1, 3., no_folders)), Some((None, None)));
+        assert_eq!(place(hit(&D, &ALL, 6, 0.1, 3., false, no_folders)), Some((None, None)));
         // under an open parent: its first child
-        let t = hit(&D, &ALL, 6, 0.9, 0., no_folders).unwrap();
+        let t = hit(&D, &ALL, 6, 0.9, 0., false, no_folders).unwrap();
         assert_eq!(t.indicator, Indicator::Line { gap: 1, depth: 1 });
         assert_eq!(t.place, Placement { parent: Some(0), after: None });
         // between b's child c and d, at level 2: after c inside b
-        assert_eq!(place(hit(&D, &ALL, 6, 2.9, 2., no_folders)), Some((Some(1), Some(2))));
+        assert_eq!(place(hit(&D, &ALL, 6, 2.9, 2., false, no_folders)), Some((Some(1), Some(2))));
     }
 
     #[test]
     fn below_the_last_row_is_the_end_of_the_root() {
-        let t = hit(&D, &ALL, 2, 9.0, 3., no_folders).unwrap();
+        let t = hit(&D, &ALL, 2, 9.0, 3., false, no_folders).unwrap();
         assert_eq!(t.indicator, Indicator::Line { gap: 7, depth: 0 });
         assert_eq!(t.place, Placement { parent: None, after: Some(6) });
         // the last root row itself dragged below: nothing changes, no indicator
-        assert!(hit(&D, &ALL, 6, 9.0, 0., no_folders).is_none());
+        assert!(hit(&D, &ALL, 6, 9.0, 0., false, no_folders).is_none());
     }
 
     #[test]
     fn a_page_cannot_go_inside_itself_or_its_descendants() {
         // a onto itself, onto b, onto c
         for y in [0.5, 1.5, 2.5] {
-            assert!(hit(&D, &ALL, 0, y, 0., no_folders).is_none(), "y {y}");
+            assert!(hit(&D, &ALL, 0, y, 0., false, no_folders).is_none(), "y {y}");
         }
         // a between its own children
-        assert!(hit(&D, &ALL, 0, 1.9, 2., no_folders).is_none());
+        assert!(hit(&D, &ALL, 0, 1.9, 2., false, no_folders).is_none());
         // but b may leave a's subtree: after the a group at the root
-        assert_eq!(place(hit(&D, &ALL, 1, 3.9, 0., no_folders)), Some((None, Some(0))));
+        assert_eq!(place(hit(&D, &ALL, 1, 3.9, 0., false, no_folders)), Some((None, Some(0))));
     }
 
     #[test]
     fn dropping_where_it_already_is_shows_nothing() {
         // d right after b (where it is), and d's own edges
-        assert!(hit(&D, &ALL, 3, 2.9, 1., no_folders).is_none());
-        assert!(hit(&D, &ALL, 3, 3.1, 1., no_folders).is_none());
-        assert!(hit(&D, &ALL, 3, 3.9, 1., no_folders).is_none());
+        assert!(hit(&D, &ALL, 3, 2.9, 1., false, no_folders).is_none());
+        assert!(hit(&D, &ALL, 3, 3.1, 1., false, no_folders).is_none());
+        assert!(hit(&D, &ALL, 3, 3.9, 1., false, no_folders).is_none());
         // d into a (its parent) when it is already the last child
-        assert!(hit(&D, &ALL, 3, 0.5, 0., no_folders).is_none());
+        assert!(hit(&D, &ALL, 3, 0.5, 0., false, no_folders).is_none());
         // b into a: it is not last, so it moves to the end
-        assert_eq!(place(hit(&D, &ALL, 1, 0.5, 0., no_folders)), Some((Some(0), Some(3))));
+        assert_eq!(place(hit(&D, &ALL, 1, 0.5, 0., false, no_folders)), Some((Some(0), Some(3))));
     }
 
     #[test]
@@ -320,18 +365,18 @@ mod tests {
         // a collapsed: visible a, e, f, g
         let vis = [0, 4, 5, 6];
         // gap after a (before e): a is closed, so the line can only be at the root
-        let t = hit(&D, &vis, 6, 0.9, 3., no_folders).unwrap();
+        let t = hit(&D, &vis, 6, 0.9, 3., false, no_folders).unwrap();
         assert_eq!(t.indicator, Indicator::Line { gap: 1, depth: 0 });
         assert_eq!(t.place, Placement { parent: None, after: Some(0) });
         // inside a (collapsed): after its last child d
-        assert_eq!(place(hit(&D, &vis, 6, 0.5, 0., no_folders)), Some((Some(0), Some(3))));
+        assert_eq!(place(hit(&D, &vis, 6, 0.5, 0., false, no_folders)), Some((Some(0), Some(3))));
     }
 
     #[test]
     fn folders_take_more_of_the_row_as_inside() {
-        let folder = |r: usize| r == 4;
-        assert!(matches!(hit(&D, &ALL, 6, 4.22, 0., folder).unwrap().indicator, Indicator::Inside { v: 4 }));
-        assert!(matches!(hit(&D, &ALL, 6, 4.22, 0., no_folders).unwrap().indicator, Indicator::Line { .. }));
+        let folder = |r: usize| if r == 4 { Kind::Folder } else { Kind::Page };
+        assert!(matches!(hit(&D, &ALL, 6, 4.22, 0., false, folder).unwrap().indicator, Indicator::Inside { v: 4 }));
+        assert!(matches!(hit(&D, &ALL, 6, 4.22, 0., false, no_folders).unwrap().indicator, Indicator::Line { .. }));
     }
 
     #[test]
@@ -343,15 +388,83 @@ mod tests {
         let lone = d.len() - 1;
         // into the deepest row: it would sit at level 64
         let deepest = (MAX_DEPTH - 1) as f32 + 0.5;
-        assert!(hit(&d, &vis, lone, deepest, 0., no_folders).is_none());
+        assert!(hit(&d, &vis, lone, deepest, 0., false, no_folders).is_none());
         // one level up is fine
-        assert!(hit(&d, &vis, lone, deepest - 1., 0., no_folders).is_some());
+        assert!(hit(&d, &vis, lone, deepest - 1., 0., false, no_folders).is_some());
+    }
+
+    // With sections: S1 › a › b ; S2 › c ; S3 (empty)
+    // 0 S1  0
+    // 1   a 1
+    // 2     b 2
+    // 3 S2  0
+    // 4   c 1
+    // 5 S3  0
+    const SD: [u32; 6] = [0, 1, 2, 0, 1, 0];
+    const SALL: [usize; 6] = [0, 1, 2, 3, 4, 5];
+    fn skind(r: usize) -> Kind {
+        if matches!(r, 0 | 3 | 5) { Kind::Section } else { Kind::Page }
+    }
+
+    #[test]
+    fn with_sections_a_page_goes_inside_a_section_never_at_the_top() {
+        // c onto any part of S1's header: inside S1, at its end
+        for y in [0.05, 0.5, 0.95] {
+            let t = hit(&SD, &SALL, 4, y, 0., true, skind).unwrap();
+            assert_eq!(t.indicator, Indicator::Inside { v: 0 }, "y {y}");
+            assert_eq!(t.place, Placement { parent: Some(0), after: Some(1) });
+        }
+        // onto the empty S3: its first page
+        assert_eq!(place(hit(&SD, &SALL, 4, 5.5, 1., true, skind)), Some((Some(5), None)));
+        // between b and S2, pointer at the far left: the line stays at the pages' level (after a in S1)
+        let t = hit(&SD, &SALL, 4, 2.9, 0., true, skind).unwrap();
+        assert_eq!(t.indicator, Indicator::Line { gap: 3, depth: 1 });
+        assert_eq!(t.place, Placement { parent: Some(0), after: Some(1) });
+        // between S1's header and a: first page of S1
+        assert_eq!(place(hit(&SD, &SALL, 4, 1.1, 1., true, skind)), Some((Some(0), None)));
+        // below the last row: nowhere
+        assert!(hit(&SD, &SALL, 4, 9., 0., true, skind).is_none());
+        assert!(hit(&SD, &SALL, 1, 6.5, 0., true, skind).is_none());
+        // without the sections rule the same gap could reach the root
+        assert_eq!(place(hit(&SD, &SALL, 4, 2.9, 0., false, skind)), Some((None, Some(0))));
+    }
+
+    #[test]
+    fn a_section_moves_only_among_the_top_rows() {
+        // S3 over S1's upper half: first
+        let t = hit(&SD, &SALL, 5, 0.3, 0., true, skind).unwrap();
+        assert_eq!(t.indicator, Indicator::Line { gap: 0, depth: 0 });
+        assert_eq!(t.place, Placement { parent: None, after: None });
+        // S3 anywhere over S1's pages: right after S1 (before S2), never inside
+        for y in [0.7, 1.5, 2.5] {
+            let t = hit(&SD, &SALL, 5, y, 3., true, skind).unwrap();
+            assert_eq!(t.indicator, Indicator::Line { gap: 3, depth: 0 }, "y {y}");
+            assert_eq!(t.place, Placement { parent: None, after: Some(0) });
+        }
+        // S1 below everything: last
+        assert_eq!(place(hit(&SD, &SALL, 0, 9., 0., true, skind)), Some((None, Some(5))));
+        // S1 where it already is: nothing
+        assert!(hit(&SD, &SALL, 0, 0.3, 0., true, skind).is_none());
+        assert!(hit(&SD, &SALL, 0, 1.5, 0., true, skind).is_none());
+        // S1 collapsed: visible S1, S2, c, S3; S3 dropped over S2's lower half goes after S2
+        let vis = [0, 3, 4, 5];
+        assert_eq!(place(hit(&SD, &vis, 5, 1.7, 0., true, skind)), None); // already after S2
+        assert_eq!(place(hit(&SD, &vis, 0, 1.7, 0., true, skind)), Some((None, Some(3))));
+    }
+
+    #[test]
+    fn the_hint_of_an_empty_section_takes_the_page() {
+        let t = inside_section(&SD, 4, 5, 5).unwrap();
+        assert_eq!(t.indicator, Indicator::Inside { v: 5 });
+        assert_eq!(t.place, Placement { parent: Some(5), after: None });
+        // a page into its own section when it is the last one: nothing changes
+        assert!(inside_section(&SD, 4, 3, 3).is_none());
     }
 
     #[test]
     fn nothing_to_drop_on() {
-        assert!(hit(&[], &[], 0, 0.5, 0., no_folders).is_none());
-        assert!(hit(&D, &ALL, 99, 0.5, 0., no_folders).is_none());
+        assert!(hit(&[], &[], 0, 0.5, 0., false, no_folders).is_none());
+        assert!(hit(&D, &ALL, 99, 0.5, 0., false, no_folders).is_none());
     }
 
     #[test]

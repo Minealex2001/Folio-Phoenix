@@ -97,3 +97,11 @@ impl FolioApp {
         self.impex.view.as_ref().map(|(v, _)| v.clone().into_any_element())
     }
 }
+
+// TEMP stub: replaced by the import agent
+impl FolioApp {
+    pub(crate) fn open_section_to_notebook(&mut self, section_id: &str, cx: &mut Context<Self>) {
+        let _ = section_id;
+        self.toast("Pasar una sección a una libreta nueva aún no está disponible", folio_ui::overlays::ToastTone::Neutral, None, cx);
+    }
+}

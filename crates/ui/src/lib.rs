@@ -37,7 +37,7 @@ pub mod prelude {
     pub use crate::navigation::{
         AccountRow, BlockTypeSelect, BrandRow, Breadcrumb, Disclosure, NavItem, NotebookSwitcher, SearchButton,
         SectionHeader, SidebarSeparator, SidebarShell, StatusBar, StatusItem, Tab, TabStrip, Toolbar, ToolbarButton,
-        ToolbarSeparator, TreeRow,
+        ToolbarSeparator, TreeRow, TreeSectionRow,
     };
     pub use crate::overlays::{
         ChatBubble, ChatComposer, ChatPoint, ChatReply, CommandPalette, ConfirmDialog, Dialog, Menu, MenuItem,

@@ -25,6 +25,8 @@ pub struct Candidate {
     pub title: SharedString,
     pub emoji: Option<SharedString>,
     pub folder: bool,
+    /// A section of the notebook (with sections the root is not offered: pages go inside sections).
+    pub section: bool,
     pub depth: u32,
     /// «Padre › Abuelo» (empty at the root).
     pub path: SharedString,
@@ -101,7 +103,8 @@ impl MoveDialog {
         let q = crate::slash::fold(self.field.read(cx).value());
         self.shown = filter(&self.all, &q);
         // With a query, the first match below the root is the likely one.
-        self.sel = if q.trim().is_empty() { 0 } else { usize::from(self.shown.len() > 1) };
+        let root_first = self.shown.first().is_some_and(|&i| self.all[i].id.is_none());
+        self.sel = if q.trim().is_empty() { 0 } else { usize::from(root_first && self.shown.len() > 1) };
         self.scroll.scroll_to_item(self.sel);
         cx.notify();
     }
@@ -158,6 +161,7 @@ impl Render for MoveDialog {
             let c = &self.all[i];
             let icon = match (&c.id, c.folder) {
                 (None, _) => IconName::House,
+                _ if c.section => IconName::Layers,
                 (_, true) => IconName::Folder,
                 _ => IconName::FileText,
             };
@@ -189,7 +193,9 @@ impl Render for MoveDialog {
             if c.current {
                 row = row.trailing(div().text_size(t.text_xs).text_color(t.text_faint).child("Ubicación actual"));
             }
-            let indent = if searching || c.id.is_none() { px(0.) } else { t.tree_indent * (c.depth as f32 + 1.) };
+            // Under the root's row one level in; with sections (no root row) the sections start at the edge.
+            let base = if self.all.first().is_some_and(|c| c.id.is_none()) { 1. } else { 0. };
+            let indent = if searching || c.id.is_none() { px(0.) } else { t.tree_indent * (c.depth as f32 + base) };
             div().flex_none().pl(indent).child(row)
         });
         let list = div()
@@ -204,7 +210,7 @@ impl Render for MoveDialog {
             .border_color(t.border_subtle)
             .p(t.space_1)
             .children(rows)
-            .when(self.shown.len() <= 1 && !self.field.read(cx).value().trim().is_empty(), |d| {
+            .when(self.shown.iter().all(|&i| self.all[i].id.is_none()) && !self.field.read(cx).value().trim().is_empty(), |d| {
                 d.child(
                     div()
                         .flex_none()
@@ -260,6 +266,7 @@ mod tests {
             title: title.to_string().into(),
             emoji: None,
             folder: false,
+            section: false,
             depth: 0,
             path: path.to_string().into(),
             current: false,
