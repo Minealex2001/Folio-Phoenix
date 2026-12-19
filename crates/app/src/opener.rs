@@ -53,6 +53,8 @@ pub struct OpenedNotebook {
     pub panel_open: Option<bool>,
     /// The tree rows left open in this notebook (page ids; see `tree_state.rs`).
     pub expanded: Vec<String>,
+    /// The notebook's own settings (`notebook_prefs.rs`), as stored.
+    pub notebook_prefs: Option<Vec<u8>>,
 }
 
 /// Open the store at `db` for reading (a separate connection from the writer's).
@@ -352,6 +354,7 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
     let panel_open = reader.kv_get("ui.side_panel_open")?.map(|v| v.as_slice() == b"1");
     // Lenient: a notebook that cannot say which rows were open opens with them closed.
     let expanded = reader.kv_get(crate::tree_state::KEY).ok().flatten().map(|b| crate::tree_state::decode(&b)).unwrap_or_default();
+    let notebook_prefs = reader.kv_get(crate::notebook_prefs::KEY).ok().flatten();
     let writer = WriterHandle::spawn(&info.db, WriterOptions::default()).inspect_err(|e| {
         crate::diag::error("notebook: could not start the writer", &[("id", crate::diag::text(&info.id)), ("error", crate::diag::err(e))]);
     })?;
@@ -367,6 +370,7 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
         data_dir: data,
         panel_open,
         expanded,
+        notebook_prefs,
     })
 }
 

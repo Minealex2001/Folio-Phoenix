@@ -114,6 +114,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   color, movimiento e imagen propia (copia sin cifrar en `<datos>/home/`). **Controles:** en los hechos a mano,
   `folio_ui::tap(id)` en vez de `div().id(id)` (hover y pulsado animados); en listas largas, hover instantáneo. Regla en
   `DESIGN.md`, «Movimiento de los controles».
+- **Ajustes por libreta** (dueño, 2026-12-19, `notebook_prefs.rs`): bloqueo automático y al minimizar, «Grabar sin
+  preguntar» y sus calendarios, proveedores en la nube aceptados por Quill, «Aprender de» y servidores MCP externos en uso.
+  Se guardan en la libreta (kv `settings.notebook`); los ficheros globales guardan el valor de partida de una libreta
+  nueva. En Ajustes llevan la marca «Solo esta libreta» (`notebook_prefs::chip`). Lo demás es global.
 - Los controles que vayan abajo a la derecha dejan sitio a Quill (`Look::button_width`, `corner_height`).
 - La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión

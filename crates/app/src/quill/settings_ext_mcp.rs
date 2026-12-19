@@ -810,7 +810,7 @@ impl Render for ExtSettings {
             ctl = ctl.child(Button::new(("ext-remove", i), if confirm { "¿Quitar? Pulsa otra vez" } else { "Quitar" }).sm().ghost().on_click(cx.listener(move |this, _, _, cx| this.remove(&id, cx))));
             let id = s.id.clone();
             let sw = Switch::new(("ext-on", i), s.enabled).on_change(on(cx, move |this, on: bool, cx| this.set_enabled(&id, on, cx)));
-            let mut row = SettingsRow::new(s.label()).badge(chip).description(desc).control(sw).below(ctl);
+            let mut row = SettingsRow::new(s.label()).badge(crate::notebook_prefs::chip_with(chip)).description(desc).control(sw).below(ctl);
             if open {
                 let tools = self.render_tools(s, i, &t, cx);
                 if let Some(el) = present(&self.tools_presence, tools, "ext-tools-box", &t, Edge::Top, px(6.), cx) {

@@ -500,7 +500,8 @@ impl QuillPrefs {
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!("{}.tmp", Self::FILE));
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&self.to_json()).unwrap_or_default())?;
+        // the notebook's own fields go to the notebook (notebook_prefs.rs)
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&crate::notebook_prefs::for_file(self).to_json()).unwrap_or_default())?;
         std::fs::rename(tmp, dir.join(Self::FILE))
     }
 

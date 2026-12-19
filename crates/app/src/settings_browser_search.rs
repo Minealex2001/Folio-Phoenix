@@ -456,10 +456,12 @@ impl Global for Pane {}
 
 /// The section for Ajustes › General (made once, then kept).
 pub fn section(server: Option<String>, cx: &mut Context<SettingsView>) -> AnyElement {
-    if let Some(p) = cx.try_global::<Pane>() {
-        return p.0.clone().into_any_element();
-    }
     let weak = cx.entity().downgrade();
+    // Ajustes is made anew each time it opens: the kept pane must save into this one, not the closed one.
+    if let Some(p) = cx.try_global::<Pane>().map(|p| p.0.clone()) {
+        p.update(cx, |p, _| p.view = weak);
+        return p.into_any_element();
+    }
     let server = server.unwrap_or_default();
     let pane = cx.new(|cx| {
         let f_server = cx.new(|cx| TextField::plain("set-browser-server", "https://searx.example.org", cx).max_chars(400));

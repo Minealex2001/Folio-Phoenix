@@ -145,8 +145,7 @@ pub struct SettingsView {
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
-    /// Ajustes with the current preferences, opened on "Libreta y seguridad" when it matters most
-    /// is not assumed: it opens on Apariencia, the first real category.
+    /// Ajustes with the current preferences, opened on General, the first category.
     pub fn new(settings: Settings, nb: NotebookSecurity, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| TextField::plain("set-search", "Buscar en Ajustes", cx));
         let sub = cx.subscribe(&query, |this, _, ev: &FieldEvent, cx| match ev {
@@ -173,7 +172,7 @@ impl SettingsView {
             nb,
             autostart: false,
             system: Appearance::Light,
-            cat: Cat::Appearance,
+            cat: Cat::General,
             cat_epoch: 0,
             query,
             presence: Presence::new(false),
@@ -599,7 +598,7 @@ impl SettingsView {
         } else {
             let minutes = s.auto_lock_minutes;
             let slider = Slider::new("set-lock-min", 1, 60, minutes.unwrap_or(DEFAULT_AUTO_LOCK_MINUTES))
-                .scale(["1 min", "15", "30", "60 min"])
+                .scale([(1, "1 min"), (15, "15"), (30, "30"), (60, "60 min")])
                 .value_label(|v| format!("{v} min").into())
                 .disabled(minutes.is_none())
                 .on_change(Self::bind(cx, |this: &mut Self, v: u32, cx| this.change(|s| s.auto_lock_minutes = Some(v), cx)));
@@ -619,6 +618,7 @@ impl SettingsView {
                         .row(quick)
                         .row(
                             SettingsRow::new("Bloquear tras inactividad")
+                                .badge(crate::notebook_prefs::chip())
                                 .description(match minutes {
                                     Some(m) => format!("Se bloquea tras {m} min sin usar Folio."),
                                     None => "No se bloquea por inactividad.".to_string(),
@@ -626,7 +626,7 @@ impl SettingsView {
                                 .control(never)
                                 .below(div().w_full().pt(t.space_2).child(slider)),
                         )
-                        .row(SettingsRow::new("Bloquear al minimizar").description("Pide la contraseña al volver a la ventana.").control(min_sw))
+                        .row(SettingsRow::new("Bloquear al minimizar").badge(crate::notebook_prefs::chip()).description("Pide la contraseña al volver a la ventana.").control(min_sw))
                         .row(SettingsRow::new("Bloquear ahora").description(format!("Atajo {}", crate::wording::shortcut("Mod+L"))).control(lock_now)),
                 ),
             );
@@ -760,7 +760,8 @@ impl Render for SettingsView {
             .border_color(t.border_subtle)
             .child(div().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Ajustes"))
             .child(self.query.clone())
-            .child(list);
+            // the list scrolls when the window is short (a column, its child keeping its height)
+            .child(div().id("set-side-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().child(list.flex_none()));
 
         // The licences page scrolls by itself, so it gets the whole height and this view stands still.
         let own_scroll = self.cat == Cat::About && self.about.sub;
@@ -779,7 +780,8 @@ impl Render for SettingsView {
             )
             .child(
                 div()
-                    .id("set-scroll")
+                    // a new id per page: each page opens at the top, not where the last one was
+                    .id(("set-scroll", self.cat_epoch))
                     .flex_1()
                     .min_h_0()
                     .when(!own_scroll, |d| d.overflow_y_scroll())

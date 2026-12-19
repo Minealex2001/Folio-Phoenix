@@ -1,0 +1,258 @@
+//! Settings of a notebook, not of the installation (dueño, 2026-12-19): the lock, the cloud providers Quill may
+//! send passages to, what Quill learns from, the other apps' MCP servers in use and «Grabar sin preguntar».
+//!
+//! They stay in their structs (`Settings`, `MeetingPrefs`, `QuillPrefs`), so the rest of the app reads them as
+//! before. Opening a notebook puts its values there; every save of those files passes through [`for_file`], which
+//! sends these fields to the open notebook (kv [`KEY`], encrypted with it) and writes the defaults to the file
+//! instead. The defaults are what the files held before: a notebook without its own values starts from them, and
+//! a change made with no notebook opened yet goes to them. Ajustes marks these rows with [`chip`].
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use folio_ui::IconName;
+use folio_ui::primitives::Chip;
+use serde_json::{Value, json};
+
+use crate::meeting_prefs::MeetingPrefs;
+use crate::prefs::Settings;
+use crate::quill::learn::MemoryPrefs;
+use crate::quill::prefs::QuillPrefs;
+
+pub const KEY: &str = "settings.notebook";
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct NotebookPrefs {
+    pub auto_lock_minutes: Option<u32>,
+    pub lock_on_minimize: bool,
+    /// «Grabar sin preguntar», and the calendars it applies to (they are the notebook's anyway).
+    pub cal_auto: bool,
+    pub cal_auto_calendars: Vec<String>,
+    /// Cloud providers Quill may send passages of this notebook to.
+    pub consent: Vec<String>,
+    pub memory: MemoryPrefs,
+    /// Ids of the other apps' MCP servers Quill uses here.
+    pub ext_enabled: Vec<String>,
+}
+
+impl NotebookPrefs {
+    fn to_json(&self) -> Value {
+        json!({
+            "autoLockMinutes": self.auto_lock_minutes.unwrap_or(0),
+            "lockOnMinimize": self.lock_on_minimize,
+            "calAuto": self.cal_auto,
+            "calAutoCalendars": self.cal_auto_calendars,
+            "consent": self.consent,
+            "memory": self.memory.to_json(),
+            "extEnabled": self.ext_enabled,
+        })
+    }
+
+    /// Missing fields take `d` (a notebook saved before a field existed).
+    fn from_json(v: &Value, d: &Self) -> Self {
+        let list = |k: &str, def: &Vec<String>| v.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_else(|| def.clone());
+        Self {
+            auto_lock_minutes: match v.get("autoLockMinutes").and_then(Value::as_u64) {
+                Some(0) => None,
+                Some(n) => Some((n as u32).clamp(1, 60)),
+                None => d.auto_lock_minutes,
+            },
+            lock_on_minimize: v.get("lockOnMinimize").and_then(Value::as_bool).unwrap_or(d.lock_on_minimize),
+            cal_auto: v.get("calAuto").and_then(Value::as_bool).unwrap_or(d.cal_auto),
+            cal_auto_calendars: list("calAutoCalendars", &d.cal_auto_calendars),
+            consent: list("consent", &d.consent),
+            memory: v.get("memory").map(|m| MemoryPrefs::from_json(Some(m))).unwrap_or_else(|| d.memory.clone()),
+            ext_enabled: list("extEnabled", &d.ext_enabled),
+        }
+    }
+}
+
+/// A settings struct that holds some of these fields.
+pub trait Part: Clone {
+    /// Copy this struct's fields into `np`.
+    fn take(&self, np: &mut NotebookPrefs);
+    /// Set this struct's fields from `np`.
+    fn put(&mut self, np: &NotebookPrefs);
+}
+
+impl Part for Settings {
+    fn take(&self, np: &mut NotebookPrefs) {
+        np.auto_lock_minutes = self.auto_lock_minutes;
+        np.lock_on_minimize = self.lock_on_minimize;
+    }
+    fn put(&mut self, np: &NotebookPrefs) {
+        self.auto_lock_minutes = np.auto_lock_minutes;
+        self.lock_on_minimize = np.lock_on_minimize;
+    }
+}
+
+impl Part for MeetingPrefs {
+    fn take(&self, np: &mut NotebookPrefs) {
+        np.cal_auto = self.cal_auto;
+        np.cal_auto_calendars = self.cal_auto_calendars.clone();
+    }
+    fn put(&mut self, np: &NotebookPrefs) {
+        self.cal_auto = np.cal_auto;
+        self.cal_auto_calendars = np.cal_auto_calendars.clone();
+    }
+}
+
+impl Part for QuillPrefs {
+    fn take(&self, np: &mut NotebookPrefs) {
+        np.consent = self.consent.clone();
+        np.memory = self.memory.clone();
+        np.ext_enabled = self.external.servers.iter().filter(|s| s.enabled).map(|s| s.id.clone()).collect();
+    }
+    fn put(&mut self, np: &NotebookPrefs) {
+        self.consent = np.consent.clone();
+        self.memory = np.memory.clone();
+        for s in &mut self.external.servers {
+            s.enabled = np.ext_enabled.contains(&s.id);
+        }
+    }
+}
+
+struct State {
+    defaults: NotebookPrefs,
+    current: NotebookPrefs,
+    /// The notebook whose values are in force. Kept after it closes (they stay in force too).
+    db: Option<PathBuf>,
+}
+
+// Process-wide so that every save of the three files goes through it, whoever calls it.
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+/// One write to a notebook at a time, each with the latest values.
+static WRITING: Mutex<()> = Mutex::new(());
+
+fn state() -> std::sync::MutexGuard<'static, Option<State>> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// At start-up, once the three files are loaded: their values are the defaults.
+pub fn init(s: &Settings, m: &MeetingPrefs, q: &QuillPrefs) {
+    let mut np = NotebookPrefs::default();
+    s.take(&mut np);
+    m.take(&mut np);
+    q.take(&mut np);
+    *state() = Some(State { defaults: np.clone(), current: np, db: None });
+}
+
+/// A notebook opened with `stored` (its kv [`KEY`]): the values to put in force with [`Part::put`].
+pub fn open(db: &Path, stored: Option<&[u8]>) -> Option<NotebookPrefs> {
+    let mut g = state();
+    let st = g.as_mut()?;
+    let parsed = stored.and_then(|b| serde_json::from_slice::<Value>(b).ok());
+    let np = parsed.as_ref().map(|v| NotebookPrefs::from_json(v, &st.defaults)).unwrap_or_else(|| st.defaults.clone());
+    st.db = Some(db.to_path_buf());
+    st.current = np.clone();
+    drop(g);
+    if parsed.is_none() {
+        // keep them: later changes to the defaults no longer move this notebook
+        write(db.to_path_buf());
+    }
+    Some(np)
+}
+
+/// What a settings file holds: `p` with these fields set to the defaults. The values in `p` go to the open
+/// notebook (or, before any was opened, become the defaults).
+pub fn for_file<T: Part>(p: &T) -> T {
+    let mut g = state();
+    let Some(st) = g.as_mut() else { return p.clone() };
+    let mut out = p.clone();
+    match st.db.clone() {
+        Some(db) => {
+            let before = st.current.clone();
+            p.take(&mut st.current);
+            out.put(&st.defaults);
+            if st.current != before {
+                drop(g);
+                write(db);
+            }
+        }
+        None => {
+            p.take(&mut st.defaults);
+            st.current = st.defaults.clone();
+        }
+    }
+    out
+}
+
+fn write(db: PathBuf) {
+    std::thread::spawn(move || {
+        let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        // a notebook deleted meanwhile is not created again
+        let Some(bytes) = state().as_ref().filter(|st| st.db.as_ref() == Some(&db) && db.is_file()).map(|st| st.current.to_json().to_string()) else { return };
+        if let Err(e) = crate::opener::open_reader(&db).and_then(|mut s| s.kv_set(KEY, bytes.as_bytes()).map_err(Into::into)) {
+            crate::diag::warn("settings: could not save the notebook's settings", &[("error", crate::diag::err(&e))]);
+        }
+    });
+}
+
+impl crate::app::FolioApp {
+    /// A notebook opened: put its own settings in force (lock, Ajustes if open, meetings, Quill).
+    pub(crate) fn notebook_prefs_opened(&mut self, db: &Path, stored: Option<&[u8]>, cx: &mut gpui::Context<Self>) {
+        let Some(np) = open(db, stored) else { return };
+        self.settings.put(&np);
+        cx.set_global(crate::prefs::PrefsGlobal(self.settings.clone()));
+        self.apply_lock_prefs(cx);
+        if let Some(s) = self.sec.settings.clone() {
+            s.update(cx, |s, cx| {
+                s.settings.put(&np);
+                cx.notify();
+            });
+        }
+        // saving here writes nothing new: the notebook already holds these, the files keep their defaults
+        crate::meeting_prefs::update(cx, |p| p.put(&np));
+        crate::quill::prefs::update(cx, |p| p.put(&np));
+        self.quill.hub.update(cx, |h, cx| h.reload_prefs(cx));
+    }
+}
+
+/// The mark of these rows in Ajustes.
+pub fn chip() -> Chip {
+    Chip::new("Solo esta libreta").icon(IconName::BookOpen)
+}
+
+/// [`chip`] next to a row's own badge.
+pub fn chip_with(other: impl gpui::IntoElement) -> gpui::Div {
+    use gpui::{ParentElement, Styled};
+    gpui::div().flex().items_center().gap_1().child(chip()).child(other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_round_trip_and_missing_fields_take_the_defaults() {
+        let np = NotebookPrefs {
+            auto_lock_minutes: Some(5),
+            lock_on_minimize: true,
+            cal_auto: true,
+            cal_auto_calendars: vec!["c".into()],
+            consent: vec!["openai".into()],
+            memory: MemoryPrefs { pages: false, ..MemoryPrefs::default() },
+            ext_enabled: vec!["jira".into()],
+        };
+        assert_eq!(NotebookPrefs::from_json(&np.to_json(), &NotebookPrefs::default()), np);
+        let never = NotebookPrefs { auto_lock_minutes: None, ..np.clone() };
+        assert_eq!(NotebookPrefs::from_json(&never.to_json(), &np).auto_lock_minutes, None);
+        assert_eq!(NotebookPrefs::from_json(&json!({}), &np), np);
+    }
+
+    #[test]
+    fn quill_part_turns_external_servers_on_by_id() {
+        let mut q = QuillPrefs::default();
+        q.external = crate::quill::ext_mcp::ExtPrefs::from_json(Some(&json!({"servers": [
+            {"id": "a", "name": "a", "enabled": true, "transport": {"type": "remote", "url": "https://a", "auth": {"kind": "none"}}},
+            {"id": "b", "name": "b", "enabled": true, "transport": {"type": "remote", "url": "https://b", "auth": {"kind": "none"}}}
+        ]})));
+        assert_eq!(q.external.servers.len(), 2, "the test needs both servers parsed");
+        let mut np = NotebookPrefs::default();
+        q.take(&mut np);
+        assert_eq!(np.ext_enabled, ["a", "b"]);
+        np.ext_enabled = vec!["b".into()];
+        q.put(&np);
+        assert_eq!(q.external.servers.iter().map(|s| s.enabled).collect::<Vec<_>>(), [false, true]);
+    }
+}
