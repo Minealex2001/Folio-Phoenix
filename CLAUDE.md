@@ -279,6 +279,11 @@ del evento externo y su proveedor.
 
 ## Probar en la app
 
+- **Todo el flujo de una vez** (dueño, 2026-12-19): se abre la app **una sola vez** y se recorre el flujo entero
+  hasta el final, con todas las capturas que hagan falta (`snap:` en la misma `-Seq`). Nunca abrir, hacer un
+  paso o una captura, cerrar y volver a abrir para el siguiente: gasta recursos y tiempo. Solo se reabre si la
+  prueba es justo eso (reinicio, segunda instancia, recuperar tras un cierre) o si la app se ha caído.
+  Vale también para los subagentes: ponerlo en sus encargos.
 - Guiones en `tools/ui-test/` (PID propio, `PrintWindow` + `PostMessage`):
   - `kdrive.ps1 -Exe -ExeArgs @('--data-dir',…) -Out -Seq -Wait`: una ventana. Verbos separados por `|`:
     `click:x,y`, `hold:x,y` (pulsación lenta), `move:x,y` (pasar el ratón sin pulsar), `rhold:`, `drag:`, `scroll:x,y,n`, `key:N`, `text:`,
