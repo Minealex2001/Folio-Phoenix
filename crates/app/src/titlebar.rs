@@ -15,6 +15,7 @@
 use std::cell::Cell;
 use std::sync::OnceLock;
 
+use folio_ui::prelude::Tooltip;
 use folio_ui::{Icon, IconName, Tokens, tap};
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Stateful,
@@ -73,7 +74,7 @@ fn caption_font(cx: &App) -> &'static str {
 }
 
 /// Windows: a caption button, 46 px wide and the row's height. Windows handles the click (it knows the area).
-fn windows_button(id: &'static str, glyph: &'static str, area: WindowControlArea, t: &Tokens, active: bool, cx: &App) -> AnyElement {
+fn windows_button(id: &'static str, glyph: &'static str, tip: &'static str, area: WindowControlArea, t: &Tokens, active: bool, cx: &App) -> AnyElement {
     let close = area == WindowControlArea::Close;
     let (hover_bg, hover_fg) = if close { (rgb(0xc42b1c).into(), white()) } else { (t.surface_hover, t.text_strong) };
     tap(id)
@@ -89,12 +90,13 @@ fn windows_button(id: &'static str, glyph: &'static str, area: WindowControlArea
         .text_size(px(10.))
         .text_color(if active { t.text_secondary } else { t.text_faint })
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+        .tooltip(Tooltip::text(tip))
         .child(glyph)
         .into_any_element()
 }
 
 /// Linux with Folio's frame: a round button in the Adwaita way.
-fn round_button(id: &'static str, icon: IconName, t: &Tokens, active: bool, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+fn round_button(id: &'static str, icon: IconName, tip: &'static str, t: &Tokens, active: bool, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     tap(id)
         .flex_none()
         .size(px(24.))
@@ -107,6 +109,7 @@ fn round_button(id: &'static str, icon: IconName, t: &Tokens, active: bool, on_c
         .hover(|s| s.bg(t.surface_raised_hover).text_color(t.text_strong))
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, window, cx| on_click(window, cx))
+        .tooltip(Tooltip::text(tip))
         .child(Icon::new(icon).size(px(12.)))
         .into_any_element()
 }
@@ -114,6 +117,7 @@ fn round_button(id: &'static str, icon: IconName, t: &Tokens, active: bool, on_c
 /// The window buttons Folio draws on this system and frame (none on macOS or under a system frame).
 fn window_buttons(t: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
     let active = window.is_window_active();
+    let max_tip = if window.is_maximized() { "Restaurar" } else { "Maximizar" };
     if cfg!(target_os = "windows") {
         let max_glyph = if window.is_maximized() { "\u{e923}" } else { "\u{e922}" };
         return Some(
@@ -121,9 +125,9 @@ fn window_buttons(t: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
                 .flex_none()
                 .h_full()
                 .flex()
-                .child(windows_button("caption-min", "\u{e921}", WindowControlArea::Min, t, active, cx))
-                .child(windows_button("caption-max", max_glyph, WindowControlArea::Max, t, active, cx))
-                .child(windows_button("caption-close", "\u{e8bb}", WindowControlArea::Close, t, active, cx))
+                .child(windows_button("caption-min", "\u{e921}", "Minimizar", WindowControlArea::Min, t, active, cx))
+                .child(windows_button("caption-max", max_glyph, max_tip, WindowControlArea::Max, t, active, cx))
+                .child(windows_button("caption-close", "\u{e8bb}", "Cerrar", WindowControlArea::Close, t, active, cx))
                 .into_any_element(),
         );
     }
@@ -140,9 +144,9 @@ fn window_buttons(t: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
             .gap(px(10.))
             .pl(px(4.))
             .pr(px(12.))
-            .when(can.minimize, |d| d.child(round_button("caption-min", IconName::Minus, t, active, |window, _| window.minimize_window())))
-            .when(can.maximize, |d| d.child(round_button("caption-max", max_icon, t, active, |window, _| window.zoom_window())))
-            .child(round_button("caption-close", IconName::X, t, active, |window, cx| {
+            .when(can.minimize, |d| d.child(round_button("caption-min", IconName::Minus, "Minimizar", t, active, |window, _| window.minimize_window())))
+            .when(can.maximize, |d| d.child(round_button("caption-max", max_icon, max_tip, t, active, |window, _| window.zoom_window())))
+            .child(round_button("caption-close", IconName::X, "Cerrar", t, active, |window, cx| {
                 // As the system's close button: Folio may go to the tray instead (`shell::should_close`), and not from
                 // inside the window's own click (CLAUDE.md, «Actualizar una ventana desde su propio clic»).
                 let handle = window.window_handle();

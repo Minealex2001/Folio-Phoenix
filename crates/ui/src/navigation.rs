@@ -1022,12 +1022,14 @@ impl Default for TabStrip {
 impl RenderOnce for TabStrip {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
-        let strip = div().id("tab-strip").flex().items_center().gap(t.space_0_5).px(t.space_2);
+        let strip = div().id("tab-strip").flex().items_center().gap(t.space_0_5).pl(t.space_2);
         let strip = if self.embedded {
+            // No padding on the right: the filler reaches whatever follows the strip (the window buttons).
             strip.flex_1().min_w_0().h_full()
         } else {
-            strip.h(t.tab_strip_height).w_full().flex_none().bg(t.bg_chrome).border_b_1().border_color(t.border_subtle)
+            strip.pr(t.space_2).h(t.tab_strip_height).w_full().flex_none().bg(t.bg_chrome).border_b_1().border_color(t.border_subtle)
         };
+        let embedded = self.embedded;
         strip
             .when_some(self.leading, |d, el| d.child(div().flex_none().flex().items_center().mr(t.space_1).child(el)))
             .child(div().min_w_0().flex().items_center().gap(t.space_0_5).children(self.tabs))
@@ -1040,7 +1042,7 @@ impl RenderOnce for TabStrip {
             })
             .when_some(self.filler, |d, el| d.child(div().flex_1().min_w(px(24.)).h_full().flex().child(el)))
             .when_some(self.trailing, |d, el| {
-                d.child(div().ml_auto().flex_none().self_center().flex().items_center().gap(t.space_3).child(el))
+                d.child(div().ml_auto().flex_none().self_center().flex().items_center().gap(t.space_3).when(embedded, |d| d.mr(t.space_2)).child(el))
             })
     }
 }
