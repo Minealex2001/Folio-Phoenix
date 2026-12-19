@@ -342,7 +342,9 @@ impl DatabaseView {
 
     pub(super) fn open_address(&mut self, link: &str, new_tab: bool, cx: &mut Context<Self>) {
         if let Some(id) = folio_core::database::page_of_uri(link) {
-            cx.emit(DbEvent::OpenPage { page_id: id, new_tab });
+            // A link to a block of that page lands on it.
+            let block = crate::mention::target_of(link).and_then(|(_, b)| b);
+            cx.emit(DbEvent::OpenPage { page_id: id, block, new_tab });
             return;
         }
         let low = link.to_ascii_lowercase();

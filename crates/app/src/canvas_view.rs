@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use folio_core::canvas::{self as cv, Camera, CanvasData, CanvasDoc, EdgeStyle, Handle, Node, NodeType, Pt, Rect, ShapeType, StrokeKind, Template};
+use folio_core::canvas::{self as cv, Camera, CanvasData, CanvasDoc, EdgeStyle, Handle, Node, NodeType, Pt, Rect, ShapeType, Side, StrokeKind, Template};
 use gpui::{
     App, AppContext, Bounds, Context, CursorStyle, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, Hitbox, HitboxBehavior, KeyBinding, KeyDownEvent,
     KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Subscription, Window,
@@ -62,8 +62,13 @@ pub enum Tool {
     Pen,
     Marker,
     Eraser,
-    Image,
+    /// «Archivo»: PDF, picture, audio or video (pictures become image nodes).
+    File,
     Frame,
+    /// «Página de la libreta».
+    Page,
+    /// «Enlace web».
+    Link,
 }
 
 impl Tool {
@@ -71,14 +76,16 @@ impl Tool {
         match self {
             Tool::Select => "Seleccionar (V)",
             Tool::Hand => "Mover el lienzo (H o espacio)",
-            Tool::Text => "Texto (T)",
+            Tool::Text => "Nota de texto (T): Markdown",
             Tool::Shape => "Forma (R)",
             Tool::Connector => "Conector (C)",
-            Tool::Pen => "Bolígrafo (P)",
+            Tool::Pen => "Bolígrafo (B)",
             Tool::Marker => "Rotulador (M)",
             Tool::Eraser => "Borrador (E)",
-            Tool::Image => "Imagen de un archivo (I)",
-            Tool::Frame => "Marco (F)",
+            Tool::File => "Archivo: PDF, imagen, audio o vídeo (A)",
+            Tool::Frame => "Grupo (G): antes «Marco»",
+            Tool::Page => "Página de la libreta (P)",
+            Tool::Link => "Enlace web (L)",
         }
     }
 }
@@ -89,12 +96,20 @@ pub enum CanvasEvent {
     /// The block's new text.
     Changed(String),
     Fullscreen(bool),
-    /// Choose a picture for a new image node at this canvas point.
-    PickImage((f64, f64)),
+    /// Choose a file for a new card at this canvas point (a picture becomes an image node).
+    PickFile((f64, f64)),
+    /// Open this page (double click on a page card's title, «Abrir»).
+    OpenPage(String),
+    /// Open the attachment of a file card with the system's app.
+    OpenFile { url: String, name: String },
+    /// The user asked for this web address (a link card's picture): it may load.
+    AllowRemote(String),
     /// A picture from the clipboard: store it and put an image node at this canvas point.
     PasteImage { bytes: Vec<u8>, at: (f64, f64) },
     /// Image nodes pasted in: the block now uses these pictures too.
     UsesImages(Vec<String>),
+    /// A `[[link]]` to a page that did not exist: this page was made for it (open it).
+    PageCreated(String),
 }
 
 pub(crate) enum Gesture {
@@ -106,6 +121,9 @@ pub(crate) enum Gesture {
     Draw { points: Vec<Pt>, last_screen: (f64, f64) },
     Erase { path: Vec<(f64, f64)> },
     Connect { from: String, now: (f64, f64) },
+    /// Pulling a connector out of a card's side handle; `target` is the card and side under the
+    /// pointer it would attach to.
+    Link { from: String, side: Side, now: (f64, f64), target: Option<(String, Side)> },
     Control { edge: String, second: bool },
     Create { tool: Tool, start: (f64, f64), now: (f64, f64) },
 }
@@ -120,6 +138,18 @@ pub enum Popup {
     EdgeStyle,
     /// The right-click menu (where it was opened is `CanvasView::menu_at`).
     Menu,
+    /// Choose the page of a new page card.
+    PagePick,
+    /// Type the address of a new link card.
+    LinkUrl,
+}
+
+/// A page card edited in place: the page's live view laid over the card.
+pub(crate) struct PageEdit {
+    /// The card.
+    pub id: String,
+    pub view: Entity<crate::page_embed::PageEmbedView>,
+    _sub: Subscription,
 }
 
 pub(crate) struct TextEdit {
@@ -173,6 +203,19 @@ pub struct CanvasView {
     pub(crate) gesture: Option<Gesture>,
     space: bool,
     pub(crate) editing: Option<TextEdit>,
+    pub(crate) page_edit: Option<PageEdit>,
+    /// The page the canvas is on (a page card of it is a loop).
+    pub(crate) host_page: Option<String>,
+    /// Links drawn in cards (window coordinates, address), from the last paint.
+    pub(crate) link_hits: Vec<(Bounds<Pixels>, String)>,
+    /// `link_hits` predate a text edit (the note being edited is not drawn, so its links are missing):
+    /// a press is checked again after the next paint.
+    links_stale: bool,
+    /// A press made while `links_stale` (window point, view point): follows a link drawn there by the
+    /// next paint.
+    pending_link: Option<(Point<Pixels>, (f64, f64))>,
+    /// A `[[link]]` to no page was clicked: its title and where (view coordinates), to offer creating it.
+    pub(crate) missing_link: Option<(String, (f64, f64))>,
     pub(crate) search: Option<SearchState>,
     pub(crate) popup: Option<Popup>,
     pub(crate) popup_epoch: usize,
@@ -184,6 +227,8 @@ pub struct CanvasView {
     stroke_bounds: (u64, Vec<Option<Rect>>),
     /// The view on screen (window coordinates), captured at paint.
     pub(crate) bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The part of `bounds` on screen: a page can be wider than its column (the right panel covers the rest).
+    pub(crate) visible: Rc<Cell<Bounds<Pixels>>>,
     /// The block's frame in the page (for the full-screen opening animation).
     pub(crate) root: Rc<Cell<Bounds<Pixels>>>,
     hover: Option<String>,
@@ -192,6 +237,25 @@ pub struct CanvasView {
     pub(crate) raster: std::cell::RefCell<crate::canvas_raster::RasterCache>,
     /// Saved camera of the data (written with the next change).
     pub(crate) grid: bool,
+    /// The notebook's store (page cards read their pages) and pages (titles, the picker).
+    pub(crate) writer: Option<crate::writer::WriterHandle>,
+    pub(crate) dir: Option<Arc<crate::mention::Directory>>,
+    /// What each page card's page holds, by page id.
+    pub(crate) pages: HashMap<String, crate::canvas_cards::PageCard>,
+    pub(crate) polling: bool,
+    pub(crate) page_load_busy: bool,
+    /// Asked to read the pages again while a read was running (see `poll_pages`).
+    pub(crate) page_reload: bool,
+    pub(crate) painted_at: Instant,
+    /// Link cards whose preview is on its way.
+    pub(crate) link_loading: HashSet<String>,
+    /// The page picker or the address field.
+    pub(crate) asking: Option<crate::canvas_cards::Ask>,
+    /// When the pointer came onto the card under it (its side handles grow in).
+    pub(crate) hover_at: Instant,
+    /// A page dragged from the sidebar is over the canvas (`true`) or just left it, and since when:
+    /// the drop highlight fades in and out.
+    pub(crate) drop_glow: Option<(bool, Instant)>,
 }
 
 impl EventEmitter<CanvasEvent> for CanvasView {}
@@ -231,6 +295,13 @@ impl CanvasView {
             gesture: None,
             space: false,
             editing: None,
+            page_edit: None,
+            host_page: None,
+            link_hits: Vec::new(),
+            links_stale: false,
+            pending_link: None,
+            drop_glow: None,
+            missing_link: None,
             search: None,
             popup: None,
             popup_epoch: 0,
@@ -241,11 +312,22 @@ impl CanvasView {
             fading: HashSet::new(),
             stroke_bounds: (u64::MAX, Vec::new()),
             bounds: Rc::new(Cell::new(Bounds::default())),
+            visible: Rc::new(Cell::new(Bounds::default())),
             root: Rc::new(Cell::new(Bounds::default())),
             hover: None,
             pointer: None,
             raster: Default::default(),
             grid: true,
+            writer: None,
+            dir: None,
+            pages: HashMap::new(),
+            polling: false,
+            page_load_busy: false,
+            page_reload: false,
+            painted_at: Instant::now(),
+            link_loading: HashSet::new(),
+            asking: None,
+            hover_at: Instant::now(),
         };
         v.set_source(text, cx);
         crate::canvas_raster::warm_up();
@@ -281,6 +363,7 @@ impl CanvasView {
             self.cam_ready = false;
         }
         self.refresh_search(cx);
+        self.poll_pages(true, cx);
         cx.notify();
     }
 
@@ -291,8 +374,19 @@ impl CanvasView {
         }
     }
 
+    /// Pictures the canvas draws: image nodes and the pictures of link cards.
     pub fn image_urls(&self) -> Vec<String> {
-        self.doc.data.nodes.iter().filter(|n| n.ty == NodeType::Image).filter_map(|n| n.image_url.clone()).filter(|u| !u.is_empty()).collect()
+        self.doc
+            .data
+            .nodes
+            .iter()
+            .filter_map(|n| match n.ty {
+                NodeType::Image => n.image_url.clone(),
+                NodeType::Link => n.ex("linkImage").map(str::to_string),
+                _ => None,
+            })
+            .filter(|u| !u.is_empty())
+            .collect()
     }
 
     pub fn set_full(&mut self, full: bool, cx: &mut Context<Self>) {
@@ -300,6 +394,7 @@ impl CanvasView {
             self.full = full;
             if !full {
                 self.commit_edit(cx);
+                self.end_page_edit(cx);
                 self.gesture = None;
                 self.popup = None;
                 self.search = None;
@@ -455,7 +550,7 @@ impl CanvasView {
 
     pub(crate) fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         self.commit_edit(cx);
-        if tool == Tool::Image {
+        if tool == Tool::File {
             self.pick_image_at_center(cx);
             return;
         }
@@ -473,7 +568,7 @@ impl CanvasView {
     fn pick_image_at_center(&mut self, cx: &mut Context<Self>) {
         let (w, h) = self.view_size();
         let c = self.cam.to_canvas((w / 2., h / 2.));
-        cx.emit(CanvasEvent::PickImage(c));
+        cx.emit(CanvasEvent::PickFile(c));
     }
 
     /// A picture chosen for the image tool: a node at `at` sized to its proportions.
@@ -521,7 +616,7 @@ impl CanvasView {
     // ------------------------------------------------------------------ operations from the bars
 
     pub(crate) fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.editing.is_some() || self.read_only() {
+        if self.typing() || self.read_only() {
             return;
         }
         self.gesture = None;
@@ -532,7 +627,7 @@ impl CanvasView {
     }
 
     pub(crate) fn redo(&mut self, cx: &mut Context<Self>) {
-        if self.editing.is_some() || self.read_only() {
+        if self.typing() || self.read_only() {
             return;
         }
         self.gesture = None;
@@ -616,16 +711,39 @@ impl CanvasView {
         }
     }
 
+    /// «Otro color…»: a colour of its own (no preset).
     pub(crate) fn set_fill(&mut self, color: Option<String>, cx: &mut Context<Self>) {
-        if let Some(e) = self.sel_edge.clone() {
-            if self.doc.edit_edges(&[e], |x| x.color = color.clone()) {
-                self.changed(cx);
-            }
-        } else if self.doc.set_color(&self.sel, color) {
+        self.set_color_choice(color.map_or(cv::ColorChoice::None, cv::ColorChoice::Custom), cx);
+    }
+
+    /// The colour of the selected connector or nodes: none, a JSON Canvas preset or one of its
+    /// own (one undo step).
+    pub(crate) fn set_color_choice(&mut self, c: cv::ColorChoice, cx: &mut Context<Self>) {
+        let done = match self.sel_edge.clone() {
+            Some(e) => self.doc.edit_edges(&[e], |x| x.set_color_choice(&c)),
+            None => self.doc.edit_nodes(&self.sel.clone(), |n| {
+                let keep = n.color.clone();
+                n.set_color_choice(&c);
+                // A group without colour stays see-through (the old app's transparent fill).
+                if n.ty == NodeType::Frame && n.color.is_none() && keep.is_some() {
+                    n.color = Some("#00000000".into());
+                }
+            }),
+        };
+        if done {
             self.changed(cx);
         }
         self.popup = None;
         cx.notify();
+    }
+
+    /// Arrowheads of the selected connector: (start, end) (one undo step).
+    pub(crate) fn set_ends(&mut self, ends: (bool, bool), cx: &mut Context<Self>) {
+        if let Some(e) = self.sel_edge.clone()
+            && self.doc.edit_edges(&[e], |x| x.set_arrows(ends.0, ends.1))
+        {
+            self.changed(cx);
+        }
     }
 
     pub(crate) fn set_shape_kind(&mut self, s: ShapeType, cx: &mut Context<Self>) {
@@ -693,15 +811,19 @@ impl CanvasView {
             }
         } else {
             match self.doc.data.node(id) {
-                Some(n) if !n.locked && n.ty != NodeType::Image => n.shown_text().to_string(),
+                Some(n) if !n.locked && !matches!(n.ty, NodeType::Image | NodeType::Page | NodeType::Link | NodeType::File) => n.shown_text().to_string(),
                 _ => return,
             }
         };
         let editor = cx.new(|cx| TextEditor::new(window, cx));
         let end = text.len();
+        // A Markdown note opens with the caret at the end (typing must not wipe a whole card);
+        // short texts (shapes, labels) open selected, ready to be replaced.
+        let md = !edge && text.contains('\n') && self.doc.data.node(id).is_some_and(|n| n.ty == NodeType::Text);
+        let start = if md { end } else { 0 };
         editor.update(cx, |e, cx| {
             e.set_smart_paste(false);
-            e.load(text, 0..end, window, cx);
+            e.load(text, start..end, window, cx);
             e.focus(window, cx);
         });
         let sub = cx.subscribe_in(&editor, window, |this, _, ev: &EditorEvent, window, cx| match ev {
@@ -713,11 +835,14 @@ impl CanvasView {
             _ => cx.notify(),
         });
         self.editing = Some(TextEdit { id: id.to_string(), edge, editor, fresh, _sub: sub });
+        self.links_stale = true;
         cx.notify();
     }
 
     pub(crate) fn commit_edit(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.editing.take() else { return };
+        // Until the next paint the hits lack the links of the text just written.
+        self.links_stale = true;
         let text = e.editor.read(cx).text().trim_end().to_string();
         if e.edge {
             if self.doc.edit_edges(std::slice::from_ref(&e.id), |x| x.label = text.trim().to_string()) {
@@ -770,10 +895,15 @@ impl CanvasView {
         cx.notify();
     }
 
-    fn refresh_search(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_search(&mut self, cx: &mut Context<Self>) {
         let Some(s) = &self.search else { return };
         let q = s.editor.read(cx).text().to_string();
-        let hits = self.doc.data.search(&q);
+        let mut hits = self.doc.data.search(&q);
+        for id in self.page_hits(&q) {
+            if !hits.contains(&id) {
+                hits.push(id);
+            }
+        }
         if let Some(s) = &mut self.search {
             s.ix = s.ix.min(hits.len().saturating_sub(1));
             s.hits = hits;
@@ -818,6 +948,10 @@ impl CanvasView {
         if self.editing.is_some() {
             self.commit_edit(cx);
         }
+        self.end_page_edit(cx);
+        if self.missing_link.take().is_some() {
+            cx.notify();
+        }
         if self.popup.take().is_some() {
             cx.notify();
         }
@@ -849,7 +983,6 @@ impl CanvasView {
                 n.height = 120.;
                 n.x = p.0;
                 n.y = p.1 - 20.;
-                n.color = Some(NOTE_COLOR.into());
                 let id = self.doc.add_node(n);
                 self.born.insert(id.clone(), Instant::now());
                 self.tool = Tool::Select;
@@ -871,8 +1004,8 @@ impl CanvasView {
                 self.fading = self.doc.strokes_near(p, ERASER_R / self.cam.scale).into_iter().collect();
                 self.gesture = Some(Gesture::Erase { path: vec![p] });
             }
-            Tool::Image => cx.emit(CanvasEvent::PickImage(p)),
-            Tool::Hand => {}
+            Tool::File => cx.emit(CanvasEvent::PickFile(p)),
+            Tool::Hand | Tool::Page | Tool::Link => {}
         }
         cx.notify();
     }
@@ -905,6 +1038,87 @@ impl CanvasView {
         cx.notify();
     }
 
+    /// The card whose side handles are shown: the one under the pointer, else the one selected.
+    fn handle_card(&self) -> Option<&Node> {
+        if self.read_only() || !self.full || !matches!(self.tool, Tool::Select | Tool::Connector) {
+            return None;
+        }
+        let id = self.hover.as_ref().or(if self.sel.len() == 1 { self.sel.first() } else { None })?;
+        self.doc.data.node(id).filter(|n| n.visible && n.width * self.cam.scale >= 36. && n.height * self.cam.scale >= 24.)
+    }
+
+    /// The rotation knob sits above the one selected node, where its top side handle would be:
+    /// that handle gives way to it.
+    pub(crate) fn knob_shown(&self, id: &str) -> bool {
+        self.sel.len() == 1 && self.sel[0] == id
+    }
+
+    /// Screen positions (view coordinates) of a card's four side handles.
+    pub(crate) fn side_handles(&self, n: &Node) -> [(Side, (f64, f64)); 4] {
+        Side::ALL.map(|side| {
+            let (px_, py) = cv::geom::side_point(n, side);
+            let (nx, ny) = cv::geom::side_normal(n, side);
+            let out = paint::HANDLE_OUT as f64 / self.cam.scale;
+            (side, self.cam.to_screen((px_ + nx * out, py + ny * out)))
+        })
+    }
+
+    /// The side handle at view point `s`, if any.
+    fn side_handle_at(&self, s: (f64, f64)) -> Option<(String, Side)> {
+        let n = self.handle_card()?;
+        let top_free = !self.knob_shown(&n.id);
+        self.side_handles(n).into_iter().filter(|(side, _)| top_free || *side != Side::Top).find(|(_, q)| ((q.0 - s.0).powi(2) + (q.1 - s.1).powi(2)).sqrt() <= 9.).map(|(side, _)| (n.id.clone(), side))
+    }
+
+    /// Text is being typed somewhere in the canvas (a node, a label or a page card).
+    pub(crate) fn typing(&self) -> bool {
+        self.editing.is_some() || self.page_edit.is_some()
+    }
+
+    /// Double click inside a page card's content: the page's live view goes over the card and the
+    /// caret into it. Escape or a click outside ends it.
+    pub(crate) fn edit_page_inside(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::page_embed::{EmbedEvent, EmbedOptions, PageEmbedView};
+        let Some(page_id) = self.doc.data.node(id).and_then(|n| n.page_id()).map(str::to_string) else { return };
+        if self.writer.is_none() || !matches!(self.pages.get(&page_id), Some(crate::canvas_cards::PageCard::Ready(_))) {
+            self.flash("Esta página no se puede editar aquí: doble clic en su título para abrirla", cx);
+            return;
+        }
+        self.end_page_edit(cx);
+        let spec = crate::page_embed_data::EmbedSpec::for_page(&page_id, &crate::page_embed_data::Part::Whole).encode();
+        let ancestors = self.host_page.iter().cloned().collect();
+        let (writer, dir, locked) = (self.writer.clone(), self.dir.clone(), self.locked);
+        let view = cx.new(|cx| {
+            let mut v = PageEmbedView::new(&spec, EmbedOptions { block_menu: false, clip: false }, ancestors, writer, window, cx);
+            v.set_dir(dir, window, cx);
+            v.set_host_locked(locked, cx);
+            v.focus_start(window, cx);
+            v
+        });
+        let sub = cx.subscribe(&view, |v, _, ev: &EmbedEvent, cx| match ev {
+            EmbedEvent::Done => v.end_page_edit(cx),
+            EmbedEvent::Open { page_id, .. } => {
+                let id = page_id.clone();
+                v.end_page_edit(cx);
+                cx.emit(CanvasEvent::OpenPage(id));
+            }
+            EmbedEvent::Notice(m) => v.flash(m.clone(), cx),
+            _ => cx.notify(),
+        });
+        self.page_edit = Some(PageEdit { id: id.to_string(), view, _sub: sub });
+        crate::diag::debug("canvas: page card edited in place", &[]);
+        cx.notify();
+    }
+
+    /// Stop editing a page card; the card shows the page as it is now.
+    pub(crate) fn end_page_edit(&mut self, cx: &mut Context<Self>) {
+        if self.page_edit.take().is_some() {
+            crate::diag::debug("canvas: page card editing ended", &[]);
+            self.poll_pages(true, cx);
+            cx.notify();
+        }
+    }
+
     /// The check box of a to-do block was clicked: tick or untick it (one undo step).
     pub(crate) fn toggle_todo(&mut self, id: &str, cx: &mut Context<Self>) {
         let done = self.doc.data.node(id).and_then(|n| n.folio_block_checked) == Some(true);
@@ -915,6 +1129,17 @@ impl CanvasView {
 
     fn press_select(&mut self, ev: &MouseDownEvent, s: (f64, f64), p: (f64, f64), shift: bool, window: &mut Window, cx: &mut Context<Self>) {
         let slop = 5. / self.cam.scale;
+        // A link in a card's Markdown (`[[page]]`, a page mention, a web address): a click follows it.
+        // Right after a text edit the hits miss that note's links: the press is checked again once the
+        // note is drawn (see `paint`), and goes on as a plain press meanwhile.
+        if !shift && ev.click_count == 1 {
+            if self.links_stale {
+                self.pending_link = Some((ev.position, s));
+            } else if let Some(url) = self.link_at(ev.position) {
+                self.follow_link(&url, s, cx);
+                return;
+            }
+        }
         // The check box of a to-do block: a click ticks it, without selecting or moving the node.
         if !shift
             && let Some(id) = self.doc.node_at(p, slop)
@@ -922,6 +1147,12 @@ impl CanvasView {
             && cv::geom::hit_todo_box(n, p, 3. / self.cam.scale)
         {
             self.toggle_todo(&id, cx);
+            return;
+        }
+        // A side handle of the card under the pointer (or the selected one): pull a connector out.
+        if let Some((id, side)) = self.side_handle_at(s) {
+            self.gesture = Some(Gesture::Link { from: id, side, now: p, target: None });
+            cx.notify();
             return;
         }
         // Handles of the one selected node.
@@ -958,7 +1189,12 @@ impl CanvasView {
         if let Some(id) = self.doc.node_at(p, slop) {
             if ev.click_count >= 2 {
                 self.select(self.doc.select_set(&id), cx);
-                self.start_edit(&id, false, false, window, cx);
+                let page_body = self.doc.data.node(&id).is_some_and(|n| n.ty == NodeType::Page && cv::geom::local_point(n, p).1 > n.y + paint::CARD_HEADER as f64);
+                if page_body {
+                    self.edit_page_inside(&id, window, cx);
+                } else if !self.open_card(&id, cx) {
+                    self.start_edit(&id, false, false, window, cx);
+                }
                 return;
             }
             let set = self.doc.select_set(&id);
@@ -1015,6 +1251,24 @@ impl CanvasView {
             cx.notify();
             return;
         }
+        // A group's empty background, as in Obsidian: the press picks the group and a drag moves it
+        // with what it holds. Shift starts a selection rectangle there instead; a double click still
+        // writes a note.
+        if !shift
+            && ev.click_count == 1
+            && let Some(id) = self.doc.frame_at(p)
+        {
+            let clicked = if self.sel.contains(&id) {
+                Some(id.clone())
+            } else {
+                self.select(self.doc.select_set(&id), cx);
+                None
+            };
+            let ids = self.doc.move_set(&self.sel);
+            self.gesture = Some(Gesture::Move { ids, strokes: self.sel_strokes.clone(), start: p, last: p, moved: false, clicked });
+            cx.notify();
+            return;
+        }
         // Empty canvas: double click writes a note there; a drag selects with a rectangle.
         if ev.click_count >= 2 {
             let mut n = Node::new(cv::new_id(), NodeType::Text);
@@ -1022,7 +1276,6 @@ impl CanvasView {
             n.height = 120.;
             n.x = p.0 - 100.;
             n.y = p.1 - 60.;
-            n.color = Some(NOTE_COLOR.into());
             let id = self.doc.add_node(n);
             self.born.insert(id.clone(), Instant::now());
             self.select(vec![id.clone()], cx);
@@ -1048,8 +1301,15 @@ impl CanvasView {
         self.pointer = over.then_some(s);
         let Some(g) = self.gesture.as_mut() else {
             if over && matches!(self.tool, Tool::Select | Tool::Connector) {
-                let h = self.doc.node_at(p, 5. / self.cam.scale);
+                let mut h = self.doc.node_at(p, 5. / self.cam.scale);
+                // Just outside a card, on its side handles, the card stays the hovered one.
+                if h.is_none() && self.side_handle_at(s).is_some() {
+                    h = self.hover.clone();
+                }
                 if h != self.hover {
+                    if h.is_some() {
+                        self.hover_at = Instant::now();
+                    }
                     self.hover = h;
                     cx.notify();
                 }
@@ -1133,6 +1393,11 @@ impl CanvasView {
                 *now = p;
                 self.hover = self.doc.node_at(p, 5. / self.cam.scale);
             }
+            Gesture::Link { from, now, target, .. } => {
+                *now = p;
+                let over = self.doc.node_at(p, 8. / self.cam.scale).filter(|id| id != from);
+                *target = over.and_then(|id| self.doc.data.node(&id).map(|n| (id.clone(), cv::geom::nearest_side(n, p))));
+            }
             Gesture::Control { edge, second } => {
                 let (e, sc) = (edge.clone(), *second);
                 self.doc.set_control(&e, sc, p);
@@ -1198,6 +1463,19 @@ impl CanvasView {
                     _ => {}
                 }
             }
+            Gesture::Link { from, side, target, .. } => match target {
+                Some((to, ts)) => {
+                    if let Some(e) = self.doc.add_edge_sides(&from, side, &to, ts, EdgeStyle::Arrow) {
+                        self.changed(cx);
+                        self.select(Vec::new(), cx);
+                        self.sel_edge = Some(e);
+                        self.sel_at = Instant::now();
+                    } else {
+                        self.flash("Esos dos lados ya están unidos", cx);
+                    }
+                }
+                None => self.flash("Suelta encima de otra tarjeta para unirlas", cx),
+            },
             Gesture::Create { tool, start, now } => {
                 let r = Rect::from_points(start, now);
                 let small = r.w * self.cam.scale < 8. && r.h * self.cam.scale < 8.;
@@ -1217,7 +1495,7 @@ impl CanvasView {
                 if ty == NodeType::Shape {
                     n.shape = self.shape.clone();
                 } else {
-                    n.text = "Marco".into();
+                    n.text = "Grupo".into();
                     // The old app stored frames with a transparent fill.
                     n.color = Some("#00000000".into());
                 }
@@ -1277,7 +1555,7 @@ impl CanvasView {
         if self.full {
             self.cam_auto = None;
         }
-        if !self.full || self.editing.is_some() {
+        if !self.full || self.typing() {
             return;
         }
         if self.search.as_ref().is_some_and(|s| s.editor.focus_handle(cx).is_focused(window)) {
@@ -1427,6 +1705,14 @@ impl CanvasView {
                     true
                 }
                 "p" => {
+                    self.ask(Popup::PagePick, window, cx);
+                    true
+                }
+                "l" => {
+                    self.ask(Popup::LinkUrl, window, cx);
+                    true
+                }
+                "b" => {
                     self.set_tool(Tool::Pen, cx);
                     true
                 }
@@ -1438,12 +1724,12 @@ impl CanvasView {
                     self.set_tool(Tool::Eraser, cx);
                     true
                 }
-                "f" => {
+                "f" | "g" => {
                     self.set_tool(Tool::Frame, cx);
                     true
                 }
-                "i" => {
-                    self.set_tool(Tool::Image, cx);
+                "a" | "i" => {
+                    self.set_tool(Tool::File, cx);
                     true
                 }
                 _ => false,
@@ -1471,23 +1757,31 @@ impl CanvasView {
         }
     }
 
+    /// The camera the canvas is drawn with: the user's in full screen, else the whole content fitted.
+    pub(crate) fn view_camera(&self) -> Camera {
+        if self.full {
+            return self.cam;
+        }
+        let (w, h) = self.view_size();
+        match self.doc.data.content_bounds() {
+            Some(b) => Camera::fit(&b, w, h, 24., 1.),
+            None => Camera { x: w / 2., y: h / 2., scale: 1. },
+        }
+    }
+
     /// Paint the canvas (preview or editor). Called from the canvas element's paint.
     fn paint(&mut self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &mut Context<Self>) {
         self.bounds.set(bounds);
+        self.visible.set(bounds.intersect(&window.content_mask().bounds));
+        self.painted_at = Instant::now();
         let t = folio_ui::tokens(cx).clone();
         let pal = Pal::of(&t);
-        let (w, h) = (f32::from(bounds.size.width) as f64, f32::from(bounds.size.height) as f64);
         let mut busy = false;
-        let cam = if self.full {
+        if self.full {
             self.ensure_camera();
             busy |= self.step_camera();
-            self.cam
-        } else {
-            match self.doc.data.content_bounds() {
-                Some(b) => Camera::fit(&b, w, h, 24., 1.),
-                None => Camera { x: w / 2., y: h / 2., scale: 1. },
-            }
-        };
+        }
+        let cam = self.view_camera();
         self.stroke_bounds();
         let now = Instant::now();
         self.born.retain(|_, t0| now.duration_since(*t0) < Duration::from_millis(600));
@@ -1495,6 +1789,12 @@ impl CanvasView {
         let hits: &[String] = self.search.as_ref().map(|s| s.hits.as_slice()).unwrap_or(&[]);
         let hit = self.search.as_ref().and_then(|s| s.hits.get(s.ix)).map(String::as_str);
         let editing = self.editing.as_ref().filter(|e| !e.edge).map(|e| e.id.as_str());
+        let titles = |n: &Node| self.page_title(n);
+        let handle_card = if self.gesture.is_none() { self.handle_card().map(|n| n.id.clone()) } else { None };
+        let link_target = match &self.gesture {
+            Some(Gesture::Link { target: Some((id, side)), .. }) => Some((id.as_str(), *side)),
+            _ => None,
+        };
         let scene = Scene {
             data: &self.doc.data,
             cam,
@@ -1514,11 +1814,26 @@ impl CanvasView {
             sel_strokes: if self.full { &self.sel_strokes } else { &[] },
             raster: Some(&self.raster),
             still_images: false,
+            cards: Some(paint::Cards { pages: &self.pages, titles: &titles, loading_links: &self.link_loading }),
+            side_handles: handle_card.as_deref().map(|id| (id, (self.hover_at.elapsed().as_secs_f32() * 1000. / paint::APPEAR_MS).min(1.), self.knob_shown(id))),
+            link_target,
         };
         self.raster.borrow_mut().begin_frame();
         let t_paint = Instant::now();
         busy |= paint::paint_scene(&scene, bounds, &pal, window, cx);
+        self.link_hits = paint::take_links();
+        if self.editing.is_none() {
+            self.links_stale = false;
+            if let Some((at, s)) = self.pending_link.take()
+                && let Some(url) = self.link_at(at)
+            {
+                self.gesture = None;
+                let me = cx.entity();
+                cx.defer(move |cx| me.update(cx, |v, cx| v.follow_link(&url, s, cx)));
+            }
+        }
         self.raster.borrow_mut().drop_unused(window);
+        busy |= self.paint_drop_zone(&pal, t.reduce_motion, window, cx);
         if self.full {
             self.paint_live(bounds, &pal, window);
             crate::trace!("canvas paint {:.2} ms ({} nodes, {} strokes, zoom {:.2})", t_paint.elapsed().as_secs_f64() * 1000., self.doc.data.nodes.len(), self.doc.data.strokes.len(), self.cam.scale);
@@ -1533,8 +1848,9 @@ impl CanvasView {
             match self.tool {
                 Tool::Text => CursorStyle::IBeam,
                 Tool::Pen | Tool::Marker | Tool::Shape | Tool::Frame | Tool::Connector | Tool::Eraser => CursorStyle::Crosshair,
+                _ if matches!(self.gesture, Some(Gesture::Link { .. })) => CursorStyle::Crosshair,
                 _ if matches!(self.gesture, Some(Gesture::Move { moved: true, .. })) => CursorStyle::ClosedHand,
-                _ if self.hover.is_some() => CursorStyle::PointingHand,
+                _ if self.hover.is_some() || self.link_under_pointer().is_some() => CursorStyle::PointingHand,
                 _ => CursorStyle::Arrow,
             }
         };
@@ -1586,6 +1902,31 @@ impl CanvasView {
                         if let Some(m) = self.doc.data.node(id) {
                             let b = paint::screen_rect(&self.cam, o, &cv::geom::node_aabb(m).inflate(4. / self.cam.scale));
                             window.paint_quad(gpui::quad(b, px(6.), gpui::transparent_black(), px(2.), paint::alpha(pal.accent, 0.8), BorderStyle::Solid));
+                        }
+                    }
+                }
+            }
+            Some(Gesture::Link { from, side, now, target }) => {
+                if let Some(n) = self.doc.data.node(from) {
+                    let a = cv::geom::side_point(n, *side);
+                    let na = cv::geom::side_normal(n, *side);
+                    let (b, nb) = match target.as_ref().and_then(|(id, s)| Some((self.doc.data.node(id)?, *s))) {
+                        Some((m, s)) => (cv::geom::side_point(m, s), Some(cv::geom::side_normal(m, s))),
+                        None => (*now, None),
+                    };
+                    if let cv::EdgePath::Cubic { a, c1, c2, b } = cv::EdgePath::pulled(a, na, b, nb) {
+                        let mut pb = PathBuilder::stroke(px(2.)).dash_array(&[px(5.), px(4.)]);
+                        pb.move_to(q(a));
+                        pb.cubic_bezier_to(q(b), q(c1), q(c2));
+                        if let Ok(p) = pb.build() {
+                            window.paint_path(p, pal.accent);
+                        }
+                        let path = cv::EdgePath::Cubic { a, c1, c2, b };
+                        let tri: Vec<Point<Pixels>> = path.arrowhead(10. / self.cam.scale.max(0.6)).iter().map(|p| q(*p)).collect();
+                        let mut pb = PathBuilder::fill();
+                        pb.add_polygon(&tri, true);
+                        if let Ok(p) = pb.build() {
+                            window.paint_path(p, pal.accent);
                         }
                     }
                 }

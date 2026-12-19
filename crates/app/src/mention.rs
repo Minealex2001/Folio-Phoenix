@@ -185,6 +185,65 @@ pub fn page_id_of(href: &str) -> Option<String> {
     decode_component(rest)
 }
 
+/// `folio://open/<page>#<block>`: a link to one block of a page (a heading too: no separate syntax).
+pub fn block_uri(page_id: &str, block_id: &str) -> String {
+    format!("{}#{}", page_uri(page_id), encode_component(block_id))
+}
+
+/// The page and, for a link to one of its blocks, the block of a `folio://open/…` address.
+pub fn target_of(href: &str) -> Option<(String, Option<String>)> {
+    let page = page_id_of(href)?;
+    let block = href.trim().split_once('#').map(|(_, b)| b).filter(|b| !b.is_empty()).and_then(decode_component);
+    Some((page, block))
+}
+
+/// The label a pasted block link gets: «Página › start of the block…» (the block's plain text, cut).
+pub fn block_label(page_title: &str, block_text: &str) -> String {
+    const MAX: usize = 40;
+    let page = if page_title.trim().is_empty() { "Sin título" } else { page_title.trim() };
+    let text: String = block_text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let part = match text.char_indices().nth(MAX) {
+        Some((i, _)) => format!("{}…", text[..i].trim_end()),
+        None if text.is_empty() => "bloque".to_string(),
+        None => text,
+    };
+    format!("{page} › {part}")
+}
+
+/// `Título#parte` or `Título › parte` in the `@` menu: (page part, block part). `None`: a plain page query.
+pub fn split_block_query(q: &str) -> Option<(&str, &str)> {
+    let i = q.find(['#', '›'])?;
+    let c = q[i..].chars().next()?;
+    let page = q[..i].trim();
+    (!page.is_empty()).then(|| (page, q[i + c.len_utf8()..].trim()))
+}
+
+/// A block the `@` menu offers once a page is chosen with `#`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockHit {
+    pub id: String,
+    /// Its text on one line, without marks.
+    pub text: String,
+    /// 1..=3 for a heading.
+    pub heading: Option<u8>,
+}
+
+/// The blocks of a page the `@` menu offers for `q` (in page order, headings and text blocks only: a canvas or a
+/// table has no line to show), at most [`MAX_HITS`] × 3.
+pub fn block_choices(blocks: &[folio_core::Block], q: &str) -> Vec<BlockHit> {
+    let q = crate::slash::fold(q);
+    blocks
+        .iter()
+        .filter(|b| !b.id.is_empty() && !b.text.trim_start().starts_with(['{', '[']))
+        .filter_map(|b| {
+            let text = crate::tasks::plain_text(&b.text).split_whitespace().collect::<Vec<_>>().join(" ");
+            let ok = !text.is_empty() && (q.is_empty() || crate::slash::fold(&text).contains(&q));
+            ok.then(|| BlockHit { id: b.id.clone(), text, heading: crate::page_embed_data::heading_level(&b.kind) })
+        })
+        .take(MAX_HITS * 3)
+        .collect()
+}
+
 /// The Markdown a chosen page is stored as, trailing space included.
 pub fn markdown(title: &str, page_id: &str) -> String {
     let t = title.trim();
@@ -200,6 +259,8 @@ pub struct MentionSpan {
     /// Where the chip text is in the displayed text that is drawn.
     pub new: Range<usize>,
     pub page: String,
+    /// A link to this block of the page (it keeps its own label: the page's title alone would not say which).
+    pub block: Option<String>,
     /// The page is not in the notebook (deleted or in the trash).
     pub missing: bool,
 }
@@ -225,6 +286,7 @@ pub fn substitute(
             Some(id) => {
                 let entry = dir.and_then(|d| d.get(id));
                 match (dir, entry) {
+                    (Some(_), Some(_)) if r.block.is_some() => out.push_str(&display[r.range.clone()]),
                     (Some(_), Some(e)) => match &e.emoji {
                         Some(em) => out.push_str(&format!("{em} {}", e.display_title())),
                         None => out.push_str(&format!("@{}", e.display_title())),
@@ -232,7 +294,7 @@ pub fn substitute(
                     _ => out.push_str(&display[r.range.clone()]),
                 }
                 let missing = dir.is_some() && entry.is_none();
-                spans.push(MentionSpan { orig: r.range.clone(), new: start..out.len(), page: id.to_string(), missing });
+                spans.push(MentionSpan { orig: r.range.clone(), new: start..out.len(), page: id.to_string(), block: r.block.clone(), missing });
             }
             None => out.push_str(&display[r.range.clone()]),
         }
@@ -349,8 +411,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn block_links_round_trip_and_keep_page_links() {
+        assert_eq!(block_uri("p 1", "b#2"), "folio://open/p%201#b%232");
+        assert_eq!(target_of(&block_uri("p 1", "b#2")), Some(("p 1".into(), Some("b#2".into()))));
+        assert_eq!(target_of("folio://open/abc"), Some(("abc".into(), None)));
+        assert_eq!(target_of("folio://open/abc#"), Some(("abc".into(), None)));
+        assert_eq!(page_id_of(&block_uri("abc", "x")), Some("abc".into()));
+        assert_eq!(target_of("https://e.com/#x"), None);
+        assert_eq!(block_label("Plan", "  hola\n mundo "), "Plan › hola mundo");
+        assert_eq!(block_label("", ""), "Sin título › bloque");
+        let long = "a".repeat(60);
+        assert_eq!(block_label("P", &long), format!("P › {}…", "a".repeat(40)));
+    }
+
+    #[test]
+    fn block_queries_and_choices() {
+        assert_eq!(split_block_query("Plan#det"), Some(("Plan", "det")));
+        assert_eq!(split_block_query("Plan de obra › "), Some(("Plan de obra", "")));
+        assert_eq!(split_block_query("Plan"), None);
+        assert_eq!(split_block_query("#x"), None);
+        let b = |id: &str, kind: &str, text: &str| folio_core::Block { id: id.into(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: Default::default() };
+        let blocks = vec![b("h", "h2", "Detalle"), b("p", "paragraph", "Un **párrafo**\nlargo"), b("c", "canvas", "{}"), b("e", "paragraph", "")];
+        let all = block_choices(&blocks, "");
+        assert_eq!(all.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["h", "p"]);
+        assert_eq!(all[0].heading, Some(2));
+        assert_eq!(all[1].text, "Un párrafo largo");
+        assert_eq!(block_choices(&blocks, "parrafo").len(), 1);
+    }
+
     fn run(range: Range<usize>, mention: Option<&str>) -> InlineRun {
-        InlineRun { range, marks: Marks::default(), link: true, mention: mention.map(String::from) }
+        InlineRun { range, marks: Marks::default(), link: true, mention: mention.map(String::from), block: None }
     }
 
     #[test]

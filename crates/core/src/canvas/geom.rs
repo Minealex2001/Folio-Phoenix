@@ -1,7 +1,7 @@
 //! Geometry of the canvas: rectangles, the camera, node outlines (rotated), connector paths and
 //! the distances the hit tests use.
 
-use super::{CanvasData, Edge, EdgeStyle, Node, NodeType, ShapeType, Stroke};
+use super::{CanvasData, Edge, EdgeStyle, Node, NodeType, ShapeType, Side, Stroke};
 
 /// Zoom limits (the old app's `InteractiveViewer`: 0.1 to 5).
 pub const MIN_SCALE: f64 = 0.1;
@@ -202,7 +202,7 @@ pub fn hit_frame_edge(n: &Node, p: (f64, f64), slop: f64) -> bool {
     let r = n.rect();
     let outer = r.inflate(slop);
     let inner = Rect::new(r.x + slop, r.y + slop, (r.w - 2. * slop).max(0.), (r.h - 2. * slop).max(0.));
-    let title = Rect::new(r.x, r.y - 22., r.w.min(240.), 22.);
+    let title = Rect::new(r.x, r.y - 30., r.w.min(240.), 30.);
     (outer.contains(q) && !inner.contains(q)) || title.contains(q)
 }
 
@@ -269,6 +269,46 @@ pub fn edge_anchor(n: &Node, target: (f64, f64)) -> (f64, f64) {
     (cx + dx * k, cy + dy * k)
 }
 
+/// The middle of a side of a node (rotation included): where a connector attached to that side
+/// starts or ends.
+pub fn side_point(n: &Node, side: Side) -> (f64, f64) {
+    let r = n.rect();
+    let c = r.center();
+    let (nx, ny) = side.normal();
+    rotate((c.0 + nx * r.w / 2., c.1 + ny * r.h / 2.), c, n.rotation)
+}
+
+/// The side's outward direction, rotation included.
+pub fn side_normal(n: &Node, side: Side) -> (f64, f64) {
+    let (nx, ny) = side.normal();
+    rotate((nx, ny), (0., 0.), n.rotation)
+}
+
+/// The side of `n` whose middle is nearest to `p` (a connector dropped on a card attaches there).
+pub fn nearest_side(n: &Node, p: (f64, f64)) -> Side {
+    let d = |s: Side| {
+        let q = side_point(n, s);
+        (q.0 - p.0).powi(2) + (q.1 - p.1).powi(2)
+    };
+    Side::ALL.into_iter().min_by(|a, b| d(*a).total_cmp(&d(*b))).unwrap_or(Side::Right)
+}
+
+/// The side of `n` that faces `p` best (a connector with only one side given: the other end picks
+/// the side looking at the first, as Obsidian does).
+pub fn facing_side(n: &Node, p: (f64, f64)) -> Side {
+    let c = n.rect().center();
+    let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+    let local = rotate((dx, dy), (0., 0.), -n.rotation);
+    let (w, h) = (n.width.max(1.), n.height.max(1.));
+    if (local.0 / w).abs() >= (local.1 / h).abs() {
+        if local.0 >= 0. { Side::Right } else { Side::Left }
+    } else if local.1 >= 0. {
+        Side::Bottom
+    } else {
+        Side::Top
+    }
+}
+
 /// A connector's path in canvas units.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EdgePath {
@@ -278,8 +318,15 @@ pub enum EdgePath {
 }
 
 impl EdgePath {
-    /// The path between two nodes, as the old app drew it.
+    /// The path between two nodes, as the old app drew it; a connector attached to sides
+    /// (`fromSide`/`toSide`) leaves and arrives square to them, curving like Obsidian's.
     pub fn between(e: &Edge, from: &Node, to: &Node) -> EdgePath {
+        let (fs, ts) = (e.from_side(), e.to_side());
+        if fs.is_some() || ts.is_some() {
+            let fs = fs.unwrap_or_else(|| facing_side(from, to.rect().center()));
+            let ts = ts.unwrap_or_else(|| facing_side(to, from.rect().center()));
+            return Self::sides(e, side_point(from, fs), side_normal(from, fs), side_point(to, ts), side_normal(to, ts));
+        }
         let a = edge_anchor(from, to.rect().center());
         let b = edge_anchor(to, from.rect().center());
         let mid = ((a.0 + b.0) / 2., (a.1 + b.1) / 2.);
@@ -299,6 +346,39 @@ impl EdgePath {
             _ => EdgePath::Line { a, b },
         }
     }
+    /// A connector from point `a` leaving along `na` to point `b` arriving along `nb` (normals out
+    /// of the cards; `nb` = `None` while it is being pulled).
+    pub fn sides(e: &Edge, a: (f64, f64), na: (f64, f64), b: (f64, f64), nb: (f64, f64)) -> EdgePath {
+        match e.style {
+            EdgeStyle::Straight => EdgePath::Line { a, b },
+            EdgeStyle::Bezier if e.cp1x.is_some() && e.cp2x.is_some() => EdgePath::Cubic {
+                a,
+                c1: (e.cp1x.unwrap_or(a.0), e.cp1y.unwrap_or(a.1)),
+                c2: (e.cp2x.unwrap_or(b.0), e.cp2y.unwrap_or(b.1)),
+                b,
+            },
+            _ => Self::pulled(a, na, b, Some(nb)),
+        }
+    }
+
+    /// The curve of a side connector (the mockup's: control points a fraction of the distance out
+    /// along each side's normal).
+    pub fn pulled(a: (f64, f64), na: (f64, f64), b: (f64, f64), nb: Option<(f64, f64)>) -> EdgePath {
+        let d = (((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt() * 0.4).max(40.);
+        let c1 = (a.0 + na.0 * d, a.1 + na.1 * d);
+        let c2 = nb.map_or(b, |n| (b.0 + n.0 * d, b.1 + n.1 * d));
+        EdgePath::Cubic { a, c1, c2, b }
+    }
+
+    /// The same path run backwards (the arrowhead at the start).
+    pub fn reversed(&self) -> EdgePath {
+        match *self {
+            EdgePath::Line { a, b } => EdgePath::Line { a: b, b: a },
+            EdgePath::Quad { a, c, b } => EdgePath::Quad { a: b, c, b: a },
+            EdgePath::Cubic { a, c1, c2, b } => EdgePath::Cubic { a: b, c1: c2, c2: c1, b: a },
+        }
+    }
+
     pub fn start(&self) -> (f64, f64) {
         match self {
             EdgePath::Line { a, .. } | EdgePath::Quad { a, .. } | EdgePath::Cubic { a, .. } => *a,

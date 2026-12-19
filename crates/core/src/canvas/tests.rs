@@ -74,8 +74,8 @@ fn groups_frames_and_locks() {
     // "b" is locked: a move of the group carries only "c".
     assert_eq!(doc.move_set(&["c".into()]), vec!["c".to_string()]);
     assert_eq!(doc.select_set("c"), vec!["b".to_string(), "c".to_string()]);
-    // The frame carries what is inside it.
-    assert_eq!(doc.move_set(&["f".into()]), vec!["a".to_string(), "f".to_string()]);
+    // The frame carries its children and whatever lies wholly inside it ("z", not in its list).
+    assert_eq!(doc.move_set(&["f".into()]), vec!["a".to_string(), "f".to_string(), "z".to_string()]);
     // Locked nodes are not deleted; deleting "c" dissolves the two-node group.
     doc.delete(&["b".into(), "c".into()], &[]);
     assert!(doc.data.node("b").is_some());
@@ -139,6 +139,9 @@ fn hits_and_camera() {
     // Inside the frame but on nothing: the frame is not picked; on its edge it is.
     assert_eq!(doc.node_at((300., 200.), 0.), None);
     assert_eq!(doc.node_at((-50., 100.), 2.).as_deref(), Some("f"));
+    // ... but its empty background picks it through `frame_at` (and nothing outside it does).
+    assert_eq!(doc.frame_at((300., 200.)).as_deref(), Some("f"));
+    assert_eq!(doc.frame_at((5000., 5000.)), None);
     // The diamond's corner is outside the diamond.
     let mut flat = doc.data.node("b").unwrap().clone();
     flat.rotation = 0.;
@@ -313,4 +316,94 @@ fn todo_box_hit_follows_rotation() {
     assert!(!geom::hit_todo_box(&c, (18., 318.), 0.));
     assert!(geom::hit_todo_box(&c, (260. - 18., 300. + 140. - 18.), 0.));
     assert!(!geom::is_todo(d.node("a").unwrap()));
+}
+
+#[test]
+fn new_cards_sides_ends_and_presets_round_trip() {
+    let src = r##"{"nodes":[{"id":"p","type":"page","x":0.0,"y":0.0,"width":230.0,"height":240.0,"text":"Diseño","shapeType":"rectangle","color":"#8FBF6A","pageId":"abc","colorPreset":"4"},{"id":"l","type":"link","x":400.0,"y":0.0,"width":260.0,"height":210.0,"shapeType":"rectangle","url":"https://jsoncanvas.org","linkTitle":"JSON Canvas"},{"id":"f","type":"file","x":0.0,"y":400.0,"width":220.0,"height":120.0,"shapeType":"rectangle","file":"attachments/x.pdf","fileName":"Guía.pdf","fileSize":1234}],"edges":[{"id":"e","fromNodeId":"p","toNodeId":"l","style":"arrow","color":"#5FB8C2","fromSide":"right","toSide":"left","fromEnd":"arrow","toEnd":"none","colorPreset":"5"},{"id":"e2","fromNodeId":"p","toNodeId":"f","style":"arrow","fromSide":"diagonal"}],"strokes":[],"viewportX":0.0,"viewportY":0.0,"viewportScale":1.0}"##;
+    let d = CanvasData::parse(src).unwrap();
+    assert_eq!(d.encode(), src, "new keys are written back where they were");
+    assert_eq!(d.nodes[0].ty, NodeType::Page);
+    assert_eq!(d.nodes[0].page_id(), Some("abc"));
+    assert_eq!(d.nodes[0].preset().map(|p| p.name), Some("Verde"));
+    assert_eq!(d.nodes[1].ty, NodeType::Link);
+    assert_eq!(d.nodes[2].ty, NodeType::File);
+    let e = &d.edges[0];
+    assert_eq!((e.from_side(), e.to_side()), (Some(Side::Right), Some(Side::Left)));
+    assert_eq!(e.arrows(), (true, false));
+    assert_eq!(d.edges[1].from_side(), None, "an unknown side is kept but not used");
+    // Old edges keep the old arrow rule.
+    let old = CanvasData::parse(OLD).unwrap();
+    assert_eq!(old.edges[0].arrows(), (false, true));
+    assert_eq!(old.edges[1].arrows(), (false, false));
+    // Search reaches the new cards' text.
+    assert_eq!(d.search("json canvas"), ["l"]);
+    assert_eq!(d.search("guía"), ["f"]);
+}
+
+#[test]
+fn colour_choices_keep_a_hex_for_the_old_app() {
+    let mut n = Node::new("n", NodeType::Text);
+    n.set_color_choice(&ColorChoice::Preset("1"));
+    assert_eq!(n.color.as_deref(), Some("#E5735F"));
+    assert_eq!(n.ex(PRESET_KEY), Some("1"));
+    n.set_color_choice(&ColorChoice::Custom("#123456".into()));
+    assert_eq!((n.color.as_deref(), n.preset()), (Some("#123456"), None));
+    n.set_color_choice(&ColorChoice::None);
+    assert_eq!((n.color.clone(), n.extra.is_empty()), (None, true));
+}
+
+#[test]
+fn side_anchors_and_nearest_sides() {
+    let mut a = Node::new("a", NodeType::Text);
+    a.width = 200.;
+    a.height = 100.;
+    assert_eq!(geom::side_point(&a, Side::Top), (100., 0.));
+    assert_eq!(geom::side_point(&a, Side::Right), (200., 50.));
+    assert_eq!(geom::side_point(&a, Side::Bottom), (100., 100.));
+    assert_eq!(geom::side_point(&a, Side::Left), (0., 50.));
+    assert_eq!(geom::nearest_side(&a, (190., 40.)), Side::Right);
+    assert_eq!(geom::nearest_side(&a, (90., 95.)), Side::Bottom);
+    assert_eq!(geom::facing_side(&a, (100., -500.)), Side::Top);
+    // Turned a quarter: its right side faces down.
+    a.rotation = std::f64::consts::FRAC_PI_2;
+    let p = geom::side_point(&a, Side::Right);
+    assert!((p.0 - 100.).abs() < 1e-9 && (p.1 - 150.).abs() < 1e-9, "{p:?}");
+    a.rotation = 0.;
+    // A side connector leaves square to its side and ends at the other card's side.
+    let mut b = Node::new("b", NodeType::Text);
+    b.x = 400.;
+    let mut doc = CanvasDoc::new(CanvasData { nodes: vec![a, b], ..Default::default() });
+    let e = doc.add_edge_sides("a", Side::Right, "b", Side::Left, EdgeStyle::Arrow).unwrap();
+    assert!(doc.add_edge_sides("a", Side::Right, "b", Side::Left, EdgeStyle::Arrow).is_none());
+    let (_, path) = geom::edge_paths(&doc.data).into_iter().next().unwrap();
+    assert_eq!(path.start(), (200., 50.));
+    assert_eq!(path.end(), (400., 60.));
+    let EdgePath::Cubic { c1, c2, .. } = path else { panic!() };
+    assert!(c1.0 > 200. && c1.1 == 50. && c2.0 < 400. && c2.1 == 60.);
+    // Ends: one undo step.
+    assert!(doc.edit_edges(std::slice::from_ref(&e), |x| x.set_arrows(true, true)));
+    assert_eq!(doc.data.edges[0].arrows(), (true, true));
+    assert!(doc.undo());
+    assert_eq!(doc.data.edges[0].arrows(), (false, true));
+}
+
+#[test]
+fn a_frame_carries_what_lies_inside_it_and_takes_it_in() {
+    let src = r#"{"nodes":[{"id":"f","type":"frame","x":0,"y":0,"width":400,"height":300,"text":"G"},{"id":"in","type":"text","x":20,"y":20,"width":100,"height":80,"text":"a"},{"id":"half","type":"text","x":350,"y":20,"width":100,"height":80,"text":"b"},{"id":"out","type":"text","x":600,"y":20,"width":100,"height":80,"text":"c"}],"edges":[]}"#;
+    let mut doc = CanvasDoc::new(CanvasData::parse(src).unwrap());
+    let ids = doc.move_set(&["f".into()]);
+    assert_eq!(ids, vec!["f".to_string(), "in".to_string()]);
+    doc.checkpoint();
+    doc.move_by(&ids, 50., 10.);
+    doc.refit_frames(&ids);
+    assert!(doc.commit());
+    let n = doc.data.node("in").unwrap();
+    assert_eq!((n.x, n.y), (70., 30.));
+    assert_eq!(doc.data.node("half").unwrap().x, 350.);
+    assert_eq!(doc.data.node("f").unwrap().frame_child_ids, vec!["in".to_string()]);
+    // One undo step puts everything back.
+    assert!(doc.undo());
+    assert_eq!(doc.data.node("in").unwrap().x, 20.);
+    assert_eq!(doc.data.node("f").unwrap().x, 0.);
 }

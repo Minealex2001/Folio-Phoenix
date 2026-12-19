@@ -4,7 +4,7 @@
 //! Notion's `<aside>` callouts (text only, tags dropped); any other HTML block is kept as a code
 //! block so nothing is lost and nothing runs.
 
-use folio_core::{Block, Marks, Span};
+use folio_core::{Block, Highlight, Marks, Span};
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use serde_json::{Map, Value};
 
@@ -26,8 +26,42 @@ pub enum Target {
     Missing(&'static str),
 }
 
+/// `![[Note]]` that shows another page inside this one (Obsidian's note embed).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Embed {
+    /// A page of the import, optionally one heading's section (`heading`) or one block (`block`: its anchor name,
+    /// which the importer swaps for the block's id once the blocks exist).
+    Page { id: String, heading: Option<String>, block: Option<String> },
+    /// The note is not in the import (the name as written).
+    Missing(String),
+}
+
 pub trait Resolver {
     fn resolve(&mut self, dest: &str, wiki: bool) -> Target;
+    /// Whether the wiki image `![[dest]]` is a page embed (importers of Obsidian vaults say so).
+    fn embed(&mut self, _dest: &str) -> Option<Embed> {
+        None
+    }
+}
+
+/// The `pageEmbed` block text: `{"pageId":…}` plus `heading` or `blockId`, or `{"missing":"name"}`.
+fn embed_json(e: &Embed) -> String {
+    let mut m = Map::new();
+    match e {
+        Embed::Page { id, heading, block } => {
+            m.insert("pageId".into(), Value::String(id.clone()));
+            if let Some(h) = heading {
+                m.insert("heading".into(), Value::String(h.clone()));
+            }
+            if let Some(b) = block {
+                m.insert("blockId".into(), Value::String(b.clone()));
+            }
+        }
+        Embed::Missing(n) => {
+            m.insert("missing".into(), Value::String(n.clone()));
+        }
+    }
+    Value::Object(m).to_string()
 }
 
 pub struct Parsed {
@@ -79,6 +113,7 @@ struct Builder<'r> {
     marks: Marks,
     link: Vec<Option<String>>,
     image: Option<(Target, String)>,
+    embed: Option<Embed>,
     code: Option<(String, String)>,
     html: Option<String>,
     table: Option<(Vec<Vec<String>>, Vec<String>)>,
@@ -219,6 +254,7 @@ pub fn parse(md: &str, r: &mut dyn Resolver) -> Parsed {
         marks: Marks::default(),
         link: Vec::new(),
         image: None,
+        embed: None,
         code: None,
         html: None,
         table: None,
@@ -246,6 +282,15 @@ fn ext_kind(addr: &str) -> &'static str {
         "mp3" | "wav" | "ogg" | "m4a" | "flac" | "aac" | "opus" => "audio",
         "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v" => "video",
         _ => "file",
+    }
+}
+
+/// The block kind for an address: `image` for pictures, else audio, video or `file`.
+pub(crate) fn media_kind(addr: &str) -> &'static str {
+    let e = addr.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match e.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "heic" | "ico" | "tif" | "tiff" => "image",
+        _ => ext_kind(addr),
     }
 }
 
@@ -332,7 +377,8 @@ impl Builder<'_> {
     }
 
     fn flush(&mut self) {
-        let Some(c) = self.cur.take() else { return };
+        let Some(mut c) = self.cur.take() else { return };
+        c.spans = highlights(std::mem::take(&mut c.spans));
         let text = to_folio(&c.spans);
         let mut kind = c.kind;
         let mut extra = c.extra;
@@ -425,7 +471,18 @@ impl Builder<'_> {
         }
         let media = matches!(b.kind.as_str(), "image" | "file" | "audio" | "video");
         if let Some(t) = o.get("text").and_then(Value::as_str) {
-            b.text = if media {
+            b.text = if b.kind == "pageEmbed" {
+                // A Folio export: the target page has a new id in this import.
+                match serde_json::from_str::<Value>(t) {
+                    Ok(Value::Object(mut m)) => {
+                        if let Some(Target::Page(new)) = m.get("pageId").and_then(Value::as_str).map(|id| self.r.resolve(&format!("folio://open/{id}"), false)) {
+                            m.insert("pageId".into(), Value::String(new));
+                        }
+                        Value::Object(m).to_string()
+                    }
+                    _ => t.to_string(),
+                }
+            } else if media {
                 self.address(t)
             } else if b.kind == "drive" {
                 crate::drive::rewrite_urls(t, &mut |u| self.address(u))
@@ -559,6 +616,9 @@ impl Builder<'_> {
                         _ if is_plain_label(&low) && looks_like_mermaid(&s) => "mermaid",
                         _ => "code",
                     };
+                    if matches!(low.as_str(), "dataview" | "dataviewjs") {
+                        self.notes.add("Consultas de Dataview: quedan como bloque de código (Folio no las ejecuta)", None);
+                    }
                     let mut extra = Map::new();
                     if kind == "code" {
                         // The app's id for the usual labels; one it does not know stays as written.
@@ -586,6 +646,10 @@ impl Builder<'_> {
                     "<br>" | "<br/>" | "<br />" => self.push_text("\n", false),
                     "<u>" => self.marks.underline = true,
                     "</u>" => self.marks.underline = false,
+                    // HTML highlights: Notion's `<mark class="highlight-yellow">`, Highlightr's
+                    // `<mark style="background: #FFF3A3A6;">` / `<mark class="hltr-green">`.
+                    _ if l == "<mark>" || l.starts_with("<mark ") => self.marks.highlight = Some(mark_colour(&l)),
+                    "</mark>" => self.marks.highlight = None,
                     _ if l.starts_with("<!--") => {}
                     _ => self.push_text(&h, false),
                 }
@@ -701,8 +765,9 @@ impl Builder<'_> {
             }
             Tag::Image { link_type, dest_url, .. } => {
                 let wiki = matches!(link_type, LinkType::WikiLink { .. });
-                let t = self.r.resolve(&dest_url, wiki);
-                if matches!(t, Target::Drop | Target::Missing(_)) {
+                self.embed = if wiki { self.r.embed(&dest_url) } else { None };
+                let t = if self.embed.is_some() { Target::Drop } else { self.r.resolve(&dest_url, wiki) };
+                if matches!(t, Target::Drop | Target::Missing(_)) && self.embed.is_none() {
                     self.notes.add("Imágenes no encontradas o fuera de la carpeta", Some(&dest_url));
                 }
                 self.image = Some((t, String::new()));
@@ -733,7 +798,7 @@ impl Builder<'_> {
             TagEnd::TableCell => {
                 let c = self.cur.take();
                 if let Some((_, row)) = self.table.as_mut() {
-                    row.push(c.map(|c| to_folio(&c.spans)).unwrap_or_default());
+                    row.push(c.map(|c| to_folio(&highlights(c.spans))).unwrap_or_default());
                 }
             }
             TagEnd::TableHead | TagEnd::TableRow => {
@@ -755,6 +820,25 @@ impl Builder<'_> {
             }
             TagEnd::Image => {
                 let Some((t, alt)) = self.image.take() else { return };
+                if let Some(e) = self.embed.take() {
+                    let alone = self.quote == 0 && !self.aside && self.cur.as_ref().is_none_or(|c| (c.kind == "paragraph" || c.item) && c.spans.iter().all(|s| s.text.trim().is_empty()));
+                    if alone {
+                        self.cur = None;
+                        self.push_block(Block { id: String::new(), kind: "pageEmbed".into(), text: embed_json(&e), depth: self.depth(), checked: None, extra: Map::new() });
+                    } else {
+                        // Inside a sentence, a quote or a callout there is no room for a page: a link.
+                        self.notes.add("Páginas incrustadas dentro de un texto: pasadas a enlace a la página", None);
+                        match e {
+                            Embed::Page { id, .. } => {
+                                self.link.push(Some(format!("folio://open/{id}")));
+                                self.push_text(if alt.is_empty() { "Página" } else { &alt }, false);
+                                self.link.pop();
+                            }
+                            Embed::Missing(n) => self.push_text(&n, false),
+                        }
+                    }
+                    return;
+                }
                 match t {
                     Target::Asset { .. } | Target::Url(_) => {
                         let addr = url_of(&t).unwrap();
@@ -790,6 +874,88 @@ impl Builder<'_> {
     }
 }
 
+/// The colour of an HTML `<mark …>` (lower-cased): a `background` in its style, the nearest of
+/// Folio's five; else a colour name in its class (`highlight-pink`, `highlight-blue_background`,
+/// `hltr-green`); else yellow.
+fn mark_colour(tag: &str) -> Highlight {
+    if let Some(at) = tag.find("background") {
+        let rest = tag[at..].trim_start_matches("background-color").trim_start_matches("background");
+        let value = rest.trim_start().trim_start_matches(':').trim_start();
+        let end = value.find([';', '"', '\'', '>']).unwrap_or(value.len());
+        // `rgba(…)` holds commas and spaces: up to its closing parenthesis.
+        let end = if value.starts_with("rgb") { value.find(')').map(|p| p + 1).unwrap_or(end) } else { end };
+        if let Some(h) = Highlight::from_css(&value[..end]) {
+            return h;
+        }
+    }
+    if let Some(at) = tag.find("class=") {
+        let v = tag[at + 6..].trim_start_matches(['"', '\'']);
+        let v = &v[..v.find(['"', '\'', '>']).unwrap_or(v.len())];
+        for c in v.split_whitespace() {
+            let name = c.trim_start_matches("highlight-").trim_start_matches("hltr-").trim_end_matches("_background");
+            if name != c {
+                return Highlight::from_name(name);
+            }
+        }
+    }
+    Highlight::Yellow
+}
+
+/// `==text==` (Obsidian's highlight; CommonMark leaves it as text): the pairs, found by Folio's own
+/// rule (no space inside the markers, never in code or across a link), become the highlight mark.
+/// Unpaired `==` stays text. It runs over the whole block so a pair can enclose other emphasis.
+fn highlights(spans: Vec<Span>) -> Vec<Span> {
+    if !spans.iter().any(|s| s.text.contains("==")) {
+        return spans;
+    }
+    // One entry per char: (char, its span), so marks and links survive.
+    let chars: Vec<(char, usize)> = spans.iter().enumerate().flat_map(|(i, s)| s.text.chars().map(move |c| (c, i))).collect();
+    let plain = |k: usize| !spans[chars[k].1].marks.code && !spans[chars[k].1].marks.math;
+    let pair = |k: usize| k + 1 < chars.len() && chars[k].0 == '=' && chars[k + 1].0 == '=' && plain(k) && plain(k + 1);
+    let link = |k: usize| &spans[chars[k].1].link;
+    let mut on: Vec<Option<Highlight>> = vec![None; chars.len()];
+    let flat: Vec<char> = chars.iter().map(|c| c.0).collect();
+    let mut drop = vec![false; chars.len()];
+    let mut i = 0;
+    while i < chars.len() {
+        // `=={green}`: Folio's own colours (Quill and pasted Folio text write them).
+        let open = if pair(i) { folio_core::highlight_open(&flat, i, flat.len()) } else { None };
+        if let Some((start, colour)) = open {
+            let mut j = start + 1;
+            let mut close = None;
+            while j + 1 < chars.len() && link(j) == link(i) {
+                if pair(j) && !chars[j - 1].0.is_whitespace() {
+                    close = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(j) = close {
+                drop[i..start].iter_mut().for_each(|x| *x = true);
+                drop[j] = true;
+                drop[j + 1] = true;
+                on[start..j].iter_mut().for_each(|x| *x = Some(colour));
+                i = j + 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let mut out: Vec<Span> = Vec::new();
+    for (k, &(c, si)) in chars.iter().enumerate() {
+        if drop[k] {
+            continue;
+        }
+        let mut marks = spans[si].marks;
+        marks.highlight = on[k].or(marks.highlight);
+        match out.last_mut() {
+            Some(l) if l.marks == marks && l.link == spans[si].link => l.text.push(c),
+            _ => out.push(Span { text: c.to_string(), marks, link: spans[si].link.clone() }),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -809,6 +975,15 @@ mod tests {
 
     fn kinds(md: &str) -> Vec<(String, String, u32, Option<bool>)> {
         parse(md, &mut Keep).blocks.into_iter().map(|b| (b.kind, b.text, b.depth, b.checked)).collect()
+    }
+
+    #[test]
+    fn highlight_markdown() {
+        let k = kinds("Di ==hola **mundo**== ya, a == b, `==c==`, ==x\n\n<mark class=\"highlight-yellow\">n</mark> y\n\n| ==t== |\n| - |\n\n<mark style=\"background: #BBFABBA6;\">v</mark> <mark class=\"highlight-red_background\">r</mark> <mark class=\"hltr-blue\">a</mark> <mark style=\"background-color: rgba(255, 184, 108, 0.4)\">o</mark> =={pink}p== <mark class=\"x\">m</mark>\n");
+        assert_eq!(k[0].1, "Di ==hola **mundo**== ya, a == b, `==c==`, ==x");
+        assert_eq!(k[1].1, "==n== y");
+        assert_eq!(k[3].1, "=={green}v== =={pink}r== =={blue}a== =={orange}o== =={pink}p== ==m==");
+        assert_eq!(crate::table::parse(&k[2].1), vec![vec!["==t=="]]);
     }
 
     /// A Confluence page brought through its MCP server (owner, 2026-12-15): «[anchor macro]» before headings, a

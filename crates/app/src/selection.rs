@@ -317,6 +317,11 @@ fn block_markdown(b: &DocBlock, indent: usize) -> (String, bool) {
         },
         Kind::Other(n) if folio_interop::composite::is_composite(n) => (crate::composite_view::copy_text(n, s, &pad), false),
         Kind::Other(n) if &**n == "database" => (crate::database::copy_text(&b.source, &pad), false),
+        // A «Página incrustada» copies as a link to its page (pasting it back offers «Página incrustada»).
+        Kind::Other(n) if &**n == crate::page_embed_data::KIND => match crate::page_embed_data::EmbedSpec::parse(&b.source).page_id() {
+            Some(id) => (format!("{pad}[Página incrustada]({})", folio_store::links::folio_page_uri(id)), false),
+            None => (line(""), false),
+        },
         Kind::Other(_) => (line(""), false),
     }
 }

@@ -63,7 +63,7 @@ fn fixture(s: &mut Store) {
         b("h1", "Uno", 0, json!({})),
         b("h2", "Dos", 0, json!({})),
         b("h3", "Tres", 0, json!({})),
-        b("paragraph", "Hola **negrita**, *cursiva*, ~~tachado~~, <u>subrayado</u>, `código` y [web](https://example.com/a b).", 0, json!({})),
+        b("paragraph", "Hola **negrita**, *cursiva*, ~~tachado~~, <u>subrayado</u>, ==resaltado==, =={green}verde==, `código` y [web](https://example.com/a b).", 0, json!({})),
         b("paragraph", "Mención a [@Hija](folio://open/hija) y caracteres raros: # * _ [x] <tag> 1. ñ 😀", 0, json!({})),
         b("paragraph", "línea uno\nlínea dos", 0, json!({})),
         b("bullet", "viñeta", 0, json!({})),
@@ -234,6 +234,7 @@ fn html_and_pdf_exports() {
     let h = dir.path().join("p.html");
     export_to(&a, ExportFormat::Html, ExportScope::Page("raiz".into()), &h, false);
     let html = std::fs::read_to_string(&h).unwrap();
+    assert!(html.contains("<mark style=\"background: #FFF3A3\">resaltado</mark>") && html.contains("<mark style=\"background: #BBFABB\">verde</mark>"), "{html}");
     assert!(html.contains("<h1") && html.contains("data:image/png;base64,") && !html.contains("<script"), "{html}");
     // Equations and diagrams are drawn (SVG), with their source as the alternative text.
     assert!(html.contains("class=\"equation\"") && html.contains("class=\"mermaid\"") && html.contains("data:image/svg+xml;base64,"), "{html}");

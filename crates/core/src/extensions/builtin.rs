@@ -74,6 +74,7 @@ fn block_types() -> Vec<BlockTypeDesc> {
         block("audio", &[], "Audio", "Archivo de audio adjunto", "audio", caps("cu", Attachment)),
         block("video", &[], "Vídeo", "Archivo de vídeo adjunto", "video", caps("cu", Attachment)),
         block("embed", &[], "Contenido incrustado", "Tarjeta de una página o vídeo web", "embed incrustado", caps("c", Link)),
+        block("pageEmbed", &[], "Página incrustada", "Otra página de la libreta, aquí dentro y en vivo", "page embed incrustada transclusion", caps("cu", Json)),
         block("drive", &[], "Archivos de Drive", "Carpetas visuales con archivos adjuntos", "drive archivos", caps("cu", Json)),
         block("column_list", &[], "Columnas", "Bloques en 2 o 3 columnas", "columns columnas", caps("cu", Json)),
         block("template_button", &[], "Botón de plantilla", "Un botón que inserta bloques", "template plantilla", caps("cu", Json)),
@@ -158,6 +159,14 @@ fn commands() -> Vec<CommandDesc> {
         command("video", "Vídeo", "Adjunta un archivo de vídeo", "video vídeo pelicula mp4", Media, insert("video")),
         command("embed", "Incrustado", "Tarjeta de una página o vídeo web", "embed incrustar youtube web iframe", Media, insert("embed")),
         command(
+            "page-embed",
+            "Página incrustada",
+            "Otra página, aquí dentro, en vivo",
+            "page embed incrustada incrustar transclusion obsidian pagina dentro",
+            Advanced,
+            insert("pageEmbed"),
+        ),
+        command(
             "drive",
             "Archivos de Drive",
             "Carpetas visuales con archivos adjuntos",
@@ -210,8 +219,8 @@ fn importers() -> Vec<ImporterDesc> {
         imp(
             ids::IMPORT_MARKDOWN,
             "Archivos Markdown",
-            "Notas .md, .markdown o .txt, con sus imágenes y archivos enlazados.",
-            &["md", "markdown", "txt"],
+            "Notas .md, .markdown o .txt, con sus imágenes y archivos enlazados, y lienzos .canvas de Obsidian.",
+            &["md", "markdown", "txt", "canvas"],
             &["text/markdown", "text/plain"],
             false,
         ),

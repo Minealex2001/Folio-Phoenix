@@ -2,7 +2,7 @@
 //! "Pantalla completa") and, full screen, the top bar, the tool palette, the bar for the
 //! selection, zoom, undo, search, popovers and the text editor placed over a node.
 
-use folio_core::canvas::{self as cv, EdgeStyle, NodeType, ShapeType, Template};
+use folio_core::canvas::{self as cv, ColorChoice, EdgeStyle, NodeType, ShapeType, Template};
 use folio_ui::motion::{Edge, anim, pop_in, replay_id, slide_in};
 use folio_ui::primitives::{IconButton, Tooltip};
 use folio_ui::{Icon, IconName, Tokens, tokens};
@@ -249,7 +249,52 @@ fn swatch(t: &Tokens, pal: &Pal, id: impl Into<ElementId>, color: Option<&str>, 
         )
 }
 
+/// The small green dot of what is new in the palette (the mockup's).
+fn new_dot(t: &Tokens) -> gpui::Div {
+    div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded(px(3.)).bg(t.accent)
+}
+
+/// One colour of the selection bar: none, a JSON Canvas preset, or «Otro color…».
+fn color_dot(t: &Tokens, id: impl Into<ElementId>, fill: Option<Hsla>, tip: &'static str, on: bool) -> folio_ui::Tap {
+    folio_ui::tap(id)
+        .size(px(22.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(t.radius_full)
+        .border_2()
+        .border_color(if on { t.text_strong } else { gpui::transparent_black() })
+        .cursor_pointer()
+        .hover(|s| s.border_color(t.text_faint))
+        .tooltip(Tooltip::text(tip))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(match fill {
+            Some(c) => div().size(px(16.)).rounded(t.radius_full).bg(c),
+            None => div().size(px(16.)).rounded(t.radius_full).bg(t.surface).border_1().border_dashed().border_color(t.text_faint),
+        })
+}
+
 impl CanvasView {
+    /// The colour row of the selection bar (cards, groups and connectors alike).
+    fn color_row(&self, t: &Tokens, pal: &Pal, cur: (Option<String>, Option<String>), cx: &mut Context<Self>) -> gpui::Div {
+        let (hex, preset) = cur;
+        let mut row = div().flex().items_center().gap(px(2.)).px(px(2.));
+        row = row.child(color_dot(t, "cv-c-none", None, "Sin color", hex.is_none() && preset.is_none()).on_click(cx.listener(|v, _, _, cx| v.set_color_choice(ColorChoice::None, cx))));
+        for p in cv::PRESETS.iter() {
+            let on = preset.as_deref() == Some(p.id);
+            row = row.child(color_dot(t, SharedString::from(format!("cv-c-{}", p.id)), Some(paint::preset_color(p, pal)), p.name, on).on_click(cx.listener(move |v, _, _, cx| v.set_color_choice(ColorChoice::Preset(p.id), cx))));
+        }
+        let custom = preset.is_none() && hex.is_some();
+        let cc = hex.as_deref().and_then(paint::hex);
+        row.child(
+            color_dot(t, "cv-c-custom", cc.or(Some(t.surface_hover)), "Otro color…", custom)
+                .child(div().absolute().child(Icon::new(IconName::Plus).size(px(11.)).color(if cc.is_some() { t.text_strong } else { t.text_secondary })))
+                .relative()
+                .on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Fill, cx))),
+        )
+    }
+
     fn render_block(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let d = &self.doc.data;
         let summary = if self.error.is_some() { "No se puede leer".to_string() } else { d.summary() };
@@ -370,24 +415,32 @@ impl CanvasView {
     fn render_tools(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let mut col = bar(t).flex_col();
         let ep = self.tool_epoch;
-        let tools: [(Tool, Result<IconName, Glyph>); 10] = [
-            (Tool::Select, Err(Glyph::Pointer)),
-            (Tool::Hand, Err(Glyph::Hand)),
-            (Tool::Text, Ok(IconName::Type)),
-            (Tool::Shape, Err(shape_glyph(&self.shape))),
-            (Tool::Connector, Err(edge_glyph(&self.edge_style))),
-            (Tool::Pen, Ok(IconName::Pencil)),
-            (Tool::Marker, Ok(IconName::Highlighter)),
-            (Tool::Eraser, Err(Glyph::Eraser)),
-            (Tool::Image, Ok(IconName::Image)),
-            (Tool::Frame, Err(Glyph::Frame)),
+        // The mockup's order; the dot marks what is new.
+        let tools: [(Tool, Result<IconName, Glyph>, bool); 12] = [
+            (Tool::Select, Err(Glyph::Pointer), false),
+            (Tool::Hand, Err(Glyph::Hand), false),
+            (Tool::Text, Ok(IconName::Type), true),
+            (Tool::Page, Ok(IconName::FileText), true),
+            (Tool::Link, Ok(IconName::Link), true),
+            (Tool::File, Ok(IconName::Paperclip), true),
+            (Tool::Shape, Err(shape_glyph(&self.shape)), false),
+            (Tool::Connector, Err(edge_glyph(&self.edge_style)), false),
+            (Tool::Frame, Err(Glyph::Frame), true),
+            (Tool::Pen, Ok(IconName::Pencil), false),
+            (Tool::Marker, Ok(IconName::Highlighter), false),
+            (Tool::Eraser, Err(Glyph::Eraser), false),
         ];
-        for (i, (tool, icon)) in tools.into_iter().enumerate() {
-            if i == 2 || i == 5 || i == 8 {
+        for (i, (tool, icon, new)) in tools.into_iter().enumerate() {
+            if i == 2 || i == 6 || i == 9 {
                 col = col.child(div().h(px(1.)).w(px(22.)).my(px(3.)).bg(t.border));
             }
-            col = col.child(tool_button(t, ("cv-tool", i), icon, tool.label(), self.tool == tool, ep).on_click(cx.listener(move |v, _, _, cx| {
-                if tool == Tool::Shape && v.tool == Tool::Shape {
+            let asking = matches!((tool, self.popup), (Tool::Page, Some(Popup::PagePick)) | (Tool::Link, Some(Popup::LinkUrl)));
+            col = col.child(tool_button(t, ("cv-tool", i), icon, tool.label(), self.tool == tool || asking, ep).when(new, |b| b.child(new_dot(t))).on_click(cx.listener(move |v, _, window, cx| {
+                if tool == Tool::Page {
+                    v.ask(Popup::PagePick, window, cx);
+                } else if tool == Tool::Link {
+                    v.ask(Popup::LinkUrl, window, cx);
+                } else if tool == Tool::Shape && v.tool == Tool::Shape {
                     v.toggle_popup(Popup::Shapes, cx);
                 } else if tool == Tool::Connector && v.tool == Tool::Connector {
                     v.toggle_popup(Popup::EdgeStyle, cx);
@@ -434,7 +487,15 @@ impl CanvasView {
             }
         } else if let Some(eid) = self.sel_edge.clone() {
             key = "edge";
-            let style = self.doc.data.edges.iter().find(|e| e.id == eid).map(|e| e.style.clone()).unwrap_or_default();
+            let e = self.doc.data.edges.iter().find(|e| e.id == eid);
+            let style = e.map(|e| e.style.clone()).unwrap_or_default();
+            let cur = e.map(|e| (e.color.clone(), e.preset().map(|p| p.id.to_string()))).unwrap_or_default();
+            let ends = e.map(|e| e.arrows()).unwrap_or((false, true));
+            row = row.child(self.color_row(t, pal, cur, cx)).child(sep(t)).child(div().px(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child("Punta"));
+            for (i, (label, tip, a)) in [("—", "Sin punta", (false, false)), ("→", "Al final", (false, true)), ("↔", "En los dos lados", (true, true))].into_iter().enumerate() {
+                row = row.child(text_button(t, ("cv-end", i), None, label, ends == a).tooltip(Tooltip::text(tip)).on_click(cx.listener(move |v, _, _, cx| v.set_ends(a, cx))));
+            }
+            row = row.child(sep(t));
             for (i, s) in [EdgeStyle::Straight, EdgeStyle::Arrow, EdgeStyle::Curve, EdgeStyle::Bezier].into_iter().enumerate() {
                 let on = s == style;
                 let s2 = s.clone();
@@ -442,7 +503,6 @@ impl CanvasView {
             }
             row = row
                 .child(sep(t))
-                .child(text_button(t, "cv-ecol", Some(IconName::Circle), "Color", self.popup == Some(Popup::Fill)).on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Fill, cx))))
                 .child(text_button(t, "cv-elabel", Some(IconName::Type), "Etiqueta", false).on_click(cx.listener(move |v, _, window, cx| v.start_edit(&eid, true, false, window, cx))))
                 .child(sep(t))
                 .child(IconButton::new("cv-edel", IconName::Trash2).tooltip("Eliminar conector (Supr)").on_click(cx.listener(|v, _, _, cx| v.delete_selection(cx))));
@@ -464,7 +524,10 @@ impl CanvasView {
                     NodeType::Shape => nodes[0].shape.label().to_string(),
                     NodeType::Text => "Nota".into(),
                     NodeType::Image => "Imagen".into(),
-                    NodeType::Frame => "Marco".into(),
+                    NodeType::Frame => "Grupo".into(),
+                    NodeType::Page => "Página".into(),
+                    NodeType::Link => "Enlace".into(),
+                    NodeType::File => "Archivo".into(),
                     NodeType::FolioBlock => "Bloque".into(),
                     NodeType::Other(_) => "Elemento".into(),
                 }
@@ -472,37 +535,43 @@ impl CanvasView {
                 format!("{} elementos", nodes.len())
             })));
             if !locked && !nodes.is_empty() {
-                let fill = match cur.as_deref() {
-                    Some(c) => paint::hex(c).unwrap_or(pal.node_fill),
-                    None => pal.node_fill,
-                };
                 // Pictures have no fill.
                 let fillable = nodes.iter().any(|n| n.ty != NodeType::Image);
-                row = row.when(fillable, |row| row.child(
-                    folio_ui::tap("cv-fill")
-                        .h(px(30.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(t.radius_sm)
-                        .cursor_pointer()
-                        .text_size(t.text_sm)
-                        .text_color(t.text_secondary)
-                        .when(self.popup == Some(Popup::Fill), |d| d.bg(t.accent_soft))
-                        .hover(|s| s.bg(t.surface_hover))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(div().size(px(14.)).rounded(t.radius_full).bg(fill).border_1().border_color(t.border_strong))
-                        .child("Relleno")
-                        .on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Fill, cx))),
-                ));
+                let preset = nodes.first().and_then(|n| n.preset()).map(|p| p.id.to_string());
+                if fillable {
+                    row = row.child(self.color_row(t, pal, (cur.clone(), preset), cx)).child(sep(t));
+                }
+                if nodes.len() == 1 {
+                    let id = nodes[0].id.clone();
+                    match nodes[0].ty {
+                        NodeType::Page | NodeType::File => {
+                            row = row.child(text_button(t, "cv-open-card", Some(IconName::ExternalLink), "Abrir", false).on_click(cx.listener(move |v, _, _, cx| {
+                                v.open_card(&id, cx);
+                            })));
+                        }
+                        NodeType::Link => {
+                            let id2 = id.clone();
+                            row = row
+                                .child(text_button(t, "cv-open-card", Some(IconName::ExternalLink), "Abrir en el navegador", false).on_click(cx.listener(move |v, _, _, cx| {
+                                    v.open_card(&id, cx);
+                                })))
+                                .child(IconButton::new("cv-relink", IconName::Download).tooltip("Actualizar vista previa").on_click(cx.listener(move |v, _, _, cx| v.fetch_link(&id2, cx))));
+                        }
+                        _ => {}
+                    }
+                }
                 if shapes {
                     let s = nodes.iter().find(|n| n.ty == NodeType::Shape).map(|n| n.shape.clone()).unwrap_or_default();
                     row = row.child(tool_button(t, "cv-shape", Err(shape_glyph(&s)), "Cambiar forma", self.popup == Some(Popup::Shapes), 0).on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Shapes, cx))));
                 }
-                if nodes.len() == 1 && nodes[0].ty != NodeType::Image {
+                if nodes.len() == 1 && !matches!(nodes[0].ty, NodeType::Image | NodeType::Page | NodeType::Link | NodeType::File) {
                     let id = nodes[0].id.clone();
-                    row = row.child(IconButton::new("cv-edit", IconName::Type).tooltip("Escribir (Intro o doble clic)").on_click(cx.listener(move |v, _, window, cx| v.start_edit(&id, false, false, window, cx))));
+                    let tip = match nodes[0].ty {
+                        NodeType::Frame => "Nombre del grupo (Intro)",
+                        NodeType::Text => "Editar el Markdown (Intro o doble clic)",
+                        _ => "Escribir (Intro o doble clic)",
+                    };
+                    row = row.child(IconButton::new("cv-edit", IconName::Type).tooltip(tip).on_click(cx.listener(move |v, _, window, cx| v.start_edit(&id, false, false, window, cx))));
                 }
                 row = row
                     .child(IconButton::new("cv-rot", IconName::RefreshCw).tooltip("Girar 15°").on_click(cx.listener(|v, _, _, cx| v.rotate_selection(cx))))
@@ -526,7 +595,8 @@ impl CanvasView {
         } else {
             return None;
         }
-        let el = div().absolute().top(px(14.)).left_0().right_0().flex().justify_center().child(pop_in(row, SharedString::from(format!("cv-ctx-{key}")), t));
+        // Between the tool palette and the visible right edge, so a wide bar never covers the palette.
+        let el = div().absolute().top(px(14.)).left(px(68.)).right(px(12. + self.hidden_edges().0)).flex().justify_center().child(pop_in(row, SharedString::from(format!("cv-ctx-{key}")), t));
         Some(el.into_any_element())
     }
 
@@ -534,6 +604,9 @@ impl CanvasView {
         let p = self.popup?;
         if p == Popup::Menu {
             return self.render_menu(cx);
+        }
+        if matches!(p, Popup::PagePick | Popup::LinkUrl) {
+            return self.render_ask(t, cx);
         }
         let card = |w: f32| div().w(px(w)).p(px(8.)).rounded(t.radius_lg).bg(t.surface_raised).border_1().border_color(t.border).shadow(t.shadow_raised()).occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let (el, top, right): (AnyElement, f32, bool) = match p {
@@ -555,7 +628,7 @@ impl CanvasView {
                     let c2 = c.clone();
                     grid = grid.child(swatch(t, pal, ("cv-sw", i), c.as_deref(), tip, on, edge).on_click(cx.listener(move |v, _, _, cx| v.set_fill(c2.clone(), cx))));
                 }
-                (card(200.).child(div().pb(px(6.)).text_size(t.text_xs).text_color(t.text_faint).child(if self.sel_edge.is_some() { "Color del conector" } else { "Relleno" })).child(grid).into_any_element(), 62., false)
+                (card(200.).child(div().pb(px(6.)).text_size(t.text_xs).text_color(t.text_faint).child(if self.sel_edge.is_some() { "Otro color del conector" } else { "Otro color" })).child(grid).into_any_element(), 62., false)
             }
             Popup::Shapes => {
                 let mut col = card(180.).flex().flex_col().gap(px(2.));
@@ -656,11 +729,80 @@ impl CanvasView {
                 col = col.child(div().px(px(8.)).pt(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child("Fondo blanco, recortado al contenido"));
                 (col.into_any_element(), 4., true)
             }
-            Popup::Menu => return None,
+            Popup::Menu | Popup::PagePick | Popup::LinkUrl => return None,
         };
         let wrap = div().absolute().top(px(top + if right { 0. } else { 0. }));
         let wrap = if right { wrap.right(px(14.)) } else { wrap.left_0().right_0().flex().justify_center() };
         Some(wrap.child(pop_in(div().child(el), replay_id("cv-pop", self.popup_epoch), t)).into_any_element())
+    }
+
+    /// The page picker or the address field, under the top bar.
+    fn render_ask(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let a = self.asking.as_ref()?;
+        let pick = self.popup == Some(Popup::PagePick);
+        let mut col = div()
+            .w(px(360.))
+            .p(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .rounded(t.radius_lg)
+            .bg(t.surface_raised)
+            .border_1()
+            .border_color(t.border)
+            .shadow(t.shadow_raised())
+            .occlude()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(div().px(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child(if pick { "Página de la libreta" } else { "Enlace web: escribe o pega la dirección" }))
+            .child(
+                div()
+                    .h(px(32.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .rounded(t.radius_md)
+                    .bg(t.bg_content)
+                    .border_1()
+                    .border_color(t.accent)
+                    .child(Icon::new(if pick { IconName::Search } else { IconName::Link }).size(t.icon_sm).color(t.text_faint))
+                    .child(div().flex_1().min_w_0().text_size(t.text_sm).child(a.editor.clone())),
+            );
+        if pick {
+            if a.hits.is_empty() {
+                col = col.child(div().px(px(8.)).py(px(6.)).text_size(t.text_sm).text_color(t.text_faint).child(if self.dir.is_none() { "Cargando las páginas…" } else { "Ninguna página se llama así" }));
+            }
+            for (i, h) in a.hits.iter().enumerate() {
+                let id = h.id.clone();
+                let title = if h.title.trim().is_empty() { "Sin título".to_string() } else { h.title.trim().to_string() };
+                col = col.child(
+                    folio_ui::tap(("cv-pick", i))
+                        .h(px(32.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(t.radius_sm)
+                        .cursor_pointer()
+                        .text_size(t.text_sm)
+                        .text_color(t.text)
+                        .when(i == 0, |d| d.bg(t.surface_hover))
+                        .hover(|d| d.bg(t.surface_hover))
+                        .child(match &h.emoji {
+                            Some(e) => div().w(px(16.)).child(SharedString::from(e.clone())).into_any_element(),
+                            None => Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint).into_any_element(),
+                        })
+                        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(title)))
+                        .on_click(cx.listener(move |v, _, window, cx| v.answer(Some(id.clone()), window, cx))),
+                );
+            }
+            col = col.child(div().px(px(8.)).pt(px(2.)).text_size(t.text_xs).text_color(t.text_faint).child("Intro elige la primera · Esc cierra"));
+        } else {
+            col = col.child(div().px(px(8.)).pt(px(2.)).text_size(t.text_xs).text_color(t.text_faint).child("Intro añade la tarjeta; la vista previa se descarga sin cookies"));
+        }
+        let wrap = div().absolute().top(px(14.)).left_0().right_0().flex().justify_center();
+        Some(wrap.child(pop_in(col, replay_id("cv-ask", self.popup_epoch), t)).into_any_element())
     }
 
     fn render_corner(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -768,6 +910,66 @@ impl CanvasView {
         Some(el.into_any_element())
     }
 
+    /// How much of the view's right and bottom is off screen (covered by the right panel or scrolled away).
+    fn hidden_edges(&self) -> (f32, f32) {
+        let (b, v) = (self.bounds.get(), self.visible.get());
+        if v.size.width <= px(0.) {
+            return (0., 0.);
+        }
+        ((f32::from(b.right()) - f32::from(v.right())).max(0.), (f32::from(b.bottom()) - f32::from(v.bottom())).max(0.))
+    }
+
+    /// A page card being edited in place: the page's live view over the card, scrolling inside it.
+    fn render_page_edit(&self, t: &Tokens) -> Option<AnyElement> {
+        let e = self.page_edit.as_ref()?;
+        let n = self.doc.data.node(&e.id)?;
+        let b = paint::screen_rect(&self.cam, point(px(0.), px(0.)), &cv::geom::node_aabb(n));
+        let (w, h) = (f32::from(b.size.width).max(320.), f32::from(b.size.height).max(220.));
+        // Inside the view, even when the card is partly off screen or smaller than the editor.
+        let view = self.bounds.get().size;
+        let (hid_r, hid_b) = self.hidden_edges();
+        let x = f32::from(b.origin.x).min(f32::from(view.width) - hid_r - w - 12.).max(8.);
+        let y = f32::from(b.origin.y).min(f32::from(view.height) - hid_b - h - 12.).max(8.);
+        let el = div()
+            .id("cv-page-edit")
+            .size_full()
+            .p(px(6.))
+            .rounded(t.radius_md)
+            .bg(t.surface_raised)
+            .shadow(t.shadow_raised())
+            .overflow_y_scroll()
+            .child(div().flex().flex_col().flex_none().child(e.view.clone()));
+        // The animation moves its own element: the place is the outer one's.
+        let place = div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(w))
+            .h(px(h))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .child(pop_in(el, "cv-page-edit-in", t));
+        Some(place.into_any_element())
+    }
+
+    /// A `[[link]]` to no page was clicked: offer to make it.
+    fn render_missing_link(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (title, (x, y)) = self.missing_link.as_ref()?;
+        let el = bar(t)
+            .px(px(12.))
+            .gap(px(8.))
+            .text_size(t.text_sm)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(div().text_color(t.text_muted).child(SharedString::from(format!("No hay ninguna página «{title}»"))))
+            .child(folio_ui::primitives::Button::new("cv-mk-page", "Crear página").primary().sm().on_click(cx.listener(|v, _, _, cx| v.create_linked_page(cx))))
+            .child(IconButton::new("cv-mk-x", IconName::X).tooltip("Cerrar").on_click(cx.listener(|v, _, _, cx| {
+                v.missing_link = None;
+                cx.notify();
+            })));
+        Some(div().absolute().left(px(*x as f32)).top(px(*y as f32 + 12.)).child(pop_in(el, "cv-mk-in", t)).into_any_element())
+    }
+
     fn render_status(&self, t: &Tokens) -> Option<AnyElement> {
         let (msg, at) = self.status.as_ref()?;
         let el = div()
@@ -817,7 +1019,7 @@ impl CanvasView {
                 );
             }
         }
-        body = body.child(self.render_corner(t, cx)).children(self.render_editor(t, &pal)).children(self.render_search(t, cx)).children(self.render_popup(t, &pal, cx)).children(self.render_status(t));
+        body = body.child(self.render_corner(t, cx)).children(self.render_editor(t, &pal)).children(self.render_page_edit(t)).children(self.render_missing_link(t, cx)).children(self.render_search(t, cx)).children(self.render_popup(t, &pal, cx)).children(self.render_status(t));
         div()
             .id("canvas-full")
             .track_focus(&self.focus)
@@ -827,17 +1029,17 @@ impl CanvasView {
             .on_action(cx.listener(|v, _: &CanvasUndo, _, cx| v.undo(cx)))
             .on_action(cx.listener(|v, _: &CanvasRedo, _, cx| v.redo(cx)))
             .on_action(cx.listener(|v, _: &CanvasCopy, _, cx| {
-                if v.editing.is_none() {
+                if !v.typing() {
                     v.copy_selection(cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &CanvasCut, _, cx| {
-                if v.editing.is_none() {
+                if !v.typing() {
                     v.cut_selection(cx);
                 }
             }))
             .on_action(cx.listener(|v, _: &CanvasPaste, window, cx| {
-                if v.editing.is_none() {
+                if !v.typing() {
                     v.paste(None, window, cx);
                 }
             }))

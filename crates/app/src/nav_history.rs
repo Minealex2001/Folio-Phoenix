@@ -11,6 +11,8 @@ pub const LIMIT: usize = 100;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
     Page(String),
+    /// A page reached through a link to one of its blocks (page, block): coming back lands on the block again.
+    Block(String, String),
     /// A screen of the main area (never `Page` or `Preview`).
     Screen(MainView),
 }
@@ -60,7 +62,7 @@ impl NavHistory {
         let mut out: Vec<Place> = Vec::with_capacity(self.places.len());
         let mut at = 0;
         for (i, p) in self.places.drain(..).enumerate() {
-            let gone = matches!(&p, Place::Page(id) if !keep(id));
+            let gone = matches!(&p, Place::Page(id) | Place::Block(id, _) if !keep(id));
             if !gone && out.last() != Some(&p) {
                 out.push(p);
             }
@@ -173,5 +175,15 @@ mod tests {
         for k in [keys(true).0, keys(true).1, keys(false).0, keys(false).1, "f11"] {
             assert!(gpui::Keystroke::parse(k).is_ok(), "{k}");
         }
+    }
+    #[test]
+    fn a_block_is_a_place_of_its_own_and_goes_with_its_page() {
+        let mut h = NavHistory::default();
+        h.visit(page("a"));
+        h.visit(Place::Block("b".into(), "x".into()));
+        h.visit(page("c"));
+        assert_eq!(h.step(-1), Some(&Place::Block("b".into(), "x".into())));
+        h.retain_pages(|id| id != "b");
+        assert_eq!(h.places, vec![page("a"), page("c")]);
     }
 }

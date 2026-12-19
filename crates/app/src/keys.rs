@@ -458,20 +458,36 @@ mod tests {
 
     /// Test hook (does nothing unless both variables are set): a notebook «Libreta de prueba» in
     /// `FOLIO_SEED_DIR` with one page per line of `FOLIO_SEED_PAGES` (JSONL: `{"title": "...", "blocks":
-    /// [<block JSON>, ...]}`), for Quill's search and citations with many pages.
+    /// [<block JSON>, ...]}`), for Quill's search and citations with many pages. `@@Título@@` anywhere in a line
+    /// becomes the id of the page with that title (links between the pages); a `database` block whose text is a
+    /// JSON array of rows (the first one the header) becomes that table.
     #[test]
     fn seed_pages_data_dir() {
         let (Ok(dir), Ok(file)) = (std::env::var("FOLIO_SEED_DIR"), std::env::var("FOLIO_SEED_PAGES")) else { return };
         let info = crate::opener::create_notebook(std::path::Path::new(&dir), "Libreta de prueba", "leaf", None, false).unwrap().info;
         let mut st = Store::open(&info.db, opts()).unwrap();
         let first_page = st.page_tree().unwrap()[0].meta.id.clone();
-        for line in std::fs::read_to_string(&file).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        let mut ids = Vec::new();
+        for line in &lines {
             let v: serde_json::Value = serde_json::from_str(line).unwrap();
-            let pid = st.create_page(None, v["title"].as_str().unwrap()).unwrap().id;
+            let title = v["title"].as_str().unwrap().to_string();
+            ids.push((title.clone(), st.create_page(None, &title).unwrap().id));
+        }
+        for (line, (_, pid)) in lines.iter().zip(&ids) {
+            let line = ids.iter().fold(line.to_string(), |l, (t, id)| l.replace(&format!("@@{t}@@"), id));
+            let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let pid = pid.clone();
             let first = st.load_blocks(&pid).unwrap().into_iter().next().map(|b| b.id);
             let mut last: Option<String> = None;
             for b in v["blocks"].as_array().unwrap() {
-                let b: folio_core::Block = serde_json::from_value(b.clone()).unwrap();
+                let mut b: folio_core::Block = serde_json::from_value(b.clone()).unwrap();
+                if b.kind == "database"
+                    && let Ok(rows) = serde_json::from_str::<Vec<Vec<String>>>(&b.text)
+                {
+                    b.text = folio_core::database::Database::from_records(&rows[0], &rows[1..]).encode();
+                }
                 last = Some(st.insert_block(&pid, last.as_deref(), None, &b).unwrap().id);
             }
             if let (Some(f), Some(_)) = (first, last) {

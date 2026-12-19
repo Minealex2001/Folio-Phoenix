@@ -70,6 +70,10 @@ pub struct Tokens {
     pub accent_faint: Hsla,
     pub accent_border: Hsla,
     pub accent_highlight: Hsla,
+    /// Highlighter colours behind highlighted text: yellow, green, pink, blue, orange (the order of
+    /// `folio_core::Highlight::ALL`). Muted in the dark theme so light text stays readable on them
+    /// (text contrast 6.9–9.6:1 dark, 10.7–12.7:1 light).
+    pub highlighters: [Hsla; 5],
     pub selection: Hsla,
     /// Readable accent-tinted text or icon on `accent_soft` (avatar initial, player artwork).
     pub accent_text: Hsla,
@@ -281,6 +285,7 @@ impl Tokens {
             accent_highlight: hex(0),
             selection: hex(0),
             accent_text: hex(0),
+            highlighters: [p(0x5c4e12, 0xfbe98a), p(0x2e4b29, 0xc8edb4), p(0x582a47, 0xf8c8e2), p(0x24405f, 0xc6dafa), p(0x5e3719, 0xfbcfa0)],
 
             danger: p(0xe5735f, 0xc2412d),
             danger_soft: p(0x2a1d1a, 0xfbe9e5),

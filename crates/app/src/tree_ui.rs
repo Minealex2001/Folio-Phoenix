@@ -138,6 +138,10 @@ pub(crate) struct Drag {
     pub(crate) target: Option<DropTarget>,
     /// The visible row the pointer rests inside of, and since when.
     hover: Option<(usize, Instant)>,
+    /// The canvas under the pointer, outside the list: dropping there adds a page card of the page.
+    pub(crate) canvas: Option<Entity<crate::canvas_view::CanvasView>>,
+    /// The open page under the pointer, outside the list (and not on a canvas): dropping there links the page.
+    pub(crate) page: Option<Entity<crate::page::PageView>>,
     last_tick: Instant,
 }
 
@@ -248,20 +252,61 @@ impl FolioApp {
             self.close_menu(cx);
             self.commit_rename(cx);
             self.tree_ui.drag_epoch += 1;
-            self.tree_ui.drag = Some(Drag { id, at, target: None, hover: None, last_tick: Instant::now() });
+            self.tree_ui.drag = Some(Drag { id, at, target: None, hover: None, canvas: None, page: None, last_tick: Instant::now() });
             self.start_drag_tick(cx);
         }
         if let Some(drag) = self.tree_ui.drag.as_mut() {
             drag.at = at;
             self.update_drop_target(cx);
+            self.update_canvas_hover(cx);
         }
+    }
+
+    /// Off the list, a page (not a section) over an editable canvas: that canvas lights up.
+    fn update_canvas_hover(&mut self, cx: &mut Context<Self>) {
+        let section = self.tree_ui.drag.as_ref().is_some_and(|d| self.rows.iter().any(|r| r.id == d.id && r.section));
+        let Some(drag) = self.tree_ui.drag.as_mut() else { return };
+        let free = drag.target.is_none() && !section;
+        let now = if free { crate::canvas_cards::drop_zone_at(drag.at) } else { None };
+        // Not on a canvas: the open page under the pointer shows where a link would go.
+        let page = if free && now.is_none() { crate::page_ext::page_zone_at(drag.at, cx) } else { None };
+        let (at, id) = (drag.at, drag.id.clone());
+        if page.as_ref().map(|e| e.entity_id()) != drag.page.as_ref().map(|e| e.entity_id())
+            && let Some(old) = drag.page.take()
+        {
+            old.update(cx, |v, cx| v.set_tree_drop(None, &id, cx));
+        }
+        if let Some(p) = &page {
+            p.update(cx, |v, cx| v.set_tree_drop(Some(at), &id, cx));
+        }
+        drag.page = page;
+        if now.as_ref().map(|e| e.entity_id()) == drag.canvas.as_ref().map(|e| e.entity_id()) {
+            return;
+        }
+        if let Some(old) = drag.canvas.take() {
+            old.update(cx, |v, cx| v.set_drop_hover(false, cx));
+        }
+        if let Some(new) = &now {
+            new.update(cx, |v, cx| v.set_drop_hover(true, cx));
+        }
+        drag.canvas = now;
+        cx.notify();
     }
 
     /// The button came up. After a drag the keyboard goes to the tree (not to the row the press focused,
     /// which would then show its focus ring).
-    pub(crate) fn tree_pointer_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Over an open page, the page is linked (with Alt, embedded) where its line shows.
+    pub(crate) fn tree_pointer_up(&mut self, alt: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.tree_ui.dragging() {
             window.focus(&self.sidebar_focus, cx);
+        }
+        if let Some(drag) = self.tree_ui.drag.as_mut().filter(|d| d.target.is_none())
+            && let Some(page) = drag.page.take()
+        {
+            let id = drag.id.clone();
+            let title = self.rows.iter().find(|r| r.id == id).map(|r| r.title.to_string()).unwrap_or_default();
+            crate::diag::info("tree: page dropped on a page", &[("embed", alt.into())]);
+            page.update(cx, |p, cx| p.drop_tree_page(&id, &title, alt, window, cx));
         }
         self.tree_drag_end(true, cx);
     }
@@ -273,6 +318,17 @@ impl FolioApp {
         let Some(drag) = self.tree_ui.drag.take() else { return };
         self.tree_ui.swallow_click = true;
         cx.notify();
+        if let Some(page) = drag.page.clone() {
+            page.update(cx, |v, cx| v.set_tree_drop(None, &drag.id, cx));
+        }
+        if let Some(canvas) = drag.canvas.clone() {
+            if drop && drag.target.is_none() {
+                crate::diag::info("tree: page dropped on a canvas", &[]);
+                canvas.update(cx, |v, cx| v.drop_page(&drag.id, drag.at, cx));
+                return;
+            }
+            canvas.update(cx, |v, cx| v.set_drop_hover(false, cx));
+        }
         let Some(target) = drag.target.filter(|_| drop) else { return };
         let id_of = |r: usize| self.rows.get(r).map(|row| row.id.clone());
         let parent = target.place.parent.and_then(id_of);

@@ -1070,6 +1070,21 @@ pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> 
             }))
             .into_any_element(),
         Kind::Other(name) if folio_interop::composite::is_composite(name) => crate::composite_view::read_only(name, &block.source, theme),
+        Kind::Other(name) if &**name == crate::page_embed_data::KIND => div()
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(theme.radius)
+            .bg(theme.surface)
+            .border_1()
+            .border_color(theme.border)
+            .flex()
+            .gap(px(8.))
+            .items_center()
+            .text_size(theme.small_size)
+            .text_color(theme.text_muted)
+            .child(Icon::new(IconName::BookOpen).size(theme.icon_size).color(theme.text_muted))
+            .child(SharedString::from(crate::page_embed_glue::history_label(&block.source)))
+            .into_any_element(),
         Kind::Other(_) if crate::formula_view::is_source_kind(&block.kind) => crate::formula_view::history_row(block, theme, struck),
         Kind::Other(name) if &**name == "canvas" => crate::canvas_preview::canvas_read_only(&block.source, theme),
         Kind::Other(name) if &**name == "database" => crate::canvas_preview::database_read_only(&block.source, theme),

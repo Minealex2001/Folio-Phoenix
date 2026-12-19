@@ -111,7 +111,7 @@ fn rich_text_of(
                 color: run.link.then_some(theme.link),
                 font_weight: m.bold.then_some(FontWeight::BOLD),
                 font_style: m.italic.then_some(FontStyle::Italic),
-                background_color: m.code.then_some(theme.inline_code_bg),
+                background_color: if m.code { Some(theme.inline_code_bg) } else { m.highlight.map(|h| crate::theme::mark(&theme.marks, h)) },
                 underline: (m.underline || run.link).then_some(UnderlineStyle {
                     thickness: px(1.),
                     color: Some(if run.link { theme.link } else { theme.text_muted }),
@@ -230,8 +230,8 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
                 let hit = hit_display_index(&layout, ev.position);
                 // A chip opens its page (Ctrl+click: in a new tab); a missing page is plain text.
                 if let Some(m) = hit.and_then(|h| mention::hit(&spans, h)).filter(|m| !m.missing) {
-                    let (id, new_tab) = (m.page.clone(), ev.modifiers.control || ev.modifiers.platform);
-                    page.update(cx, |page, cx| page.open_mention(id, new_tab, cx)).ok();
+                    let (id, block, new_tab) = (m.page.clone(), m.block.clone(), ev.modifiers.control || ev.modifiers.platform);
+                    page.update(cx, |page, cx| page.open_link_target(id, block, new_tab, cx)).ok();
                     return;
                 }
                 let hit = hit.map(|h| mention::map_back(&spans, h));
@@ -244,8 +244,8 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
                 let hit = hit_display_index(&layout2, ev.position);
                 if let Some(m) = hit.and_then(|h| mention::hit(&spans2, h)).filter(|m| !m.missing) {
                     cx.stop_propagation();
-                    let id = m.page.clone();
-                    page2.update(cx, |page, cx| page.open_mention(id, true, cx)).ok();
+                    let (id, block) = (m.page.clone(), m.block.clone());
+                    page2.update(cx, |page, cx| page.open_link_target(id, block, true, cx)).ok();
                 }
             })
             .child(el)

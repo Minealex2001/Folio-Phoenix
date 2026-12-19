@@ -60,6 +60,7 @@ actions!(
         ToggleItalic,
         ToggleCode,
         ToggleStrike,
+        ToggleHighlight,
         Copy,
         Cut,
         Paste,
@@ -68,6 +69,19 @@ actions!(
 );
 
 const CONTEXT: &str = "FolioEditor";
+
+/// The colour the «Resaltar» button and Ctrl+Shift+H use: the last one picked (yellow at first).
+static LAST_HIGHLIGHT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn last_highlight() -> folio_core::Highlight {
+    let i = LAST_HIGHLIGHT.load(std::sync::atomic::Ordering::Relaxed) as usize;
+    folio_core::Highlight::ALL.get(i).copied().unwrap_or_default()
+}
+
+fn set_last_highlight(h: folio_core::Highlight) {
+    let i = folio_core::Highlight::ALL.iter().position(|x| *x == h).unwrap_or(0);
+    LAST_HIGHLIGHT.store(i as u8, std::sync::atomic::Ordering::Relaxed);
+}
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -97,6 +111,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("i"), ToggleItalic, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("e"), ToggleCode, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("shift-s"), ToggleStrike, Some(CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("shift-h"), ToggleHighlight, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("c"), Copy, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("x"), Cut, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("v"), Paste, Some(CONTEXT)),
@@ -1024,7 +1039,7 @@ impl TextEditor {
         cx.emit(EditorEvent::Indent { outdent: true });
     }
 
-    /// Toggle an inline marker (**, *, `  `, ~~) around the selection (the toolbar and the shortcuts).
+    /// Toggle an inline marker (**, *, `  `, ~~, ==) around the selection (the toolbar and the shortcuts).
     pub fn toggle(&mut self, marker: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             cx.emit(EditorEvent::ReadOnly);
@@ -1081,6 +1096,40 @@ impl TextEditor {
         self.toggle("~~", window, cx);
     }
 
+    fn toggle_highlight(&mut self, _: &ToggleHighlight, window: &mut Window, cx: &mut Context<Self>) {
+        self.highlight(markup::HighlightOp::Toggle(last_highlight()), window, cx);
+    }
+
+    /// Highlight, recolour or un-highlight the selection (the «Resaltar» button, its colours and the
+    /// shortcut). A colour used becomes the button's colour.
+    pub fn highlight(&mut self, op: markup::HighlightOp, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
+        if self.code.is_some() {
+            return;
+        }
+        if let markup::HighlightOp::Set(h) | markup::HighlightOp::Toggle(h) = op {
+            set_last_highlight(h);
+        }
+        let before = self.selected_range.clone();
+        let (new_text, sel) = markup::highlight(&self.content, before.clone(), op);
+        if new_text == self.content {
+            return;
+        }
+        self.content = new_text;
+        self.selected_range = sel;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.changed(before, false, true, window, cx);
+    }
+
+    /// The colour of the highlight the selection is in.
+    pub fn highlight_here(&self) -> Option<folio_core::Highlight> {
+        markup::highlight_at(&self.content, self.selected_range.clone())
+    }
+
     fn duplicate_block(&mut self, _: &DuplicateBlock, _: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             cx.emit(EditorEvent::ReadOnly);
@@ -1125,6 +1174,13 @@ impl TextEditor {
             if self.smart_paste && self.code.is_none() && crate::selection::is_block_clip(cx, &text) {
                 cx.emit(EditorEvent::PasteBlocks);
                 return;
+            }
+            if self.smart_paste && self.code.is_none() {
+                let last = cx.try_global::<crate::page_ext::LastBlockLink>().map(|l| (l.uri.clone(), l.label.clone()));
+                if let Some(md) = crate::paste::block_link_markdown(&text, last.as_ref().map(|(u, l)| (u.as_str(), l.as_str()))) {
+                    self.replace(None, &md, false, true, window, cx);
+                    return;
+                }
             }
             if self.smart_paste && self.code.is_none() && crate::paste::looks_like_markdown(&text) {
                 cx.emit(EditorEvent::PasteMarkdown { text });
@@ -1452,6 +1508,7 @@ impl Render for TextEditor {
             .on_action(cx.listener(Self::toggle_italic))
             .on_action(cx.listener(Self::toggle_code))
             .on_action(cx.listener(Self::toggle_strike))
+            .on_action(cx.listener(Self::toggle_highlight))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
@@ -1524,6 +1581,8 @@ struct RunStyle {
     marker: Hsla,
     link: Hsla,
     code_bg: Hsla,
+    /// Highlight colours, in `Highlight::ALL` order.
+    marks: [Hsla; 5],
     /// The wavy line under a formula that does not draw.
     error: Hsla,
     mono: SharedString,
@@ -1540,6 +1599,7 @@ impl RunStyle {
             marker: theme.marker,
             link: theme.link,
             code_bg: theme.inline_code_bg,
+            marks: theme.marks,
             error: theme.error,
             mono: theme.mono.clone(),
             tok_colors: [
@@ -1580,6 +1640,9 @@ impl RunStyle {
                 }
                 if m.italic {
                     font.style = FontStyle::Italic;
+                }
+                if let Some(h) = m.highlight {
+                    background_color = Some(crate::theme::mark(&self.marks, h));
                 }
                 if m.code {
                     font.family = self.mono.clone();
@@ -2065,10 +2128,15 @@ impl Element for EditorElement {
             });
         }
 
+        let lh = prepaint.layout.line_height;
+        // Run backgrounds (inline code, highlight, folded mentions): `paint` draws only the glyphs.
+        for (line, top) in prepaint.layout.lines.iter().zip(&prepaint.layout.tops) {
+            let origin = point(bounds.left(), bounds.top() + *top);
+            line.paint_background(origin, lh, gpui::TextAlign::Left, None, window, cx).ok();
+        }
         for quad in prepaint.selection.drain(..) {
             window.paint_quad(quad);
         }
-        let lh = prepaint.layout.line_height;
         for (line, top) in prepaint.layout.lines.iter().zip(&prepaint.layout.tops) {
             let origin = point(bounds.left(), bounds.top() + *top);
             line.paint(origin, lh, gpui::TextAlign::Left, None, window, cx)
@@ -2102,6 +2170,7 @@ mod tests {
             marker: gpui::white(),
             link: gpui::red(),
             code_bg: gpui::blue(),
+            marks: [gpui::yellow(); 5],
             error: gpui::red(),
             mono: "Mono".into(),
             tok_colors: [gpui::red(); 7],

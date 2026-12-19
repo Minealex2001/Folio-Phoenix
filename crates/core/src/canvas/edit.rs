@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::geom::{self, Rect};
-use super::{CanvasData, Edge, EdgeStyle, Group, Node, NodeType, Pt, ShapeType, Stroke, StrokeKind, new_id};
+use super::{CanvasData, Edge, EdgeStyle, Group, Node, NodeType, Pt, ShapeType, Side, Stroke, StrokeKind, new_id};
 
 /// Undo steps kept (the old app kept 50; memory is cheap here and a step is one copy).
 pub const MAX_UNDO: usize = 100;
@@ -166,8 +166,8 @@ impl CanvasDoc {
 
     // ------------------------------------------------------------------ queries
 
-    /// The nodes a move of `ids` carries: their groups, the content of frames (recursively),
-    /// never locked nodes.
+    /// The nodes a move of `ids` carries: their groups, the content of frames (their children and
+    /// anything wholly inside them, recursively), never locked nodes.
     pub fn move_set(&self, ids: &[String]) -> Vec<String> {
         let d = &self.data;
         let mut out: Vec<String> = Vec::new();
@@ -187,6 +187,19 @@ impl CanvasDoc {
             }
             if n.ty == NodeType::Frame {
                 stack.extend(n.frame_child_ids.iter().cloned());
+                // Like Obsidian's groups: whatever lies wholly inside the frame goes with it, even
+                // if `frameChildIds` (the old app's list, kept up to date by `refit_frames`) misses it.
+                let f = n.rect();
+                stack.extend(
+                    d.nodes
+                        .iter()
+                        .filter(|o| o.id != n.id && o.visible)
+                        .filter(|o| {
+                            let r = o.rect();
+                            r.x >= f.x && r.y >= f.y && r.x + r.w <= f.x + f.w && r.y + r.h <= f.y + f.h
+                        })
+                        .map(|o| o.id.clone()),
+                );
             }
         }
         // Keep the nodes' order (z) so callers can rely on it.
@@ -211,6 +224,17 @@ impl CanvasDoc {
             return Some(n.id.clone());
         }
         d.nodes.iter().rev().filter(|n| n.ty == NodeType::Frame && n.visible).find(|n| geom::hit_frame_edge(n, p, slop.max(4.))).map(|n| n.id.clone())
+    }
+
+    /// The innermost group (frame) whose inside holds canvas point `p`: a press on a group's empty
+    /// background picks the group, as in Obsidian.
+    pub fn frame_at(&self, p: (f64, f64)) -> Option<String> {
+        self.data
+            .nodes
+            .iter()
+            .filter(|n| n.ty == NodeType::Frame && geom::hit_node(n, p, 0.))
+            .min_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))
+            .map(|n| n.id.clone())
     }
 
     /// The connector under `p`, if any is within `slop`.
@@ -271,6 +295,26 @@ impl CanvasDoc {
             return None;
         }
         let e = Edge::new(new_id(), from, to, style);
+        let id = e.id.clone();
+        self.change(|d| {
+            d.edges.push(e);
+            true
+        });
+        Some(id)
+    }
+
+    /// Connect two cards by their sides (dragged from a side's handle; JSON Canvas `fromSide` /
+    /// `toSide`), with an arrow at the end. `None` like [`CanvasDoc::add_edge`], or when the same
+    /// sides are already joined.
+    pub fn add_edge_sides(&mut self, from: &str, from_side: Side, to: &str, to_side: Side, style: EdgeStyle) -> Option<String> {
+        if from == to || self.data.node(from).is_none() || self.data.node(to).is_none() {
+            return None;
+        }
+        if self.data.edges.iter().any(|e| e.from_node_id == from && e.to_node_id == to && e.from_side() == Some(from_side) && e.to_side() == Some(to_side)) {
+            return None;
+        }
+        let mut e = Edge::new(new_id(), from, to, style);
+        e.set_sides(Some(from_side), Some(to_side));
         let id = e.id.clone();
         self.change(|d| {
             d.edges.push(e);

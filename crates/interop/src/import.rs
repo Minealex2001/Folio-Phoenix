@@ -21,7 +21,8 @@ use folio_core::Block;
 use folio_store::{NewPage, Store};
 use serde_json::{Map, Value};
 
-use crate::mdin::{Resolver, Target};
+use crate::mdin::{Embed, Resolver, Target};
+use crate::obsidian::{self, Fragment, Vault};
 use crate::names::decode_percent;
 use crate::zipx::component;
 use crate::notion_spaces::{fit_sections, is_bare_id, is_notion, teamspaces_in, title_key, wrapper_title};
@@ -88,6 +89,12 @@ pub struct ImportReport {
     pub notion: bool,
     /// Pages read from OneNote (see `onenote`).
     pub onenote: usize,
+    /// A vault (a `.obsidian` folder was found).
+    pub obsidian: bool,
+    /// Pages made from JSON Canvas files (`.canvas`, Obsidian's canvases).
+    pub canvases: usize,
+    /// Lines for the summary about the vault itself (template and daily-note folders).
+    pub vault_notes: Vec<String>,
     /// The page to open afterwards (the wrapper, or the first imported page).
     pub first_page: Option<String>,
     pub approximations: Tally,
@@ -109,6 +116,11 @@ pub struct Prepared {
     pub(crate) under_parent: bool,
     _unpacked: Unpacked,
     _onenote: crate::onenote::Converted,
+    fixups: Vec<Fixup>,
+    /// Blocks (page, index) with links to a block or a heading still as placeholders, and the `^id` marks
+    /// they may point at: (page, lower-case id) → block index.
+    link_fixups: Vec<(String, usize)>,
+    anchors: HashMap<(String, String), usize>,
     t0: Instant,
 }
 
@@ -130,6 +142,16 @@ impl Drop for TempDir {
     }
 }
 
+/// A page embed of one block: the block's id exists only after the insert, so its text is set then.
+struct Fixup {
+    page: String,
+    block: usize,
+    target_page: String,
+    target_block: usize,
+    /// The embed's JSON without `blockId`.
+    json: Map<String, Value>,
+}
+
 const PENDING: &str = "folio-pending-asset:";
 
 // ------------------------------------------------------------------ scanning
@@ -138,6 +160,8 @@ const PENDING: &str = "folio-pending-asset:";
 pub(crate) enum FileKind {
     Md,
     Csv,
+    /// A JSON Canvas file (`.canvas`): a page with a canvas block.
+    Canvas,
     Other,
 }
 
@@ -147,6 +171,8 @@ pub(crate) fn kind_of(name: &str) -> FileKind {
         FileKind::Md
     } else if l.ends_with(".csv") {
         FileKind::Csv
+    } else if l.ends_with(".canvas") {
+        FileKind::Canvas
     } else {
         FileKind::Other
     }
@@ -160,11 +186,13 @@ pub(crate) struct Source {
     dirs: Vec<Vec<String>>,
     /// Only these files (a single file was given) instead of the whole folder.
     single: bool,
+    /// A `.obsidian` folder: this is an Obsidian vault.
+    obsidian: Option<Vault>,
 }
 
 pub(crate) fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<Source> {
     let root_canon = fs::canonicalize(root)?;
-    let mut src = Source { root: root.to_path_buf(), root_canon, files: Vec::new(), dirs: Vec::new(), single: false };
+    let mut src = Source { root: root.to_path_buf(), root_canon, files: Vec::new(), dirs: Vec::new(), single: false, obsidian: None };
     let mut stack: Vec<Vec<String>> = vec![Vec::new()];
     let mut count = 0usize;
     while let Some(rel) = stack.pop() {
@@ -178,10 +206,14 @@ pub(crate) fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<So
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let name = e.file_name().to_string_lossy().into_owned();
+            let ft = e.file_type()?;
+            if rel.is_empty() && name == ".obsidian" && ft.is_dir() {
+                src.obsidian = Some(Vault::read(&e.path(), limits.max_text_bytes));
+                continue;
+            }
             if name.starts_with('.') {
                 continue;
             }
-            let ft = e.file_type()?;
             if ft.is_symlink() {
                 notes.add("Enlaces simbólicos no seguidos", Some(&name));
                 continue;
@@ -227,6 +259,8 @@ fn key(src: usize, parts: &[String]) -> String {
 
 enum Body {
     Md(String),
+    /// A `.canvas` file's JSON.
+    Canvas(String),
     Csv(Vec<Vec<String>>),
     Folder,
 }
@@ -244,6 +278,8 @@ struct Plan {
     has_fm_title: bool,
     /// A Notion file (`Title <id>.md`).
     notion: bool,
+    /// Front-matter values of an Obsidian note that become page properties.
+    fm_props: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -308,6 +344,8 @@ struct Planner<'a> {
     skip: Vec<(usize, Vec<String>)>,
     /// Folders whose content belongs to the folder around them (teamspaces imported without sections).
     transparent: Vec<(usize, Vec<String>)>,
+    /// Notes already added as the page of their folder (a note named like its folder).
+    done: std::collections::HashSet<String>,
 }
 
 impl Planner<'_> {
@@ -327,6 +365,38 @@ impl Planner<'_> {
         abs.extend(rel);
         let text = self.read_text(&abs, &name)?;
         let (fm, body) = frontmatter::split(&text);
+        let vault = src.obsidian.is_some();
+        let mut inline_tags = Vec::new();
+        // Excalidraw (`X.excalidraw.md`): its JSON is not readable without the plugin; the page shows the
+        // picture the plugin exports next to it, or says there is none.
+        let excalidraw = vault && name.to_lowercase().ends_with(".excalidraw.md");
+        let drawing;
+        let body = if excalidraw {
+            let pic = obsidian::excalidraw_pictures(&name).into_iter().find(|p| abs.with_file_name(p).is_file());
+            drawing = match pic {
+                Some(p) => format!("![[{p}]]\n"),
+                None => {
+                    self.report.approximations.add("Dibujos de Excalidraw sin imagen exportada (la página lo dice)", Some(stem_of(&name).trim_end_matches(".excalidraw")));
+                    "> [!warning] Dibujo de Excalidraw\n> Folio no puede leer el dibujo sin el plugin. En Obsidian, activa la exportación automática a PNG o SVG del plugin Excalidraw y vuelve a importar la bóveda.\n".to_string()
+                }
+            };
+            drawing.as_str()
+        } else {
+            body
+        };
+        let body = if vault {
+            let pre = obsidian::preprocess(body);
+            for _ in 0..pre.comments {
+                self.report.approximations.add("Comentarios %%…%% de Obsidian quitados", None);
+            }
+            inline_tags = pre.tags;
+            std::borrow::Cow::Owned(pre.text)
+        } else if fm.get("id").is_some() {
+            // A Folio export: its `^id` marks become the blocks' anchors again (links and embeds to a block).
+            std::borrow::Cow::Owned(obsidian::mark_block_ids(body))
+        } else {
+            std::borrow::Cow::Borrowed(body)
+        };
         let (stem, notion) = strip_notion_id(stem_of(&name));
         self.report.notion |= notion;
         let fm_title = fm.get("title").and_then(Value::as_str).map(str::to_string);
@@ -348,6 +418,7 @@ impl Planner<'_> {
                 tags.extend(fm_tags(v));
             }
         }
+        tags.extend(inline_tags);
         let mut seen: Vec<String> = Vec::new();
         for t in tags {
             let t = t.trim().trim_start_matches('#').trim().to_string();
@@ -358,6 +429,11 @@ impl Planner<'_> {
         if !seen.is_empty() {
             extra.insert("tags".into(), Value::Array(seen.into_iter().map(Value::String).collect()));
         }
+        let mut fm = fm;
+        if excalidraw {
+            // The plugin's own marker, not a property of the note.
+            fm.remove("excalidraw-plugin");
+        }
         let other: Map<String, Value> = fm
             .iter()
             .filter(|(k, _)| !matches!(k.as_str(), "title" | "id" | "emoji" | "created" | "updated" | "order" | "folio"))
@@ -367,6 +443,7 @@ impl Planner<'_> {
         if !other.is_empty() {
             extra.insert("frontMatter".into(), Value::Object(other));
         }
+        let fm_props = if vault && !extra.contains_key("properties") { obsidian::fm_props(&fm) } else { Vec::new() };
         let ix = self.plans.len();
         let id = uuid::Uuid::new_v4().to_string();
         if let Some(old) = fm.get("id").and_then(Value::as_str) {
@@ -375,15 +452,16 @@ impl Planner<'_> {
         self.plans.push(Plan {
             id,
             parent,
-            title: fm_title.clone().unwrap_or_else(|| stem.to_string()),
+            title: fm_title.clone().unwrap_or_else(|| if excalidraw { stem.trim_end_matches(".excalidraw").to_string() } else { stem.to_string() }),
             emoji: fm.get("emoji").and_then(Value::as_str).map(str::to_string),
             extra,
             order: fm.get("order").and_then(Value::as_i64),
             src: s,
             dir: rel[..rel.len() - 1].to_vec(),
-            body: Body::Md(body.to_string()),
+            body: Body::Md(body.into_owned()),
             has_fm_title: fm_title.is_some(),
             notion,
+            fm_props,
         });
         self.index.by_path.insert(key(s, rel), ix);
         self.index.by_stem.entry(stem.to_lowercase()).or_insert(ix);
@@ -409,8 +487,28 @@ impl Planner<'_> {
             body,
             has_fm_title: true,
             notion: false,
+            fm_props: Vec::new(),
         });
         ix
+    }
+
+    /// A page for the `.canvas` file `rel`. A canvas a Folio export wrote next to its page (the page's
+    /// Markdown already carries the canvas whole) is not read again, unless it is in a vault or was
+    /// chosen on its own.
+    fn add_canvas(&mut self, s: usize, src: &Source, rel: &[String], parent: Option<usize>) -> Option<usize> {
+        let name = rel.last()?.clone();
+        let mut abs = src.root.clone();
+        abs.extend(rel);
+        let text = self.read_text(&abs, &name)?;
+        if src.obsidian.is_none() && !src.single && crate::jsoncanvas::is_folio_export(&text) {
+            return None;
+        }
+        let stem = stem_of(&name).to_string();
+        let ix = self.add_simple(s, &stem, rel[..rel.len() - 1].to_vec(), Body::Canvas(text), parent);
+        self.index.by_path.insert(key(s, rel), ix);
+        // `[[Tablero.canvas]]` from anywhere in the vault.
+        self.index.by_stem.entry(name.to_lowercase()).or_insert(ix);
+        Some(ix)
     }
 
     /// A section at the top (a Notion teamspace).
@@ -428,8 +526,9 @@ impl Planner<'_> {
         progress.check()?;
         let depth = dir.len() + 1;
         let here = |p: &Vec<String>| p.len() == depth && p[..dir.len()] == *dir;
-        let mds: Vec<Vec<String>> = src.files.iter().filter(|(p, k)| *k == FileKind::Md && here(p)).map(|(p, _)| p.clone()).collect();
+        let mds: Vec<Vec<String>> = src.files.iter().filter(|(p, k)| *k == FileKind::Md && here(p) && !self.done.contains(&key(s, p))).map(|(p, _)| p.clone()).collect();
         let csvs: Vec<Vec<String>> = src.files.iter().filter(|(p, k)| *k == FileKind::Csv && here(p)).map(|(p, _)| p.clone()).collect();
+        let canvases: Vec<Vec<String>> = src.files.iter().filter(|(p, k)| *k == FileKind::Canvas && here(p)).map(|(p, _)| p.clone()).collect();
         let mut subdirs: Vec<Vec<String>> = Vec::new();
         let mut through: Vec<Vec<String>> = Vec::new();
         for d in src.dirs.iter().filter(|p| here(p)) {
@@ -520,6 +619,11 @@ impl Planner<'_> {
                 self.folder(s, src, &d, Some(ix), progress)?;
             }
         }
+        for rel in canvases {
+            if self.add_canvas(s, src, &rel, parent).is_some() {
+                progress.step();
+            }
+        }
         for d in subdirs {
             let n = d.last().unwrap().to_lowercase();
             if used_dirs.contains(&n) || !has_pages(&d) {
@@ -527,7 +631,23 @@ impl Planner<'_> {
             }
             let (title, notion) = strip_notion_id(d.last().unwrap());
             self.report.notion |= notion;
+            if src.obsidian.is_some() {
+                // Folder note: `Name/Name.md` is the page of the folder `Name` (the plugin of that name, and
+                // what many vaults do); the rest of the folder goes under it.
+                let note = src.files.iter().find(|(p, k)| *k == FileKind::Md && p.len() == d.len() + 1 && p[..d.len()] == d[..] && stem_of(p.last().unwrap()).eq_ignore_ascii_case(d.last().unwrap())).map(|(p, _)| p.clone());
+                if let Some(note) = note
+                    && let Some(ix) = self.add_md(s, src, &note, parent)
+                {
+                    progress.step();
+                    self.done.insert(key(s, &note));
+                    self.folder(s, src, &d, Some(ix), progress)?;
+                    continue;
+                }
+            }
             let ix = self.add_simple(s, title, d.clone(), Body::Folder, parent);
+            if src.obsidian.is_some() {
+                self.plans[ix].extra.insert("isFolder".into(), Value::Bool(true));
+            }
             self.folder(s, src, &d, Some(ix), progress)?;
         }
         for d in through {
@@ -613,6 +733,38 @@ fn notion_properties(plans: &mut [Plan], notes: &mut Tally) {
     }
 }
 
+/// Front-matter properties of an Obsidian vault: one schema for all the notes (Obsidian gives a property
+/// name one type in the whole vault, <https://obsidian.md/help/Editing+and+formatting/Properties>), types
+/// deduced from the values the way Notion rows are.
+fn obsidian_properties(plans: &mut [Plan], notes: &mut Tally) {
+    use crate::notion_props::Schema;
+    let pages: Vec<usize> = (0..plans.len()).filter(|&i| !plans[i].fm_props.is_empty()).collect();
+    if pages.is_empty() {
+        return;
+    }
+    let mut order: Vec<String> = Vec::new();
+    let mut by_len = pages.clone();
+    by_len.sort_by_key(|&i| std::cmp::Reverse(plans[i].fm_props.len()));
+    for i in by_len {
+        for (k, _) in &plans[i].fm_props {
+            if !order.iter().any(|o| o.eq_ignore_ascii_case(k)) {
+                order.push(k.clone());
+            }
+        }
+    }
+    let header: Vec<String> = std::iter::once(String::new()).chain(order.iter().cloned()).collect();
+    let rows: Vec<Vec<String>> = pages
+        .iter()
+        .map(|&i| std::iter::once(plans[i].title.clone()).chain(order.iter().map(|k| plans[i].fm_props.iter().find(|(pk, _)| pk.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap_or_default())).collect())
+        .collect();
+    let schema = Schema::build(&header, &rows, &order, "obsidian-");
+    for &i in &pages {
+        let v = schema.properties(&plans[i].fm_props, &plans[i].title, notes);
+        plans[i].extra.insert("properties".into(), v);
+    }
+    notes.add("Propiedades de Obsidian: el tipo se deduce de los valores de toda la bóveda (los datos con hora quedan en su día)", None);
+}
+
 // ------------------------------------------------------------------ links
 
 struct Assets {
@@ -629,6 +781,7 @@ struct Links<'a> {
     assets: &'a mut Assets,
     /// A Notion export: a link to a page that is not imported says so in the summary.
     notion: bool,
+    vault: Option<&'a Vault>,
 }
 
 const ABSENT: &str = "Enlaces a páginas que no venían en la exportación de Notion";
@@ -675,8 +828,9 @@ impl Links<'_> {
                     return Some(self.page(ix));
                 }
             }
-            // A Notion page that is not imported is not a file to attach.
-            if self.notion && p.last().is_some_and(|n| kind_of(n) != FileKind::Other) {
+            // A Notion page that is not imported is not a file to attach, nor is a canvas that was
+            // not imported (a Folio export's: the page carries it).
+            if (self.notion || p.last().is_some_and(|n| kind_of(n) == FileKind::Canvas)) && p.last().is_some_and(|n| kind_of(n) != FileKind::Other) {
                 continue;
             }
             if let Some(t) = self.asset(p) {
@@ -698,9 +852,25 @@ impl Links<'_> {
 }
 
 impl Resolver for Links<'_> {
+    /// A link to a page keeps the part it points at (`Note#^id`, `Note#Heading`) as a placeholder that
+    /// [`commit`] turns into a link to the block.
     fn resolve(&mut self, dest: &str, wiki: bool) -> Target {
+        match self.resolve_page(dest, wiki) {
+            Target::Page(id) if !dest.trim().to_ascii_lowercase().starts_with("folio://") => Target::Page(format!("{id}{}", obsidian::pending_fragment(dest, wiki))),
+            t => t,
+        }
+    }
+
+    fn embed(&mut self, dest: &str) -> Option<Embed> {
+        self.embed_page(dest)
+    }
+}
+
+impl Links<'_> {
+    fn resolve_page(&mut self, dest: &str, wiki: bool) -> Target {
         let d = dest.trim();
         if wiki {
+            let d = d.split('|').next().unwrap_or(d);
             let target = d.split('#').next().unwrap_or("").split('^').next().unwrap_or("").trim();
             if target.is_empty() {
                 return Target::Url(d.to_string());
@@ -713,8 +883,19 @@ impl Resolver for Links<'_> {
                 return t;
             }
             let last = parts.last().unwrap().to_lowercase();
-            if let Some(&ix) = self.index.by_stem.get(&last).or_else(|| self.index.by_stem.get(stem_of(&last))) {
+            // `gato.jpg` is not the note `gato`.
+            let by_stem = self.index.by_stem.get(&last).or_else(|| if kind_of(&last) == FileKind::Md { self.index.by_stem.get(stem_of(&last)) } else { None });
+            if let Some(&ix) = by_stem {
                 return self.page(ix);
+            }
+            // The vault's attachment folder (app.json) before looking anywhere.
+            if let Some(v) = self.vault {
+                for mut d in v.attachment_dirs(self.dir) {
+                    d.push(parts.last().unwrap().clone());
+                    if let Some(t) = self.asset(&d) {
+                        return t;
+                    }
+                }
             }
             if let Some((_, p)) = self.index.by_name.get(&last).filter(|(s, _)| *s == self.s).cloned() {
                 if let Some(t) = self.asset(&p) {
@@ -728,6 +909,8 @@ impl Resolver for Links<'_> {
             return Target::Url(d.to_string());
         }
         if let Some(old) = d.strip_prefix("folio://open/") {
+            // (a link to a block of the old notebook keeps only its page: the blocks get new ids)
+            let old = old.split('#').next().unwrap_or(old);
             return match self.index.old_ids.get(&decode_percent(old)) {
                 Some(new) => Target::Page(new.clone()),
                 None => Target::Url(d.to_string()),
@@ -751,9 +934,39 @@ impl Resolver for Links<'_> {
         if outside {
             return self.missing(&parts, true);
         }
-        match self.lookup(parts.clone()) {
-            Some(t) => t,
-            None => self.missing(&parts, false),
+        if let Some(t) = self.lookup(parts.clone()) {
+            return t;
+        }
+        // Obsidian's «absolute» link format writes paths from the vault root, not from the note.
+        if self.vault.is_some() {
+            let root: Vec<String> = path.split(['/', '\\']).filter(|c| !matches!(*c, "" | "." | "..")).map(str::to_string).collect();
+            if let Some(t) = self.lookup(root) {
+                return t;
+            }
+        }
+        self.missing(&parts, false)
+    }
+
+    fn embed_page(&mut self, dest: &str) -> Option<Embed> {
+        self.vault?;
+        let (name, frag) = obsidian::split_ref(dest);
+        let last = name.rsplit('/').next().unwrap_or("");
+        if last.is_empty() {
+            return None;
+        }
+        let ext = last.rsplit_once('.').map(|(_, e)| e).filter(|e| (2..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()));
+        let file = ext.is_some() && kind_of(last) != FileKind::Md;
+        match self.resolve_page(&name, true) {
+            Target::Page(id) => {
+                let (heading, block) = match frag {
+                    Fragment::None => (None, None),
+                    Fragment::Heading(h) => (Some(h), None),
+                    Fragment::Block(b) => (None, Some(format!("@anchor:{}", b.to_lowercase()))),
+                };
+                Some(Embed::Page { id, heading, block })
+            }
+            Target::Drop | Target::Missing(_) if !file => Some(Embed::Missing(name)),
+            _ => None,
         }
     }
 }
@@ -797,8 +1010,10 @@ pub fn unpack(sources: &[PathBuf], limits: &Limits, temp_dir: Option<&Path>, pro
             crate::zipx::extract(p, &dest, limits, progress, &mut u.notes, 0, &mut stats)?;
             // A ZIP holding one folder (a zipped vault, a Folio or Notion export): that folder is the root.
             let top: Vec<_> = fs::read_dir(&dest)?.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).collect();
+            // A vault zipped from inside (its `.obsidian` at the top) is already the root.
+            let vault_at_top = dest.join(".obsidian").is_dir();
             match top.as_slice() {
-                [only] if only.file_type()?.is_dir() => only.path(),
+                [only] if only.file_type()?.is_dir() && !vault_at_top => only.path(),
                 _ => dest,
             }
         } else {
@@ -836,7 +1051,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 continue;
             }
             let root = p.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
-            sources.push(Source { root_canon: fs::canonicalize(&root)?, root, files: vec![(vec![name], k)], dirs: Vec::new(), single: true });
+            sources.push(Source { root_canon: fs::canonicalize(&root)?, root, files: vec![(vec![name], k)], dirs: Vec::new(), single: true, obsidian: None });
         }
         origins.push(origin);
     }
@@ -845,7 +1060,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         bail!("no se encontró ninguna nota (archivos .md, .markdown, .txt o .csv)");
     }
     progress.stage("Leyendo notas", total);
-    let mut pl = Planner { plans: Vec::new(), index: Index::default(), limits: &opts.limits, report: &mut report, skip: Vec::new(), transparent: Vec::new() };
+    let mut pl = Planner { plans: Vec::new(), index: Index::default(), limits: &opts.limits, report: &mut report, skip: Vec::new(), transparent: Vec::new(), done: Default::default() };
     let mut wrappers: Vec<usize> = Vec::new();
     let mut add_wrapper = |pl: &mut Planner, origin: &Path| {
         let title = match (&opts.wrapper_title, wrappers.is_empty()) {
@@ -880,6 +1095,9 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
             match src.files[0].1 {
                 FileKind::Md => {
                     pl.add_md(s, src, &rel, wrapper);
+                }
+                FileKind::Canvas => {
+                    pl.add_canvas(s, src, &rel, wrapper);
                 }
                 _ => {
                     let mut abs = src.root.clone();
@@ -924,6 +1142,18 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     let Planner { mut plans, index, .. } = pl;
     let notion: Vec<bool> = sources.iter().map(|s| is_notion(&s.files)).collect();
     notion_properties(&mut plans, &mut report.approximations);
+    obsidian_properties(&mut plans, &mut report.approximations);
+    for src in sources.iter().filter(|s| s.obsidian.is_some()) {
+        report.obsidian = true;
+        let v = src.obsidian.as_ref().unwrap();
+        let has = |f: &str| src.dirs.iter().any(|d| d.join("/").eq_ignore_ascii_case(f.trim_matches('/')));
+        if let Some(t) = v.templates.as_deref().filter(|t| has(t)) {
+            report.vault_notes.push(format!("Carpeta de plantillas de Obsidian: «{t}» (se importó como una carpeta normal)."));
+        }
+        if let Some(t) = v.daily.as_deref().filter(|t| has(t)) {
+            report.vault_notes.push(format!("Carpeta de notas diarias de Obsidian: «{t}» (se importó como una carpeta normal)."));
+        }
+    }
 
     // Sibling order: `order` from the front matter, then the title.
     let mut order: Vec<usize> = (0..plans.len()).collect();
@@ -948,23 +1178,95 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     let ids: Vec<(String, String)> = plans.iter().map(|p| (p.id.clone(), p.title.clone())).collect();
     let mut assets = Assets { list: Vec::new(), by_path: HashMap::new() };
     let mut pages: Vec<NewPage> = Vec::with_capacity(plans.len());
+    // `^id` marks: (page id, lower-case id) → block index; and the embeds that point at one.
+    let mut anchors: HashMap<(String, String), usize> = HashMap::new();
+    let mut wanted: Vec<(String, usize, Map<String, Value>, String)> = Vec::new();
+    let mut link_fixups: Vec<(String, usize)> = Vec::new();
     for &i in &seq {
         progress.check()?;
         let p = &mut plans[i];
         let (mut blocks, refs) = match std::mem::replace(&mut p.body, Body::Folder) {
             Body::Md(text) => {
                 let src = &sources[p.src];
-                let mut links = Links { s: p.src, src, dir: &p.dir, index: &index, plans: &ids, assets: &mut assets, notion: notion[p.src] };
+                let mut links = Links { s: p.src, src, dir: &p.dir, index: &index, plans: &ids, assets: &mut assets, notion: notion[p.src], vault: src.obsidian.as_ref() };
                 let parsed = crate::mdin::parse(&text, &mut links);
                 report.approximations.merge(parsed.notes);
                 let mut blocks = parsed.blocks;
                 let mut refs = parsed.refs;
+                for b in blocks.iter_mut().filter(|b| b.kind == "canvas") {
+                    remap_canvas_pages(b, &index.old_ids);
+                }
+                let mut marks = obsidian::strip_anchors(&mut blocks, &mut refs);
+                if src.obsidian.is_some() {
+                    for _ in 0..obsidian::tasks_fields(&mut blocks) {
+                        report.approximations.add("Tareas del plugin Tasks: 📅 y la prioridad pasan a la fecha y la prioridad de la tarea", None);
+                    }
+                }
                 // Notion (and many notes) start with the title as a heading (any capitalisation: «nota.md» → «# Nota»).
                 if !p.has_fm_title && blocks.first().is_some_and(|b| b.kind == "h1" && crate::inline::plain(&b.text).trim().to_lowercase() == p.title.trim().to_lowercase()) {
                     blocks.remove(0);
                     refs = refs.into_iter().filter(|r| r.1 > 0).map(|(h, ix)| (h, ix - 1)).collect();
+                    marks = marks.into_iter().filter(|m| m.1 > 0).map(|(h, ix)| (h, ix - 1)).collect();
+                }
+                for (id, ix) in marks {
+                    anchors.entry((p.id.clone(), id)).or_insert(ix);
+                }
+                for (ix, b) in blocks.iter().enumerate() {
+                    if b.text.contains(obsidian::PENDING_BLOCK) || b.text.contains(obsidian::PENDING_HEADING) {
+                        link_fixups.push((p.id.clone(), ix));
+                    }
+                }
+                for (ix, b) in blocks.iter_mut().enumerate().filter(|(_, b)| b.kind == "pageEmbed") {
+                    if let Ok(Value::Object(mut m)) = serde_json::from_str::<Value>(&b.text)
+                        && let Some(a) = m.get("blockId").and_then(Value::as_str).and_then(|a| a.strip_prefix("@anchor:")).map(str::to_string)
+                    {
+                        m.remove("blockId");
+                        b.text = Value::Object(m.clone()).to_string();
+                        wanted.push((p.id.clone(), ix, m, a));
+                    }
                 }
                 (blocks, refs)
+            }
+            Body::Canvas(text) => {
+                let src = &sources[p.src];
+                let links = std::cell::RefCell::new(Links { s: p.src, src, dir: &p.dir, index: &index, plans: &ids, assets: &mut assets, notion: false, vault: src.obsidian.as_ref() });
+                let refs = std::cell::RefCell::new(Vec::new());
+                let resolve = |path: &str| -> crate::jsoncanvas::Resolved {
+                    use crate::jsoncanvas::Resolved;
+                    let parts: Vec<&str> = path.split(['/', '\\']).filter(|c| !c.is_empty()).collect();
+                    let Some(name) = parts.last().map(|n| n.to_string()) else { return Resolved::Missing };
+                    match links.borrow_mut().resolve(path, true) {
+                        Target::Page(id) => Resolved::Page { title: ids.iter().find(|(i, _)| *i == id).map(|(_, t)| t.clone()).unwrap_or_default(), id },
+                        Target::Asset { address, hash } => {
+                            if let Some(h) = hash {
+                                refs.borrow_mut().push((h, 0));
+                            }
+                            let mut abs = src.root.clone();
+                            abs.extend(&parts);
+                            let size = fs::metadata(&abs).ok().map(|m| m.len());
+                            Resolved::Attachment { image: crate::mdin::media_kind(&name) == "image", path: address, name, size }
+                        }
+                        _ => Resolved::Missing,
+                    }
+                };
+                match crate::jsoncanvas::from_json_canvas(&text, &resolve) {
+                    Ok(c) => {
+                        report.canvases += 1;
+                        for m in &c.missing {
+                            report.skipped.add("Archivos de lienzos que no estaban en la bóveda (la tarjeta lo dice)", Some(m));
+                        }
+                        let mut extra = Map::new();
+                        // Like Obsidian: the canvas is the whole page.
+                        extra.insert("fullPage".into(), Value::Bool(true));
+                        let block = Block { id: String::new(), kind: "canvas".into(), text: c.canvas, depth: 0, checked: None, extra };
+                        (vec![block], refs.into_inner())
+                    }
+                    Err(e) => {
+                        folio_log::warn("import: a .canvas file could not be read", &[("error", folio_log::err(&e))]);
+                        report.skipped.add("Lienzos (.canvas) que no se pudieron leer", Some(&p.title));
+                        (Vec::new(), Vec::new())
+                    }
+                }
             }
             Body::Csv(rows) => {
                 // A Notion database becomes a database block; the row pages stay as its subpages.
@@ -1013,8 +1315,54 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
             }
         }
     }
+    let mut fixups = Vec::new();
+    for (page, block, json, anchor) in wanted {
+        let target = json.get("pageId").and_then(Value::as_str).unwrap_or("").to_string();
+        match anchors.get(&(target.clone(), anchor.clone())) {
+            Some(&target_block) => fixups.push(Fixup { page, block, target_page: target, target_block, json }),
+            None => report.approximations.add("Referencias a un bloque (^id) que no se encontró: se incrusta la página entera", None),
+        }
+    }
     let wrappers = wrappers.iter().map(|&w| plans[w].id.clone()).collect();
-    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, t0 })
+    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, fixups, link_fixups, anchors, t0 })
+}
+
+/// A canvas of a Folio export: its page cards point at the pages' new ids.
+fn remap_canvas_pages(b: &mut Block, old: &HashMap<String, String>) {
+    use folio_core::canvas::{CanvasData, NodeType};
+    let Ok(mut d) = CanvasData::parse(&b.text) else { return };
+    let mut changed = false;
+    for n in d.nodes.iter_mut().filter(|n| n.ty == NodeType::Page) {
+        if let Some(new) = n.page_id().and_then(|id| old.get(id)).cloned() {
+            n.set_ex("pageId", Some(new));
+            changed = true;
+        }
+    }
+    if changed {
+        b.text = d.encode();
+    }
+}
+
+/// An image block (or a file link) that points at an imported file the block kind does not fit: `![[doc.pdf]]`
+/// is a file, `![[song.mp3]]` audio.
+fn retype_media(b: &mut Block) {
+    if !matches!(b.kind.as_str(), "image" | "file") {
+        return;
+    }
+    let url = b.extra.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+    let addr = if url.is_empty() { b.text.trim().to_string() } else { url.clone() };
+    if !addr.starts_with("attachments/") {
+        return;
+    }
+    let kind = crate::mdin::media_kind(&addr);
+    if kind == b.kind {
+        return;
+    }
+    if url.is_empty() {
+        b.extra.insert("url".into(), Value::String(addr.clone()));
+        b.text = String::new();
+    }
+    b.kind = kind.into();
 }
 
 /// Replace the asset placeholders of `s` (`folio-pending-asset:N;`) with their addresses.
@@ -1102,6 +1450,11 @@ fn commit_inner(store: &mut Store, mut prep: Prepared, limits: &Limits, progress
             })
             .collect();
     }
+    for page in &mut prep.pages {
+        for b in &mut page.blocks {
+            retype_media(b);
+        }
+    }
     let gather = fit_sections(store, &mut prep, &mut report)?;
     // Open a page with content afterwards, not a section or a folder.
     let plain = |p: &&NewPage| !["isSection", "isFolder"].iter().any(|k| p.extra.get(*k) == Some(&Value::Bool(true)));
@@ -1109,10 +1462,67 @@ fn commit_inner(store: &mut Store, mut prep: Prepared, limits: &Limits, progress
     progress.stage("Guardando", prep.pages.len());
     progress.check()?;
     let blocks = store.insert_pages_gathering(&prep.pages, gather.as_deref(), &|| progress.is_cancelled()).map_err(|e| if progress.is_cancelled() { anyhow::anyhow!(crate::Cancelled) } else { e })?;
+    // Embeds of one block: now the blocks have their ids.
+    let mut cache: HashMap<String, Vec<String>> = HashMap::new();
+    let mut ids = |store: &Store, page: &str| -> Vec<String> { cache.entry(page.to_string()).or_insert_with(|| store.load_blocks(page).map(|b| b.into_iter().map(|b| b.id).collect()).unwrap_or_default()).clone() };
+    for f in &prep.fixups {
+        let (embed, target) = (ids(store, &f.page).get(f.block).cloned(), ids(store, &f.target_page).get(f.target_block).cloned());
+        let (Some(embed), Some(target)) = (embed, target) else { continue };
+        let mut json = f.json.clone();
+        json.insert("blockId".into(), Value::String(target));
+        if let Err(e) = store.update_block_text(&f.page, &embed, &Value::Object(json).to_string()) {
+            folio_log::warn("import: could not point a page embed at its block", &[("error", folio_log::err(&e))]);
+        }
+    }
+    fix_block_links(store, &prep, &mut report);
     report.pages = prep.pages.len();
     report.blocks = blocks;
     report.elapsed = prep.t0.elapsed();
     Ok(report)
+}
+
+/// Links to a block (`Note#^id`) or a heading (`Note#Heading`): the placeholder becomes the block's id now that
+/// the blocks have one; a part that is not there leaves a link to the page.
+fn fix_block_links(store: &mut Store, prep: &Prepared, report: &mut ImportReport) {
+    let mut cache: HashMap<String, Vec<Block>> = HashMap::new();
+    let mut lost = 0usize;
+    let mut writes: Vec<(String, String, String)> = Vec::new();
+    for (page, ix) in &prep.link_fixups {
+        let blocks = cache.entry(page.clone()).or_insert_with(|| store.load_blocks(page).unwrap_or_default());
+        let Some(b) = blocks.get(*ix) else { continue };
+        let (id, text) = (b.id.clone(), b.text.clone());
+        let new = crate::inline::rewrite_links(&text, |u| {
+            let (base, frag) = obsidian::split_pending(u)?;
+            let target = crate::names::decode_percent(base.strip_prefix("folio://open/")?);
+            let blocks = cache.entry(target.clone()).or_insert_with(|| store.load_blocks(&target).unwrap_or_default());
+            let found = match &frag {
+                obsidian::Fragment::Block(a) => prep.anchors.get(&(target.clone(), a.to_lowercase())).and_then(|&i| blocks.get(i)),
+                obsidian::Fragment::Heading(h) => {
+                    let h = h.trim().to_lowercase();
+                    blocks.iter().find(|b| matches!(b.kind.as_str(), "h1" | "h2" | "h3") && crate::inline::plain(&b.text).trim().to_lowercase() == h)
+                }
+                obsidian::Fragment::None => None,
+            };
+            Some(match found {
+                Some(b) => format!("{base}#{}", crate::names::encode_path(&b.id)),
+                None => {
+                    lost += 1;
+                    base.to_string()
+                }
+            })
+        });
+        if new != text {
+            writes.push((page.clone(), id, new));
+        }
+    }
+    for (page, id, text) in writes {
+        if let Err(e) = store.update_block_text(&page, &id, &text) {
+            folio_log::warn("import: could not point a link at its block", &[("error", folio_log::err(&e))]);
+        }
+    }
+    if lost > 0 {
+        report.approximations.add("Enlaces a un bloque (^id) o a un título que no se encontró: llevan a la página", None);
+    }
 }
 
 /// [`prepare`] then [`commit`].

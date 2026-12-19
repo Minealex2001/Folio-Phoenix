@@ -182,6 +182,13 @@ pub struct CompositeView {
     appeared: Option<(usize, Option<u64>, usize)>,
     epoch: usize,
     clock: Instant,
+    /// Views drawn in place of inner blocks this view cannot draw, by inner block id (the live
+    /// pages inside a «Página incrustada», see `page_embed.rs`).
+    inner_views: std::collections::HashMap<String, gpui::AnyView>,
+    /// Said next to an inner block this view cannot draw.
+    other_note: &'static str,
+    /// Height of the clickable strip under a document (a new line goes there).
+    below_h: f32,
     _subs: Vec<Subscription>,
 }
 
@@ -231,6 +238,9 @@ impl CompositeView {
             appeared: None,
             epoch: 0,
             clock: Instant::now(),
+            inner_views: Default::default(),
+            other_note: "se inserta tal cual",
+            below_h: 40.,
             _subs: subs,
         };
         v.load(&source, cx);
@@ -305,6 +315,22 @@ impl CompositeView {
         cx.notify();
     }
 
+    /// Views to draw instead of the placeholder of some inner blocks (by inner block id).
+    pub fn set_inner_views(&mut self, views: std::collections::HashMap<String, gpui::AnyView>, cx: &mut Context<Self>) {
+        self.inner_views = views;
+        cx.notify();
+    }
+
+    /// What is said next to an inner block this view cannot draw (default «se inserta tal cual»).
+    pub fn set_other_note(&mut self, note: &'static str) {
+        self.other_note = note;
+    }
+
+    /// A document shown inside something else (a «Página incrustada») keeps only a thin strip below it.
+    pub fn set_below_height(&mut self, h: f32) {
+        self.below_h = h;
+    }
+
     /// The text as last written or received.
     pub fn source(&self) -> &str {
         &self.source
@@ -355,7 +381,7 @@ impl CompositeView {
     }
 
     /// Edit the first editable inner block (Enter from the label field, a new column...).
-    fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.lists.iter().enumerate().find_map(|(l, d)| d.blocks.iter().find(|b| editable(b)).map(|b| (l, b.uid, b.source.len())));
         if let Some((l, uid, len)) = first {
             self.start_inner(l, uid, len..len, false, window, cx);
@@ -1041,6 +1067,7 @@ impl CompositeView {
                 )
                 .into_any_element(),
             "paragraph" => div().flex().child(self.text_part(l, b, theme, false, cx)).into_any_element(),
+            _ if self.inner_views.contains_key(&b.id) => div().w_full().child(self.inner_views[&b.id].clone()).into_any_element(),
             other => div()
                 .px(px(10.))
                 .py(px(6.))
@@ -1050,7 +1077,11 @@ impl CompositeView {
                 .border_color(theme.border)
                 .text_size(theme.small_size)
                 .text_color(theme.text_muted)
-                .child(SharedString::from(format!("{} · se inserta tal cual", crate::block_cards::kind_label(other))))
+                .child(SharedString::from(format!(
+                    "{} · {}",
+                    crate::block_cards::kind_label(other),
+                    self.other_note
+                )))
                 .into_any_element(),
         };
         let group = SharedString::from(format!("inner{l}-{uid}"));
@@ -1235,7 +1266,7 @@ impl CompositeView {
         let below = div()
             .id("doc-below")
             .w_full()
-            .h(px(40.))
+            .h(px(self.below_h))
             .cursor_text()
             .on_mouse_down(
                 MouseButton::Left,

@@ -122,6 +122,8 @@ pub enum PageEvent {
     OpenPage { page_id: String },
     /// A mention was opened with Ctrl+click or middle click.
     OpenPageInNewTab { page_id: String },
+    /// A link to one block of a page (`folio://open/<id>#<block>`): open the page there.
+    OpenBlock { page_id: String, block: String, new_tab: bool },
     /// A page was created from the `@` menu: the tree has to be read again.
     PageCreated,
     /// The page's icon or one of its header fields (description, cover, properties, tags) was
@@ -139,6 +141,8 @@ pub enum Format {
     Bold,
     Italic,
     Code,
+    /// `==text==` and its colours; `None` is the button (the last colour, or off).
+    Highlight(Option<crate::markup::HighlightOp>),
     Link,
     /// Inline formula `\( … \)`.
     Math,
@@ -574,6 +578,10 @@ impl PageView {
         self.last_change = Instant::now();
         self.touch_edited();
         self.send_changes();
+        // Embeds of this page elsewhere (a page card on a canvas…) read it again.
+        if let Some(id) = self.page_id.clone() {
+            crate::page_embed::page_changed(&id, None, cx);
+        }
         self.quill_check(cx);
         cx.emit(PageEvent::Changed);
         cx.notify();
@@ -636,6 +644,8 @@ impl PageView {
         self.stats_ready = false;
         self.stats_dirty = false;
         self.crumbs.clear();
+        // Embeds belong to the page they sit in (their loops are counted from it).
+        self.ext.k.embeds.views.clear();
         self.reset_ext(cx);
         self.reset_header(cx);
         cx.emit(PageEvent::Changed);
@@ -727,8 +737,13 @@ impl PageView {
         self.last_change = Instant::now();
         if let Some(id) = self.scroll_to_block.take() {
             self.restore_scroll = None;
-            self.scroll_to_block_id(&id);
-            self.mark_landed(&id, cx);
+            if self.doc.blocks.iter().any(|b| b.id == id) {
+                self.scroll_to_block_id(&id);
+                self.mark_landed(&id, cx);
+            } else {
+                // A link to a block that was deleted or moved to another page: the page opens at its top.
+                cx.emit(PageEvent::Notice { message: "Ese bloque ya no está en esta página.".into(), error: false, open: None });
+            }
         } else if let Some((item_ix, off)) = self.restore_scroll.take() {
             let n = self.visible.len() + HEADER_ROWS + FOOTER_ROWS;
             self.list_state.scroll_to(ListOffset { item_ix: item_ix.min(n.saturating_sub(1)), offset_in_item: px(off) });
@@ -800,6 +815,7 @@ impl PageView {
             Format::Bold => e.toggle("**", window, cx),
             Format::Italic => e.toggle("*", window, cx),
             Format::Code => e.toggle("`", window, cx),
+            Format::Highlight(op) => e.highlight(op.unwrap_or(crate::markup::HighlightOp::Toggle(crate::editor::last_highlight())), window, cx),
             Format::Link => e.insert_link(window, cx),
             Format::Math => e.toggle_math(window, cx),
         });
@@ -1517,6 +1533,8 @@ impl PageView {
                 self.doc.history.seal();
                 self.refresh_slash(cx);
             }
+            // The highlight colours leave the focus in the editor: Escape closes them first.
+            EditorEvent::Escape if self.ext.menu.as_ref().is_some_and(|m| m.kind == crate::page_ext::MenuKind::Highlight) => self.close_block_menu(cx),
             EditorEvent::Escape => self.end_editing(Some(window), cx),
             EditorEvent::ReadOnly => {}
             EditorEvent::Blurred => {
@@ -2126,12 +2144,17 @@ impl Render for PageView {
             self.refresh_drives(window, cx);
             self.refresh_composites(window, cx);
             self.refresh_canvases(window, cx);
+            self.refresh_embeds(window, cx);
         }
         if (self.rows_dirty || self.ext.db.dirty) && matches!(self.state, PageState::Ready) {
             self.refresh_databases(window, cx);
         }
         self.apply_full_page(window, cx);
         self.sync_composite_focus(window, cx);
+        if !self.ext.k.embeds.views.is_empty() {
+            self.sync_embed_focus(window, cx);
+            self.embeds_dir_changed(window, cx);
+        }
         if self.rows_dirty {
             let m = self.page_metrics(cx);
             self.rebuild_rows(m);
@@ -2145,6 +2168,7 @@ impl Render for PageView {
             self.pending_title_edit = false;
             cx.defer_in(window, |this, window, cx| this.start_editing_title(window, cx));
         }
+        let (tree_zone, tree_line) = (self.tree_drop_zone(cx), self.render_tree_drop_line(window, cx));
         let theme = cx.global::<Theme>();
         let center_msg = |msg: SharedString, color| {
             div()
@@ -2271,8 +2295,10 @@ impl Render for PageView {
                         .size_full(),
                     )
                     .child(rows)
+                    .child(tree_zone)
                     .child(self.render_scrollbar(theme, cx))
                     .children(self.render_drag_layer(cx))
+                    .children(tree_line)
                     .children(self.render_sel_layer(cx))
                     .children(self.render_overlays(cx))
                     .children(self.render_header_pop(cx))

@@ -35,6 +35,8 @@ pub struct Theme {
     pub surface: Hsla,
     pub code_bg: Hsla,
     pub inline_code_bg: Hsla,
+    /// Behind highlighted text, one per `folio_core::Highlight::ALL` colour.
+    pub marks: [Hsla; 5],
     pub callout_bg: Hsla,
     pub callout_border: Hsla,
     pub border: Hsla,
@@ -124,6 +126,7 @@ impl Theme {
             surface: t.surface,
             code_bg: t.surface_sunken,
             inline_code_bg: t.accent_highlight,
+            marks: t.highlighters,
             callout_bg: t.accent_faint,
             callout_border: t.accent_border,
             border: t.border_subtle,
@@ -280,3 +283,9 @@ pub fn install(cx: &mut App) {
     .detach();
 }
 
+
+/// The background of a highlight colour from a theme's `marks`.
+pub fn mark(marks: &[Hsla; 5], h: folio_core::Highlight) -> Hsla {
+    let i = folio_core::Highlight::ALL.iter().position(|x| *x == h).unwrap_or(0);
+    marks[i]
+}

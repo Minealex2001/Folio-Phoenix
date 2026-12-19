@@ -19,11 +19,13 @@ mod formula;
 mod frontmatter;
 mod html;
 pub mod import;
+pub mod jsoncanvas;
 mod inline;
 mod mdin;
 mod mdout;
 mod notion_props;
 mod notion_spaces;
+mod obsidian;
 pub mod onenote;
 pub mod names;
 mod pdf;
@@ -188,3 +190,5 @@ pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod obsidian_tests;

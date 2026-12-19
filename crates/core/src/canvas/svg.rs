@@ -165,8 +165,12 @@ pub fn to_svg(d: &CanvasData, style: &SvgStyle, pad: f64, image: &dyn Fn(&str) -
         let e = &d.edges[i];
         let col = rgb(&e.color.as_deref().map(|c| ink(c, style)).unwrap_or_else(|| style.edge.clone()));
         let _ = writeln!(s, r#"<path d="{}" fill="none" stroke="{}" stroke-width="1.8" stroke-linecap="round"/>"#, path_d(&p, ox, oy), esc(&col));
-        if e.style.has_arrow() {
+        let (start, end) = e.arrows();
+        if end {
             let _ = writeln!(s, r#"<polygon points="{}" fill="{}"/>"#, poly(&p.arrowhead(10.), ox, oy), esc(&col));
+        }
+        if start {
+            let _ = writeln!(s, r#"<polygon points="{}" fill="{}"/>"#, poly(&p.reversed().arrowhead(10.), ox, oy), esc(&col));
         }
         if !e.label.trim().is_empty() {
             let (mx, my) = p.midpoint();
@@ -309,7 +313,7 @@ fn node_svg(s: &mut String, n: &Node, style: &SvgStyle, ox: f64, oy: f64, image:
                 esc(&rgb(&border)),
                 fmt(opacity(&border) as f64)
             );
-            let lines = wrap(n.shown_text(), w - 2. * PAD, FONT);
+            let lines = wrap(&n.card_text(), w - 2. * PAD, FONT);
             let max = (((h - 2. * PAD) / LINE).floor() as usize).max(1);
             let mut t = String::new();
             for (i, l) in lines.iter().take(max).enumerate() {

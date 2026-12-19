@@ -300,6 +300,8 @@ pub struct FolioApp {
     pub(crate) nav: crate::nav_history::NavHistory,
     /// A visit is waiting to be noted (once the current change has settled).
     nav_pending: bool,
+    /// The page and block the last link to a block landed on (back and forward come back to the block).
+    nav_block: Option<(String, String)>,
     /// Modo zen: only the page, full screen (never kept across restarts).
     pub(crate) zen: Option<Zen>,
     /// Last time the mouse moved in zen: the exit button shows for a moment after it.
@@ -402,6 +404,9 @@ impl FolioApp {
             }
             PageEvent::OpenPage { page_id } => this.go_to(page_id, Dest::Current, None, false, cx),
             PageEvent::OpenPageInNewTab { page_id } => this.go_to(page_id, Dest::NewTab, None, false, cx),
+            PageEvent::OpenBlock { page_id, block, new_tab } => {
+                this.go_to(page_id, if *new_tab { Dest::NewTab } else { Dest::Current }, Some(block.clone()), false, cx)
+            }
             PageEvent::PageCreated => this.reload_tree(None, cx),
             // the icon or a header field was stored: tree rows and tabs pick up the new icon
             PageEvent::MetaChanged { .. } => this.reload_tree(None, cx),
@@ -536,6 +541,7 @@ impl FolioApp {
             _status_task: None,
             nav: Default::default(),
             nav_pending: false,
+            nav_block: None,
             zen: None,
             zen_moved: None,
             zen_hover: false,
@@ -1120,6 +1126,7 @@ impl FolioApp {
                 w.page_closed(&prev);
             }
         }
+        self.nav_block = block.clone().map(|b| (id.clone(), b));
         self.leave_screens(cx);
         self.history.update(cx, |h, cx| h.show_page(Some(id.clone()), cx));
         self.links.update(cx, |l, cx| l.show_page(Some(id.clone()), cx));
@@ -1485,7 +1492,10 @@ impl FolioApp {
         use crate::nav_history::Place;
         use crate::screens::MainView;
         match self.screens.main {
-            MainView::Page => self.current_page_id().map(|id| Place::Page(id.to_string())),
+            MainView::Page => self.current_page_id().map(|id| match &self.nav_block {
+                Some((p, b)) if p == id => Place::Block(id.to_string(), b.clone()),
+                _ => Place::Page(id.to_string()),
+            }),
             MainView::Preview | MainView::Meeting => None,
             m => Some(Place::Screen(m)),
         }
@@ -1526,6 +1536,7 @@ impl FolioApp {
         match place {
             // (its tab, if it has one, remembers its scroll)
             Place::Page(id) => self.go_to(&id, Dest::Current, None, false, cx),
+            Place::Block(id, block) => self.go_to(&id, Dest::Current, Some(block), false, cx),
             Place::Screen(MainView::Trash) => self.open_trash(window, cx),
             Place::Screen(view) => self.show_main(view, cx),
         }

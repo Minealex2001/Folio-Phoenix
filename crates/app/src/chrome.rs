@@ -183,7 +183,7 @@ impl FolioApp {
                 let m = me.clone();
                 window.on_mouse_event(move |ev: &gpui::MouseUpEvent, phase, window, cx| {
                     if phase == gpui::DispatchPhase::Bubble && ev.button == gpui::MouseButton::Left {
-                        m.update(cx, |this, cx| this.tree_pointer_up(window, cx));
+                        m.update(cx, |this, cx| this.tree_pointer_up(ev.modifiers.alt, window, cx));
                     }
                 });
             },
@@ -263,7 +263,7 @@ impl FolioApp {
             .text_color(t.text_strong)
             .child(lead)
             .child(div().min_w_0().truncate().child(row.display_title()));
-        let droppable = drag.target.is_some();
+        let droppable = drag.target.is_some() || drag.canvas.is_some() || drag.page.is_some();
         let pill = folio_ui::motion::tween_bool(pill, "tree-ghost-ok", t, droppable, t.motion_fast, 0., |d, v| d.opacity(0.55 + 0.4 * v));
         Some(
             div()
@@ -597,6 +597,13 @@ impl FolioApp {
                 .child(ToolbarButton::new("tb-bold", IconName::Bold).tooltip("Negrita").disabled(!text_block).on_click(format(Format::Bold)))
                 .child(ToolbarButton::new("tb-italic", IconName::Italic).tooltip("Cursiva").disabled(!text_block).on_click(format(Format::Italic)))
                 .child(ToolbarButton::new("tb-code", IconName::Code).tooltip("Código en línea").disabled(!text_block).on_click(format(Format::Code)))
+                .child(crate::kinds::highlight_button(
+                    "tb-mark",
+                    !text_block,
+                    format(Format::Highlight(None)),
+                    cx.listener(|this, ev: &ClickEvent, _, cx| this.page.update(cx, |p, cx| p.open_highlight_menu(ev.position(), cx))),
+                    cx,
+                ))
                 .child(ToolbarButton::new("tb-link", IconName::Link).tooltip("Enlace").disabled(!text_block).on_click(format(Format::Link)))
                 .child(ToolbarButton::new("tb-math", IconName::Sigma).tooltip("Ecuación en línea").disabled(!text_block).on_click(format(Format::Math)))
         } else {
@@ -1334,6 +1341,8 @@ impl FolioApp {
 impl Render for FolioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.perf.borrow_mut().begin_frame();
+        crate::canvas_cards::clear_drop_zones();
+        crate::page_ext::clear_page_zones();
         let perf = self.perf.clone();
         let t = tokens(cx).clone();
         // Below this width the side panel folds away by itself.

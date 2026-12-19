@@ -56,11 +56,13 @@ pub struct KindsState {
     pub drive: crate::drive_glue::DriveState,
     /// Canvas blocks (`canvas_host.rs`).
     pub cv: crate::canvas_host::CanvasState,
+    /// «Página incrustada» blocks (`page_embed_glue.rs`).
+    pub embeds: crate::page_embed_glue::EmbedState,
 }
 
 impl KindsState {
     pub fn new() -> Self {
-        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), drive: crate::drive_glue::DriveState::new(), cv: Default::default() }
+        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), drive: crate::drive_glue::DriveState::new(), cv: Default::default(), embeds: Default::default() }
     }
 }
 
@@ -86,6 +88,8 @@ pub struct KindUi {
     pub database_full: bool,
     /// Canvas blocks: the canvas and whether it is shown full screen.
     pub canvas: Option<(gpui::Entity<crate::canvas_view::CanvasView>, bool)>,
+    /// «Página incrustada» blocks: the live page view (`page_embed.rs`).
+    pub embed: Option<gpui::AnyView>,
 }
 
 /// Does this block use [`KindUi`]? Its registered type says so (`BlockCaps::host_ui`).
@@ -122,6 +126,10 @@ pub fn row_ui(page: &PageView, block: &DocBlock) -> Option<KindUi> {
         }
         "canvas" => {
             ui.canvas = crate::canvas_host::row(page, block.uid);
+            return Some(ui);
+        }
+        crate::page_embed_data::KIND => {
+            ui.embed = page.ext.k.embeds.views.get(&block.uid).map(|(v, _)| v.clone().into());
             return Some(ui);
         }
         "breadcrumb" => {
@@ -217,13 +225,13 @@ pub fn open_path(cx: &App, path: &Path) {
 
 /// Where decrypted copies for the default application are written: outside the notebook,
 /// one folder per file so equal names do not collide.
-fn open_dir(cache: Option<&Path>) -> PathBuf {
+pub(crate) fn open_dir(cache: Option<&Path>) -> PathBuf {
     cache.map(|c| c.join("open")).unwrap_or_else(|| std::env::temp_dir().join("folio-open"))
 }
 
 /// Copies older than this are deleted whenever a new one is made (and all of them when a
 /// notebook is opened).
-const TEMP_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+pub(crate) const TEMP_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
 impl PageView {
     // -- loading ---------------------------------------------------------------------
@@ -443,6 +451,7 @@ impl PageView {
             SlashAction::Audio => KindSpec { name: "audio", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Video => KindSpec { name: "video", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Embed => KindSpec { name: "embed", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::PageEmbed => KindSpec { name: crate::page_embed_data::KIND, text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Drive => KindSpec { name: "drive", text: crate::drive_data::DriveData::default().encode(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Columns => KindSpec { name: "column_list", text: crate::composite_view::new_columns_text(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::TemplateButton => KindSpec { name: "template_button", text: folio_interop::composite::Template::default_new().encode(), extra: Vec::new(), pick: false, edit_title: false },
@@ -504,6 +513,8 @@ impl PageView {
                 self.start_task_editing(uid, None, window, cx);
             } else if name == "column_list" {
                 self.composite_focus_first(uid, window, cx);
+            } else if name == crate::page_embed_data::KIND {
+                self.embed_focus_picker(uid, window, cx);
             }
         }
         true
@@ -740,6 +751,70 @@ impl PageView {
         floating_presence(pos, pop, &self.ext.menu_presence, dismiss, cx)
     }
 
+    /// The colours of «Resaltar»: five highlighter swatches (the one of the selection ringed) and
+    /// «Quitar resaltado». A colour recolours the highlight the selection is in, or highlights it.
+    pub(crate) fn render_highlight_menu(&self, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::markup::HighlightOp;
+        use folio_core::Highlight;
+        let tk = tokens(cx).clone();
+        let marks = cx.global::<crate::theme::Theme>().marks;
+        let here = self.editor.as_ref().and_then(|(e, _)| e.read(cx).highlight_here());
+        let mut row = div().flex().gap(tk.space_1_5);
+        for (n, h) in Highlight::ALL.into_iter().enumerate() {
+            let selected = here == Some(h);
+            row = row.child(
+                folio_ui::tap(("hl-c", n))
+                    .size(tk.control_sm)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(crate::theme::mark(&marks, h))
+                    .border_2()
+                    .border_color(if selected { tk.accent } else { tk.border })
+                    .cursor_pointer()
+                    .text_size(tk.text_xs)
+                    .text_color(tk.text)
+                    .child("A")
+                    .tooltip(folio_ui::primitives::Tooltip::text(highlight_name(h)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_block_menu(cx);
+                        this.format(crate::page::Format::Highlight(Some(HighlightOp::Set(h))), window, cx);
+                    })),
+            );
+        }
+        let remove = MenuItem::new("Quitar resaltado").id(("hl-off", 0usize)).icon(IconName::X).disabled(here.is_none()).on_click(cx.listener(
+            move |this, _, window, cx| {
+                this.close_block_menu(cx);
+                this.format(crate::page::Format::Highlight(Some(HighlightOp::Remove)), window, cx);
+            },
+        ));
+        let pop = Popover::new()
+            .width(tk.menu_width)
+            .child(folio_ui::primitives::SectionLabel::new("Resaltado"))
+            .child(div().px(tk.space_2).child(row))
+            .child(Menu::new().width(tk.menu_width - tk.space_4).entry(MenuSeparator).entry(remove));
+        let weak = cx.entity().downgrade();
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
+        };
+        // The focus stays in the editor (passive layer, and a press on a swatch must not move it): blurring
+        // it would end the editing and lose the selection the colours act on.
+        let pop = div().capture_any_mouse_down(|_, window, _| window.prevent_default()).child(pop);
+        if !self.ext.menu_presence.mounted() {
+            return None;
+        }
+        folio_ui::overlays::floating_presence_passive(pos, pop, &self.ext.menu_presence, dismiss)
+    }
+
+    /// Open the highlight colours for the block being edited.
+    pub(crate) fn open_highlight_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some((uid, _)) = self.editing_block() {
+            self.open_block_menu(uid, MenuKind::Highlight, at, cx);
+        }
+    }
+
     /// Open the appearance popover of block `uid` where the grip menu was.
     pub(crate) fn open_appearance_menu(&mut self, uid: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.open_block_menu(uid, MenuKind::Appearance, at, cx);
@@ -865,7 +940,7 @@ pub fn insert_kind(doc: &mut Doc, at: Option<usize>, name: &str, text: String, s
 
 /// After inserting a non-text block at `j`: the caret goes to the block below (or to a new empty
 /// paragraph when it is the last one).
-fn trailing_paragraph(doc: &mut Doc, j: usize, now: u64) -> Edited {
+pub(crate) fn trailing_paragraph(doc: &mut Doc, j: usize, now: u64) -> Edited {
     if let Some(next) = doc.blocks.get(j + 1)
         && next.kind.is_text()
     {
@@ -954,7 +1029,7 @@ mod tests {
 
     #[test]
     fn host_data_follows_the_registry() {
-        let with: Vec<&str> = ["file", "audio", "video", "bookmark", "breadcrumb", "toc", "kanban", "drive", "column_list", "template_button", "database", "canvas"].to_vec();
+        let with: Vec<&str> = ["file", "audio", "video", "bookmark", "breadcrumb", "toc", "kanban", "drive", "column_list", "template_button", "database", "canvas", "pageEmbed"].to_vec();
         for t in crate::slash::registry().block_types() {
             assert_eq!(needs_ui(&t.type_name), with.contains(&t.type_name.as_str()), "{}", t.type_name);
         }
@@ -977,4 +1052,54 @@ mod tests {
         assert!(PageView::slash_kind_spec(SlashAction::Table).is_none());
         assert!(PageView::slash_kind_spec(SlashAction::File).unwrap().pick);
     }
+}
+
+/// The Spanish name of a highlight colour (menu tooltips).
+pub(crate) fn highlight_name(h: folio_core::Highlight) -> &'static str {
+    use folio_core::Highlight::*;
+    match h {
+        Yellow => "Amarillo",
+        Green => "Verde",
+        Pink => "Rosa",
+        Blue => "Azul",
+        Orange => "Naranja",
+    }
+}
+
+/// «Resaltar» as a split button for the format bars: the highlighter (a strip under it in the colour it
+/// will use) and a chevron that opens the colours.
+pub(crate) fn highlight_button(
+    id: &'static str,
+    disabled: bool,
+    main: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    menu: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let t = tokens(cx).clone();
+    let colour = crate::theme::mark(&cx.global::<crate::theme::Theme>().marks, crate::editor::last_highlight());
+    let tip = format!("Resaltar ({})", crate::wording::shortcut("Mod+Mayús+H"));
+    let part = |sub: &'static str| {
+        folio_ui::tap((id, if sub == "m" { 0usize } else { 1 }))
+            .h(px(28.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .rounded(t.radius_sm)
+            .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(t.surface_hover)))
+            .when(disabled, |d| d.opacity(0.4))
+    };
+    let main_el = part("m")
+        .w(px(26.))
+        .gap(px(2.))
+        .child(folio_ui::Icon::new(IconName::Highlighter).size(t.icon_md).color(t.text_secondary))
+        .child(div().w(px(14.)).h(px(3.)).rounded(px(1.5)).bg(colour))
+        .tooltip(folio_ui::primitives::Tooltip::text(tip))
+        .when(!disabled, |d| d.on_click(main));
+    let chevron = part("c")
+        .w(px(14.))
+        .child(folio_ui::Icon::new(IconName::ChevronDown).size(t.icon_xs).color(t.text_muted))
+        .tooltip(folio_ui::primitives::Tooltip::text("Color del resaltado"))
+        .when(!disabled, |d| d.on_click(menu));
+    div().flex().items_center().child(main_el).child(chevron).into_any_element()
 }

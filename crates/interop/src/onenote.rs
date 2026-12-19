@@ -455,9 +455,12 @@ impl Writer<'_> {
                             None
                         }
                     });
-                    let marks = Marks { bold: style.bold(), italic: style.italic(), underline: style.underline() && link.is_none(), strike: style.strikethrough(), ..Marks::default() };
-                    if style.font_color().is_some() || style.highlight().is_some() {
-                        self.notes.add("Colores y resaltados del texto de OneNote: no se conservan", Some(title));
+                    let marks = Marks { bold: style.bold(), italic: style.italic(), underline: style.underline() && link.is_none(), strike: style.strikethrough(), highlight: style.highlight().map(|c| match c {
+                            onenote_parser::property::common::ColorRef::Manual { r, g, b } => folio_core::Highlight::nearest(r, g, b),
+                            onenote_parser::property::common::ColorRef::Auto => folio_core::Highlight::Yellow,
+                        }), ..Marks::default() };
+                    if style.font_color().is_some() {
+                        self.notes.add("Colores del texto de OneNote: no se conservan (los resaltados pasan al color de resaltado más parecido)", Some(title));
                     }
                     match out.last_mut() {
                         Some(last) if last.marks == marks && last.link == link => last.text.push_str(&text),

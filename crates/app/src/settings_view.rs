@@ -507,6 +507,8 @@ impl SettingsView {
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
             this.change(|s| s.format_bar = crate::prefs::FormatBar::ALL[i.min(2)], cx)
         }));
+        let embeds = Segmented::new("set-page-embeds", vec![("Dentro de la página".into(), None), ("Como enlace".into(), None)], usize::from(self.settings.page_embeds_as_link))
+            .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.page_embeds_as_link = i == 1, cx)));
         let drive = crate::drive_dialogs::delete_originals_section(self.settings.drive_delete_originals, Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.drive_delete_originals = v, cx)));
         div()
             .flex()
@@ -519,6 +521,11 @@ impl SettingsView {
                         SettingsRow::new("Barra de formato")
                             .description("Quill, negrita, cursiva, código y enlace: flotando sobre el texto seleccionado, en una barra fija arriba o en los dos sitios. Sin barra fija, la página enseña solo su ruta.")
                             .control(bar),
+                    )
+                    .row(
+                        SettingsRow::new("Páginas incrustadas")
+                            .description("Cómo se ven las páginas metidas en otra: la página dentro, en vivo y editable, o una tarjeta que lleva a ella. Cada bloque se puede cambiar suelto desde su menú.")
+                            .control(embeds),
                     ),
             ))
             .child(drive)

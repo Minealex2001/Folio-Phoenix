@@ -66,7 +66,7 @@ impl PageView {
             return self.render_blocks_float(cx);
         }
         // Only on text blocks, never on the title, and not while a menu or Quill's own UI is up.
-        if !self.editing_block().is_some_and(|(_, k)| k.is_text()) || self.quill.busy() || self.ext.slash.is_some() || self.ext.menu.is_some() {
+        if !self.editing_block().is_some_and(|(_, k)| k.is_text()) || self.quill.busy() || self.ext.slash.is_some() || self.ext.menu_presence.is_open() {
             return None;
         }
         let editor = self.editor.as_ref()?.0.read(cx);
@@ -110,6 +110,13 @@ impl PageView {
             .child(ToolbarButton::new("ff-bold", IconName::Bold).tooltip("Negrita").on_click(fmt(Format::Bold)))
             .child(ToolbarButton::new("ff-italic", IconName::Italic).tooltip("Cursiva").on_click(fmt(Format::Italic)))
             .child(ToolbarButton::new("ff-code", IconName::Code).tooltip("Código en línea").on_click(fmt(Format::Code)))
+            .child(crate::kinds::highlight_button(
+                "ff-mark",
+                false,
+                fmt(Format::Highlight(None)),
+                cx.listener(|this, ev: &gpui::ClickEvent, _, cx| this.open_highlight_menu(ev.position(), cx)),
+                cx,
+            ))
             .child(ToolbarButton::new("ff-link", IconName::Link).tooltip("Enlace").on_click(fmt(Format::Link)))
             .child(ToolbarButton::new("ff-math", IconName::Sigma).tooltip("Ecuación en línea").on_click(fmt(Format::Math)))
             .child(ToolbarSeparator)

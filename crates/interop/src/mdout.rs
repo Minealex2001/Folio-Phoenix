@@ -22,6 +22,20 @@ pub trait Links {
     /// Relative path (not yet encoded) of the exported copy of attachment `address`
     /// (`attachments/…`), registering it for copying.
     fn asset(&mut self, address: &str) -> Option<String>;
+    /// Whether some `pageEmbed` points at this block (it then gets a `^id` line for Obsidian).
+    fn embedded_block(&self, _block_id: &str) -> bool {
+        false
+    }
+    /// What a link to this block writes after `#`: `^id`, a heading's text, or (HTML) the block's anchor.
+    /// `None`: the link goes to the page.
+    fn block_fragment(&self, _block_id: &str) -> Option<String> {
+        None
+    }
+    /// A canvas block written as a JSON Canvas file next to the page: the name to embed with
+    /// `![[…]]` (Obsidian's way). `None`: drawn as a picture in the Markdown.
+    fn canvas(&mut self, _text: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Rewrites made while writing one block: written destination → original address.
@@ -33,8 +47,13 @@ struct Rewrites<'a> {
 impl Rewrites<'_> {
     fn dest(&mut self, url: &str) -> Option<String> {
         let u = url.trim();
-        let new = if let Some(id) = u.strip_prefix("folio://open/") {
-            self.links.page(&crate::names::decode_percent(id)).map(|p| encode_path(&p))
+        let new = if let Some(rest) = u.strip_prefix("folio://open/") {
+            let (id, frag) = rest.split_once('#').unwrap_or((rest, ""));
+            let frag = (!frag.is_empty()).then(|| self.links.block_fragment(&crate::names::decode_percent(frag))).flatten();
+            self.links.page(&crate::names::decode_percent(id)).map(|p| match frag {
+                Some(f) => format!("{}#{}", encode_path(&p), encode_path(&f)),
+                None => encode_path(&p),
+            })
         } else if u.starts_with("attachments/") {
             self.links.asset(u).map(|p| encode_path(&p))
         } else {
@@ -44,8 +63,14 @@ impl Rewrites<'_> {
         Some(new)
     }
 
+    /// A block text kept in Folio's syntax (the `folio` markers): only its links change.
     fn text(&mut self, text: &str) -> String {
         rewrite_links(text, |u| self.dest(u))
+    }
+
+    /// A block text written as Markdown: also the highlight colours other apps read.
+    fn md(&mut self, text: &str) -> String {
+        crate::inline::to_markdown(&self.text(text))
     }
 
     fn address(&mut self, a: &str) -> String {
@@ -113,7 +138,7 @@ fn text_md(text: &str, cont: &str) -> String {
 }
 
 fn table_md(rows: &[Vec<String>], rw: &mut Rewrites) -> String {
-    let cell = |c: &str, rw: &mut Rewrites| rw.text(c).replace('|', "\\|").replace('\n', "<br>");
+    let cell = |c: &str, rw: &mut Rewrites| rw.md(c).replace('|', "\\|").replace('\n', "<br>");
     let cols = rows.first().map(Vec::len).unwrap_or(1).max(1);
     let mut o = String::new();
     for (i, r) in rows.iter().enumerate() {
@@ -208,23 +233,23 @@ fn meeting_md(b: &Block) -> String {
 fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
     let text = || b.text.clone();
     match b.kind.as_str() {
-        "paragraph" | "text" => (text_md(&rw.text(&text()), ""), None),
+        "paragraph" | "text" => (text_md(&rw.md(&text()), ""), None),
         "h1" | "h2" | "h3" => {
             let n = b.kind[1..].parse::<usize>().unwrap_or(1);
-            (format!("{} {}", "#".repeat(n), rw.text(&b.text).replace('\n', " ")).trim_end().to_string(), None)
+            (format!("{} {}", "#".repeat(n), rw.md(&b.text).replace('\n', " ")).trim_end().to_string(), None)
         }
-        "bullet" | "bulleted" | "toggle" => (format!("- {}", text_md(&rw.text(&text()), "  ")), Some(2)),
+        "bullet" | "bulleted" | "toggle" => (format!("- {}", text_md(&rw.md(&text()), "  ")), Some(2)),
         "todo" | "checkbox" => {
             let x = if b.checked == Some(true) { 'x' } else { ' ' };
-            (format!("- [{x}] {}", text_md(&rw.text(&text()), "  ")), Some(2))
+            (format!("- [{x}] {}", text_md(&rw.md(&text()), "  ")), Some(2))
         }
         "numbered" => {
             let m = format!("{num}. ");
             let w = m.len();
-            (format!("{m}{}", text_md(&rw.text(&text()), &" ".repeat(w))), Some(w))
+            (format!("{m}{}", text_md(&rw.md(&text()), &" ".repeat(w))), Some(w))
         }
-        "quote" => (format!("> {}", text_md(&rw.text(&text()), "> ")), None),
-        "callout" => (format!("> [!NOTE]\n> {}", text_md(&rw.text(&text()), "> ")), None),
+        "quote" => (format!("> {}", text_md(&rw.md(&text()), "> ")), None),
+        "callout" => (format!("> [!NOTE]\n> {}", text_md(&rw.md(&text()), "> ")), None),
         "divider" => ("---".into(), None),
         "code" => (fence(&b.text, s(&b.extra, "codeLanguage")), None),
         "equation" => (math_md(&b.text), None),
@@ -255,8 +280,12 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
         "kanban" => ("*Tablero Kanban: las tarjetas son las tareas de esta página.*".into(), None),
         "drive" => (drive_md(&b.text, rw), None),
         "column_list" | "template_button" => (composite_md(b, rw), None),
-        "canvas" => (crate::canvas::markdown(&b.text), None),
+        "canvas" => match rw.links.canvas(&b.text) {
+            Some(name) => (format!("![[{name}]]"), None),
+            None => (crate::canvas::markdown(&b.text), None),
+        },
         "meeting_note" => (meeting_md(b), None),
+        "pageEmbed" => (page_embed_md(b, rw), None),
         "toc" => ("*Índice de la página*".into(), None),
         "breadcrumb" => ("*Ruta de la página*".into(), None),
         other => {
@@ -266,6 +295,21 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
                 (fence(&b.text, other), None)
             }
         }
+    }
+}
+
+/// `![[Name]]`, `![[Name#Heading]]` or `![[Name#^id]]` (Obsidian's note embed; `Name` is the exported file's name).
+fn page_embed_md(b: &Block, rw: &mut Rewrites) -> String {
+    let (page, heading, block, missing) = crate::obsidian::embed_fields(&b.text);
+    let clean = |n: &str| n.replace(['[', ']', '|', '#', '^'], " ").trim().to_string();
+    let Some(id) = page else { return format!("*Página incrustada que no existe: {}*", clean(&missing.unwrap_or_default())) };
+    let Some(path) = rw.links.page(&id) else { return "*Página incrustada que no está en esta exportación*".into() };
+    let file = path.rsplit('/').next().unwrap_or(&path);
+    let name = clean(file.strip_suffix(".md").unwrap_or(file));
+    match (heading, block) {
+        (_, Some(bid)) => format!("![[{name}#^{}]]", crate::obsidian::anchor_name(&bid)),
+        (Some(h), _) => format!("![[{name}#{}]]", clean(&h)),
+        _ => format!("![[{name}]]"),
     }
 }
 
@@ -357,6 +401,18 @@ fn indent(s: &str, n: usize) -> String {
     s.split('\n').map(|l| if l.is_empty() { String::new() } else { format!("{pad}{l}") }).collect::<Vec<_>>().join("\n")
 }
 
+/// `^id` for a block a page embed points at: on its last line for text, on a line of its own otherwise
+/// (Obsidian: <https://obsidian.md/help/Linking+notes+and+files/Internal+links>).
+fn with_anchor(md: &str, id: &str, b: &Block) -> String {
+    if md.trim().is_empty() {
+        return md.to_string();
+    }
+    match b.kind.as_str() {
+        "paragraph" | "text" | "h1" | "h2" | "h3" | "bullet" | "bulleted" | "toggle" | "todo" | "checkbox" | "numbered" => format!("{md} ^{id}"),
+        _ => format!("{md}\n\n^{id}"),
+    }
+}
+
 /// The blocks of a page as Markdown (no front matter).
 pub fn render(blocks: &[Block], links: &mut dyn Links) -> String {
     let mut out: Vec<String> = Vec::new();
@@ -381,7 +437,8 @@ pub fn render(blocks: &[Block], links: &mut dyn Links) -> String {
         let md_depth = stack.len() as u32;
 
         let mut rw = Rewrites { links: &mut *links, back: HashMap::new() };
-        let (md, marker) = readable(b, num, &mut rw);
+        let (mut md, marker) = readable(b, num, &mut rw);
+        let anchor = rw.links.embedded_block(&b.id).then(|| crate::obsidian::anchor_name(&b.id)).filter(|a| !a.is_empty());
         let mut back = std::mem::take(&mut rw.back);
         let parsed = mdin::parse(&md, &mut back).blocks;
         let piece = if parsed.len() == 1 {
@@ -410,6 +467,9 @@ pub fn render(blocks: &[Block], links: &mut dyn Links) -> String {
             // Inside a list item the marker is indented with the item's content, so blocks nested
             // under the item stay in it.
             let pad = " ".repeat(marker.unwrap_or(0));
+            if let Some(a) = &anchor {
+                md = with_anchor(&md, a, b);
+            }
             if attrs.is_empty() { md } else { format!("{md}\n\n{pad}{MARK_ATTR}{} -->", marker_json(&Value::Object(attrs))) }
         } else {
             let mut o = Map::new();
@@ -432,6 +492,9 @@ pub fn render(blocks: &[Block], links: &mut dyn Links) -> String {
                 o.insert("extra".into(), Value::Object(e));
             }
             let j = marker_json(&Value::Object(o));
+            if let Some(a) = &anchor {
+                md = with_anchor(&md, a, b);
+            }
             if md.trim().is_empty() || parsed.is_empty() {
                 format!("{MARK_BLOCK}{j} /-->")
             } else {

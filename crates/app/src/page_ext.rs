@@ -6,10 +6,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Edges, ExternalPaths, MouseButton, MouseMoveEvent,
+    Anchor, AnyElement, App, Context, DispatchPhase, Edges, ExternalPaths, MouseButton, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
@@ -63,6 +63,8 @@ pub enum MenuKind {
     Card,
     /// The address field of a bookmark or embed card.
     Address,
+    /// The colours of «Resaltar» (the chevron next to it in the format bars).
+    Highlight,
 }
 
 pub struct BlockMenu {
@@ -94,6 +96,8 @@ pub struct SlashState {
     pub mode: PopMode,
     /// `@` menu: the last answer of the background search.
     pub hits: Vec<Hit>,
+    /// `@Título#…`: that page (id, title) and its blocks, instead of pages.
+    pub blocks: Option<(String, String, Vec<mention::BlockHit>)>,
 }
 
 /// What choosing a menu entry does.
@@ -102,6 +106,8 @@ pub enum PopAct {
     /// A `/` command, by its registry id.
     Slash(String),
     Mention { id: String, title: String },
+    /// A link to one block of a page (`@Título#…`).
+    MentionBlock { page: String, title: String, block: String, text: String },
     CreatePage(String),
     Url(paste::Choice),
 }
@@ -171,6 +177,8 @@ pub struct PageExt {
     pub cache_dir: Option<std::path::PathBuf>,
     /// Numbers the `@` searches so a late answer to an older query is dropped.
     pub mention_seq: u64,
+    /// The page the `@Título#…` menu last read (id, blocks): typing after `#` does not read it again.
+    pub mention_page: Option<(String, Arc<Vec<folio_core::Block>>)>,
     pub drag: Option<DragState>,
     pub resize: Option<Resize>,
     /// The block that was just dropped (settle animation) and the replay epoch.
@@ -188,6 +196,9 @@ pub struct PageExt {
     pub fm: crate::formula_view::FullState,
     /// The page just opened: a block marked "Ocupar toda la página" still has to fill it (see `full_page.rs`).
     pub full_page_pending: bool,
+    /// A sidebar page held over this page: where it would land, and the replay epoch of the line's fade-in.
+    pub tree_drop: Option<DropTarget>,
+    pub tree_drop_epoch: usize,
 }
 
 impl PageExt {
@@ -208,6 +219,7 @@ impl PageExt {
             remote_allowed: std::collections::HashSet::new(),
             cache_dir: None,
             mention_seq: 0,
+            mention_page: None,
             drag: None,
             resize: None,
             settled: None,
@@ -218,8 +230,25 @@ impl PageExt {
             db: crate::database::host::DbState::new(),
             fm: crate::formula_view::FullState::new(),
             full_page_pending: false,
+            tree_drop: None,
+            tree_drop_epoch: 0,
         }
     }
+}
+
+thread_local! {
+    /// Pages painted this frame that take a sidebar page dropped on their text.
+    // ponytail: a per-frame list like `canvas_cards::DROP_ZONES`; cleared in `FolioApp::render`.
+    static PAGE_ZONES: RefCell<Vec<gpui::WeakEntity<PageView>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn clear_page_zones() {
+    PAGE_ZONES.with(|z| z.borrow_mut().clear());
+}
+
+/// The page whose text area is under `at` (the last painted wins).
+pub(crate) fn page_zone_at(at: Point<Pixels>, cx: &App) -> Option<gpui::Entity<PageView>> {
+    PAGE_ZONES.with(|z| z.borrow().iter().rev().filter_map(|w| w.upgrade()).find(|p| p.read(cx).list_state.viewport_bounds().contains(&at)))
 }
 
 /// The key an image is cached under.
@@ -491,6 +520,7 @@ impl PageView {
             MenuKind::Appearance => return self.render_appearance_menu(uid, pos, cx),
             MenuKind::Card => return self.render_card_menu(uid, pos, cx),
             MenuKind::Address => return self.render_address_popover(uid, pos, cx),
+            MenuKind::Highlight => return self.render_highlight_menu(pos, cx),
             MenuKind::Table { row, col } => {
                 let tb = self.doc.blocks[ix].table();
                 let item = |label: &'static str, icon: IconName, op: TableOp, enabled: bool, danger: bool, cx: &mut Context<Self>| {
@@ -536,6 +566,14 @@ impl PageView {
                         },
                     )),
                 );
+                if n == 1 && !self.doc.blocks[ix].id.is_empty() {
+                    menu = menu.entry(folio_ui::overlays::MenuItem::new("Copiar enlace al bloque").icon(IconName::Link).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.close_block_menu(cx);
+                            this.copy_block_link(uid, cx);
+                        },
+                    )));
+                }
                 // Quill on these blocks (the same as Ctrl+J on the selection): only on a run of text blocks.
                 let quill_ok = if group { self.quill_sel_blocks().is_some() } else { self.doc.blocks[ix].kind.is_text() };
                 if crate::quill::inline_view::status(cx).on() {
@@ -872,6 +910,7 @@ impl PageView {
     /// menu use the new list from the next frame.
     pub fn set_directory(&mut self, dir: Directory, cx: &mut Context<Self>) {
         self.ext.dir = Some(Arc::new(dir));
+        self.canvas_context(cx);
         cx.notify();
     }
 
@@ -880,11 +919,35 @@ impl PageView {
         cx.emit(if new_tab { PageEvent::OpenPageInNewTab { page_id } } else { PageEvent::OpenPage { page_id } });
     }
 
+    /// «Copiar enlace al bloque»: `folio://open/<page>#<block>` goes to the clipboard; pasted in Folio it becomes
+    /// a link labelled «Página › start of the block…» ([`LastBlockLink`]).
+    pub(crate) fn copy_block_link(&mut self, uid: u64, cx: &mut Context<Self>) {
+        let (Some(page), Some(ix)) = (self.page_id().map(str::to_string), self.doc.index_of(uid)) else { return };
+        let b = &self.doc.blocks[ix];
+        if b.id.is_empty() {
+            return;
+        }
+        let uri = mention::block_uri(&page, &b.id);
+        let text = if b.kind.is_text() { b.display().to_string() } else { String::new() };
+        let label = mention::block_label(&self.title, &text);
+        cx.set_global(LastBlockLink { uri: uri.clone(), label });
+        crate::selection::port(cx).write(gpui::ClipboardItem::new_string(uri), cx);
+        cx.emit(PageEvent::Notice { message: "Enlace al bloque copiado.".into(), error: false, open: None });
+    }
+
+    /// A link to a page, or to one of its blocks (the page opens there and the block glows).
+    pub(crate) fn open_link_target(&mut self, page_id: String, block: Option<String>, new_tab: bool, cx: &mut Context<Self>) {
+        match block {
+            Some(block) => cx.emit(PageEvent::OpenBlock { page_id, block, new_tab }),
+            None => self.open_mention(page_id, new_tab, cx),
+        }
+    }
+
     /// Ctrl+click on a folded link of the block being edited: a mention opens its page in a new
     /// tab; a web or mail address opens in the system's handler.
     pub(crate) fn open_edited_link(&mut self, url: &str, cx: &mut Context<Self>) {
-        if let Some(id) = mention::page_id_of(url) {
-            self.open_mention(id, true, cx);
+        if let Some((id, block)) = mention::target_of(url) {
+            self.open_link_target(id, block, true, cx);
         } else if ["http://", "https://", "mailto:"].iter().any(|p| url.to_ascii_lowercase().starts_with(p)) {
             cx.open_url(url);
         }
@@ -934,7 +997,7 @@ impl PageView {
             }
             (Some((start, query, mode)), _) => {
                 let hits = Vec::new();
-                self.ext.slash = Some(SlashState { uid, start, query: query.clone(), selected: 0, mode: mode.clone(), hits });
+                self.ext.slash = Some(SlashState { uid, start, query: query.clone(), selected: 0, mode: mode.clone(), hits, blocks: None });
                 if mode == PopMode::Mention {
                     self.search_pages(query, cx);
                 }
@@ -962,6 +1025,10 @@ impl PageView {
         let Some(dir) = self.ext.dir.clone() else { return };
         self.ext.mention_seq += 1;
         let seq = self.ext.mention_seq;
+        if let Some((page_q, block_q)) = mention::split_block_query(&query) {
+            self.search_blocks(dir, query.clone(), page_q.to_string(), block_q.to_string(), seq, cx);
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let q = query.clone();
             let hits = cx.background_spawn(async move { dir.search(&q, mention::MAX_HITS) }).await;
@@ -970,6 +1037,7 @@ impl PageView {
                     return;
                 }
                 if let Some(s) = p.ext.slash.as_mut().filter(|s| s.mode == PopMode::Mention && s.query == query) {
+                    s.blocks = None;
                     // Three words that match nothing were most likely ordinary text after an `@`.
                     let none = hits.is_empty() && query.chars().filter(|c| c.is_whitespace()).count() >= 3;
                     s.hits = hits;
@@ -977,6 +1045,49 @@ impl PageView {
                     if none {
                         p.close_slash(cx);
                     }
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `@Título#…`: the page whose title is that (or the best match) and its blocks matching what follows.
+    /// The page is read through the writer once and kept while the menu asks about it.
+    fn search_blocks(&mut self, dir: Arc<Directory>, query: String, page_q: String, block_q: String, seq: u64, cx: &mut Context<Self>) {
+        let hits = dir.search(&page_q, mention::MAX_HITS);
+        let Some(hit) = hits.iter().find(|h| h.title.trim().eq_ignore_ascii_case(&page_q)).or(hits.first()).cloned() else {
+            if let Some(s) = self.ext.slash.as_mut() {
+                s.blocks = Some((String::new(), page_q, Vec::new()));
+                cx.notify();
+            }
+            return;
+        };
+        let cached = self.ext.mention_page.as_ref().filter(|(id, _)| *id == hit.id).map(|(_, b)| b.clone());
+        let writer = self.writer.clone();
+        cx.spawn(async move |this, cx| {
+            let blocks = match (cached, writer) {
+                (Some(b), _) => b,
+                (None, Some(w)) => {
+                    let pid = hit.id.clone();
+                    let rx = w.run_job("mention-blocks", move |s| s.load_blocks(&pid));
+                    match cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await {
+                        Ok(Ok(b)) => Arc::new(b),
+                        _ => Arc::new(Vec::new()),
+                    }
+                }
+                (None, None) => Arc::new(Vec::new()),
+            };
+            let choices = mention::block_choices(&blocks, &block_q);
+            this.update(cx, |p, cx| {
+                p.ext.mention_page = Some((hit.id.clone(), blocks));
+                if p.ext.mention_seq != seq {
+                    return;
+                }
+                if let Some(s) = p.ext.slash.as_mut().filter(|s| s.mode == PopMode::Mention && s.query == query) {
+                    s.blocks = Some((hit.id.clone(), hit.title.clone(), choices));
+                    s.selected = 0;
                     cx.notify();
                 }
             })
@@ -1006,7 +1117,7 @@ impl PageView {
     pub(crate) fn offer_url(&mut self, url: String, cx: &mut Context<Self>) {
         let Some(uid) = self.editing else { return };
         let Some((_, sel)) = self.editor_state(cx) else { return };
-        self.ext.slash = Some(SlashState { uid, start: sel.start, query: String::new(), selected: 0, mode: PopMode::Url(url), hits: Vec::new() });
+        self.ext.slash = Some(SlashState { uid, start: sel.start, query: String::new(), selected: 0, mode: PopMode::Url(url), hits: Vec::new(), blocks: None });
         self.show_popup(cx);
     }
 
@@ -1019,6 +1130,22 @@ impl PageView {
                 .into_iter()
                 .map(|it| PopItem { label: it.label().to_string(), icon: it.icon, act: PopAct::Slash(it.id().to_string()) })
                 .collect(),
+            PopMode::Mention if s.blocks.is_some() => {
+                let (page, title, blocks) = s.blocks.as_ref().unwrap();
+                blocks
+                    .iter()
+                    .map(|b| PopItem {
+                        label: mention::block_label(title, &b.text),
+                        icon: match b.heading {
+                            Some(1) => IconName::Heading1,
+                            Some(2) => IconName::Heading2,
+                            Some(_) => IconName::Heading3,
+                            None => IconName::AlignLeft,
+                        },
+                        act: PopAct::MentionBlock { page: page.clone(), title: title.clone(), block: b.id.clone(), text: b.text.clone() },
+                    })
+                    .collect()
+            }
             PopMode::Mention => {
                 let mut v: Vec<PopItem> = s
                     .hits
@@ -1047,6 +1174,8 @@ impl PageView {
                     paste::Choice::Embed => PopItem { label: "Insertar con vista previa".into(), icon: IconName::Play, act: PopAct::Url(c) },
                     paste::Choice::Page => PopItem { label: "Guardar como página".into(), icon: IconName::FileText, act: PopAct::Url(c) },
                     paste::Choice::Text => PopItem { label: "Solo la dirección".into(), icon: IconName::Type, act: PopAct::Url(c) },
+                    paste::Choice::PageEmbed => PopItem { label: "Página incrustada".into(), icon: IconName::BookOpen, act: PopAct::Url(c) },
+                    paste::Choice::Mention => PopItem { label: "Mención".into(), icon: IconName::AtSign, act: PopAct::Url(c) },
                 })
                 .collect(),
         }
@@ -1081,9 +1210,25 @@ impl PageView {
                 let md = mention::markdown(&title, &id);
                 self.replace_trigger_text(md, window, cx);
             }
+            PopAct::MentionBlock { page, title, block, text } => {
+                let md = paste::link_markdown(&mention::block_label(&title, &text), &mention::block_uri(&page, &block));
+                self.replace_trigger_text(format!("{md} "), window, cx);
+            }
             PopAct::CreatePage(title) => self.create_mention_page(title, window, cx),
             PopAct::Url(choice) => {
                 let Some(PopMode::Url(url)) = self.ext.slash.as_ref().map(|s| s.mode.clone()) else { return };
+                if let Some(id) = paste::page_link(&url) {
+                    let title = self.ext.dir.as_ref().and_then(|d| d.get(&id)).map(|e| e.title.clone()).unwrap_or_default();
+                    match choice {
+                        paste::Choice::PageEmbed => self.link_to_embed(id, window, cx),
+                        paste::Choice::Mention => self.replace_trigger_text(mention::markdown(&title, &id), window, cx),
+                        _ => {
+                            let label = if title.trim().is_empty() { "Sin título" } else { title.trim() };
+                            self.replace_trigger_text(paste::link_markdown(label, &folio_store::links::folio_page_uri(&id)), window, cx)
+                        }
+                    }
+                    return;
+                }
                 match paste::text_for(choice, &url) {
                     Some(md) => self.replace_trigger_text(md, window, cx),
                     None if choice == paste::Choice::Bookmark => self.url_to_bookmark(url, window, cx),
@@ -1380,6 +1525,14 @@ impl PageView {
     fn drag_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(d) = self.ext.drag.as_ref() else { return };
         let (uid, from, roots) = (d.uid, d.from, d.roots.clone());
+        let Some(target) = self.drop_target_at(pos, cx) else { return };
+        self.ext.drag = Some(DragState { uid, from, roots, target: Some(target) });
+        self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS | CAUSE_DRAG);
+        cx.notify();
+    }
+
+    /// Where a block dropped at `pos` would land (scrolling the page when `pos` is near its edges).
+    fn drop_target_at(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<DropTarget> {
         let m = self.page_metrics(cx);
         let vp = self.list_state.viewport_bounds();
         // Near the edges the page scrolls under the pointer.
@@ -1409,7 +1562,7 @@ impl PageView {
                 break;
             }
         }
-        let Some((vpos, after, line_y)) = hit else { return };
+        let (vpos, after, line_y) = hit?;
         let to = if after {
             self.visible.get(vpos + 1).copied().unwrap_or(self.doc.blocks.len())
         } else {
@@ -1418,14 +1571,91 @@ impl PageView {
         let max_depth = to.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map_or(0, |b| b.depth + 1);
         let depth = drop_depth(f32::from(pos.x), col_left, m.indent_per_depth, max_depth);
         let x = col_left + depth as f32 * m.indent_per_depth;
-        self.ext.drag = Some(DragState {
-            uid,
-            from,
-            roots,
-            target: Some(DropTarget { to, depth, y: line_y, x, width: (col_w - depth as f32 * m.indent_per_depth).max(40.) }),
+        Some(DropTarget { to, depth, y: line_y, x, width: (col_w - depth as f32 * m.indent_per_depth).max(40.) })
+    }
+
+    // -- a sidebar page dropped on the text ---------------------------------------------------------
+
+    /// A page of the sidebar is held over this page (`Some`) or left it (`None`): show where it would go.
+    /// (`dragged`: the page held; over itself nothing shows.)
+    pub(crate) fn set_tree_drop(&mut self, at: Option<Point<Pixels>>, dragged: &str, cx: &mut Context<Self>) {
+        let target = match at {
+            Some(p) if !self.hdr.locked && self.page_id.as_deref() != Some(dragged) => self.drop_target_at(p, cx),
+            _ => None,
+        };
+        // A link lands as a sibling of the block above, never nested under it (the pointer comes from the
+        // sidebar, so its x says nothing about depth).
+        let ind = self.page_metrics(cx).indent_per_depth;
+        let target = target.map(|mut t| {
+            let d = t.to.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map_or(0, |b| b.depth).min(t.depth);
+            let shift = (t.depth - d) as f32 * ind;
+            (t.depth, t.x, t.width) = (d, t.x - shift, t.width + shift);
+            t
         });
-        self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS | CAUSE_DRAG);
+        if self.ext.tree_drop.is_none() && target.is_some() {
+            self.ext.tree_drop_epoch += 1;
+        }
+        if target.is_some() {
+            self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS | CAUSE_DRAG);
+        }
+        self.ext.tree_drop = target;
         cx.notify();
+    }
+
+    /// The sidebar page `id` was let go over this page: a paragraph with a link to it (an `@` mention)
+    /// goes where the line was, or, with `embed`, a «Página incrustada». Not onto the page itself.
+    pub(crate) fn drop_tree_page(&mut self, id: &str, title: &str, embed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.ext.tree_drop.take() else { return };
+        cx.notify();
+        if self.page_id.as_deref() == Some(id) {
+            return;
+        }
+        let (kind, text) = if embed {
+            (Kind::Other(crate::page_embed_data::KIND.into()), crate::page_embed_data::EmbedSpec::for_page(id, &crate::page_embed_data::Part::Whole).encode())
+        } else {
+            (Kind::Paragraph, mention::markdown(title, id).trim_end().to_string())
+        };
+        self.structural(window, cx, move |doc, now| {
+            let b = doc.new_block(kind, t.depth, text);
+            doc.insert_after(t.to.checked_sub(1), b, now)
+        });
+    }
+
+    /// An invisible layer over the page that tells the sidebar, each frame, that pages can be dropped here.
+    pub(crate) fn tree_drop_zone(&self, cx: &mut Context<Self>) -> AnyElement {
+        let me = cx.entity().downgrade();
+        let open = self.page_id.is_some();
+        canvas(|_, _, _| (), move |_, _, _, _| {
+            if open {
+                PAGE_ZONES.with(|z| z.borrow_mut().push(me.clone()));
+            }
+        })
+        .absolute()
+        .size_0()
+        .into_any_element()
+    }
+
+    /// The line a held sidebar page would land on: fades in, then glides between gaps.
+    pub(crate) fn render_tree_drop_line(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use gpui::AnimationExt as _;
+        let t = self.ext.tree_drop?;
+        let tok = tokens(cx).clone();
+        let accent = cx.global::<crate::theme::Theme>().accent;
+        let vp = self.list_state.viewport_bounds();
+        let key = cx.entity_id().as_u64() as usize;
+        let y = folio_ui::motion::glided(("tree-drop-y", key), &tok, t.y - f32::from(vp.top()), tok.motion_fast, 0., window, cx);
+        let x = t.x - f32::from(vp.left());
+        let line = div()
+            .absolute()
+            .top(px(y - 1.))
+            .left(px(x))
+            .w(px(t.width))
+            .h(px(2.))
+            .rounded_full()
+            .bg(accent)
+            .child(div().absolute().left(px(-3.)).top(px(-2.)).size(px(6.)).rounded_full().bg(accent))
+            .with_animation(replay_id("tree-drop-in", self.ext.tree_drop_epoch), folio_ui::motion::anim(&tok, tok.motion_base, folio_ui::motion::Ease::Out), |e, v| e.opacity(v));
+        Some(line.into_any_element())
     }
 
     fn drag_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1646,3 +1876,11 @@ mod tests {
         assert!(matches!(&ops[0], crate::edit::BlockOp::Move { id, .. } if id == "p_b0"));
     }
 }
+
+/// The last «Copiar enlace al bloque»: a paste of that address writes the link with this label.
+pub(crate) struct LastBlockLink {
+    pub(crate) uri: String,
+    pub(crate) label: String,
+}
+
+impl gpui::Global for LastBlockLink {}

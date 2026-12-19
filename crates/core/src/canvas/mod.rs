@@ -14,6 +14,7 @@ pub mod geom;
 pub mod edit;
 pub mod clip;
 pub mod svg;
+pub mod md;
 mod templates;
 
 pub use edit::{CanvasDoc, Handle, MAX_UNDO};
@@ -31,7 +32,15 @@ pub enum NodeType {
     Shape,
     Image,
     FolioBlock,
+    /// A group (the UI calls it «Grupo»; the old app's name is kept in the JSON).
     Frame,
+    /// A page of the notebook shown live (`pageId`; `text` caches its title for the old app,
+    /// which reads unknown types as text notes).
+    Page,
+    /// A web address with its cached preview (`url`, `linkTitle`, `linkDescription`, `linkImage`).
+    Link,
+    /// An attachment that is not a picture (`file`, `fileName`, `fileSize`).
+    File,
     /// A name this version does not know (drawn as text, written back as it was).
     Other(String),
 }
@@ -44,6 +53,9 @@ impl NodeType {
             NodeType::Image => "image",
             NodeType::FolioBlock => "folioBlock",
             NodeType::Frame => "frame",
+            NodeType::Page => "page",
+            NodeType::Link => "link",
+            NodeType::File => "file",
             NodeType::Other(s) => s,
         }
     }
@@ -54,6 +66,9 @@ impl NodeType {
             "image" => NodeType::Image,
             "folioBlock" => NodeType::FolioBlock,
             "frame" => NodeType::Frame,
+            "page" => NodeType::Page,
+            "link" => NodeType::Link,
+            "file" => NodeType::File,
             o => NodeType::Other(o.to_string()),
         }
     }
@@ -243,6 +258,135 @@ impl Node {
             _ => &self.text,
         }
     }
+
+    /// A string key kept in `extra` (the keys this version added: `pageId`, `url`, `colorPreset`…).
+    /// Kept there, not in fields, so they are written back exactly where they were.
+    pub fn ex(&self, k: &str) -> Option<&str> {
+        self.extra.get(k).and_then(Value::as_str).filter(|v| !v.is_empty())
+    }
+
+    pub fn set_ex(&mut self, k: &str, v: Option<String>) {
+        match v.filter(|v| !v.is_empty()) {
+            Some(v) => {
+                self.extra.insert(k.into(), v.into());
+            }
+            None => {
+                self.extra.remove(k);
+            }
+        }
+    }
+
+    /// The JSON Canvas colour preset (`"1"`..`"6"`) of the node, if it has one.
+    pub fn preset(&self) -> Option<&'static Preset> {
+        preset(self.ex(PRESET_KEY)?)
+    }
+
+    /// Set a preset (`color` gets its hex so the old app shows a colour too) or a custom colour.
+    pub fn set_color_choice(&mut self, c: &ColorChoice) {
+        let (hex, p) = c.parts();
+        self.color = hex;
+        self.set_ex(PRESET_KEY, p);
+    }
+
+    pub fn page_id(&self) -> Option<&str> {
+        self.ex("pageId")
+    }
+    pub fn url(&self) -> Option<&str> {
+        self.ex("url")
+    }
+
+    /// What the card says, as plain text: Markdown without its marks for notes, the title of a
+    /// page, the title and address of a link, the name of a file (search, SVG, plain text export).
+    pub fn card_text(&self) -> String {
+        match self.ty {
+            NodeType::Text => md::plain(&self.text),
+            NodeType::Link => [self.ex("linkTitle"), self.ex("linkDescription"), self.url()].into_iter().flatten().collect::<Vec<_>>().join("\n"),
+            NodeType::File => self.ex("fileName").unwrap_or(&self.text).to_string(),
+            _ => self.shown_text().to_string(),
+        }
+    }
+}
+
+/// Where the JSON Canvas preset of a node or edge is kept (next to `color`, which holds its hex).
+pub const PRESET_KEY: &str = "colorPreset";
+
+/// One of the six JSON Canvas colour presets (<https://jsoncanvas.org/spec/1.0/>, `canvasColor`:
+/// "1" red, "2" orange, "3" yellow, "4" green, "5" cyan, "6" purple; the spec leaves the exact
+/// colours to the app). `dark`/`light` are Folio's tones for each theme (mockup
+/// `crates/ui/mockup/obsidian/lienzo.html`); `dark` is also what goes into `color`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preset {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub dark: &'static str,
+    pub light: &'static str,
+}
+
+pub const PRESETS: [Preset; 6] = [
+    Preset { id: "1", name: "Rojo", dark: "#E5735F", light: "#C4523E" },
+    Preset { id: "2", name: "Naranja", dark: "#E0965A", light: "#C27531" },
+    Preset { id: "3", name: "Amarillo", dark: "#D9C25B", light: "#A88E1F" },
+    Preset { id: "4", name: "Verde", dark: "#8FBF6A", light: "#5F8F3B" },
+    Preset { id: "5", name: "Cian", dark: "#5FB8C2", light: "#2F8A94" },
+    Preset { id: "6", name: "Morado", dark: "#A98AD6", light: "#7A5BB0" },
+];
+
+pub fn preset(id: &str) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.id == id)
+}
+
+/// A colour picked in the selection bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ColorChoice {
+    /// The theme's.
+    None,
+    Preset(&'static str),
+    /// `#RRGGBB`.
+    Custom(String),
+}
+
+impl ColorChoice {
+    /// `(color, colorPreset)` as stored.
+    pub fn parts(&self) -> (Option<String>, Option<String>) {
+        match self {
+            ColorChoice::None => (None, None),
+            ColorChoice::Preset(id) => (preset(id).map(|p| p.dark.to_string()), Some(id.to_string())),
+            ColorChoice::Custom(h) => (Some(h.clone()), None),
+        }
+    }
+}
+
+/// A side of a card, where a connector leaves or arrives (JSON Canvas `fromSide`/`toSide`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+impl Side {
+    pub const ALL: [Side; 4] = [Side::Top, Side::Right, Side::Bottom, Side::Left];
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::Top => "top",
+            Side::Right => "right",
+            Side::Bottom => "bottom",
+            Side::Left => "left",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Side> {
+        Side::ALL.into_iter().find(|x| x.name() == s)
+    }
+    /// Unit vector pointing out of the card (unrotated).
+    pub fn normal(self) -> (f64, f64) {
+        match self {
+            Side::Top => (0., -1.),
+            Side::Right => (1., 0.),
+            Side::Bottom => (0., 1.),
+            Side::Left => (-1., 0.),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -278,6 +422,54 @@ pub struct Edge {
 }
 
 impl Edge {
+    fn ex(&self, k: &str) -> Option<&str> {
+        self.extra.get(k).and_then(Value::as_str)
+    }
+    fn set_ex(&mut self, k: &str, v: Option<&str>) {
+        match v {
+            Some(v) => {
+                self.extra.insert(k.into(), v.into());
+            }
+            None => {
+                self.extra.remove(k);
+            }
+        }
+    }
+    /// JSON Canvas `fromSide` (kept under the same name; `None`: today's behaviour, the line
+    /// leaves the outline towards the other card).
+    pub fn from_side(&self) -> Option<Side> {
+        self.ex("fromSide").and_then(Side::parse)
+    }
+    pub fn to_side(&self) -> Option<Side> {
+        self.ex("toSide").and_then(Side::parse)
+    }
+    pub fn set_sides(&mut self, from: Option<Side>, to: Option<Side>) {
+        self.set_ex("fromSide", from.map(Side::name));
+        self.set_ex("toSide", to.map(Side::name));
+    }
+    /// Arrowheads at (start, end). JSON Canvas `fromEnd` defaults to `none` and `toEnd` to
+    /// `arrow`; without `toEnd` the old app's rule holds (every style but `straight` has one).
+    pub fn arrows(&self) -> (bool, bool) {
+        let start = self.ex("fromEnd") == Some("arrow");
+        let end = match self.ex("toEnd") {
+            Some(v) => v == "arrow",
+            None => self.style.has_arrow(),
+        };
+        (start, end)
+    }
+    pub fn set_arrows(&mut self, start: bool, end: bool) {
+        self.set_ex("fromEnd", start.then_some("arrow"));
+        self.set_ex("toEnd", Some(if end { "arrow" } else { "none" }));
+    }
+    pub fn preset(&self) -> Option<&'static Preset> {
+        preset(self.ex(PRESET_KEY)?)
+    }
+    pub fn set_color_choice(&mut self, c: &ColorChoice) {
+        let (hex, p) = c.parts();
+        self.color = hex;
+        self.set_ex(PRESET_KEY, p.as_deref());
+    }
+
     pub fn new(id: impl Into<String>, from: impl Into<String>, to: impl Into<String>, style: EdgeStyle) -> Self {
         Self {
             id: id.into(),
@@ -648,8 +840,9 @@ impl CanvasData {
     /// The text of every node and connector label, one per line (search, plain text export).
     pub fn plain_text(&self) -> String {
         let mut out: Vec<&str> = Vec::new();
-        for n in &self.nodes {
-            let t = n.shown_text().trim();
+        let texts: Vec<String> = self.nodes.iter().map(Node::card_text).collect();
+        for t in &texts {
+            let t = t.trim();
             if !t.is_empty() {
                 out.push(t);
             }
@@ -669,7 +862,7 @@ impl CanvasData {
         if q.is_empty() {
             return Vec::new();
         }
-        let mut hits: Vec<String> = self.nodes.iter().filter(|n| n.visible && fold(n.shown_text()).contains(&q)).map(|n| n.id.clone()).collect();
+        let mut hits: Vec<String> = self.nodes.iter().filter(|n| n.visible && (fold(&n.card_text()).contains(&q) || fold(n.shown_text()).contains(&q))).map(|n| n.id.clone()).collect();
         for e in self.edges.iter().filter(|e| fold(&e.label).contains(&q)) {
             for id in [&e.from_node_id, &e.to_node_id] {
                 if !hits.contains(id) {

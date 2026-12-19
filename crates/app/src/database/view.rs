@@ -30,7 +30,7 @@ pub enum DbEvent {
     /// "Pantalla completa" (`true`) or "Volver a la página" (`false`).
     Fullscreen(bool),
     /// A link to a page in a cell (`folio://open/<id>`) was opened.
-    OpenPage { page_id: String, new_tab: bool },
+    OpenPage { page_id: String, block: Option<String>, new_tab: bool },
 }
 
 /// An open popover.

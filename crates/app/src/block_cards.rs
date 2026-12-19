@@ -28,7 +28,7 @@ pub fn kind_label(name: &str) -> &str {
 
 /// Kinds drawn by this module (everything else gets the placeholder).
 fn is_card(name: &str) -> bool {
-    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note" | "drive" | "column_list" | "template_button" | "database" | "canvas" | "mermaid")
+    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note" | "drive" | "column_list" | "template_button" | "database" | "canvas" | "mermaid" | "pageEmbed")
 }
 
 /// Height model shape of a `Kind::Other` block (`gap2`: the vertical block gap, twice).
@@ -46,6 +46,8 @@ pub fn shape(b: &DocBlock, m: &Metrics, gap2: f32) -> Shape {
         "canvas" => Shape::Fixed(gap2 + 8. + crate::canvas_view::BLOCK_H),
         "meeting_note" => Shape::Fixed(gap2 + 8. + crate::meeting_card::CARD_H),
         "drive" => Shape::Fixed(gap2 + 8. + crate::drive_view::BLOCK_H),
+        // A guess: the list measures the real height once laid out (the view says when it changes).
+        "pageEmbed" => Shape::Fixed(gap2 + 12. + 30. + 4. * m.body_line_height),
         "bookmark" => {
             let bm = crate::bookmark::read(b);
             Shape::Fixed(gap2 + 8. + BOOKMARK_H + if bm.description.is_some() { BOOKMARK_DESC } else { 0. })
@@ -95,6 +97,10 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
         "canvas" => match ui.and_then(|u| u.canvas.clone()) {
             Some((_, true)) => div().w_full().h(px(crate::canvas_view::BLOCK_H)).my(px(4.)).rounded(theme.radius).border_1().border_dashed().border_color(theme.border).into_any_element(),
             Some((c, false)) => div().w_full().child(c).into_any_element(),
+            None => placeholder(name, theme),
+        },
+        "pageEmbed" => match ui.and_then(|u| u.embed.clone()) {
+            Some(v) => div().w_full().child(v).into_any_element(),
             None => placeholder(name, theme),
         },
         "bookmark" => bookmark(block, rc, theme, ui),
@@ -792,7 +798,7 @@ mod tests {
         assert_eq!(kind_label("systemMedia"), "Pista del sistema");
         assert_eq!(kind_label("com.ejemplo.github.issue"), "com.ejemplo.github.issue");
         // Every kind drawn here is a registered type.
-        for n in ["bookmark", "file", "audio", "video", "embed", "spotify", "child_page", "equation", "breadcrumb", "toc", "task", "kanban", "meeting_note", "drive", "column_list", "template_button", "database", "canvas", "mermaid"] {
+        for n in ["bookmark", "file", "audio", "video", "embed", "spotify", "child_page", "equation", "breadcrumb", "toc", "task", "kanban", "meeting_note", "drive", "column_list", "template_button", "database", "canvas", "mermaid", "pageEmbed"] {
             assert!(is_card(n));
             assert!(crate::slash::registry().block_type(n).is_some(), "{n}");
         }
