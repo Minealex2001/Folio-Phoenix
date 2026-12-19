@@ -595,7 +595,8 @@ impl CanvasView {
         } else {
             return None;
         }
-        let el = div().absolute().top(px(14.)).left_0().right_0().flex().justify_center().child(pop_in(row, SharedString::from(format!("cv-ctx-{key}")), t));
+        // Between the tool palette and the visible right edge, so a wide bar never covers the palette.
+        let el = div().absolute().top(px(14.)).left(px(68.)).right(px(12. + self.hidden_edges().0)).flex().justify_center().child(pop_in(row, SharedString::from(format!("cv-ctx-{key}")), t));
         Some(el.into_any_element())
     }
 
@@ -909,6 +910,15 @@ impl CanvasView {
         Some(el.into_any_element())
     }
 
+    /// How much of the view's right and bottom is off screen (covered by the right panel or scrolled away).
+    fn hidden_edges(&self) -> (f32, f32) {
+        let (b, v) = (self.bounds.get(), self.visible.get());
+        if v.size.width <= px(0.) {
+            return (0., 0.);
+        }
+        ((f32::from(b.right()) - f32::from(v.right())).max(0.), (f32::from(b.bottom()) - f32::from(v.bottom())).max(0.))
+    }
+
     /// A page card being edited in place: the page's live view over the card, scrolling inside it.
     fn render_page_edit(&self, t: &Tokens) -> Option<AnyElement> {
         let e = self.page_edit.as_ref()?;
@@ -917,8 +927,9 @@ impl CanvasView {
         let (w, h) = (f32::from(b.size.width).max(320.), f32::from(b.size.height).max(220.));
         // Inside the view, even when the card is partly off screen or smaller than the editor.
         let view = self.bounds.get().size;
-        let x = f32::from(b.origin.x).min(f32::from(view.width) - w - 12.).max(8.);
-        let y = f32::from(b.origin.y).min(f32::from(view.height) - h - 12.).max(8.);
+        let (hid_r, hid_b) = self.hidden_edges();
+        let x = f32::from(b.origin.x).min(f32::from(view.width) - hid_r - w - 12.).max(8.);
+        let y = f32::from(b.origin.y).min(f32::from(view.height) - hid_b - h - 12.).max(8.);
         let el = div()
             .id("cv-page-edit")
             .size_full()

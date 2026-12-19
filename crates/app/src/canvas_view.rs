@@ -221,6 +221,8 @@ pub struct CanvasView {
     stroke_bounds: (u64, Vec<Option<Rect>>),
     /// The view on screen (window coordinates), captured at paint.
     pub(crate) bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The part of `bounds` on screen: a page can be wider than its column (the right panel covers the rest).
+    pub(crate) visible: Rc<Cell<Bounds<Pixels>>>,
     /// The block's frame in the page (for the full-screen opening animation).
     pub(crate) root: Rc<Cell<Bounds<Pixels>>>,
     hover: Option<String>,
@@ -296,6 +298,7 @@ impl CanvasView {
             fading: HashSet::new(),
             stroke_bounds: (u64::MAX, Vec::new()),
             bounds: Rc::new(Cell::new(Bounds::default())),
+            visible: Rc::new(Cell::new(Bounds::default())),
             root: Rc::new(Cell::new(Bounds::default())),
             hover: None,
             pointer: None,
@@ -1718,6 +1721,7 @@ impl CanvasView {
     /// Paint the canvas (preview or editor). Called from the canvas element's paint.
     fn paint(&mut self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &mut Context<Self>) {
         self.bounds.set(bounds);
+        self.visible.set(bounds.intersect(&window.content_mask().bounds));
         self.painted_at = Instant::now();
         let t = folio_ui::tokens(cx).clone();
         let pal = Pal::of(&t);

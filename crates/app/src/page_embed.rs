@@ -1311,7 +1311,7 @@ impl Render for PageEmbedView {
                 if self.editing {
                     body.push(
                         slide_in(
-                            small_text(&theme).px(px(12.)).pb(px(6.)).flex().items_center().gap(px(6.)).text_color(theme.link).child(Icon::new(IconName::Pencil).size(theme.icon_size * 0.8).color(theme.link)).child(SharedString::from(format!("Editas «{title}»: se cambia en todas partes donde está."))),
+                            small_text(&theme).px(px(12.)).pb(px(6.)).flex().items_center().gap(px(6.)).text_color(theme.link).child(Icon::new(IconName::Pencil).size(theme.icon_size * 0.8).color(theme.link)).child(div().flex_1().min_w_0().child(SharedString::from(format!("Editas «{title}»: se cambia en todas partes donde está.")))),
                             replay_id("pe-note", self.epoch),
                             &t,
                             Edge::Top,
