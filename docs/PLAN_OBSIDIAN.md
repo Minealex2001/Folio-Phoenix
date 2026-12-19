@@ -110,5 +110,17 @@ falta para que «importar mi bóveda» salga bien sin retoques.
     mantiene al día); un solo paso de deshacer.
   - Enlaces en las tarjetas (`[[nota]]`, menciones, direcciones web): un clic los abre; un `[[título]]` sin página
     ofrece «Crear página».
-- Pendiente: arrastrar páginas de la barra lateral al lienzo (necesita `tree_ui.rs`); arrastrar un grupo desde su
-  fondo (hoy se arrastra desde su nombre o su borde); el punto 8 (plugins).
+- **Hecho después** (rama `claude/obsidian-d`, probado en la app en una sola sesión, tema oscuro y claro, «Reducir
+  movimiento»):
+  - Arrastrar una página de la barra lateral a un lienzo a la vista (en la página o a pantalla completa): el lienzo se
+    marca con un borde de acento mientras está encima, el fantasma de la fila se ve entero y al soltar queda una
+    tarjeta de página en ese punto (un paso de deshacer). Soltar fuera de un lienzo hace lo de siempre. Las secciones
+    no se sueltan en un lienzo.
+  - Un grupo se elige y se arrastra también desde su fondo vacío, como en Obsidian (la ayuda de Obsidian no lo
+    detalla); con Mayús, ahí empieza un rectángulo de selección. Doble clic en el fondo sigue creando una nota.
+  - Enlaces de una nota recién escrita: mientras se edita una nota sus enlaces no están dibujados, así que el clic que
+    terminaba la edición no los veía; ahora ese clic se vuelve a mirar en cuanto la nota se dibuja.
+  - Página incrustada: con la página de destino bloqueada ya no sale el marco de edición ni «Editas…»; el menú es
+    más ancho (no corta «Convertir en texto…»); el buscador de una sección o un bloque dice «Buscar un título…» /
+    «Buscar un bloque…»; una nota importada que falta muestra su nombre en la cabecera en vez de «Sin título».
+- Pendiente: soltar una página en el texto de otra página (enlace o incrustada); el punto 8 (plugins).

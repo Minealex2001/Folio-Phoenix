@@ -603,7 +603,9 @@ impl PageEmbedView {
 
     fn shown_title(&self) -> String {
         let live = self.spec.page_id().and_then(|id| self.dir.as_ref()?.get(id)).map(|e| e.display_title().to_string());
-        live.unwrap_or_else(|| if self.title.trim().is_empty() { "Sin título".into() } else { self.title.trim().to_string() })
+        // An imported `![[note]]` with no note keeps that note's name.
+        let known = self.spec.missing().filter(|n| !n.trim().is_empty()).map(|n| n.trim().to_string());
+        live.or(known).unwrap_or_else(|| if self.title.trim().is_empty() { "Sin título".into() } else { self.title.trim().to_string() })
     }
 
     fn shown_emoji(&self) -> Option<String> {
@@ -700,7 +702,12 @@ impl PageEmbedView {
     // -- picker --------------------------------------------------------------------------------
 
     fn open_picker(&mut self, parts: Option<PartKind>, window: &mut Window, cx: &mut Context<Self>) {
-        let field = cx.new(|cx| TextField::plain("pe-search", "Buscar una página…", cx).icon(IconName::Search).compact());
+        let hint = match parts {
+            Some(PartKind::Section) => "Buscar un título…",
+            Some(PartKind::Block) => "Buscar un bloque…",
+            None => "Buscar una página…",
+        };
+        let field = cx.new(|cx| TextField::plain("pe-search", hint, cx).icon(IconName::Search).compact());
         let sub = cx.subscribe_in(&field, window, |this, f, ev: &FieldEvent, window, cx| match ev {
             FieldEvent::Changed => cx.notify(),
             FieldEvent::Submit => {
@@ -811,7 +818,8 @@ impl PageEmbedView {
         let part = self.spec.part();
         let link = self.spec.as_link(setting_as_link(cx));
         let ready = self.target == Target::Ready;
-        let mut menu = Menu::new().entry(MenuLabel::new("Mostrar"));
+        // Wide enough for «Convertir en texto (deja de ser en vivo)» and the Mod+clic hint.
+        let mut menu = Menu::new().width(px(340.)).entry(MenuLabel::new("Mostrar"));
         menu = menu
             .entry(item("La página entera", IconName::FileText, |v, w, cx| v.change_spec(|s| s.set_part(&Part::Whole), w, cx)).checked(part == Part::Whole))
             .entry(item("Una sección…", IconName::Heading2, |v, w, cx| v.open_picker(Some(PartKind::Section), w, cx)).checked(matches!(part, Part::Heading(_))))
@@ -1240,6 +1248,8 @@ impl PageEmbedView {
 
 impl Render for PageEmbedView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A locked page can be selected inside but not edited: no editing frame or «Editas…» note.
+        let edit_look = self.editing && self.editable();
         let theme = cx.global::<Theme>().clone();
         let t = tokens(cx).clone();
         let menu = self.render_menu(cx);
@@ -1312,7 +1322,7 @@ impl Render for PageEmbedView {
                 if self.picker.is_some() {
                     body.push(self.render_picker(&theme, cx));
                 }
-                if self.editing {
+                if edit_look {
                     body.push(
                         slide_in(
                             small_text(&theme).px(px(12.)).pb(px(6.)).flex().items_center().gap(px(6.)).text_color(theme.link).child(Icon::new(IconName::Pencil).size(theme.icon_size * 0.8).color(theme.link)).child(div().flex_1().min_w_0().child(SharedString::from(format!("Editas «{title}»: se cambia en todas partes donde está.")))),
@@ -1329,10 +1339,10 @@ impl Render for PageEmbedView {
             }
         }
         let id = cx.entity_id().as_u64() as usize;
-        let rule = if self.editing { theme.accent } else { rule };
+        let rule = if edit_look { theme.accent } else { rule };
         let rule = fade_color(("pe-rule", id), &t, rule, window, cx);
-        let ring = fade_color(("pe-ring", id), &t, if self.editing { theme.accent.opacity(0.3) } else { theme.accent.opacity(0.) }, window, cx);
-        let bg = fade_color(("pe-bg", id), &t, if self.editing { theme.accent_soft.opacity(0.35) } else { theme.code_bg.opacity(0.45) }, window, cx);
+        let ring = fade_color(("pe-ring", id), &t, if edit_look { theme.accent.opacity(0.3) } else { theme.accent.opacity(0.) }, window, cx);
+        let bg = fade_color(("pe-bg", id), &t, if edit_look { theme.accent_soft.opacity(0.35) } else { theme.code_bg.opacity(0.45) }, window, cx);
         let card = div()
             .id("page-embed")
             .group("page-embed")

@@ -208,6 +208,12 @@ pub struct CanvasView {
     pub(crate) host_page: Option<String>,
     /// Links drawn in cards (window coordinates, address), from the last paint.
     pub(crate) link_hits: Vec<(Bounds<Pixels>, String)>,
+    /// `link_hits` predate a text edit (the note being edited is not drawn, so its links are missing):
+    /// a press is checked again after the next paint.
+    links_stale: bool,
+    /// A press made while `links_stale` (window point, view point): follows a link drawn there by the
+    /// next paint.
+    pending_link: Option<(Point<Pixels>, (f64, f64))>,
     /// A `[[link]]` to no page was clicked: its title and where (view coordinates), to offer creating it.
     pub(crate) missing_link: Option<(String, (f64, f64))>,
     pub(crate) search: Option<SearchState>,
@@ -245,6 +251,9 @@ pub struct CanvasView {
     pub(crate) asking: Option<crate::canvas_cards::Ask>,
     /// When the pointer came onto the card under it (its side handles grow in).
     pub(crate) hover_at: Instant,
+    /// A page dragged from the sidebar is over the canvas (`true`) or just left it, and since when:
+    /// the drop highlight fades in and out.
+    pub(crate) drop_glow: Option<(bool, Instant)>,
 }
 
 impl EventEmitter<CanvasEvent> for CanvasView {}
@@ -287,6 +296,9 @@ impl CanvasView {
             page_edit: None,
             host_page: None,
             link_hits: Vec::new(),
+            links_stale: false,
+            pending_link: None,
+            drop_glow: None,
             missing_link: None,
             search: None,
             popup: None,
@@ -820,11 +832,14 @@ impl CanvasView {
             _ => cx.notify(),
         });
         self.editing = Some(TextEdit { id: id.to_string(), edge, editor, fresh, _sub: sub });
+        self.links_stale = true;
         cx.notify();
     }
 
     pub(crate) fn commit_edit(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.editing.take() else { return };
+        // Until the next paint the hits lack the links of the text just written.
+        self.links_stale = true;
         let text = e.editor.read(cx).text().trim_end().to_string();
         if e.edge {
             if self.doc.edit_edges(std::slice::from_ref(&e.id), |x| x.label = text.trim().to_string()) {
@@ -1112,12 +1127,15 @@ impl CanvasView {
     fn press_select(&mut self, ev: &MouseDownEvent, s: (f64, f64), p: (f64, f64), shift: bool, window: &mut Window, cx: &mut Context<Self>) {
         let slop = 5. / self.cam.scale;
         // A link in a card's Markdown (`[[page]]`, a page mention, a web address): a click follows it.
-        if !shift
-            && ev.click_count == 1
-            && let Some(url) = self.link_at(ev.position)
-        {
-            self.follow_link(&url, s, cx);
-            return;
+        // Right after a text edit the hits miss that note's links: the press is checked again once the
+        // note is drawn (see `paint`), and goes on as a plain press meanwhile.
+        if !shift && ev.click_count == 1 {
+            if self.links_stale {
+                self.pending_link = Some((ev.position, s));
+            } else if let Some(url) = self.link_at(ev.position) {
+                self.follow_link(&url, s, cx);
+                return;
+            }
         }
         // The check box of a to-do block: a click ticks it, without selecting or moving the node.
         if !shift
@@ -1227,6 +1245,24 @@ impl CanvasView {
                 let ids = self.doc.move_set(&self.sel);
                 self.gesture = Some(Gesture::Move { ids, strokes: self.sel_strokes.clone(), start: p, last: p, moved: false, clicked: None });
             }
+            cx.notify();
+            return;
+        }
+        // A group's empty background, as in Obsidian: the press picks the group and a drag moves it
+        // with what it holds. Shift starts a selection rectangle there instead; a double click still
+        // writes a note.
+        if !shift
+            && ev.click_count == 1
+            && let Some(id) = self.doc.frame_at(p)
+        {
+            let clicked = if self.sel.contains(&id) {
+                Some(id.clone())
+            } else {
+                self.select(self.doc.select_set(&id), cx);
+                None
+            };
+            let ids = self.doc.move_set(&self.sel);
+            self.gesture = Some(Gesture::Move { ids, strokes: self.sel_strokes.clone(), start: p, last: p, moved: false, clicked });
             cx.notify();
             return;
         }
@@ -1718,6 +1754,18 @@ impl CanvasView {
         }
     }
 
+    /// The camera the canvas is drawn with: the user's in full screen, else the whole content fitted.
+    pub(crate) fn view_camera(&self) -> Camera {
+        if self.full {
+            return self.cam;
+        }
+        let (w, h) = self.view_size();
+        match self.doc.data.content_bounds() {
+            Some(b) => Camera::fit(&b, w, h, 24., 1.),
+            None => Camera { x: w / 2., y: h / 2., scale: 1. },
+        }
+    }
+
     /// Paint the canvas (preview or editor). Called from the canvas element's paint.
     fn paint(&mut self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &mut Context<Self>) {
         self.bounds.set(bounds);
@@ -1725,18 +1773,12 @@ impl CanvasView {
         self.painted_at = Instant::now();
         let t = folio_ui::tokens(cx).clone();
         let pal = Pal::of(&t);
-        let (w, h) = (f32::from(bounds.size.width) as f64, f32::from(bounds.size.height) as f64);
         let mut busy = false;
-        let cam = if self.full {
+        if self.full {
             self.ensure_camera();
             busy |= self.step_camera();
-            self.cam
-        } else {
-            match self.doc.data.content_bounds() {
-                Some(b) => Camera::fit(&b, w, h, 24., 1.),
-                None => Camera { x: w / 2., y: h / 2., scale: 1. },
-            }
-        };
+        }
+        let cam = self.view_camera();
         self.stroke_bounds();
         let now = Instant::now();
         self.born.retain(|_, t0| now.duration_since(*t0) < Duration::from_millis(600));
@@ -1777,7 +1819,18 @@ impl CanvasView {
         let t_paint = Instant::now();
         busy |= paint::paint_scene(&scene, bounds, &pal, window, cx);
         self.link_hits = paint::take_links();
+        if self.editing.is_none() {
+            self.links_stale = false;
+            if let Some((at, s)) = self.pending_link.take()
+                && let Some(url) = self.link_at(at)
+            {
+                self.gesture = None;
+                let me = cx.entity();
+                cx.defer(move |cx| me.update(cx, |v, cx| v.follow_link(&url, s, cx)));
+            }
+        }
         self.raster.borrow_mut().drop_unused(window);
+        busy |= self.paint_drop_zone(&pal, t.reduce_motion, window, cx);
         if self.full {
             self.paint_live(bounds, &pal, window);
             crate::trace!("canvas paint {:.2} ms ({} nodes, {} strokes, zoom {:.2})", t_paint.elapsed().as_secs_f64() * 1000., self.doc.data.nodes.len(), self.doc.data.strokes.len(), self.cam.scale);

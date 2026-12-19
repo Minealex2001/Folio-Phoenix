@@ -263,7 +263,7 @@ impl FolioApp {
             .text_color(t.text_strong)
             .child(lead)
             .child(div().min_w_0().truncate().child(row.display_title()));
-        let droppable = drag.target.is_some();
+        let droppable = drag.target.is_some() || drag.canvas.is_some();
         let pill = folio_ui::motion::tween_bool(pill, "tree-ghost-ok", t, droppable, t.motion_fast, 0., |d, v| d.opacity(0.55 + 0.4 * v));
         Some(
             div()
@@ -1341,6 +1341,7 @@ impl FolioApp {
 impl Render for FolioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.perf.borrow_mut().begin_frame();
+        crate::canvas_cards::clear_drop_zones();
         let perf = self.perf.clone();
         let t = tokens(cx).clone();
         // Below this width the side panel folds away by itself.

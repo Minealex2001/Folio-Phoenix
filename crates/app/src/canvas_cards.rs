@@ -20,6 +20,23 @@ use crate::editor::{EditorEvent, TextEditor};
 use crate::mention::{Directory, Hit};
 use crate::writer::WriterHandle;
 
+// ponytail: one list per thread (canvases live in the main window), cleared when the app renders a
+// frame and filled by each editable canvas as it paints; a per-window list if canvases ever go elsewhere.
+thread_local! {
+    static DROP_ZONES: std::cell::RefCell<Vec<(gpui::WeakEntity<CanvasView>, gpui::Bounds<gpui::Pixels>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A new frame: the canvases on screen register again as they paint.
+pub(crate) fn clear_drop_zones() {
+    DROP_ZONES.with(|z| z.borrow_mut().clear());
+}
+
+/// The editable canvas painted under window point `at` (the last painted is the one on top), for a
+/// page dragged from the sidebar.
+pub(crate) fn drop_zone_at(at: gpui::Point<gpui::Pixels>) -> Option<Entity<CanvasView>> {
+    DROP_ZONES.with(|z| z.borrow().iter().rev().find(|(_, b)| b.contains(&at)).and_then(|(v, _)| v.upgrade()))
+}
+
 /// How often page cards look for changes while the canvas is on screen.
 const POLL: Duration = Duration::from_secs(2);
 
@@ -294,6 +311,49 @@ impl CanvasView {
         self.select(vec![id.clone()], cx);
         self.changed(cx);
         id
+    }
+
+    // ------------------------------------------------------------------ pages dropped from the sidebar
+
+    /// Paint-time: this canvas takes pages dropped from the sidebar, and its drop highlight (an accent
+    /// frame and tint that fade in and out). Returns whether the highlight is still moving.
+    pub(crate) fn paint_drop_zone(&mut self, pal: &crate::canvas_paint::Pal, reduce_motion: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.read_only() {
+            self.drop_glow = None;
+            return false;
+        }
+        let b = self.visible.get();
+        DROP_ZONES.with(|z| z.borrow_mut().push((cx.entity().downgrade(), b)));
+        let Some((on, since)) = self.drop_glow else { return false };
+        let k = if reduce_motion { 1. } else { (since.elapsed().as_secs_f32() * 1000. / crate::canvas_paint::APPEAR_MS).min(1.) };
+        if !on && k >= 1. {
+            self.drop_glow = None;
+            return false;
+        }
+        let a = if on { k } else { 1. - k };
+        window.paint_quad(gpui::quad(b, gpui::px(0.), pal.accent.opacity(0.08 * a), gpui::px(2.), pal.accent.opacity(a), gpui::BorderStyle::Solid));
+        k < 1.
+    }
+
+    /// A page dragged from the sidebar came over the canvas or left it.
+    pub(crate) fn set_drop_hover(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.drop_glow.is_some_and(|(o, _)| o) == on {
+            return;
+        }
+        self.drop_glow = Some((on, Instant::now()));
+        cx.notify();
+    }
+
+    /// A page dropped from the sidebar at window point `at`: a page card there (one undo step).
+    pub(crate) fn drop_page(&mut self, page_id: &str, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.set_drop_hover(false, cx);
+        if self.read_only() {
+            return;
+        }
+        let o = self.bounds.get().origin;
+        let s = (f32::from(at.x - o.x) as f64, f32::from(at.y - o.y) as f64);
+        let p = self.view_camera().to_canvas(s);
+        self.add_page_card(page_id, p, cx);
     }
 
     /// A page card for `page_id` at `at` (one undo step).

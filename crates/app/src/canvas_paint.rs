@@ -235,7 +235,6 @@ fn dashed_rect(window: &mut Window, b: Bounds<Pixels>, c: Hsla, w: f32) {
     }
 }
 
-/// Paint `s` into `bounds`. Returns whether another frame is wanted (an animation runs).
 // ponytail: one list per thread, filled by the canvas being painted and taken by it right after
 // (`take_links`); a field of `Scene` if canvases ever paint interleaved.
 thread_local! {
@@ -247,6 +246,7 @@ pub fn take_links() -> Vec<(Bounds<Pixels>, String)> {
     LINKS.with(|l| std::mem::take(&mut *l.borrow_mut()))
 }
 
+/// Paint `s` into `bounds`. Returns whether another frame is wanted (an animation runs).
 pub fn paint_scene(s: &Scene, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Window, cx: &mut App) -> bool {
     LINKS.with(|l| l.borrow_mut().clear());
     let origin = bounds.origin;

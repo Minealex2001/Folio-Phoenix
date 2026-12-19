@@ -226,6 +226,17 @@ impl CanvasDoc {
         d.nodes.iter().rev().filter(|n| n.ty == NodeType::Frame && n.visible).find(|n| geom::hit_frame_edge(n, p, slop.max(4.))).map(|n| n.id.clone())
     }
 
+    /// The innermost group (frame) whose inside holds canvas point `p`: a press on a group's empty
+    /// background picks the group, as in Obsidian.
+    pub fn frame_at(&self, p: (f64, f64)) -> Option<String> {
+        self.data
+            .nodes
+            .iter()
+            .filter(|n| n.ty == NodeType::Frame && geom::hit_node(n, p, 0.))
+            .min_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))
+            .map(|n| n.id.clone())
+    }
+
     /// The connector under `p`, if any is within `slop`.
     pub fn edge_at(&self, p: (f64, f64), slop: f64) -> Option<String> {
         let d = &self.data;

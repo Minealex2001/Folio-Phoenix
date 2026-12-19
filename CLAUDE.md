@@ -447,7 +447,10 @@ Sin verificar o verde:
   exportar (`interop/src/jsoncanvas.rs`). Resaltado (`==texto==`, `=={green}texto==`; cinco colores por
   resaltado, «Resaltar» con el último y Ctrl+Shift+H, flecha con los colores; detalle en `docs/PLAN_OBSIDIAN.md`).
   Enlaces a un bloque: `folio://open/<página>#<bloque>` (`mention::block_uri`, `target_of`), «Copiar enlace al bloque»
-  en el menú del bloque, `@Título#` en el buscador, importar y exportar `nota#^id` / `nota#Título`.
+  en el menú del bloque, `@Título#` en el buscador, importar y exportar `nota#^id` / `nota#Título`. Arrastrar una página
+  de la barra lateral: a un lienzo, tarjeta de página (`canvas_cards::drop_zone_at`); al texto de una página, enlace
+  (con Alt, página incrustada; `page_ext.rs`). Un grupo se arrastra también desde su fondo vacío (Mayús: rectángulo).
+  Complementos al importar: Dataview como código, Tasks (fecha y prioridad), Excalidraw con su imagen exportada.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);

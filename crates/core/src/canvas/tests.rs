@@ -139,6 +139,9 @@ fn hits_and_camera() {
     // Inside the frame but on nothing: the frame is not picked; on its edge it is.
     assert_eq!(doc.node_at((300., 200.), 0.), None);
     assert_eq!(doc.node_at((-50., 100.), 2.).as_deref(), Some("f"));
+    // ... but its empty background picks it through `frame_at` (and nothing outside it does).
+    assert_eq!(doc.frame_at((300., 200.)).as_deref(), Some("f"));
+    assert_eq!(doc.frame_at((5000., 5000.)), None);
     // The diamond's corner is outside the diamond.
     let mut flat = doc.data.node("b").unwrap().clone();
     flat.rotation = 0.;
