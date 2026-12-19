@@ -53,10 +53,10 @@ impl FolioApp {
         self.start_impex(Job::Export { page }, cx);
     }
 
-    /// «Importar…» into the open notebook; under a new page unless it only holds its welcome page.
+    /// «Importar…» into the open notebook: loose pages only, added like new pages (a whole notebook is
+    /// offered as a new notebook, see `impex_ui::Phase::IsNotebook`).
     pub(crate) fn open_import(&mut self, cx: &mut Context<Self>) {
-        let wrap = self.rows.len() > 1;
-        self.start_impex(Job::Import { wrap }, cx);
+        self.start_impex(Job::Import { wrap: false }, cx);
     }
 
     /// The create screen's «Importar…»: a new notebook made from what is imported.

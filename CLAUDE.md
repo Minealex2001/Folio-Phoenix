@@ -411,6 +411,9 @@ Sin verificar o verde:
   una ranura externa; la DEK nunca se guarda fuera. Cambiar la contraseña lo apaga; papelera y borrado borran la
   entrada; nada en las copias. Linux probado en CI (gnome-keyring, Xvfb) y a mano; macOS: llavero probado en CI,
   Touch ID solo compila; Windows Hello solo compila: los pasos para el dueño están en el documento.
+- **Importar una libreta solo crea una libreta nueva** (dueño, 2026-12-19): dentro de una libreta, «Importar páginas…»
+  acepta solo `.md`, `.txt` y `.csv` sueltos; OneNote, Notion, Obsidian, una carpeta o un ZIP se ofrecen como libreta
+  nueva (`impex_ui.rs`, `Phase::IsNotebook`). Plan de Obsidian: `docs/PLAN_OBSIDIAN.md`.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);

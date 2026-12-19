@@ -899,9 +899,13 @@ impl FolioApp {
                     })));
                 if self.db.is_some() && !self.in_memory {
                     menu = menu
-                        .entry(MenuItem::new("Importar…").icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| {
+                        .entry(MenuItem::new("Importar páginas…").icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| {
                             this.close_menu(cx);
                             this.open_import(cx);
+                        })))
+                        .entry(MenuItem::new("Importar una libreta…").icon(IconName::BookOpen).on_click(cx.listener(|this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.open_import_new(cx);
                         })))
                         .entry(MenuItem::new("Exportar libreta…").icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
                             this.close_menu(cx);

@@ -101,6 +101,14 @@ enum Phase {
     OldUnlock,
     /// A Notion export with several teamspaces: which ones, and as sections or notebooks.
     Teamspaces,
+    /// Into an open notebook only loose pages go: what was chosen is a whole notebook (OneNote, a Notion
+    /// or Obsidian export, a folder…), offered as a new notebook instead (decided by the owner, 2026-12-19).
+    IsNotebook,
+}
+
+/// A file that enters an open notebook as a page (anything else is a notebook of its own).
+fn loose_page(p: &std::path::Path) -> bool {
+    p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["md", "markdown", "txt", "csv"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// A running old-notebook migration, shared with its worker thread.
@@ -421,10 +429,42 @@ impl ImpexView {
                     this.presence.set(false, tokens(cx).motion_base, cx);
                     cx.emit(ImpexEvent::Restore(b));
                 }
+                None if matches!(this.job, Job::Import { .. }) && !sources.iter().all(|p| loose_page(p)) => {
+                    this.ts_sources = sources;
+                    this.phase = Phase::IsNotebook;
+                    cx.notify();
+                }
                 None => this.check_teamspaces(sources, cx),
             })
             .ok();
         }));
+    }
+
+    /// «Crear una libreta nueva» from [`Phase::IsNotebook`]: the same sources, as the create screen's import.
+    fn import_as_new(&mut self, cx: &mut Context<Self>) {
+        let Some(data) = self.data.clone() else { return };
+        self.job = Job::ImportNew { data };
+        let sources = std::mem::take(&mut self.ts_sources);
+        self.phase = Phase::Choose;
+        self.check_teamspaces(sources, cx);
+    }
+
+    fn is_notebook_text(&self, t: &folio_ui::Tokens) -> Vec<AnyElement> {
+        let name = match self.ts_sources.as_slice() {
+            [one] => format!("«{}»", one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+            _ => "Lo que has elegido".to_string(),
+        };
+        vec![
+            div()
+                .text_color(t.text)
+                .child(format!("{name} es una libreta entera (o la trae dentro). Las libretas se importan como una libreta nueva; esta no se toca."))
+                .into_any_element(),
+            div()
+                .text_size(t.text_sm)
+                .text_color(t.text_muted)
+                .child("Aquí solo se añaden páginas sueltas: archivos Markdown (.md), de texto (.txt) o tablas (.csv).")
+                .into_any_element(),
+        ]
     }
 
     /// A Notion export with two or more teamspaces asks which ones and where; anything else is imported now.
@@ -1026,19 +1066,20 @@ impl ImpexView {
                 )
                 .into_any_element()
         };
-        let wrap = matches!(self.job, Job::Import { wrap: true });
         let new = matches!(self.job, Job::ImportNew { .. });
-        let mut v: Vec<AnyElement> = registry().importers().map(|i| row(importer_icon(&i.id), &i.label, &i.description)).collect();
+        let mut v: Vec<AnyElement> = if new {
+            registry().importers().map(|i| row(importer_icon(&i.id), &i.label, &i.description)).collect()
+        } else {
+            vec![row(IconName::FileText, "Páginas sueltas", "Archivos Markdown (.md), de texto (.txt) o tablas (.csv). Cada archivo pasa a ser una página de esta libreta.")]
+        };
         v.push(
             div()
                 .text_size(t.text_sm)
                 .text_color(t.text_muted)
                 .child(if new {
                     "Se creará una libreta nueva con lo importado, sin cifrar (puedes cifrarla después en Ajustes). Nada se descarga de internet."
-                } else if wrap {
-                    "Todo llegará bajo una página nueva; no se cambia ni se sobrescribe nada de lo que ya tienes. Nada se descarga de internet."
                 } else {
-                    "Las páginas se añaden a esta libreta; no se sobrescribe nada. Nada se descarga de internet."
+                    "Para traer una libreta entera (OneNote, Notion, Obsidian, el Folio anterior…) se crea una libreta nueva: usa «Importar una libreta». No se sobrescribe nada. Nada se descarga de internet."
                 })
                 .into_any_element(),
         );
@@ -1322,12 +1363,16 @@ impl Render for ImpexView {
                 (if busy { "Pasando a una libreta nueva…" } else { "Pasar a una libreta nueva" }.to_string(), None, IconName::BookOpen, false)
             }
             _ if export => ("Exportar".to_string(), Some(format!("{}, en tu equipo.", spoken_list(exporters().iter().map(|(e, _)| e.label.as_str())))), IconName::Upload, false),
+            (Phase::IsNotebook, _) => ("Esto es una libreta".to_string(), None, IconName::BookOpen, false),
+            _ if matches!(self.job, Job::Import { .. }) => ("Importar páginas".to_string(), Some(format!("Añade páginas sueltas a «{}».", self.notebook)), IconName::Download, false),
             _ => ("Importar".to_string(), Some("Trae tus notas a Folio.".to_string()), IconName::Download, false),
         };
         let body = match self.phase {
             Phase::Choose if export => self.choose_export(&t, cx),
             Phase::Choose if matches!(self.job, Job::SectionOut { .. }) => self.section_out_text(&t),
             Phase::Teamspaces => self.teamspace_choice(&t, cx),
+            Phase::IsNotebook => self.is_notebook_text(&t),
+            Phase::Choose if matches!(self.job, Job::Import { .. }) => self.choose_import_files(&t),
             Phase::Choose => self.choose_import(&t, cx),
             Phase::Running => self.running(&t),
             Phase::Done => self.done(&t),
@@ -1357,6 +1402,26 @@ impl Render for ImpexView {
                     cx.notify();
                 })))
                 .action(DialogButton::new("Importar").kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.import_teamspaces(cx)))),
+            Phase::IsNotebook => {
+                let d = d.action(DialogButton::new("Atrás").on_click(cx.listener(|this, _, _, cx| {
+                    this.ts_sources.clear();
+                    this.phase = Phase::Choose;
+                    cx.notify();
+                })));
+                if self.data.is_some() { d.action(DialogButton::new("Crear una libreta nueva").kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.import_as_new(cx)))) } else { d }
+            }
+            Phase::Choose if matches!(self.job, Job::Import { .. }) => {
+                let d = d.action(DialogButton::new("Cancelar").on_click(cx.listener(|this, _, _, cx| this.close(cx))));
+                let d = if let Some(data) = self.data.clone() {
+                    d.action(DialogButton::new("Importar una libreta…").on_click(cx.listener(move |this, _, _, cx| {
+                        this.job = Job::ImportNew { data: data.clone() };
+                        cx.notify();
+                    })))
+                } else {
+                    d
+                };
+                d.action(DialogButton::new("Elegir archivos…").kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.pick_sources(false, cx))))
+            }
             Phase::Choose => d
                 .action(DialogButton::new("Cancelar").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
                 .action(DialogButton::new("Elegir carpeta…").on_click(cx.listener(|this, _, _, cx| this.pick_sources(true, cx))))

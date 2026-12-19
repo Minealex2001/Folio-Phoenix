@@ -959,8 +959,8 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 report.approximations.merge(parsed.notes);
                 let mut blocks = parsed.blocks;
                 let mut refs = parsed.refs;
-                // Notion (and many notes) start with the title as a heading.
-                if !p.has_fm_title && blocks.first().is_some_and(|b| b.kind == "h1" && crate::inline::plain(&b.text).trim() == p.title.trim()) {
+                // Notion (and many notes) start with the title as a heading (any capitalisation: «nota.md» → «# Nota»).
+                if !p.has_fm_title && blocks.first().is_some_and(|b| b.kind == "h1" && crate::inline::plain(&b.text).trim().to_lowercase() == p.title.trim().to_lowercase()) {
                     blocks.remove(0);
                     refs = refs.into_iter().filter(|r| r.1 > 0).map(|(h, ix)| (h, ix - 1)).collect();
                 }
