@@ -10,7 +10,7 @@ use std::path::Path;
 
 use anyhow::{Result, anyhow, bail};
 
-use crate::import::Limits;
+use crate::import::{FileKind, Limits, kind_of};
 use crate::{Progress, Tally};
 
 /// One path component as written to disk: valid on Windows, macOS and Linux. The importer
@@ -123,6 +123,50 @@ pub fn extract(zip: &Path, dest: &Path, limits: &Limits, progress: &Progress, no
         }
     }
     Ok(())
+}
+
+/// The files of a ZIP as they would be extracted (path components as written to disk, and kind), without
+/// extracting anything: the central directory's names, plus, read as a stream, those of the ZIPs at its top
+/// (Notion's `…-Part-N.zip`). A single top folder is the root, as in the importer. Unreadable inner ZIPs add
+/// nothing.
+pub fn names(zip: &Path, limits: &Limits) -> Result<Vec<(Vec<String>, FileKind)>> {
+    let mut ar = zip::ZipArchive::new(File::open(zip)?).map_err(|e| anyhow!("no es un ZIP válido: {e}"))?;
+    let mut out: Vec<Vec<String>> = Vec::new();
+    let push = |name: &str, out: &mut Vec<Vec<String>>| -> Result<()> {
+        if name.ends_with(['/', '\\']) {
+            return Ok(());
+        }
+        if let Ok(p) = safe_parts(name, limits)
+            && !p.is_empty()
+        {
+            out.push(p);
+        }
+        if out.len() > limits.max_files {
+            bail!("el ZIP tiene demasiados archivos (más de {})", limits.max_files);
+        }
+        Ok(())
+    };
+    let all: Vec<String> = ar.file_names().filter_map(|n| n.ok().map(|n| n.into_owned())).collect();
+    for name in &all {
+        let parts = safe_parts(name, limits).unwrap_or_default();
+        if parts.len() == 1 && name.to_ascii_lowercase().ends_with(".zip") && limits.max_zip_nesting > 1 {
+            let mut e = ar.by_name(name)?;
+            while let Ok(Some(f)) = zip::read::read_zipfile_from_stream(&mut e) {
+                let n = f.name().map(|n| n.into_owned()).unwrap_or_default();
+                push(&n, &mut out)?;
+            }
+        } else {
+            push(name, &mut out)?;
+        }
+    }
+    let visible: Vec<&Vec<String>> = out.iter().filter(|p| !p[0].starts_with('.')).collect();
+    if visible.first().is_some_and(|f| visible.iter().all(|p| p.len() > 1 && p[0] == f[0])) {
+        out = out.into_iter().filter(|p| p.len() > 1).map(|p| p[1..].to_vec()).collect();
+    }
+    Ok(out.into_iter().map(|p| {
+        let k = kind_of(p.last().unwrap());
+        (p, k)
+    }).collect())
 }
 
 /// Read up to `max` bytes of a file (error beyond).

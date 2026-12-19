@@ -23,6 +23,7 @@ mod inline;
 mod mdin;
 mod mdout;
 mod notion_props;
+mod notion_spaces;
 pub mod names;
 mod pdf;
 mod table;
@@ -32,7 +33,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub use export::{ExportFormat, ExportOptions, ExportReport, ExportScope, export};
-pub use import::{ImportOptions, ImportReport, Limits, import};
+pub use import::{ImportOptions, ImportReport, Limits, Unpacked, import, unpack};
+pub use notion_spaces::{Teamspace, copy_children, notion_teamspaces, wrapper_title};
 /// Folio inline text (the block `text` markup) for formatted runs.
 pub use inline::to_folio as inline_to_folio;
 

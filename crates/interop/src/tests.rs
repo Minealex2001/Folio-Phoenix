@@ -201,6 +201,7 @@ fn every_block_kind_survives_markdown_round_trip() {
     let tree = c.page_tree().unwrap();
     assert_eq!(tree[0].meta.id, first.id);
     assert_eq!(tree[1].meta.title, "Importado");
+    assert_eq!(tree[1].meta.extra.get("isFolder"), Some(&json!(true)));
     let sc = snapshot(&c);
     let raiz_c = sc.iter().find(|p| p.0.ends_with("/ Página raíz")).unwrap();
     assert_eq!(raiz_c.1, sa.iter().find(|p| p.0 == "Página raíz").unwrap().1);
@@ -808,4 +809,247 @@ fn inline_maths_survive_every_export_as_text() {
     let p = dir.path().join("m.pdf");
     export_to(&a, ExportFormat::Pdf, ExportScope::Page("m".into()), &p, false);
     assert!(std::fs::read(&p).unwrap().starts_with(b"%PDF"));
+}
+
+/// A Notion workspace export as Notion made them in 2026 (structure of a real one, fake names): one folder per
+/// teamspace, without id, holding a folder named only by an id; subpage folders named by the title alone; databases
+/// as `Name <id>_all.csv` and a `Name/` folder; a teamspace with only attachments used by other pages.
+fn teamspace_export(d: &Path) -> PathBuf {
+    let id = |n: u8| format!("{:032x}", n as u128 * 0x4444);
+    let (a, b) = (id(100), id(101));
+    let p = |ts: &str, c: &str, rest: &str| format!("Export-c6b0917d/{ts}/{c}/{rest}");
+    let inicio = format!(
+        "# Inicio\n\n[Sub](Inicio/Sub%20{})\n\n![foto](../../Adjuntos/x/foto.png)\n\n[Perdida](Perdida%20{}.md)\n\n[Fuera](../../../Otra%20{}.md)\n",
+        id(2),
+        id(90),
+        id(91)
+    )
+    .replace(&format!("Sub%20{}", id(2)), &format!("Sub%20{}.md", id(2)));
+    let dup_a = format!("# Dup\n\nVer [Hija](Dup/Hija%20{}.md)\n", id(7));
+    let diseno = format!("# Diseño\n\n[Inicio](../../Producto/{a}/Inicio%20{}.md)\n", id(1));
+    let z = d.join("Export-teamspaces.zip");
+    zip_with(
+        &z,
+        &[
+            (&p("Producto", &a, &format!("Inicio {}.md", id(1))), inicio.as_bytes()),
+            (&p("Producto", &a, &format!("Inicio/Sub {}.md", id(2))), b"# Sub\n\nhola\n".as_slice()),
+            (&p("Producto", &a, &format!("Tareas {}_all.csv", id(3))), b"Nombre,Estado\nFila,Hecho\n".as_slice()),
+            (&p("Producto", &a, &format!("Tareas/Fila {}.md", id(4))), b"# Fila\n\nEstado: Hecho\n".as_slice()),
+            (&p("Producto", &a, &format!("Dup {}.md", id(5))), b"# Dup\n\nsin enlaces\n".as_slice()),
+            (&p("Producto", &a, &format!("Dup {}.md", id(6))), dup_a.as_bytes()),
+            (&p("Producto", &a, &format!("Dup/Hija {}.md", id(7))), b"# Hija\n".as_slice()),
+            (&p("Producto", &a, &format!("Carpeta/Suelta {}.md", id(8))), b"# Suelta\n".as_slice()),
+            (&p("Ingeniería", &b, &format!("Diseño {}.md", id(10))), diseno.as_bytes()),
+            // A page and a database with the same title: the rows folder is the database's.
+            (&p("Ingeniería", &b, &format!("Ventas {}.md", id(11))), b"# Ventas\n\nresumen\n".as_slice()),
+            (&p("Ingeniería", &b, &format!("Ventas {}_all.csv", id(12))), b"Nombre\nEnero\n".as_slice()),
+            (&p("Ingeniería", &b, &format!("Ventas/Enero {}.md", id(13))), b"# Enero\n".as_slice()),
+            ("Export-c6b0917d/Adjuntos/x/foto.png", b"\x89PNG\r\n\x1a\nnot really".as_slice()),
+        ],
+    );
+    z
+}
+
+fn import_opts(s: &mut Store, sources: Vec<PathBuf>, tmp: &Path, f: impl FnOnce(&mut ImportOptions)) -> ImportReport {
+    let mut o = ImportOptions { sources, temp_dir: Some(tmp.to_path_buf()), ..Default::default() };
+    f(&mut o);
+    import(s, &o, &Progress::new()).unwrap()
+}
+
+/// (depth, title, is section, is folder) of the whole tree.
+fn shape(s: &Store) -> Vec<(u32, String, bool, bool)> {
+    let flag = |m: &folio_core::PageMeta, k: &str| m.extra.get(k) == Some(&json!(true));
+    s.page_tree().unwrap().into_iter().map(|e| (e.depth, e.meta.title.clone(), flag(&e.meta, "isSection"), flag(&e.meta, "isFolder"))).collect()
+}
+
+#[test]
+fn notion_teamspaces_become_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let z = teamspace_export(d);
+    // Listed without importing; the teamspace with only attachments is left out.
+    let ts = notion_teamspaces(std::slice::from_ref(&z), &Limits::default()).unwrap();
+    assert_eq!(ts, [Teamspace { name: "Ingeniería".into(), pages: 4 }, Teamspace { name: "Producto".into(), pages: 8 }]);
+
+    let mut s = store(d, "ts.folio");
+    let r = import_opts(&mut s, vec![z.clone()], d, |o| o.wrapper_title = Some("Importado · x".into()));
+    assert_eq!(r.sections, 2);
+    let tree = shape(&s);
+    let titles: Vec<(u32, &str)> = tree.iter().map(|t| (t.0, t.1.as_str())).collect();
+    assert_eq!(
+        titles,
+        [
+            (0, "Ingeniería"),
+            (1, "Diseño"),
+            (1, "Ventas"),
+            (1, "Ventas"),
+            (2, "Enero"),
+            (0, "Producto"),
+            (1, "Carpeta"),
+            (2, "Suelta"),
+            (1, "Dup"),
+            (1, "Dup"),
+            (2, "Hija"),
+            (1, "Inicio"),
+            (2, "Sub"),
+            (1, "Tareas"),
+            (2, "Fila"),
+        ],
+        "{tree:#?}"
+    );
+    assert!(tree.iter().all(|t| !(t.1.len() == 32 && t.1.bytes().all(|c| c.is_ascii_hexdigit()))));
+    assert!(tree[0].2 && tree[5].2 && !tree[1].2, "{tree:#?}");
+    assert!(tree[6].3, "an unpaired folder is a folder: {tree:#?}");
+    let enero = s.page_tree().unwrap().into_iter().find(|e| e.meta.title == "Enero").unwrap().meta.parent_id.unwrap();
+    assert_eq!(s.load_blocks(&enero).unwrap()[0].kind, "database");
+    assert!(!tree.iter().any(|t| t.3 && t.1 != "Carpeta"), "{tree:#?}");
+    // The one page whose links point into `Dup/` holds it.
+    let hija_parent = s.page_tree().unwrap().into_iter().find(|e| e.meta.title == "Hija").unwrap().meta.parent_id.unwrap();
+    assert!(s.load_blocks(&hija_parent).unwrap().iter().any(|b| b.text.contains("Hija")));
+    assert_eq!(r.attachments, 1, "the attachments-only teamspace still serves the pages: {:?}", r.skipped.lines());
+    let notes = r.approximations.lines().join("\n");
+    assert!(notes.contains("Enlaces a páginas que no venían en la exportación de Notion: 2"), "{notes}");
+    assert!(!notes.contains("Enlaces no seguidos"), "{notes}");
+    assert!(texts(&s, "Diseño")[0].1.contains("folio://open/"), "a link to another teamspace is followed");
+    assert_eq!(s.sections().unwrap().len(), 2);
+}
+
+#[test]
+fn notion_teamspaces_chosen_flat_and_into_existing_notebooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let z = teamspace_export(d);
+    // Only some teamspaces: links into the others say so.
+    let mut s = store(d, "uno.folio");
+    let r = import_opts(&mut s, vec![z.clone()], d, |o| o.teamspaces = Some(vec!["ingeniería".into()]));
+    assert_eq!(shape(&s).iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), ["Ingeniería", "Diseño", "Ventas", "Ventas", "Enero"]);
+    assert!(r.approximations.lines().join("\n").contains("Enlaces a páginas de teamspaces que no se importaron: 1"), "{:?}", r.approximations.lines());
+
+    // Without sections (one notebook per teamspace): the teamspace's pages at the top.
+    let mut f = store(d, "plano.folio");
+    import_opts(&mut f, vec![z.clone()], d, |o| {
+        o.teamspaces = Some(vec!["Producto".into()]);
+        o.teamspaces_flat = true;
+    });
+    let top: Vec<String> = shape(&f).into_iter().filter(|t| t.0 == 0).map(|t| t.1).collect();
+    assert_eq!(top, ["Carpeta", "Dup", "Dup", "Inicio", "Tareas"]);
+    assert!(!f.has_sections().unwrap());
+
+    // Into a notebook that has pages: they are kept, in «Páginas».
+    let mut e = store(d, "existente.folio");
+    let mine = e.create_page(None, "Ya estaba").unwrap();
+    e.create_page(Some(&mine.id), "Hija mía").unwrap();
+    import_opts(&mut e, vec![z.clone()], d, |o| o.wrapper_title = Some("Importado · x".into()));
+    let tree = shape(&e);
+    let top: Vec<(&str, bool)> = tree.iter().filter(|t| t.0 == 0).map(|t| (t.1.as_str(), t.2)).collect();
+    assert_eq!(top, [("Páginas", true), ("Ingeniería", true), ("Producto", true)], "{tree:#?}");
+    assert_eq!((tree[1].0, tree[1].1.as_str(), tree[2].1.as_str()), (1, "Ya estaba", "Hija mía"));
+
+    // A notebook with sections and an import without teamspaces: a new section, not a page at the top…
+    let v = d.join("vault");
+    std::fs::create_dir_all(&v).unwrap();
+    std::fs::write(v.join("Nota.md"), "hola").unwrap();
+    let mut x = store(d, "secciones.folio");
+    let sec = x.create_section("Trabajo").unwrap();
+    import_opts(&mut x, vec![v.clone()], d, |o| o.wrapper_title = Some("Importado · vault".into()));
+    let tree = shape(&x);
+    assert_eq!(tree.iter().map(|t| (t.0, t.1.as_str(), t.2)).collect::<Vec<_>>(), [(0, "Trabajo", true), (0, "Importado · vault", true), (1, "Nota", false)]);
+    // … and, unwrapped, the pages go into the first section.
+    import_opts(&mut x, vec![v], d, |_| {});
+    let nota = x.page_tree().unwrap().into_iter().filter(|e| e.meta.title == "Nota").map(|e| e.meta.parent_id).collect::<Vec<_>>();
+    assert!(nota.contains(&Some(sec.id.clone())), "{nota:?}");
+
+    // A cancelled import leaves «Páginas» undone too.
+    let mut c = store(d, "cancel.folio");
+    c.create_page(None, "Sola").unwrap();
+    let p = Progress::new();
+    let prep = import::prepare(&ImportOptions { sources: vec![z], temp_dir: Some(d.to_path_buf()), ..Default::default() }, &p).unwrap();
+    p.cancel();
+    assert!(import::commit(&mut c, prep, &Limits::default(), &p).is_err());
+    assert_eq!(shape(&c).into_iter().map(|t| t.1).collect::<Vec<_>>(), ["Sola"]);
+}
+
+#[test]
+fn notion_single_page_export_is_not_a_teamspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let id = |n: u8| format!("{:032x}", n as u128 * 0x5555);
+    let z = d.join("pagina.zip");
+    zip_with(
+        &z,
+        &[
+            (&format!("Plan {}.md", id(1)), format!("# Plan\n\n[Paso](Plan/Paso%20{}.md)\n", id(2)).as_bytes()),
+            (&format!("Plan/Paso {}.md", id(2)), b"# Paso\n".as_slice()),
+        ],
+    );
+    assert!(notion_teamspaces(std::slice::from_ref(&z), &Limits::default()).unwrap().is_empty());
+    let mut s = store(d, "p.folio");
+    let r = import_opts(&mut s, vec![z], d, |_| {});
+    assert_eq!(r.sections, 0);
+    assert_eq!(shape(&s).into_iter().map(|t| (t.0, t.1)).collect::<Vec<_>>(), [(0, "Plan".to_string()), (1, "Paso".to_string())]);
+}
+
+#[test]
+fn several_sources_get_a_wrapper_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    for n in ["uno", "dos"] {
+        std::fs::create_dir_all(d.join(n)).unwrap();
+        std::fs::write(d.join(n).join("a.md"), n).unwrap();
+    }
+    std::fs::write(d.join("suelta.md"), "x").unwrap();
+    std::fs::write(d.join("otra.md"), "y").unwrap();
+    let mut s = store(d, "w.folio");
+    import_opts(&mut s, vec![d.join("uno"), d.join("dos"), d.join("suelta.md"), d.join("otra.md")], d, |o| o.wrapper_title = Some("Importado · x".into()));
+    let top: Vec<String> = shape(&s).into_iter().filter(|t| t.0 == 0).map(|t| t.1).collect();
+    assert_eq!(top, ["Importado · dos", "Importado · suelta", "Importado · x"]);
+}
+
+#[test]
+fn a_section_copies_to_another_notebook() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let mut a = store(d, "a.folio");
+    fixture(&mut a);
+    let sec = a.create_section("Equipo").unwrap();
+    let raiz = a.page_tree().unwrap().into_iter().find(|e| e.meta.title == "Página raíz").unwrap().meta.id;
+    a.move_page(&raiz, Some(&sec.id), None).unwrap();
+    let mut b2 = store(d, "b.folio");
+    let r = copy_children(&a, &sec.id, &mut b2, Some(d), &Progress::new()).unwrap();
+    assert_eq!(r.pages, 3);
+    assert_eq!(r.attachments, 2);
+    let tree = shape(&b2);
+    assert_eq!(tree.iter().map(|t| (t.0, t.1.as_str())).collect::<Vec<_>>(), [(0, "Página raíz"), (1, "Hija"), (2, "Nieta")]);
+    let (sa, sb) = (snapshot(&a), snapshot(&b2));
+    let raiz_a = sa.iter().find(|p| p.0.ends_with("Página raíz")).unwrap();
+    assert_eq!(raiz_a.1, sb[0].1);
+    assert!(std::fs::read_dir(d).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with("folio-copy-")));
+}
+
+/// A real Notion export, given in `FOLIO_NOTION_REAL` (`--ignored`): only counts are printed, never names.
+#[test]
+#[ignore]
+fn real_notion_export_counts() {
+    let Some(z) = std::env::var_os("FOLIO_NOTION_REAL") else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let ts = notion_teamspaces(&[PathBuf::from(&z)], &Limits::default()).unwrap();
+    let mut s = store(dir.path(), "real.folio");
+    let r = import_opts(&mut s, vec![PathBuf::from(z)], dir.path(), |_| {});
+    let tree = s.page_tree().unwrap();
+    let hex = tree.iter().filter(|e| e.meta.title.len() == 32 && e.meta.title.bytes().all(|c| c.is_ascii_hexdigit())).count();
+    let mut sib: std::collections::HashMap<(Option<String>, String), usize> = Default::default();
+    for e in &tree {
+        *sib.entry((e.meta.parent_id.clone(), e.meta.title.to_lowercase())).or_default() += 1;
+    }
+    let dups: usize = sib.values().filter(|n| **n > 1).map(|n| n - 1).sum();
+    let folder_dups = tree.iter().filter(|e| e.meta.extra.get("isFolder") == Some(&json!(true)) && sib[&(e.meta.parent_id.clone(), e.meta.title.to_lowercase())] > 1).count();
+    let db_rows_dups: usize = sib.iter().filter(|(k, n)| **n > 1 && k.0.as_ref().is_some_and(|p| s.load_blocks(p).unwrap().first().is_some_and(|b| b.kind == "database"))).map(|(_, n)| n - 1).sum();
+    println!("REAL dup_with_folder={folder_dups} dup_rows_of_databases={db_rows_dups}");
+    let roots = tree.iter().filter(|e| e.depth == 0).count();
+    let folders = tree.iter().filter(|e| e.meta.extra.get("isFolder") == Some(&json!(true))).count();
+    let depth = tree.iter().map(|e| e.depth).max().unwrap_or(0);
+    println!("REAL teamspaces={} pages_per_ts={:?} sections={} roots={} pages={} hex_titles={hex} dup_siblings={dups} folders={folders} max_depth={depth} attachments={} databases={}", ts.len(), ts.iter().map(|t| t.pages).collect::<Vec<_>>(), s.sections().unwrap().len(), roots, r.pages, r.attachments, r.databases);
+    for (what, n, _) in r.approximations.0.iter().chain(r.skipped.0.iter()) {
+        println!("REAL note: {what}: {n}");
+    }
 }
