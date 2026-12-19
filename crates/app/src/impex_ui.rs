@@ -598,6 +598,10 @@ impl ImpexView {
                         if r.onenote > 0 {
                             lines.push(format!("Leído de OneNote: {} página{}.", r.onenote, if r.onenote == 1 { "" } else { "s" }));
                         }
+                        if r.obsidian {
+                            lines.push("Reconocido como bóveda de Obsidian.".into());
+                            lines.extend(r.vault_notes.iter().cloned());
+                        }
                         tally_lines("Lo que se importó de forma aproximada:", &r.approximations, &mut lines);
                         tally_lines("Lo que no se importó:", &r.skipped, &mut lines);
                         if r.sections > 0 {

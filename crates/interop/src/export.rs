@@ -201,10 +201,15 @@ pub(crate) struct PageLinks<'a> {
     pages: &'a HashMap<String, Vec<String>>,
     assets: &'a mut Assets,
     store: &'a Store,
+    /// Block ids a `pageEmbed` points at.
+    embedded: &'a std::collections::HashSet<String>,
     pub(crate) notes: &'a mut Tally,
 }
 
 impl crate::mdout::Links for PageLinks<'_> {
+    fn embedded_block(&self, block_id: &str) -> bool {
+        self.embedded.contains(block_id)
+    }
     fn page(&self, id: &str) -> Option<String> {
         self.pages.get(id).map(|p| relative(self.dir, p))
     }
@@ -375,10 +380,22 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
         let mut notes = Tally::default();
         progress.stage("Exportando páginas", entries.len());
         let mut pdf_fonts = None;
+        // Blocks a page embed points at get a `^id` in the Markdown.
+        let mut embedded = std::collections::HashSet::new();
+        if opts.format == ExportFormat::Markdown {
+            for e in &entries {
+                for b in store.load_blocks(&e.id)?.iter().filter(|b| b.kind == "pageEmbed") {
+                    embedded.extend(crate::obsidian::embed_fields(&b.text).2);
+                }
+            }
+        }
         for e in &entries {
             progress.check()?;
-            let blocks = store.load_blocks(&e.id)?;
-            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, notes: &mut notes };
+            let mut blocks = store.load_blocks(&e.id)?;
+            if opts.format != ExportFormat::Markdown && blocks.iter().any(|b| b.kind == "pageEmbed") {
+                blocks = crate::obsidian::expand_embeds(store, blocks, &mut vec![e.id.clone()]);
+            }
+            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, notes: &mut notes };
             let bytes: Vec<u8> = match opts.format {
                 ExportFormat::Markdown => {
                     let mut fm: Vec<(String, Value)> = vec![("title".into(), Value::String(e.title.clone())), ("id".into(), Value::String(e.id.clone()))];

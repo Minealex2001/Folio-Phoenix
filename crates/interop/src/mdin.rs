@@ -26,8 +26,42 @@ pub enum Target {
     Missing(&'static str),
 }
 
+/// `![[Note]]` that shows another page inside this one (Obsidian's note embed).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Embed {
+    /// A page of the import, optionally one heading's section (`heading`) or one block (`block`: its anchor name,
+    /// which the importer swaps for the block's id once the blocks exist).
+    Page { id: String, heading: Option<String>, block: Option<String> },
+    /// The note is not in the import (the name as written).
+    Missing(String),
+}
+
 pub trait Resolver {
     fn resolve(&mut self, dest: &str, wiki: bool) -> Target;
+    /// Whether the wiki image `![[dest]]` is a page embed (importers of Obsidian vaults say so).
+    fn embed(&mut self, _dest: &str) -> Option<Embed> {
+        None
+    }
+}
+
+/// The `pageEmbed` block text: `{"pageId":…}` plus `heading` or `blockId`, or `{"missing":"name"}`.
+fn embed_json(e: &Embed) -> String {
+    let mut m = Map::new();
+    match e {
+        Embed::Page { id, heading, block } => {
+            m.insert("pageId".into(), Value::String(id.clone()));
+            if let Some(h) = heading {
+                m.insert("heading".into(), Value::String(h.clone()));
+            }
+            if let Some(b) = block {
+                m.insert("blockId".into(), Value::String(b.clone()));
+            }
+        }
+        Embed::Missing(n) => {
+            m.insert("missing".into(), Value::String(n.clone()));
+        }
+    }
+    Value::Object(m).to_string()
 }
 
 pub struct Parsed {
@@ -79,6 +113,7 @@ struct Builder<'r> {
     marks: Marks,
     link: Vec<Option<String>>,
     image: Option<(Target, String)>,
+    embed: Option<Embed>,
     code: Option<(String, String)>,
     html: Option<String>,
     table: Option<(Vec<Vec<String>>, Vec<String>)>,
@@ -219,6 +254,7 @@ pub fn parse(md: &str, r: &mut dyn Resolver) -> Parsed {
         marks: Marks::default(),
         link: Vec::new(),
         image: None,
+        embed: None,
         code: None,
         html: None,
         table: None,
@@ -246,6 +282,15 @@ fn ext_kind(addr: &str) -> &'static str {
         "mp3" | "wav" | "ogg" | "m4a" | "flac" | "aac" | "opus" => "audio",
         "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v" => "video",
         _ => "file",
+    }
+}
+
+/// The block kind for an address: `image` for pictures, else audio, video or `file`.
+pub(crate) fn media_kind(addr: &str) -> &'static str {
+    let e = addr.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match e.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "heic" | "ico" | "tif" | "tiff" => "image",
+        _ => ext_kind(addr),
     }
 }
 
@@ -425,7 +470,18 @@ impl Builder<'_> {
         }
         let media = matches!(b.kind.as_str(), "image" | "file" | "audio" | "video");
         if let Some(t) = o.get("text").and_then(Value::as_str) {
-            b.text = if media {
+            b.text = if b.kind == "pageEmbed" {
+                // A Folio export: the target page has a new id in this import.
+                match serde_json::from_str::<Value>(t) {
+                    Ok(Value::Object(mut m)) => {
+                        if let Some(Target::Page(new)) = m.get("pageId").and_then(Value::as_str).map(|id| self.r.resolve(&format!("folio://open/{id}"), false)) {
+                            m.insert("pageId".into(), Value::String(new));
+                        }
+                        Value::Object(m).to_string()
+                    }
+                    _ => t.to_string(),
+                }
+            } else if media {
                 self.address(t)
             } else if b.kind == "drive" {
                 crate::drive::rewrite_urls(t, &mut |u| self.address(u))
@@ -701,8 +757,9 @@ impl Builder<'_> {
             }
             Tag::Image { link_type, dest_url, .. } => {
                 let wiki = matches!(link_type, LinkType::WikiLink { .. });
-                let t = self.r.resolve(&dest_url, wiki);
-                if matches!(t, Target::Drop | Target::Missing(_)) {
+                self.embed = if wiki { self.r.embed(&dest_url) } else { None };
+                let t = if self.embed.is_some() { Target::Drop } else { self.r.resolve(&dest_url, wiki) };
+                if matches!(t, Target::Drop | Target::Missing(_)) && self.embed.is_none() {
                     self.notes.add("Imágenes no encontradas o fuera de la carpeta", Some(&dest_url));
                 }
                 self.image = Some((t, String::new()));
@@ -755,6 +812,25 @@ impl Builder<'_> {
             }
             TagEnd::Image => {
                 let Some((t, alt)) = self.image.take() else { return };
+                if let Some(e) = self.embed.take() {
+                    let alone = self.quote == 0 && !self.aside && self.cur.as_ref().is_none_or(|c| (c.kind == "paragraph" || c.item) && c.spans.iter().all(|s| s.text.trim().is_empty()));
+                    if alone {
+                        self.cur = None;
+                        self.push_block(Block { id: String::new(), kind: "pageEmbed".into(), text: embed_json(&e), depth: self.depth(), checked: None, extra: Map::new() });
+                    } else {
+                        // Inside a sentence, a quote or a callout there is no room for a page: a link.
+                        self.notes.add("Páginas incrustadas dentro de un texto: pasadas a enlace a la página", None);
+                        match e {
+                            Embed::Page { id, .. } => {
+                                self.link.push(Some(format!("folio://open/{id}")));
+                                self.push_text(if alt.is_empty() { "Página" } else { &alt }, false);
+                                self.link.pop();
+                            }
+                            Embed::Missing(n) => self.push_text(&n, false),
+                        }
+                    }
+                    return;
+                }
                 match t {
                     Target::Asset { .. } | Target::Url(_) => {
                         let addr = url_of(&t).unwrap();
