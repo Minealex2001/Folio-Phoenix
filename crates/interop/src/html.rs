@@ -68,6 +68,9 @@ fn inline(text: &str, links: &mut PageLinks) -> String {
         if sp.marks.underline {
             t = format!("<u>{t}</u>");
         }
+        if sp.marks.highlight {
+            t = format!("<mark>{t}</mark>");
+        }
         if let Some(u) = &sp.link {
             let href = if let Some(id) = u.strip_prefix("folio://open/") {
                 links.page(&crate::names::decode_percent(id)).map(|p| (encode_path(&p), true))

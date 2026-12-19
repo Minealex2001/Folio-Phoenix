@@ -3,7 +3,7 @@
 //! * `.obsidian/app.json` (attachment folder), `templates.json` and `daily-notes.json` (folders to
 //!   mark in the summary): [`Vault::read`].
 //! * A pass over each note's text before it is parsed ([`preprocess`]): `%%comments%%` go,
-//!   `==highlights==` lose their marks, inline `#tags` are collected and `^block-ids` become a
+//!   inline `#tags` are collected (`==highlights==` are read by the Markdown importer) and `^block-ids` become a
 //!   sentinel that [`strip_anchors`] turns into "block N of this page" after parsing.
 //! * `![[Note#Heading]]` / `![[Note#^id]]` split into their parts ([`split_ref`]).
 //! * Front-matter values as the text the Notion property schema reads ([`fm_props`]).
@@ -60,7 +60,6 @@ pub(crate) struct Pre {
     pub text: String,
     pub tags: Vec<String>,
     pub comments: usize,
-    pub highlights: usize,
 }
 
 /// Text outside and inside inline code (`a `b` c` → [(false,"a "),(true,"`b`"),(false," c")]).
@@ -156,36 +155,6 @@ fn strip_comments(line: &str, comment: &mut bool, count: &mut usize) -> (String,
     (out, touched)
 }
 
-/// `==text==` → `text` (outside code). Counts the pairs.
-fn unhighlight(s: &str, n: &mut usize) -> String {
-    let c: Vec<char> = s.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < c.len() {
-        let open = c[i] == '=' && c.get(i + 1) == Some(&'=') && c.get(i + 2).is_some_and(|x| !x.is_whitespace() && *x != '=') && (i == 0 || c[i - 1] != '=');
-        if open {
-            let mut j = i + 3;
-            let mut found = None;
-            while j + 1 < c.len() {
-                if c[j] == '=' && c[j + 1] == '=' && !c[j - 1].is_whitespace() && c[j - 1] != '=' && c.get(j + 2) != Some(&'=') {
-                    found = Some(j);
-                    break;
-                }
-                j += 1;
-            }
-            if let Some(j) = found {
-                out.extend(&c[i + 2..j]);
-                *n += 1;
-                i = j + 2;
-                continue;
-            }
-        }
-        out.push(c[i]);
-        i += 1;
-    }
-    out
-}
-
 fn is_tag_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
 }
@@ -226,7 +195,7 @@ fn block_id(line: &str) -> Option<(&str, &str)> {
 }
 
 pub(crate) fn preprocess(md: &str) -> Pre {
-    let mut pre = Pre { text: String::new(), tags: Vec::new(), comments: 0, highlights: 0 };
+    let mut pre = Pre { text: String::new(), tags: Vec::new(), comments: 0 };
     let mut out: Vec<String> = Vec::new();
     let mut fence: Option<String> = None;
     let mut comment = false;
@@ -264,7 +233,7 @@ pub(crate) fn preprocess(md: &str) -> Pre {
             let h = t.chars().take_while(|c| *c == '#').count();
             (1..=6).contains(&h) && t[h..].starts_with(' ')
         };
-        let mut line: String = segments(&line).into_iter().map(|(code, s)| if code { s } else { unhighlight(&s, &mut pre.highlights) }).collect();
+        let mut line = line;
         if !heading {
             collect_tags(&line, &mut pre.tags);
         }
@@ -395,9 +364,8 @@ mod unit {
     fn comments_highlights_tags_anchors() {
         let p = preprocess("Hola %%oculto%% ==mar== `==x== #no %%` #uno #a/b #1984 #y1984 url.com/#x\n%%\nvarias\nlíneas\n%%\n# #titulo\n```\n#codigo ^x\n```\nfin ^abc-1\n- item\n\n^lista\n");
         assert_eq!(p.comments, 2, "{}", p.text);
-        assert_eq!(p.highlights, 1);
         assert_eq!(p.tags, ["uno", "a/b", "y1984"]);
-        assert!(p.text.starts_with("Hola  mar `==x== #no %%` #uno"), "{}", p.text);
+        assert!(p.text.starts_with("Hola  ==mar== `==x== #no %%` #uno"), "{}", p.text);
         assert!(p.text.contains("#codigo ^x"));
         assert!(p.text.contains(&format!("fin{SENT_OPEN}abc-1{SENT_CLOSE}")));
         assert!(p.text.contains(&format!("- item{SENT_OPEN}lista{SENT_CLOSE}")), "{}", p.text);

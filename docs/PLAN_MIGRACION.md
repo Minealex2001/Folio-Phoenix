@@ -1754,7 +1754,7 @@ limita a unas 400 peticiones por hora).
   imágenes y archivos adjuntos; **tinta → lienzo** con los mismos trazos (los trazos seguidos de una página van
   juntos; la escritura a mano dentro de un párrafo, en un lienzo debajo).
 - Aproximado y contado en el resumen: la disposición libre de la página (contenedores en columnas quedan uno debajo
-  de otro), colores y resaltados, ecuaciones (como texto), enlaces a otras páginas de OneNote (como texto), imágenes
+  de otro), colores del texto (los resaltados pasan a resaltado), ecuaciones (como texto), enlaces a otras páginas de OneNote (como texto), imágenes
   o archivos dentro de celdas, vídeos incrustados (queda su imagen). La papelera de OneNote no se importa.
 - Pruebas: `onenote_section_as_file_folder_and_zip` con una muestra MIT de Microsoft (`crates/interop/testdata/onenote`,
   con su licencia) y `FOLIO_TEST_ONENOTE_DIR=<carpeta>` para pasar todas las muestras públicas de onenote.rs (las de

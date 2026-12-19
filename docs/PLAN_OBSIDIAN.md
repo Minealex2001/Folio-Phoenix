@@ -34,8 +34,9 @@ falta para que «importar mi bóveda» salga bien sin retoques.
 4. **Referencias a bloques** `[[nota#^id]]` y las marcas `^id` al final de un párrafo: enlazar al bloque si Folio
    tiene ancla de bloque (no la encontré en los enlaces `folio://open/…`: comprobarlo antes); si no, a la página.
    Quitar el `^id` del texto.
-5. **Formato en línea** que hoy queda como texto: `==resaltado==` (Folio no tiene resaltado en el texto, solo negrita,
-   cursiva, código, tachado, subrayado y fórmulas: o se añade la marca o se pierde y se dice), `%%comentario%%` (se
+5. **Formato en línea**: `==resaltado==` es una marca de Folio (hecho, 2026-12-19: `Marks::highlight`, se escribe
+   `==así==` en el texto del bloque, fondo de acento suave, botón «Resaltar» y Ctrl+Shift+H; al importar también
+   `<mark>` de Notion y el resaltado de OneNote; al exportar `==…==`, `<mark>` en HTML y una caja en PDF), `%%comentario%%` (se
    quita y se cuenta en el resumen), `#etiqueta` y `#a/b` en el texto (a etiquetas de la página; el texto se queda).
 6. **Propiedades** de Obsidian (fecha, número, casilla, lista, texto) → propiedades de Folio con su tipo, como ya se
    hace con Notion (`notion_props.rs`); `aliases` y `cssclasses` se quedan en `frontMatter`.

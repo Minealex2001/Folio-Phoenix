@@ -52,7 +52,7 @@ fn vault_embeds_anchors_inline_properties_and_folders() {
     assert!(r.obsidian);
     assert!(r.vault_notes.iter().any(|n| n.contains("Plantillas")), "{:?}", r.vault_notes);
     let lines = r.approximations.lines().join("\n");
-    assert!(lines.contains("Comentarios") && lines.contains("Resaltados") && lines.contains("incrustadas dentro de un texto"), "{lines}");
+    assert!(lines.contains("Comentarios") && !lines.contains("Resaltados") && lines.contains("incrustadas dentro de un texto"), "{lines}");
 
     // Folders: a folder note is the folder's page; other folders are `isFolder`.
     let tree = s.page_tree().unwrap();
@@ -77,9 +77,9 @@ fn vault_embeds_anchors_inline_properties_and_folders() {
     assert!(idx.iter().any(|b| b.kind == "file" && b.text == "informe.pdf" && b.extra["url"].as_str().unwrap().ends_with(".pdf")));
     let kinds: Vec<&str> = idx.iter().map(|b| b.kind.as_str()).collect();
     assert!(kinds.contains(&"file") && kinds.contains(&"audio") && kinds.contains(&"image"), "{idx:#?}");
-    // Inline: no comment, no `==`, an inline embed and `[[note#^id]]` are links to the page; the text keeps the tag.
+    // Inline: no comment, the highlight kept, an inline embed and `[[note#^id]]` are links to the page; the text keeps the tag.
     let all: String = idx.iter().map(|b| b.text.clone() + "\n").collect();
-    assert!(!all.contains("secreto") && !all.contains("comentario") && !all.contains("=="), "{all}");
+    assert!(!all.contains("secreto") && !all.contains("comentario") && all.contains("==marca=="), "{all}");
     assert!(all.contains("#inbox/uno") && all.contains(&format!("folio://open/{tarea_id}")), "{all}");
     assert!(idx.iter().any(|b| b.text.contains("inline") && b.text.contains("folio://open/")));
 

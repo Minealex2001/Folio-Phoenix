@@ -35,6 +35,8 @@ pub struct Theme {
     pub surface: Hsla,
     pub code_bg: Hsla,
     pub inline_code_bg: Hsla,
+    /// Behind highlighted text (`==text==`).
+    pub mark_bg: Hsla,
     pub callout_bg: Hsla,
     pub callout_border: Hsla,
     pub border: Hsla,
@@ -124,6 +126,7 @@ impl Theme {
             surface: t.surface,
             code_bg: t.surface_sunken,
             inline_code_bg: t.accent_highlight,
+            mark_bg: t.accent_mark,
             callout_bg: t.accent_faint,
             callout_border: t.accent_border,
             border: t.border_subtle,

@@ -368,9 +368,6 @@ impl Planner<'_> {
             for _ in 0..pre.comments {
                 self.report.approximations.add("Comentarios %%…%% de Obsidian quitados", None);
             }
-            if pre.highlights > 0 {
-                self.report.approximations.add("Resaltados ==así== de Obsidian: Folio no tiene resaltado, queda el texto sin marcas", None);
-            }
             inline_tags = pre.tags;
             std::borrow::Cow::Owned(pre.text)
         } else {

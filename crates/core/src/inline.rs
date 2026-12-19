@@ -355,6 +355,18 @@ fn parse_range(
                     i += 1;
                 }
             }
+            '=' if i + 2 < end && chars[i + 1] == '=' && !chars[i + 2].is_whitespace() => {
+                if let Some(cs) = find_pair_close(chars, i + 2, end, '=') {
+                    flush!();
+                    let mut m = marks;
+                    m.highlight = true;
+                    parse_range(chars, i + 2, cs, m, link.clone(), out, depth + 1);
+                    i = cs + 2;
+                } else {
+                    lit.push('=');
+                    i += 1;
+                }
+            }
             '<' if matches_ci(chars, i, end, "<u>") => {
                 if let Some(cs) = find_u_close(chars, i + 3, end).filter(|&cs| cs > i + 3) {
                     flush!();
@@ -400,6 +412,19 @@ mod tests {
 
     fn maths(text: &str) -> Vec<String> {
         parse(text).into_iter().filter(|s| s.marks.math).map(|s| s.text).collect()
+    }
+
+    #[test]
+    fn highlight_pairs() {
+        let s = parse("a ==hola **x**== b");
+        let hl: String = s.iter().filter(|s| s.marks.highlight).map(|s| s.text.as_str()).collect();
+        assert_eq!(hl, "hola x");
+        assert!(s.iter().any(|s| s.marks.highlight && s.marks.bold));
+        // Comparisons and unbalanced pairs stay literal.
+        for t in ["a == b", "x ==y", "== y==", "a ==b ==", "`==c==`"] {
+            assert!(parse(t).iter().all(|s| !s.marks.highlight), "{t}");
+        }
+        assert_eq!(parse("a == b").iter().map(|s| s.text.as_str()).collect::<String>(), "a == b");
     }
 
     #[test]

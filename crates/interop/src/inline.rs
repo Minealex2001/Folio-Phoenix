@@ -23,7 +23,7 @@ pub fn to_folio(spans: &[Span]) -> String {
 }
 
 fn common(a: &Marks, b: &Marks) -> Marks {
-    Marks { bold: a.bold && b.bold, italic: a.italic && b.italic, strike: a.strike && b.strike, underline: a.underline && b.underline, code: false, math: false }
+    Marks { bold: a.bold && b.bold, italic: a.italic && b.italic, strike: a.strike && b.strike, underline: a.underline && b.underline, highlight: a.highlight && b.highlight, code: false, math: false }
 }
 
 fn shift_spaces(spans: &[Span]) -> Vec<Span> {
@@ -72,6 +72,7 @@ enum M {
     Bold,
     Italic,
     Strike,
+    Mark,
     Under,
 }
 
@@ -80,6 +81,7 @@ fn has(m: &Marks, k: M) -> bool {
         M::Bold => m.bold,
         M::Italic => m.italic,
         M::Strike => m.strike,
+        M::Mark => m.highlight,
         M::Under => m.underline,
     }
 }
@@ -89,6 +91,7 @@ fn open(k: M) -> &'static str {
         M::Bold => "**",
         M::Italic => "*",
         M::Strike => "~~",
+        M::Mark => "==",
         M::Under => "<u>",
     }
 }
@@ -103,7 +106,7 @@ fn close(k: M) -> &'static str {
 fn escape(t: &str) -> String {
     let mut o = String::with_capacity(t.len());
     for c in t.chars() {
-        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '~' | '<') {
+        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '~' | '=' | '<') {
             o.push('\\');
         }
         o.push(c);
@@ -156,7 +159,7 @@ fn write_marks(spans: &[Span], esc: bool) -> String {
             let k = stack.pop().unwrap();
             out.push_str(close(k));
         }
-        for k in [M::Bold, M::Italic, M::Strike, M::Under] {
+        for k in [M::Bold, M::Italic, M::Strike, M::Mark, M::Under] {
             if has(&s.marks, k) && !stack.contains(&k) {
                 out.push_str(open(k));
                 stack.push(k);
@@ -257,6 +260,16 @@ mod tests {
         // ...and are escaped when it would not.
         let t = to_folio(&[sp("*no italic*", false, false, None)]);
         assert_eq!(plain(&t), "*no italic*");
+    }
+
+    #[test]
+    fn writes_highlight() {
+        let hl = Span { text: "hola".into(), marks: Marks { highlight: true, bold: true, ..Default::default() }, link: None };
+        let t = to_folio(&[sp("di ", false, false, None), hl.clone()]);
+        assert_eq!(t, "di **==hola==**");
+        assert_eq!(merge(&parse_inline(&t)), vec![sp("di ", false, false, None), hl]);
+        // A literal `==x==` is escaped.
+        assert_eq!(plain(&to_folio(&[sp("==x==", false, false, None)])), "==x==");
     }
 
     #[test]

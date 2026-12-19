@@ -53,6 +53,8 @@ struct Style {
     link: Option<String>,
     strike: bool,
     code: bool,
+    /// Highlighted (`==text==`): a soft accent box behind the word.
+    mark: bool,
 }
 
 struct Word {
@@ -70,6 +72,8 @@ const FAINT: (u8, u8, u8) = (139, 142, 132);
 const ACCENT: (u8, u8, u8) = (84, 106, 40);
 const RULE: (u8, u8, u8) = (220, 218, 208);
 const SOFT: (u8, u8, u8) = (240, 238, 230);
+/// Behind highlighted text: the accent, light.
+const MARK: (u8, u8, u8) = (218, 228, 190);
 
 fn col(c: (u8, u8, u8)) -> Color {
     Color::Rgb(Rgb::new(c.0 as f32 / 255., c.1 as f32 / 255., c.2 as f32 / 255., None))
@@ -275,6 +279,8 @@ impl Writer<'_> {
                 }
                 if w.style.code {
                     self.rect(x - 1.0, base - 2.5, w.width + 2.0, w.style.size + 3.0, SOFT);
+                } else if w.style.mark {
+                    self.rect(x, base - 2.5, w.width + w.space, w.style.size + 3.0, MARK);
                 }
                 if w.space > 0.0 {
                     self.text_at(x, base, &format!("{} ", w.text), &w.style);
@@ -346,7 +352,7 @@ impl Writer<'_> {
 }
 
 fn style(face: Face, size: f32, color: (u8, u8, u8)) -> Style {
-    Style { face, size, bold: false, color, link: None, strike: false, code: false }
+    Style { face, size, bold: false, color, link: None, strike: false, code: false, mark: false }
 }
 
 /// Inline text to runs; links to exported pages point to their PDF (relative), web links stay.
@@ -360,6 +366,7 @@ fn runs(text: &str, base: &Style, links: &mut PageLinks) -> Vec<(String, Style)>
                 st.face = Face::Italic;
             }
             st.strike = sp.marks.strike;
+            st.mark = sp.marks.highlight;
             if sp.marks.code {
                 st.code = true;
                 st.size = base.size * 0.92;

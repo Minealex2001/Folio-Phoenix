@@ -107,6 +107,8 @@ pub struct Marks {
     pub code: bool,
     pub strike: bool,
     pub underline: bool,
+    /// `==highlight==` (Obsidian's syntax; `<mark>` in HTML).
+    pub highlight: bool,
     /// Inline maths `\( … \)`: the span's text is the whole source, delimiters included (never
     /// merged with a neighbour, so each formula is one span).
     pub math: bool,
@@ -160,7 +162,7 @@ impl Vault {
 
 /// Parse Folio's Markdown-inline subset into formatted runs:
 /// `**bold**`, `*italic*` / `_italic_`, `` `code` ``, `~~strike~~`,
-/// `<u>underline</u>`, `[label](url)`. Unbalanced markers stay literal.
+/// `<u>underline</u>`, `==highlight==`, `[label](url)`. Unbalanced markers stay literal.
 pub fn parse_inline(text: &str) -> Vec<Span> {
     inline::parse(text)
 }

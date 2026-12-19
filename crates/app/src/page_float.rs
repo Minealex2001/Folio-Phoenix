@@ -110,6 +110,7 @@ impl PageView {
             .child(ToolbarButton::new("ff-bold", IconName::Bold).tooltip("Negrita").on_click(fmt(Format::Bold)))
             .child(ToolbarButton::new("ff-italic", IconName::Italic).tooltip("Cursiva").on_click(fmt(Format::Italic)))
             .child(ToolbarButton::new("ff-code", IconName::Code).tooltip("Código en línea").on_click(fmt(Format::Code)))
+            .child(ToolbarButton::new("ff-mark", IconName::Highlighter).tooltip(format!("Resaltar ({})", crate::wording::shortcut("Mod+Mayús+H"))).on_click(fmt(Format::Highlight)))
             .child(ToolbarButton::new("ff-link", IconName::Link).tooltip("Enlace").on_click(fmt(Format::Link)))
             .child(ToolbarButton::new("ff-math", IconName::Sigma).tooltip("Ecuación en línea").on_click(fmt(Format::Math)))
             .child(ToolbarSeparator)

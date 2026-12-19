@@ -444,8 +444,8 @@ Sin verificar o verde:
   Hecho (2026-12-19, rama `claude/obsidian`): importador de bóvedas (`interop/src/obsidian.rs`), bloque `pageEmbed`
   (`page_embed*.rs`, vista reutilizable `PageEmbedView`), lienzo con tarjetas de página (editable dentro), enlace y
   archivo, notas en Markdown, flechas por lados, grupos y colores (`canvas_cards.rs`), y `.canvas` al importar y
-  exportar (`interop/src/jsoncanvas.rs`). Pendiente: arrastrar una página de la barra lateral al lienzo, `==resaltado==`
-  (Folio no tiene la marca), enlaces a un bloque (`[[nota#^id]]` va a la página).
+  exportar (`interop/src/jsoncanvas.rs`). Resaltado (`==texto==`, marca `highlight`, botón «Resaltar» y Ctrl+Shift+H;
+  `<mark>` en HTML). Pendiente: arrastrar una página de la barra lateral al lienzo, enlaces a un bloque (`[[nota#^id]]` va a la página).
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);

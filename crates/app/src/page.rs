@@ -139,6 +139,8 @@ pub enum Format {
     Bold,
     Italic,
     Code,
+    /// `==text==`.
+    Highlight,
     Link,
     /// Inline formula `\( … \)`.
     Math,
@@ -806,6 +808,7 @@ impl PageView {
             Format::Bold => e.toggle("**", window, cx),
             Format::Italic => e.toggle("*", window, cx),
             Format::Code => e.toggle("`", window, cx),
+            Format::Highlight => e.toggle("==", window, cx),
             Format::Link => e.insert_link(window, cx),
             Format::Math => e.toggle_math(window, cx),
         });

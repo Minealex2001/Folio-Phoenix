@@ -597,6 +597,12 @@ impl FolioApp {
                 .child(ToolbarButton::new("tb-bold", IconName::Bold).tooltip("Negrita").disabled(!text_block).on_click(format(Format::Bold)))
                 .child(ToolbarButton::new("tb-italic", IconName::Italic).tooltip("Cursiva").disabled(!text_block).on_click(format(Format::Italic)))
                 .child(ToolbarButton::new("tb-code", IconName::Code).tooltip("Código en línea").disabled(!text_block).on_click(format(Format::Code)))
+                .child(
+                    ToolbarButton::new("tb-mark", IconName::Highlighter)
+                        .tooltip(format!("Resaltar ({})", crate::wording::shortcut("Mod+Mayús+H")))
+                        .disabled(!text_block)
+                        .on_click(format(Format::Highlight)),
+                )
                 .child(ToolbarButton::new("tb-link", IconName::Link).tooltip("Enlace").disabled(!text_block).on_click(format(Format::Link)))
                 .child(ToolbarButton::new("tb-math", IconName::Sigma).tooltip("Ecuación en línea").disabled(!text_block).on_click(format(Format::Math)))
         } else {

@@ -60,6 +60,7 @@ actions!(
         ToggleItalic,
         ToggleCode,
         ToggleStrike,
+        ToggleHighlight,
         Copy,
         Cut,
         Paste,
@@ -97,6 +98,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("i"), ToggleItalic, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("e"), ToggleCode, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("shift-s"), ToggleStrike, Some(CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("shift-h"), ToggleHighlight, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("c"), Copy, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("x"), Cut, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("v"), Paste, Some(CONTEXT)),
@@ -1024,7 +1026,7 @@ impl TextEditor {
         cx.emit(EditorEvent::Indent { outdent: true });
     }
 
-    /// Toggle an inline marker (**, *, `  `, ~~) around the selection (the toolbar and the shortcuts).
+    /// Toggle an inline marker (**, *, `  `, ~~, ==) around the selection (the toolbar and the shortcuts).
     pub fn toggle(&mut self, marker: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             cx.emit(EditorEvent::ReadOnly);
@@ -1079,6 +1081,10 @@ impl TextEditor {
 
     fn toggle_strike(&mut self, _: &ToggleStrike, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle("~~", window, cx);
+    }
+
+    fn toggle_highlight(&mut self, _: &ToggleHighlight, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle("==", window, cx);
     }
 
     fn duplicate_block(&mut self, _: &DuplicateBlock, _: &mut Window, cx: &mut Context<Self>) {
@@ -1452,6 +1458,7 @@ impl Render for TextEditor {
             .on_action(cx.listener(Self::toggle_italic))
             .on_action(cx.listener(Self::toggle_code))
             .on_action(cx.listener(Self::toggle_strike))
+            .on_action(cx.listener(Self::toggle_highlight))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
@@ -1524,6 +1531,7 @@ struct RunStyle {
     marker: Hsla,
     link: Hsla,
     code_bg: Hsla,
+    mark_bg: Hsla,
     /// The wavy line under a formula that does not draw.
     error: Hsla,
     mono: SharedString,
@@ -1540,6 +1548,7 @@ impl RunStyle {
             marker: theme.marker,
             link: theme.link,
             code_bg: theme.inline_code_bg,
+            mark_bg: theme.mark_bg,
             error: theme.error,
             mono: theme.mono.clone(),
             tok_colors: [
@@ -1580,6 +1589,9 @@ impl RunStyle {
                 }
                 if m.italic {
                     font.style = FontStyle::Italic;
+                }
+                if m.highlight {
+                    background_color = Some(self.mark_bg);
                 }
                 if m.code {
                     font.family = self.mono.clone();
@@ -2065,10 +2077,15 @@ impl Element for EditorElement {
             });
         }
 
+        let lh = prepaint.layout.line_height;
+        // Run backgrounds (inline code, highlight, folded mentions): `paint` draws only the glyphs.
+        for (line, top) in prepaint.layout.lines.iter().zip(&prepaint.layout.tops) {
+            let origin = point(bounds.left(), bounds.top() + *top);
+            line.paint_background(origin, lh, gpui::TextAlign::Left, None, window, cx).ok();
+        }
         for quad in prepaint.selection.drain(..) {
             window.paint_quad(quad);
         }
-        let lh = prepaint.layout.line_height;
         for (line, top) in prepaint.layout.lines.iter().zip(&prepaint.layout.tops) {
             let origin = point(bounds.left(), bounds.top() + *top);
             line.paint(origin, lh, gpui::TextAlign::Left, None, window, cx)
@@ -2102,6 +2119,7 @@ mod tests {
             marker: gpui::white(),
             link: gpui::red(),
             code_bg: gpui::blue(),
+            mark_bg: gpui::yellow(),
             error: gpui::red(),
             mono: "Mono".into(),
             tok_colors: [gpui::red(); 7],

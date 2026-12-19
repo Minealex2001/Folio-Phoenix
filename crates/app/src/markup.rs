@@ -490,6 +490,24 @@ impl Parser<'_> {
                         i += 1;
                     }
                 }
+                '=' if i + 2 < end
+                    && self.chars[i + 1] == '='
+                    && !self.chars[i + 2].is_whitespace() =>
+                {
+                    if let Some(cs) = find_pair_close(&self.chars, i + 2, end, '=') {
+                        self.emit(lit, i, marks, link, false);
+                        let mut m = marks;
+                        m.highlight = true;
+                        self.emit(i, i + 2, marks, link, true);
+                        self.range(i + 2, cs, m, link, depth + 1);
+                        self.emit(cs, cs + 2, marks, link, true);
+                        self.construct((i, i + 2), (cs, cs + 2));
+                        i = cs + 2;
+                        lit = i;
+                    } else {
+                        i += 1;
+                    }
+                }
                 '<' if matches_ci(&self.chars, i, end, "<u>") => {
                     if let Some(cs) =
                         find_u_close(&self.chars, i + 3, end).filter(|&cs| cs > i + 3)
@@ -780,6 +798,7 @@ mod tests {
         "**bold** and *italic* and ***both***",
         "a `code` b ``co`de`` c ` pad `",
         "~~strike~~ <u>under</u> <U>X</U>",
+        "==mark== a == b ==**x**== `==c==` ==u",
         "[label](https://example.com) and [](https://x.y)",
         "**bold *nested* text** end",
         "unbalanced ** and * and ~~ and ` and [x](",
@@ -806,7 +825,7 @@ mod tests {
 
     #[test]
     fn matches_core_on_random_inputs() {
-        let alphabet: Vec<char> = "ab *_~`[]()<u>/\\\\((\n😀é日".chars().collect();
+        let alphabet: Vec<char> = "ab *_~=`[]()<u>/\\\\((\n😀é日".chars().collect();
         let mut state = 0x1234_5678_9abc_def0u64;
         for _ in 0..4000 {
             let mut s = String::new();
@@ -858,6 +877,14 @@ mod tests {
         let (t2, s2) = toggle_marker(&t, s, "**");
         assert_eq!(t2, "say hello now");
         assert_eq!(&t2[s2], "hello");
+    }
+
+    #[test]
+    fn toggle_highlight() {
+        let (t, s) = toggle_marker("di hola ya", 3..7, "==");
+        assert_eq!(t, "di ==hola== ya");
+        assert!(parse(&t).segs.iter().any(|g| g.marks.highlight && &t[g.range.clone()] == "hola"));
+        assert_eq!(toggle_marker(&t, s, "==").0, "di hola ya");
     }
 
     #[test]

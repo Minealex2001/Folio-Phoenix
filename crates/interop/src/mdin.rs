@@ -377,7 +377,8 @@ impl Builder<'_> {
     }
 
     fn flush(&mut self) {
-        let Some(c) = self.cur.take() else { return };
+        let Some(mut c) = self.cur.take() else { return };
+        c.spans = highlights(std::mem::take(&mut c.spans));
         let text = to_folio(&c.spans);
         let mut kind = c.kind;
         let mut extra = c.extra;
@@ -642,6 +643,9 @@ impl Builder<'_> {
                     "<br>" | "<br/>" | "<br />" => self.push_text("\n", false),
                     "<u>" => self.marks.underline = true,
                     "</u>" => self.marks.underline = false,
+                    // Notion's and Obsidian's HTML highlight (`<mark class="highlight-yellow">`).
+                    _ if l == "<mark>" || l.starts_with("<mark ") => self.marks.highlight = true,
+                    "</mark>" => self.marks.highlight = false,
                     _ if l.starts_with("<!--") => {}
                     _ => self.push_text(&h, false),
                 }
@@ -790,7 +794,7 @@ impl Builder<'_> {
             TagEnd::TableCell => {
                 let c = self.cur.take();
                 if let Some((_, row)) = self.table.as_mut() {
-                    row.push(c.map(|c| to_folio(&c.spans)).unwrap_or_default());
+                    row.push(c.map(|c| to_folio(&highlights(c.spans))).unwrap_or_default());
                 }
             }
             TagEnd::TableHead | TagEnd::TableRow => {
@@ -866,6 +870,59 @@ impl Builder<'_> {
     }
 }
 
+/// `==text==` (Obsidian's highlight; CommonMark leaves it as text): the pairs, found by Folio's own
+/// rule (no space inside the markers, never in code or across a link), become the highlight mark.
+/// Unpaired `==` stays text. It runs over the whole block so a pair can enclose other emphasis.
+fn highlights(spans: Vec<Span>) -> Vec<Span> {
+    if !spans.iter().any(|s| s.text.contains("==")) {
+        return spans;
+    }
+    // One entry per char: (char, its span), so marks and links survive.
+    let chars: Vec<(char, usize)> = spans.iter().enumerate().flat_map(|(i, s)| s.text.chars().map(move |c| (c, i))).collect();
+    let plain = |k: usize| !spans[chars[k].1].marks.code && !spans[chars[k].1].marks.math;
+    let pair = |k: usize| k + 1 < chars.len() && chars[k].0 == '=' && chars[k + 1].0 == '=' && plain(k) && plain(k + 1);
+    let link = |k: usize| &spans[chars[k].1].link;
+    let mut on = vec![false; chars.len()];
+    let mut drop = vec![false; chars.len()];
+    let mut i = 0;
+    while i < chars.len() {
+        if pair(i) && i + 2 < chars.len() && !chars[i + 2].0.is_whitespace() {
+            let mut j = i + 3;
+            let mut close = None;
+            while j + 1 < chars.len() && link(j) == link(i) {
+                if pair(j) && !chars[j - 1].0.is_whitespace() {
+                    close = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(j) = close {
+                drop[i] = true;
+                drop[i + 1] = true;
+                drop[j] = true;
+                drop[j + 1] = true;
+                on[i + 2..j].iter_mut().for_each(|x| *x = true);
+                i = j + 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let mut out: Vec<Span> = Vec::new();
+    for (k, &(c, si)) in chars.iter().enumerate() {
+        if drop[k] {
+            continue;
+        }
+        let mut marks = spans[si].marks;
+        marks.highlight |= on[k];
+        match out.last_mut() {
+            Some(l) if l.marks == marks && l.link == spans[si].link => l.text.push(c),
+            _ => out.push(Span { text: c.to_string(), marks, link: spans[si].link.clone() }),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -885,6 +942,14 @@ mod tests {
 
     fn kinds(md: &str) -> Vec<(String, String, u32, Option<bool>)> {
         parse(md, &mut Keep).blocks.into_iter().map(|b| (b.kind, b.text, b.depth, b.checked)).collect()
+    }
+
+    #[test]
+    fn highlight_markdown() {
+        let k = kinds("Di ==hola **mundo**== ya, a == b, `==c==`, ==x\n\n<mark class=\"highlight-yellow\">n</mark> y\n\n| ==t== |\n| - |\n");
+        assert_eq!(k[0].1, "Di ==hola **mundo**== ya, a == b, `==c==`, ==x");
+        assert_eq!(k[1].1, "==n== y");
+        assert_eq!(crate::table::parse(&k[2].1), vec![vec!["==t=="]]);
     }
 
     /// A Confluence page brought through its MCP server (owner, 2026-12-15): «[anchor macro]» before headings, a
