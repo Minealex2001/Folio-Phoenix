@@ -1,6 +1,6 @@
 name: Release
 
-# Builds the installers (Windows setup, macOS dmg, Linux AppImage), checks that each one installs and
+# Builds the installers (Windows setup made by folio-setup, macOS dmg, Linux AppImage), checks that each one installs and
 # starts on its runner, and publishes them as a GitHub release. Run by hand: Actions > Release > Run
 # workflow. "nightly" replaces the release tagged `nightly`; "beta" and "stable" create v<version> (beta as
 # a pre-release). Pushes to cloud/** build and check the installers as run artifacts, never published.
@@ -131,8 +131,6 @@ jobs:
           "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
       - name: Build
         run: cargo build --release -p folio-app
-      - name: Icons
-        run: cargo run --release -p folio-icons -- dist/icons
       # The installer is cached (300 MB); installing takes a minute. Silent install options:
       # https://vulkan.lunarg.com/doc/view/latest/windows/getting_started.html
       - uses: actions/cache@v5
@@ -187,50 +185,85 @@ jobs:
         if: env.WINDOWS_CERT_PFX != '' || env.AZURE_CLIENT_SECRET != ''
         shell: pwsh
         run: pwsh -NoProfile -File tools\windows\sign.ps1 (Get-ChildItem dist\stage\*.exe, dist\stage\*.dll | ForEach-Object FullName)
-      - name: Installer
+      # Folio's own installer (crates/setup, docs/INSTALADOR.md): the same program installs, updates and
+      # uninstalls. Built with the same FOLIO_CHANNEL / FOLIO_VERSION as folio.exe (Folio or Folio Nightly).
+      - name: Build the installer program (folio-setup)
+        run: cargo build --release -p folio-setup
+      # Signed before packing; the packed result is signed again below (docs/FIRMA.md).
+      - name: Sign folio-setup.exe
+        if: env.WINDOWS_CERT_PFX != '' || env.AZURE_CLIENT_SECRET != ''
+        shell: pwsh
+        run: pwsh -NoProfile -File tools\windows\sign.ps1 "$PWD\target\release\folio-setup.exe"
+      # `folio-setup --pack <folder> --out <file>`: folio-setup.exe + the folder as a compressed payload + a
+      # footer with its SHA-256 (docs/INSTALADOR.md, «Fichero que se publica»).
+      - name: Installer (pack)
         shell: pwsh
         run: |
-          $version = "${{ needs.meta.outputs.shown }}"
-          $channel = if ($env:FOLIO_CHANNEL -eq "nightly") { "nightly" } else { "main" }
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
-          $defs = @("/DAppVersion=$version", "/DFileVersion=${{ needs.meta.outputs.numeric }}", "/DSourceDir=$PWD\dist\stage",
-                    "/DIconFile=$PWD\dist\icons\folio.ico", "/DChannel=$channel", "/DOutputName=$env:BASE-windows-x64-setup")
-          # Sign tool "folio" for Setup and its uninstaller: https://jrsoftware.org/ishelp/topic_setup_signtool.htm
-          if ($env:WINDOWS_CERT_PFX -or $env:AZURE_CLIENT_SECRET) {
-            $defs += "/DSign"
-            $defs += "/Sfolio=pwsh -NoProfile -File `$q$PWD\tools\windows\sign.ps1`$q `$f"
-          } else {
-            Write-Host "::notice::No Windows signing secret: Setup and folio.exe are not signed (docs/FIRMA.md)."
-          }
-          & $iscc @defs tools\windows\folio.iss
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      # Install as a user would (silently), start Folio, then uninstall and check nothing is left.
-      # Setup and uninstaller options: https://jrsoftware.org/ishelp/topic_setupcmdline.htm and
-      # https://jrsoftware.org/ishelp/topic_uninstcmdline.htm
+          $ErrorActionPreference = "Stop"
+          Copy-Item LICENSE dist\stage\LICENSE.txt
+          Copy-Item THIRD-PARTY-NOTICES.md dist\stage
+          $out = "dist\$env:BASE-windows-x64-setup.exe"
+          & target\release\folio-setup.exe --pack dist\stage --out $out
+          if ($LASTEXITCODE -ne 0) { Write-Error "folio-setup --pack exited with $LASTEXITCODE"; exit 1 }
+          Get-Item $out | Format-Table Name, Length
+      - name: Sign the installer
+        if: env.WINDOWS_CERT_PFX != '' || env.AZURE_CLIENT_SECRET != ''
+        shell: pwsh
+        run: pwsh -NoProfile -File tools\windows\sign.ps1 "$PWD\dist\${{ needs.meta.outputs.base }}-windows-x64-setup.exe"
+      - name: No Windows signing secret
+        if: env.WINDOWS_CERT_PFX == '' && env.AZURE_CLIENT_SECRET == ''
+        shell: pwsh
+        run: |
+          Write-Host "::notice::No Windows signing secret: the installer and folio.exe are not signed (docs/FIRMA.md)."
+      # Install as a user would (silently), start Folio, update over it while it runs, then uninstall and
+      # check nothing is left. Exit codes and options: docs/INSTALADOR.md, «Línea de órdenes».
       - name: Check the installer
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          function Fail($m) { Write-Host "::error::$m"; exit 1 }
-          $setup = "dist\$env:BASE-windows-x64-setup.exe"
+          function Fail($m) {
+            Write-Host "::error::$m"
+            foreach ($l in "$env:RUNNER_TEMP\setup.log", "$env:RUNNER_TEMP\update.log", "$env:RUNNER_TEMP\compat.log") {
+              if (Test-Path $l) { Write-Host "--- $l"; Get-Content $l }
+            }
+            exit 1
+          }
+          # Folio's processes that run from the install folder (never by name alone: the runner may have others).
+          function InstalledFolio { Get-Process -Name folio -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq "$dir\folio.exe" } }
+          function WaitFolio($seconds) {
+            for ($i = 0; $i -lt $seconds; $i++) { if (InstalledFolio) { return $true }; Start-Sleep -Seconds 1 }
+            return $false
+          }
+          $setup = (Resolve-Path "dist\$env:BASE-windows-x64-setup.exe").Path
           $guid = if ($env:FOLIO_CHANNEL -eq "nightly") { "{6F0B1C6E-3C1B-4B7B-9E5E-F0110B4C0002}" } else { "{6F0B1C6E-3C1B-4B7B-9E5E-F0110B4C0001}" }
+          $channel = if ($env:FOLIO_CHANNEL -eq "nightly") { "nightly" } else { "main" }
           $progId = if ($env:FOLIO_CHANNEL -eq "nightly") { "Folio.Backup.Nightly" } else { "Folio.Backup" }
           $dir = "$env:LOCALAPPDATA\Programs\$env:TITLE"
-          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$env:TITLE"
-          $uninstKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${guid}_is1"
+          $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$env:TITLE.lnk"
+          $uninstKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$guid"
+          $innoKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${guid}_is1"
           $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 
-          # -- install --
-          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$env:RUNNER_TEMP\setup.log`"" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup.log"; Fail "Setup exited with $($p.ExitCode)" }
-          foreach ($f in "folio.exe", "folio-meeting-worker.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "LICENSE.txt", "THIRD-PARTY-NOTICES.md", "unins000.exe") {
+          # -- install (--silent: no window; 0 = installed) --
+          $p = Start-Process $setup -ArgumentList "--silent", "--log", "`"$env:RUNNER_TEMP\setup.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Fail "Setup exited with $($p.ExitCode)" }
+          foreach ($f in "folio.exe", "folio-meeting-worker.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "LICENSE.txt", "THIRD-PARTY-NOTICES.md", "uninstall.exe", "install.json") {
             if (-not (Test-Path "$dir\$f")) { Fail "not installed: $f" }
           }
-          if (-not (Test-Path "$menu\$env:TITLE.lnk")) { Fail "no Start menu shortcut" }
-          if (-not (Test-Path $uninstKey)) { Fail "not listed in Apps (no uninstall entry)" }
+          if (-not (Test-Path $lnk)) { Fail "no Start menu shortcut ($lnk)" }
+          if (-not (Test-Path $uninstKey)) { Fail "not listed in Apps (no uninstall entry $guid)" }
+          if (Test-Path $innoKey) { Fail "an Inno-style entry (_is1) was written" }
+          $entry = Get-ItemProperty $uninstKey
+          if ($entry.DisplayName -ne $env:TITLE) { Fail "uninstall entry says DisplayName=$($entry.DisplayName)" }
+          if ($entry.DisplayVersion -ne "${{ needs.meta.outputs.shown }}") { Fail "uninstall entry says DisplayVersion=$($entry.DisplayVersion)" }
+          if (-not $entry.UninstallString -or -not $entry.QuietUninstallString) { Fail "uninstall entry has no UninstallString" }
+          if ($entry.InstallLocation.TrimEnd('\') -ne $dir) { Fail "uninstall entry says InstallLocation=$($entry.InstallLocation)" }
+          $meta = Get-Content "$dir\install.json" -Raw | ConvertFrom-Json
+          if ($meta.version -ne "${{ needs.meta.outputs.shown }}") { Fail "install.json says version $($meta.version)" }
+          if ($meta.channel -ne $channel) { Fail "install.json says channel $($meta.channel)" }
+          if ($meta.lang -notin "es", "en") { Fail "install.json says lang $($meta.lang)" }
           Get-ChildItem $dir | Format-Table Name, Length
-          echo "ok: installed in $dir"
+          echo "ok: installed in $dir (install.json: $($meta.version), $($meta.channel), $($meta.lang))"
 
           # -- version and icon of folio.exe (crates/app/build.rs) --
           $vi = (Get-Item "$dir\folio.exe").VersionInfo
@@ -270,20 +303,45 @@ jobs:
           Stop-Process -Id $app.Id -Force
           $app.WaitForExit()
 
-          # -- uninstall: the uninstaller re-runs itself from TEMP, so wait for the folder to go --
-          Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          # -- update over a running Folio: setup asks it to quit (`folio --quit-running`), copies, and --relaunch
+          # opens it again (`folio --updated`). Folio runs on its default data folder here, which is the one
+          # --quit-running and --relaunch address; the runner is a throwaway machine. --
+          $app = Start-Process "$dir\folio.exe" -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { Fail "Folio exited after start (code $($app.ExitCode))" }
+          $p = Start-Process $setup -ArgumentList "--silent", "--relaunch", "--log", "`"$env:RUNNER_TEMP\update.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Fail "updating over a running Folio exited with $($p.ExitCode)" }
+          if (-not $app.HasExited) { Fail "the old Folio is still running after the update (--quit-running did nothing)" }
+          if (-not (WaitFolio 30)) { Fail "Folio did not come back after the update (--relaunch)" }
+          if (-not (Test-Path "$dir\install.json") -or -not (Test-Path "$dir\uninstall.exe") -or -not (Test-Path $uninstKey)) { Fail "the update left the install incomplete" }
+          echo "ok: updated over a running Folio, and it came back"
+          InstalledFolio | Stop-Process -Force
+          Start-Sleep -Seconds 2
+
+          # -- compatibility: how Folio versions installed with Inno Setup update (apply.rs before this installer) --
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FOLIORELAUNCH=1", "/LOG=`"$env:RUNNER_TEMP\compat.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Fail "the Inno-style command line exited with $($p.ExitCode)" }
+          if (-not (WaitFolio 30)) { Fail "/FOLIORELAUNCH=1 did not open Folio" }
+          if (-not (Test-Path "$dir\folio.exe") -or -not (Test-Path "$dir\uninstall.exe")) { Fail "the Inno-style command line left no install" }
+          echo "ok: the Inno-style command line (/VERYSILENT ... /FOLIORELAUNCH=1) installs and relaunches"
+          InstalledFolio | Stop-Process -Force
+          Start-Sleep -Seconds 2
+
+          # -- uninstall: uninstall.exe re-runs itself from TEMP, so wait for the folder to go --
+          $p = Start-Process "$dir\uninstall.exe" -ArgumentList "--silent" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Fail "uninstall.exe exited with $($p.ExitCode)" }
           for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 1 }
           $left = @()
           if (Test-Path $dir) { $left += "install folder: $(Get-ChildItem -Recurse $dir | ForEach-Object FullName)" }
-          if (Test-Path $menu) { $left += "Start menu folder" }
+          if (Test-Path $lnk) { $left += "Start menu shortcut" }
           if (Test-Path $uninstKey) { $left += "uninstall entry" }
           if (Test-Path "HKCU:\Software\Classes\$progId") { $left += "HKCU\Software\Classes\$progId" }
           $ext = Get-ItemProperty "HKCU:\Software\Classes\.foliobackup" -ErrorAction SilentlyContinue
           if ($ext -and $ext.'(default)' -eq $progId) { $left += ".foliobackup still opens with $progId" }
           if (Get-ItemProperty $runKey -Name $env:TITLE -ErrorAction SilentlyContinue) { $left += "Run value $env:TITLE" }
           if ($left.Count -gt 0) { Fail "left behind after uninstall: $($left -join '; ')" }
-          # The notebooks are the user's and stay (here they are in the --data-dir folder).
-          echo "ok: uninstalled, nothing left (program files, shortcuts, uninstall entry, file type, autostart)"
+          # The notebooks are the user's and stay (here they are in the data folders).
+          echo "ok: uninstalled, nothing left (program files, shortcut, uninstall entry, file type, autostart)"
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -354,13 +412,20 @@ jobs:
           ditto -c -k --keepParent "target/release/$TITLE.app" "$RUNNER_TEMP/notarise.zip"
           xcrun notarytool submit "$RUNNER_TEMP/notarise.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
           xcrun stapler staple "target/release/$TITLE.app"
+      # dmgbuild writes the disk image's layout (.DS_Store: window, icons, background) without driving Finder,
+      # so it runs on a runner with no screen. Pinned; it needs Python 3.11 or later (macOS runners have it).
+      # https://dmgbuild.readthedocs.io/en/latest/ and https://pypi.org/project/dmgbuild/
+      - name: dmgbuild
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmgenv"
+          "$RUNNER_TEMP/dmgenv/bin/pip" install --quiet "dmgbuild==2.0.0"
+          echo "$RUNNER_TEMP/dmgenv/bin" >> "$GITHUB_PATH"
+      # The picture (Quill on the hill, the instruction in both languages) and the layout: tools/macos/dmg.sh.
+      # LICENSE and THIRD-PARTY-NOTICES.md are inside Folio.app (Contents/Resources), not loose on the disk.
       - name: Disk image and update ZIP
         run: |
-          mkdir -p dist/dmg
-          cp -R "target/release/$TITLE.app" dist/dmg/
-          cp LICENSE THIRD-PARTY-NOTICES.md dist/dmg/
-          ln -s /Applications dist/dmg/Applications
-          hdiutil create -volname "$TITLE" -srcfolder dist/dmg -ov -format UDZO "dist/$BASE-macos-arm64.dmg"
+          mkdir -p dist
+          tools/macos/dmg.sh "target/release/$TITLE.app" "dist/$BASE-macos-arm64.dmg" "$TITLE" "${{ needs.meta.outputs.numeric }}"
           # What the in-app updater downloads (crates/update/src/apply.rs): the .app as the top-level entry.
           ditto -c -k --keepParent "target/release/$TITLE.app" "dist/$BASE-macos-arm64.app.zip"
       - name: Sign and notarise the disk image
@@ -381,7 +446,17 @@ jobs:
           hdiutil attach "dist/$BASE-macos-arm64.dmg" -nobrowse -readonly -mountpoint "$MNT"
           APP="$MNT/$TITLE.app"
           ls -la "$MNT" "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          for f in "$MNT/LICENSE" "$MNT/THIRD-PARTY-NOTICES.md" "$APP/Contents/Resources/LICENSE" "$APP/Contents/Resources/THIRD-PARTY-NOTICES.md" \
+          # The design: Finder's layout file, the Retina background, the disk's icon and the link to Applications.
+          for f in "$MNT/.DS_Store" "$MNT/.background.tiff" "$MNT/.VolumeIcon.icns"; do
+            [ -s "$f" ] || fail "the disk image has no $f (the design)"
+          done
+          [ -L "$MNT/Applications" ] && [ "$(readlink "$MNT/Applications")" = /Applications ] || fail "no link to /Applications on the disk image"
+          # The licences are inside the app, not loose on the disk.
+          [ ! -e "$MNT/LICENSE" ] && [ ! -e "$MNT/THIRD-PARTY-NOTICES.md" ] || fail "loose licence files on the disk image"
+          # The background is the two-resolution TIFF (two images: 660x420 and 1320x840 pixels).
+          [ "$(sips -g pixelWidth "$MNT/.background.tiff" | awk '/pixelWidth/ {print $2}')" -ge 660 ] || fail "the background is not 660 wide"
+          [ "$(tiffutil -info "$MNT/.background.tiff" 2>&1 | grep -c 'Image Width')" -ge 2 ] || fail "the background is not a two-resolution TIFF"
+          for f in "$APP/Contents/Resources/LICENSE" "$APP/Contents/Resources/THIRD-PARTY-NOTICES.md" \
                    "$APP/Contents/Resources/folio.icns" "$APP/Contents/MacOS/folio" "$APP/Contents/MacOS/folio-meeting-worker"; do
             [ -f "$f" ] || fail "missing $f"
           done

@@ -33,10 +33,15 @@ interfaz), `crates/app/src/updates.rs` y `update_ui.rs` (Ajustes › Actualizaci
    falla, no se instala nada.
 6. **Aplicar** («Reiniciar para actualizar»). Nunca durante una reunión, una copia de seguridad o una
    importación/exportación. Justo antes, el archivo se vuelve a comprobar.
-   - Windows: se ejecuta el instalador de Inno Setup en silencio, para el usuario
-     (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FOLIORELAUNCH=1`), con el archivo
-     abierto sin permiso de escritura para nadie desde la comprobación hasta que arranca. El instalador
-     vuelve a abrir Folio al terminar.
+   - Windows: se ejecuta el instalador propio de Folio (`crates/setup`, `docs/INSTALADOR.md`) en silencio,
+     para el usuario (`--silent --relaunch`), con el archivo abierto sin permiso de escritura para nadie
+     desde la comprobación hasta que arranca. El instalador pide a Folio que se cierre
+     (`folio --quit-running`), copia, y vuelve a abrirlo (`folio.exe --updated`) al terminar. Las
+     versiones viejas, instaladas con Inno Setup, mandan sus opciones de siempre
+     (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FOLIORELAUNCH=1`): el instalador nuevo
+     las entiende, así que pueden actualizar a una versión hecha con él (`release.yml` lo comprueba).
+     Una instalación es «del instalador» si junto a `folio.exe` hay `install.json` y `uninstall.exe` (o el
+     `unins000.exe` de Inno Setup, de las de antes).
    - macOS: se descomprime el nuevo `Folio.app` junto al actual, se comprueba su identificador y se
      cambian las dos carpetas de un golpe (`renamex_np` con `RENAME_SWAP`). Folio se reabre solo.
    - Linux: el nuevo AppImage se copia junto al actual (comprobando el hash al copiar) y se renombra
@@ -47,11 +52,10 @@ interfaz), `crates/app/src/updates.rs` y `update_ui.rs` (Ajustes › Actualizaci
 
 `tools\windows\nightly.ps1` hace en el PC lo mismo que el job `windows` de `release.yml`: `folio.exe`
 con `FOLIO_CHANNEL=nightly` y la versión `<Cargo.toml>-nightly.<hora del commit en UTC>`, el trabajador
-de reuniones, el motor de Quill, los iconos y el instalador de Inno Setup, en `target\nightly`. No firma
+de reuniones, el motor de Quill y el instalador propio (`folio-setup --pack`), en `target\nightly`. No firma
 nada, no publica nada ni hace índice: se instala a mano. `-Instalar` lo instala sin preguntas (en
 `%LOCALAPPDATA%\Programs\Folio Nightly`, con sus datos en `FolioNightly`) y comprueba la versión, el
-trabajador y el motor; `-Abrir` lo abre después. Si falta Inno Setup 6, lo instala con winget para el
-usuario. Como lleva el mismo nombre que la Nightly de GitHub del mismo commit, el actualizador la
+trabajador y el motor; `-Abrir` lo abre después. Ya no hace falta Inno Setup ni winget. Como lleva el mismo nombre que la Nightly de GitHub del mismo commit, el actualizador la
 reemplaza en cuanto salga una Nightly más nueva.
 
 ```

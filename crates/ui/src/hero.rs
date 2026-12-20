@@ -297,8 +297,14 @@ fn celestial_window(hour: f32) -> Celestial {
 /// Height (px from the top of a `w` x `h` window) of the nearest land under `x` px: what stands on a
 /// [`Landscape::window`] goes there.
 pub fn ground(scene: Scene, w: f32, h: f32, x: f32) -> f32 {
-    let f = Crop::Window.frame(w, h);
-    h - (f.bottom - ridge(scene, 3, to_land(f.view_x(x)), 0.)) * f.tall
+    ground_of(scene, 3, false, w, h, x)
+}
+
+/// [`ground`] on any layer (0 the farthest, 3 the nearest), of a [`Landscape::window`] or, with `mirrored`,
+/// of a [`Landscape::window_mirrored`].
+pub fn ground_of(scene: Scene, layer: usize, mirrored: bool, w: f32, h: f32, x: f32) -> f32 {
+    let f = Crop::Window { mirror: mirrored }.frame(w, h);
+    h - (f.bottom - ridge(scene, layer.min(3), to_land(f.view_x(x)), 0.)) * f.tall
 }
 
 // ------------------------------------------------------------------------------------------ the colours
@@ -446,8 +452,9 @@ enum Crop {
     Thumb,
     /// A piece chosen by a number: where it starts, and whether it is mirrored.
     Seeded(u64),
-    /// A whole window: the land as wide as it, a little taller than drawn, and the sky up to the top.
-    Window,
+    /// A whole window: the land as wide as it, a little taller than drawn, and the sky up to the top;
+    /// mirrored, the sun and the moon cross the left half (what stands at the right leaves them in view).
+    Window { mirror: bool },
 }
 
 /// How much taller than wide the land of a whole window is drawn, and how far it is lifted (units).
@@ -482,9 +489,9 @@ impl Crop {
                 let free = VIEW.0 - w / scale;
                 Frame { scale, tall: scale, x: free * (seed % 7) as f32 / 6., bottom: 214., mirror: seed / 7 % 2 == 1 }
             }
-            Crop::Window => {
+            Crop::Window { mirror } => {
                 let scale = w / VIEW.0;
-                Frame { scale, tall: scale * WINDOW_TALL, x: 0., bottom: 212. + WINDOW_LIFT, mirror: false }
+                Frame { scale, tall: scale * WINDOW_TALL, x: 0., bottom: 212. + WINDOW_LIFT, mirror }
             }
         }
     }
@@ -548,6 +555,8 @@ struct Shot {
     sky: bool,
     radius: Pixels,
     ambient: Ambient,
+    /// Where the sun and the moon go across (px from the left of the box), if not where the scene puts them.
+    lane: Option<(f32, f32)>,
 }
 
 /// The space the date, greeting and sentence take at the top left (px): stars keep out of it.
@@ -566,7 +575,7 @@ fn paint(b: Bounds<Pixels>, s: Shot, p: Progress, window: &mut Window) {
     let (c, scene, a) = (s.colors, s.look.scene, s.ambient);
     let frame = s.crop.frame(w, h);
     let (k, v) = (frame.scale, frame.tall);
-    let whole = s.crop == Crop::Window;
+    let whole = matches!(s.crop, Crop::Window { .. });
     let to_y = |y: f32| h - (frame.bottom - y) * v;
     // Over a whole window the sky is stretched from near its top down to the land.
     let sky_y = |y: f32| if whole { h * 0.07 + y / 118. * (to_y(112.) - h * 0.07) } else { y * v };
@@ -576,7 +585,15 @@ fn paint(b: Bounds<Pixels>, s: Shot, p: Progress, window: &mut Window) {
     window.paint_quad(fill(b, gradient).corner_radii(Corners::all(px(r))));
 
     let body = if whole { celestial_window(s.look.hour) } else { celestial(s.look.hour) };
-    let body_x = frame.px_x(body.x - 3. * a.pointer.0);
+    let body_x = match s.lane {
+        // Along its arc from where it rises to where it sets, in the lane given (seen in the mirror, right to left).
+        Some((left, right)) => {
+            let k = ((body.x - 520.) / 240.).clamp(0., 1.);
+            let k = if frame.mirror { 1. - k } else { k };
+            left + k * (right - left).max(0.) - 3. * a.pointer.0 * frame.scale
+        }
+        None => frame.px_x(body.x - 3. * a.pointer.0),
+    };
     if s.sky {
         window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
             if c.star.a > 0.02 {
@@ -705,12 +722,13 @@ pub struct Landscape {
     enter: bool,
     radius: Option<Pixels>,
     ambient: Ambient,
+    lane: Option<(f32, f32)>,
 }
 
 impl Landscape {
     /// The whole scene. `id` must change for the entrance to play again (see [`crate::motion::replay_id`]).
     pub fn new(id: impl Into<ElementId>, look: Look) -> Self {
-        Self { id: id.into(), look, morph: None, crop: Crop::Full, sky: true, enter: false, radius: None, ambient: Ambient::default() }
+        Self { id: id.into(), look, morph: None, crop: Crop::Full, sky: true, enter: false, radius: None, ambient: Ambient::default(), lane: None }
     }
     /// A still piece of the scene without sun or clouds, always the same for a `seed`: the cover of a note.
     pub fn cover(id: impl Into<ElementId>, look: Look, seed: u64) -> Self {
@@ -722,7 +740,11 @@ impl Landscape {
     }
     /// The whole scene behind a whole window (no rounded corners; see [`ground`] to stand on it).
     pub fn window(id: impl Into<ElementId>, look: Look) -> Self {
-        Self { crop: Crop::Window, radius: Some(px(0.)), ..Self::new(id, look) }
+        Self { crop: Crop::Window { mirror: false }, radius: Some(px(0.)), ..Self::new(id, look) }
+    }
+    /// [`Landscape::window`] seen in a mirror: the sun and the moon go over the left half (see [`ground_of`]).
+    pub fn window_mirrored(id: impl Into<ElementId>, look: Look) -> Self {
+        Self { crop: Crop::Window { mirror: true }, radius: Some(px(0.)), ..Self::new(id, look) }
     }
     /// It is turning into its scene from another one: `mix` 0 is that one, 1 this one.
     pub fn morphing(mut self, from: Scene, mix: f32) -> Self {
@@ -746,6 +768,15 @@ impl Landscape {
     }
 }
 
+impl Landscape {
+    /// The sun and the moon cross only between `left` and `right` px from the left of the box (where nothing
+    /// stands in front of them: the guide keeps them between Quill's line and the card).
+    pub fn sky_lane(mut self, left: f32, right: f32) -> Self {
+        self.lane = Some((left, right.max(left)));
+        self
+    }
+}
+
 impl RenderOnce for Landscape {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
@@ -757,6 +788,7 @@ impl RenderOnce for Landscape {
             sky: self.sky,
             radius: self.radius.unwrap_or(t.radius_lg),
             ambient: if t.reduce_motion { Ambient::default() } else { self.ambient },
+            lane: self.lane,
         };
         let scene = move |p: Progress| canvas(|_, _, _| {}, move |b, _, window, _| paint(b, shot, p, window)).absolute().top_0().left_0().size_full();
         let root = div().absolute().top_0().left_0().size_full();
@@ -972,7 +1004,7 @@ mod tests {
     #[test]
     fn a_window_is_covered_and_something_can_stand_on_its_ground() {
         for (w, h) in [(960., 600.), (1280., 800.), (2560., 1340.)] {
-            let f = Crop::Window.frame(w, h);
+            let f = Crop::Window { mirror: false }.frame(w, h);
             assert_eq!((f.view_x(0.), f.view_x(w)), (0., VIEW.0));
             for scene in Scene::ALL {
                 for x in [0.2, 0.5, 0.8] {

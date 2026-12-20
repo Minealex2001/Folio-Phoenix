@@ -16,9 +16,13 @@ de forks no los reciben.
 ## Windows
 
 Qué se firma: `folio.exe`, `folio-meeting-worker.exe`, `sherpa-onnx-c-api.dll` y `onnxruntime.dll` antes
-de empaquetarlos, y el instalador y su desinstalador (Inno Setup llama a `tools/windows/sign.ps1` como
-«sign tool»: <https://jrsoftware.org/ishelp/topic_setup_signtool.htm>). Todo con SHA-256 y sello de
-tiempo, y al final `signtool verify /pa`.
+de empaquetarlos; luego `folio-setup.exe` (el programa del instalador, también antes de empaquetar) y el
+instalador ya empaquetado (`folio-setup.exe` + carga útil, que es lo que se publica). `uninstall.exe` es el
+mismo programa que `folio-setup.exe` (lo copia el instalador), así que no se firma aparte. Todo con
+`tools/windows/sign.ps1`, SHA-256 y sello de tiempo, y al final `signtool verify /pa`. Desde 2026-12-20 ya no
+hay Inno Setup ni «sign tool» propio (`docs/INSTALADOR.md`). Sin firma, SmartScreen y los antivirus miran
+peor un ejecutable que se autoextrae que uno de Inno: es el riesgo principal de este instalador hasta que
+haya certificado.
 
 Hay dos caminos; elige uno. `tools/windows/sign.ps1` usa el que tenga sus secretos.
 
@@ -57,7 +61,7 @@ El guion firma con `signtool sign /fd SHA256 /tr http://timestamp.digicert.com /
 
 ### Probarlo
 
-Lanza Actions › Release › Run workflow (nightly). En el paso «Sign the programs» debe salir la firma y
+Lanza Actions › Release › Run workflow (nightly). En los pasos «Sign the programs», «Sign folio-setup.exe» y «Sign the installer» debe salir la firma y
 `Successfully verified`. En tu PC: clic derecho en el instalador › Propiedades › Firmas digitales.
 SmartScreen puede seguir avisando unos días con un certificado nuevo, hasta que gana reputación.
 

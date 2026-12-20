@@ -232,7 +232,15 @@ Decidido por el dueño (2026-12-10):
 - Las actualizaciones van firmadas con una clave propia, independiente de los certificados de Windows y
   Apple; la app no instala nada que no verifique.
 - Firma de código: todo preparado y documentado, sin certificados todavía (los compra el dueño).
-- Instaladores: Windows, macOS y, en Linux, **AppImage**. Las versiones se publican en GitHub Releases de
+- Instaladores: Windows, macOS y, en Linux, **AppImage**.
+- **Instalador propio, sin Inno Setup** (dueño, 2026-12-20; maqueta `crates/ui/mockup/instalador/`, contrato en
+  `docs/INSTALADOR.md`), con Quill de guía y en español e inglés:
+  - Windows: `crates/setup` (`folio-setup`), con la escena compartida `folio_ui::guide` (la mascota vive en `folio_ui::mascot`).
+    Pruebas sin Windows con `FOLIO_SETUP_FAKE`.
+  - macOS: DMG con fondo propio (`folio-icons dmg-background`, `tools/macos/dmg.sh`) y «Mover a Aplicaciones» dentro de Folio.
+  - Linux: «Añadir a las aplicaciones» dentro de Folio (`relocate.rs`, `relocate_ui.rs`). Para ver esas pantallas en
+    cualquier sistema, `FOLIO_TEST_RELOCATE=mac|linux[:older|:newer|:same]` (debug).
+  - Folio acepta `--quit-running` y `--wait-pid`. El actualizador reconoce el instalador nuevo y el de Inno. Las versiones se publican en GitHub Releases de
   este repositorio (es público).
 - Durante el acceso anticipado el canal de la gente es Beta; Estable se estrena con la beta abierta.
 ## Primer uso y acceso anticipado (decidido por el dueño el 2026-12-10)
@@ -287,8 +295,8 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
 - `./x.ps1 worker` compila `folio-meeting-worker` (release, directorio `E:\fmw`) y lo copia junto a
   `folio.exe`. Usa whisper-rs `=0.16.0` con Vulkan; habla NDJSON por stdio.
 - `./x.ps1 test --workspace` antes de cada commit.
-- Nightly local de Windows: `tools\windows\nightly.ps1 [-Instalar] [-Abrir]` (instalador en `target\nightly`,
-  sin firmar; ver `docs/ACTUALIZACIONES.md`).
+- Nightly local de Windows: `tools\windows\nightly.ps1 [-Instalar] [-Abrir]` (instalador hecho con `folio-setup --pack`
+  en `target\nightly`, sin firmar; ver `docs/ACTUALIZACIONES.md`).
 - CI parcial (tools/ci/scope.sh): a mano, Actions › CI › Run workflow con «paquetes» (`core store app`…) y «sistemas»
   (`windows macos linux`); o en el mensaje de un commit fuera de `master`, `[ci: core store]` y
   `[ci-sistemas: linux]`. En `master` siempre corre entera; una ejecución parcial no guarda caché.

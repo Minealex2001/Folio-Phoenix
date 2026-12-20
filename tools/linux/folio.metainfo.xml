@@ -7,9 +7,14 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LicenseRef-proprietary</project_license>
   <name>Folio</name>
-  <summary>Notas, tareas, calendario y reuniones</summary>
+  <!-- Without xml:lang the text is English; translations carry xml:lang (the `es` ones here), and in a
+       <description> each <p> is translated on its own:
+       https://www.freedesktop.org/software/appstream/docs/chap-Metadata.html#sect-Metadata-GenericComponent -->
+  <summary>Notes, tasks, calendar and meetings</summary>
+  <summary xml:lang="es">Notas, tareas, calendario y reuniones</summary>
   <description>
-    <p>Folio reúne tus notas, tareas, calendario y reuniones en libretas que viven en tu equipo, cifradas si quieres.</p>
+    <p>Folio brings your notes, tasks, calendar and meetings together in notebooks that live on your computer, encrypted if you like.</p>
+    <p xml:lang="es">Folio reúne tus notas, tareas, calendario y reuniones en libretas que viven en tu equipo, cifradas si quieres.</p>
   </description>
   <launchable type="desktop-id">folio.desktop</launchable>
   <url type="homepage">https://github.com/Minealex2001/Folio-Phoenix</url>
