@@ -15,10 +15,10 @@ pub enum Target {
 }
 
 impl Target {
-    pub fn name(&self) -> &'static str {
+    pub fn name(&self) -> String {
         match self {
-            Target::Llm(m) => m.name,
-            Target::Meeting(m) => m.name,
+            Target::Llm(m) => m.name.to_string(),
+            Target::Meeting(m) => m.name_text(),
         }
     }
     pub fn bytes(&self) -> u64 {
@@ -50,9 +50,9 @@ pub fn identify(name: &str, len: u64) -> Result<Target, String> {
         return Ok(*t);
     }
     if let Some(t) = all.iter().find(|t| t.file_name().eq_ignore_ascii_case(name)) {
-        return Err(format!("Se llama como el fichero de {}, pero su tamaño no coincide: está incompleto o es otra versión.", t.name()));
+        return Err(folio_i18n::tr!("meet-models-import-same-name", name = t.name()));
     }
-    Err("Este fichero no es ninguno de los modelos de Folio: hace falta el fichero oficial, tal cual se descarga.".into())
+    Err(folio_i18n::tr!("meet-models-import-unknown"))
 }
 
 struct Job {
@@ -64,13 +64,13 @@ struct Job {
 
 static JOB: Mutex<Option<Job>> = Mutex::new(None);
 /// How the last import ended (until it is dismissed or another starts): the model's name, or the error.
-static LAST: Mutex<Option<Result<&'static str, String>>> = Mutex::new(None);
+static LAST: Mutex<Option<Result<String, String>>> = Mutex::new(None);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ImportView {
     Idle,
-    Running { name: &'static str, done: u64, total: u64 },
-    Done(&'static str),
+    Running { name: String, done: u64, total: u64 },
+    Done(String),
     Failed(String),
 }
 
@@ -84,7 +84,7 @@ pub fn start(src: PathBuf) {
         return;
     }
     let name = src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let target = std::fs::metadata(&src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind())).and_then(|m| identify(&name, m.len()));
+    let target = std::fs::metadata(&src).map_err(|e| folio_i18n::tr!("meet-lib-import-read", kind = e.kind().to_string())).and_then(|m| identify(&name, m.len()));
     let target = match target {
         Ok(t) => t,
         Err(e) => {
@@ -95,7 +95,7 @@ pub fn start(src: PathBuf) {
     };
     let Some(models) = crate::meeting_models::dir() else {
         crate::diag::warn("models: no models dir to import into", &[]);
-        *lock(&LAST) = Some(Err("No se sabe dónde guardar los modelos.".into()));
+        *lock(&LAST) = Some(Err(folio_i18n::tr!("meet-models-import-no-dir")));
         return;
     };
     // the same model's download would write over it: stop it (what it fetched is removed once this one is in place)

@@ -196,11 +196,11 @@ pub fn fetch(source: &Source, writer: Option<&WriterHandle>) -> Result<Loaded> {
     let r = fetch_inner(source, writer);
     if let Err(e) = &r {
         let kind = match source {
-            Source::Attachment(_) => "adjunto",
-            Source::V1Path(_) => "ruta antigua",
-            Source::File(_) => "fichero local",
-            Source::Remote(_) => "remota",
-            Source::Empty => "vacía",
+            Source::Attachment(_) => "attachment",
+            Source::V1Path(_) => "old path",
+            Source::File(_) => "local file",
+            Source::Remote(_) => "remote",
+            Source::Empty => "empty",
         };
         crate::diag::warn("image: could not load a block image", &[("source", kind.into()), ("error", crate::diag::err(e))]);
     }

@@ -2,7 +2,8 @@
 //! visible properties, a row's menu, and the choosers of a cell (selection, date, relation,
 //! files). Text typed in a popover is kept when it closes.
 
-use folio_core::database::{Condition, Database, FilterOp, Group, Logic, PropType, ROLLUP_OPS, SortSpec, ViewType, Zoom, formula, value};
+use folio_i18n::tr;
+use folio_core::database::{Condition, Database, FilterOp, Group, Logic, PropType, rollup_ops, SortSpec, ViewType, Zoom, formula, value};
 use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, SharedString, Styled, Window, div, point, prelude::*, px};
 use serde_json::Value;
@@ -84,47 +85,47 @@ impl DatabaseView {
         match pop {
             Pop::ViewMenu => {
                 let name = db.active_view().name.clone();
-                self.field("view-name", &name, "Nombre de la vista", false, window, cx);
+                self.field("view-name", &name, &tr!("editor-db-ui-view-name"), false, window, cx);
             }
             Pop::Property(p) => {
                 if let Some(p) = db.property(p) {
-                    self.field("prop-name", &p.name, "Nombre", true, window, cx);
+                    self.field("prop-name", &p.name, &tr!("editor-db-ui-name"), true, window, cx);
                 }
             }
             Pop::AddProperty => {
-                self.field("new-prop-name", "", "Nombre de la propiedad", true, window, cx);
+                self.field("new-prop-name", "", &tr!("editor-db-ui-property-name"), true, window, cx);
             }
             Pop::PropConfig(id) => {
                 if let Some(p) = db.property(id) {
                     match p.ty {
                         PropType::Formula => {
-                            self.field("formula", p.formula.as_deref().unwrap_or(""), "Por ejemplo: concat(Nombre, \" · \", Estado)", true, window, cx);
+                            self.field("formula", p.formula.as_deref().unwrap_or(""), &tr!("editor-db-ui-formula-example"), true, window, cx);
                         }
                         PropType::Select | PropType::MultiSelect => {
                             for (i, o) in p.options.iter().enumerate() {
-                                self.field(&format!("opt-{i}"), o, "Opción", false, window, cx);
+                                self.field(&format!("opt-{i}"), o, &tr!("editor-db-ui-option"), false, window, cx);
                             }
-                            self.field("opt-new", "", "Nueva opción y Intro", true, window, cx);
+                            self.field("opt-new", "", &tr!("editor-db-ui-new-option-and-enter"), true, window, cx);
                         }
                         _ => {}
                     }
                 }
             }
             Pop::Select { .. } => {
-                self.field("opt-search", "", "Buscar o crear una opción", true, window, cx);
+                self.field("opt-search", "", &tr!("editor-db-ui-search-or-create-an-option"), true, window, cx);
             }
             Pop::Date { row, prop } => {
                 let cur = db.row(row).and_then(|r| r.values.get(prop)).map(value::display).unwrap_or_default();
                 let day = value::parse_date(&cur).map(|d| d.day()).unwrap_or_else(|| crate::clock::Clock::now().today());
                 let (y, m, _) = value::civil_from_days(day);
                 self.pick_month = (y, m);
-                self.field("date-text", &cur, "AAAA-MM-DD, «mañana», «15/1»…", true, window, cx);
+                self.field("date-text", &cur, &tr!("editor-db-ui-date-hint"), true, window, cx);
             }
             Pop::Relation { .. } => {
-                self.field("rel-search", "", "Buscar filas", true, window, cx);
+                self.field("rel-search", "", &tr!("editor-db-ui-search-rows"), true, window, cx);
             }
             Pop::Files { .. } => {
-                self.field("file-new", "", "Ruta o enlace y Intro", true, window, cx);
+                self.field("file-new", "", &tr!("editor-db-ui-path-or-link-and-enter"), true, window, cx);
             }
             _ => {}
         }
@@ -421,7 +422,7 @@ impl DatabaseView {
     }
 
     fn pop_add_view(&self, t: &Tokens, cx: &Context<Self>) -> Vec<AnyElement> {
-        let mut rows = vec![ui::label(t, "Nueva vista")];
+        let mut rows = vec![ui::label(t, &tr!("editor-db-ui-new-view"))];
         for &ty in ViewType::ALL {
             rows.push(self.item(
                 t,
@@ -472,16 +473,16 @@ impl DatabaseView {
             }), cx));
         }
         if !any {
-            rows.push(self.note(t, "No hay ninguna propiedad de ese tipo."));
+            rows.push(self.note(t, &tr!("editor-db-ui-there-is-no-property-of-that-type")));
         }
         rows
     }
 
     fn pop_view_menu(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let name_field = self.field("view-name", "", "Nombre de la vista", false, window, cx);
+        let name_field = self.field("view-name", "", &tr!("editor-db-ui-view-name"), false, window, cx);
         let view = self.active().clone();
         let n_views = self.db().views.len();
-        let mut rows = vec![ui::label(t, "Nombre"), div().px(t.space_1).pb(t.space_1).text_size(t.text_sm).child(name_field).into_any_element(), ui::label(t, "Tipo de vista")];
+        let mut rows = vec![ui::label(t, &tr!("editor-db-ui-name")), div().px(t.space_1).pb(t.space_1).text_size(t.text_sm).child(name_field).into_any_element(), ui::label(t, &tr!("editor-db-ui-view-type"))];
         for &ty in ViewType::ALL {
             let vid = view.id.clone();
             rows.push(self.item(t, format!("db-vt-{}", ty.stored()), Some(ui::view_icon(ty)), ty.label(), view.ty == ty, false, Box::new(move |this, _, _, cx| {
@@ -492,17 +493,17 @@ impl DatabaseView {
         match view.ty {
             ViewType::Board => {
                 rows.push(ui::sep(t));
-                rows.push(ui::label(t, "Agrupar por"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-group-by")));
                 rows.extend(self.prop_choices(t, "group", |ty| ty == PropType::Select, view.group_by.as_deref(), None, |v, p| v.group_by = p, cx));
             }
             ViewType::Calendar => {
                 rows.push(ui::sep(t));
-                rows.push(ui::label(t, "Fecha del calendario"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-calendar-date")));
                 rows.extend(self.prop_choices(t, "cal", |ty| matches!(ty, PropType::Date | PropType::Formula), view.calendar_date.as_deref(), None, |v, p| v.calendar_date = p, cx));
             }
             ViewType::Gallery => {
                 rows.push(ui::sep(t));
-                rows.push(ui::label(t, "Columnas"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-columns")));
                 let mut seg = div().flex().gap(t.space_1).px(t.space_1).pb(t.space_1);
                 for n in 1..=6i64 {
                     let on = view.gallery_columns.clamp(1, 6) == n;
@@ -534,15 +535,15 @@ impl DatabaseView {
                     );
                 }
                 rows.push(seg.into_any_element());
-                rows.push(ui::label(t, "Imagen de la tarjeta"));
-                rows.extend(self.prop_choices(t, "gi", |ty| matches!(ty, PropType::Files | PropType::Url | PropType::Text), view.gallery_image.as_deref(), Some("Sin imagen"), |v, p| v.gallery_image = p, cx));
-                rows.push(ui::label(t, "Título de la tarjeta"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-card-image")));
+                rows.extend(self.prop_choices(t, "gi", |ty| matches!(ty, PropType::Files | PropType::Url | PropType::Text), view.gallery_image.as_deref(), Some(&tr!("editor-db-ui-no-image")), |v, p| v.gallery_image = p, cx));
+                rows.push(ui::label(t, &tr!("editor-db-ui-card-title")));
                 let title = view.gallery_title.clone().unwrap_or_else(|| self.db().title_property().id.clone());
                 rows.extend(self.prop_choices(t, "gt", |_| true, Some(&title), None, |v, p| v.gallery_title = p, cx));
             }
             ViewType::Timeline => {
                 rows.push(ui::sep(t));
-                rows.push(ui::label(t, "Escala"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-scale")));
                 for z in [Zoom::Day, Zoom::Week, Zoom::Month] {
                     let vid = view.id.clone();
                     rows.push(self.item(t, format!("db-z-{}", z.stored()), None, z.label(), view.timeline_zoom == z, false, Box::new(move |this, _, _, cx| {
@@ -553,25 +554,25 @@ impl DatabaseView {
                         });
                     }), cx));
                 }
-                rows.push(ui::label(t, "Inicio"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-start")));
                 rows.extend(self.prop_choices(t, "ts", |ty| matches!(ty, PropType::Date | PropType::Formula), view.timeline_start.as_deref(), None, |v, p| v.timeline_start = p, cx));
-                rows.push(ui::label(t, "Fin"));
-                rows.extend(self.prop_choices(t, "te", |ty| matches!(ty, PropType::Date | PropType::Formula), view.timeline_end.as_deref(), Some("Sin fecha de fin (un día)"), |v, p| v.timeline_end = p, cx));
-                rows.push(ui::label(t, "Agrupar por"));
-                rows.extend(self.prop_choices(t, "tg", |ty| matches!(ty, PropType::Select | PropType::Checkbox | PropType::Text), view.timeline_group_by.as_deref(), Some("Sin agrupar"), |v, p| v.timeline_group_by = p, cx));
+                rows.push(ui::label(t, &tr!("editor-db-ui-end")));
+                rows.extend(self.prop_choices(t, "te", |ty| matches!(ty, PropType::Date | PropType::Formula), view.timeline_end.as_deref(), Some(&tr!("editor-db-ui-no-end-date-one-day")), |v, p| v.timeline_end = p, cx));
+                rows.push(ui::label(t, &tr!("editor-db-ui-group-by")));
+                rows.extend(self.prop_choices(t, "tg", |ty| matches!(ty, PropType::Select | PropType::Checkbox | PropType::Text), view.timeline_group_by.as_deref(), Some(&tr!("editor-db-ui-no-grouping")), |v, p| v.timeline_group_by = p, cx));
             }
             _ => {}
         }
         rows.push(ui::sep(t));
         let vid = view.id.clone();
-        rows.push(self.item(t, "db-vdup".into(), Some(IconName::Copy), "Duplicar vista", false, false, Box::new(move |this, _, _, cx| {
+        rows.push(self.item(t, "db-vdup".into(), Some(IconName::Copy), &tr!("editor-db-ui-duplicate-view"), false, false, Box::new(move |this, _, _, cx| {
             this.close_pop(cx);
             let vid = vid.clone();
             this.change(cx, |db| db.duplicate_view(&vid).is_some());
         }), cx));
         if n_views > 1 {
             let vid = view.id.clone();
-            rows.push(self.item(t, "db-vdel".into(), Some(IconName::Trash2), "Eliminar vista", false, true, Box::new(move |this, _, window, cx| {
+            rows.push(self.item(t, "db-vdel".into(), Some(IconName::Trash2), &tr!("editor-db-ui-delete-view"), false, true, Box::new(move |this, _, window, cx| {
                 this.close_pop(cx);
                 let vid = vid.clone();
                 this.change(cx, |db| db.delete_view(&vid));
@@ -583,14 +584,14 @@ impl DatabaseView {
 
     fn pop_property(&mut self, t: &Tokens, pid: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(p) = self.prop(pid) else { return Vec::new() };
-        let name = self.field("prop-name", &p.name, "Nombre", false, window, cx);
+        let name = self.field("prop-name", &p.name, &tr!("editor-db-ui-name"), false, window, cx);
         let db = self.db();
         let i = db.properties.iter().position(|q| q.id == p.id).unwrap_or(0);
         let n = db.properties.len();
         let mut rows = vec![div().p(t.space_1).text_size(t.text_sm).child(name).into_any_element()];
         let id = p.id.clone();
         rows.push(
-            ui::row(t, Some(ui::prop_icon(p.ty)), &format!("Tipo: {}", p.ty.label()), false, false)
+            ui::row(t, Some(ui::prop_icon(p.ty)), &tr!("editor-db-ui-type-is", r#type = p.ty.label()), false, false)
                 .id("db-pp-type")
                 .child(Icon::new(IconName::ChevronRight).size(t.icon_sm).color(t.text_faint))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -602,10 +603,10 @@ impl DatabaseView {
         if matches!(p.ty, PropType::Select | PropType::MultiSelect | PropType::Formula | PropType::Rollup | PropType::Relation | PropType::AiGenerated) {
             let id = p.id.clone();
             let label = match p.ty {
-                PropType::Formula => "Editar la fórmula…",
-                PropType::Select | PropType::MultiSelect => "Editar las opciones…",
-                PropType::Rollup => "Configurar el resumen…",
-                _ => "Configurar…",
+                PropType::Formula => &tr!("editor-db-ui-edit-formula"),
+                PropType::Select | PropType::MultiSelect => &tr!("editor-db-ui-edit-options"),
+                PropType::Rollup => &tr!("editor-db-ui-set-up-rollup"),
+                _ => &tr!("editor-db-ui-set-up"),
             };
             rows.push(self.item(t, "db-pp-config".into(), Some(IconName::SlidersHorizontal), label, false, false, Box::new(move |this, ev, window, cx| {
                 this.commit_fields(cx);
@@ -613,7 +614,7 @@ impl DatabaseView {
             }), cx));
         }
         rows.push(ui::sep(t));
-        for (desc, label, icon) in [(false, "Orden ascendente", IconName::ArrowUp), (true, "Orden descendente", IconName::ArrowDown)] {
+        for (desc, label, icon) in [(false, &tr!("editor-db-ui-sort-ascending"), IconName::ArrowUp), (true, &tr!("editor-db-ui-sort-descending"), IconName::ArrowDown)] {
             let id = p.id.clone();
             rows.push(self.item(t, format!("db-pp-sort-{desc}"), Some(icon), label, false, false, Box::new(move |this, _, _, cx| {
                 this.close_pop(cx);
@@ -627,7 +628,7 @@ impl DatabaseView {
         }
         let id = p.id.clone();
         let ty = p.ty;
-        rows.push(self.item(t, "db-pp-filter".into(), Some(IconName::Filter), "Filtrar por esta propiedad", false, false, Box::new(move |this, ev, window, cx| {
+        rows.push(self.item(t, "db-pp-filter".into(), Some(IconName::Filter), &tr!("editor-db-ui-filter-by-this-property"), false, false, Box::new(move |this, ev, window, cx| {
             this.commit_fields(cx);
             let id = id.clone();
             this.change(cx, |db| {
@@ -638,7 +639,7 @@ impl DatabaseView {
             this.open_pop(Pop::Filter, ev.position, window, cx);
         }), cx));
         let id = p.id.clone();
-        rows.push(self.item(t, "db-pp-hide".into(), Some(IconName::Eye), "Ocultar en esta vista", false, false, Box::new(move |this, _, _, cx| {
+        rows.push(self.item(t, "db-pp-hide".into(), Some(IconName::Eye), &tr!("editor-db-ui-hide-in-this-view"), false, false, Box::new(move |this, _, _, cx| {
             this.close_pop(cx);
             let id = id.clone();
             this.change(cx, |db| {
@@ -648,14 +649,14 @@ impl DatabaseView {
         }), cx));
         if i > 0 {
             let id = p.id.clone();
-            rows.push(self.item(t, "db-pp-left".into(), Some(IconName::ArrowLeft), "Mover a la izquierda", false, false, Box::new(move |this, _, _, cx| {
+            rows.push(self.item(t, "db-pp-left".into(), Some(IconName::ArrowLeft), &tr!("editor-db-ui-move-left"), false, false, Box::new(move |this, _, _, cx| {
                 let id = id.clone();
                 this.change(cx, |db| db.move_property(&id, -1));
             }), cx));
         }
         if i + 1 < n {
             let id = p.id.clone();
-            rows.push(self.item(t, "db-pp-right".into(), Some(IconName::ArrowRight), "Mover a la derecha", false, false, Box::new(move |this, _, _, cx| {
+            rows.push(self.item(t, "db-pp-right".into(), Some(IconName::ArrowRight), &tr!("editor-db-ui-move-right"), false, false, Box::new(move |this, _, _, cx| {
                 let id = id.clone();
                 this.change(cx, |db| db.move_property(&id, 1));
             }), cx));
@@ -663,7 +664,7 @@ impl DatabaseView {
         if n > 1 {
             rows.push(ui::sep(t));
             let id = p.id.clone();
-            rows.push(self.item(t, "db-pp-del".into(), Some(IconName::Trash2), "Eliminar propiedad", false, true, Box::new(move |this, _, window, cx| {
+            rows.push(self.item(t, "db-pp-del".into(), Some(IconName::Trash2), &tr!("editor-db-ui-delete-property"), false, true, Box::new(move |this, _, window, cx| {
                 this.pop = None;
                 this.fields.clear();
                 let id = id.clone();
@@ -675,8 +676,8 @@ impl DatabaseView {
     }
 
     fn pop_add_property(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let name = self.field("new-prop-name", "", "Nombre de la propiedad", true, window, cx);
-        let mut rows = vec![div().p(t.space_1).text_size(t.text_sm).child(name).into_any_element(), ui::label(t, "Tipo")];
+        let name = self.field("new-prop-name", "", &tr!("editor-db-ui-property-name"), true, window, cx);
+        let mut rows = vec![div().p(t.space_1).text_size(t.text_sm).child(name).into_any_element(), ui::label(t, &tr!("editor-db-ui-type"))];
         for &ty in PropType::ALL {
             rows.push(self.item(t, format!("db-ap-{}", ty.stored()), Some(ui::prop_icon(ty)), ty.label(), false, false, Box::new(move |this, ev, window, cx| {
                 let typed = this.field_text("new-prop-name", cx).unwrap_or_default();
@@ -704,10 +705,10 @@ impl DatabaseView {
         let mut rows = vec![div().px(t.space_2).pt(t.space_1_5).pb(t.space_1).flex().items_center().gap(t.space_2).text_size(t.text_sm).text_color(t.text_strong).child(Icon::new(ui::prop_icon(p.ty)).size(t.icon_md).color(t.accent)).child(SharedString::from(p.name.clone())).into_any_element()];
         match p.ty {
             PropType::Select | PropType::MultiSelect => {
-                rows.push(ui::label(t, "Opciones"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-options")));
                 let n = p.options.len();
                 for (i, o) in p.options.iter().enumerate() {
-                    let f = self.field(&format!("opt-{i}"), o, "Opción", false, window, cx);
+                    let f = self.field(&format!("opt-{i}"), o, &tr!("editor-db-ui-option"), false, window, cx);
                     let mut line = div().flex().items_center().gap(t.space_1).px(t.space_1).py(px(2.)).text_size(t.text_sm);
                     line = line.child(div().flex_none().size(px(10.)).rounded(t.radius_full).bg(ui::tint(t, i + 1))).child(div().flex_1().child(f));
                     if i > 0 {
@@ -740,47 +741,47 @@ impl DatabaseView {
                     rows.push(line.into_any_element());
                 }
                 if n == 0 {
-                    rows.push(self.note(t, "Todavía no hay opciones."));
+                    rows.push(self.note(t, &tr!("editor-db-ui-there-are-no-options-yet")));
                 }
-                let f = self.field("opt-new", "", "Nueva opción y Intro", true, window, cx);
+                let f = self.field("opt-new", "", &tr!("editor-db-ui-new-option-and-enter"), true, window, cx);
                 rows.push(div().p(t.space_1).text_size(t.text_sm).child(f).into_any_element());
             }
             PropType::Formula => {
-                let f = self.field("formula", p.formula.as_deref().unwrap_or(""), "Por ejemplo: concat(Nombre, \" · \", Estado)", true, window, cx);
+                let f = self.field("formula", p.formula.as_deref().unwrap_or(""), &tr!("editor-db-ui-formula-example"), true, window, cx);
                 rows.push(div().p(t.space_1).text_size(t.text_sm).font_family(t.mono.clone()).child(f).into_any_element());
                 // Live result on the first row.
                 let src = self.field_text("formula", cx).unwrap_or_default();
                 let db = self.db();
                 let preview = match db.rows.first() {
-                    None => ("Sin filas para probar la fórmula".to_string(), t.text_faint),
+                    None => (tr!("editor-db-ui-no-rows-to-test-the-formula-on"), t.text_faint),
                     Some(r) => match formula::evaluate(&src, db, r, self.ctx, 0) {
-                        Ok(v) => (format!("Primera fila: {}", if v.text().is_empty() { "(vacío)".to_string() } else { v.text() }), t.text_secondary),
-                        Err(e) => (format!("Error: {e}"), t.danger_text),
+                        Ok(v) => (tr!("editor-db-ui-first-row", value = if v.text().is_empty() { tr!("editor-db-ui-empty-value") } else { v.text() }), t.text_secondary),
+                        Err(e) => (tr!("editor-db-ui-error", detail = e.as_str()), t.danger_text),
                     },
                 };
                 rows.push(div().px(t.space_2).pb(t.space_1).text_size(t.text_xs).text_color(preview.1).child(SharedString::from(preview.0)).into_any_element());
-                rows.push(ui::label(t, "Propiedades (clic para añadir)"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-properties-click-to-add")));
                 let mut wrap = div().flex().flex_wrap().gap(t.space_1).px(t.space_1).pb(t.space_1);
                 for q in db.properties.iter().filter(|q| q.id != p.id) {
                     let name = q.name.clone();
                     wrap = wrap.child(self.append_chip(t, format!("db-fp-{}", q.id), &q.name, name, cx));
                 }
                 rows.push(wrap.into_any_element());
-                rows.push(ui::label(t, "Funciones"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-functions")));
                 let mut wrap = div().flex().flex_wrap().gap(t.space_1).px(t.space_1).pb(t.space_1);
                 for (name, _, _, usage) in formula::FUNCTIONS {
                     let call = usage.split('(').next().unwrap_or(name).to_string();
-                    wrap = wrap.child(self.append_chip(t, format!("db-ff-{name}"), usage, format!("{call}("), cx));
+                    wrap = wrap.child(self.append_chip(t, format!("db-ff-{name}"), &formula::usage_text(usage), format!("{call}("), cx));
                 }
                 rows.push(wrap.into_any_element());
-                rows.push(self.note(t, "Sin operadores: suma con add(a, b), compara con if(…). Los textos van entre comillas."));
+                rows.push(self.note(t, &tr!("editor-db-ui-no-operators-add-with-add-a-b-compar")));
             }
             PropType::Rollup => {
                 let db = self.db();
-                rows.push(ui::label(t, "Relación"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-relation")));
                 let rels: Vec<_> = db.properties.iter().filter(|q| q.ty == PropType::Relation).cloned().collect();
                 if rels.is_empty() {
-                    rows.push(self.note(t, "Añade antes una propiedad de tipo Relación."));
+                    rows.push(self.note(t, &tr!("editor-db-ui-add-a-relation-property-first")));
                 }
                 for q in rels {
                     let (id, qid) = (p.id.clone(), q.id.clone());
@@ -792,7 +793,7 @@ impl DatabaseView {
                         });
                     }), cx));
                 }
-                rows.push(ui::label(t, "Propiedad que se resume"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-property-to-summarize")));
                 for q in db.properties.iter().filter(|q| q.ty != PropType::Rollup) {
                     let (id, qid) = (p.id.clone(), q.id.clone());
                     rows.push(self.item(t, format!("db-rt-{}", q.id), Some(ui::prop_icon(q.ty)), &q.name, p.rollup_target.as_deref() == Some(q.id.as_str()), false, Box::new(move |this, _, _, cx| {
@@ -803,10 +804,10 @@ impl DatabaseView {
                         });
                     }), cx));
                 }
-                rows.push(ui::label(t, "Cálculo"));
-                for (op, label) in ROLLUP_OPS {
+                rows.push(ui::label(t, &tr!("editor-db-ui-calculation")));
+                for (op, label) in rollup_ops() {
                     let id = p.id.clone();
-                    let cur = p.rollup_op.as_deref().unwrap_or("count") == *op;
+                    let cur = p.rollup_op.as_deref().unwrap_or("count") == op;
                     rows.push(self.item(t, format!("db-ro-{op}"), None, label, cur, false, Box::new(move |this, _, _, cx| {
                         let id = id.clone();
                         this.change(cx, |db| {
@@ -817,14 +818,14 @@ impl DatabaseView {
                 }
             }
             PropType::Relation => {
-                rows.push(ui::label(t, "Relaciona con"));
-                rows.push(ui::row(t, Some(IconName::Table), "Esta base de datos", true, false).into_any_element());
-                rows.push(self.note(t, "Cada celda enlaza con otras filas de esta misma base de datos (como en el Folio anterior)."));
+                rows.push(ui::label(t, &tr!("editor-db-ui-relates-to")));
+                rows.push(ui::row(t, Some(IconName::Table), &tr!("editor-db-ui-this-database"), true, false).into_any_element());
+                rows.push(self.note(t, &tr!("editor-db-ui-each-cell-links-to-other-rows-of-thi")));
             }
             PropType::AiGenerated => {
-                rows.push(self.note(t, "Se muestra y se edita como texto. Generar el valor con IA llegará con Quill."));
+                rows.push(self.note(t, &tr!("editor-db-ui-its-shown-and-edited-as-text-generat")));
                 if let Some(prompt) = p.ai_prompt.as_deref().filter(|s| !s.is_empty()) {
-                    rows.push(self.note(t, &format!("Instrucción guardada: {prompt}")));
+                    rows.push(self.note(t, &tr!("editor-db-ui-saved-prompt", prompt = prompt.to_string())));
                 }
             }
             _ => {}
@@ -871,11 +872,11 @@ impl DatabaseView {
 
     fn pop_filter(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let root = self.active().filter.clone().unwrap_or_else(|| Group::new(Logic::And));
-        let mut rows = vec![ui::label(t, "Filtros de esta vista")];
+        let mut rows = vec![ui::label(t, &tr!("editor-db-ui-filters-in-this-view"))];
         rows.push(self.render_group(t, &root, Vec::new(), window, cx));
         if !root.is_empty() {
             rows.push(ui::sep(t));
-            rows.push(self.item(t, "db-f-clear".into(), Some(IconName::X), "Quitar todos los filtros", false, false, Box::new(|this, _, _, cx| {
+            rows.push(self.item(t, "db-f-clear".into(), Some(IconName::X), &tr!("editor-db-ui-remove-all-filters"), false, false, Box::new(|this, _, _, cx| {
                 this.fields.clear();
                 this.change(cx, |db| {
                     let id = db.active_view().id.clone();
@@ -896,10 +897,10 @@ impl DatabaseView {
         let p2 = path.clone();
         let logic = g.logical;
         let mut head = div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_secondary);
-        head = head.child(if depth == 0 { "Mostrar las filas que cumplen" } else { "Grupo: cumple" }).child(self.pill(
+        head = head.child(if depth == 0 { tr!("editor-db-ui-show-rows-that-match") } else { tr!("editor-db-ui-group-matches") }).child(self.pill(
             t,
             format!("db-fl-{path:?}"),
-            if logic == Logic::And { "todas (Y)" } else { "alguna (O)" },
+            &if logic == Logic::And { tr!("editor-db-ui-all-and") } else { tr!("editor-db-ui-any-or") },
             Box::new(move |this, _, _, cx| {
                 let p2 = p2.clone();
                 this.change(cx, |db| {
@@ -933,7 +934,7 @@ impl DatabaseView {
         let db = self.db().clone();
         for (i, c) in g.conditions.iter().enumerate() {
             let p = db.property(&c.property_id);
-            let pname = p.map(|p| p.name.clone()).unwrap_or_else(|| "(propiedad borrada)".into());
+            let pname = p.map(|p| p.name.clone()).unwrap_or_else(|| tr!("editor-db-ui-deleted-property").into());
             let mut line = div().flex().items_center().gap(t.space_1);
             let (pa, pb) = (path.clone(), path.clone());
             line = line.child(self.pill(t, format!("db-fp-{path:?}-{i}"), &pname, Box::new(move |this, ev, _, cx| this.open_sub(Sub::FilterProp(pa.clone(), i), ev.position, cx)), cx));
@@ -942,14 +943,14 @@ impl DatabaseView {
                 let ty = p.map(|p| p.ty).unwrap_or(PropType::Text);
                 match ty {
                     PropType::Select | PropType::MultiSelect => {
-                        let shown = c.value.as_ref().map(value::display).filter(|s| !s.is_empty()).unwrap_or_else(|| "Elegir…".into());
+                        let shown = c.value.as_ref().map(value::display).filter(|s| !s.is_empty()).unwrap_or_else(|| tr!("editor-db-ui-choose").into());
                         let pc = path.clone();
                         line = line.child(self.pill(t, format!("db-fv-{path:?}-{i}"), &shown, Box::new(move |this, ev, _, cx| this.open_sub(Sub::FilterValue(pc.clone(), i), ev.position, cx)), cx));
                     }
                     PropType::Checkbox => {
                         let on = c.value.as_ref().map(|v| value::sanitize(p.unwrap(), Some(v)) == Value::Bool(true)).unwrap_or(false);
                         let pc = path.clone();
-                        line = line.child(self.pill(t, format!("db-fv-{path:?}-{i}"), if on { "marcada" } else { "sin marcar" }, Box::new(move |this, _, _, cx| {
+                        line = line.child(self.pill(t, format!("db-fv-{path:?}-{i}"), &if on { tr!("editor-db-ui-checked") } else { tr!("editor-db-ui-unchecked") }, Box::new(move |this, _, _, cx| {
                             let pc = pc.clone();
                             this.change(cx, |db| {
                                 let vid = db.active_view().id.clone();
@@ -962,8 +963,8 @@ impl DatabaseView {
                     _ => {
                         let key = format!("fv-{}-{i}", path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("."));
                         let init = c.value.as_ref().map(value::display).unwrap_or_default();
-                        let hint = if ty == PropType::Date { "AAAA-MM-DD" } else { "Valor" };
-                        let f = self.field(&key, &init, hint, false, window, cx);
+                        let hint = if ty == PropType::Date { tr!("editor-db-ui-yyyy-mm-dd") } else { tr!("editor-db-ui-value") };
+                        let f = self.field(&key, &init, &hint, false, window, cx);
                         line = line.child(div().flex_1().min_w(px(120.)).text_size(t.text_xs).child(f));
                     }
                 }
@@ -995,7 +996,7 @@ impl DatabaseView {
         // Add.
         let mut add = div().flex().gap(t.space_1);
         let pa = path.clone();
-        add = add.child(ui::tool(t, SharedString::from(format!("db-fa-{path:?}")), IconName::Plus, Some("Añadir filtro".into()), false).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+        add = add.child(ui::tool(t, SharedString::from(format!("db-fa-{path:?}")), IconName::Plus, Some(tr!("editor-db-ui-add-filter").into()), false).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             let pa = pa.clone();
             this.flush(cx);
@@ -1009,7 +1010,7 @@ impl DatabaseView {
         })));
         if depth < 2 {
             let pa = path.clone();
-            add = add.child(ui::tool(t, SharedString::from(format!("db-fga-{path:?}")), IconName::Layers, Some("Añadir grupo".into()), false).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+            add = add.child(ui::tool(t, SharedString::from(format!("db-fga-{path:?}")), IconName::Layers, Some(tr!("editor-db-ui-add-group").into()), false).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 let pa = pa.clone();
                 this.flush(cx);
@@ -1030,13 +1031,13 @@ impl DatabaseView {
     fn pop_sort(&self, t: &Tokens, cx: &Context<Self>) -> Vec<AnyElement> {
         let view = self.active().clone();
         let db = self.db();
-        let mut rows = vec![ui::label(t, "Orden de esta vista (la primera manda)")];
+        let mut rows = vec![ui::label(t, &tr!("editor-db-ui-sort-order-of-this-view-the-first-on"))];
         for (i, s) in view.sorts.iter().enumerate() {
             let pname = db.property(&s.property_id).map(|p| p.name.clone()).unwrap_or_else(|| "(borrada)".into());
             let mut line = div().flex().items_center().gap(t.space_1).px(t.space_1).py(px(2.));
             line = line.child(self.pill(t, format!("db-sp-{i}"), &pname, Box::new(move |this, ev, _, cx| this.open_sub(Sub::SortProp(i), ev.position, cx)), cx));
             let desc = s.desc;
-            line = line.child(self.pill(t, format!("db-sd-{i}"), if desc { "Descendente" } else { "Ascendente" }, Box::new(move |this, _, _, cx| {
+            line = line.child(self.pill(t, format!("db-sd-{i}"), &if desc { tr!("editor-db-ui-descending") } else { tr!("editor-db-ui-ascending") }, Box::new(move |this, _, _, cx| {
                 this.change(cx, |db| {
                     let vid = db.active_view().id.clone();
                     let s = &mut db.view_mut(&vid).unwrap().sorts[i];
@@ -1064,10 +1065,10 @@ impl DatabaseView {
             rows.push(line.into_any_element());
         }
         if view.sorts.is_empty() {
-            rows.push(self.note(t, "Sin orden: las filas van como se añadieron."));
+            rows.push(self.note(t, &tr!("editor-db-ui-no-sorting-rows-stay-in-the-order-th")));
         }
         if view.sorts.len() < db.properties.len() {
-            rows.push(self.item(t, "db-s-add".into(), Some(IconName::Plus), "Añadir orden", false, false, Box::new(|this, _, _, cx| {
+            rows.push(self.item(t, "db-s-add".into(), Some(IconName::Plus), &tr!("editor-db-ui-add-sort"), false, false, Box::new(|this, _, _, cx| {
                 this.change(cx, |db| {
                     let vid = db.active_view().id.clone();
                     db.add_sort(&vid)
@@ -1081,7 +1082,7 @@ impl DatabaseView {
         let db = self.db();
         let view = db.active_view();
         let shown: Vec<String> = db.visible_properties(view).iter().map(|p| p.id.clone()).collect();
-        let mut rows = vec![ui::label(t, "Propiedades visibles en esta vista")];
+        let mut rows = vec![ui::label(t, &tr!("editor-db-ui-properties-visible-in-this-view"))];
         for p in &db.properties {
             let on = shown.contains(&p.id);
             let pid = p.id.clone();
@@ -1102,7 +1103,7 @@ impl DatabaseView {
         }
         if shown.len() < db.properties.len() {
             rows.push(ui::sep(t));
-            rows.push(self.item(t, "db-vis-all".into(), Some(IconName::Eye), "Mostrar todas", false, false, Box::new(|this, _, _, cx| {
+            rows.push(self.item(t, "db-vis-all".into(), Some(IconName::Eye), &tr!("editor-db-ui-show-all"), false, false, Box::new(|this, _, _, cx| {
                 this.change(cx, |db| {
                     let vid = db.active_view().id.clone();
                     db.view_mut(&vid).unwrap().visible.clear();
@@ -1116,10 +1117,10 @@ impl DatabaseView {
     fn pop_row(&self, t: &Tokens, rid: &str, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut rows = Vec::new();
         let r = rid.to_string();
-        rows.push(self.item(t, "db-r-open".into(), Some(IconName::PanelRight), "Abrir", false, false, Box::new(move |this, _, _, cx| this.open_sheet(&r, cx)), cx));
+        rows.push(self.item(t, "db-r-open".into(), Some(IconName::PanelRight), &tr!("editor-db-ui-open"), false, false, Box::new(move |this, _, _, cx| this.open_sheet(&r, cx)), cx));
         if !self.locked() {
             let r = rid.to_string();
-            rows.push(self.item(t, "db-r-below".into(), Some(IconName::Plus), "Insertar debajo", false, false, Box::new(move |this, _, _, cx| {
+            rows.push(self.item(t, "db-r-below".into(), Some(IconName::Plus), &tr!("editor-db-ui-insert-below"), false, false, Box::new(move |this, _, _, cx| {
                 this.close_pop(cx);
                 if let Some(id) = this.add_row(Some(r.clone()), Vec::new(), cx) {
                     let title = this.db().title_property().id.clone();
@@ -1127,7 +1128,7 @@ impl DatabaseView {
                 }
             }), cx));
             let r = rid.to_string();
-            rows.push(self.item(t, "db-r-dup".into(), Some(IconName::Copy), "Duplicar", false, false, Box::new(move |this, _, _, cx| {
+            rows.push(self.item(t, "db-r-dup".into(), Some(IconName::Copy), &tr!("editor-db-ui-duplicate"), false, false, Box::new(move |this, _, _, cx| {
                 this.close_pop(cx);
                 let r = r.clone();
                 let mut new = None;
@@ -1142,7 +1143,7 @@ impl DatabaseView {
             }), cx));
             rows.push(ui::sep(t));
             let r = rid.to_string();
-            rows.push(self.item(t, "db-r-del".into(), Some(IconName::Trash2), "Eliminar fila", false, true, Box::new(move |this, _, window, cx| {
+            rows.push(self.item(t, "db-r-del".into(), Some(IconName::Trash2), &tr!("editor-db-ui-delete-row"), false, true, Box::new(move |this, _, window, cx| {
                 this.close_pop(cx);
                 let r = r.clone();
                 this.change(cx, |db| db.delete_row(&r));
@@ -1154,7 +1155,7 @@ impl DatabaseView {
 
     fn pop_select(&mut self, t: &Tokens, row: &str, prop: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(p) = self.prop(prop) else { return Vec::new() };
-        let f = self.field("opt-search", "", "Buscar o crear una opción", true, window, cx);
+        let f = self.field("opt-search", "", &tr!("editor-db-ui-search-or-create-an-option"), true, window, cx);
         let q = self.field_text("opt-search", cx).unwrap_or_default().trim().to_string();
         let db = self.db();
         let cur = value::list_of(&value::sanitize(&p, db.row(row).and_then(|r| r.values.get(prop))));
@@ -1162,7 +1163,7 @@ impl DatabaseView {
         let mut rows = vec![div().p(t.space_1).text_size(t.text_sm).child(f).into_any_element()];
         if !multi && !cur.is_empty() && q.is_empty() {
             let (r, pr) = (row.to_string(), prop.to_string());
-            rows.push(self.item(t, "db-sel-none".into(), Some(IconName::X), "Sin valor", false, false, Box::new(move |this, _, window, cx| {
+            rows.push(self.item(t, "db-sel-none".into(), Some(IconName::X), &tr!("editor-db-ui-no-value"), false, false, Box::new(move |this, _, window, cx| {
                 this.set_cell(&r, &pr, Value::String(String::new()), cx);
                 this.close_pop(cx);
                 window.focus(&this.focus, cx);
@@ -1196,16 +1197,16 @@ impl DatabaseView {
         }
         if !q.is_empty() && !p.options.iter().any(|o| o.eq_ignore_ascii_case(&q)) {
             let (r, pr, q2) = (row.to_string(), prop.to_string(), q.clone());
-            rows.push(self.item(t, "db-sel-new".into(), Some(IconName::Plus), &format!("Crear «{q}»"), false, false, Box::new(move |this, _, window, cx| this.choose_option(&r, &pr, &q2, window, cx)), cx));
+            rows.push(self.item(t, "db-sel-new".into(), Some(IconName::Plus), &tr!("editor-db-ui-create-option", name = q.as_str()), false, false, Box::new(move |this, _, window, cx| this.choose_option(&r, &pr, &q2, window, cx)), cx));
         }
         if p.options.is_empty() && q.is_empty() {
-            rows.push(self.note(t, "Escribe para crear la primera opción."));
+            rows.push(self.note(t, &tr!("editor-db-ui-type-to-create-the-first-option")));
         }
         rows
     }
 
     fn pop_date(&mut self, t: &Tokens, row: &str, prop: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let f = self.field("date-text", "", "AAAA-MM-DD, «mañana», «15/1»…", true, window, cx);
+        let f = self.field("date-text", "", &tr!("editor-db-ui-date-hint"), true, window, cx);
         let cur = self.db().row(row).and_then(|r| r.values.get(prop)).map(value::display).and_then(|s| value::parse_date(&s)).map(|d| d.day());
         let today = crate::clock::Clock::now().today();
         let (y, m) = self.pick_month;
@@ -1226,7 +1227,7 @@ impl DatabaseView {
                     nav(this, -1);
                     cx.notify();
                 }), cx))
-                .child(div().flex_1().flex().justify_center().text_size(t.text_sm).text_color(t.text_strong).child(SharedString::from(format!("{} {y}", value::MONTHS_LONG[(m - 1) as usize]))))
+                .child(div().flex_1().flex().justify_center().text_size(t.text_sm).text_color(t.text_strong).child(SharedString::from(format!("{} {y}", value::months_long()[(m - 1) as usize]))))
                 .child(self.icon_btn(t, "db-dp-next".into(), IconName::ChevronRight, Box::new(move |this, _, _, cx| {
                     nav(this, 1);
                     cx.notify();
@@ -1277,14 +1278,14 @@ impl DatabaseView {
         rows.push(grid.into_any_element());
         rows.push(ui::sep(t));
         let (r, pr) = (row.to_string(), prop.to_string());
-        rows.push(self.item(t, "db-dp-today".into(), Some(IconName::Calendar), "Hoy", false, false, Box::new(move |this, _, window, cx| {
+        rows.push(self.item(t, "db-dp-today".into(), Some(IconName::Calendar), &tr!("editor-db-ui-today"), false, false, Box::new(move |this, _, window, cx| {
             this.set_cell(&r, &pr, Value::String(value::DateTime::from_day(today).iso_date()), cx);
             this.close_pop(cx);
             window.focus(&this.focus, cx);
         }), cx));
         if cur.is_some() {
             let (r, pr) = (row.to_string(), prop.to_string());
-            rows.push(self.item(t, "db-dp-clear".into(), Some(IconName::X), "Quitar la fecha", false, false, Box::new(move |this, _, window, cx| {
+            rows.push(self.item(t, "db-dp-clear".into(), Some(IconName::X), &tr!("editor-db-ui-clear-date"), false, false, Box::new(move |this, _, window, cx| {
                 this.set_cell(&r, &pr, Value::String(String::new()), cx);
                 this.close_pop(cx);
                 window.focus(&this.focus, cx);
@@ -1295,15 +1296,15 @@ impl DatabaseView {
 
     fn pop_relation(&mut self, t: &Tokens, row: &str, prop: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(p) = self.prop(prop) else { return Vec::new() };
-        let f = self.field("rel-search", "", "Buscar filas", true, window, cx);
+        let f = self.field("rel-search", "", &tr!("editor-db-ui-search-rows"), true, window, cx);
         let q = self.field_text("rel-search", cx).unwrap_or_default().to_lowercase();
         let db = self.db();
         let cur = value::list_of(&value::sanitize(&p, db.row(row).and_then(|r| r.values.get(prop))));
-        let mut rows = vec![div().p(t.space_1).text_size(t.text_sm).child(f).into_any_element(), ui::label(t, &format!("Filas enlazadas en «{}»", p.name))];
+        let mut rows = vec![div().p(t.space_1).text_size(t.text_sm).child(f).into_any_element(), ui::label(t, &tr!("editor-db-ui-linked-rows", name = p.name.as_str()))];
         let mut n = 0;
         for r in db.rows.iter().filter(|r| r.id != row) {
             let title = db.row_title(r);
-            let shown = if title.is_empty() { "Sin título".to_string() } else { title };
+            let shown = if title.is_empty() { tr!("editor-db-ui-untitled") } else { title };
             if !q.is_empty() && !shown.to_lowercase().contains(&q) {
                 continue;
             }
@@ -1346,14 +1347,14 @@ impl DatabaseView {
             );
         }
         if n == 0 {
-            rows.push(self.note(t, "No hay otras filas que enlazar."));
+            rows.push(self.note(t, &tr!("editor-db-ui-there-are-no-other-rows-to-link")));
         }
         rows
     }
 
     fn pop_files(&mut self, t: &Tokens, row: &str, prop: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(p) = self.prop(prop) else { return Vec::new() };
-        let f = self.field("file-new", "", "Ruta o enlace y Intro", true, window, cx);
+        let f = self.field("file-new", "", &tr!("editor-db-ui-path-or-link-and-enter"), true, window, cx);
         let list = value::list_of(&value::sanitize(&p, self.db().row(row).and_then(|r| r.values.get(prop))));
         let mut rows = vec![ui::label(t, &p.name)];
         for (i, e) in list.iter().enumerate() {
@@ -1396,17 +1397,17 @@ impl DatabaseView {
             );
         }
         if list.is_empty() && self.media.busy == 0 {
-            rows.push(self.note(t, "Sin archivos."));
+            rows.push(self.note(t, &tr!("editor-db-ui-no-files")));
         }
         if self.media.busy > 0 {
-            rows.push(self.note(t, &format!("Guardando {} en la libreta…", if self.media.busy == 1 { "1 archivo".to_string() } else { format!("{} archivos", self.media.busy) })));
+            rows.push(self.note(t, &tr!("editor-db-ui-saving-files", count = self.media.busy as i64)));
         }
         if let Some(n) = self.media.note.clone() {
             rows.push(div().px(t.space_2).py(t.space_1).text_size(t.text_xs).text_color(t.danger_text).child(SharedString::from(n)).into_any_element());
         }
         rows.push(div().p(t.space_1).text_size(t.text_sm).child(f).into_any_element());
         let (r, pr) = (row.to_string(), prop.to_string());
-        rows.push(self.item(t, "db-files-pick".into(), Some(IconName::FolderOpen), "Elegir un archivo…", false, false, Box::new(move |this, _, window, cx| {
+        rows.push(self.item(t, "db-files-pick".into(), Some(IconName::FolderOpen), &tr!("editor-db-ui-choose-a-file"), false, false, Box::new(move |this, _, window, cx| {
             this.pick_files(&r, &pr, window, cx);
         }), cx));
         rows
@@ -1417,7 +1418,7 @@ impl DatabaseView {
         let mut rows = Vec::new();
         match sub {
             Sub::FilterProp(path, i) => {
-                rows.push(ui::label(t, "Propiedad"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-property")));
                 let cur = self.active().filter.as_ref().and_then(|g| g.at(path)).and_then(|g| g.conditions.get(*i)).map(|c| c.property_id.clone());
                 for p in &db.properties {
                     let (path, i, pid, ty) = (path.clone(), *i, p.id.clone(), p.ty);
@@ -1436,7 +1437,7 @@ impl DatabaseView {
                 }
             }
             Sub::FilterOp(path, i) => {
-                rows.push(ui::label(t, "Condición"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-condition")));
                 let c = self.active().filter.as_ref().and_then(|g| g.at(path)).and_then(|g| g.conditions.get(*i)).cloned();
                 let ty = c.as_ref().and_then(|c| db.property(&c.property_id)).map(|p| p.ty).unwrap_or(PropType::Text);
                 for &op in FilterOp::ALL.iter().filter(|op| op_fits(**op, ty)) {
@@ -1466,7 +1467,7 @@ impl DatabaseView {
                 let Some(p) = db.property(&c.property_id) else { return rows };
                 let multi = c.op == FilterOp::InList;
                 let cur = c.value.as_ref().map(value::list_of).unwrap_or_default();
-                rows.push(ui::label(t, if multi { "Valores (varios)" } else { "Valor" }));
+                rows.push(ui::label(t, &if multi { tr!("editor-db-ui-values-multiple") } else { tr!("editor-db-ui-value") }));
                 for (k, o) in p.options.iter().enumerate() {
                     let on = cur.contains(o);
                     let (path, i, o2) = (path.clone(), *i, o.clone());
@@ -1513,11 +1514,11 @@ impl DatabaseView {
                     );
                 }
                 if p.options.is_empty() {
-                    rows.push(self.note(t, "Esta propiedad no tiene opciones."));
+                    rows.push(self.note(t, &tr!("editor-db-ui-this-property-has-no-options")));
                 }
             }
             Sub::SortProp(i) => {
-                rows.push(ui::label(t, "Ordenar por"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-sort-by")));
                 let cur = self.active().sorts.get(*i).map(|s| s.property_id.clone());
                 for p in &db.properties {
                     let (i, pid) = (*i, p.id.clone());
@@ -1534,7 +1535,7 @@ impl DatabaseView {
                 }
             }
             Sub::PropType(pid) => {
-                rows.push(ui::label(t, "Tipo de propiedad"));
+                rows.push(ui::label(t, &tr!("editor-db-ui-property-type")));
                 let cur = db.property(pid).map(|p| p.ty);
                 for &ty in PropType::ALL {
                     let pid = pid.clone();

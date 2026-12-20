@@ -56,7 +56,7 @@ pub struct QueryVector {
 /// Embed the question (local model; do it before locking the store).
 pub fn query_vector(embedder: &dyn Embedder, question: &str, cancel: &CancelToken) -> Result<QueryVector, LlmError> {
     let mut v = embedder.embed(&[question.to_string()], true, cancel)?;
-    let vec = v.pop().filter(|v| v.len() == embedder.dim()).ok_or_else(|| LlmError::new(folio_llm::ErrorKind::Server, "El modelo de embeddings devolvió una respuesta inesperada"))?;
+    let vec = v.pop().filter(|v| v.len() == embedder.dim()).ok_or_else(|| LlmError::new(folio_llm::ErrorKind::Server, folio_i18n::tr!("quillcore-embeddings-unexpected")))?;
     Ok(QueryVector { model: embedder.model_id().to_string(), vec })
 }
 
@@ -387,10 +387,10 @@ pub fn page_dates_es(store: &Store, page_id: &str) -> String {
     let (created, edited) = store.quill_page_dates(page_id).unwrap_or((None, None));
     let day = |ms: i64| ms.div_euclid(86_400_000);
     match (created.map(day), edited.map(day)) {
-        (Some(c), Some(e)) if c == e => format!("creada y editada el {}", crate::chunk::date_es(c)),
-        (Some(c), Some(e)) => format!("creada el {}; editada por última vez el {}", crate::chunk::date_es(c), crate::chunk::date_es(e)),
-        (Some(c), None) => format!("creada el {}", crate::chunk::date_es(c)),
-        (None, Some(e)) => format!("editada por última vez el {}", crate::chunk::date_es(e)),
+        (Some(c), Some(e)) if c == e => folio_i18n::tr!("quillcore-dates-created-edited", date = crate::chunk::date_loc(c).as_str()),
+        (Some(c), Some(e)) => folio_i18n::tr!("quillcore-dates-created-then-edited", created = crate::chunk::date_loc(c).as_str(), edited = crate::chunk::date_loc(e).as_str()),
+        (Some(c), None) => folio_i18n::tr!("quillcore-dates-created", date = crate::chunk::date_loc(c).as_str()),
+        (None, Some(e)) => folio_i18n::tr!("quillcore-dates-edited", date = crate::chunk::date_loc(e).as_str()),
         (None, None) => String::new(),
     }
 }
@@ -411,7 +411,7 @@ pub fn date_sources(store: &Store, sources: &mut [Source]) {
             if !d.is_empty() {
                 d.push_str("; ");
             }
-            d.push_str(&format!("su contenido es de {y}, puede estar desfasado"));
+            d.push_str(&folio_i18n::tr!("quillcore-dates-old-content", year = y.to_string().as_str()));
         }
         s.dates = d;
     }

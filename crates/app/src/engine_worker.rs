@@ -69,6 +69,7 @@ pub fn probe_status(exe: PathBuf) {
     std::thread::spawn(move || {
         let mut c = Command::new(&exe);
         c.arg("--status").stdin(Stdio::null()).stderr(Stdio::piped());
+        c.env("FOLIO_UI_LANG", folio_i18n::lang().code());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -94,7 +95,7 @@ pub fn probe_status(exe: PathBuf) {
             }
             Err(e) => {
                 diag::error("worker: could not run --status", &[("path", exe.as_path().into()), ("error", diag::err(&e))]);
-                set_info(|i| i.broken = Some(format!("No se pudo iniciar el motor de audio ({e}).")))
+                set_info(|i| i.broken = Some(folio_i18n::tr!("meet-engine-start-failed", error = e.to_string())))
             }
         }
         PROBING.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -118,6 +119,8 @@ impl Proc {
     fn spawn(exe: &Path, job: Option<Arc<folio_meeting::sys::KillJob>>) -> std::io::Result<Self> {
         let mut c = Command::new(exe);
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // the worker writes its messages in the interface language it is started with (not part of the protocol)
+        c.env("FOLIO_UI_LANG", folio_i18n::lang().code());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -347,7 +350,7 @@ impl WorkerEngine {
                 }
                 Err(e) => {
                     diag::error("worker: could not launch", &[("path", self.exe.as_path().into()), ("error", diag::err(&e))]);
-                    let m = format!("No se pudo iniciar el motor de audio ({e}).");
+                    let m = folio_i18n::tr!("meet-engine-start-failed", error = e.to_string());
                     set_info(|i| i.broken = Some(m.clone()));
                     return Err(EngineError::Other(m));
                 }
@@ -409,10 +412,7 @@ impl WorkerEngine {
         crate::crash::worker_crashed(s.crashes.len(), info().status.and_then(|st| st.gpu_backend.clone()));
         if s.crashes.len() >= 3 {
             let s = self.session.take().unwrap();
-            self.out.push(EngineEvent::Failed(EngineError::Other(format!(
-                "El motor de audio se ha cerrado varias veces seguidas. El audio grabado hasta {} se ha conservado: Folio te ofrecerá recuperarlo.",
-                crate::meeting::clock(s.elapsed_ms)
-            ))));
+            self.out.push(EngineEvent::Failed(EngineError::Other(folio_i18n::tr!("meet-engine-crashed-repeatedly", time = crate::meeting::clock(s.elapsed_ms)))));
             return;
         }
         let cmd = match s.mode {
@@ -473,10 +473,10 @@ impl WorkerEngine {
             }
             Event::Progress { step, done, total } => {
                 let (st, detail) = match step {
-                    WStep::Transcribe => (Step::Transcribe, format!("{done} de {total} fragmentos")),
-                    WStep::Speakers if total > 1 => (Step::Speakers, "Separando las voces de la llamada".into()),
-                    WStep::Speakers => (Step::Speakers, "Tú y Otros, por la pista de cada voz".into()),
-                    WStep::Audio => (Step::Speakers, "Guardando el audio".into()),
+                    WStep::Transcribe => (Step::Transcribe, folio_i18n::tr!("meet-engine-progress-chunks", done = done as i64, total = total as i64)),
+                    WStep::Speakers if total > 1 => (Step::Speakers, folio_i18n::tr!("meet-engine-separating-voices")),
+                    WStep::Speakers => (Step::Speakers, folio_i18n::tr!("meet-engine-lanes")),
+                    WStep::Audio => (Step::Speakers, folio_i18n::tr!("meet-engine-saving-audio")),
                 };
                 if let Some(s) = self.session.as_mut()
                     && s.mode == Mode::Recording
@@ -627,7 +627,7 @@ impl MeetingEngine for WorkerEngine {
     fn set_muted(&mut self, mic: bool, on: bool) {
         // a worker older than protocol 4 would keep recording the track: say so instead of pretending
         if info().protocol.is_some_and(|p| p < 4) {
-            self.out.push(EngineEvent::Problem(EngineError::Other("El motor de reuniones instalado no puede silenciar una pista: se sigue grabando. Actualiza Folio.".into())));
+            self.out.push(EngineEvent::Problem(EngineError::Other(folio_i18n::tr!("meet-engine-cannot-mute"))));
             return;
         }
         let lane = if mic { Lane::Mic } else { Lane::System };
@@ -753,11 +753,11 @@ pub fn build_status(choice: &EngineChoice) -> EngineStatus {
         // the system default first (as the worker lists them); the chosen one is in the preferences
         let pick = |list: &[folio_meeting::proto::Device], _want: &str| -> Vec<String> { list.iter().map(|d| d.name.clone()).collect() };
         let hardware = if !known {
-            Some("Comprobando el equipo…".to_string())
+            Some(folio_i18n::tr!("meet-engine-checking"))
         } else if let Some(g) = st.gpus.first().filter(|_| gpu) {
             Some(format!("{} · {} GB · Vulkan", g.name, (g.vram_mb as f64 / 1024.0).round()))
         } else {
-            Some(format!("Procesador · {} hilos para transcribir", st.threads))
+            Some(folio_i18n::tr!("meet-engine-hardware-cpu", threads = st.threads as i64))
         };
         EngineStatus {
             installed: true,
@@ -774,7 +774,7 @@ impl WorkerEngine {
     fn start_session(&mut self, cfg: &StartConfig) -> Result<(), EngineError> {
         self.pump();
         if self.session.is_some() {
-            return Err(EngineError::Other("Ya hay una reunión grabándose.".into()));
+            return Err(EngineError::Other(folio_i18n::tr!("meet-engine-already-recording")));
         }
         let (m, model) = self.model_args()?;
         let gpu = self.uses_gpu();
@@ -824,7 +824,7 @@ impl WorkerEngine {
         // wait for the devices to open (a fraction of a second) so a missing microphone fails here
         let end = Instant::now() + Duration::from_secs(3);
         loop {
-            let Some(p) = self.proc.as_mut() else { return Err(EngineError::Other("El motor de audio se cerró al empezar.".into())) };
+            let Some(p) = self.proc.as_mut() else { return Err(EngineError::Other(folio_i18n::tr!("meet-engine-closed-at-start"))) };
             match p.rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
                 Ok(Some(Event::Started { .. })) => {
                     diag::info("meetings: devices opened", &[("ms", diag::since(t_start))]);
@@ -838,7 +838,7 @@ impl WorkerEngine {
                 Ok(None) => {
                     diag::error("meetings: worker died while starting", &[("ms", diag::since(t_start))]);
                     self.proc = None;
-                    return Err(EngineError::Other("El motor de audio se cerró al empezar.".into()));
+                    return Err(EngineError::Other(folio_i18n::tr!("meet-engine-closed-at-start")));
                 }
                 Err(_) => {
                     // slow devices: carry on, problems arrive through poll
@@ -884,7 +884,7 @@ impl WorkerEngine {
                 let title = st.title();
                 Some(Recoverable {
                     session_id: id,
-                    title: if title.is_empty() { "Reunión sin título".into() } else { title },
+                    title: if title.is_empty() { folio_i18n::tr!("meet-engine-untitled") } else { title },
                     kept_ms: st.finished.as_ref().map(|f| f.0).or(st.stopped).unwrap_or_else(|| st.recorded_ms()),
                     page_id: s("pageId"),
                     block_id: s("blockId"),
@@ -897,12 +897,12 @@ impl WorkerEngine {
     fn recover_session(&mut self, session_id: &str) -> Result<(), EngineError> {
         self.pump();
         if self.session.is_some() {
-            return Err(EngineError::Other("Hay otra reunión en curso.".into()));
+            return Err(EngineError::Other(folio_i18n::tr!("meet-engine-another-running")));
         }
         let dir = self.sessions.join(session_id);
         let st = journal::read(&dir).map_err(|e| {
             diag::warn("meetings: cannot read the recording journal", &[("session", diag::text(session_id)), ("error", diag::err(&e))]);
-            EngineError::Other(format!("No se puede leer la grabación: {e}"))
+            EngineError::Other(folio_i18n::tr!("meet-engine-read-recording", error = e.to_string()))
         })?;
         let kept = st.recorded_ms();
         let m = meeting_models::any_ready(self.model()).ok_or_else(|| {

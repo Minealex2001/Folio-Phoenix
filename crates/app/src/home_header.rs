@@ -311,7 +311,7 @@ impl HomeHeader {
                         crate::diag::warn("home: could not show the header picture", &[("error", crate::diag::err(&e))]);
                         this.framing = None;
                         this.change(|h| h.image = None, cx);
-                        cx.emit(HeaderEvent::Failed("No se pudo abrir tu imagen de Inicio; vuelve a estar el paisaje."));
+                        cx.emit(HeaderEvent::Failed(folio_i18n::tr_static!("shell-home-image-open-failed")));
                     }
                 }
                 cx.notify();
@@ -329,7 +329,7 @@ impl HomeHeader {
             self.copy_in(p, cx);
             return;
         }
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Usar en Inicio".into()) });
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("shell-home-image-use").into()) });
         cx.spawn_in(window, async move |this, cx| {
             if let Some(path) = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|v| v.into_iter().next()) {
                 this.update(cx, |this, cx| this.copy_in(path, cx)).ok();
@@ -340,7 +340,7 @@ impl HomeHeader {
 
     fn copy_in(&mut self, from: PathBuf, cx: &mut Context<Self>) {
         let Some(dir) = crate::meeting_prefs::dir(cx) else {
-            cx.emit(HeaderEvent::Failed("Folio no tiene dónde guardar la imagen."));
+            cx.emit(HeaderEvent::Failed(folio_i18n::tr_static!("shell-home-image-no-folder")));
             return;
         };
         let now = HomeHeaderPrefs::current(cx).image;
@@ -362,7 +362,7 @@ impl HomeHeader {
                     ),
                     Err(e) => {
                         crate::diag::warn("home: could not take a header picture", &[("error", crate::diag::err(&e))]);
-                        cx.emit(HeaderEvent::Failed("Folio no puede abrir esa imagen. Prueba con otra: PNG, JPG, WebP, GIF o BMP, de hasta 64 MB."));
+                        cx.emit(HeaderEvent::Failed(folio_i18n::tr_static!("shell-home-image-cannot-open")));
                     }
                 }
                 cx.notify();
@@ -485,9 +485,9 @@ impl HomeHeader {
             .text_color(t.text)
             .cursor_default()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child("Arrastra la imagen arriba o abajo")
-            .child(Button::new("home-framing-cancel", "Cancelar").ghost().sm().on_click(cx.listener(|this, _, _, cx| this.end_framing(false, cx))))
-            .child(Button::new("home-framing-done", "Listo").primary().sm().on_click(cx.listener(|this, _, _, cx| this.end_framing(true, cx))));
+            .child(folio_i18n::tr!("shell-home-frame-hint"))
+            .child(Button::new("home-framing-cancel", folio_i18n::tr!("common-cancel")).ghost().sm().on_click(cx.listener(|this, _, _, cx| this.end_framing(false, cx))))
+            .child(Button::new("home-framing-done", folio_i18n::tr!("common-done")).primary().sm().on_click(cx.listener(|this, _, _, cx| this.end_framing(true, cx))));
         let layer = div()
             .id("home-framing")
             .track_focus(&self.focus)
@@ -516,7 +516,7 @@ impl HomeHeader {
 
     fn pencil(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let shown = (self.hovered || self.pop.is_open()) && self.framing.is_none();
-        let button = IconButton::new("home-customise", IconName::Pencil).tooltip("Personalizar").on_click(cx.listener(|this, _, _, cx| {
+        let button = IconButton::new("home-customise", IconName::Pencil).tooltip(folio_i18n::tr!("shell-home-customise")).on_click(cx.listener(|this, _, _, cx| {
             // A press outside the popover closes it, and the pencil is outside.
             if !std::mem::take(&mut this.pressed_open) {
                 this.open_pop(cx);
@@ -564,11 +564,11 @@ impl HomeHeader {
     }
 
     fn customiser(&self, cfg: &HomeHeaderPrefs, hour: f32, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        const WHERE: &str = "Folio guarda una copia en este equipo, sin cifrar y fuera de tus libretas.";
+        let where_: &'static str = folio_i18n::tr_static!("shell-home-image-stored");
         let title = |s: &'static str| div().text_size(t.text_meta).text_color(t.text_muted).child(s);
         let note = |s: &'static str| div().text_size(t.text_xs).text_color(t.text_faint).child(s);
         let copying = self.copying.is_some();
-        let pick = Button::new("home-image-pick", if copying { "Copiando la imagen…" } else if cfg.image.is_some() { "Cambiar…" } else { "Usar una imagen tuya…" })
+        let pick = Button::new("home-image-pick", if copying { folio_i18n::tr!("shell-home-image-copying") } else if cfg.image.is_some() { folio_i18n::tr!("shell-home-image-change") } else { folio_i18n::tr!("shell-home-image-own") })
             .outline()
             .sm()
             .icon(IconName::Image)
@@ -578,21 +578,21 @@ impl HomeHeader {
         if cfg.image.is_some() {
             // All of its height is seen: nothing to choose.
             let fits = self.image.is_some() && self.spare() < px(12.);
-            let frame = Button::new("home-image-frame", "Encuadrar")
+            let frame = Button::new("home-image-frame", folio_i18n::tr!("shell-home-frame"))
                 .outline()
                 .sm()
                 .disabled(fits || self.image.is_none())
                 .on_click(cx.listener(|this, _, window, cx| this.begin_framing(window, cx)));
-            let back = Button::new("home-image-none", "Volver al paisaje")
+            let back = Button::new("home-image-none", folio_i18n::tr!("shell-home-back-to-landscape"))
                 .ghost()
                 .sm()
                 .disabled(copying)
                 .on_click(cx.listener(|this, _, _, cx| this.change(|h| h.image = None, cx)));
             col = col
-                .child(title("Tu imagen"))
+                .child(title(folio_i18n::tr_static!("shell-home-your-image")))
                 .child(div().flex().flex_wrap().gap(t.space_2).child(frame).child(pick).child(back))
-                .when(fits, |d| d.child(note("Es tan ancha que ya se ve toda su altura: no hay nada que encuadrar.")))
-                .child(note(WHERE));
+                .when(fits, |d| d.child(note(folio_i18n::tr_static!("shell-home-nothing-to-frame"))))
+                .child(note(where_));
         } else {
             let mut scenes = div().grid().grid_cols(4).gap(t.space_1);
             for s in Scene::ALL {
@@ -606,18 +606,18 @@ impl HomeHeader {
                 let tile = Tile { id: format!("home-tint-{}", c.key()), look, label: c.label(), on: c == cfg.tint, big: false };
                 tints = tints.child(self.tile(tile, t, cx, move |h| h.tint = c));
             }
-            col = col.child(title("Escena")).child(scenes).child(title("Color")).child(tints).child(div().flex().child(pick)).child(note(WHERE));
+            col = col.child(title(folio_i18n::tr_static!("shell-home-scene"))).child(scenes).child(title(folio_i18n::tr_static!("shell-home-color"))).child(tints).child(div().flex().child(pick)).child(note(where_));
         }
         // The landscape's controls give way to the picture's, and back.
         let key = if cfg.image.is_some() { "home-pop-image" } else { "home-pop-scene" };
         let col = slide_in(col, key, t, Edge::Bottom, t.space_1, t.motion_base);
         let view = cx.entity();
         let says = if t.reduce_motion {
-            "Quieto: «Reducir movimiento» está puesto en Ajustes."
+            folio_i18n::tr_static!("shell-home-motion-still")
         } else if cfg.image.is_some() {
-            "La imagen sigue un poco al ratón."
+            folio_i18n::tr_static!("shell-home-motion-image")
         } else {
-            "El paisaje se mueve despacio y sigue un poco al ratón."
+            folio_i18n::tr_static!("shell-home-motion-landscape")
         };
         let motion = div()
             .flex()
@@ -627,7 +627,7 @@ impl HomeHeader {
             .pt(t.space_2)
             .border_t_1()
             .border_color(t.border)
-            .child(div().min_w_0().flex_1().flex().flex_col().child("Movimiento").child(note(says)))
+            .child(div().min_w_0().flex_1().flex().flex_col().child(folio_i18n::tr!("shell-home-motion")).child(note(says)))
             .child(
                 Switch::new("home-motion", cfg.motion && !t.reduce_motion)
                     .disabled(t.reduce_motion)

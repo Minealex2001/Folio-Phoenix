@@ -10,6 +10,7 @@
 //! locked and unlocked, so locking or unlocking never repeats a notification. Shown through
 //! `tray::notify` (Windows, macOS and Linux behind one interface).
 
+use folio_i18n::tr;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -62,20 +63,20 @@ fn hhmm(min: u32) -> String {
 fn body_of(mins: u32, start: Wall, all_day: bool, today: i64, location: &str) -> String {
     let when = if all_day {
         match start.day - today {
-            0 => "Hoy, todo el día".to_string(),
-            1 => "Mañana, todo el día".to_string(),
-            _ => format!("El {}, todo el día", folio_core::calendar::date::iso(start.day)),
+            0 => tr!("cal-alarms-allday-today"),
+            1 => tr!("cal-alarms-allday-tomorrow"),
+            _ => tr!("cal-alarms-allday-date", date = folio_core::calendar::date::iso(start.day)),
         }
     } else {
         let lead = match mins {
-            0 => "Ahora".to_string(),
-            m if m < 60 => format!("En {m} min"),
-            m if m % 60 == 0 && m < DAY_MIN => format!("En {} h", m / 60),
-            m if m < DAY_MIN => format!("En {} h {} min", m / 60, m % 60),
-            _ if start.day == today + 1 => "Mañana".to_string(),
-            _ => format!("El {}", folio_core::calendar::date::iso(start.day)),
+            0 => tr!("cal-alarms-now"),
+            m if m < 60 => tr!("cal-alarms-in-min", n = m),
+            m if m % 60 == 0 && m < DAY_MIN => tr!("cal-alarms-in-hours", n = m / 60),
+            m if m < DAY_MIN => tr!("cal-alarms-in-hours-min", h = m / 60, m = m % 60),
+            _ if start.day == today + 1 => tr!("common-tomorrow"),
+            _ => tr!("cal-alarms-on-date", date = folio_core::calendar::date::iso(start.day)),
         };
-        if mins == 0 { format!("{lead} · {}", hhmm(start.min)) } else { format!("{lead} · a las {}", hhmm(start.min)) }
+        if mins == 0 { format!("{lead} · {}", hhmm(start.min)) } else { tr!("cal-alarms-lead-at", lead = lead.as_str(), time = hhmm(start.min)) }
     };
     if location.trim().is_empty() { when } else { format!("{when} · {}", location.trim()) }
 }
@@ -84,20 +85,20 @@ fn body_of(mins: u32, start: Wall, all_day: bool, today: i64, location: &str) ->
 fn locked_text(mins: u32, start: Wall, all_day: bool, today: i64) -> (String, String) {
     if all_day {
         let day = match start.day - today {
-            0 => "hoy".to_string(),
-            1 => "mañana".to_string(),
-            _ => format!("el {}", folio_core::calendar::date::iso(start.day)),
+            0 => tr!("cal-alarms-day-today"),
+            1 => tr!("cal-alarms-day-tomorrow"),
+            _ => tr!("cal-alarms-day-date", date = folio_core::calendar::date::iso(start.day)),
         };
-        return ("Evento de todo el día".into(), format!("Tienes un evento {day}, todo el día"));
+        return (tr!("cal-alarms-locked-allday-title"), tr!("cal-alarms-locked-allday-body", day = day.as_str()));
     }
-    let title = format!("Evento a las {}", hhmm(start.min));
+    let title = tr!("cal-alarms-locked-event-at", time = hhmm(start.min));
     let body = match mins {
-        0 => "Tu evento empieza ahora".to_string(),
-        m if m < 60 => format!("Tienes un evento dentro de {m} min"),
-        m if m % 60 == 0 && m < DAY_MIN => format!("Tienes un evento dentro de {} h", m / 60),
-        m if m < DAY_MIN => format!("Tienes un evento dentro de {} h {} min", m / 60, m % 60),
-        _ if start.day == today + 1 => "Tienes un evento mañana".to_string(),
-        _ => format!("Tienes un evento el {}", folio_core::calendar::date::iso(start.day)),
+        0 => tr!("cal-alarms-locked-now"),
+        m if m < 60 => tr!("cal-alarms-locked-in-min", n = m),
+        m if m % 60 == 0 && m < DAY_MIN => tr!("cal-alarms-locked-in-hours", n = m / 60),
+        m if m < DAY_MIN => tr!("cal-alarms-locked-in-hours-min", h = m / 60, m = m % 60),
+        _ if start.day == today + 1 => tr!("cal-alarms-locked-tomorrow"),
+        _ => tr!("cal-alarms-locked-date", date = folio_core::calendar::date::iso(start.day)),
     };
     (title, body)
 }
@@ -139,18 +140,18 @@ pub fn tasks_due_between(tasks: &[TaskAlarm], after_ms: i64, until_ms: i64, toda
             continue;
         }
         let when = match t.day - today {
-            0 => "hoy".to_string(),
-            1 => "mañana".to_string(),
-            _ => format!("el {}", folio_core::calendar::date::iso(t.day)),
+            0 => tr!("cal-alarms-day-today"),
+            1 => tr!("cal-alarms-day-tomorrow"),
+            _ => tr!("cal-alarms-day-date", date = folio_core::calendar::date::iso(t.day)),
         };
         let (title, body) = match (redact, t.min) {
-            (true, Some(m)) => (format!("Tarea a las {}", hhmm(m)), "Tienes una tarea que vence ahora".to_string()),
-            (true, None) => ("Tarea para hoy".to_string(), format!("Tienes una tarea que vence {when}")),
+            (true, Some(m)) => (tr!("cal-alarms-task-at", time = hhmm(m)), tr!("cal-alarms-task-due-now")),
+            (true, None) => (tr!("cal-alarms-task-today"), tr!("cal-alarms-task-due-when", when = when.as_str())),
             (false, m) => {
-                let title = if t.title.trim().is_empty() { "Tarea sin título".to_string() } else { t.title.trim().to_string() };
+                let title = if t.title.trim().is_empty() { tr!("cal-alarms-task-untitled") } else { t.title.trim().to_string() };
                 let head = match m {
-                    Some(m) => format!("Vence ahora · {}", hhmm(m)),
-                    None => format!("Vence {when}"),
+                    Some(m) => tr!("cal-alarms-due-now", time = hhmm(m)),
+                    None => tr!("cal-alarms-due-when", when = when.as_str()),
                 };
                 (title, if t.page.trim().is_empty() { head } else { format!("{head} · {}", t.page.trim()) })
             }
@@ -189,7 +190,7 @@ pub fn due_between(
                     let (title, body) = if redact {
                         locked_text(m, o.start, o.all_day, today)
                     } else {
-                        let title = if data.title.trim().is_empty() { "Evento sin título".into() } else { data.title.trim().to_string() };
+                        let title = if data.title.trim().is_empty() { tr!("cal-alarms-event-untitled") } else { data.title.trim().to_string() };
                         (title, body_of(m, o.start, o.all_day, today, &data.location))
                     };
                     out.push(Due { key: format!("{id}:{}:{m}", o.start.to_ms()), at_ms: at, title, body });

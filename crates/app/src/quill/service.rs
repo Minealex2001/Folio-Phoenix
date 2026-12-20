@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use folio_i18n::tr;
 use folio_llm::{CancelToken, Egress, ErrorKind, LlmError, ProviderKind, Region};
 use folio_quill::{Citation, OpenPage, Turn};
 use folio_ui::motion::Presence;
@@ -342,13 +343,13 @@ pub fn debug_env(name: &str) -> Option<String> {
 
 impl QuillHub {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input_panel = cx.new(|cx| TextArea::new("quill-input-panel", "Pregunta o pide algo a tu libreta… (@ para añadir páginas)", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare().accept_pastes());
-        let input_full = cx.new(|cx| TextArea::new("quill-input-full", "Pregunta o pide lo que quieras a tu libreta… (@ para añadir páginas)", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare().accept_pastes());
-        let conv_query = cx.new(|cx| TextField::plain("quill-conv-search", "Buscar conversaciones", cx).icon(folio_ui::IconName::Search).max_chars(80));
-        let rename_field = cx.new(|cx| TextField::plain("quill-rename", "Nombre de la conversación", cx).max_chars(120));
-        let key_field = cx.new(|cx| TextField::secret("quill-key", "Pega aquí tu clave", cx).max_chars(400));
+        let input_panel = cx.new(|cx| TextArea::new("quill-input-panel", &tr!("quillset-service-input-panel"), cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare().accept_pastes());
+        let input_full = cx.new(|cx| TextArea::new("quill-input-full", &tr!("quillset-service-input-full"), cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare().accept_pastes());
+        let conv_query = cx.new(|cx| TextField::plain("quill-conv-search", &tr!("quillset-service-search-conversations"), cx).icon(folio_ui::IconName::Search).max_chars(80));
+        let rename_field = cx.new(|cx| TextField::plain("quill-rename", &tr!("quillset-service-conversation-name"), cx).max_chars(120));
+        let key_field = cx.new(|cx| TextField::secret("quill-key", &tr!("quillset-service-paste-key"), cx).max_chars(400));
         let url_field = cx.new(|cx| TextField::plain("quill-url", "https://…", cx).max_chars(300));
-        let ghe_field = cx.new(|cx| TextField::plain("quill-ghe", "empresa.ghe.com", cx).max_chars(260));
+        let ghe_field = cx.new(|cx| TextField::plain("quill-ghe", &tr!("quillset-service-ghe-placeholder"), cx).max_chars(260));
         let conns = super::connections::ConnUi::new(cx);
         let subs = vec![
             cx.subscribe(&url_field, |this, _, ev: &FieldEvent, cx| match ev {
@@ -465,13 +466,13 @@ impl QuillHub {
         let Some(nb) = self.nb.clone() else { return };
         let parent = self.open_page.as_ref().map(|p| p.page_id.clone());
         crate::diag::info("quill: web: saving a cited page", &[("site", crate::diag::text(folio_quill::web::site(&url))), ("under_open_page", parent.is_some().into())]);
-        cx.emit(QuillEvent::Toast { message: "Guardando la web como página…".into(), error: false });
+        cx.emit(QuillEvent::Toast { message: tr!("quillset-service-saving-web"), error: false });
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { crate::web_save::save_web_page(&nb.writer, parent.as_deref(), &url, &|| false) }).await;
             this.update(cx, |_, cx| match r {
                 Ok(s) => {
                     cx.emit(QuillEvent::Changed { page_id: None, tree_changed: true });
-                    cx.emit(QuillEvent::PageSaved { message: format!("Guardada como página: «{}»", s.title), page_id: s.id });
+                    cx.emit(QuillEvent::PageSaved { message: tr!("quillset-service-saved-page", title = s.title.as_str()), page_id: s.id });
                 }
                 Err(m) => cx.emit(QuillEvent::Toast { message: m, error: true }),
             })
@@ -755,7 +756,7 @@ impl QuillHub {
         }
         let task = self.chat_task(surface);
         let (Some(kind), Some(setup)) = (super::learn::task_kind(&self.prefs, task), backend::ProviderSetup::for_task(&self.prefs, task)) else {
-            cx.emit(QuillEvent::Toast { message: format!("«{}» está desactivado en Ajustes › Quill.", task.label()), error: false });
+            cx.emit(QuillEvent::Toast { message: tr!("quillset-service-task-off", task = task.label()), error: false });
             return false;
         };
         if needs_consent(kind) && !self.prefs.has_consent(kind) {
@@ -774,7 +775,7 @@ impl QuillHub {
             id,
             question,
             text: String::new(),
-            state: TurnState::Working("Buscando en la libreta…".into()),
+            state: TurnState::Working(tr!("quillset-service-searching")),
             sent: Sent::default(),
             stored: false,
             acts: Default::default(),
@@ -808,7 +809,7 @@ impl QuillHub {
         }
         let task = self.chat_task(surface);
         let (Some(kind), Some(setup)) = (super::learn::task_kind(&self.prefs, task), backend::ProviderSetup::for_task(&self.prefs, task)) else {
-            cx.emit(QuillEvent::Toast { message: format!("«{}» está desactivado en Ajustes › Quill.", task.label()), error: false });
+            cx.emit(QuillEvent::Toast { message: tr!("quillset-service-task-off", task = task.label()), error: false });
             return;
         };
         let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) else { return };
@@ -820,7 +821,7 @@ impl QuillHub {
             return;
         }
         t.text.clear();
-        t.state = TurnState::Working("Buscando en la libreta…".into());
+        t.state = TurnState::Working(tr!("quillset-service-searching"));
         t.sent = Sent { usage: std::mem::take(&mut t.sent.usage), ..Sent::default() };
         t.acts = Default::default();
         self.run_turn(turn, surface, cx);
@@ -915,7 +916,7 @@ impl QuillHub {
         let Some(mut setup) = backend::ProviderSetup::for_task(&self.prefs, task) else {
             // No provider (the gate cards show the set-up); never a stand-in.
             if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
-                t.state = TurnState::Failed { kind: ErrorKind::ModelNotFound, message: "No hay ningún proveedor elegido.".into(), provider: None };
+                t.state = TurnState::Failed { kind: ErrorKind::ModelNotFound, message: tr!("quillset-service-no-provider"), provider: None };
             }
             cx.notify();
             return;
@@ -1125,9 +1126,9 @@ impl QuillHub {
         if finished.is_some() {
             for (id, limit) in self.prefs.usage_limits.clone() {
                 if let Some(used) = super::usage::limit_passed(&id, limit) {
-                    let name = self.prefs.connection(&id).map(|c| c.display_name()).unwrap_or_else(|| "esta conexión".into());
+                    let name = self.prefs.connection(&id).map(|c| c.display_name()).unwrap_or_else(|| tr!("quillset-service-this-connection"));
                     crate::diag::info("quill: usage limit passed", &[("limit", limit.into()), ("month_tokens", used.into())]);
-                    cx.emit(QuillEvent::Toast { message: format!("Has pasado de {} tokens este mes en {name}. Quill sigue funcionando; puedes cambiar el aviso en Ajustes › Quill › Consumo.", super::context::thousands(limit as usize)), error: false });
+                    cx.emit(QuillEvent::Toast { message: tr!("quillset-service-limit-passed", tokens = super::context::thousands(limit as usize), name = name.as_str()), error: false });
                 }
             }
         }
@@ -1218,7 +1219,7 @@ impl QuillHub {
                 }
                 Err(e) => {
                     crate::diag::error("quill: could not save the question in the notebook", &[("phase", "save".into()), ("error", crate::diag::err(&e))]);
-                    cx.emit(QuillEvent::Toast { message: "No se pudo guardar la conversación en la libreta.".into(), error: true });
+                    cx.emit(QuillEvent::Toast { message: tr!("quillset-service-save-failed"), error: true });
                 }
             })
             .ok();
@@ -1258,7 +1259,7 @@ impl QuillHub {
                 }
                 Err(e) => {
                     crate::diag::error("quill: could not save the answer in the notebook", &[("phase", "save".into()), ("turn", turn.into()), ("error", crate::diag::err(&e))]);
-                    cx.emit(QuillEvent::Toast { message: "No se pudo guardar la conversación en la libreta.".into(), error: true });
+                    cx.emit(QuillEvent::Toast { message: tr!("quillset-service-save-failed"), error: true });
                 }
             })
             .ok();
@@ -1378,7 +1379,7 @@ impl QuillHub {
                         }
                         this.scroll_to_end();
                     }
-                    Err(e) => cx.emit(QuillEvent::Toast { message: format!("No se pudo abrir la conversación: {e:#}"), error: true }),
+                    Err(e) => cx.emit(QuillEvent::Toast { message: tr!("quillset-service-open-failed", error = format!("{e:#}")), error: true }),
                 }
                 cx.notify();
             })
@@ -1417,7 +1418,7 @@ impl QuillHub {
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
                 this.update(cx, |this, cx| {
-                    cx.emit(QuillEvent::Toast { message: format!("No se pudo renombrar: {e:#}"), error: true });
+                    cx.emit(QuillEvent::Toast { message: tr!("quillset-service-rename-failed", error = format!("{e:#}")), error: true });
                     this.load_convs(cx);
                 })
                 .ok();
@@ -1463,8 +1464,8 @@ impl QuillHub {
             let res = task.await;
             this.update(cx, |this, cx| {
                 match res {
-                    Ok(()) => cx.emit(QuillEvent::Toast { message: "Conversación borrada.".into(), error: false }),
-                    Err(e) => cx.emit(QuillEvent::Toast { message: format!("No se pudo borrar la conversación: {e:#}"), error: true }),
+                    Ok(()) => cx.emit(QuillEvent::Toast { message: tr!("quillset-service-deleted"), error: false }),
+                    Err(e) => cx.emit(QuillEvent::Toast { message: tr!("quillset-service-delete-failed", error = format!("{e:#}")), error: true }),
                 }
                 this.load_convs(cx);
             })
@@ -1628,9 +1629,9 @@ impl QuillHub {
             let res = task.await;
             this.update(cx, |this, cx| {
                 if let Err(e) = res {
-                    cx.emit(QuillEvent::Toast { message: format!("No se pudo reconstruir el índice: {e:#}"), error: true });
+                    cx.emit(QuillEvent::Toast { message: tr!("quillset-service-reindex-failed", error = format!("{e:#}")), error: true });
                 } else {
-                    cx.emit(QuillEvent::Toast { message: "El índice se está reconstruyendo en segundo plano.".into(), error: false });
+                    cx.emit(QuillEvent::Toast { message: tr!("quillset-service-reindexing"), error: false });
                 }
                 this.start_indexer(cx);
                 cx.notify();
@@ -1706,27 +1707,23 @@ pub fn recommended(kind: ProviderKind) -> bool {
 pub fn provider_note(kind: ProviderKind, region: Option<Region>) -> Option<&'static str> {
     Some(match (kind, region) {
         // https://docs.mistral.ai/studio-api/regional-inference (regional inference billed at 1.1×)
-        (ProviderKind::Mistral, Some(Region::Eu)) => "Empresa europea. Responde desde servidores en la UE (Mistral cobra un 10 % más).",
-        (ProviderKind::Mistral, _) => "Empresa europea; con la región global no garantiza dónde se procesa.",
+        (ProviderKind::Mistral, Some(Region::Eu)) => folio_i18n::tr_static!("quillset-note-mistral-eu"),
+        (ProviderKind::Mistral, _) => folio_i18n::tr_static!("quillset-note-mistral-global"),
         // https://developers.openai.com/api/docs/guides/data-residency
-        (ProviderKind::OpenAi, Some(Region::Eu)) => "Procesa y guarda en Europa. Necesita una clave de un proyecto con residencia en Europa.",
-        (ProviderKind::OpenAi, _) => "Con la región global no garantiza dónde se procesa.",
+        (ProviderKind::OpenAi, Some(Region::Eu)) => folio_i18n::tr_static!("quillset-note-openai-eu"),
+        (ProviderKind::OpenAi, _) => folio_i18n::tr_static!("quillset-note-openai-global"),
         // https://platform.claude.com/docs/en/manage-claude/data-residency; Gemini API terms; dev.meta.ai: no EU
         // option, and no promise of where it is processed.
-        (ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Meta, _) => NO_EU_MAY,
+        (ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Meta, _) => folio_i18n::tr_static!("quillset-note-no-eu-may"),
         // https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html: «we directly collect, process and
         // store your Personal Data in People's Republic of China».
-        (ProviderKind::DeepSeek, _) => NO_EU_CHINA,
+        (ProviderKind::DeepSeek, _) => folio_i18n::tr_static!("quillset-note-no-eu-china"),
         // https://docs.github.com/en/copilot/how-tos/copilot-cli: the questions go to GitHub, with the user's licence;
         // `copilot help billing`: each one uses AI credits or premium requests.
-        (ProviderKind::Copilot, _) => COPILOT_NOTE,
+        (ProviderKind::Copilot, _) => folio_i18n::tr_static!("quillset-note-copilot"),
         _ => return None,
     })
 }
-
-const COPILOT_NOTE: &str = "Va a GitHub con tu licencia de Copilot: cada pregunta gasta créditos o peticiones premium de tu cuenta o de tu empresa. No garantiza que se procese en la UE.";
-const NO_EU_MAY: &str = "No tiene versión para la Unión Europea: tus preguntas y lo que Quill lea pueden procesarse fuera de la UE.";
-const NO_EU_CHINA: &str = "No tiene versión para la Unión Europea: tus preguntas y lo que Quill lea se procesan y se guardan en China.";
 
 /// The visible notice for a cloud provider with no EU option (shown in the set-up flow and Ajustes).
 pub fn no_eu_notice(kind: ProviderKind) -> Option<&'static str> {
@@ -1741,6 +1738,11 @@ pub fn eu_key_refused(kind: ProviderKind, url: &str, err: ErrorKind) -> bool {
 
 pub const EU_KEY_REFUSED: &str =
     "Esta clave no es de un proyecto de OpenAI con residencia en Europa. Crea uno con residencia en Europa o cambia a la región Global.";
+
+/// [`EU_KEY_REFUSED`] in the interface language (use this one for anything shown on screen).
+pub fn eu_key_refused_text() -> &'static str {
+    folio_i18n::tr_static!("quillset-eu-key-refused")
+}
 
 /// What the egress line can say about an endpoint: the region of an official address, or the host of the
 /// user's own address (never a region for it). Only for providers with a key.
@@ -1767,8 +1769,8 @@ pub fn region_suffix(region: Option<Region>) -> String {
 /// A model as people read it: the catalogue's name for Folio's engine («Qwen3.5 0.8B»), the id otherwise.
 pub fn model_display(kind: ProviderKind, model: &str) -> String {
     match kind {
-        ProviderKind::Embedded => folio_llm::catalog::by_id(model).map(|m| m.name.to_string()).unwrap_or_else(|| model.to_string()),
-        ProviderKind::Copilot if model == folio_llm::acp::DEFAULT_MODEL => "El de Copilot por defecto".to_string(),
+        ProviderKind::Embedded => folio_llm::catalog::by_id(model).map(|m| m.name_text()).unwrap_or_else(|| model.to_string()),
+        ProviderKind::Copilot if model == folio_llm::acp::DEFAULT_MODEL => tr!("quillset-service-copilot-default-model"),
         _ => model.to_string(),
     }
 }
@@ -1934,7 +1936,7 @@ fn ask_thread(
     if cancel.is_cancelled() {
         return fail("provider", LlmError::cancelled());
     }
-    send(AskMsg::Step("Buscando en la libreta…".into()));
+    send(AskMsg::Step(tr!("quillset-service-searching")));
     let embedder = if embed { engine.embedder() } else { None };
     let t_retrieve = std::time::Instant::now();
     let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &attached, &setup, &cancel) {
@@ -1994,7 +1996,7 @@ fn ask_thread(
             return fail("prompt", e);
         }
         folio_quill::budget::Plan::Compact { fold, sources: keep } => {
-            send(AskMsg::Step(super::context::COMPACTING.into()));
+            send(AskMsg::Step(super::context::compacting()));
             let fold = fold.min(titled.len());
             let t_compact = std::time::Instant::now();
             crate::diag::info("quill: compacting the chat", &[("turn", turn.into()), ("turns_to_summarize", fold.into()), ("already_summarized", covers.into()), ("has_summary", summary.is_some().into()), ("provider", provider.kind().id().into())]);
@@ -2015,9 +2017,9 @@ fn ask_thread(
     let sources_tokens: usize = sources.iter().map(|s| folio_quill::budget::tokens(&folio_quill::prompt::source_element(s, true))).sum();
     send(AskMsg::Sent(Sent { passages: sources.len(), from_open_page: sources.iter().any(|s| s.from_open_page), sources_tokens, with_summary: summary.is_some(), compacted, usage: Default::default() }));
     match sources.first() {
-        Some(s) if sources.len() == 1 => send(AskMsg::Step(format!("Leyendo «{}»", s.title))),
-        Some(_) => send(AskMsg::Step(format!("Leyendo {} fragmentos de la libreta", sources.len()))),
-        None => send(AskMsg::Step("No encuentro nada sobre eso en la libreta".into())),
+        Some(s) if sources.len() == 1 => send(AskMsg::Step(tr!("quillset-service-reading-one", title = s.title.as_str()))),
+        Some(_) => send(AskMsg::Step(tr!("quillset-service-reading-many", count = sources.len()))),
+        None => send(AskMsg::Step(tr!("quillset-service-nothing-found"))),
     }
     // Time to the first token and to the whole answer, for the log (numbers only, never text).
     let t0 = std::time::Instant::now();
@@ -2038,7 +2040,7 @@ fn ask_thread(
     let mut research: Option<folio_quill::web::Research> = None;
     let native_flag = web.native.is_some() && setup.kind != folio_llm::ProviderKind::Gemini;
     if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini {
-        let _ = htx.unbounded_send(super::host::HostMsg::Event(folio_quill::agent::AgentEvent::ToolStarted { call_id: "native-search".into(), tool: "native-search".into(), summary: format!("Buscando en la web con {}", web.native.as_deref().unwrap_or("")) }));
+        let _ = htx.unbounded_send(super::host::HostMsg::Event(folio_quill::agent::AgentEvent::ToolStarted { call_id: "native-search".into(), tool: "native-search".into(), summary: tr!("quillset-service-web-search", provider = web.native.as_deref().unwrap_or("")) }));
         let r = folio_quill::web::research(provider.as_ref(), &question, &cancel);
         let ok = r.is_ok();
         match r {
@@ -2050,7 +2052,7 @@ fn ask_thread(
             Ok(_) => {}
             Err(e) => crate::diag::warn("quill: web: provider search failed", &[("turn", turn.into()), ("provider", setup.kind.id().into()), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into())]),
         }
-        let _ = htx.unbounded_send(super::host::HostMsg::Event(folio_quill::agent::AgentEvent::ToolFinished { call_id: "native-search".into(), ok, summary: if ok { "Hecho".into() } else { "No se pudo buscar".into() } }));
+        let _ = htx.unbounded_send(super::host::HostMsg::Event(folio_quill::agent::AgentEvent::ToolFinished { call_id: "native-search".into(), ok, summary: if ok { folio_i18n::tr!("common-done") } else { folio_i18n::tr!("quillset-search-failed") } }));
     }
     let chat_host = super::host::ChatHost {
         db: db.clone(),
@@ -2154,8 +2156,8 @@ mod tests {
         assert!(provider_note(ProviderKind::OpenAi, Some(Region::Eu)).unwrap().contains("residencia en Europa"));
         assert!(!provider_note(ProviderKind::OpenAi, Some(Region::Global)).unwrap().contains("Europa"));
         for k in [ProviderKind::Anthropic, ProviderKind::Gemini, ProviderKind::Meta] {
-            assert_eq!(provider_note(k, None), Some(NO_EU_MAY));
-            assert_eq!(no_eu_notice(k), Some(NO_EU_MAY));
+            assert_eq!(provider_note(k, None), Some(folio_i18n::tr_static!("quillset-note-no-eu-may")));
+            assert_eq!(no_eu_notice(k), Some(folio_i18n::tr_static!("quillset-note-no-eu-may")));
         }
         assert!(no_eu_notice(ProviderKind::DeepSeek).unwrap().contains("China"));
         assert_eq!(no_eu_notice(ProviderKind::Mistral), None);

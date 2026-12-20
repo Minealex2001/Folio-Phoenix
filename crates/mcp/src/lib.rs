@@ -222,13 +222,13 @@ impl fmt::Display for StartError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StartError::PortInUse(p) => {
-                write!(f, "El puerto {p} ya lo está usando otra aplicación. Ciérrala o elige otro puerto.")
+                write!(f, "{}", folio_i18n::tr!("net-mcp-port-in-use", port = p.to_string()))
             }
             StartError::PortNotAllowed(p) => {
-                write!(f, "El sistema no deja usar el puerto {p}. Elige otro puerto.")
+                write!(f, "{}", folio_i18n::tr!("net-mcp-port-not-allowed", port = p.to_string()))
             }
-            StartError::InvalidToken => write!(f, "El token de acceso no es válido. Genera uno nuevo."),
-            StartError::Io(e) => write!(f, "No se pudo abrir el servidor MCP: {e}"),
+            StartError::InvalidToken => write!(f, "{}", folio_i18n::tr!("net-mcp-bad-token")),
+            StartError::Io(e) => write!(f, "{}", folio_i18n::tr!("net-mcp-server-open", why = e.to_string())),
         }
     }
 }

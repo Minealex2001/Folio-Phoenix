@@ -5,6 +5,7 @@
 //! models and where each one sends, and «No usar». Memory lists only models of this computer. The data is
 //! `prefs.rs` (`QuillPrefs::tasks`, `task_target`); every job asks `ProviderSetup::for_task`.
 
+use folio_i18n::tr;
 use folio_llm::ProviderKind;
 use folio_ui::forms::{SettingsGroup, SettingsRow, SettingsSection};
 use folio_ui::motion::{fade_in, replay_id};
@@ -20,9 +21,9 @@ use super::service::{QuillEvent, QuillHub};
 /// «modelo · conexión» of a target.
 fn target_label(c: &Connection, model: &str) -> String {
     let m = super::service::model_display(c.kind, model);
-    let m = if m.trim().is_empty() { "modelo de prueba".to_string() } else { short_model(&m) };
+    let m = if m.trim().is_empty() { tr!("quillset-tasks-test-model") } else { short_model(&m) };
     let name = match (c.kind, super::backend::fake_as()) {
-        (ProviderKind::Fake, Some(k)) => format!("{} · prueba", k.label()),
+        (ProviderKind::Fake, Some(k)) => tr!("quillset-conn-test-name", name = k.label()),
         _ => c.display_name(),
     };
     format!("{m} · {name}")
@@ -54,8 +55,8 @@ pub fn shown_choice(p: &QuillPrefs, t: Task, engine: &[String]) -> TaskChoice {
 }
 
 /// The words of «No usar» for a task.
-fn off_label(t: Task) -> &'static str {
-    if t == Task::Memory { "No aprender" } else { "No usar" }
+fn off_label(t: Task) -> String {
+    if t == Task::Memory { tr!("quillset-tasks-dont-learn") } else { tr!("quillset-tasks-dont-use") }
 }
 
 impl QuillHub {
@@ -75,21 +76,21 @@ impl QuillHub {
         let chat_local = p.task_target_with(Task::Chat, &engine).is_some_and(|(c, _)| is_local_connection(&c));
         let memory_same = p.task_choice_with(Task::Memory, &engine) == TaskChoice::SameAsChat;
         let done = all_chat && (memory_same || !chat_local);
-        let apply = Button::new("quill-task-all", "Usar el modelo del chat en todo")
+        let apply = Button::new("quill-task-all", tr!("quillset-tasks-use-chat-all"))
             .sm()
             .outline()
             .icon(IconName::Layers)
             .disabled(done || !p.configured())
             .on_click(cx.listener(|this, _, _, cx| this.tasks_follow_chat(cx)));
         let menu = self.render_task_menu(t, cx);
-        SettingsSection::new("Qué usa cada cosa")
+        SettingsSection::new(tr!("quillset-tasks-section"))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(t.space_3)
                     .w_full()
-                    .child(div().text_size(t.text_sm).text_color(t.text_muted).child("Cada cosa puede usar su propio modelo: por ejemplo, las reuniones en este equipo y el chat con tu clave. Si no eliges, sigue al chat."))
+                    .child(div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-tasks-section-desc")))
                     .child(group)
                     .child(div().flex().child(apply))
                     .children(menu),
@@ -102,9 +103,9 @@ impl QuillHub {
         let choice = shown_choice(p, task, engine);
         let target = p.task_target_with(task, engine);
         let (label, icon) = match (&choice, &target) {
-            (TaskChoice::Off, _) if task == Task::Chat => ("Sin modelo".to_string(), IconName::Sparkles),
-            (TaskChoice::Off, _) => (off_label(task).to_string(), IconName::CircleX),
-            (TaskChoice::SameAsChat, _) => ("Igual que el chat".to_string(), IconName::MessageSquare),
+            (TaskChoice::Off, _) if task == Task::Chat => (tr!("quillset-tasks-no-model"), IconName::Sparkles),
+            (TaskChoice::Off, _) => (off_label(task), IconName::CircleX),
+            (TaskChoice::SameAsChat, _) => (tr!("quillset-tasks-same-as-chat"), IconName::MessageSquare),
             (TaskChoice::Use(a), Some((c, _))) => (target_label(c, &a.model), kind_icon(effective_kind_of(c))),
             (TaskChoice::Use(a), None) => (a.model.clone(), IconName::Sparkles),
         };
@@ -134,7 +135,7 @@ impl QuillHub {
                     .flex_none()
                     .text_size(t.text_2xs)
                     .text_color(if local { t.text_faint } else { t.warning })
-                    .child(if local { "En este equipo" } else { "Sale del equipo" })
+                    .child(if local { tr!("quillset-tasks-local") } else { tr!("quillset-tasks-leaves") })
             }))
             .child(Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(t.icon_xs).color(t.text_faint))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.toggle_task_menu(ev, task, cx)))
@@ -149,7 +150,7 @@ impl QuillHub {
         let choice = shown_choice(p, task, engine);
         let el: AnyElement = if task == Task::Memory {
             let none = p.local_models(engine).is_empty();
-            let mut col = div().flex().flex_col().gap(t.space_1_5).child(small("Solo modelos de este equipo: lo que Quill aprende nunca sale de él.".into()));
+            let mut col = div().flex().flex_col().gap(t.space_1_5).child(small(tr!("quillset-tasks-memory-local-only")));
             if none {
                 col = col.child(
                     div()
@@ -157,8 +158,8 @@ impl QuillHub {
                         .flex_wrap()
                         .items_center()
                         .gap(t.space_2)
-                        .child(div().flex().items_center().gap(t.space_1).text_size(t.text_xs).text_color(t.warning).child(Icon::new(IconName::TriangleAlert).size(t.icon_xs).color(t.warning)).child("Necesita un modelo local"))
-                        .child(Button::new("quill-task-mem-add", "Añadir un modelo de este equipo").sm().ghost().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.open_add_connection(cx)))),
+                        .child(div().flex().items_center().gap(t.space_1).text_size(t.text_xs).text_color(t.warning).child(Icon::new(IconName::TriangleAlert).size(t.icon_xs).color(t.warning)).child(tr!("quillset-tasks-needs-local")))
+                        .child(Button::new("quill-task-mem-add", tr!("quillset-tasks-add-local")).sm().ghost().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.open_add_connection(cx)))),
                 );
             }
             col.into_any_element()
@@ -169,14 +170,14 @@ impl QuillHub {
                 .items_center()
                 .gap(t.space_1)
                 .child(Icon::new(IconName::Cloud).size(t.icon_xs).color(t.warning))
-                .child(small(format!("Las reuniones se envían a {} cuando lo pidas; nunca solas.", k.label())))
+                .child(small(tr!("quillset-tasks-meetings-sent", name = k.label())))
                 .into_any_element()
         } else if choice == TaskChoice::Off && task != Task::Chat {
-            small("Desactivado: sus botones lo dicen y no se envía nada.".into()).into_any_element()
+            small(tr!("quillset-tasks-off-note")).into_any_element()
         } else if choice == TaskChoice::SameAsChat
             && let Some((c, m)) = &target
         {
-            small(format!("Ahora: {}", target_label(c, m))).into_any_element()
+            small(tr!("quillset-tasks-now", target = target_label(c, m))).into_any_element()
         } else {
             return None;
         };
@@ -216,7 +217,7 @@ impl QuillHub {
         let c2 = choice.clone();
         self.change_prefs(|p| ok = p.set_task(task, c2), cx);
         if !ok {
-            cx.emit(QuillEvent::Toast { message: "La memoria solo puede usar un modelo de este equipo.".into(), error: true });
+            cx.emit(QuillEvent::Toast { message: tr!("quillset-tasks-memory-local-error"), error: true });
             return;
         }
         self.conns.task_epoch += 1;
@@ -243,12 +244,12 @@ impl QuillHub {
         );
         self.conns.task_epoch += 1;
         let message = if chat_local {
-            "Todo usa ahora el modelo del chat.".to_string()
+            tr!("quillset-tasks-all-chat")
         } else {
             let mem = self.prefs.task_target(Task::Memory).map(|(c, m)| target_label(&c, &m));
             match mem {
-                Some(m) => format!("Todo usa ahora el modelo del chat, salvo la memoria, que sigue con {m}: el del chat sale del equipo."),
-                None => "Todo usa ahora el modelo del chat, salvo la memoria: el del chat sale del equipo y la memoria solo aprende en este equipo.".to_string(),
+                Some(m) => tr!("quillset-tasks-all-chat-except-memory", model = m.as_str()),
+                None => tr!("quillset-tasks-all-chat-no-memory"),
             }
         };
         cx.emit(QuillEvent::Toast { message, error: false });
@@ -287,21 +288,21 @@ impl QuillHub {
         let mut list = div().id("quill-task-list").flex().flex_col().max_h(px(360.)).overflow_y_scroll();
         if task != Task::Chat && !task.local_only() {
             let on = chosen == TaskChoice::SameAsChat;
-            let now = p.task_target_with(Task::Chat, &engine).map(|(c, m)| target_label(&c, &m)).unwrap_or_else(|| "sin modelo".into());
+            let now = p.task_target_with(Task::Chat, &engine).map(|(c, m)| target_label(&c, &m)).unwrap_or_else(|| tr!("quillset-tasks-no-model-lower"));
             list = list.child(
                 row("quill-task-same".into(), on)
                     .px(t.space_2)
                     .child(Icon::new(IconName::MessageSquare).size(t.icon_sm).color(t.text_secondary))
-                    .child(div().flex_1().min_w_0().truncate().child(format!("Igual que el chat ({now})")))
+                    .child(div().flex_1().min_w_0().truncate().child(tr!("quillset-tasks-same-as-chat-now", now = now.as_str())))
                     .children(check(on, "quill-task-same-c".into()))
                     .on_click(cx.listener(move |this, _, _, cx| this.choose_task(task, TaskChoice::SameAsChat, cx))),
             );
         }
         if groups.is_empty() {
             list = list.child(div().px(t.space_2).py(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(if task.local_only() {
-                "Necesita un modelo local: no hay ninguno en este equipo."
+                tr!("quillset-tasks-needs-local-none")
             } else {
-                "Aún no hay ningún modelo. Añade una conexión para empezar."
+                tr!("quillset-conn-none")
             }));
         }
         for (gi, g) in groups.into_iter().enumerate() {
@@ -318,7 +319,7 @@ impl QuillHub {
                     .pb(t.space_1)
                     .child(Icon::new(kind_icon(shown_kind)).size(t.icon_xs).color(t.text_faint))
                     .child(div().flex_1().min_w_0().truncate().text_size(t.text_xs).font_weight(FontWeight::SEMIBOLD).text_color(t.text_muted).child(g.title.clone()))
-                    .child(div().flex_none().text_size(t.text_2xs).text_color(if local { t.text_faint } else { t.warning }).child(if local { "En este equipo" } else { "Sale del equipo" })),
+                    .child(div().flex_none().text_size(t.text_2xs).text_color(if local { t.text_faint } else { t.warning }).child(if local { tr!("quillset-tasks-local") } else { tr!("quillset-tasks-leaves") })),
             );
             for (mi, m) in g.models.iter().enumerate() {
                 let on = matches!(&chosen, TaskChoice::Use(a) if a.connection == g.connection && &a.model == m);
@@ -346,7 +347,7 @@ impl QuillHub {
         }
         let mut card = Popover::new().width(px(340.)).padding(t.space_1).child(list);
         if task.local_only() {
-            card = card.child(div().px(t.space_2).pt(t.space_1).pb(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child("Solo modelos de este equipo."));
+            card = card.child(div().px(t.space_2).pt(t.space_1).pb(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-tasks-local-only")));
         }
         if p.local_models(&engine).is_empty() && task.local_only() {
             card = card.child(
@@ -362,7 +363,7 @@ impl QuillHub {
                     .text_size(t.text_sm)
                     .hover(|s| s.bg(t.surface_raised_hover))
                     .child(Icon::new(IconName::Plus).size(t.icon_md).color(t.text_secondary))
-                    .child("Añadir un modelo de este equipo…")
+                    .child(tr!("quillset-tasks-add-local-menu"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.close_task_menu(cx);
                         this.open_add_connection(cx);

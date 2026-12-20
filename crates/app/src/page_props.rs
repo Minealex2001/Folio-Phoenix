@@ -8,6 +8,7 @@
 //! first time the properties are saved they move into `properties` and `tags` is removed
 //! (`HeaderMeta::legacy_tags`). Nothing is lost: if both exist (a save half done), they are merged.
 
+use folio_i18n::tr;
 use serde_json::{Map, Value, json};
 
 use crate::clock::{DAY_MS, short_date};
@@ -60,14 +61,14 @@ impl PropType {
     /// Spanish name (menus and the default name of a new property).
     pub fn label(self) -> &'static str {
         match self {
-            PropType::Text => "Texto",
-            PropType::Number => "Número",
-            PropType::Date => "Fecha",
-            PropType::Select => "Selección",
-            PropType::Status => "Estado",
+            PropType::Text => folio_i18n::tr_static!("editor-header-type-text"),
+            PropType::Number => folio_i18n::tr_static!("editor-header-type-number"),
+            PropType::Date => folio_i18n::tr_static!("editor-header-type-date"),
+            PropType::Select => folio_i18n::tr_static!("editor-header-type-select"),
+            PropType::Status => folio_i18n::tr_static!("editor-header-type-status"),
             PropType::Url => "URL",
-            PropType::Checkbox => "Casilla",
-            PropType::MultiSelect => "Selección múltiple",
+            PropType::Checkbox => folio_i18n::tr_static!("editor-header-type-checkbox"),
+            PropType::MultiSelect => folio_i18n::tr_static!("editor-header-type-multiselect"),
         }
     }
 
@@ -121,9 +122,9 @@ impl Visibility {
 
     pub fn label(self) -> &'static str {
         match self {
-            Visibility::Always => "Mostrar siempre",
-            Visibility::HideEmpty => "Ocultar si está vacía",
-            Visibility::Hidden => "Ocultar siempre",
+            Visibility::Always => folio_i18n::tr_static!("editor-header-vis-always"),
+            Visibility::HideEmpty => folio_i18n::tr_static!("editor-header-vis-hideempty"),
+            Visibility::Hidden => folio_i18n::tr_static!("editor-header-vis-hidden"),
         }
     }
 
@@ -139,7 +140,15 @@ impl Visibility {
 
 /// Id and name of the property legacy `tags` become.
 pub const TAGS_ID: &str = "tags";
-pub const TAGS_NAME: &str = "Etiquetas";
+/// The name legacy `tags` get, in the current language.
+pub fn tags_name() -> String {
+    tr!("editor-header-tags")
+}
+
+/// Whether `name` is the «Etiquetas» / «Tags» property name (data written in either language).
+fn is_tags_name(name: &str) -> bool {
+    name == folio_i18n::tr_in(folio_i18n::Lang::Es, "editor-header-tags", None) || name == folio_i18n::tr_in(folio_i18n::Lang::En, "editor-header-tags", None)
+}
 
 /// One property of the page.
 #[derive(Clone, Debug, PartialEq)]
@@ -199,10 +208,7 @@ impl Prop {
             })
             .unwrap_or_default();
         if ty == PropType::Status && options.is_empty() {
-            options = folio_store::DEFAULT_STATUS
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
+            options = folio_store::default_status();
         }
         let mut value = o.get("value").cloned().unwrap_or(Value::Null);
         if ty == PropType::MultiSelect {
@@ -279,7 +285,7 @@ impl Prop {
     pub fn display(&self, offset_ms: i64, this_year: i64) -> Option<String> {
         match (self.ty, &self.value) {
             (_, Value::Null) => None,
-            (PropType::Checkbox, v) => Some(if truthy(v) { "Sí" } else { "No" }.into()),
+            (PropType::Checkbox, v) => Some(if truthy(v) { tr!("editor-header-yes") } else { tr!("editor-header-no") }),
             (PropType::MultiSelect, v) => {
                 let items = multi_values(v);
                 (!items.is_empty()).then(|| items.join(", "))
@@ -358,10 +364,7 @@ impl Prop {
         };
         if ty.has_options() {
             if ty == PropType::Status && p.options.is_empty() {
-                p.options = folio_store::DEFAULT_STATUS
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect();
+                p.options = folio_store::default_status();
             }
             for v in multi_values(&p.value) {
                 if !p.options.contains(&v) {
@@ -463,7 +466,7 @@ pub fn format_number(n: f64) -> String {
         return format!("{}", n as i64);
     }
     let s = format!("{n}");
-    s.replace('.', ",")
+    folio_i18n::pick(s.replace('.', ","), s)
 }
 
 /// A URL without its scheme and trailing slash, for the properties line.
@@ -484,7 +487,7 @@ pub fn normalize_url(s: &str) -> Result<Option<String>, &'static str> {
         return Ok(None);
     }
     if t.chars().any(char::is_whitespace) {
-        return Err("Una dirección no puede tener espacios");
+        return Err(folio_i18n::tr_static!("editor-header-err-url-spaces"));
     }
     let lower = t.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
@@ -492,10 +495,10 @@ pub fn normalize_url(s: &str) -> Result<Option<String>, &'static str> {
         return Ok(Some(t.to_string()));
     }
     if t.contains("://") {
-        return Err("Solo direcciones http, https o mailto");
+        return Err(folio_i18n::tr_static!("editor-header-err-url-scheme"));
     }
     if !t.contains('.') {
-        return Err("Escribe una dirección, como ejemplo.com");
+        return Err(folio_i18n::tr_static!("editor-header-err-url-shape"));
     }
     Ok(Some(format!("https://{t}")))
 }
@@ -507,7 +510,7 @@ pub fn parse_input(ty: PropType, s: &str) -> Result<Value, &'static str> {
             if s.trim().is_empty() {
                 return Ok(Value::Null);
             }
-            parse_number(s).map(|n| json!(n)).ok_or("Escribe un número")
+            parse_number(s).map(|n| json!(n)).ok_or(folio_i18n::tr_static!("editor-header-err-number"))
         }
         PropType::Url => normalize_url(s).map(|u| u.map(Value::String).unwrap_or(Value::Null)),
         _ => {
@@ -536,10 +539,7 @@ pub fn new_name(ty: PropType, props: &[Prop]) -> String {
 /// A new property (value unset; status gets the default options).
 pub fn new_prop(ty: PropType, props: &[Prop], id: String) -> Prop {
     let options = if ty == PropType::Status {
-        folio_store::DEFAULT_STATUS
-            .iter()
-            .map(|s| s.to_string())
-            .collect()
+        folio_store::default_status()
     } else {
         Vec::new()
     };
@@ -693,15 +693,16 @@ fn merge_legacy_tags(props: &mut Vec<Prop>, tags: Vec<String>) {
     let at = props
         .iter()
         .position(|p| p.id == TAGS_ID && p.ty == PropType::MultiSelect)
-        .or_else(|| props.iter().position(|p| p.name == TAGS_NAME && p.ty == PropType::MultiSelect));
+        .or_else(|| props.iter().position(|p| is_tags_name(&p.name) && p.ty == PropType::MultiSelect));
     let ix = match at {
         Some(i) => i,
         None => {
             let id = if props.iter().any(|p| p.id == TAGS_ID) { format!("{TAGS_ID}-1") } else { TAGS_ID.to_string() };
-            let name = if props.iter().any(|p| p.name == TAGS_NAME) {
-                (2..).map(|n| format!("{TAGS_NAME} {n}")).find(|n| !props.iter().any(|p| &p.name == n)).unwrap_or_default()
+            let tags = tags_name();
+            let name = if props.iter().any(|p| p.name == tags) {
+                (2..).map(|n| format!("{tags} {n}")).find(|n| !props.iter().any(|p| &p.name == n)).unwrap_or_default()
             } else {
-                TAGS_NAME.to_string()
+                tags
             };
             props.push(Prop { id, name, ty: PropType::MultiSelect, value: Value::Null, options: Vec::new(), visibility: Visibility::Always });
             props.len() - 1
@@ -730,9 +731,9 @@ pub fn edited_label(then_ms: i64, now_ms: i64, offset_ms: i64) -> String {
     let mins = local.rem_euclid(DAY_MS) / 60_000;
     let hm = format!("{:02}:{:02}", mins / 60, mins % 60);
     if day == today {
-        format!("hoy, {hm}")
+        tr!("editor-header-edited-today", time = hm.as_str())
     } else if day == today - 1 {
-        format!("ayer, {hm}")
+        tr!("editor-header-edited-yesterday", time = hm.as_str())
     } else {
         let (year, _, _) = folio_store::queries::civil_from_days(today);
         format!("{}, {hm}", short_date(day, year))
@@ -799,7 +800,7 @@ mod tests {
         assert_eq!(m.props[2].id, "prop2");
         assert_eq!(m.props[2].ty, PropType::Text);
         assert_eq!(m.props[4].values(), ["rust", "diseño"]);
-        assert_eq!(m.props[4].name, TAGS_NAME);
+        assert_eq!(m.props[4].name, tags_name());
         assert_eq!(m.description.as_deref(), Some("Hola"));
         assert_eq!(m.cover, Some(Cover::Color("musgo".into())));
         assert_eq!(m.props[1].display(0, 2026).as_deref(), Some("3"));

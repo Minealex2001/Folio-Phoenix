@@ -14,19 +14,20 @@ use crate::wording;
 use folio_web::engines::BrowserEngine;
 use gpui::{FontWeight, ObjectFit, img, relative};
 
-const EVERY: [(u32, &str); 3] = [(360, "Cada 6 h"), (1440, "Cada día"), (10_080, "Cada semana")];
+fn every_options() -> [(u32, &'static str); 3] {
+    [(360, folio_i18n::tr_static!("onb-every-6h")), (1440, folio_i18n::tr_static!("onb-every-day")), (10_080, folio_i18n::tr_static!("onb-every-week"))]
+}
 /// The end of the lock slider: never by itself.
 const NEVER: u32 = 61;
 
 fn copies_label(n: u32) -> SharedString {
-    if n == 1 { "1 copia".into() } else { format!("{n} copias").into() }
+    folio_i18n::tr!("onb-copies-count", count = n).into()
 }
 
 fn minutes_label(n: u32) -> SharedString {
     match n {
-        NEVER.. => "Nunca".into(),
-        1 => "1 minuto".into(),
-        _ => format!("{n} minutos").into(),
+        NEVER.. => folio_i18n::tr_static!("onb-lock-never").into(),
+        _ => folio_i18n::tr!("onb-lock-minutes", count = n).into(),
     }
 }
 
@@ -50,8 +51,8 @@ impl Onboarding {
 
     fn copies_pane(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let Some(bk) = self.bk.clone() else { return div().into_any_element() };
-        let what = if self.encrypted { "De toda la libreta, con su cifrado." } else { "De toda la libreta, también sin cifrar." };
-        let on = parts::switch_row(t, "onb-bk-on", "Copias automáticas", what, bk.enabled, parts::select(cx, |this, v, cx| {
+        let what = if self.encrypted { folio_i18n::tr_static!("onb-bk-what-enc") } else { folio_i18n::tr_static!("onb-bk-what-plain") };
+        let on = parts::switch_row(t, "onb-bk-on", folio_i18n::tr_static!("onb-bk-auto"), what, bk.enabled, parts::select(cx, |this, v, cx| {
             this.change_copies(|b| b.enabled = v, cx);
             this.say(lines::switch("copies", v), Some(if v { Gesture::Happy } else { Gesture::Oops }), cx);
         }));
@@ -59,11 +60,13 @@ impl Onboarding {
         if !bk.enabled {
             return col.into_any_element();
         }
-        let mut every: Vec<(u32, String)> = EVERY.iter().map(|(m, l)| (*m, l.to_string())).collect();
+        let mut every: Vec<(u32, String)> = every_options().iter().map(|(m, l)| (*m, l.to_string())).collect();
         if !every.iter().any(|(m, _)| *m == bk.every_minutes) {
             // What was chosen in Ajustes.
             let l = backups::every_label(bk.every_minutes);
-            every.insert(0, (bk.every_minutes, l.replacen('c', "C", 1)));
+            let mut chars = l.chars();
+            let l: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+            every.insert(0, (bk.every_minutes, l));
         }
         let every = every.into_iter().map(|(m, label)| {
             parts::Choice::new(t, label)
@@ -79,24 +82,24 @@ impl Onboarding {
         });
         let keep = Slider::new("onb-keep", 1, MAX_KEEP, bk.keep).value_label(copies_label).on_change(parts::select(cx, |this, n, cx| this.change_copies(|b| b.keep = n, cx)));
         let folder = match (&bk.folder, std::env::var_os("FOLIO_BACKUP_DIR").is_some()) {
-            (None, false) => "Documentos › Folio › Copias de seguridad".to_string(),
-            _ => bk.folder_in_use().map(|p| p.display().to_string()).unwrap_or_else(|| "Sin carpeta Documentos: elige una".into()),
+            (None, false) => folio_i18n::tr!("onb-bk-default-folder"),
+            _ => bk.folder_in_use().map(|p| p.display().to_string()).unwrap_or_else(|| folio_i18n::tr!("onb-bk-no-folder")),
         };
         let rest = div()
             .flex()
             .flex_col()
             .gap(t.space_3)
-            .child(parts::field(t, "Cada cuánto", parts::chips(t, every)))
-            .child(parts::field_value(t, "Se guardan las últimas", copies_label(bk.keep), keep))
-            .child(parts::path_row(t, "onb-bk-folder", IconName::FolderOpen, folder, "Cambiar…", cx.listener(|this, _, _, cx| this.pick_backup_folder(cx))))
-            .child(parts::tip(t, IconName::Info, "En otro disco, o en una carpeta sincronizada, te protege también si este disco se estropea."));
+            .child(parts::field(t, folio_i18n::tr_static!("onb-bk-every"), parts::chips(t, every)))
+            .child(parts::field_value(t, folio_i18n::tr_static!("onb-bk-keep"), copies_label(bk.keep), keep))
+            .child(parts::path_row(t, "onb-bk-folder", IconName::FolderOpen, folder, folio_i18n::tr_static!("onb-bk-change"), cx.listener(|this, _, _, cx| this.pick_backup_folder(cx))))
+            .child(parts::tip(t, IconName::Info, folio_i18n::tr_static!("onb-bk-tip")));
         col = col.child(slide_in(rest, "onb-bk-rest", t, Edge::Top, px(8.), Duration::from_millis(200)));
         col.into_any_element()
     }
 
     fn pick_backup_folder(&mut self, cx: &mut Context<Self>) {
         let forced = test_pick("FOLIO_TEST_PICK_FOLDER");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Usar esta carpeta".into()) }));
+        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-bk-use-folder").into()) }));
         self.task = Some(cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {
                 (Some(p), _) => Some(p),
@@ -106,7 +109,7 @@ impl Onboarding {
             let Some(dir) = picked else { return };
             this.update(cx, |this, cx| {
                 this.change_copies(|b| b.folder = Some(dir), cx);
-                this.say("Apuntado: las guardo ahí.", None, cx);
+                this.say(folio_i18n::tr_static!("onb-bk-say-folder"), None, cx);
             })
             .ok();
         }));
@@ -120,7 +123,7 @@ impl Onboarding {
             .value_label(minutes_label)
             .on_change(parts::select(cx, |this, n: u32, cx| this.change(|s| s.auto_lock_minutes = (n < NEVER).then_some(n), cx)));
         let mut rows = vec![
-            parts::switch_row(t, "onb-lockmin", "Bloquear al minimizar", "Pide la contraseña al volver a la ventana.", s.lock_on_minimize, parts::select(cx, |this, v, cx| {
+            parts::switch_row(t, "onb-lockmin", folio_i18n::tr_static!("onb-lock-min-title"), folio_i18n::tr_static!("onb-lock-min-text"), s.lock_on_minimize, parts::select(cx, |this, v, cx| {
                 this.change(|s| s.lock_on_minimize = v, cx);
                 this.say(lines::switch("lockmin", v), None, cx);
             }))
@@ -130,11 +133,11 @@ impl Onboarding {
         if let Some(q) = self.quick.clone().filter(|q| q.on || matches!(q.availability, Availability::Ready(_))) {
             let m = q.availability.method();
             rows.push(
-                parts::switch_row(t, "onb-quick", wording::quick_title(m), format!("{} La contraseña sigue valiendo.", wording::quick_detail(m)), q.on && !self.quick_off, parts::select(cx, |this, v, cx| this.set_quick(v, cx)))
+                parts::switch_row(t, "onb-quick", wording::quick_title(m), folio_i18n::tr!("onb-lock-quick-detail", detail = wording::quick_detail(m)), q.on && !self.quick_off, parts::select(cx, |this, v, cx| this.set_quick(v, cx)))
                     .into_any_element(),
             );
         }
-        div().flex().flex_col().gap(t.space_3).child(parts::field_value(t, "Bloquear si no la uso en", minutes_label(s.auto_lock_minutes.unwrap_or(NEVER)), after)).child(parts::rows(t, rows)).into_any_element()
+        div().flex().flex_col().gap(t.space_3).child(parts::field_value(t, folio_i18n::tr_static!("onb-lock-after"), minutes_label(s.auto_lock_minutes.unwrap_or(NEVER)), after)).child(parts::rows(t, rows)).into_any_element()
     }
 
     /// What this computer offers (asked off the UI thread). `first`: on entering the step, what «Dejar como
@@ -222,13 +225,13 @@ impl Onboarding {
                 this.say(lines::switch("tray", v), None, cx);
             }))
             .into_any_element(),
-            parts::switch_row(t, "onb-crash", "Enseñar informes de fallo", "Si algo falla, ves el informe y decides si lo compartes.", s.crash_reports, parts::select(cx, |this, v, cx| {
+            parts::switch_row(t, "onb-crash", folio_i18n::tr_static!("onb-crash-title"), folio_i18n::tr_static!("onb-crash-text"), s.crash_reports, parts::select(cx, |this, v, cx| {
                 this.change(|s| s.crash_reports = v, cx);
                 this.say(lines::switch("crash", v), None, cx);
             }))
             .into_any_element(),
         ];
-        div().flex().flex_col().gap(t.space_3).child(parts::rows(t, rows)).child(parts::tip(t, IconName::ShieldCheck, "Sin cuenta y sin estadísticas de uso.")).into_any_element()
+        div().flex().flex_col().gap(t.space_3).child(parts::rows(t, rows)).child(parts::tip(t, IconName::ShieldCheck, folio_i18n::tr_static!("onb-system-tip"))).into_any_element()
     }
 
     // -- search engine ------------------------------------------------------------------------------
@@ -236,7 +239,7 @@ impl Onboarding {
     pub(super) fn pick_engine(&mut self, b: BrowserEngine, cx: &mut Context<Self>) {
         crate::diag::info("onboarding: browser search engine chosen", &[("engine", b.id().into())]);
         self.change(|s| s.browser_search = Some(b.id().to_string()), cx);
-        self.say("Apuntado. Ese abro cuando pulses «Buscar en…».", Some(Gesture::Happy), cx);
+        self.say(folio_i18n::tr_static!("onb-se-say-picked"), Some(Gesture::Happy), cx);
     }
 
     /// A choice screen: the main engines in a random order, nothing preselected, and «Más buscadores» for the rest.
@@ -266,7 +269,7 @@ impl Onboarding {
                 Some(b) => img(SharedString::from(b.logo())).flex_none().size(px(LOGO)).object_fit(ObjectFit::Contain).into_any_element(),
                 None => Icon::new(IconName::Ellipsis).size(t.icon_md).color(t.text_muted).into_any_element(),
             })
-            .child(div().flex_1().min_w_0().truncate().text_size(t.text_meta).font_weight(FontWeight::SEMIBOLD).text_color(if other.is_some() { t.text_strong } else { t.text_secondary }).child(other.map(|b| b.name()).unwrap_or("Más…")))
+            .child(div().flex_1().min_w_0().truncate().text_size(t.text_meta).font_weight(FontWeight::SEMIBOLD).text_color(if other.is_some() { t.text_strong } else { t.text_secondary }).child(other.map(|b| b.name()).unwrap_or(folio_i18n::tr_static!("onb-se-more"))))
             .children(other.is_none().then(|| Icon::new(IconName::ChevronDown).size(t.icon_xs).color(t.text_faint)))
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 if *over && this.engine_over.is_some() {
@@ -300,7 +303,7 @@ impl Onboarding {
             .text_color(t.text_muted)
             .child(match about {
                 Some(b) => div().child(format!("{} · {}", b.name(), b.note())).into_any_element(),
-                None => div().child("Pasa por uno para ver qué hace con tu búsqueda. Más… abre Europa, regionales e IA.").into_any_element(),
+                None => div().child(folio_i18n::tr_static!("onb-se-hint")).into_any_element(),
             })
             .children(about.map(|b| div().flex().flex_wrap().gap(t.space_1).children(b.tags().iter().map(|tag| crate::settings_browser_search::tag_pill(tag.label(), t)))));
         let info = match about {
@@ -311,7 +314,7 @@ impl Onboarding {
             .flex()
             .flex_col()
             .gap(t.space_2_5)
-            .child(div().flex().flex_col().gap(t.space_0_5).child(div().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("¿Con qué buscas en la web?")).child(parts::sub(t, "Lo uso cuando pulsas «Buscar en…». Se abre en tu navegador; Folio no ve los resultados.")))
+            .child(div().flex().flex_col().gap(t.space_0_5).child(div().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("onb-se-title"))).child(parts::sub(t, folio_i18n::tr_static!("onb-se-sub"))))
             .child(grid)
             .child(info)
             .child(self.picker.clone());

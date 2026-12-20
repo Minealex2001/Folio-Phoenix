@@ -22,11 +22,11 @@ impl Retention {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Always => "Siempre",
-            Self::Year => "1 año",
-            Self::Days90 => "90 días",
-            Self::Days30 => "30 días",
-            Self::AfterSummary => "Al resumir",
+            Self::Always => folio_i18n::tr_static!("meet-ret-always"),
+            Self::Year => folio_i18n::tr_static!("meet-ret-year"),
+            Self::Days90 => folio_i18n::tr_static!("meet-ret-90"),
+            Self::Days30 => folio_i18n::tr_static!("meet-ret-30"),
+            Self::AfterSummary => folio_i18n::tr_static!("meet-ret-after-summary"),
         }
     }
 
@@ -58,11 +58,11 @@ impl Retention {
     /// What the rule does, in the sentence under the control.
     pub fn explain(self) -> &'static str {
         match self {
-            Self::Always => "El audio no se borra nunca. La transcripción tampoco.",
-            Self::Year => "Se borra el audio de más de un año y se conserva la transcripción.",
-            Self::Days90 => "Se borra el audio de más de 90 días y se conserva la transcripción.",
-            Self::Days30 => "Se borra el audio de más de 30 días y se conserva la transcripción.",
-            Self::AfterSummary => "Se borra el audio cuando Quill escribe el resumen. La transcripción se conserva.",
+            Self::Always => folio_i18n::tr_static!("meet-ret-always-explain"),
+            Self::Year => folio_i18n::tr_static!("meet-ret-year-explain"),
+            Self::Days90 => folio_i18n::tr_static!("meet-ret-90-explain"),
+            Self::Days30 => folio_i18n::tr_static!("meet-ret-30-explain"),
+            Self::AfterSummary => folio_i18n::tr_static!("meet-ret-after-summary-explain"),
         }
     }
 }

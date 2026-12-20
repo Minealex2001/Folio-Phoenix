@@ -2,6 +2,7 @@
 //! document (its JSON, the notebook's pages, the page lock), and what the views ask for: the
 //! block's JSON written back as one undo step, opening, removing, converting to text.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 
 use gpui::{AppContext, Context, Entity, Subscription, Window};
@@ -110,7 +111,7 @@ impl PageView {
             }
             EmbedEvent::Remove => {
                 self.structural(window, cx, move |doc, now| doc.delete_subtree(doc.index_of(uid)?, now));
-                cx.emit(PageEvent::Notice { message: "Bloque quitado. La página sigue en su sitio.".into(), error: false, open: None });
+                cx.emit(PageEvent::Notice { message: tr!("editor-embed-block-removed"), error: false, open: None });
             }
             EmbedEvent::ConvertToText(blocks) => {
                 let blocks = blocks.clone();
@@ -143,10 +144,10 @@ pub fn history_label(source: &str) -> String {
     use crate::page_embed_data::{EmbedSpec, Part};
     let s = EmbedSpec::parse(source);
     match (s.page_id(), s.missing(), s.part()) {
-        (None, Some(name), _) => format!("Página incrustada · «{name}» no existe"),
-        (None, None, _) => "Página incrustada · sin página".into(),
-        (Some(_), _, Part::Heading(h)) => format!("Página incrustada › {h}"),
-        (Some(_), _, Part::Block(_)) => "Página incrustada › un bloque".into(),
-        (Some(_), _, Part::Whole) => "Página incrustada".into(),
+        (None, Some(name), _) => tr!("editor-embed-hist-missing", name = name),
+        (None, None, _) => tr!("editor-embed-hist-nopage"),
+        (Some(_), _, Part::Heading(h)) => tr!("editor-embed-hist-heading", heading = h.as_str()),
+        (Some(_), _, Part::Block(_)) => tr!("editor-embed-hist-block"),
+        (Some(_), _, Part::Whole) => tr!("editor-embed-hist-whole"),
     }
 }

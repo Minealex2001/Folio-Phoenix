@@ -11,6 +11,7 @@
 //! escapes, no absolute paths, no symbolic links), nothing is fetched from the network (remote
 //! pictures stay as links), unsafe link schemes are dropped, raw HTML is kept as text.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -197,7 +198,7 @@ pub(crate) fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<So
     let mut count = 0usize;
     while let Some(rel) = stack.pop() {
         if rel.len() > limits.max_depth {
-            notes.add("Carpetas demasiado anidadas (no importadas)", rel.last().map(String::as_str));
+            notes.add(&tr!("store-import-note-nested-folders"), rel.last().map(String::as_str));
             continue;
         }
         let mut dir = root.to_path_buf();
@@ -215,12 +216,12 @@ pub(crate) fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<So
                 continue;
             }
             if ft.is_symlink() {
-                notes.add("Enlaces simbólicos no seguidos", Some(&name));
+                notes.add(&tr!("store-import-note-symlinks"), Some(&name));
                 continue;
             }
             count += 1;
             if count > limits.max_files {
-                bail!("la carpeta tiene demasiados archivos (más de {})", limits.max_files);
+                bail!("{}", tr!("store-import-err-folder-many", max = limits.max_files));
             }
             let mut r = rel.clone();
             r.push(name.clone());
@@ -353,7 +354,7 @@ impl Planner<'_> {
         match crate::zipx::read_limited(abs, self.limits.max_text_bytes) {
             Ok(b) => Some(String::from_utf8_lossy(&b).into_owned()),
             Err(_) => {
-                self.report.skipped.add("Archivos de texto demasiado grandes o ilegibles", Some(name));
+                self.report.skipped.add(&tr!("store-import-note-text-too-big"), Some(name));
                 None
             }
         }
@@ -376,8 +377,8 @@ impl Planner<'_> {
             drawing = match pic {
                 Some(p) => format!("![[{p}]]\n"),
                 None => {
-                    self.report.approximations.add("Dibujos de Excalidraw sin imagen exportada (la página lo dice)", Some(stem_of(&name).trim_end_matches(".excalidraw")));
-                    "> [!warning] Dibujo de Excalidraw\n> Folio no puede leer el dibujo sin el plugin. En Obsidian, activa la exportación automática a PNG o SVG del plugin Excalidraw y vuelve a importar la bóveda.\n".to_string()
+                    self.report.approximations.add(&tr!("store-import-note-excalidraw"), Some(stem_of(&name).trim_end_matches(".excalidraw")));
+                    format!("{}\n", tr!("store-import-excalidraw-warning"))
                 }
             };
             drawing.as_str()
@@ -387,7 +388,7 @@ impl Planner<'_> {
         let body = if vault {
             let pre = obsidian::preprocess(body);
             for _ in 0..pre.comments {
-                self.report.approximations.add("Comentarios %%…%% de Obsidian quitados", None);
+                self.report.approximations.add(&tr!("store-import-note-obsidian-comments"), None);
             }
             inline_tags = pre.tags;
             std::borrow::Cow::Owned(pre.text)
@@ -729,7 +730,7 @@ fn notion_properties(plans: &mut [Plan], notes: &mut Tally) {
             let v = schema.properties(props, &plans[*i].title, notes);
             plans[*i].extra.insert("properties".into(), v);
         }
-        notes.add("Propiedades de filas de Notion: tipo deducido de los valores (fórmulas y rollups quedan como su resultado)", parent.map(|p| plans[p].title.as_str()));
+        notes.add(&tr!("store-import-note-notion-row-props"), parent.map(|p| plans[p].title.as_str()));
     }
 }
 
@@ -762,7 +763,7 @@ fn obsidian_properties(plans: &mut [Plan], notes: &mut Tally) {
         let v = schema.properties(&plans[i].fm_props, &plans[i].title, notes);
         plans[i].extra.insert("properties".into(), v);
     }
-    notes.add("Propiedades de Obsidian: el tipo se deduce de los valores de toda la bóveda (los datos con hora quedan en su día)", None);
+    notes.add(&tr!("store-import-note-obsidian-props"), None);
 }
 
 // ------------------------------------------------------------------ links
@@ -784,8 +785,12 @@ struct Links<'a> {
     vault: Option<&'a Vault>,
 }
 
-const ABSENT: &str = "Enlaces a páginas que no venían en la exportación de Notion";
-const NOT_CHOSEN: &str = "Enlaces a páginas de teamspaces que no se importaron";
+fn absent() -> &'static str {
+    folio_i18n::tr_static!("store-import-note-notion-absent")
+}
+fn not_chosen() -> &'static str {
+    folio_i18n::tr_static!("store-import-note-notion-not-chosen")
+}
 
 impl Links<'_> {
     fn page(&self, ix: usize) -> Target {
@@ -847,7 +852,7 @@ impl Links<'_> {
         }
         let mut abs = self.src.root.clone();
         abs.extend(parts.iter().map(|c| component(c)));
-        Target::Missing(if !outside && abs.is_file() { NOT_CHOSEN } else { ABSENT })
+        Target::Missing(if !outside && abs.is_file() { not_chosen() } else { absent() })
     }
 }
 
@@ -1030,7 +1035,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     let t0 = Instant::now();
     let mut report = ImportReport::default();
     if opts.sources.is_empty() {
-        bail!("no hay nada que importar");
+        bail!("{}", tr!("store-import-err-nothing"));
     }
     // OneNote notebooks are first written as folders of Markdown pages, then read like any folder.
     let onenote = crate::onenote::convert_sources(&opts.sources, opts.temp_dir.as_deref(), &opts.limits, progress, &mut report.approximations, &mut report.skipped)?;
@@ -1047,7 +1052,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let k = kind_of(&name);
             if k == FileKind::Other {
-                report.skipped.add("Archivos que no son Markdown, CSV ni ZIP", Some(&name));
+                report.skipped.add(&tr!("store-import-note-other-files"), Some(&name));
                 continue;
             }
             let root = p.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
@@ -1059,7 +1064,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     if total == 0 {
         bail!("no se encontró ninguna nota (archivos .md, .markdown, .txt o .csv)");
     }
-    progress.stage("Leyendo notas", total);
+    progress.stage(&tr!("store-import-stage-reading"), total);
     let mut pl = Planner { plans: Vec::new(), index: Index::default(), limits: &opts.limits, report: &mut report, skip: Vec::new(), transparent: Vec::new(), done: Default::default() };
     let mut wrappers: Vec<usize> = Vec::new();
     let mut add_wrapper = |pl: &mut Planner, origin: &Path| {
@@ -1137,7 +1142,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         }
     }
     if !pl.plans.iter().any(|p| !matches!(p.body, Body::Folder)) {
-        bail!("no hay ninguna nota que importar en lo elegido");
+        bail!("{}", tr!("store-import-err-no-notes-chosen"));
     }
     let Planner { mut plans, index, .. } = pl;
     let notion: Vec<bool> = sources.iter().map(|s| is_notion(&s.files)).collect();
@@ -1148,10 +1153,10 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         let v = src.obsidian.as_ref().unwrap();
         let has = |f: &str| src.dirs.iter().any(|d| d.join("/").eq_ignore_ascii_case(f.trim_matches('/')));
         if let Some(t) = v.templates.as_deref().filter(|t| has(t)) {
-            report.vault_notes.push(format!("Carpeta de plantillas de Obsidian: «{t}» (se importó como una carpeta normal)."));
+            report.vault_notes.push(tr!("store-import-vault-templates", folder = t));
         }
         if let Some(t) = v.daily.as_deref().filter(|t| has(t)) {
-            report.vault_notes.push(format!("Carpeta de notas diarias de Obsidian: «{t}» (se importó como una carpeta normal)."));
+            report.vault_notes.push(tr!("store-import-vault-daily", folder = t));
         }
     }
 
@@ -1199,7 +1204,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 let mut marks = obsidian::strip_anchors(&mut blocks, &mut refs);
                 if src.obsidian.is_some() {
                     for _ in 0..obsidian::tasks_fields(&mut blocks) {
-                        report.approximations.add("Tareas del plugin Tasks: 📅 y la prioridad pasan a la fecha y la prioridad de la tarea", None);
+                        report.approximations.add(&tr!("store-import-note-tasks-plugin"), None);
                     }
                 }
                 // Notion (and many notes) start with the title as a heading (any capitalisation: «nota.md» → «# Nota»).
@@ -1253,7 +1258,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                     Ok(c) => {
                         report.canvases += 1;
                         for m in &c.missing {
-                            report.skipped.add("Archivos de lienzos que no estaban en la bóveda (la tarjeta lo dice)", Some(m));
+                            report.skipped.add(&tr!("store-import-note-canvas-files"), Some(m));
                         }
                         let mut extra = Map::new();
                         // Like Obsidian: the canvas is the whole page.
@@ -1263,7 +1268,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                     }
                     Err(e) => {
                         folio_log::warn("import: a .canvas file could not be read", &[("error", folio_log::err(&e))]);
-                        report.skipped.add("Lienzos (.canvas) que no se pudieron leer", Some(&p.title));
+                        report.skipped.add(&tr!("store-import-note-canvas-unreadable"), Some(&p.title));
                         (Vec::new(), Vec::new())
                     }
                 }
@@ -1289,7 +1294,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                     .collect();
                 let db = folio_core::database::Database::from_records(&header, &records);
                 let block = Block { id: String::new(), kind: "database".into(), text: db.encode(), depth: 0, checked: None, extra: Map::new() };
-                report.approximations.add("Bases de datos de Notion: tipos de propiedad deducidos del CSV, sin las vistas ni los filtros originales; las páginas de cada fila quedan como subpáginas", Some(&p.title));
+                report.approximations.add(&tr!("store-import-note-notion-databases"), Some(&p.title));
                 (vec![block], Vec::new())
             }
             Body::Folder => (Vec::new(), Vec::new()),
@@ -1310,7 +1315,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 let mut abs = src.root.clone();
                 abs.extend(p);
                 if fs::canonicalize(&abs).map(|c| !used.contains(&c)).unwrap_or(true) {
-                    report.skipped.add("Archivos que ninguna nota enlaza (no importados)", p.last().map(String::as_str));
+                    report.skipped.add(&tr!("store-import-note-unlinked-files"), p.last().map(String::as_str));
                 }
             }
         }
@@ -1320,7 +1325,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         let target = json.get("pageId").and_then(Value::as_str).unwrap_or("").to_string();
         match anchors.get(&(target.clone(), anchor.clone())) {
             Some(&target_block) => fixups.push(Fixup { page, block, target_page: target, target_block, json }),
-            None => report.approximations.add("Referencias a un bloque (^id) que no se encontró: se incrusta la página entera", None),
+            None => report.approximations.add(&tr!("store-import-note-block-ref-missing"), None),
         }
     }
     let wrappers = wrappers.iter().map(|&w| plans[w].id.clone()).collect();
@@ -1405,7 +1410,7 @@ pub fn commit(store: &mut Store, prep: Prepared, limits: &Limits, progress: &Pro
 
 fn commit_inner(store: &mut Store, mut prep: Prepared, limits: &Limits, progress: &Progress) -> Result<ImportReport> {
     let mut report = std::mem::take(&mut prep.report);
-    progress.stage("Copiando adjuntos", prep.assets.len());
+    progress.stage(&tr!("store-import-stage-attachments"), prep.assets.len());
     let mut addr: Vec<Option<String>> = Vec::with_capacity(prep.assets.len());
     let mut hashes: Vec<Option<String>> = Vec::with_capacity(prep.assets.len());
     for p in &prep.assets {
@@ -1414,7 +1419,7 @@ fn commit_inner(store: &mut Store, mut prep: Prepared, limits: &Limits, progress
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if size > limits.max_file_bytes {
             folio_log::warn("import: attachment too large, skipped", &[("bytes", size.into()), ("limit", limits.max_file_bytes.into())]);
-            report.skipped.add("Adjuntos demasiado grandes", Some(&name));
+            report.skipped.add(&tr!("store-import-note-attachments-too-big"), Some(&name));
             addr.push(None);
             hashes.push(None);
         } else {
@@ -1426,7 +1431,7 @@ fn commit_inner(store: &mut Store, mut prep: Prepared, limits: &Limits, progress
                 }
                 Err(e) => {
                     folio_log::warn("import: could not save an attachment", &[("bytes", size.into()), ("error", folio_log::err(&e))]);
-                    report.skipped.add("Adjuntos que no se pudieron leer", Some(&name));
+                    report.skipped.add(&tr!("store-import-note-attachments-unreadable"), Some(&name));
                     addr.push(None);
                     hashes.push(None);
                 }
@@ -1521,7 +1526,7 @@ fn fix_block_links(store: &mut Store, prep: &Prepared, report: &mut ImportReport
         }
     }
     if lost > 0 {
-        report.approximations.add("Enlaces a un bloque (^id) o a un título que no se encontró: llevan a la página", None);
+        report.approximations.add(&tr!("store-import-note-link-target-missing"), None);
     }
 }
 

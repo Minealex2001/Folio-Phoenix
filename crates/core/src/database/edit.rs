@@ -3,6 +3,7 @@
 //! their properties, and so on. The app applies one of these, encodes, and writes the block
 //! (one undo step).
 
+use folio_i18n::tr;
 use serde_json::Value;
 
 use super::model::{Database, Group, Logic, PropType, Property, Row, SortSpec, View, ViewType, new_id};
@@ -84,8 +85,8 @@ impl Database {
 
     /// A new property at the end (shown in every view that lists its properties); its id.
     pub fn add_property(&mut self, name: &str, ty: PropType) -> String {
-        let name = if name.trim().is_empty() { "Propiedad" } else { name.trim() };
-        let name = self.unique_property_name(name, None);
+        let name = if name.trim().is_empty() { tr!("editor-db-default-property") } else { name.trim().to_string() };
+        let name = self.unique_property_name(&name, None);
         let p = Property::new(&new_id("p"), &name, ty);
         let id = p.id.clone();
         self.properties.push(p);
@@ -303,9 +304,9 @@ impl Database {
 
     /// `base`, or `base 2`… so that no two views share a name.
     pub fn unique_view_name(&self, base: &str, except: Option<&str>) -> String {
-        let base = if base.trim().is_empty() { "Vista" } else { base.trim() };
+        let base = if base.trim().is_empty() { tr!("editor-db-default-view") } else { base.trim().to_string() };
         let taken = |n: &str| self.views.iter().any(|v| Some(v.id.as_str()) != except && v.name.trim().eq_ignore_ascii_case(n));
-        if !taken(base) {
+        if !taken(&base) {
             return base.to_string();
         }
         let mut k = 2;

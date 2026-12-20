@@ -41,7 +41,7 @@ fn read(b: &DocBlock) -> Option<Meeting> {
 pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
     let _ = rc;
     let m = read(block);
-    let title = m.as_ref().and_then(|m| m.title.clone()).unwrap_or_else(|| "Nota de reunión".into());
+    let title = m.as_ref().and_then(|m| m.title.clone()).unwrap_or_else(|| folio_i18n::tr!("meet-card-default-title"));
     let mut facts: Vec<String> = Vec::new();
     if let Some(m) = &m {
         if let Some(d) = m.duration_ms {
@@ -49,23 +49,23 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
         }
         let n = m.speakers().len();
         if n > 0 {
-            facts.push(format!("{n} {}", if n == 1 { "hablante" } else { "hablantes" }));
+            facts.push(folio_i18n::tr!("meet-card-speakers", count = n));
         }
         if m.open_actions() > 0 {
             facts.push(open_actions_label(m.open_actions()));
         }
         if m.external.is_some() {
-            facts.push(if m.external.as_ref().is_some_and(|e| e.calendar.is_some()) { "del calendario".into() } else { "de un evento externo".into() });
+            facts.push(if m.external.as_ref().is_some_and(|e| e.calendar.is_some()) { folio_i18n::tr!("meet-card-from-calendar") } else { folio_i18n::tr!("meet-card-from-external") });
         }
     }
     let live = live_phase(&block.id);
     let line = m.as_ref().map(|m| m.summary_line()).filter(|l| !l.is_empty()).unwrap_or_else(|| {
         if let Some(processing) = live {
-            if processing { "Terminando: se está procesando la grabación." } else { "En curso: se está grabando y transcribiendo." }.into()
+            if processing { folio_i18n::tr!("meet-card-finishing") } else { folio_i18n::tr!("meet-card-running") }
         } else if m.as_ref().is_some_and(|m| !crate::cal_meet::is_recorded(m)) {
-            "Sin grabar todavía.".into()
+            folio_i18n::tr!("meet-card-not-recorded")
         } else if facts.is_empty() {
-            "Todavía no hay transcripción.".into()
+            folio_i18n::tr!("meet-card-no-transcript")
         } else {
             facts.join(" · ")
         }
@@ -115,12 +115,12 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
                 .text_color(theme.text_strong)
                 .hover(|s| s.bg(theme.surface))
                 .child(div().size(px(8.)).rounded_full().bg(theme.error))
-                .child("Grabar reunión")
+                .child(folio_i18n::tr!("meet-card-record"))
                 .on_click(|_, window, cx| {
                     cx.stop_propagation();
                     window.dispatch_action(RecordMeetingHere.boxed_clone(), cx)
                 })
         }))
-        .child(div().flex_none().text_size(theme.small_size).text_color(theme.accent).child("Abrir reunión"))
+        .child(div().flex_none().text_size(theme.small_size).text_color(theme.accent).child(folio_i18n::tr!("meet-card-open")))
         .into_any_element()
 }

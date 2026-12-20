@@ -646,7 +646,6 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 - **Biblioteca de componentes de GPUI:** si se usa alguna o se hacen los componentes desde cero (fase 2).
 - **Cuándo vuelve el móvil:** no antes de la fase 7.
 - **Orden de las integraciones** de la fase 7.
-- **Formato de internacionalización en Rust** para las cadenas de los ARB existentes (fase 3).
 - **Editor visual en vivo, paquetes visuales y widgets de Home:** si se mantienen tal cual, se rediseñan o se descartan una vez exista el sistema de diseño propio.
 - **Cliente web:** si habrá algún día un cliente web de Folio.
 
@@ -1789,6 +1788,33 @@ Pedido por el dueño: la misma ventana en los tres sistemas y usar la barra de m
   «+», ← y F11. **Sin probar** (el dueño pidió parar las pruebas; las hará otro agente): arrastrar, doble clic, clic
   derecho, el menú de «Ajustar», Aero Snap, botones atenuados sin foco, el «≡» con ratón y teclado (F10, que no se cuelen
   teclas al editor), Edición › Copiar sobre el editor. macOS y Linux: «solo compila» (alto de los semáforos estimado).
+
+## Idiomas: español e inglés (2026-12-20, rama `claude/jolly-curie-h3qnhv`)
+
+Pedido por el dueño: «traducir la app al inglés». Decidido con él: selector (español, inglés y «Sistema»; por defecto
+el del sistema), formato Fluent, todo de una vez, y que sigan el idioma también Quill, el contenido que Folio crea y
+las exportaciones. Cierra la decisión abierta «Formato de internacionalización en Rust» (la app Flutter tenía 6
+idiomas con ARB; con Fluent añadir otro es añadir una carpeta `locales/<código>` y su variante en `Lang`).
+
+- Crate `crates/i18n` (`folio-i18n`): `tr!`, `tr_static!`, `lang()`/`set_lang`, `pick`, `decimal`, `resolve`.
+  Ficheros por área en `locales/{es,en}/`, incrustados por `build.rs`. Unos 6.800 mensajes por idioma en 100 ficheros.
+- Ajuste «Idioma» en Ajustes › Apariencia y selector en la bienvenida del primer uso; `App::language_changed`
+  rehace menús, bandeja y ventanas. `FOLIO_LANG` para pruebas.
+- Quill: instrucciones, memoria, resúmenes y compactación en el idioma de la interfaz; contesta en el idioma de la
+  pregunta. Cambio: el resumen de una reunión sale en el idioma de la interfaz (antes, en el de la reunión).
+  Los nombres de herramientas, argumentos y etiquetas (`<fuente>`…) siguen en español: son protocolo.
+- Reconocimiento en los dos idiomas: «Sin título», «Hablante N»/«Tú», «Reuniones», columnas de Kanban, estados,
+  fechas de texto natural («tomorrow», «Friday at 17:00»), valores de bases de datos.
+- Se quedan en español a propósito: la carpeta de copias en disco «Copias de seguridad» y «Antes de actualizar a …»
+  (cambiarlas dejaría huérfanas las existentes), las entradas del llavero de «desbloqueo rápido», el cuerpo del
+  informe de fallo, la galería de `folio-ui`, los datos de prueba (`demo_seed`, motor y proveedor falsos) y el
+  texto de los resultados de las herramientas de lectura de Quill (lo lee solo el modelo).
+- No cambian en caliente (se ven en el idioma nuevo al reabrir): los marcadores de algunos campos de texto creados
+  con la pantalla (buscar en Ajustes, contraseñas, captura rápida…) y los mensajes ya mostrados.
+- Probado: `cargo test --workspace` en Linux (2.052 pruebas), Folio abierto en inglés bajo Xvfb (bienvenida,
+  Inicio, Tareas, Reuniones, Ajustes, menú ≡) y cambio de idioma en caliente desde la bienvenida y desde Ajustes.
+  Sin probar: Windows y macOS (solo CI), el resto de pantallas en inglés con datos reales, longitudes de texto en
+  inglés en todos los diálogos, el trabajador de reuniones (no se compiló aquí).
 
 ## Instalador propio en Windows y DMG con diseño en macOS (2026-12-20, maqueta pendiente de validar)
 

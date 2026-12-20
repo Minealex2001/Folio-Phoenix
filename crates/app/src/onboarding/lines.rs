@@ -14,17 +14,17 @@ use crate::quill::setup::Path;
 pub(super) fn step(step: Step) -> &'static str {
     match step {
         Step::Welcome | Step::Hello => "",
-        Step::Resume => "Guardé tu sitio. ¿Seguimos?",
-        Step::Import => "¡No empezamos de cero, entonces! ¿De dónde vienes?",
-        Step::Name => "Lo primero: ¿cómo se llama? Lo voy escribiendo en la tapa.",
-        Step::Protection => "Yo le pondría candado. Pero decides tú.",
-        Step::Password => "Elige una que recuerdes. Yo cierro los ojos, palabra.",
-        Step::Key => "Esto es importante: si un día olvidas la contraseña, esta clave abre tu libreta.",
-        Step::Done => "Lista para estrenar.",
-        Step::Look => "Ahora lo divertido. Toca lo que quieras, que a la derecha se ve al momento.",
-        Step::Device => "Vamos a dejarlo todo a salvo. Con copias duermo más tranquilo.",
-        Step::Meet => "Yo tomo nota mientras hablas. Dime cómo, o lo dejamos para otro día.",
-        Step::Quill => "Y ahora, yo. ¿Con qué quieres que piense?",
+        Step::Resume => folio_i18n::tr_static!("onb-lines-001"),
+        Step::Import => folio_i18n::tr_static!("onb-lines-002"),
+        Step::Name => folio_i18n::tr_static!("onb-lines-003"),
+        Step::Protection => folio_i18n::tr_static!("onb-lines-004"),
+        Step::Password => folio_i18n::tr_static!("onb-lines-005"),
+        Step::Key => folio_i18n::tr_static!("onb-lines-006"),
+        Step::Done => folio_i18n::tr_static!("onb-lines-007"),
+        Step::Look => folio_i18n::tr_static!("onb-lines-008"),
+        Step::Device => folio_i18n::tr_static!("onb-lines-009"),
+        Step::Meet => folio_i18n::tr_static!("onb-lines-010"),
+        Step::Quill => folio_i18n::tr_static!("onb-lines-011"),
     }
 }
 
@@ -33,135 +33,135 @@ pub(super) fn tab(step: Step, tab: usize, pane: DevicePane) -> &'static str {
     let pick = |l: &[&'static str]| l.get(tab).copied().unwrap_or("");
     match step {
         Step::Look => pick(&[
-            "El tema, el color y la letra.",
-            "Dónde está cada cosa. A mí también me puedes colocar.",
-            "El paisaje de tu Inicio. Elige el que te apetezca ver al abrir.",
-            "Los detalles pequeños, que también cuentan.",
+            folio_i18n::tr_static!("onb-lines-012"),
+            folio_i18n::tr_static!("onb-lines-013"),
+            folio_i18n::tr_static!("onb-lines-014"),
+            folio_i18n::tr_static!("onb-lines-015"),
         ]),
         Step::Device => match pane {
-            DevicePane::Copies => "Una copia a tiempo arregla muchos disgustos.",
-            DevicePane::Lock => "¿Cuándo echo el candado?",
-            DevicePane::System => "Cómo me porto en tu equipo.",
-            DevicePane::Search => "Cuando busques en la web, ¿con qué lo abro? Los resultados, ni los miro.",
+            DevicePane::Copies => folio_i18n::tr_static!("onb-lines-016"),
+            DevicePane::Lock => folio_i18n::tr_static!("onb-lines-017"),
+            DevicePane::System => folio_i18n::tr_static!("onb-lines-018"),
+            DevicePane::Search => folio_i18n::tr_static!("onb-lines-019"),
         },
-        Step::Meet => pick(&["Con qué oído escucho.", "De dónde sale el sonido y cuánto lo guardo.", "Cuándo te aviso."]),
-        Step::Quill => pick(&["¿Con qué quieres que piense?", "Lo que recuerdo de un día para otro.", "Hasta dónde me dejas llegar."]),
+        Step::Meet => pick(&[folio_i18n::tr_static!("onb-lines-020"), folio_i18n::tr_static!("onb-lines-021"), folio_i18n::tr_static!("onb-lines-022")]),
+        Step::Quill => pick(&[folio_i18n::tr_static!("onb-lines-023"), folio_i18n::tr_static!("onb-lines-024"), folio_i18n::tr_static!("onb-lines-025")]),
         _ => "",
     }
 }
 
 pub(super) fn accent(a: Accent) -> &'static str {
-    match a.label() {
-        "Ámbar" => "Cálido, como una lámpara de mesa.",
-        "Azul" => "Azul de cuaderno. Me gusta.",
-        "Violeta" => "Anda, qué elegante.",
-        _ => "El de siempre. Va conmigo.",
+    match a {
+        Accent::Amber => folio_i18n::tr_static!("onb-lines-026"),
+        Accent::Blue => folio_i18n::tr_static!("onb-lines-027"),
+        Accent::Violet => folio_i18n::tr_static!("onb-lines-028"),
+        _ => folio_i18n::tr_static!("onb-lines-029"),
     }
 }
 
 pub(super) fn scene(s: Scene) -> &'static str {
     match s {
-        Scene::Hills => "Aquí nací yo.",
-        Scene::Mountains => "Aire fresco. Abrígate.",
-        Scene::Sea => "Casi se oyen las olas.",
-        Scene::Dunes => "Silencio del bueno.",
+        Scene::Hills => folio_i18n::tr_static!("onb-lines-030"),
+        Scene::Mountains => folio_i18n::tr_static!("onb-lines-031"),
+        Scene::Sea => folio_i18n::tr_static!("onb-lines-032"),
+        Scene::Dunes => folio_i18n::tr_static!("onb-lines-033"),
     }
 }
 
 pub(super) fn tint(t: Tint) -> &'static str {
-    if t == Tint::Hour { "El cielo cambiará como el de tu ventana." } else { "Qué bien le sienta." }
+    if t == Tint::Hour { folio_i18n::tr_static!("onb-lines-034") } else { folio_i18n::tr_static!("onb-lines-035") }
 }
 
 pub(super) fn format_bar(b: FormatBar) -> &'static str {
     match b {
-        FormatBar::Float => "Aparece al seleccionar texto, y luego se va.",
-        FormatBar::Top => "Siempre arriba, como en un procesador de textos.",
-        FormatBar::Both => "Arriba y al seleccionar.",
+        FormatBar::Float => folio_i18n::tr_static!("onb-lines-036"),
+        FormatBar::Top => folio_i18n::tr_static!("onb-lines-037"),
+        FormatBar::Both => folio_i18n::tr_static!("onb-lines-038"),
     }
 }
 
 pub(super) fn week(first: u32) -> &'static str {
     match first {
-        6 => "Domingo primero.",
-        5 => "Sábado primero.",
-        _ => "Los lunes, como debe ser.",
+        6 => folio_i18n::tr_static!("onb-lines-039"),
+        5 => folio_i18n::tr_static!("onb-lines-040"),
+        _ => folio_i18n::tr_static!("onb-lines-041"),
     }
 }
 
 pub(super) fn copies_every(minutes: u32) -> &'static str {
     match minutes {
-        360 => "Cada seis horas. Muy prudente.",
-        1440 => "Una al día, mi favorita.",
-        10_080 => "Una a la semana. Algo es algo.",
+        360 => folio_i18n::tr_static!("onb-lines-042"),
+        1440 => folio_i18n::tr_static!("onb-lines-043"),
+        10_080 => folio_i18n::tr_static!("onb-lines-044"),
         _ => "",
     }
 }
 
 pub(super) fn language(code: &str) -> &'static str {
     match code {
-        "es" => "Español, perfecto.",
-        "en" => "English it is.",
-        _ => "Ya me entero yo de en qué habláis.",
+        "es" => folio_i18n::tr_static!("onb-lines-045"),
+        "en" => folio_i18n::tr_static!("onb-lines-046"),
+        _ => folio_i18n::tr_static!("onb-lines-047"),
     }
 }
 
 pub(super) fn retention(r: Retention) -> &'static str {
     match r {
-        Retention::Always => "Guardo el audio siempre. Ocupa su sitio.",
-        Retention::Year => "Un año entero.",
-        Retention::Days90 => "Tres meses de audio, y el texto para siempre.",
-        Retention::Days30 => "Un mes y lo borro.",
-        Retention::AfterSummary => "En cuanto escriba el resumen, borro el audio.",
+        Retention::Always => folio_i18n::tr_static!("onb-lines-048"),
+        Retention::Year => folio_i18n::tr_static!("onb-lines-049"),
+        Retention::Days90 => folio_i18n::tr_static!("onb-lines-050"),
+        Retention::Days30 => folio_i18n::tr_static!("onb-lines-051"),
+        Retention::AfterSummary => folio_i18n::tr_static!("onb-lines-052"),
     }
 }
 
 /// The audio's rule as the sample meeting shows it.
 pub(super) fn retention_foot(r: Retention) -> &'static str {
     match r {
-        Retention::Always => "El audio se conserva siempre",
-        Retention::Year => "El audio se borra al año; el texto se queda",
-        Retention::Days90 => "El audio se borra a los 90 días; el texto se queda",
-        Retention::Days30 => "El audio se borra a los 30 días; el texto se queda",
-        Retention::AfterSummary => "El audio se borra al resumir; el texto se queda",
+        Retention::Always => folio_i18n::tr_static!("onb-lines-053"),
+        Retention::Year => folio_i18n::tr_static!("onb-lines-054"),
+        Retention::Days90 => folio_i18n::tr_static!("onb-lines-055"),
+        Retention::Days30 => folio_i18n::tr_static!("onb-lines-056"),
+        Retention::AfterSummary => folio_i18n::tr_static!("onb-lines-057"),
     }
 }
 
 pub(super) fn brain(p: Path) -> &'static str {
     match p {
-        Path::Engine => "Pienso aquí dentro. Nadie más se entera.",
-        Path::Server => "Me apaño con lo que ya tienes.",
-        Path::Key => "Lo que lea sale de aquí, hacia ese proveedor. Lo diré en cada respuesta.",
-        Path::Copilot => "Con tu licencia. Lo que lea va a GitHub, y lo diré siempre.",
-        Path::Fake => "De mentira, para probar.",
+        Path::Engine => folio_i18n::tr_static!("onb-lines-058"),
+        Path::Server => folio_i18n::tr_static!("onb-lines-059"),
+        Path::Key => folio_i18n::tr_static!("onb-lines-060"),
+        Path::Copilot => folio_i18n::tr_static!("onb-lines-061"),
+        Path::Fake => folio_i18n::tr_static!("onb-lines-062"),
     }
 }
 
 pub(super) fn provider(k: ProviderKind) -> &'static str {
     match k {
-        ProviderKind::Mistral => "Europea. Es la que te recomiendo.",
-        ProviderKind::DeepSeek => "Ojo: procesa y guarda en China.",
-        _ => "Con tu cuenta. Tú pagas lo que use.",
+        ProviderKind::Mistral => folio_i18n::tr_static!("onb-lines-063"),
+        ProviderKind::DeepSeek => folio_i18n::tr_static!("onb-lines-064"),
+        _ => folio_i18n::tr_static!("onb-lines-065"),
     }
 }
 
 /// A switch: what Quill says when it is turned on, and off.
 pub(super) fn switch(id: &str, on: bool) -> &'static str {
     let (off, yes) = match id {
-        "copies" => ("Sin copias, si el disco falla no puedo ayudarte.", "Así duermo tranquilo."),
-        "autostart" => ("Vale, me despiertas tú.", "Estaré listo cuando enciendas el equipo."),
-        "tray" => ("Al cerrar la ventana, me voy del todo.", "Cierras la ventana y sigo por aquí."),
-        "crash" => ("Se queda en tu equipo, sin molestar.", "Te lo enseño y decides tú."),
-        "lockmin" => ("Minimizar no la cierra.", "Minimizas y echo el candado."),
-        "quick" => ("Con la contraseña, como siempre.", "Un gesto y dentro."),
-        "motion" => ("Todo quieto, como un cuadro.", "Que corra el aire."),
-        "calm" => ("Con movimiento, entonces.", "Todo quieto y al grano."),
-        "speakers" => ("Vale: «Tú» y «Otros», sin más.", "Sabré quién dijo cada cosa."),
-        "detect" => ("Me avisas tú cuando haya que grabar.", "Preguntaré antes, siempre."),
-        "warn" => ("Sin avisos, entonces.", "Te aviso cuando toque."),
-        "float" => ("Sin ventana flotante.", "Me quedo en una esquina mientras hablas."),
-        "notes" => ("No aprenderé de tus notas. Leerlas para contestar, sí.", "Iré recordando lo importante de tus notas."),
-        "meetings" => ("Lo de las reuniones, se queda en las reuniones.", "Me acordaré de lo que acordéis."),
-        "chats" => ("Cada chat, desde cero.", "Lo que me cuentes, no se me olvida."),
+        "copies" => (folio_i18n::tr_static!("onb-lines-066"), folio_i18n::tr_static!("onb-lines-067")),
+        "autostart" => (folio_i18n::tr_static!("onb-lines-068"), folio_i18n::tr_static!("onb-lines-069")),
+        "tray" => (folio_i18n::tr_static!("onb-lines-070"), folio_i18n::tr_static!("onb-lines-071")),
+        "crash" => (folio_i18n::tr_static!("onb-lines-072"), folio_i18n::tr_static!("onb-lines-073")),
+        "lockmin" => (folio_i18n::tr_static!("onb-lines-074"), folio_i18n::tr_static!("onb-lines-075")),
+        "quick" => (folio_i18n::tr_static!("onb-lines-076"), folio_i18n::tr_static!("onb-lines-077")),
+        "motion" => (folio_i18n::tr_static!("onb-lines-078"), folio_i18n::tr_static!("onb-lines-079")),
+        "calm" => (folio_i18n::tr_static!("onb-lines-080"), folio_i18n::tr_static!("onb-lines-081")),
+        "speakers" => (folio_i18n::tr_static!("onb-lines-082"), folio_i18n::tr_static!("onb-lines-083")),
+        "detect" => (folio_i18n::tr_static!("onb-lines-084"), folio_i18n::tr_static!("onb-lines-085")),
+        "warn" => (folio_i18n::tr_static!("onb-lines-086"), folio_i18n::tr_static!("onb-lines-087")),
+        "float" => (folio_i18n::tr_static!("onb-lines-088"), folio_i18n::tr_static!("onb-lines-089")),
+        "notes" => (folio_i18n::tr_static!("onb-lines-090"), folio_i18n::tr_static!("onb-lines-091")),
+        "meetings" => (folio_i18n::tr_static!("onb-lines-092"), folio_i18n::tr_static!("onb-lines-093")),
+        "chats" => (folio_i18n::tr_static!("onb-lines-094"), folio_i18n::tr_static!("onb-lines-095")),
         _ => ("", ""),
     };
     if on { yes } else { off }
@@ -170,8 +170,8 @@ pub(super) fn switch(id: &str, on: bool) -> &'static str {
 pub(super) fn rule(r: folio_quill::tools::Rule) -> &'static str {
     use folio_quill::tools::Rule;
     match r {
-        Rule::Ask => "Te preguntaré cada vez.",
-        Rule::Always => "Lo haré sin preguntar. Siempre podrás deshacerlo.",
-        Rule::Never => "Eso, ni tocarlo.",
+        Rule::Ask => folio_i18n::tr_static!("onb-lines-096"),
+        Rule::Always => folio_i18n::tr_static!("onb-lines-097"),
+        Rule::Never => folio_i18n::tr_static!("onb-lines-098"),
     }
 }

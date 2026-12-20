@@ -4,6 +4,7 @@
 //! Nothing here touches GPUI. Reads open their own connection (`opener::open_reader`); writes run
 //! on the notebook's writer thread (`WriterHandle::run_job_now`), as the rest of the app does.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -246,7 +247,7 @@ pub fn put_calendar(writer: &WriterHandle, c: Calendar) -> Result<()> {
 /// and its events as they were (for «Deshacer»).
 pub fn delete_calendar(writer: &WriterHandle, id: String, move_to: Option<String>) -> Result<(Calendar, Vec<OwnEvent>)> {
     run(writer, move |s| {
-        let cal = s.cal_calendars()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("ese calendario ya no existe"))?;
+        let cal = s.cal_calendars()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!(tr!("cal-data-gone")))?;
         let events: Vec<OwnEvent> = s.cal_all_events()?.into_iter().filter(|e| e.calendar_id == id).collect();
         if let Some(to) = &move_to {
             for e in &events {
@@ -292,7 +293,7 @@ pub fn refresh_source(registry: &Registry, writer: &WriterHandle, source: &Sourc
     crate::diag::info("calendar: syncing a subscription", &[("kind", provider.into()), ("source", crate::diag::text(&source.id)), ("host", host.clone())]);
     let outcome = match registry.get(&source.provider) {
         Some(p) => p.fetch(source),
-        None => Err(FetchError::new(FetchErrorKind::Config, format!("Este tipo de calendario no está disponible ({})", source.provider))),
+        None => Err(FetchError::new(FetchErrorKind::Config, tr!("cal-data-no-provider", provider = source.provider.as_str()))),
     };
     match outcome {
         Ok(f) => {
@@ -492,7 +493,7 @@ impl UreqGet {
 impl HttpGet for UreqGet {
     fn get_text(&self, url: &str) -> Result<String, FetchError> {
         if !crate::attach::is_http_url(url) {
-            return Err(FetchError::new(FetchErrorKind::Config, "Solo se admiten direcciones http y https"));
+            return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-data-http-only")));
         }
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
@@ -514,7 +515,7 @@ impl HttpGet for UreqGet {
         })?;
         if resp.body().content_length().is_some_and(|n| n > self.max) {
             crate::diag::warn("calendar: subscription file is too large", &[("host", crate::cal_accounts::host_of(url)), ("announced_bytes", resp.body().content_length().into()), ("limit", self.max.into())]);
-            return Err(FetchError::new(FetchErrorKind::BadData, "El archivo es demasiado grande para ser un calendario"));
+            return Err(FetchError::new(FetchErrorKind::BadData, tr!("cal-data-too-big")));
         }
         let bytes = resp
             .into_body()
@@ -523,7 +524,7 @@ impl HttpGet for UreqGet {
             .read_to_vec()
             .map_err(|e| {
                 crate::diag::warn("calendar: could not read the subscription response", &[("host", crate::cal_accounts::host_of(url)), ("error", crate::diag::err(&e))]);
-                FetchError::new(FetchErrorKind::BadData, format!("No se pudo leer el archivo (¿demasiado grande?): {e}"))
+                FetchError::new(FetchErrorKind::BadData, tr!("cal-data-read-failed", detail = e.to_string()))
             })?;
         crate::diag::debug("calendar: subscription downloaded", &[("host", crate::cal_accounts::host_of(url)), ("bytes", bytes.len().into()), ("ms", crate::diag::since(t0))]);
         Ok(String::from_utf8_lossy(&bytes).into_owned())
@@ -533,13 +534,13 @@ impl HttpGet for UreqGet {
 fn map_ureq(e: ureq::Error) -> FetchError {
     use ureq::Error as E;
     match e {
-        E::StatusCode(code @ (404 | 410)) => FetchError::new(FetchErrorKind::NotFound, format!("Error {code}: la dirección ya no existe")),
-        E::StatusCode(code @ (401 | 403)) => FetchError::new(FetchErrorKind::Auth, format!("Error {code}: el calendario no es público o la dirección caducó")),
-        E::StatusCode(code) => FetchError::new(FetchErrorKind::Other, format!("Error {code} del servidor")),
-        E::BadUri(_) => FetchError::new(FetchErrorKind::Config, "La dirección no es válida"),
-        E::Timeout(_) => FetchError::new(FetchErrorKind::Offline, "El servidor no respondió a tiempo"),
-        E::HostNotFound | E::ConnectionFailed | E::Io(_) => FetchError::new(FetchErrorKind::Offline, "No hay conexión con el servidor"),
-        other => FetchError::new(FetchErrorKind::Other, format!("No se pudo descargar: {other}")),
+        E::StatusCode(code @ (404 | 410)) => FetchError::new(FetchErrorKind::NotFound, tr!("cal-data-gone-url", code = code.to_string())),
+        E::StatusCode(code @ (401 | 403)) => FetchError::new(FetchErrorKind::Auth, tr!("cal-data-private", code = code.to_string())),
+        E::StatusCode(code) => FetchError::new(FetchErrorKind::Other, tr!("cal-data-server-error", code = code.to_string())),
+        E::BadUri(_) => FetchError::new(FetchErrorKind::Config, tr!("cal-data-bad-url")),
+        E::Timeout(_) => FetchError::new(FetchErrorKind::Offline, tr!("cal-data-timeout")),
+        E::HostNotFound | E::ConnectionFailed | E::Io(_) => FetchError::new(FetchErrorKind::Offline, tr!("cal-data-offline")),
+        other => FetchError::new(FetchErrorKind::Other, tr!("cal-data-download-failed", detail = other.to_string())),
     }
 }
 

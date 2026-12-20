@@ -1,6 +1,7 @@
 //! Cell values: what a property keeps (`sanitizedValue`), how it reads as text, how two values
 //! compare, and the small date parser the formulas, filters and views share.
 
+use folio_i18n::tr;
 use std::cmp::Ordering;
 
 use serde_json::{Number, Value};
@@ -59,7 +60,7 @@ pub fn dart_string(v: &Value) -> String {
 pub fn display(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
-        Value::Bool(b) => if *b { "Sí" } else { "No" }.into(),
+        Value::Bool(b) => if *b { tr!("editor-header-yes") } else { tr!("editor-header-no") },
         Value::Number(n) => fmt_num(n.as_f64().unwrap_or(0.)),
         Value::String(s) => s.clone(),
         Value::Array(a) => a.iter().map(display).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "),
@@ -327,15 +328,22 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
 }
 
 /// Spanish month names (short) for the views.
-pub const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-pub const MONTHS_LONG: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+/// Short month names (current language), January first.
+pub fn months_short() -> [&'static str; 12] {
+    [folio_i18n::tr_static!("common-month-short-1"), folio_i18n::tr_static!("common-month-short-2"), folio_i18n::tr_static!("common-month-short-3"), folio_i18n::tr_static!("common-month-short-4"), folio_i18n::tr_static!("common-month-short-5"), folio_i18n::tr_static!("common-month-short-6"), folio_i18n::tr_static!("common-month-short-7"), folio_i18n::tr_static!("common-month-short-8"), folio_i18n::tr_static!("common-month-short-9"), folio_i18n::tr_static!("common-month-short-10"), folio_i18n::tr_static!("common-month-short-11"), folio_i18n::tr_static!("common-month-short-12")]
+}
+
+/// Long month names (current language), January first.
+pub fn months_long() -> [&'static str; 12] {
+    [folio_i18n::tr_static!("common-month-1"), folio_i18n::tr_static!("common-month-2"), folio_i18n::tr_static!("common-month-3"), folio_i18n::tr_static!("common-month-4"), folio_i18n::tr_static!("common-month-5"), folio_i18n::tr_static!("common-month-6"), folio_i18n::tr_static!("common-month-7"), folio_i18n::tr_static!("common-month-8"), folio_i18n::tr_static!("common-month-9"), folio_i18n::tr_static!("common-month-10"), folio_i18n::tr_static!("common-month-11"), folio_i18n::tr_static!("common-month-12")]
+}
 
 /// "13 dic 2026" for a `YYYY-MM-DD` value; the text unchanged when it is not a date.
 pub fn pretty_date(s: &str) -> String {
     match parse_date(s) {
         Some(d) => {
             let (y, m, day) = d.ymd();
-            let base = format!("{day} {} {y}", MONTHS[(m - 1) as usize]);
+            let base = format!("{day} {} {y}", months_short()[(m - 1) as usize]);
             if s.trim().len() > 10 && d.ms_of_day() != 0 {
                 let ms = d.ms_of_day();
                 format!("{base}, {:02}:{:02}", ms / 3_600_000, ms / 60_000 % 60)

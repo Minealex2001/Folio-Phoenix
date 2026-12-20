@@ -54,6 +54,7 @@ mod recurrence;
 #[cfg(test)]
 mod tests;
 
+use folio_i18n::tr;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -100,7 +101,7 @@ fn enc(s: &str) -> String {
 }
 
 fn bad_data() -> FetchError {
-    FetchError::new(FetchErrorKind::BadData, "Respuesta no válida de Microsoft")
+    FetchError::new(FetchErrorKind::BadData, tr!("cal-provider-graph-bad-data"))
 }
 
 /// The Graph `error.code` of an answer, if any (never the message text).
@@ -113,15 +114,15 @@ fn error_code(resp: &HttpResponse) -> Option<String> {
 fn map_status(resp: &HttpResponse) -> FetchError {
     use FetchErrorKind as K;
     match resp.status {
-        401 => FetchError::new(K::AuthExpired, "La sesión con Microsoft ha caducado: inicia sesión de nuevo"),
-        403 => FetchError::new(K::Auth, "Microsoft ha denegado el acceso al calendario"),
-        404 => FetchError::new(K::NotFound, "Microsoft no encuentra el calendario o el evento"),
-        412 => FetchError::new(K::Conflict, "El evento ha cambiado en Outlook desde que lo leíste"),
+        401 => FetchError::new(K::AuthExpired, tr!("cal-provider-graph-expired")),
+        403 => FetchError::new(K::Auth, tr!("cal-provider-graph-denied")),
+        404 => FetchError::new(K::NotFound, tr!("cal-provider-graph-not-found")),
+        412 => FetchError::new(K::Conflict, tr!("cal-provider-graph-changed")),
         429 | 503 | 504 => FetchError::new(
             K::Throttled { retry_after_s: resp.header("Retry-After").and_then(|v| v.trim().parse::<u64>().ok()) },
-            "Microsoft pide esperar antes de volver a intentarlo",
+            tr!("cal-provider-graph-throttled"),
         ),
-        s => FetchError::new(K::Other, format!("Microsoft respondió con error {s} ({})", error_code(resp).unwrap_or_else(|| "sin código".into()))),
+        s => FetchError::new(K::Other, tr!("cal-provider-graph-status", status = s.to_string(), code = error_code(resp).unwrap_or_else(|| tr!("cal-provider-graph-no-code")))),
     }
 }
 
@@ -252,7 +253,7 @@ impl GraphProvider {
                 return Ok(None);
             }
             if delta && resp.status >= 400 && is_resync(&resp, stored) {
-                return Err(FetchError::new(FetchErrorKind::SyncTokenInvalid, "La sincronización de Outlook debe empezar de nuevo"));
+                return Err(FetchError::new(FetchErrorKind::SyncTokenInvalid, tr!("cal-provider-graph-resync")));
             }
             let v = json_of(&ok(resp)?)?;
             if let Some(a) = v.get("value").and_then(Value::as_array) {
@@ -286,7 +287,7 @@ fn map_event(ev: &Value, can_write: bool, warnings: &mut Vec<String>, tz_warned:
         let o = ev.get(k)?;
         if !*tz_warned && s(o, "timeZone").is_some_and(|z| !z.eq_ignore_ascii_case("UTC")) {
             *tz_warned = true;
-            warnings.push("Algunos eventos de Outlook llegan en otra zona horaria y se han leído como UTC".into());
+            warnings.push(tr!("cal-provider-graph-tz"));
         }
         parse_dt(s(o, "dateTime")?)
     };
@@ -415,16 +416,16 @@ impl CalendarProvider for GraphProvider {
         "microsoft"
     }
     fn label(&self) -> &'static str {
-        "Outlook y Microsoft 365"
+        folio_i18n::tr_static!("cal-provider-graph-label")
     }
     fn validate(&self, _config: &serde_json::Value) -> Result<(), FetchError> {
         Ok(())
     }
     fn fetch(&self, _source: &Source) -> Result<Fetched, FetchError> {
-        Err(FetchError::new(FetchErrorKind::Config, "Outlook calendars sync with their account"))
+        Err(FetchError::new(FetchErrorKind::Config, tr!("cal-provider-graph-fetch")))
     }
     fn sign_in(&self) -> SignIn {
-        SignIn::OAuth { help: "Se abrirá tu navegador para iniciar sesión con Microsoft." }
+        SignIn::OAuth { help: folio_i18n::tr_static!("cal-provider-graph-help") }
     }
     fn writable(&self) -> bool {
         true

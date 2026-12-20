@@ -63,7 +63,7 @@ pub fn is_encrypted(db: &Path) -> bool {
 /// `CryptoError::PasswordRequired` (see [`needs_password`]).
 pub fn open_store(db: &Path, opts: StoreOptions) -> Result<Store> {
     if CONVERTING.load(std::sync::atomic::Ordering::SeqCst) {
-        anyhow::bail!("La libreta se está convirtiendo; vuelve a intentarlo en un momento.");
+        anyhow::bail!(folio_i18n::tr!("shell-misc-notebook-converting"));
     }
     open_store_raw(db, opts)
 }

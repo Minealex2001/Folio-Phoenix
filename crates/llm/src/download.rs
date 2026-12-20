@@ -81,15 +81,15 @@ pub fn import(llm_dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cance
 }
 
 fn import_inner(llm_dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<bool, String> {
-    let len = std::fs::metadata(src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?.len();
+    let len = std::fs::metadata(src).map_err(|e| folio_i18n::tr!("net-llm-dl-cannot-read", why = format!("{:?}", e.kind())))?.len();
     if len != m.bytes {
-        return Err(format!("El fichero no tiene el tamaño de {} ({} bytes y debería tener {}): está incompleto o es otra versión.", m.name, len, m.bytes));
+        return Err(folio_i18n::tr!("net-llm-dl-bad-size", name = m.name, len = len, expected = m.bytes));
     }
-    std::fs::create_dir_all(llm_dir).map_err(|e| format!("No se puede crear la carpeta de modelos: {}", e.kind()))?;
+    std::fs::create_dir_all(llm_dir).map_err(|e| folio_i18n::tr!("net-llm-dl-cannot-create-dir", why = format!("{:?}", e.kind())))?;
     if let Some(free) = disk_free(llm_dir)
         && free < m.bytes + 100_000_000
     {
-        return Err(format!("No hay espacio: hacen falta {} MB y quedan {} MB.", m.bytes / 1_000_000, free / 1_000_000));
+        return Err(folio_i18n::tr!("net-llm-dl-no-space", need = m.bytes / 1_000_000, free = free / 1_000_000));
     }
     let tmp = import_path(llm_dir, m);
     let r = copy_hashing(src, &tmp, done, cancel);
@@ -107,12 +107,12 @@ fn import_inner(llm_dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, can
     if sha != m.sha256 {
         let _ = std::fs::remove_file(&tmp);
         folio_log::warn("llm: model import, SHA-256 mismatch", &[("model", folio_log::text(m.file)), ("expected", folio_log::text(m.sha256)), ("got", folio_log::text(&sha))]);
-        return Err(format!("El fichero no coincide con la huella SHA-256 de {}: no es el modelo oficial o está dañado. No se ha copiado.", m.name));
+        return Err(folio_i18n::tr!("net-llm-dl-bad-hash", name = m.name));
     }
     std::fs::rename(&tmp, path(llm_dir, m)).map_err(|e| {
         folio_log::warn("llm: model import, could not rename", &[("error", folio_log::err(&e))]);
         let _ = std::fs::remove_file(&tmp);
-        format!("No se pudo guardar el modelo: {}", e.kind())
+        folio_i18n::tr!("net-llm-dl-cannot-save", why = format!("{:?}", e.kind()))
     })?;
     // a paused download of the same model is no longer needed
     let _ = std::fs::remove_file(part_path(llm_dir, m));
@@ -121,8 +121,8 @@ fn import_inner(llm_dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, can
 
 /// Copy `src` to `to`, returning the SHA-256 of what was copied (`None` when cancelled).
 pub(crate) fn copy_hashing(src: &Path, to: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<Option<String>, String> {
-    let mut f = File::open(src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?;
-    let mut out = File::create(to).map_err(|e| format!("No se puede escribir en la carpeta de modelos: {}", e.kind()))?;
+    let mut f = File::open(src).map_err(|e| folio_i18n::tr!("net-llm-dl-cannot-read", why = format!("{:?}", e.kind())))?;
+    let mut out = File::create(to).map_err(|e| folio_i18n::tr!("net-llm-dl-cannot-write-dir", why = format!("{:?}", e.kind())))?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut at = 0u64;
@@ -131,16 +131,16 @@ pub(crate) fn copy_hashing(src: &Path, to: &Path, done: &AtomicU64, cancel: &Ato
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let n = f.read(&mut buf).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?;
+        let n = f.read(&mut buf).map_err(|e| folio_i18n::tr!("net-llm-dl-cannot-read", why = format!("{:?}", e.kind())))?;
         if n == 0 {
             break;
         }
         h.update(&buf[..n]);
-        out.write_all(&buf[..n]).map_err(|e| format!("No se pudo copiar el modelo: {}", e.kind()))?;
+        out.write_all(&buf[..n]).map_err(|e| folio_i18n::tr!("net-llm-dl-cannot-copy", why = format!("{:?}", e.kind())))?;
         at += n as u64;
         done.store(at, Ordering::Relaxed);
     }
-    out.sync_all().map_err(|e| format!("No se pudo copiar el modelo: {}", e.kind()))?;
+    out.sync_all().map_err(|e| folio_i18n::tr!("net-llm-dl-cannot-copy", why = format!("{:?}", e.kind())))?;
     Ok(Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect()))
 }
 
@@ -272,7 +272,7 @@ impl Drop for Download {
 fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
     if let Err(e) = std::fs::create_dir_all(dir) {
         folio_log::warn("llm: model download, could not create dir", &[("path", dir.into()), ("error", folio_log::err(&e))]);
-        return DlState::Failed(format!("No se puede crear la carpeta de modelos: {}", e.kind()));
+        return DlState::Failed(folio_i18n::tr!("net-llm-dl-cannot-create-dir", why = format!("{:?}", e.kind())));
     }
     let part = part_path(dir, m);
     let mut tries = 0;
@@ -311,19 +311,19 @@ fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
             Ok(h) => h,
             Err(e) => {
                 folio_log::warn("llm: model download, could not read to verify", &[("error", folio_log::err(&e))]);
-                return DlState::Failed(format!("No se pudo leer el modelo descargado: {}", e.kind()));
+                return DlState::Failed(folio_i18n::tr!("net-llm-dl-cannot-read-downloaded", why = format!("{:?}", e.kind())));
             }
         };
         if got != m.sha256 {
             folio_log::warn("llm: model download, SHA-256 mismatch", &[("model", folio_log::text(m.file)), ("expected", folio_log::text(m.sha256)), ("got", folio_log::text(&got)), ("bytes", m.bytes.into())]);
             let _ = std::fs::remove_file(&part);
-            return DlState::Failed("El fichero descargado no coincide con su suma de control; se ha borrado.".into());
+            return DlState::Failed(folio_i18n::tr!("net-llm-dl-bad-checksum"));
         }
         return match std::fs::rename(&part, path(dir, m)) {
             Ok(()) => DlState::Done,
             Err(e) => {
                 folio_log::warn("llm: model download, could not rename", &[("error", folio_log::err(&e))]);
-                DlState::Failed(format!("No se pudo guardar el modelo: {}", e.kind()))
+                DlState::Failed(folio_i18n::tr!("net-llm-dl-cannot-save", why = format!("{:?}", e.kind())))
             }
         };
     }
@@ -345,14 +345,14 @@ fn get_range(url: &str, part: &Path, from: u64, total: u64, sh: &Shared) -> Resu
     if from > 0 {
         req = req.header("Range", &format!("bytes={from}-"));
     }
-    let resp = req.call().map_err(|e| format!("Sin conexión con el servidor de modelos: {e}"))?;
+    let resp = req.call().map_err(|e| folio_i18n::tr!("net-llm-dl-offline", why = e.to_string()))?;
     let status = resp.status().as_u16();
     folio_log::debug("llm: model download, response", &[("status", status.into()), ("from", from.into()), ("host", folio_log::text(crate::logged::download_host(url)))]);
     let (mut f, mut at) = match status {
         206 => (OpenOptions::new().append(true).open(part).map_err(|e| e.to_string())?, from),
         200 => (File::create(part).map_err(|e| e.to_string())?, 0),
         416 if from >= total => return Ok(true),
-        s => return Err(format!("El servidor de modelos respondió {s}")),
+        s => return Err(folio_i18n::tr!("net-llm-dl-server-status", status = s)),
     };
     sh.done.store(at, Ordering::Relaxed);
     let mut body = resp.into_body().into_reader();
@@ -363,7 +363,7 @@ fn get_range(url: &str, part: &Path, from: u64, total: u64, sh: &Shared) -> Resu
             let _ = f.flush();
             return Ok(false);
         }
-        let n = body.read(&mut buf).map_err(|e| format!("La descarga se cortó: {e}"))?;
+        let n = body.read(&mut buf).map_err(|e| folio_i18n::tr!("net-llm-dl-cut", why = e.to_string()))?;
         if n == 0 {
             break;
         }
@@ -381,7 +381,7 @@ fn get_range(url: &str, part: &Path, from: u64, total: u64, sh: &Shared) -> Resu
         }
     }
     f.sync_all().map_err(|e| e.to_string())?;
-    if at < total { Err(format!("La descarga se cortó en {at} de {total} bytes")) } else { Ok(true) }
+    if at < total { Err(folio_i18n::tr!("net-llm-dl-cut-at", at = at, total = total)) } else { Ok(true) }
 }
 
 #[cfg(windows)]

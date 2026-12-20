@@ -1,0 +1,12 @@
+cal-data-gone = that calendar no longer exists
+cal-data-no-provider = This type of calendar is not available ({ $provider })
+cal-data-http-only = Only http and https addresses are supported
+cal-data-too-big = The file is too large to be a calendar
+cal-data-read-failed = Could not read the file (too large?): { $detail }
+cal-data-gone-url = Error { $code }: the address no longer exists
+cal-data-private = Error { $code }: the calendar is not public or the address expired
+cal-data-server-error = Server error { $code }
+cal-data-bad-url = The address is not valid
+cal-data-timeout = The server did not respond in time
+cal-data-offline = No connection to the server
+cal-data-download-failed = Could not download: { $detail }

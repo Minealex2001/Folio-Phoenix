@@ -2,6 +2,7 @@
 //! text names, the lasso, what «Desde la libreta» offers, where «Guardar copias» writes each
 //! file, and removing the originals after an upload.
 
+use folio_i18n::tr;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -23,10 +24,10 @@ impl SortKey {
 
     pub fn label(self) -> &'static str {
         match self {
-            SortKey::Name => "Nombre",
-            SortKey::Kind => "Tipo",
-            SortKey::Size => "Tamaño",
-            SortKey::Added => "Fecha de subida",
+            SortKey::Name => folio_i18n::tr_static!("views-drive-sort-name"),
+            SortKey::Kind => folio_i18n::tr_static!("views-drive-sort-kind"),
+            SortKey::Size => folio_i18n::tr_static!("views-drive-sort-size"),
+            SortKey::Added => folio_i18n::tr_static!("views-drive-sort-added"),
         }
     }
 }
@@ -212,7 +213,7 @@ pub fn candidates(pages: &[(String, String, Vec<folio_core::Block>)], drive: &Dr
             let name = if b.kind != "image" && !shown.is_empty() && !shown.contains('/') { shown.to_string() } else { crate::file_block::name_of(&url) };
             out.push(Candidate {
                 page_id: pid.clone(),
-                page_title: if title.trim().is_empty() { "Sin título".into() } else { title.clone() },
+                page_title: if title.trim().is_empty() { folio_i18n::tr!("common-untitled").into() } else { title.clone() },
                 block_id: b.id.clone(),
                 kind: b.kind.clone(),
                 url,
@@ -246,7 +247,7 @@ pub fn unique_name(taken: &mut HashSet<String>, name: &str) -> String {
 pub fn save_plan(d: &DriveData, ids: &[String]) -> Vec<(PathBuf, String)> {
     fn folder(d: &DriveData, id: &str, base: &Path, out: &mut Vec<(PathBuf, String)>, depth: usize, taken: &mut HashSet<String>) {
         let Some(f) = d.folder(id) else { return };
-        let name = unique_name(taken, if f.name.is_empty() { "Sin nombre" } else { &f.name });
+        let name = unique_name(taken, if f.name.is_empty() { folio_i18n::tr_static!("views-drive-no-name") } else { &f.name });
         let dir = base.join(name);
         let l = d.list(Some(id));
         let mut inner = HashSet::new();
@@ -308,20 +309,20 @@ pub fn remove_originals(files: &[PathBuf], dirs: &[PathBuf]) -> usize {
 pub fn history_change(before: &str, now: &str) -> Option<String> {
     let now = DriveData::parse(now)?;
     if before.trim().is_empty() {
-        return Some("Antes: vacío".into());
+        return Some(folio_i18n::tr!("views-drive-hist-before-empty").into());
     }
     let Some(old) = DriveData::parse(before) else {
-        return Some("Antes: texto que no era un drive".into());
+        return Some(folio_i18n::tr!("views-drive-hist-before-notdrive").into());
     };
     fn names<'a>(list: impl Iterator<Item = &'a str>) -> String {
         let all: Vec<&str> = list.collect();
-        let mut s = all.iter().take(4).map(|n| format!("«{n}»")).collect::<Vec<_>>().join(", ");
+        let mut s = all.iter().take(4).map(|n| tr!("views-drive-hist-name-quoted", name = *n)).collect::<Vec<_>>().join(", ");
         if all.len() > 4 {
-            s.push_str(&format!(" y {} más", all.len() - 4));
+            s = tr!("views-drive-hist-and-more", list = s.as_str(), count = all.len() - 4);
         }
         s
     }
-    let mut parts = vec![format!("Antes: {}", old.summary())];
+    let mut parts = vec![tr!("views-drive-hist-before", what = old.summary())];
     let added: Vec<&str> = now.entries.iter().filter(|e| old.entry(&e.id).is_none()).map(|e| e.name.as_str()).collect();
     let removed: Vec<&str> = old.entries.iter().filter(|e| now.entry(&e.id).is_none()).map(|e| e.name.as_str()).collect();
     let renamed: Vec<String> = now
@@ -333,25 +334,25 @@ pub fn history_change(before: &str, now: &str) -> Option<String> {
     let new_dirs: Vec<&str> = now.folders.iter().filter(|f| old.folder(&f.id).is_none()).map(|f| f.name.as_str()).collect();
     let gone_dirs: Vec<&str> = old.folders.iter().filter(|f| now.folder(&f.id).is_none()).map(|f| f.name.as_str()).collect();
     if !added.is_empty() {
-        parts.push(format!("añadidos {}", names(added.into_iter())));
+        parts.push(tr!("views-drive-hist-added", names = names(added.into_iter())));
     }
     if !removed.is_empty() {
-        parts.push(format!("quitados {}", names(removed.into_iter())));
+        parts.push(tr!("views-drive-hist-removed", names = names(removed.into_iter())));
     }
     if !renamed.is_empty() {
-        parts.push(format!("renombrados {}", names(renamed.iter().map(|s| s.as_str()))));
+        parts.push(tr!("views-drive-hist-renamed", names = names(renamed.iter().map(|s| s.as_str()))));
     }
     if moved > 0 {
-        parts.push(format!("{moved} {}", if moved == 1 { "movido de carpeta" } else { "movidos de carpeta" }));
+        parts.push(tr!("views-drive-hist-moved", count = moved));
     }
     if !new_dirs.is_empty() {
-        parts.push(format!("carpetas nuevas {}", names(new_dirs.into_iter())));
+        parts.push(tr!("views-drive-hist-new-dirs", names = names(new_dirs.into_iter())));
     }
     if !gone_dirs.is_empty() {
-        parts.push(format!("carpetas quitadas {}", names(gone_dirs.into_iter())));
+        parts.push(tr!("views-drive-hist-gone-dirs", names = names(gone_dirs.into_iter())));
     }
     if parts.len() == 1 && old.view != now.view {
-        parts.push("cambió la vista".into());
+        parts.push(folio_i18n::tr!("views-drive-hist-view-changed").into());
     }
     Some(parts.join(" · "))
 }
@@ -492,7 +493,7 @@ mod tests {
             s,
             "Antes: 2 archivos · 1 carpeta · añadidos «c.pdf» · quitados «b.txt» · renombrados «a.png → playa.png» · 1 movido de carpeta · carpetas nuevas «Viaje» · carpetas quitadas «Fotos»"
         );
-        assert_eq!(history_change("", now).unwrap(), "Antes: vacío");
+        assert_eq!(history_change("", now).unwrap(), folio_i18n::tr!("views-drive-hist-before-empty"));
         assert!(history_change(old, "no").is_none());
         assert!(!s.contains('{'));
     }

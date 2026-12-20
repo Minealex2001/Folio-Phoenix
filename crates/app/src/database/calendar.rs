@@ -1,7 +1,8 @@
 //! The calendar view: a month grid of the rows by a date property. Rows are dragged between
 //! days (the time of day is kept); "+" on a day adds a row on it; a click opens the row.
 
-use folio_core::database::value::{DateTime, MONTHS_LONG};
+use folio_i18n::tr;
+use folio_core::database::value::{DateTime, months_long};
 use folio_core::database::{row_day, view_rows};
 use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::{AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ParentElement, SharedString, Styled, canvas, div, prelude::*, px};
@@ -10,7 +11,17 @@ use serde_json::Value;
 use super::ui;
 use super::view::DatabaseView;
 
-const WEEKDAYS: [&str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
+fn weekdays() -> [&'static str; 7] {
+    [
+        folio_i18n::tr_static!("common-weekday-short-1"),
+        folio_i18n::tr_static!("common-weekday-short-2"),
+        folio_i18n::tr_static!("common-weekday-short-3"),
+        folio_i18n::tr_static!("common-weekday-short-4"),
+        folio_i18n::tr_static!("common-weekday-short-5"),
+        folio_i18n::tr_static!("common-weekday-short-6"),
+        folio_i18n::tr_static!("common-weekday-short-7"),
+    ]
+}
 const PER_DAY: usize = 3;
 
 impl DatabaseView {
@@ -35,7 +46,7 @@ impl DatabaseView {
         let db = self.db();
         let view = db.active_view();
         let Some(prop) = view.calendar_date.as_deref().and_then(|p| db.property(p)).cloned() else {
-            return self.need_setting(t, "El calendario coloca las filas según una propiedad de fecha.", "Elegir en «Vista»", cx);
+            return self.need_setting(t, &tr!("editor-db-ui-the-calendar-places-rows-by-a-date-p"), &tr!("editor-db-ui-choose-in-view"), cx);
         };
         let locked = view.locked;
         let (year, month) = self.shown_month();
@@ -68,18 +79,18 @@ impl DatabaseView {
             .py(t.space_1_5)
             .border_b_1()
             .border_color(t.border_subtle)
-            .child(div().text_size(t.text_sm).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).pr(t.space_2).child(SharedString::from(format!("{} {year}", capital(MONTHS_LONG[(month - 1) as usize])))))
+            .child(div().text_size(t.text_sm).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).pr(t.space_2).child(SharedString::from(format!("{} {year}", capital(months_long()[(month - 1) as usize])))))
             .child(nav("db-cal-prev", IconName::ChevronLeft, -1))
             .child(nav("db-cal-next", IconName::ChevronRight, 1))
-            .child(ui::tool(t, "db-cal-today", IconName::Calendar, Some("Hoy".into()), false).on_click(cx.listener(|this, _, _, cx| {
+            .child(ui::tool(t, "db-cal-today", IconName::Calendar, Some(tr!("editor-db-ui-today").into()), false).on_click(cx.listener(|this, _, _, cx| {
                 this.month = None;
                 this.view_epoch += 1;
                 cx.notify();
             })))
             .child(div().flex_1())
-            .when(undated > 0, |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(format!("{undated} sin fecha")))));
+            .when(undated > 0, |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(tr!("editor-db-ui-undated", count = undated as i64)))));
         let mut names = div().flex_none().flex().border_b_1().border_color(t.border_subtle);
-        for w in WEEKDAYS {
+        for w in weekdays() {
             names = names.child(div().flex_1().py(t.space_1).px(t.space_2).text_size(t.text_xs).text_color(t.text_faint).child(w));
         }
         let target = self.drag.as_ref().and_then(|d| d.target.as_ref()).and_then(|(k, _)| k.parse::<i64>().ok());
@@ -153,7 +164,7 @@ impl DatabaseView {
                     cell = cell.child(self.event_chip(t, ri, day, cx));
                 }
                 if items.len() > PER_DAY {
-                    cell = cell.child(div().px(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(format!("{} más", items.len() - PER_DAY))));
+                    cell = cell.child(div().px(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(tr!("editor-db-ui-more", count = (items.len() - PER_DAY) as i64))));
                 }
                 line = line.child(cell);
             }
@@ -187,7 +198,7 @@ impl DatabaseView {
             .hover(|s| s.bg(mix(color, t.surface_raised, 0.3)))
             .when(dragging, |d| d.opacity(0.35))
             .child(div().w(px(3.)).h(px(12.)).flex_none().rounded_full().bg(color))
-            .child(div().truncate().child(SharedString::from(if title.is_empty() { "Sin título".to_string() } else { title })))
+            .child(div().truncate().child(SharedString::from(if title.is_empty() { tr!("editor-db-ui-untitled") } else { title })))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 this.begin_press(&rid, &from, ev, Some(gpui::Bounds::new(ev.position - gpui::point(px(20.), px(10.)), gpui::size(px(140.), px(20.)))), cx);

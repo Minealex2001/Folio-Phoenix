@@ -39,6 +39,16 @@ pub struct ModelSpec {
 }
 
 impl ModelSpec {
+    /// The model's name for the screen (the Whisper ones are proper names).
+    pub fn name_text(&self) -> String {
+        let id = format!("meet-lib-model-name-{}", self.id);
+        if folio_i18n::has(&id) { folio_i18n::tr(&id) } else { self.name.to_string() }
+    }
+    /// What the model is for, for the screen, in the interface language.
+    pub fn label_text(&self) -> String {
+        let id = format!("meet-lib-model-label-{}", self.id.replace('_', "-").replace('.', "-"));
+        if folio_i18n::has(&id) { folio_i18n::tr(&id) } else { self.label.to_string() }
+    }
     pub fn size_mb(&self) -> u32 {
         (self.bytes / 1_000_000) as u32
     }
@@ -202,16 +212,16 @@ pub fn import(dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel: &
 }
 
 fn import_inner(dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<bool, String> {
-    let len = std::fs::metadata(src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?.len();
+    let len = std::fs::metadata(src).map_err(|e| folio_i18n::tr!("meet-lib-import-read", kind = e.kind().to_string()))?.len();
     if len != m.bytes {
-        return Err(format!("El fichero no tiene el tamaño de {} ({} bytes y debería tener {}): está incompleto o es otra versión.", m.name, len, m.bytes));
+        return Err(folio_i18n::tr!("meet-lib-import-size", name = m.name_text(), len = len.to_string(), expected = m.bytes.to_string()));
     }
     // a model can live in a folder of its own (community-1)
-    std::fs::create_dir_all(path(dir, m).parent().unwrap_or(dir)).map_err(|e| format!("No se puede crear la carpeta de modelos: {}", e.kind()))?;
+    std::fs::create_dir_all(path(dir, m).parent().unwrap_or(dir)).map_err(|e| folio_i18n::tr!("meet-lib-import-mkdir", kind = e.kind().to_string()))?;
     if let Some(free) = crate::sys::disk_free(dir)
         && free < m.bytes + 100_000_000
     {
-        return Err(format!("No hay espacio: hacen falta {} MB y quedan {} MB.", m.bytes / 1_000_000, free / 1_000_000));
+        return Err(folio_i18n::tr!("meet-lib-disk-low", need = m.bytes / 1_000_000, free = free / 1_000_000));
     }
     let tmp = import_path(dir, m);
     let sha = match copy_hashing(src, &tmp, done, cancel) {
@@ -223,11 +233,11 @@ fn import_inner(dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel:
     };
     if sha != m.sha256 {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("El fichero no coincide con la huella SHA-256 de {}: no es el modelo oficial o está dañado. No se ha copiado.", m.name));
+        return Err(folio_i18n::tr!("meet-lib-import-sha", name = m.name_text()));
     }
     let r = match m.unpack {
         Some(member) => unpack(&tmp, member, dir, &path(dir, m)),
-        None => std::fs::rename(&tmp, path(dir, m)).map_err(|e| format!("No se pudo guardar el modelo: {}", e.kind())),
+        None => std::fs::rename(&tmp, path(dir, m)).map_err(|e| folio_i18n::tr!("meet-lib-import-save", kind = e.kind().to_string())),
     };
     let _ = std::fs::remove_file(&tmp);
     r?;
@@ -238,8 +248,8 @@ fn import_inner(dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel:
 
 /// Copy `src` to `to`, returning the SHA-256 of what was copied (`None` when cancelled).
 fn copy_hashing(src: &Path, to: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<Option<String>, String> {
-    let mut f = File::open(src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?;
-    let mut out = File::create(to).map_err(|e| format!("No se puede escribir en la carpeta de modelos: {}", e.kind()))?;
+    let mut f = File::open(src).map_err(|e| folio_i18n::tr!("meet-lib-import-read", kind = e.kind().to_string()))?;
+    let mut out = File::create(to).map_err(|e| folio_i18n::tr!("meet-lib-import-write", kind = e.kind().to_string()))?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut at = 0u64;
@@ -248,16 +258,16 @@ fn copy_hashing(src: &Path, to: &Path, done: &AtomicU64, cancel: &AtomicBool) ->
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let n = f.read(&mut buf).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?;
+        let n = f.read(&mut buf).map_err(|e| folio_i18n::tr!("meet-lib-import-read", kind = e.kind().to_string()))?;
         if n == 0 {
             break;
         }
         h.update(&buf[..n]);
-        out.write_all(&buf[..n]).map_err(|e| format!("No se pudo copiar el modelo: {}", e.kind()))?;
+        out.write_all(&buf[..n]).map_err(|e| folio_i18n::tr!("meet-lib-import-copy", kind = e.kind().to_string()))?;
         at += n as u64;
         done.store(at, Ordering::Relaxed);
     }
-    out.sync_all().map_err(|e| format!("No se pudo copiar el modelo: {}", e.kind()))?;
+    out.sync_all().map_err(|e| folio_i18n::tr!("meet-lib-import-copy", kind = e.kind().to_string()))?;
     Ok(Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect()))
 }
 
@@ -348,7 +358,7 @@ fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
 
 fn fetch_inner(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
     if let Err(e) = std::fs::create_dir_all(path(dir, m).parent().unwrap_or(dir)) {
-        return DlState::Failed(format!("No se puede crear {}: {e}", dir.display()));
+        return DlState::Failed(folio_i18n::tr!("meet-lib-dl-mkdir", dir = dir.display().to_string(), error = e.to_string()));
     }
     let part = part_path(dir, m);
     let mut tries = 0;
@@ -390,7 +400,7 @@ fn fetch_inner(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
         if got != m.sha256 {
             folio_log::error("meetings: model checksum mismatch", &[("model", folio_log::text(m.name)), ("expected_sha256", folio_log::text(m.sha256)), ("got_sha256", folio_log::text(&got)), ("bytes", std::fs::metadata(&part).map(|x| x.len()).unwrap_or(0).into())]);
             let _ = std::fs::remove_file(&part);
-            return DlState::Failed("El fichero descargado no coincide con su suma de control; se ha borrado.".into());
+            return DlState::Failed(folio_i18n::tr!("meet-lib-dl-sha"));
         }
         if let Some(member) = m.unpack {
             return match unpack(&part, member, dir, &path(dir, m)) {
@@ -434,11 +444,11 @@ fn unpack(archive: &Path, member: &str, dir: &Path, to: &Path) -> Result<(), Str
         Ok(o) => {
             // tar's own complaint (a damaged archive, no bzip2): file names of the archive, not user data
             folio_log::warn("meetings: tar could not extract the model", &[("code", o.status.code().into()), ("stderr", folio_log::text(String::from_utf8_lossy(&o.stderr))), ("archive", archive.into())]);
-            Err(format!("No se pudo descomprimir el modelo (tar: {})", o.status))
+            Err(folio_i18n::tr!("meet-lib-unpack-tar", status = o.status.to_string()))
         }
         Err(e) => {
             folio_log::warn("meetings: could not run tar", &[("program", tar_exe().as_path().into()), ("error", folio_log::err(&e))]);
-            Err(format!("No se pudo descomprimir el modelo: {e}"))
+            Err(folio_i18n::tr!("meet-lib-unpack", error = e.to_string()))
         }
     };
     let _ = std::fs::remove_dir_all(&tmp);
@@ -460,13 +470,13 @@ fn get_range(url: &str, part: &Path, from: u64, total: u64, sh: &Shared) -> Resu
     if from > 0 {
         req = req.header("Range", &format!("bytes={from}-"));
     }
-    let resp = req.call().map_err(|e| format!("Sin conexión con el servidor de modelos: {e}"))?;
+    let resp = req.call().map_err(|e| folio_i18n::tr!("meet-lib-dl-offline", error = e.to_string()))?;
     let status = resp.status().as_u16();
     let (mut f, mut at) = match status {
         206 => (OpenOptions::new().append(true).open(part).map_err(|e| e.to_string())?, from),
         200 => (File::create(part).map_err(|e| e.to_string())?, 0),
         416 if from >= total => return Ok(true),
-        s => return Err(format!("El servidor respondió {s}")),
+        s => return Err(folio_i18n::tr!("meet-lib-dl-status", status = s.to_string())),
     };
     sh.done.store(at, Ordering::Relaxed);
     let mut body = resp.into_body().into_reader();
@@ -477,7 +487,7 @@ fn get_range(url: &str, part: &Path, from: u64, total: u64, sh: &Shared) -> Resu
             let _ = f.flush();
             return Ok(false);
         }
-        let n = body.read(&mut buf).map_err(|e| format!("La descarga se cortó: {e}"))?;
+        let n = body.read(&mut buf).map_err(|e| folio_i18n::tr!("meet-lib-dl-cut", error = e.to_string()))?;
         if n == 0 {
             break;
         }
@@ -495,7 +505,7 @@ fn get_range(url: &str, part: &Path, from: u64, total: u64, sh: &Shared) -> Resu
         }
     }
     f.sync_all().map_err(|e| e.to_string())?;
-    if at < total { Err(format!("La descarga se cortó en {at} de {total} bytes")) } else { Ok(true) }
+    if at < total { Err(folio_i18n::tr!("meet-lib-dl-cut-at", at = at.to_string(), total = total.to_string())) } else { Ok(true) }
 }
 
 #[cfg(test)]

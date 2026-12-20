@@ -56,11 +56,21 @@ const APPLY_TIMEOUT: Duration = Duration::from_secs(60);
 /// The keyring entry of the bearer token.
 pub const TOKEN_ENTRY: &str = "quill/mcp/token";
 
-pub const ERR_NO_NOTEBOOK: &str = "No hay ninguna libreta abierta en Folio. Pide al usuario que abra una y vuelve a intentarlo.";
-pub const ERR_LOCKED: &str = "La libreta de Folio está bloqueada. Pide al usuario que la desbloquee en Folio y vuelve a intentarlo.";
-pub const ERR_TIMEOUT: &str = "El usuario no respondió en Folio en 2 minutos, así que no se hizo nada. Si hace falta, pídeselo de nuevo.";
-pub const ERR_CLIENT: &str = "El usuario no ha permitido a esta app usar Folio. Puede cambiarlo en Ajustes › Quill e IA › Conectar otras apps.";
-pub const ERR_MEMORY: &str = "La memoria de Quill no se comparte con otras apps.";
+pub fn err_no_notebook() -> String {
+    folio_i18n::tr!("quillui-mcp-err-no-notebook")
+}
+pub fn err_locked() -> String {
+    folio_i18n::tr!("quillui-mcp-err-locked")
+}
+pub fn err_timeout() -> String {
+    folio_i18n::tr!("quillui-mcp-err-timeout")
+}
+pub fn err_client() -> String {
+    folio_i18n::tr!("quillui-mcp-err-client")
+}
+pub fn err_memory() -> String {
+    folio_i18n::tr!("quillui-mcp-err-memory")
+}
 
 /// Only for other apps (Quill already gets the open page as context): which page the user has open in Folio, so a
 /// client understands «esta página». Title and id only, like `listar_paginas`; reading it asks as any other page.
@@ -183,7 +193,7 @@ pub fn client_label(c: &ClientInfo) -> String {
         return t.to_string();
     }
     match c.name.trim() {
-        "" => "app sin nombre".into(),
+        "" => folio_i18n::tr!("quillui-mcp-nameless"),
         "claude-ai" => "Claude Desktop".into(),
         "cursor-vscode" => "Cursor".into(),
         n => n.to_string(),
@@ -224,7 +234,7 @@ pub fn token_regenerate() -> Result<(String, bool), String> {
         let _ = mem.delete(TOKEN_ENTRY);
         return Ok((t, false));
     }
-    mem.put(TOKEN_ENTRY, t.as_bytes()).map_err(|_| "No se pudo guardar el token de acceso.".to_string())?;
+    mem.put(TOKEN_ENTRY, t.as_bytes()).map_err(|_| folio_i18n::tr!("quillui-mcp-token-save-failed"))?;
     Ok((t, true))
 }
 
@@ -332,7 +342,7 @@ impl FolioHost {
 
     pub(crate) fn page_line(store: &Store, page_id: &str) -> (String, Vec<String>) {
         let info = store.quill_page_info(page_id).ok().flatten();
-        let title = info.as_ref().map(|p| if p.title.trim().is_empty() { "Sin título".to_string() } else { p.title.clone() }).unwrap_or_else(|| "Sin título".into());
+        let title = info.as_ref().map(|p| if p.title.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { p.title.clone() }).unwrap_or_else(|| folio_i18n::tr!("common-untitled"));
         let mut path = Vec::new();
         let mut seen = HashSet::new();
         let mut cur = info.and_then(|p| p.parent_id);
@@ -341,7 +351,7 @@ impl FolioHost {
                 break;
             }
             let Some(p) = store.quill_page_info(&id).ok().flatten() else { break };
-            path.insert(0, if p.title.trim().is_empty() { "Sin título".to_string() } else { p.title.clone() });
+            path.insert(0, if p.title.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { p.title.clone() });
             cur = p.parent_id;
         }
         (title, path)
@@ -373,20 +383,20 @@ impl FolioHost {
             (st.nb.clone(), st.locked, st.open_page.clone(), st.prefs.clients.get(&c.name).is_some_and(|x| x.allowed))
         };
         if !allowed {
-            return ToolResult::error(ERR_CLIENT);
+            return ToolResult::error(err_client());
         }
         if locked {
-            return ToolResult::error(ERR_LOCKED);
+            return ToolResult::error(err_locked());
         }
-        let Some(nb) = nb else { return ToolResult::error(ERR_NO_NOTEBOOK) };
+        let Some(nb) = nb else { return ToolResult::error(err_no_notebook()) };
         let Some(page_id) = open else {
-            return ToolResult::ok(json!({"herramienta": T_PAGINA_ABIERTA, "pagina": null, "nota": "El usuario no tiene ninguna página abierta ahora (está en Inicio, Tareas, Calendario o Reuniones)."}).to_string());
+            return ToolResult::ok(json!({"herramienta": T_PAGINA_ABIERTA, "pagina": null, "nota": folio_i18n::tr!("quillui-mcp-no-open-page")}).to_string());
         };
         let store = match crate::opener::open_reader(&nb.db) {
             Ok(s) => s,
             Err(e) => {
                 crate::diag::warn("mcp: could not open the notebook for the open page", &[("error", crate::diag::err(&e))]);
-                return ToolResult::error("No se pudo abrir la libreta.");
+                return ToolResult::error(folio_i18n::tr!("quillui-mcp-open-failed"));
             }
         };
         let (title, path) = Self::page_line(&store, &page_id);
@@ -399,7 +409,7 @@ impl FolioHost {
             Ok(s) => s,
             Err(e) => {
                 crate::diag::warn("mcp: could not open the notebook for a client read", &[("tool", crate::diag::text(&call.name)), ("error", crate::diag::err(&e))]);
-                return ToolResult::error("No se pudo abrir la libreta.");
+                return ToolResult::error(folio_i18n::tr!("quillui-mcp-open-failed"));
             }
         };
         let mut once: HashSet<String> = HashSet::new();
@@ -422,11 +432,11 @@ impl FolioHost {
                 }
                 Some(_) => {
                     crate::diag::info("mcp: page read denied by user", &[("tool", crate::diag::text(&call.name)), ("page", crate::diag::text(&pid))]);
-                    return ToolResult::error(format!("El usuario no ha dejado a esta app leer «{title}»."));
+                    return ToolResult::error(folio_i18n::tr!("quillui-mcp-read-denied", title = title.as_str()));
                 }
                 None => {
                     crate::diag::warn("mcp: nobody answered the read request (timed out)", &[("tool", crate::diag::text(&call.name)), ("page", crate::diag::text(&pid)), ("wait_s", ASK_TIMEOUT.as_secs().into())]);
-                    return ToolResult::error(ERR_TIMEOUT);
+                    return ToolResult::error(err_timeout());
                 }
             }
         }
@@ -455,7 +465,7 @@ impl FolioHost {
                 Ok(s) => s,
                 Err(e) => {
                     crate::diag::warn("mcp: could not open the notebook to plan a change", &[("action", action.id().into()), ("error", crate::diag::err(&e))]);
-                    return ToolResult::error("No se pudo abrir la libreta.");
+                    return ToolResult::error(folio_i18n::tr!("quillui-mcp-open-failed"));
                 }
             };
             match actions::plan(&store, call, &PlanCtx { appearance }) {
@@ -502,7 +512,7 @@ impl FolioHost {
                     return ToolResult::error(refused(action, false));
                 }
                 Some(_) => return ToolResult::error(refused(action, true)),
-                None => return ToolResult::error(ERR_TIMEOUT),
+                None => return ToolResult::error(err_timeout()),
             }
         };
         let client_name = client.to_string();
@@ -540,11 +550,11 @@ impl FolioHost {
             }
             Ok(Err(e)) => {
                 crate::diag::warn("mcp: client change failed to apply", &[("client", crate::diag::text(&client_log)), ("action", action.id().into()), ("error", crate::diag::err(&e)), ("ms", crate::diag::since(applying))]);
-                ToolResult::error(format!("No se pudo hacer el cambio: {e}"))
+                ToolResult::error(folio_i18n::tr!("quillui-mcp-change-failed", error = e.to_string().as_str()))
             }
             Err(e) => {
                 crate::diag::error("mcp: client change timed out", &[("client", crate::diag::text(&client_log)), ("action", action.id().into()), ("error", crate::diag::err(&e))]);
-                ToolResult::error("Folio no pudo hacer el cambio a tiempo. Vuelve a intentarlo.")
+                ToolResult::error(folio_i18n::tr!("quillui-mcp-change-timeout"))
             }
         }
     }
@@ -553,12 +563,9 @@ impl FolioHost {
 /// What the client reads after «Nunca» / «Denegar».
 pub fn refused(action: Action, once: bool) -> String {
     if once {
-        format!("El usuario no ha permitido este cambio ({}). No lo repitas; dile qué querías hacer.", action.label())
+        folio_i18n::tr!("quillui-mcp-refused-once", action = action.label())
     } else {
-        format!(
-            "El usuario no permite a esta app «{}» en Folio. No lo intentes; puede cambiarlo en Ajustes › Quill e IA › Conectar otras apps.",
-            action.label()
-        )
+        folio_i18n::tr!("quillui-mcp-refused", action = action.label())
     }
 }
 
@@ -630,14 +637,14 @@ impl McpHost for FolioHost {
 
     fn call_tool(&self, c: &ClientInfo, name: &str, args: Value) -> ToolResult {
         if name == tools::T_RECORDAR {
-            return ToolResult::error(ERR_MEMORY);
+            return ToolResult::error(err_memory());
         }
         if name == T_PAGINA_ABIERTA {
             return self.open_page(c);
         }
         let Some(def) = tools::find(name) else {
             crate::diag::info("mcp: a client asked for a tool that does not exist", &[("tool", crate::diag::text(name)), ("client", crate::diag::text(&c.name))]);
-            return ToolResult::error(format!("No existe la herramienta «{name}»."));
+            return ToolResult::error(folio_i18n::tr!("quillui-mcp-no-tool", name = name));
         };
         let (nb, locked, appearance, allowed) = {
             let st = lock(&self.state);
@@ -645,15 +652,15 @@ impl McpHost for FolioHost {
         };
         if !allowed {
             crate::diag::info("mcp: call from a client that is not allowed", &[("tool", crate::diag::text(name)), ("client", crate::diag::text(&c.name))]);
-            return ToolResult::error(ERR_CLIENT);
+            return ToolResult::error(err_client());
         }
         if locked {
             crate::diag::info("mcp: call rejected: notebook is locked", &[("tool", crate::diag::text(name)), ("client", crate::diag::text(&c.name))]);
-            return ToolResult::error(ERR_LOCKED);
+            return ToolResult::error(err_locked());
         }
         let Some(nb) = nb else {
             crate::diag::info("mcp: call rejected: no notebook open", &[("tool", crate::diag::text(name)), ("client", crate::diag::text(&c.name))]);
-            return ToolResult::error(ERR_NO_NOTEBOOK);
+            return ToolResult::error(err_no_notebook());
         };
         let call = ToolCall { id: "mcp".into(), name: name.to_string(), raw: args.to_string(), arguments: args, valid_json: true };
         let label = client_label(c);
@@ -871,7 +878,7 @@ impl McpGlue {
             this.update(cx, |g, cx| match r {
                 Ok(t) => {
                     g.token = Some(t);
-                    g.toast("Token nuevo. Copia otra vez la configuración en tus apps.", false, cx);
+                    g.toast(&folio_i18n::tr!("quillui-mcp-new-token"), false, cx);
                     if g.prefs().enabled {
                         g.start(cx);
                     }
@@ -950,9 +957,9 @@ impl McpGlue {
                 UiMsg::Ask { question, reply, deadline } => {
                     if asked.is_none() {
                         asked = Some(match &question {
-                            Question::Client { label, .. } => format!("«{label}» quiere usar Folio."),
-                            Question::Read { client, .. } => format!("«{client}» quiere leer una página."),
-                            Question::Change { client, .. } => format!("«{client}» quiere hacer un cambio."),
+                            Question::Client { label, .. } => folio_i18n::tr!("quillui-mcp-ask-client", label = label.as_str()),
+                            Question::Read { client, .. } => folio_i18n::tr!("quillui-mcp-ask-read", client = client.as_str()),
+                            Question::Change { client, .. } => folio_i18n::tr!("quillui-mcp-ask-change", client = client.as_str()),
                         });
                     }
                     self.pending.push_back(Pending { question, reply, deadline });
@@ -979,7 +986,7 @@ impl McpGlue {
             // Folio hidden in the tray, or another app in front (the client): bring the window and say why.
             crate::shell::show_if_hidden(cx);
             if cx.active_window().is_none() {
-                crate::tray::notify_open("Folio", &format!("{text} Responde en la ventana de Folio."));
+                crate::tray::notify_open("Folio", &folio_i18n::tr!("quillui-mcp-ask-notify", text = text.as_str()));
             }
         }
         if any || expired {
@@ -1131,51 +1138,49 @@ impl Render for McpDialogs {
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| glue.update(cx, |g, cx| g.answer(a, cx))
         };
         let note = |s: String| div().text_size(t.text_xs).text_color(t.text_faint).child(s);
-        let footer = "Si no respondes en 2 minutos, se deniega. Cámbialo cuando quieras en Ajustes › Quill e IA › Conectar otras apps.".to_string();
+        let footer = folio_i18n::tr!("quillui-mcp-dlg-footer");
         let d = match q {
-            Question::Client { label, via, notebook } => Dialog::new(format!("“{label}” quiere usar “{notebook}”"))
-                .subtitle(
-                    "Es una app de este equipo que se conecta a Folio por MCP. Si la permites, verá las herramientas de Folio, leerá las páginas que tú elijas y te pedirá permiso antes de cambiar nada.",
-                )
+            Question::Client { label, via, notebook } => Dialog::new(folio_i18n::tr!("quillui-mcp-dlg-client-title", label = label.as_str(), notebook = notebook.as_str()))
+                .subtitle(folio_i18n::tr!("quillui-mcp-dlg-client-sub"))
                 .icon(IconName::Puzzle, false)
                 .width(px(500.))
-                .children(via.map(|v| note(format!("Se conecta a través de {v}."))))
+                .children(via.map(|v| note(folio_i18n::tr!("quillui-mcp-dlg-via", via = v.as_str()))))
                 .child(note(footer))
-                .action(Button::new("mcp-client-deny", "Denegar").ghost().on_click(ans(Answer::Client(false))))
-                .action(Button::new("mcp-client-allow", "Permitir").primary().on_click(ans(Answer::Client(true)))),
+                .action(Button::new("mcp-client-deny", folio_i18n::tr!("quillui-mcp-dlg-deny")).ghost().on_click(ans(Answer::Client(false))))
+                .action(Button::new("mcp-client-allow", folio_i18n::tr!("quillui-mcp-dlg-allow")).primary().on_click(ans(Answer::Client(true)))),
             Question::Read { client, page_title, path } => {
-                let place = if path.is_empty() { "En la raíz de la libreta.".to_string() } else { format!("En {}.", path.join(" › ")) };
-                Dialog::new(format!("“{client}” quiere leer «{page_title}»"))
-                    .subtitle("Es la primera vez que esta página se lee desde otra app.")
+                let place = if path.is_empty() { folio_i18n::tr!("quillui-mcp-dlg-root") } else { folio_i18n::tr!("quillui-mcp-dlg-in", path = path.join(" › ").as_str()) };
+                Dialog::new(folio_i18n::tr!("quillui-mcp-dlg-read-title", client = client.as_str(), page = page_title.as_str()))
+                    .subtitle(folio_i18n::tr!("quillui-mcp-dlg-read-sub"))
                     .icon(IconName::Eye, false)
                     .width(px(520.))
                     .child(div().text_size(t.text_sm).text_color(t.text_muted).child(place))
-                    .child(note("«Permitir» deja leerla, con sus subpáginas, sin volver a preguntar. Puedes quitarla en Ajustes › Quill e IA › Conectar otras apps.".into()))
+                    .child(note(folio_i18n::tr!("quillui-mcp-dlg-read-note")))
                     .child(note(footer))
-                    .action(Button::new("mcp-read-deny", "Denegar").ghost().on_click(ans(Answer::Read(ReadAnswer::Deny))))
-                    .action(Button::new("mcp-read-once", "Solo esta vez").on_click(ans(Answer::Read(ReadAnswer::Once))))
-                    .action(Button::new("mcp-read-remember", "Permitir").primary().on_click(ans(Answer::Read(ReadAnswer::Remember))))
+                    .action(Button::new("mcp-read-deny", folio_i18n::tr!("quillui-mcp-dlg-deny")).ghost().on_click(ans(Answer::Read(ReadAnswer::Deny))))
+                    .action(Button::new("mcp-read-once", folio_i18n::tr!("quillui-mcp-dlg-once")).on_click(ans(Answer::Read(ReadAnswer::Once))))
+                    .action(Button::new("mcp-read-remember", folio_i18n::tr!("quillui-mcp-dlg-allow")).primary().on_click(ans(Answer::Read(ReadAnswer::Remember))))
             }
             Question::Change { client, plan } => {
                 let forever = plan.action == Action::DeleteForever;
-                let mut d = Dialog::new(format!("“{client}” quiere hacer un cambio"))
+                let mut d = Dialog::new(folio_i18n::tr!("quillui-mcp-dlg-change-title", client = client.as_str()))
                     .subtitle(plan.summary.clone())
                     .icon(if forever { IconName::Trash2 } else { IconName::Pencil }, forever)
                     .width(px(560.))
                     .child(preview_el(&plan.preview, &t));
                 if forever {
                     d = d
-                        .child(note("Borrar para siempre no se puede deshacer, así que Folio pregunta cada vez.".into()))
+                        .child(note(folio_i18n::tr!("quillui-mcp-dlg-forever-note")))
                         .child(note(footer))
-                        .action(Button::new("mcp-change-no", "Denegar").ghost().on_click(ans(Answer::Change(Decision::No))))
-                        .action(Button::new("mcp-change-once", "Borrar para siempre").danger().on_click(ans(Answer::Change(Decision::AllowOnce))));
+                        .action(Button::new("mcp-change-no", folio_i18n::tr!("quillui-mcp-dlg-deny")).ghost().on_click(ans(Answer::Change(Decision::No))))
+                        .action(Button::new("mcp-change-once", folio_i18n::tr!("quillui-mcp-dlg-forever")).danger().on_click(ans(Answer::Change(Decision::AllowOnce))));
                 } else {
                     d = d
-                        .child(note(format!("«Permitir siempre» vale para «{}» de esta app.", plan.action.label())))
+                        .child(note(folio_i18n::tr!("quillui-mcp-dlg-always-note", action = plan.action.label())))
                         .child(note(footer))
-                        .action(Button::new("mcp-change-never", "Nunca").ghost().on_click(ans(Answer::Change(Decision::Never))))
-                        .action(Button::new("mcp-change-once", "Permitir una vez").on_click(ans(Answer::Change(Decision::AllowOnce))))
-                        .action(Button::new("mcp-change-always", "Permitir siempre").primary().on_click(ans(Answer::Change(Decision::AllowAlways))));
+                        .action(Button::new("mcp-change-never", folio_i18n::tr!("quillui-mcp-dlg-never")).ghost().on_click(ans(Answer::Change(Decision::Never))))
+                        .action(Button::new("mcp-change-once", folio_i18n::tr!("quillui-mcp-dlg-allow-once")).on_click(ans(Answer::Change(Decision::AllowOnce))))
+                        .action(Button::new("mcp-change-always", folio_i18n::tr!("quillui-mcp-dlg-allow-always")).primary().on_click(ans(Answer::Change(Decision::AllowAlways))));
                 }
                 d
             }
@@ -1196,7 +1201,7 @@ fn cut(s: &str, n: usize) -> String {
 }
 
 fn path_text(p: &[String]) -> String {
-    if p.is_empty() { "la raíz".into() } else { p.join(" › ") }
+    if p.is_empty() { folio_i18n::tr!("quillui-mcp-pv-root") } else { p.join(" › ") }
 }
 
 /// The preview of a change, as the chat's permission card shows it (compact).
@@ -1225,7 +1230,7 @@ fn preview_el(p: &Preview, t: &folio_ui::Tokens) -> gpui::AnyElement {
             v.push(el.into_any_element());
         }
         if changes.len() > MAX {
-            v.push(div().text_color(t.text_faint).child(format!("y {} más", changes.len() - MAX)).into_any_element());
+            v.push(div().text_color(t.text_faint).child(folio_i18n::tr!("quillui-mcp-pv-more", count = changes.len() - MAX)).into_any_element());
         }
         v
     };
@@ -1243,20 +1248,20 @@ fn preview_el(p: &Preview, t: &folio_ui::Tokens) -> gpui::AnyElement {
         .line_height(relative(t.line_normal));
     match p {
         Preview::Blocks { page_title, changes, .. } => {
-            col = col.child(head(format!("En «{}»", cut(page_title, 60)))).children(blocks(changes));
+            col = col.child(head(folio_i18n::tr!("quillui-mcp-pv-in", title = cut(page_title, 60).as_str()))).children(blocks(changes));
         }
         Preview::NewPage { title, icon, parent_path, blocks: b } => {
             let icon = icon.clone().map(|i| format!("{i} ")).unwrap_or_default();
-            col = col.child(head(format!("Página nueva {icon}«{}» en {}", cut(title, 60), path_text(parent_path)))).children(blocks(b));
+            col = col.child(head(folio_i18n::tr!("quillui-mcp-pv-newpage", icon = icon.as_str(), title = cut(title, 60).as_str(), path = path_text(parent_path).as_str()))).children(blocks(b));
         }
         Preview::Rename { before, after, .. } => {
             col = col.child(line("~", t.warning, format!("«{}» → «{}»", cut(before, 60), cut(after, 60))));
         }
         Preview::Move { page_title, from, to, .. } => {
-            col = col.child(head(format!("«{}»", cut(page_title, 60)))).child(line("~", t.warning, format!("De {} a {}", path_text(from), path_text(to))));
+            col = col.child(head(format!("«{}»", cut(page_title, 60)))).child(line("~", t.warning, folio_i18n::tr!("quillui-mcp-pv-from-to", from = path_text(from).as_str(), to = path_text(to).as_str())));
         }
         Preview::Icon { page_title, before, after, .. } => {
-            let s = |o: &Option<String>| o.clone().unwrap_or_else(|| "sin icono".into());
+            let s = |o: &Option<String>| o.clone().unwrap_or_else(|| folio_i18n::tr!("quillui-mcp-pv-no-icon"));
             col = col.child(head(format!("«{}»", cut(page_title, 60)))).child(line("~", t.warning, format!("{} → {}", s(before), s(after))));
         }
         Preview::Pages { pages, forever } => {
@@ -1266,10 +1271,10 @@ fn preview_el(p: &Preview, t: &folio_ui::Tokens) -> gpui::AnyElement {
                 col = col.child(line(sign, color, format!("{}{where_}", cut(&pg.title, 60))));
             }
             if pages.len() > MAX {
-                col = col.child(div().text_color(t.text_faint).child(format!("y {} más", pages.len() - MAX)));
+                col = col.child(div().text_color(t.text_faint).child(folio_i18n::tr!("quillui-mcp-pv-more", count = pages.len() - MAX)));
             }
             if pages.is_empty() {
-                col = col.child(div().text_color(t.text_faint).child("Nada."));
+                col = col.child(div().text_color(t.text_faint).child(folio_i18n::tr!("quillui-mcp-pv-nothing")));
             }
         }
         Preview::Settings(v) => {
@@ -1453,11 +1458,11 @@ mod tests {
         assert!(tools.iter().all(|t| t.input_schema["type"] == "object"));
         let r = host.call_tool(&client("cli"), "buscar", json!({"consulta": "x"}));
         assert!(r.is_error);
-        assert_eq!(r.text, ERR_NO_NOTEBOOK);
+        assert_eq!(r.text, err_no_notebook());
         state.lock().unwrap().locked = true;
-        assert_eq!(host.call_tool(&client("cli"), "buscar", json!({"consulta": "x"})).text, ERR_LOCKED);
-        assert_eq!(host.call_tool(&client("otro"), "buscar", json!({"consulta": "x"})).text, ERR_CLIENT);
-        assert_eq!(host.call_tool(&client("cli"), tools::T_RECORDAR, json!({"consulta": "x"})).text, ERR_MEMORY);
+        assert_eq!(host.call_tool(&client("cli"), "buscar", json!({"consulta": "x"})).text, err_locked());
+        assert_eq!(host.call_tool(&client("otro"), "buscar", json!({"consulta": "x"})).text, err_client());
+        assert_eq!(host.call_tool(&client("cli"), tools::T_RECORDAR, json!({"consulta": "x"})).text, err_memory());
     }
 
     #[test]
@@ -1569,7 +1574,7 @@ mod tests {
         assert!(!r.is_error, "{}", r.text);
         // No answer in time: denied.
         let r = host.call_tool(&c, "renombrar_pagina", json!({"pagina": w.other, "titulo": "Nuevo"}));
-        assert_eq!(r.text, ERR_TIMEOUT);
+        assert_eq!(r.text, err_timeout());
         assert!(w.writer.flush(Duration::from_secs(10)));
         let s = crate::opener::open_reader(&w.db).unwrap();
         let texts: Vec<String> = s.load_blocks(&w.listed).unwrap().into_iter().map(|b| b.text).collect();

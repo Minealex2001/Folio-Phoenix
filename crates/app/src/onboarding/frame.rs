@@ -143,10 +143,10 @@ impl Onboarding {
         }
         let names = tab_names(step, self.bk.is_some(), self.encrypted);
         let title = match step {
-            Step::Look => "Hazlo tuyo",
-            Step::Device => "En tu equipo",
-            Step::Meet => "Reuniones",
-            _ => "Quill",
+            Step::Look => folio_i18n::tr_static!("onb-title-look"),
+            Step::Device => folio_i18n::tr_static!("onb-title-device"),
+            Step::Meet => folio_i18n::tr_static!("onb-title-meet"),
+            _ => folio_i18n::tr_static!("onb-title-quill"),
         };
         let mut col = div().flex().flex_col().w_full().child(parts::title(t, title));
         if names.len() > 1 {
@@ -177,20 +177,20 @@ impl Onboarding {
     /// What the large button says: it never promises what the step cannot do.
     fn next_label(&self, cx: &gpui::App) -> SharedString {
         if self.busy {
-            return if self.step == Step::Resume { "Comprobando…" } else { "Creando…" }.into();
+            return if self.step == Step::Resume { folio_i18n::tr_static!("onb-btn-checking") } else { folio_i18n::tr_static!("onb-btn-creating") }.into();
         }
         if turned(self.tab, self.tabs().len(), true).is_some() {
-            return "Continuar".into();
+            return folio_i18n::tr_static!("common-continue").into();
         }
         match self.step {
-            Step::Resume if self.resume == Some(Resume::AtKey) => "Crear una clave nueva".into(),
-            Step::Protection if !self.encrypted => "Crear libreta".into(),
-            Step::Password => "Crear libreta".into(),
-            Step::Key if self.mode != Mode::FirstRun => "Terminar".into(),
-            Step::Done => "Abrir libreta".into(),
+            Step::Resume if self.resume == Some(Resume::AtKey) => folio_i18n::tr_static!("onb-btn-new-key").into(),
+            Step::Protection if !self.encrypted => folio_i18n::tr_static!("onb-btn-create-notebook").into(),
+            Step::Password => folio_i18n::tr_static!("onb-btn-create-notebook").into(),
+            Step::Key if self.mode != Mode::FirstRun => folio_i18n::tr_static!("onb-btn-finish").into(),
+            Step::Done => folio_i18n::tr_static!("onb-btn-open-notebook").into(),
             Step::Meet => self.meeting_need(cx).button(),
             Step::Quill => self.quill_button(cx),
-            _ => "Continuar".into(),
+            _ => folio_i18n::tr_static!("common-continue").into(),
         }
     }
 
@@ -201,13 +201,13 @@ impl Onboarding {
         let no_password = step == Step::Resume && self.resume == Some(Resume::AtKey) && self.resume_pw.read(cx).value().is_empty();
         let quiet = |id: &'static str, label: &'static str| Button::new(id, label).ghost().disabled(busy);
         let skip = match step {
-            Step::Key => Some(quiet("onb-skip", "Ahora no").on_click(cx.listener(|this, _, _, cx| this.ask_skip_key(cx)))),
-            Step::Look | Step::Device => Some(quiet("onb-asis", "Dejar como está").on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))),
-            Step::Meet | Step::Quill => Some(quiet("onb-asis", "Ahora no").on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))),
+            Step::Key => Some(quiet("onb-skip", folio_i18n::tr_static!("onb-btn-not-now")).on_click(cx.listener(|this, _, _, cx| this.ask_skip_key(cx)))),
+            Step::Look | Step::Device => Some(quiet("onb-asis", folio_i18n::tr_static!("onb-btn-as-is")).on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))),
+            Step::Meet | Step::Quill => Some(quiet("onb-asis", folio_i18n::tr_static!("onb-btn-not-now")).on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))),
             Step::Resume => Some(match self.resume {
-                Some(Resume::BeforeNotebook) => quiet("onb-r-over", "Empezar de cero").on_click(cx.listener(|this, _, _, cx| this.start_over(cx))),
-                Some(Resume::AtKey) => quiet("onb-r-nokey", "Seguir sin clave").disabled(busy || no_password).on_click(cx.listener(|this, _, _, cx| this.open_skip_warning(cx))),
-                _ => quiet("onb-r-enter", "Entrar ya").on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
+                Some(Resume::BeforeNotebook) => quiet("onb-r-over", folio_i18n::tr_static!("onb-btn-start-over")).on_click(cx.listener(|this, _, _, cx| this.start_over(cx))),
+                Some(Resume::AtKey) => quiet("onb-r-nokey", folio_i18n::tr_static!("onb-btn-no-key")).disabled(busy || no_password).on_click(cx.listener(|this, _, _, cx| this.open_skip_warning(cx))),
+                _ => quiet("onb-r-enter", folio_i18n::tr_static!("onb-btn-enter-now")).on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
             }),
             _ => None,
         };
@@ -225,7 +225,7 @@ impl Onboarding {
             .items_center()
             .gap(t.space_1)
             .h(px(FOOT))
-            .children(back.then(|| quiet("onb-back", "Atrás").icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.back(cx)))))
+            .children(back.then(|| quiet("onb-back", folio_i18n::tr_static!("common-back")).icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.back(cx)))))
             .child(div().flex_1())
             .children(skip)
             .children(next)
@@ -241,9 +241,9 @@ impl Onboarding {
         let out = div()
             .flex()
             .gap(t.space_2)
-            .children(trash.then(|| Button::new("onb-trash", "Papelera de libretas").outline().sm().icon(IconName::Trash2).on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::NotebookTrash)))))
-            .children(can_cancel.then(|| Button::new("onb-cancel", if self.mode == Mode::Replay { "Cerrar" } else { "Cancelar" }).outline().sm().icon(IconName::X).on_click(cx.listener(|this, _, _, cx| this.close(cx)))));
-        div().absolute().top(t.space_4).right(t.space_4).flex().flex_col().items_end().gap(t.space_2).child(out).children(self.meeting_pill(t, cx)).children(self.quill_pill(t, cx)).into_any_element()
+            .children(trash.then(|| Button::new("onb-trash", folio_i18n::tr_static!("onb-btn-notebook-trash")).outline().sm().icon(IconName::Trash2).on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::NotebookTrash)))))
+            .children(can_cancel.then(|| Button::new("onb-cancel", if self.mode == Mode::Replay { folio_i18n::tr_static!("common-close") } else { folio_i18n::tr_static!("common-cancel") }).outline().sm().icon(IconName::X).on_click(cx.listener(|this, _, _, cx| this.close(cx)))));
+        div().absolute().top(t.space_4).right(t.space_4).flex().flex_col().items_end().gap(t.space_2).children(self.language_picker(t, cx)).child(out).children(self.meeting_pill(t, cx)).children(self.quill_pill(t, cx)).into_any_element()
     }
 
     pub(super) fn pill(&self, t: &Tokens, id: &'static str, p: Pill, action: Option<AnyElement>) -> AnyElement {

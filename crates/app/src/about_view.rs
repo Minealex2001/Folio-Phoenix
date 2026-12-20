@@ -98,7 +98,14 @@ pub fn model_license(url: &str) -> Option<(&'static str, String)> {
 }
 
 /// Short labels: `Segmented` gives each one a fixed 86 px. «Recursos» = tipografías e iconos.
-pub const FILTERS: [&str; 4] = ["Todo", "Código", "Recursos", "Modelos"];
+pub fn filters() -> [&'static str; 4] {
+    [
+        folio_i18n::tr_static!("shell-about-filter-all"),
+        folio_i18n::tr_static!("shell-about-filter-code"),
+        folio_i18n::tr_static!("shell-about-filter-assets"),
+        folio_i18n::tr_static!("shell-about-filter-models"),
+    ]
+}
 
 fn in_filter(kind: &str, filter: usize) -> bool {
     match filter {
@@ -111,13 +118,13 @@ fn in_filter(kind: &str, filter: usize) -> bool {
 
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {
-        "crate" => "Crate de Rust",
-        "c" => "Biblioteca C/C++ compilada dentro",
-        "binary" => "Biblioteca que acompaña al motor de reuniones",
-        "font" => "Tipografía",
-        "icons" => "Iconos",
-        "model" => "Modelo que se descarga al usarlo",
-        _ => "Componente",
+        "crate" => folio_i18n::tr_static!("shell-about-kind-crate"),
+        "c" => folio_i18n::tr_static!("shell-about-kind-c"),
+        "binary" => folio_i18n::tr_static!("shell-about-kind-binary"),
+        "font" => folio_i18n::tr_static!("shell-about-kind-font"),
+        "icons" => folio_i18n::tr_static!("shell-about-kind-icons"),
+        "model" => folio_i18n::tr_static!("shell-about-kind-model"),
+        _ => folio_i18n::tr_static!("shell-about-kind-other"),
     }
 }
 
@@ -181,7 +188,7 @@ pub struct AboutState {
 
 impl AboutState {
     pub fn new(cx: &mut Context<SettingsView>) -> Self {
-        let query = cx.new(|cx| TextField::plain("about-search", "Buscar por nombre o licencia", cx));
+        let query = cx.new(|cx| TextField::plain("about-search", &folio_i18n::tr!("shell-about-search"), cx));
         let sub = cx.subscribe(&query, |this: &mut SettingsView, _, ev: &FieldEvent, cx| {
             if matches!(ev, FieldEvent::Changed) {
                 this.about.refresh(cx);
@@ -226,24 +233,24 @@ impl SettingsView {
     pub(crate) fn about_pane(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let build = format!(
             "{} · {} {}",
-            if cfg!(debug_assertions) { "depuración" } else { "publicación" },
+            if cfg!(debug_assertions) { folio_i18n::tr!("shell-about-build-debug") } else { folio_i18n::tr!("shell-about-build-release") },
             std::env::consts::OS,
             std::env::consts::ARCH
         );
         let n = notices();
         let count = n.components.iter().filter(|c| c.os.iter().any(|o| o == this_os())).count();
-        let open_src = Button::new("about-src", "Abrir en el navegador").outline().icon(IconName::ExternalLink).on_click(|_, _, cx| crate::kinds::open_url(cx, SOURCE_URL));
-        let about = SettingsSection::new("Acerca de Folio").child(
+        let open_src = Button::new("about-src", folio_i18n::tr!("shell-about-open-browser")).outline().icon(IconName::ExternalLink).on_click(|_, _, cx| crate::kinds::open_url(cx, SOURCE_URL));
+        let about = SettingsSection::new(folio_i18n::tr!("shell-about-title")).child(
             SettingsGroup::new()
-                .row(SettingsRow::new(crate::theme::app_name()).description("Notas locales, rápidas y tuyas."))
-                .row(SettingsRow::new("Versión").control(div().text_color(t.text_muted).child(folio_update::version::current_version_text())))
-                .row(SettingsRow::new("Compilación").control(div().text_color(t.text_muted).child(build)))
-                .row(SettingsRow::new("Código fuente").description(SOURCE_URL).control(open_src))
-                .row(SettingsRow::new("Tus datos").description("Se guardan en tu equipo, en la carpeta de datos de Folio."))
+                .row(SettingsRow::new(crate::theme::app_name()).description(folio_i18n::tr!("shell-about-tagline")))
+                .row(SettingsRow::new(folio_i18n::tr!("shell-about-version")).control(div().text_color(t.text_muted).child(folio_update::version::current_version_text())))
+                .row(SettingsRow::new(folio_i18n::tr!("shell-about-build")).control(div().text_color(t.text_muted).child(build)))
+                .row(SettingsRow::new(folio_i18n::tr!("shell-about-source")).description(SOURCE_URL).control(open_src))
+                .row(SettingsRow::new(folio_i18n::tr!("shell-about-your-data")).description(folio_i18n::tr!("shell-about-your-data-detail")))
                 .row(
-                    SettingsRow::new("Licencias de terceros")
-                        .description(SharedString::from(format!("{count} componentes de código abierto, tipografías, iconos y modelos, con el texto de su licencia.")))
-                        .control(Button::new("about-licenses", "Ver licencias").outline().icon(IconName::ChevronRight).on_click(cx.listener(|this, _, _, cx| {
+                    SettingsRow::new(folio_i18n::tr!("shell-about-licenses"))
+                        .description(SharedString::from(folio_i18n::tr!("shell-about-licenses-detail", count = count)))
+                        .control(Button::new("about-licenses", folio_i18n::tr!("shell-about-licenses-view")).outline().icon(IconName::ChevronRight).on_click(cx.listener(|this, _, _, cx| {
                             this.about.sub = true;
                             this.about.open(None, cx);
                         }))),
@@ -256,7 +263,7 @@ impl SettingsView {
     /// The licences page. It fills the pane and scrolls by itself: `SettingsView` does not scroll
     /// while it is open, or the wheel would move both and the list could not be scrolled back up.
     pub(crate) fn licenses_page(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let back = Button::new("about-up", "Acerca de").ghost().icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| {
+        let back = Button::new("about-up", folio_i18n::tr!("shell-about-back-about")).ghost().icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| {
             this.about.sub = false;
             this.about.open(None, cx);
         }));
@@ -270,19 +277,19 @@ impl SettingsView {
             .flex_col()
             .gap(t.space_3)
             .child(div().flex_none().flex().child(back))
-            .child(div().flex_none().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Licencias de terceros"))
+            .child(div().flex_none().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr!("shell-about-licenses")))
             .child(div().flex_1().min_h_0().child(body));
         slide_in(page, replay_id("about-sub-in", self.about.sub as usize), t, Edge::Right, px(16.), t.motion_base).into_any_element()
     }
 
     fn license_list(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let filter = Segmented::new("about-filter", FILTERS.iter().map(|f| (SharedString::from(*f), None)).collect(), self.about.filter).on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
+        let filter = Segmented::new("about-filter", filters().iter().map(|f| (SharedString::from(*f), None)).collect(), self.about.filter).on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
             this.about.filter = i;
             this.about.refresh(cx);
         }));
         let hits = self.about.hits.clone();
         let rows = if hits.is_empty() {
-            div().size_full().flex().items_center().justify_center().text_size(t.text_sm).text_color(t.text_faint).child("Nada coincide con la búsqueda").into_any_element()
+            div().size_full().flex().items_center().justify_center().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr!("shell-about-no-match")).into_any_element()
         } else {
             uniform_list(
                 "about-list",
@@ -303,7 +310,7 @@ impl SettingsView {
             .flex_col()
             .gap(t.space_3)
             .child(div().flex_none().flex().items_center().gap(t.space_3).child(div().flex_1().min_w_0().child(self.about.query.clone())).child(div().flex_none().child(filter)))
-            .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(format!("{} resultados", hits.len()))))
+            .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(folio_i18n::tr!("shell-about-results", count = hits.len()))))
             .child(list);
         fade_in(body, replay_id("about-list-in", self.about.open_epoch), t).into_any_element()
     }
@@ -332,8 +339,8 @@ impl SettingsView {
         let c = &notices().components[i];
         let url = c.url.clone();
         let url2 = url.clone();
-        let back = IconButton::new("about-back", IconName::ArrowLeft).tooltip("Volver a la lista").on_click(cx.listener(|this, _, _, cx| this.about.open(None, cx)));
-        let copy = Button::new("about-copy", if self.about.copied { "Enlace copiado" } else { "Copiar enlace" }).outline().icon(if self.about.copied { IconName::Check } else { IconName::Copy }).on_click(cx.listener(move |this, _, _, cx| {
+        let back = IconButton::new("about-back", IconName::ArrowLeft).tooltip(folio_i18n::tr!("shell-about-back-list")).on_click(cx.listener(|this, _, _, cx| this.about.open(None, cx)));
+        let copy = Button::new("about-copy", if self.about.copied { folio_i18n::tr!("shell-about-link-copied") } else { folio_i18n::tr!("shell-about-copy-link") }).outline().icon(if self.about.copied { IconName::Check } else { IconName::Copy }).on_click(cx.listener(move |this, _, _, cx| {
             // automated runs never touch the owner's clipboard
             if cfg!(debug_assertions) && std::env::var_os("FOLIO_TEST_NO_CLIPBOARD").is_some() {
                 eprintln!("[folio] copy (test, clipboard untouched): {url2}");
@@ -343,7 +350,7 @@ impl SettingsView {
             this.about.copied = true;
             cx.notify();
         }));
-        let open = Button::new("about-open", "Abrir en el navegador").outline().icon(IconName::ExternalLink).on_click(move |_, _, cx| crate::kinds::open_url(cx, &url));
+        let open = Button::new("about-open", folio_i18n::tr!("shell-about-open-browser")).outline().icon(IconName::ExternalLink).on_click(move |_, _, cx| crate::kinds::open_url(cx, &url));
         let mut head = div().flex().flex_col().gap(t.space_1).flex_1().min_w_0().child(
             div()
                 .flex()

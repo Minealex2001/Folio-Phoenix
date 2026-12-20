@@ -130,7 +130,7 @@ fn create_notebook_impl(
             Some((pw, None)) => Store::create_encrypted(&info.db, opts, pw)?,
             Some((pw, Some(kdf))) => Store::create_encrypted_with(&info.db, opts, pw, kdf)?,
         };
-        store.create_page(None, "Bienvenida")?;
+        store.create_page(None, &folio_i18n::tr!("shell-misc-welcome-page"))?;
         store.checkpoint()?;
         if password.is_some() {
             crate::keys::remember(&info.db, store.data_key()?);

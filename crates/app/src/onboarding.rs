@@ -58,8 +58,10 @@ mod notebook;
 mod parts;
 mod quill;
 
-/// The name of a notebook left without one.
-const DEFAULT_NAME: &str = "Mi libreta";
+/// The name of a notebook left without one (in the language of the moment).
+pub(crate) fn default_name() -> String {
+    folio_i18n::tr!("onb-default-name")
+}
 
 /// What the flow tells the app.
 pub enum OnboardingEvent {
@@ -179,18 +181,18 @@ fn device_panes(notebook: bool, encrypted: bool) -> &'static [DevicePane] {
 
 fn tab_names(step: Step, notebook: bool, encrypted: bool) -> Vec<&'static str> {
     match step {
-        Step::Look => vec!["Color", "Forma", "Paisaje", "Detalles"],
+        Step::Look => vec![folio_i18n::tr_static!("onb-tab-color"), folio_i18n::tr_static!("onb-tab-shape"), folio_i18n::tr_static!("onb-tab-landscape"), folio_i18n::tr_static!("onb-tab-details")],
         Step::Device => device_panes(notebook, encrypted)
             .iter()
             .map(|p| match p {
-                DevicePane::Copies => "Copias",
-                DevicePane::Lock => "Bloqueo",
-                DevicePane::System => "Sistema",
-                DevicePane::Search => "Buscador",
+                DevicePane::Copies => folio_i18n::tr_static!("onb-tab-copies"),
+                DevicePane::Lock => folio_i18n::tr_static!("onb-tab-lock"),
+                DevicePane::System => folio_i18n::tr_static!("onb-tab-system"),
+                DevicePane::Search => folio_i18n::tr_static!("onb-tab-search"),
             })
             .collect(),
-        Step::Meet => vec!["Transcribir", "Audio", "Avisos"],
-        Step::Quill => vec!["Cerebro", "Memoria", "Permisos"],
+        Step::Meet => vec![folio_i18n::tr_static!("onb-tab-transcribe"), folio_i18n::tr_static!("onb-tab-audio"), folio_i18n::tr_static!("onb-tab-alerts")],
+        Step::Quill => vec![folio_i18n::tr_static!("onb-tab-brain"), folio_i18n::tr_static!("onb-tab-memory"), folio_i18n::tr_static!("onb-tab-permissions")],
         _ => Vec::new(),
     }
 }
@@ -288,6 +290,8 @@ pub struct Onboarding {
     /// The exit of a step or tab (apart from `task`: a picker or a notebook being made goes on).
     turning: Option<Task<()>>,
     _subs: Vec<Subscription>,
+    /// The subscriptions of the four text fields (they are made again when the language changes).
+    field_subs: Vec<Subscription>,
     /// «Ahora no» at the key step: the warning that says what is lost.
     confirm_skip: Presence,
     /// «Nueva libreta»: the «Importar» side of the selector is shown.
@@ -353,23 +357,8 @@ impl EventEmitter<OnboardingEvent> for Onboarding {}
 impl Onboarding {
     /// The flow. `can_cancel`: «Cancelar» is offered (there is something to go back to).
     pub fn new(mode: Mode, can_cancel: bool, data_dir: PathBuf, settings: Settings, autostart: bool, hub: Entity<QuillHub>, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| TextField::plain("onb-name", DEFAULT_NAME, cx).icon(IconName::BookOpen).large().max_chars(40));
-        let pw1 = cx.new(|cx| TextField::secret("onb-pw1", "Contraseña", cx).icon(IconName::KeyRound).large());
-        let pw2 = cx.new(|cx| TextField::secret("onb-pw2", "Repítela", cx).icon(IconName::Check).large());
-        let resume_pw = cx.new(|cx| TextField::secret("onb-rpw", "Tu contraseña", cx).icon(IconName::KeyRound).large());
+        let (name, pw1, pw2, resume_pw, field_subs) = Self::text_fields(&default_name(), cx);
         let mut subs = Vec::new();
-        for f in [&name, &pw1, &pw2] {
-            subs.push(cx.subscribe(f, move |this, _, ev: &FieldEvent, cx| match ev {
-                FieldEvent::Submit => this.next(cx),
-                FieldEvent::Changed => this.typed(cx),
-                // Esc goes one step back and never leaves the flow.
-                FieldEvent::Escape => this.back(cx),
-            }));
-        }
-        subs.push(cx.subscribe(&resume_pw, |this, _, ev: &FieldEvent, cx| match ev {
-            FieldEvent::Submit => this.next(cx),
-            _ => cx.notify(),
-        }));
         let picker = cx.new(crate::settings_browser_search::EnginePicker::new);
         subs.push(cx.subscribe(&picker, |this, _, ev: &crate::settings_browser_search::PickerEvent, cx| {
             let crate::settings_browser_search::PickerEvent::Picked(b) = ev;
@@ -437,6 +426,7 @@ impl Onboarding {
             task: None,
             turning: None,
             _subs: subs,
+            field_subs,
             confirm_skip: Presence::new(false),
             import_tab: false,
             imported: false,
@@ -561,16 +551,68 @@ impl Onboarding {
         t.detach();
     }
 
+    /// The name, the two password fields and the one of the resume screen, with their subscriptions.
+    fn text_fields(name: &str, cx: &mut Context<Self>) -> (Entity<TextField>, Entity<TextField>, Entity<TextField>, Entity<TextField>, Vec<Subscription>) {
+        let name = cx.new(|cx| TextField::plain("onb-name", name, cx).icon(IconName::BookOpen).large().max_chars(40));
+        let pw1 = cx.new(|cx| TextField::secret("onb-pw1", &folio_i18n::tr!("onb-ph-password"), cx).icon(IconName::KeyRound).large());
+        let pw2 = cx.new(|cx| TextField::secret("onb-pw2", &folio_i18n::tr!("onb-ph-repeat"), cx).icon(IconName::Check).large());
+        let resume_pw = cx.new(|cx| TextField::secret("onb-rpw", &folio_i18n::tr!("onb-ph-your-password"), cx).icon(IconName::KeyRound).large());
+        let mut subs = Vec::new();
+        for f in [&name, &pw1, &pw2] {
+            subs.push(cx.subscribe(f, move |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit => this.next(cx),
+                FieldEvent::Changed => this.typed(cx),
+                // Esc goes one step back and never leaves the flow.
+                FieldEvent::Escape => this.back(cx),
+            }));
+        }
+        subs.push(cx.subscribe(&resume_pw, |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit => this.next(cx),
+            _ => cx.notify(),
+        }));
+        (name, pw1, pw2, resume_pw, subs)
+    }
+
+    /// The language was chosen on the welcome screen: the fields made in the old one get the new words
+    /// (their placeholders are fixed when they are made). What was typed in the name stays.
+    fn relocalize_fields(&mut self, cx: &mut Context<Self>) {
+        let typed = self.name.read(cx).value().to_string();
+        let secrets_empty = [&self.pw1, &self.pw2, &self.resume_pw].iter().all(|f| f.read(cx).is_empty());
+        if !secrets_empty {
+            return;
+        }
+        let (n, p1, p2, rp, subs) = Self::text_fields(&default_name(), cx);
+        if !typed.is_empty() {
+            n.update(cx, |f, cx| f.set_value(&typed, cx));
+        }
+        (self.name, self.pw1, self.pw2, self.resume_pw, self.field_subs) = (n, p1, p2, rp, subs);
+        cx.notify();
+    }
+
+    /// «Idioma» of the welcome screen: `None` follows the system. Applied at once (the app stores it and
+    /// refreshes its windows when it takes the settings).
+    pub(super) fn choose_language(&mut self, code: Option<&str>, cx: &mut Context<Self>) {
+        let code = code.map(str::to_string);
+        if self.settings.language == code {
+            return;
+        }
+        self.settings.language = code;
+        folio_i18n::set_lang(folio_i18n::resolve(self.settings.language.as_deref()));
+        self.relocalize_fields(cx);
+        self.push_settings(cx);
+        cx.refresh_windows();
+    }
+
     fn name_text(&self, cx: &gpui::App) -> String {
         let n = self.name.read(cx).value().trim().to_string();
-        if n.is_empty() { DEFAULT_NAME.to_string() } else { n }
+        if n.is_empty() { default_name() } else { n }
     }
 
     /// Something was typed in a field of the notebook steps.
     fn typed(&mut self, cx: &mut Context<Self>) {
         let ok = self.step == Step::Password && requirements(self.pw1.read(cx).value(), self.pw2.read(cx).value()).ok();
         if ok && !self.password_ok {
-            self.say("Cerrada. Buena contraseña.", Some(Gesture::Happy), cx);
+            self.say(folio_i18n::tr_static!("onb-say-password-ok"), Some(Gesture::Happy), cx);
         }
         self.password_ok = ok;
         cx.notify();
@@ -830,7 +872,7 @@ impl Onboarding {
     fn write_backup_prefs(&mut self, cx: &mut Context<Self>) {
         let (Some(p), Some(info)) = (self.bk.as_ref(), self.created.as_ref()) else { return };
         if let Err(e) = p.save(&info.dir) {
-            self.error = Some(format!("No se pudieron guardar las copias: {e}").into());
+            self.error = Some(folio_i18n::tr!("onb-err-save-copies", error = e.to_string()).into());
         }
         cx.emit(OnboardingEvent::BackupChanged);
         cx.notify();
@@ -873,7 +915,7 @@ impl Onboarding {
                             this.go(Step::Done, cx);
                         }
                     }
-                    Err(e) => this.error = Some(format!("No se pudo crear la libreta: {e:#}").into()),
+                    Err(e) => this.error = Some(folio_i18n::tr!("onb-err-create-notebook", error = format!("{e:#}")).into()),
                 }
                 cx.notify();
             })
@@ -924,7 +966,7 @@ impl Onboarding {
                         let to = if this.mode == Mode::FirstRun { Step::Look } else { Step::Done };
                         this.go(to, cx);
                     }
-                    Err(e) => this.error = Some(pw_error("No se pudo quitar la clave", &e).into()),
+                    Err(e) => this.error = Some(pw_error(&folio_i18n::tr!("onb-err-remove-key"), &e).into()),
                 }
                 cx.notify();
             })
@@ -962,7 +1004,7 @@ impl Onboarding {
                     Err(e) => {
                         this.resume_pw.update(cx, |f, cx| f.fail(cx));
                         this.focus_request = Some(3);
-                        this.error = Some(pw_error("No se pudo crear la clave", &e).into());
+                        this.error = Some(pw_error(&folio_i18n::tr!("onb-err-create-key"), &e).into());
                     }
                 }
                 cx.notify();
@@ -1149,18 +1191,16 @@ impl Onboarding {
         }
         let name = self.name_text(cx);
         Some(
-            Dialog::new("¿Seguir sin clave de recuperación?")
+            Dialog::new(folio_i18n::tr!("onb-skip-title"))
                 .icon(IconName::TriangleAlert, true)
                 .width(px(460.))
                 .leaving(!self.confirm_skip.is_open())
                 .epoch(self.confirm_skip.epoch())
                 .on_backdrop_click(cx.listener(|this, _, _, cx| this.cancel_skip(cx)))
-                .child(div().child(format!(
-                    "Sin la clave, tu contraseña es la única forma de abrir «{name}». Si la olvidas, nadie podrá abrirla: ni tú, ni Folio, ni nadie. Todo lo que guardes en ella se perderá."
-                )))
-                .child(div().text_color(t.text_muted).child("Puedes crear la clave más tarde en Ajustes › Libreta y seguridad."))
-                .action(DialogButton::new("Seguir sin clave").kind(DialogButtonKind::Danger).on_click(cx.listener(|this, _, _, cx| this.skip_key(cx))))
-                .action(DialogButton::new("Volver y guardarla").kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.cancel_skip(cx))))
+                .child(div().child(folio_i18n::tr!("onb-skip-body", name = name.as_str())))
+                .child(div().text_color(t.text_muted).child(folio_i18n::tr!("onb-skip-later")))
+                .action(DialogButton::new(folio_i18n::tr!("onb-btn-no-key")).kind(DialogButtonKind::Danger).on_click(cx.listener(|this, _, _, cx| this.skip_key(cx))))
+                .action(DialogButton::new(folio_i18n::tr!("onb-skip-back")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.cancel_skip(cx))))
                 .into_any_element(),
         )
     }
@@ -1173,9 +1213,9 @@ impl Onboarding {
 /// «Contraseña incorrecta» for a wrong password, the error otherwise.
 fn pw_error(what: &str, e: &anyhow::Error) -> String {
     if keys::needs_password(e) || format!("{e:#}").to_lowercase().contains("password") {
-        "La contraseña no es correcta.".to_string()
+        folio_i18n::tr!("onb-err-wrong-password")
     } else {
-        format!("{what}: {e:#}")
+        folio_i18n::tr!("onb-err-with-reason", what = what, error = format!("{e:#}"))
     }
 }
 

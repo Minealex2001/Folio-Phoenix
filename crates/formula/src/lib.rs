@@ -14,6 +14,7 @@
 //!
 //! No GPUI and no I/O: everything here is pure and unit-tested (see `tests/corpus.rs`).
 
+use folio_i18n::tr;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -203,7 +204,7 @@ impl Problem {
     /// One line for the block: what went wrong and where.
     pub fn summary(&self) -> String {
         match self.line_col {
-            Some((l, c)) => format!("{} (línea {l}, columna {c})", self.message),
+            Some((l, c)) => tr!("editor-formula-err-line-col", message = self.message.as_str(), line = l as i64, col = c as i64),
             None => self.message.clone(),
         }
     }
@@ -249,10 +250,10 @@ pub fn render_svg(lang: Lang, src: &str, em_px: f32, pal: &Palette) -> Result<Re
         Lang::Mermaid => mermaid::render(src, pal)?,
     };
     if out.svg.len() > MAX_SVG_BYTES {
-        return Err(Problem::new(ProblemKind::TooBig, "El dibujo es demasiado grande"));
+        return Err(Problem::new(ProblemKind::TooBig, tr!("editor-formula-err-too-big")));
     }
     if !(out.width.is_finite() && out.height.is_finite()) || out.width <= 0. || out.height <= 0. {
-        return Err(Problem::new(ProblemKind::Empty, "No hay nada que dibujar"));
+        return Err(Problem::new(ProblemKind::Empty, tr!("editor-formula-err-nothing")));
     }
     Ok(out)
 }

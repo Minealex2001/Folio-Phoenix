@@ -34,7 +34,7 @@ pub fn run(store: &Store, name: &str, m: &Map<String, Value>, ctx: &ReadCtx) -> 
         tools::T_ENLACES_PAGINA => enlaces_pagina(store, m, ctx),
         tools::T_HISTORIAL_PAGINA => historial_pagina(store, m, ctx),
         tools::T_LISTAR_CALENDARIOS => listar_calendarios(store),
-        _ => Err(format!("No existe la herramienta «{name}».")),
+        _ => Err(folio_i18n::tr!("quillcore-errors-tool-unknown", name = name)),
     }
 }
 
@@ -49,10 +49,10 @@ pub fn pages_targeted(store: &Store, name: &str, m: &Map<String, Value>) -> Vec<
     }
 }
 
-fn failed<E: std::fmt::Debug>(op: &'static str, what: &'static str) -> impl FnOnce(E) -> String {
+fn failed<E: std::fmt::Debug>(op: &'static str, what: impl FnOnce() -> String) -> impl FnOnce(E) -> String {
     move |e| {
         folio_log::warn("quill: reads: notebook error", &[("op", op.into()), ("error", folio_log::text(format!("{e:?}")))]);
-        what.to_string()
+        what()
     }
 }
 
@@ -69,11 +69,11 @@ fn icon(e: &Option<String>) -> String {
 }
 
 fn title_or(t: &str) -> &str {
-    if t.trim().is_empty() { "Sin título" } else { t }
+    if t.trim().is_empty() { folio_i18n::tr_static!("common-untitled") } else { t }
 }
 
 fn listar_papelera(store: &Store, ctx: &ReadCtx) -> Result<ToolOutcome, String> {
-    let trashed = store.list_trashed_pages().map_err(failed("read_trash", "No se pudo leer la papelera."))?;
+    let trashed = store.list_trashed_pages().map_err(failed("read_trash", || folio_i18n::tr!("quillcore-errors-read-trash-failed")))?;
     let mut lines = Vec::new();
     for p in &trashed {
         let mut line = format!("- {}{} (id: {})", icon(&p.emoji), title_or(&p.title), p.id);
@@ -98,10 +98,10 @@ fn listar_papelera(store: &Store, ctx: &ReadCtx) -> Result<ToolOutcome, String> 
 fn enlaces_pagina(store: &Store, m: &Map<String, Value>, ctx: &ReadCtx) -> Result<ToolOutcome, String> {
     let page = resolve_page(store, arg(m, "pagina"), false)?;
     if !ctx.readable(Some(&page.id)) {
-        return Err("No tienes permiso para leer esa página.".into());
+        return Err(folio_i18n::tr!("quillcore-errors-no-permission-page").into());
     }
-    let back = store.backlinks(&page.id, MAX_LINKS).map_err(failed("read_links", "No se pudieron leer los enlaces."))?;
-    let out = store.outgoing(&page.id).map_err(failed("read_links", "No se pudieron leer los enlaces."))?;
+    let back = store.backlinks(&page.id, MAX_LINKS).map_err(failed("read_links", || folio_i18n::tr!("quillcore-errors-read-links-failed")))?;
+    let out = store.outgoing(&page.id).map_err(failed("read_links", || folio_i18n::tr!("quillcore-errors-read-links-failed")))?;
     let mut lines = vec![format!("Páginas que enlazan a «{}»:", title_or(&page.title))];
     if back.is_empty() {
         lines.push("(ninguna)".into());
@@ -146,10 +146,10 @@ fn reason_es(r: SnapshotReason) -> &'static str {
 fn historial_pagina(store: &Store, m: &Map<String, Value>, ctx: &ReadCtx) -> Result<ToolOutcome, String> {
     let page = resolve_page(store, arg(m, "pagina"), false)?;
     if !ctx.readable(Some(&page.id)) {
-        return Err("No tienes permiso para leer esa página.".into());
+        return Err(folio_i18n::tr!("quillcore-errors-no-permission-page").into());
     }
     let limit = arg_n(m, "limite", 20, 50);
-    let mut snaps = store.list_snapshots(&page.id).map_err(failed("read_history", "No se pudo leer el historial."))?;
+    let mut snaps = store.list_snapshots(&page.id).map_err(failed("read_history", || folio_i18n::tr!("quillcore-errors-read-history-failed")))?;
     snaps.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms).then(b.id.cmp(&a.id)));
     let total = snaps.len();
     let mut lines = Vec::new();
@@ -185,8 +185,8 @@ fn provider_es(p: &str) -> &str {
 }
 
 fn listar_calendarios(store: &Store) -> Result<ToolOutcome, String> {
-    let cals = store.cal_calendars().map_err(failed("read_calendars", "No se pudo leer el calendario."))?;
-    let sources = store.cal_sources().map_err(failed("read_calendars", "No se pudo leer el calendario."))?;
+    let cals = store.cal_calendars().map_err(failed("read_calendars", || folio_i18n::tr!("quillcore-errors-read-calendar-failed")))?;
+    let sources = store.cal_sources().map_err(failed("read_calendars", || folio_i18n::tr!("quillcore-errors-read-calendar-failed")))?;
     let mut lines = vec!["Calendarios propios de la libreta (Quill puede crear, cambiar y borrar sus eventos):".to_string()];
     if cals.is_empty() {
         lines.push("(ninguno: el usuario puede crear uno en el Calendario)".into());

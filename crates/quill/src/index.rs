@@ -231,7 +231,7 @@ pub fn embed_compute(job: &EmbedJob, embedder: &dyn Embedder, cancel: &CancelTok
             "quill: index: embedding model returned an unexpected shape",
             &[("model", folio_log::text(&job.model)), ("requested", job.texts.len().into()), ("received", v.len().into()), ("expected_dim", embedder.dim().into()), ("got_dim", v.iter().flatten().next().map(|x| x.len()).into())],
         );
-        return Err(LlmError::new(folio_llm::ErrorKind::Server, "El modelo de embeddings devolvió una respuesta inesperada"));
+        return Err(LlmError::new(folio_llm::ErrorKind::Server, folio_i18n::tr!("quillcore-embeddings-unexpected")));
     }
     let out = EmbedOutcome { vectors: v };
     folio_log::debug("quill: index: vectors computed", &[("model", folio_log::text(&job.model)), ("texts", job.texts.len().into()), ("refused", out.refused().into()), ("ms", folio_log::since(t))]);

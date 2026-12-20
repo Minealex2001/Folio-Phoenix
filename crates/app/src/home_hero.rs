@@ -39,37 +39,41 @@ pub enum Piece {
     Link { label: String, tail: &'static str, target: Target },
 }
 
-fn amount(n: usize, more: bool, one: &str, many: &str) -> String {
+fn amount(n: usize, more: bool, tasks: bool) -> String {
     match (n, more) {
         // At least `n`, so «más de n-1» is always true.
-        (_, true) if n > 1 => format!("más de {} {}", n - 1, if n == 2 { one } else { many }),
-        (1, _) => format!("1 {one}"),
-        _ => format!("{n} {many}"),
+        (_, true) if n > 1 => {
+            let count = n - 1;
+            if tasks { folio_i18n::tr!("shell-home-more-tasks", count = count) } else { folio_i18n::tr!("shell-home-more-events", count = count) }
+        }
+        _ => {
+            if tasks { folio_i18n::tr!("shell-home-tasks", count = n) } else { folio_i18n::tr!("shell-home-events", count = n) }
+        }
     }
 }
 
 /// «Hoy tienes 3 tareas y 2 eventos.» and its other forms.
 pub fn sentence(c: DayCounts) -> Vec<Piece> {
-    let tasks = |tail| Piece::Link { label: amount(c.tasks, c.tasks_more, "tarea", "tareas"), tail, target: Target::Tasks };
-    let events = |tail| Piece::Link { label: amount(c.events, c.events_more, "evento", "eventos"), tail, target: Target::Events };
+    let tasks = |tail| Piece::Link { label: amount(c.tasks, c.tasks_more, true), tail, target: Target::Tasks };
+    let events = |tail| Piece::Link { label: amount(c.events, c.events_more, false), tail, target: Target::Events };
     let started = c.done + c.past > 0;
     match (c.tasks, c.events) {
-        (0, 0) if c.done > 0 => vec![Piece::Text("Todas las tareas de hoy, hechas.")],
-        (0, 0) if c.past > 0 => vec![Piece::Text("No te queda nada para hoy.")],
-        (0, 0) => vec![Piece::Text("No tienes nada para hoy.")],
+        (0, 0) if c.done > 0 => vec![Piece::Text(folio_i18n::tr_static!("shell-home-all-done"))],
+        (0, 0) if c.past > 0 => vec![Piece::Text(folio_i18n::tr_static!("shell-home-nothing-left"))],
+        (0, 0) => vec![Piece::Text(folio_i18n::tr_static!("shell-home-nothing-today"))],
         (0, e) if c.done > 0 => {
-            vec![Piece::Text(if e == 1 { "Todas las tareas de hoy, hechas. Te queda" } else { "Todas las tareas de hoy, hechas. Te quedan" }), events(".")]
+            vec![Piece::Text(if e == 1 { folio_i18n::tr_static!("shell-home-all-done-one-left") } else { folio_i18n::tr_static!("shell-home-all-done-more-left") }), events(".")]
         }
         (t, e) => {
             let lead = match (started, t + e) {
-                (false, _) => "Hoy tienes",
-                (true, 1) => "Hoy te queda",
-                (true, _) => "Hoy te quedan",
+                (false, _) => folio_i18n::tr_static!("shell-home-lead-fresh"),
+                (true, 1) => folio_i18n::tr_static!("shell-home-lead-one-left"),
+                (true, _) => folio_i18n::tr_static!("shell-home-lead-more-left"),
             };
             match (t, e) {
                 (_, 0) => vec![Piece::Text(lead), tasks(".")],
                 (0, _) => vec![Piece::Text(lead), events(".")],
-                _ => vec![Piece::Text(lead), tasks(""), Piece::Text("y"), events(".")],
+                _ => vec![Piece::Text(lead), tasks(""), Piece::Text(folio_i18n::tr_static!("shell-home-and")), events(".")],
             }
         }
     }

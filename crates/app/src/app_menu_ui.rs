@@ -27,7 +27,7 @@ impl FolioApp {
         if cfg!(target_os = "macos") {
             return None;
         }
-        let tip = format!("Menú ({})", shortcut_of(&cx.key_bindings().borrow(), &crate::app_menu::ToggleAppMenu, false).unwrap_or_else(|| "F10".into()));
+        let tip = folio_i18n::tr!("shell-menu-button-tip", shortcut = shortcut_of(&cx.key_bindings().borrow(), &crate::app_menu::ToggleAppMenu, false).unwrap_or_else(|| "F10".into()));
         Some(
             IconButton::new("app-menu", IconName::Menu)
                 .tooltip(tip)

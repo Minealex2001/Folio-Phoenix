@@ -2,6 +2,7 @@
 //! machinery shared with the calendar and the column resize: presses become drags past a few
 //! pixels, the target follows the pointer, and the drop is ONE change.
 
+use folio_i18n::tr;
 use folio_core::database::{PropType, board_columns, value, view_rows};
 use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::{
@@ -195,7 +196,7 @@ impl DatabaseView {
                 .opacity(0.95)
                 .text_size(t.text_sm)
                 .text_color(t.text_strong)
-                .child(SharedString::from(if title.is_empty() { "Sin título".to_string() } else { title }));
+                .child(SharedString::from(if title.is_empty() { tr!("editor-db-ui-untitled") } else { title }));
             out.push(deferred(anchored().position(d.pos - d.grab).child(ghost)).with_priority(3).into_any_element());
         }
         out
@@ -230,7 +231,7 @@ impl DatabaseView {
             .hover(|s| s.border_color(t.border_strong))
             .when(dragging, |d| d.opacity(0.35))
             .child(canvas(move |b, _, _| geo.borrow_mut().cards.push((gk, gr, b)), |_, _, _, _| {}).absolute().size_full())
-            .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { "Sin título".to_string() } else { title })));
+            .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { tr!("editor-db-ui-untitled") } else { title })));
         for p in props {
             let v = folio_core::database::resolve(db, row, p, self.ctx).unwrap_or(Value::Null);
             if value::is_empty_value(&v) || (p.ty == PropType::Checkbox && v != Value::Bool(true)) {
@@ -262,7 +263,7 @@ impl DatabaseView {
         let db = self.db();
         let view = db.active_view();
         let Some(gp) = view.group_by.as_deref().and_then(|g| db.property(g)).cloned() else {
-            return self.need_setting(t, "El tablero agrupa las filas por una propiedad de selección.", "Elegir en «Vista»", cx);
+            return self.need_setting(t, &tr!("editor-db-ui-the-board-groups-rows-by-a-select-pr"), &tr!("editor-db-ui-choose-in-view"), cx);
         };
         let locked = view.locked;
         let rows = view_rows(db, view, self.ctx, &self.search_text);
@@ -311,7 +312,7 @@ impl DatabaseView {
                         .cursor_pointer()
                         .hover(|s| s.bg(t.surface_hover).text_color(t.text_secondary))
                         .child(Icon::new(IconName::Plus).size(t.icon_sm).color(t.text_faint))
-                        .child("Nueva")
+                        .child(tr!("editor-db-ui-new"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let mut vals = this.defaults_for_view();
                             vals.push((gid.clone(), Value::String(key.clone())));

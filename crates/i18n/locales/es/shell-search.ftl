@@ -1,0 +1,10 @@
+shell-search-graph-view = Vista de grafo
+shell-search-failed = La búsqueda falló: { $error }
+shell-search-placeholder = Buscar páginas y bloques…
+shell-search-footer = ↑ ↓ para moverte · Enter para abrir · Esc para cerrar
+shell-search-type-to-search = Escribe para buscar en páginas y bloques
+shell-search-command = Comando
+shell-search-section = Sección
+shell-search-folder = Carpeta
+shell-search-ask-quill = Preguntar a Quill
+shell-search-ask-quill-typed = Preguntar a Quill: «{ $text }»

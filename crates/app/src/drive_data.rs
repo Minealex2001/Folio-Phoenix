@@ -11,6 +11,7 @@
 //! every entry, and the folders / entries the old app would have dropped on reading (no id or
 //! no url) are written back as they were.
 
+use folio_i18n::tr;
 use serde_json::{Map, Number, Value};
 
 /// How the folder content is laid out.
@@ -60,10 +61,10 @@ impl FileType {
     /// Spanish label of the type.
     pub fn label(self) -> &'static str {
         match self {
-            FileType::File => "Archivo",
-            FileType::Image => "Imagen",
-            FileType::Video => "Vídeo",
-            FileType::Audio => "Audio",
+            FileType::File => folio_i18n::tr_static!("views-drive-type-file"),
+            FileType::Image => folio_i18n::tr_static!("views-drive-type-image"),
+            FileType::Video => folio_i18n::tr_static!("views-drive-type-video"),
+            FileType::Audio => folio_i18n::tr_static!("views-drive-type-audio"),
         }
     }
 }
@@ -373,13 +374,13 @@ impl DriveData {
         std::mem::replace(&mut self.view, view) != view
     }
 
-    /// A new folder; returns its id. An empty name becomes "Nueva carpeta".
+    /// A new folder; returns its id. An empty name becomes folio_i18n::tr!("views-drive-new-folder").
     pub fn add_folder(&mut self, parent: Option<&str>, name: &str) -> String {
         let name = name.trim();
         let id = crate::ids::uuid_v4();
         self.folders.push(Folder {
             id: id.clone(),
-            name: if name.is_empty() { "Nueva carpeta".into() } else { name.to_string() },
+            name: if name.is_empty() { folio_i18n::tr!("views-drive-new-folder").into() } else { name.to_string() },
             parent: self.valid_folder(parent).map(str::to_string),
             color: None,
             extra: Map::new(),
@@ -482,7 +483,7 @@ impl DriveData {
 }
 
 fn display_folder(f: &Folder) -> &str {
-    if f.name.is_empty() { "Sin nombre" } else { &f.name }
+    if f.name.is_empty() { folio_i18n::tr_static!("views-drive-no-name") } else { &f.name }
 }
 
 /// Lowercase without the common Spanish accents, for searching.
@@ -530,7 +531,7 @@ impl DriveData {
     /// "3 archivos · 1 carpeta" over the whole drive.
     pub fn summary(&self) -> String {
         let (f, d) = (self.entries.len(), self.folders.len());
-        format!("{f} {} · {d} {}", if f == 1 { "archivo" } else { "archivos" }, if d == 1 { "carpeta" } else { "carpetas" })
+        tr!("views-drive-contains", files = f, folders = d)
     }
 
     /// The drive as indented plain text (what copying the block gives).
@@ -546,7 +547,7 @@ impl DriveData {
                 }
             }
         }
-        let mut out = vec!["Archivos de Drive".to_string()];
+        let mut out = vec![folio_i18n::tr!("views-drive-summary-title").to_string()];
         walk(&self.tree(), 0, &mut out);
         out.join("\n")
     }

@@ -222,7 +222,7 @@ pub struct Template {
 impl Template {
     /// A new button: «Plantilla» inserting one paragraph.
     pub fn default_new() -> Self {
-        Template { label: DEFAULT_LABEL.into(), blocks: vec![inner_block("_tpl".into(), "paragraph", DEFAULT_TEMPLATE_TEXT)], extra: Map::new() }
+        Template { label: folio_i18n::tr!("store-export-template-label"), blocks: vec![inner_block("_tpl".into(), "paragraph", &folio_i18n::tr!("store-export-template-text"))], extra: Map::new() }
     }
 
     /// The old app's `tryParse`: `None` for blank or non-object text; no label → «Plantilla»; no
@@ -236,7 +236,7 @@ impl Template {
         m.remove("v");
         let label = match m.remove("label") {
             Some(Value::String(s)) => s,
-            _ => DEFAULT_LABEL.into(),
+            _ => folio_i18n::tr!("store-export-template-label"),
         };
         let blocks = blocks_of(m.remove("blocks").as_ref());
         let blocks = if blocks.is_empty() { Template::default_new().blocks } else { blocks };
@@ -265,7 +265,7 @@ impl Template {
 
     /// The label to show: the stored one, or «Plantilla» when blank.
     pub fn shown_label(&self) -> &str {
-        if self.label.trim().is_empty() { DEFAULT_LABEL } else { &self.label }
+        if self.label.trim().is_empty() { folio_i18n::tr_static!("store-export-template-label") } else { &self.label }
     }
 }
 

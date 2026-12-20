@@ -29,8 +29,9 @@ pub struct Curated {
     pub note: &'static str,
 }
 
-const FAST: &str = "Rápido y barato";
-const CAPABLE: &str = "Más capaz, más caro";
+/// Message ids (shown through `folio_i18n::tr_static`).
+const FAST: &str = "quillui-misc-fast";
+const CAPABLE: &str = "quillui-misc-capable";
 
 /// The recommended models of a provider, the fast and cheap one first.
 pub fn curated(kind: ProviderKind) -> &'static [Curated] {
@@ -78,12 +79,12 @@ pub fn picker(kind: ProviderKind, live: Option<&[String]>, current: &str) -> Pic
         Some(list) => {
             for c in cur {
                 if let Some(id) = c.ids.iter().find(|id| list.iter().any(|m| m == *id)) {
-                    p.recommended.push((id.to_string(), c.note));
+                    p.recommended.push((id.to_string(), folio_i18n::tr_static(c.note)));
                 }
             }
             p.others = list.iter().filter(|m| !p.recommended.iter().any(|(r, _)| r == *m)).cloned().collect();
         }
-        None => p.recommended = cur.iter().map(|c| (c.ids[0].to_string(), c.note)).collect(),
+        None => p.recommended = cur.iter().map(|c| (c.ids[0].to_string(), folio_i18n::tr_static(c.note))).collect(),
     }
     p.selected = if !current.is_empty() && p.all().any(|m| m == current) {
         current.to_string()
@@ -115,7 +116,7 @@ mod tests {
     fn recommended_first_then_the_rest() {
         let live = v(&["gpt-4.1", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.3-astra"]);
         let p = picker(ProviderKind::OpenAi, Some(&live), "");
-        assert_eq!(p.recommended, vec![("gpt-6-luna".to_string(), FAST), ("gpt-6.1-terra".to_string(), CAPABLE)]);
+        assert_eq!(p.recommended, vec![("gpt-6-luna".to_string(), folio_i18n::tr_static(FAST)), ("gpt-6.1-terra".to_string(), folio_i18n::tr_static(CAPABLE))]);
         assert_eq!(p.others, v(&["gpt-4.1", "gpt-6.3-astra"]));
         assert_eq!(p.selected, "gpt-6-luna");
         // A saved choice that is still offered stays.
@@ -129,7 +130,7 @@ mod tests {
         // Only the capable one listed (e.g. an EU endpoint without the small model): it is preselected.
         let live = v(&["codestral-latest", "mistral-large-4-0"]);
         let p = picker(ProviderKind::Mistral, Some(&live), "");
-        assert_eq!(p.recommended, vec![("mistral-large-4-0".to_string(), CAPABLE)]);
+        assert_eq!(p.recommended, vec![("mistral-large-4-0".to_string(), folio_i18n::tr_static(CAPABLE))]);
         assert_eq!(p.selected, "mistral-large-4-0");
         // The alias is preferred over the pinned id when both are listed.
         let live = v(&["mistral-small-2603", "mistral-small-latest"]);

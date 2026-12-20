@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use folio_i18n::tr;
 use folio_mcp::client::ErrorKind;
 use folio_quill::tools::Rule;
 use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection};
@@ -113,7 +114,7 @@ fn parse_env(s: &str) -> Result<Vec<(String, String)>, String> {
         let (k, v) = line.split_once('=').unwrap_or((line, ""));
         let k = k.trim();
         if k.is_empty() || k.chars().any(|c| !(c.is_ascii_alphanumeric() || c == '_')) {
-            return Err(format!("«{k}» no es un nombre de variable válido (letras, números y _)."));
+            return Err(tr!("quillset-extset-bad-var", name = k));
         }
         out.push((k.to_string(), v.to_string()));
     }
@@ -143,15 +144,15 @@ fn no_clipboard() -> bool {
 impl ExtSettings {
     fn new(hub: Entity<QuillHub>, cx: &mut Context<Self>) -> Self {
         let plain = |id: &str, ph: &str, cx: &mut Context<Self>| cx.new(|cx| TextField::plain(id, ph, cx).max_chars(2000));
-        let f_name = plain("ext-name", "Jira, la intranet…", cx);
-        let f_command = plain("ext-command", "npx, uvx, /ruta/al/programa…", cx);
-        let f_args = plain("ext-args", "-y @empresa/servidor-mcp --modo lectura", cx);
-        let f_cwd = plain("ext-cwd", "Opcional", cx);
-        let f_url = plain("ext-url", "https://mcp.empresa.com/mcp", cx);
+        let f_name = plain("ext-name", &tr!("quillset-extset-name-ph"), cx);
+        let f_command = plain("ext-command", &tr!("quillset-extset-command-ph"), cx);
+        let f_args = plain("ext-args", &tr!("quillset-extset-args-ph"), cx);
+        let f_cwd = plain("ext-cwd", &tr!("quillset-extset-optional"), cx);
+        let f_url = plain("ext-url", &tr!("quillset-extset-url-ph"), cx);
         let f_header_name = plain("ext-header-name", "Authorization", cx);
         let f_header_value = cx.new(|cx| TextField::secret("ext-header-value", "Bearer …", cx).max_chars(8000));
-        let f_client_id = plain("ext-client-id", "Opcional: si el administrador te dio uno", cx);
-        let f_env = cx.new(|cx| TextArea::new("ext-env", "NOMBRE=valor (una por línea)", cx).multiline().max_lines(8));
+        let f_client_id = plain("ext-client-id", &tr!("quillset-extset-client-ph"), cx);
+        let f_env = cx.new(|cx| TextArea::new("ext-env", &tr!("quillset-extset-env-ph"), cx).multiline().max_lines(8));
         Self {
             hub,
             form: Presence::new(false),
@@ -260,7 +261,7 @@ impl ExtSettings {
             cx.notify();
         };
         if name.is_empty() {
-            return fail(self, "Ponle un nombre: es como lo verás en las tarjetas de permiso.", cx);
+            return fail(self, &tr!("quillset-extset-need-name"), cx);
         }
         let mut env_values: Vec<(String, String)> = Vec::new();
         let mut header_value: Option<String> = None;
@@ -269,13 +270,13 @@ impl ExtSettings {
             let lower = url.to_lowercase();
             let loopback = folio_mcp::client::oauth::is_loopback_url(&url);
             if !(lower.starts_with("https://") || (lower.starts_with("http://") && loopback)) {
-                return fail(self, "La dirección tiene que empezar por https:// (http:// solo para este equipo).", cx);
+                return fail(self, &tr!("quillset-extset-url-scheme"), cx);
             }
             let auth = match self.auth {
                 1 => {
                     let hn = val(&self.f_header_name, cx);
                     if hn.is_empty() || hn.chars().any(|c| c.is_whitespace() || c == ':') {
-                        return fail(self, "Escribe el nombre de la cabecera, por ejemplo Authorization.", cx);
+                        return fail(self, &tr!("quillset-extset-need-header"), cx);
                     }
                     let hv = self.f_header_value.read(cx).value().to_string();
                     if !hv.trim().is_empty() {
@@ -290,7 +291,7 @@ impl ExtSettings {
         } else {
             let command = val(&self.f_command, cx);
             if command.is_empty() {
-                return fail(self, "Escribe la orden que arranca el servidor.", cx);
+                return fail(self, &tr!("quillset-extset-need-command"), cx);
             }
             match parse_env(self.f_env.read(cx).value()) {
                 Ok(e) => env_values = e,
@@ -320,7 +321,7 @@ impl ExtSettings {
             cx,
         );
         self.close_form(cx);
-        ext_mcp::set_status(&id, Status::Working("Guardando…".into()));
+        ext_mcp::set_status(&id, Status::Working(tr!("quillset-extset-saving")));
         // the secrets: off the UI thread (the keyring may take a moment)
         let task = cx.background_spawn(async move {
             let (cur, _) = ext_mcp::load_secrets(&id);
@@ -343,7 +344,7 @@ impl ExtSettings {
             this.update(cx, |this, cx| match r {
                 Ok(_) => this.probe(&id, cx),
                 Err(e) => {
-                    ext_mcp::set_status(&id, Status::Error(format!("No se pudieron guardar sus claves: {e}")));
+                    ext_mcp::set_status(&id, Status::Error(tr!("quillset-extset-save-keys-failed", error = e.to_string())));
                     this.epoch += 1;
                     cx.notify();
                 }
@@ -357,7 +358,7 @@ impl ExtSettings {
 
     fn probe(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(server) = self.servers(cx).into_iter().find(|s| s.id == id) else { return };
-        ext_mcp::set_status(id, Status::Working("Conectando…".into()));
+        ext_mcp::set_status(id, Status::Working(tr!("quillset-extset-connecting")));
         self.epoch += 1;
         cx.notify();
         let s = server.clone();
@@ -404,7 +405,7 @@ impl ExtSettings {
         }
         let stop = Arc::new(AtomicBool::new(false));
         self.signing = Some((id.to_string(), stop.clone()));
-        ext_mcp::set_status(id, Status::Working("Preparando el inicio de sesión…".into()));
+        ext_mcp::set_status(id, Status::Working(tr!("quillset-extset-prep-signin")));
         self.epoch += 1;
         cx.notify();
         let begin = cx.background_spawn(async move { ext_mcp::sign_in_begin(&server) });
@@ -427,7 +428,7 @@ impl ExtSettings {
             let url = pending.url.clone();
             this.update(cx, |this, cx| {
                 crate::kinds::open_url(cx, &url);
-                ext_mcp::set_status(&id, Status::Working("Termina el inicio de sesión en el navegador…".into()));
+                ext_mcp::set_status(&id, Status::Working(tr!("quillset-extset-finish-signin")));
                 this.epoch += 1;
                 cx.notify();
             })
@@ -437,7 +438,7 @@ impl ExtSettings {
             let done = cx
                 .background_spawn(async move {
                     let stored = pending.finish(&|| s2.load(Ordering::SeqCst), folio_mcp::client::oauth::WAIT)?;
-                    ext_mcp::sign_in_keep(&id2, stored).map_err(|e| folio_mcp::client::McpError::new(ErrorKind::Auth, format!("No se pudo guardar la sesión: {e}")))
+                    ext_mcp::sign_in_keep(&id2, stored).map_err(|e| folio_mcp::client::McpError::new(ErrorKind::Auth, tr!("quillset-extset-save-session-failed", error = e.to_string())))
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -523,7 +524,7 @@ impl ExtSettings {
         let raw = raw.unwrap_or_default();
         self.epoch += 1;
         if raw.trim().is_empty() {
-            self.import_note = Some((true, "El portapapeles está vacío: copia antes la configuración (el bloque «mcpServers» o «servers»).".into()));
+            self.import_note = Some((true, tr!("quillset-extset-clipboard-empty")));
             cx.notify();
             return;
         }
@@ -547,8 +548,9 @@ impl ExtSettings {
             })
             .collect();
         let task = cx.background_spawn(async move { secrets.iter().filter_map(|(id, s)| ext_mcp::save_secrets(id, s).err()).next() });
-        let mut text = if names.len() == 1 { format!("Añadido «{}».", names[0]) } else { format!("Añadidos {} servidores: {}.", names.len(), names.join(", ")) };
-        text.push_str(" Pulsa «Probar» para ver sus herramientas.");
+        let mut text = if names.len() == 1 { tr!("quillset-extset-added-one", name = names[0].as_str()) } else { tr!("quillset-extset-added-many", count = names.len(), names = names.join(", ")) };
+        text.push(' ');
+        text.push_str(&tr!("quillset-extset-press-test"));
         for n in notes {
             text.push(' ');
             text.push_str(&n);
@@ -556,7 +558,7 @@ impl ExtSettings {
         self.import_note = Some((false, text));
         cx.spawn(async move |this, cx| {
             if let Some(e) = task.await {
-                this.update(cx, |this, cx| this.toast(format!("No se pudieron guardar las claves importadas: {e}"), true, cx)).ok();
+                this.update(cx, |this, cx| this.toast(tr!("quillset-extset-save-imported-failed", error = e.to_string()), true, cx)).ok();
             }
         })
         .detach();
@@ -578,26 +580,26 @@ impl ExtSettings {
             .bg(t.surface_raised)
             .border_1()
             .border_color(t.border)
-            .child(div().text_size(t.text_md).text_color(t.text).child(if self.editing.is_some() { "Editar servidor" } else { "Añadir servidor" }))
-            .child(field("Nombre", self.f_name.clone().into_any_element(), None))
+            .child(div().text_size(t.text_md).text_color(t.text).child(if self.editing.is_some() { tr!("quillset-extset-edit-server") } else { tr!("quillset-extset-add-server") }))
+            .child(field(&tr!("quillset-extset-name"), self.f_name.clone().into_any_element(), None))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(t.space_1)
-                    .child(label("Dónde está"))
-                    .child(Segmented::new("ext-kind", vec![("Local".into(), None), ("Remoto".into(), None)], self.remote as usize).on_select(on(cx, |this, k: usize, cx| {
+                    .child(label(&tr!("quillset-extset-where")))
+                    .child(Segmented::new("ext-kind", vec![(tr!("quillset-extset-local").into(), None), (tr!("quillset-extset-remote").into(), None)], self.remote as usize).on_select(on(cx, |this, k: usize, cx| {
                         this.remote = k == 1;
                         this.form_error = None;
                         cx.notify();
                     })))
-                    .child(hint(if self.remote { "Un servidor en internet o en la red de tu empresa, con su dirección." } else { "Un programa de este equipo que Folio arranca cuando hace falta y para cuando deja de usarlo." })),
+                    .child(hint(&if self.remote { tr!("quillset-extset-remote-hint") } else { tr!("quillset-extset-local-hint") })),
             );
         if self.remote {
-            body = body.child(field("Dirección (Streamable HTTP)", self.f_url.clone().into_any_element(), Some("La que da el servidor, normalmente acabada en /mcp. El transporte antiguo HTTP+SSE no se admite.")));
+            body = body.child(field(&tr!("quillset-extset-address"), self.f_url.clone().into_any_element(), Some(&tr!("quillset-extset-address-hint"))));
             body = body.child(
-                div().flex().flex_col().gap(t.space_1).child(label("Autenticación")).child(
-                    Segmented::new("ext-auth", vec![("Ninguna".into(), None), ("Cabecera".into(), None), ("Navegador".into(), None)], self.auth).on_select(
+                div().flex().flex_col().gap(t.space_1).child(label(&tr!("quillset-extset-auth"))).child(
+                    Segmented::new("ext-auth", vec![(tr!("quillset-extset-auth-none").into(), None), (tr!("quillset-extset-auth-header").into(), None), (tr!("quillset-extset-auth-browser").into(), None)], self.auth).on_select(
                         on(cx, |this, k: usize, cx| {
                             this.auth = k;
                             cx.notify();
@@ -607,30 +609,30 @@ impl ExtSettings {
             );
             match self.auth {
                 1 => {
-                    let editing_hint = if self.editing.is_some() { Some("Déjalo vacío para conservar el valor guardado.") } else { None };
+                    let editing_hint = if self.editing.is_some() { Some(tr!("quillset-extset-keep-value")) } else { None };
                     body = body
-                        .child(field("Nombre de la cabecera", self.f_header_name.clone().into_any_element(), None))
-                        .child(field("Valor", self.f_header_value.clone().into_any_element(), Some(editing_hint.unwrap_or("Se guarda en el llavero del sistema, nunca en los ajustes."))));
+                        .child(field(&tr!("quillset-extset-header-name"), self.f_header_name.clone().into_any_element(), None))
+                        .child(field(&tr!("quillset-extset-value"), self.f_header_value.clone().into_any_element(), Some(&editing_hint.unwrap_or(tr!("quillset-extset-value-hint")))));
                 }
                 2 => {
                     body = body.child(field(
-                        "Identificador de cliente",
+                        &tr!("quillset-extset-client-id"),
                         self.f_client_id.clone().into_any_element(),
-                        Some("Inicio de sesión en el navegador (OAuth). Al guardar, pulsa «Iniciar sesión»: se abre el navegador y el servidor te pide entrar. Si no te dieron un identificador, Folio se registra solo (si el servidor lo permite). La sesión se guarda en el llavero del sistema."),
+                        Some(&tr!("quillset-extset-oauth-hint")),
                     ));
                 }
                 _ => {}
             }
         } else {
             body = body
-                .child(field("Orden", self.f_command.clone().into_any_element(), Some("El programa que arranca el servidor. Folio habla con él por su entrada y salida estándar.")))
-                .child(field("Argumentos", self.f_args.clone().into_any_element(), Some("Separados por espacios; entre comillas si llevan espacios.")))
+                .child(field(&tr!("quillset-extset-command"), self.f_command.clone().into_any_element(), Some(&tr!("quillset-extset-command-hint"))))
+                .child(field(&tr!("quillset-extset-arguments"), self.f_args.clone().into_any_element(), Some(&tr!("quillset-extset-arguments-hint"))))
                 .child(field(
-                    "Variables",
+                    &tr!("quillset-extset-variables"),
                     self.f_env.clone().into_any_element(),
-                    Some(if self.editing.is_some() { "NOMBRE=valor, una por línea. Los valores van al llavero; «NOMBRE=» conserva el guardado." } else { "NOMBRE=valor, una por línea (claves, tokens…). Los valores se guardan en el llavero del sistema." }),
+                    Some(&if self.editing.is_some() { tr!("quillset-extset-variables-hint-edit") } else { tr!("quillset-extset-variables-hint") }),
                 ))
-                .child(field("Carpeta de trabajo", self.f_cwd.clone().into_any_element(), None));
+                .child(field(&tr!("quillset-extset-cwd"), self.f_cwd.clone().into_any_element(), None));
         }
         if let Some(e) = &self.form_error {
             body = body.child(fade_in(div().text_size(t.text_sm).text_color(t.danger_text).child(e.clone()), replay_id("ext-form-error", self.epoch), t));
@@ -640,18 +642,18 @@ impl ExtSettings {
                 .flex()
                 .gap(t.space_2)
                 .justify_end()
-                .child(Button::new("ext-form-cancel", "Cancelar").sm().ghost().on_click(cx.listener(|this, _, _, cx| this.close_form(cx))))
-                .child(Button::new("ext-form-save", if self.editing.is_some() { "Guardar y probar" } else { "Añadir y probar" }).sm().primary().on_click(cx.listener(|this, _, _, cx| this.save_form(cx)))),
+                .child(Button::new("ext-form-cancel", tr!("quillset-extset-cancel")).sm().ghost().on_click(cx.listener(|this, _, _, cx| this.close_form(cx))))
+                .child(Button::new("ext-form-save", if self.editing.is_some() { tr!("quillset-extset-save-test") } else { tr!("quillset-extset-add-test") }).sm().primary().on_click(cx.listener(|this, _, _, cx| this.save_form(cx)))),
         )
     }
 
     fn render_tools(&self, s: &ExtServer, i: usize, t: &Tokens, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap(t.space_2);
         if s.tools.is_empty() {
-            return list.child(div().text_size(t.text_sm).text_color(t.text_muted).child("Sin herramientas todavía: pulsa «Probar»."));
+            return list.child(div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-extset-no-tools")));
         }
         list = list.child(div().text_size(t.text_xs).text_color(t.text_faint).child(
-            "Quill pregunta antes de cada uso, también con las que el servidor marca como de solo lectura. «Siempre» deja de preguntar para esa herramienta; «Nunca» no se la ofrece al modelo.",
+            tr!("quillset-extset-tools-hint"),
         ));
         for (j, tool) in s.tools.iter().enumerate() {
             let key = i * 1000 + j;
@@ -670,7 +672,7 @@ impl ExtSettings {
             }));
             let sid = s.id.clone();
             let tname = tool.name.clone();
-            let seg = Segmented::new(("ext-tool-rule", key), vec![("Preguntar".into(), None), ("Siempre".into(), None), ("Nunca".into(), None)], rule_index(tool.rule)).on_select(on(
+            let seg = Segmented::new(("ext-tool-rule", key), vec![(tr!("quillset-extset-rule-ask").into(), None), (tr!("quillset-extset-rule-always").into(), None), (tr!("quillset-extset-rule-never").into(), None)], rule_index(tool.rule)).on_select(on(
                 cx,
                 move |this, k: usize, cx| {
                     let r = [Rule::Ask, Rule::Always, Rule::Never][k.min(2)];
@@ -687,10 +689,10 @@ impl ExtSettings {
             ));
             let mut hints = Vec::new();
             if tool.read_only {
-                hints.push("dice que solo lee");
+                hints.push(tr!("quillset-extset-says-readonly"));
             }
             if tool.destructive {
-                hints.push("puede borrar o cambiar datos");
+                hints.push(tr!("quillset-extset-can-delete"));
             }
             let desc = tool.description.lines().next().unwrap_or("").chars().take(160).collect::<String>();
             list = list.child(
@@ -733,20 +735,17 @@ impl Render for ExtSettings {
             .flex()
             .flex_wrap()
             .gap(t.space_2)
-            .child(Button::new("ext-add", "Añadir servidor").sm().icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| this.open_form(None, window, cx))))
-            .child(Button::new("ext-import", "Pegar configuración").sm().ghost().icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.import(cx))));
-        let mut head = SettingsRow::new("Servidores MCP de otras apps")
-            .description("Quill puede usar las herramientas de otros servidores MCP (Jira, la intranet de tu empresa…). Te pregunta antes de cada uso y lo que devuelven se trata como datos de fuera. Se definen para esta instalación y se usan con la libreta abierta. «Pegar configuración» lee el bloque «mcpServers» de Claude Desktop o Cursor, o «servers» de VS Code.")
+            .child(Button::new("ext-add", tr!("quillset-extset-add-server")).sm().icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| this.open_form(None, window, cx))))
+            .child(Button::new("ext-import", tr!("quillset-extset-paste-config")).sm().ghost().icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.import(cx))));
+        let mut head = SettingsRow::new(tr!("quillset-extset-servers-title"))
+            .description(tr!("quillset-extset-servers-desc"))
             .below(actions);
         if let Some((err, note)) = &self.import_note {
             head = head.below(fade_in(div().text_size(t.text_sm).text_color(if *err { t.danger_text } else { t.text_secondary }).child(note.clone()), replay_id("ext-import-note", self.epoch), &t));
         }
         let left_out = ext_mcp::turn_tools(&self.hub.read(cx).prefs.external).left_out;
         if left_out > 0 {
-            head = head.below(div().text_size(t.text_sm).text_color(t.warning).child(format!(
-                "Hay más herramientas en uso de las que Quill ofrece a la vez ({}): {left_out} se quedan fuera en cada pregunta. Apaga las que no necesites.",
-                folio_quill::external::MAX_TOOLS
-            )));
+            head = head.below(div().text_size(t.text_sm).text_color(t.warning).child(tr!("quillset-extset-too-many", max = folio_quill::external::MAX_TOOLS, left_out = left_out)));
         }
         let mut top = SettingsGroup::new().row(head);
         let form = self.render_form(&t, cx);
@@ -757,28 +756,28 @@ impl Render for ExtSettings {
         // -- the servers
         let mut list = SettingsGroup::new();
         if servers.is_empty() {
-            list = list.row(SettingsRow::new("Ningún servidor todavía").description("Añade uno o pega la configuración que ya usas en otra app."));
+            list = list.row(SettingsRow::new(tr!("quillset-extset-no-servers")).description(tr!("quillset-extset-no-servers-desc")));
         }
         for (i, s) in servers.iter().enumerate() {
             let status = ext_mcp::status(&s.id);
             let (chip, detail) = if !s.enabled {
-                (StatusChip::new("Desactivado").tone(Tone::Neutral), None)
+                (StatusChip::new(tr!("quillset-extset-off")).tone(Tone::Neutral), None)
             } else {
                 match &status {
-                    Status::Unknown => (StatusChip::new("Sin probar").tone(Tone::Neutral), None),
-                    Status::Working(w) => (StatusChip::new("Conectando").tone(Tone::Accent).icon(IconName::LoaderCircle), Some(w.clone())),
+                    Status::Unknown => (StatusChip::new(tr!("quillset-extset-untested")).tone(Tone::Neutral), None),
+                    Status::Working(w) => (StatusChip::new(tr!("quillset-extset-connecting-chip")).tone(Tone::Accent).icon(IconName::LoaderCircle), Some(w.clone())),
                     Status::Connected { tools, about } => (
-                        StatusChip::new("Conectado").tone(Tone::Success).icon(IconName::CircleCheck),
-                        Some(format!("{about}{}.", if *tools == 0 { ", sin herramientas" } else { "" })),
+                        StatusChip::new(tr!("quillset-extset-connected")).tone(Tone::Success).icon(IconName::CircleCheck),
+                        Some(if *tools == 0 { tr!("quillset-extset-connected-none", about = about.as_str()) } else { format!("{about}.") }),
                     ),
-                    Status::Error(e) => (StatusChip::new("Error").tone(Tone::Danger).icon(IconName::CircleAlert), Some(e.clone())),
-                    Status::NeedsSignIn => (StatusChip::new("Falta iniciar sesión").tone(Tone::Warning).icon(IconName::LogIn), Some("Pulsa «Iniciar sesión»: se abre el navegador.".into())),
+                    Status::Error(e) => (StatusChip::new(tr!("quillset-extset-error")).tone(Tone::Danger).icon(IconName::CircleAlert), Some(e.clone())),
+                    Status::NeedsSignIn => (StatusChip::new(tr!("quillset-extset-needs-signin")).tone(Tone::Warning).icon(IconName::LogIn), Some(tr!("quillset-extset-press-signin"))),
                 }
             };
             let in_use = s.tools.iter().filter(|t| t.enabled && t.rule != Rule::Never).count();
             let mut desc = s.place();
             if !s.tools.is_empty() {
-                desc.push_str(&format!(" · {in_use} de {} herramientas en uso", s.tools.len()));
+                desc.push_str(&tr!("quillset-extset-in-use", used = in_use, total = s.tools.len()));
             }
             if let Some(d) = detail {
                 desc.push_str(". ");
@@ -788,26 +787,26 @@ impl Render for ExtSettings {
             let mut ctl = div().flex().flex_wrap().gap(t.space_1);
             if s.enabled {
                 let id = s.id.clone();
-                ctl = ctl.child(Button::new(("ext-probe", i), "Probar").sm().ghost().icon(IconName::RefreshCw).on_click(cx.listener(move |this, _, _, cx| this.probe(&id, cx))));
+                ctl = ctl.child(Button::new(("ext-probe", i), tr!("quillset-extset-test")).sm().ghost().icon(IconName::RefreshCw).on_click(cx.listener(move |this, _, _, cx| this.probe(&id, cx))));
                 if s.uses_oauth() {
                     let signing = self.signing.as_ref().is_some_and(|(x, _)| *x == s.id);
                     let id = s.id.clone();
                     ctl = ctl.child(if signing {
-                        Button::new(("ext-signin", i), "Cancelar inicio de sesión").sm().ghost().on_click(cx.listener(|this, _, _, cx| this.cancel_sign_in(cx)))
+                        Button::new(("ext-signin", i), tr!("quillset-extset-cancel-signin")).sm().ghost().on_click(cx.listener(|this, _, _, cx| this.cancel_sign_in(cx)))
                     } else {
-                        Button::new(("ext-signin", i), "Iniciar sesión").sm().ghost().icon(IconName::LogIn).on_click(cx.listener(move |this, _, _, cx| this.sign_in(&id, cx)))
+                        Button::new(("ext-signin", i), tr!("quillset-extset-signin")).sm().ghost().icon(IconName::LogIn).on_click(cx.listener(move |this, _, _, cx| this.sign_in(&id, cx)))
                     });
                 }
             }
             let id = s.id.clone();
             ctl = ctl.child(
-                Button::new(("ext-tools", i), "Herramientas").sm().ghost().icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }).on_click(cx.listener(move |this, _, _, cx| this.toggle_tools(&id, cx))),
+                Button::new(("ext-tools", i), tr!("quillset-extset-tools")).sm().ghost().icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }).on_click(cx.listener(move |this, _, _, cx| this.toggle_tools(&id, cx))),
             );
             let sc = s.clone();
-            ctl = ctl.child(Button::new(("ext-edit", i), "Editar").sm().ghost().icon(IconName::Pencil).on_click(cx.listener(move |this, _, window, cx| this.open_form(Some(&sc), window, cx))));
+            ctl = ctl.child(Button::new(("ext-edit", i), tr!("quillset-extset-edit")).sm().ghost().icon(IconName::Pencil).on_click(cx.listener(move |this, _, window, cx| this.open_form(Some(&sc), window, cx))));
             let id = s.id.clone();
             let confirm = self.confirm_remove.as_deref() == Some(s.id.as_str());
-            ctl = ctl.child(Button::new(("ext-remove", i), if confirm { "¿Quitar? Pulsa otra vez" } else { "Quitar" }).sm().ghost().on_click(cx.listener(move |this, _, _, cx| this.remove(&id, cx))));
+            ctl = ctl.child(Button::new(("ext-remove", i), if confirm { tr!("quillset-extset-confirm-remove") } else { tr!("quillset-extset-remove") }).sm().ghost().on_click(cx.listener(move |this, _, _, cx| this.remove(&id, cx))));
             let id = s.id.clone();
             let sw = Switch::new(("ext-on", i), s.enabled).on_change(on(cx, move |this, on: bool, cx| this.set_enabled(&id, on, cx)));
             let mut row = SettingsRow::new(s.label()).badge(crate::notebook_prefs::chip_with(chip)).description(desc).control(sw).below(ctl);
@@ -824,8 +823,8 @@ impl Render for ExtSettings {
         // -- GitHub Copilot
         let hub = self.hub.clone();
         let copilot = SettingsGroup::new().row(
-            SettingsRow::new("Dejar que GitHub Copilot use herramientas")
-                .description("Con Copilot como modelo, Copilot trabaja como Quill: lee la libreta y, si se lo pides, la cambia con las herramientas de Quill, con tus mismos permisos («Permitir siempre», «una vez», «Nunca») y deshacer. También le da los servidores de esta página que estén encendidos. Sus herramientas propias (terminal, ficheros, web) siguen apagadas. No hace falta «Conectar otras apps».")
+            SettingsRow::new(tr!("quillset-extset-copilot-tools"))
+                .description(tr!("quillset-extset-copilot-tools-desc"))
                 .control(Switch::new("ext-copilot", copilot_tools).on_change(move |on, _, cx| hub.update(cx, |h, cx| h.change_prefs(|p| p.copilot_tools = on, cx)))),
         );
 
@@ -835,8 +834,8 @@ impl Render for ExtSettings {
             .flex_col()
             .gap(t.space_6)
             .child(top)
-            .child(SettingsSection::new("Servidores").child(list))
-            .child(SettingsSection::new("GitHub Copilot").child(copilot))
+            .child(SettingsSection::new(tr!("quillset-extset-servers")).child(list))
+            .child(SettingsSection::new(tr!("quillset-extset-copilot")).child(copilot))
     }
 }
 

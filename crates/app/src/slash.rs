@@ -8,6 +8,7 @@
 //! arrows move, Enter confirms, Esc closes. It opens when a `/` is typed at the
 //! start of a block or after a space.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 
 use folio_core::extensions::{CommandDesc, Registry};
@@ -225,11 +226,8 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 /// Today's date as `10 de diciembre de 2026` (UTC day; the old app uses the locale's format).
 pub fn date_text(unix_secs: i64) -> String {
-    const MONTHS: [&str; 12] = [
-        "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
-    ];
     let (y, m, d) = civil_from_days(unix_secs.div_euclid(86_400));
-    format!("{d} de {} de {y}", MONTHS[(m - 1) as usize])
+    tr!("common-date-day-month-year", day = d as i64, month = crate::clock::month_names()[(m - 1) as usize], year = y as i64)
 }
 
 #[cfg(test)]

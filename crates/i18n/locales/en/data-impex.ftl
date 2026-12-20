@@ -1,0 +1,180 @@
+# Import and export: dialogs, progress and summaries.
+
+data-impex-n-pages = { $count ->
+        [one] { $count } page
+       *[other] { $count } pages
+    }
+data-impex-n-blocks = { $count ->
+        [one] { $count } block
+       *[other] { $count } blocks
+    }
+data-impex-n-attachments = { $count ->
+        [one] { $count } attachment
+       *[other] { $count } attachments
+    }
+data-impex-n-databases = { $count ->
+        [one] { $count } database
+       *[other] { $count } databases
+    }
+data-impex-n-canvases = { $count ->
+        [one] { $count } canvas (.canvas), each on its own page.
+       *[other] { $count } canvases (.canvas), each on its own page.
+    }
+data-impex-n-onenote = { $count ->
+        [one] Read from OneNote: { $count } page.
+       *[other] Read from OneNote: { $count } pages.
+    }
+data-impex-n-sections = { $count ->
+        [one] { $count } new section.
+       *[other] { $count } new sections.
+    }
+data-impex-n-pages-bare = { $count ->
+        [one] { $count } page
+       *[other] { $count } pages
+    }
+data-impex-spoken-list = { $rest }, or { $last }
+data-impex-under-tenth = under 0.1 s
+data-impex-old-pw-placeholder = Previous Folio password
+data-impex-export-here = Export here
+data-impex-export-failed = Couldn't export
+data-impex-size-in-time = { $size } in { $time }
+data-impex-export-approx = What was exported approximately:
+data-impex-export-cancelled = Export cancelled
+data-impex-saved-to = Saved to { $path }
+data-impex-export-skipped = What couldn't be exported:
+data-impex-export-done = Export finished
+data-impex-no-half-file = No half-written file was left behind.
+data-impex-what-you-chose = What you chose
+data-impex-is-notebook = { $name } is a whole notebook (or contains one). Notebooks are imported as a new notebook; this one is left untouched.
+data-impex-only-loose = Only loose pages are added here: Markdown (.md), text (.txt) or table (.csv) files.
+data-impex-default-name = files
+data-impex-wrapper-title = Imported · { $name }
+data-impex-writer-stopped = the writing process has stopped
+data-impex-no-notebook-made = No notebook was created.
+data-impex-is-notion = Recognized as a Notion export (Markdown and CSV).
+data-impex-is-obsidian = Recognized as an Obsidian vault.
+data-impex-import-approx = What was imported approximately:
+data-impex-per-teamspace = In new notebooks, one per teamspace (“{ $name }”), unencrypted: you can encrypt them in Settings.
+data-impex-new-notebook-plain = In the new notebook “{ $name }”, unencrypted: you can encrypt it in Settings.
+data-impex-import-done = Import finished
+data-impex-import-cancelled = Import cancelled
+data-impex-no-page-made = No page was created.
+data-impex-import-skipped = What wasn't imported:
+data-impex-import-failed = Couldn't import
+data-impex-search-here = Look here
+data-impex-stage-checking-pw = Checking the password
+data-impex-stage-prep-encrypt = Preparing encryption for the new notebook
+data-impex-stage-reading = Decrypting and reading the notebook
+data-impex-stage-pages = Copying pages
+data-impex-stage-attachments = Copying attachments
+data-impex-old-wrong-pw = The password isn't correct. It's the one you used to open this notebook in the previous Folio.
+data-impex-old-kept = The previous Folio notebook is still where it was, unchanged.
+data-impex-old-new-encrypted = In the new notebook “{ $name }”, encrypted with the same password.
+data-impex-old-dup-ids = { $count ->
+        [one] { $count } block with an empty or duplicate ID got a new one
+       *[other] { $count } blocks with an empty or duplicate ID got a new one
+    }
+data-impex-old-tree-unreadable = the page order couldn't be read: pages follow creation order
+data-impex-old-pages-failed = { $count ->
+        [one] { $count } damaged page arrived empty
+       *[other] { $count } damaged pages arrived empty
+    }
+data-impex-old-att-missing = { $count ->
+        [one] { $count } attachment referenced in blocks that was not in the folder
+       *[other] { $count } attachments referenced in blocks that were not in the folder
+    }
+data-impex-old-att-failed = { $count ->
+        [one] { $count } attachment that could not be read
+       *[other] { $count } attachments that could not be read
+    }
+data-impex-old-left-behind = What wasn't brought over (doesn't exist in this version yet, or was missing):
+data-impex-old-done = Notebook imported
+data-impex-stage-preparing = Preparing
+data-impex-old-brought = Brought over: pages and subpages in order, blocks, tasks, the Trash and attachments.
+data-impex-old-no-folder = The previous Folio folder wasn't found on this computer. If it's somewhere else, choose it with “Other folder…”.
+data-impex-old-none = There are no previous Folio notebooks in this folder.
+data-impex-old-encrypted = Encrypted
+data-impex-old-changed = modified { $month }/{ $day }/{ $year }
+data-impex-old-format = old format
+data-impex-searched-in = Searched in { $path }
+data-impex-old-type-pw = Type the password you used to open this notebook in the previous Folio.
+data-impex-old-checking = Checking the password… (it can take a few seconds)
+data-impex-old-encrypt-new = Encrypt the new notebook with this same password
+data-impex-old-not-encrypted = This notebook wasn't encrypted: no password needed. The new notebook will be unencrypted (you can encrypt it later in Settings).
+data-impex-old-will-bring = Brought over: pages and subpages in order, blocks, tasks, the Trash and attachments.
+data-impex-old-wont-bring = Not brought over yet: comments, templates, Quill conversations, integration connections or version history.
+data-impex-old-untouched = The previous Folio notebook is not modified: it stays where it is.
+data-impex-scope-page = This page
+data-impex-scope-tree = This page and its subpages
+data-impex-scope-all = The whole notebook
+data-impex-what-export = What to export
+data-impex-format = Format
+data-impex-old-plain = Unencrypted
+data-impex-old-encrypt-new-detail = Recommended. If you turn it off, the new notebook will be unencrypted on this computer.
+data-impex-scope-page-detail = “{ $title }”, without its subpages.
+data-impex-scope-tree-detail = A folder that reproduces the page tree.
+data-impex-scope-all-detail = All the pages of “{ $name }”.
+data-impex-zip = Compress into a ZIP file
+data-impex-warn-encrypted = This notebook is encrypted, but the export will NOT be: anyone who has the files will be able to read them.
+data-impex-warn-plain = The export is not encrypted: anyone who has the files will be able to read them.
+data-impex-prev-folio = Previous Folio
+data-impex-loose-pages = Loose pages
+data-impex-note-new = A new notebook will be created with what you import, unencrypted (you can encrypt it later in Settings). Nothing is downloaded from the internet.
+data-impex-note-pages = To bring in a whole notebook (OneNote, Notion, Obsidian, the previous Folio…) a new notebook is created: use “Import a notebook”. Nothing is overwritten. Nothing is downloaded from the internet.
+data-impex-cancelling = Cancelling…
+data-impex-preparing = Preparing…
+data-impex-progress-of = { $done } of { $total }
+data-impex-prev-folio-detail = Your notebooks from the previous version of Folio, including encrypted ones. They are copied to a new notebook; the originals are not touched.
+data-impex-guided = Guided migration
+data-impex-loose-pages-detail = Markdown (.md), text (.txt) or table (.csv) files. Each file becomes a page in this notebook.
+data-impex-cancel-note-old = You can cancel: nothing will be left half-done. The previous Folio notebook is not modified.
+data-impex-cancel-note = You can cancel: nothing will be left half-done.
+data-impex-ts-sections-new = Each teamspace as a section of the new notebook
+data-impex-ts-own = Each teamspace in its own notebook
+data-impex-section-new = A new notebook, “{ $title }”, will be created with the pages of this section and everything inside them: blocks, attachments and properties.
+data-impex-section-warn-enc = The new notebook is created unencrypted: you can encrypt it later in Settings. If something fails or you cancel, this notebook stays as it was.
+data-impex-section-warn-plain = The new notebook is created unencrypted (you can encrypt it in Settings). If something fails or you cancel, this notebook stays as it was.
+data-impex-process-stopped = the process has stopped
+data-impex-section-kept = This notebook stays as it was; no notebook was created.
+data-impex-section-trashed = The section is in this notebook's Trash (30 days).
+data-impex-section-trash-failed = The new notebook is ready, but the section couldn't be moved to the Trash and is still here: { $error }
+data-impex-copy-approx = What was copied approximately:
+data-impex-section-done = Section moved to a new notebook
+data-impex-cancelled = Cancelled
+data-impex-exporting = Exporting…
+data-impex-pick-notebook = Choose the notebook you want to bring over.
+data-impex-unlock-title = Unlock “{ $name }”
+data-impex-notion-title = Import from Notion
+data-impex-moving = Moving to a new notebook…
+data-impex-export-title = Export
+data-impex-is-nb-title = This is a notebook
+data-impex-pages-title = Import pages
+data-impex-import-title-plain = Import
+data-impex-export-btn = Export…
+data-impex-create-notebook = Create a new notebook
+data-impex-import-notebook = Import a notebook…
+data-impex-pick-files = Choose files…
+data-impex-pick-folder = Choose folder…
+data-impex-other-folder = Other folder…
+data-impex-checking = Checking…
+data-impex-open-notebook = Open notebook
+data-impex-importing = Importing…
+data-impex-old-to-new = From the previous Folio to a new notebook.
+data-impex-import-title = Import “{ $name }”
+data-impex-notion-sub = { $count ->
+        [one] The export contains { $count } teamspace. Choose which to import and where.
+       *[other] The export contains { $count } teamspaces. Choose which to import and where.
+    }
+data-impex-move = Move to a new notebook
+data-impex-export-sub = { $formats }, on your computer.
+data-impex-pages-sub = Adds loose pages to “{ $name }”.
+data-impex-bring-notes = Bring your notes into Folio.
+data-impex-ts-sections-detail = The usual choice: all together, Quill sees everything.
+data-impex-ts-sections-here = Each teamspace as a section of this notebook
+data-impex-ts-own-detail = Separate: each has its own password, lock and Quill memory. They are created unencrypted.
+data-impex-section-trash = When it is ready, the section will go to this notebook's Trash, where it can be recovered for 30 days.
+data-impex-copy-skipped = What wasn't copied:
+data-impex-section-failed = Couldn't move the section
+data-impex-section-default = Section
+data-impex-zip-detail = A single file, handy to store or send.
+data-impex-old-readonly = Folio only reads these notebooks: they stay where they are, unchanged. What you choose is copied to a new notebook.

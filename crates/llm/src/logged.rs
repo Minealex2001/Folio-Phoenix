@@ -34,7 +34,7 @@ pub(crate) fn host_of(url: &str) -> String {
 pub(crate) fn download_host(url: &str) -> String {
     let h = host_of(url);
     let bare = h.split(':').next().unwrap_or("");
-    if bare == "huggingface.co" || bare.ends_with(".huggingface.co") || bare == "github.com" || bare == "127.0.0.1" || bare == "localhost" { h } else { "réplica".into() }
+    if bare == "huggingface.co" || bare.ends_with(".huggingface.co") || bare == "github.com" || bare == "127.0.0.1" || bare == "localhost" { h } else { "mirror".into() }
 }
 
 fn why(e: &LlmError) -> folio_log::Value {

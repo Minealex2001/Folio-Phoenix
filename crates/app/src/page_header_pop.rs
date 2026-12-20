@@ -3,6 +3,7 @@
 //! «Visibilidad»), «Añadir propiedad» and the page's «…» menu. One open at a time,
 //! kept in `HeaderUi::pop` with a `Presence` for the pop-in / leave animation.
 
+use folio_i18n::tr;
 use folio_ui::overlays::{Menu, MenuItem, MenuLabel, MenuSeparator, Popover, floating_presence};
 use folio_ui::prelude::{Button, StatusChip};
 use folio_ui::primitives::SectionLabel;
@@ -14,7 +15,7 @@ use serde_json::Value;
 use crate::emoji_pop::EmojiPopEvent;
 use crate::field::{FieldEvent, TextField};
 use crate::page::PageView;
-use crate::page_header::{COVER_PRESETS, HeaderPop, cover_fill, option_color, status_tone};
+use crate::page_header::{cover_presets, HeaderPop, cover_fill, option_color, status_tone};
 use crate::page_props::{Cover, PropType, Visibility, edited_label, new_prop, parse_input};
 
 impl PageView {
@@ -68,9 +69,9 @@ impl PageView {
                 match p.ty {
                     PropType::Text | PropType::Number | PropType::Url => {
                         let ph = match p.ty {
-                            PropType::Number => "Escribe un número",
-                            PropType::Url => "https://…",
-                            _ => "Escribe algo",
+                            PropType::Number => tr!("editor-header-type-number-ph"),
+                            PropType::Url => "https://…".to_string(),
+                            _ => tr!("editor-header-type-text-ph"),
                         };
                         Some(("prop-field", ph.to_string(), p.edit_text()))
                     }
@@ -84,7 +85,7 @@ impl PageView {
                         self.hdr.list_sel = cur.map(|c| c + 1).unwrap_or(first);
                         Some((
                             "prop-option",
-                            "Buscar o crear una opción".to_string(),
+                            tr!("editor-header-option-ph"),
                             String::new(),
                         ))
                     }
@@ -104,7 +105,7 @@ impl PageView {
                 };
                 Some((
                     "prop-rename",
-                    "Nombre de la propiedad".to_string(),
+                    tr!("editor-header-prop-name-ph"),
                     p.name.clone(),
                 ))
             }
@@ -455,7 +456,7 @@ impl PageView {
             HeaderPop::Cover => self.render_cover_pop(cx),
             HeaderPop::Options => {
                 let mut menu = Menu::new().width(tk.menu_width + tk.space_6).entry(
-                    MenuItem::new("Ancho completo")
+                    MenuItem::new(tr!("editor-header-full-width"))
                         .id("page-full-width")
                         .icon(IconName::Maximize2)
                         .checked(self.hdr.full_width)
@@ -469,7 +470,7 @@ impl PageView {
                 if has_props {
                     let folded = self.hdr.meta.props_collapsed;
                     menu = menu.entry(
-                        MenuItem::new(if folded { "Mostrar propiedades" } else { "Plegar propiedades" })
+                        MenuItem::new(if folded { tr!("editor-header-show-props") } else { tr!("editor-header-fold-props") })
                             .id("page-fold-props")
                             .icon(if folded { IconName::ChevronDown } else { IconName::ChevronUp })
                             .selected(self.hdr.list_sel == 1)
@@ -481,7 +482,7 @@ impl PageView {
                 }
                 let locked = self.hdr.locked;
                 menu = menu.entry(
-                    MenuItem::new(if locked { "Desbloquear página" } else { "Bloquear página" })
+                    MenuItem::new(if locked { tr!("editor-header-unlock-page") } else { tr!("editor-header-lock-page") })
                         .id("page-lock")
                         .icon(IconName::Lock)
                         .selected(self.hdr.list_sel == 1 + usize::from(has_props))
@@ -498,11 +499,11 @@ impl PageView {
                     .map(|ms| edited_label(ms, clock.now_ms, clock.offset_ms))
                     .unwrap_or_else(|| "—".into());
                 menu.entry(MenuSeparator)
-                    .entry(MenuLabel::new(SharedString::from(format!("Última edición: {edited}"))))
+                    .entry(MenuLabel::new(SharedString::from(tr!("editor-header-last-edit", when = edited.as_str()))))
                     .into_any_element()
             }
             HeaderPop::AddProp => {
-                let mut menu = Menu::new().entry(MenuLabel::new("Tipo de propiedad"));
+                let mut menu = Menu::new().entry(MenuLabel::new(tr!("editor-header-prop-type")));
                 for (i, ty) in PropType::ALL.into_iter().enumerate() {
                     menu = menu.entry(
                         MenuItem::new(ty.label())
@@ -531,7 +532,7 @@ impl PageView {
                 let id = id.clone();
                 let mut menu = Menu::new()
                     .entry(MenuLabel::new(SharedString::from(p.name.clone())))
-                    .entry(MenuItem::new("Renombrar").icon(IconName::Pencil).on_click(
+                    .entry(MenuItem::new(tr!("editor-header-rename")).icon(IconName::Pencil).on_click(
                         cx.listener({
                             let id = id.clone();
                             move |this, _, window, cx| {
@@ -545,7 +546,7 @@ impl PageView {
                             }
                         }),
                     ));
-                menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Visibilidad"));
+                menu = menu.entry(MenuSeparator).entry(MenuLabel::new(tr!("editor-header-visibility")));
                 for (i, vis) in Visibility::ALL.into_iter().enumerate() {
                     let id = id.clone();
                     menu = menu.entry(
@@ -559,7 +560,7 @@ impl PageView {
                             })),
                     );
                 }
-                menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Tipo"));
+                menu = menu.entry(MenuSeparator).entry(MenuLabel::new(tr!("editor-header-type")));
                 for (i, ty) in PropType::ALL.into_iter().enumerate() {
                     let id = id.clone();
                     menu = menu.entry(
@@ -589,11 +590,11 @@ impl PageView {
                 };
                 menu = menu
                     .entry(MenuSeparator)
-                    .entry(mv("Mover arriba", IconName::ArrowUp, -1, ix > 0, cx))
-                    .entry(mv("Mover abajo", IconName::ArrowDown, 1, ix + 1 < n, cx))
+                    .entry(mv(folio_i18n::tr_static!("editor-header-move-up"), IconName::ArrowUp, -1, ix > 0, cx))
+                    .entry(mv(folio_i18n::tr_static!("editor-header-move-down"), IconName::ArrowDown, 1, ix + 1 < n, cx))
                     .entry(MenuSeparator)
                     .entry(
-                        MenuItem::new("Eliminar propiedad")
+                        MenuItem::new(tr!("editor-header-delete-prop"))
                             .icon(IconName::Trash2)
                             .danger(true)
                             .on_click(cx.listener({
@@ -607,7 +608,7 @@ impl PageView {
                 menu.into_any_element()
             }
             HeaderPop::Rename(_) => {
-                let label = "Renombrar propiedad";
+                let label = tr!("editor-header-rename-prop");
                 let field = self.hdr.field.as_ref().map(|(f, _)| f.clone())?;
                 Popover::new()
                     .width(tk.menu_width + tk.space_8)
@@ -625,9 +626,9 @@ impl PageView {
                     _ => {
                         let field = self.hdr.field.as_ref().map(|(f, _)| f.clone())?;
                         let hint = match p.ty {
-                            PropType::Url => "Intro para guardar · vacío para quitar",
-                            PropType::Number => "Intro para guardar · admite 3,5 o 3.5",
-                            _ => "Intro para guardar · vacío para quitar",
+                            PropType::Url => tr!("editor-header-hint-save-clear"),
+                            PropType::Number => tr!("editor-header-hint-save-number"),
+                            _ => tr!("editor-header-hint-save-clear"),
                         };
                         Popover::new()
                             .width(tk.menu_width + tk.space_10 * 2.)
@@ -673,7 +674,7 @@ impl PageView {
             _ => None,
         };
         let mut grid = div().flex().flex_wrap().gap(tk.space_1_5);
-        for (i, (id, label)) in COVER_PRESETS.iter().enumerate() {
+        for (i, (id, label)) in cover_presets().iter().enumerate() {
             let selected = current.as_deref() == Some(*id);
             let sw = folio_ui::tap(("cover-preset", i))
                 .w(tk.space_8 * 2.)
@@ -700,7 +701,7 @@ impl PageView {
                 this.close_header_pop(false, cx);
             })));
         }
-        let upload = Button::new("cover-upload", "Subir imagen…")
+        let upload = Button::new("cover-upload", tr!("editor-header-upload-image"))
             .icon(IconName::Upload)
             .sm()
             .on_click(cx.listener(|this, _, window, cx| {
@@ -713,7 +714,7 @@ impl PageView {
                     files: true,
                     directories: false,
                     multiple: false,
-                    prompt: Some("Usar como portada".into()),
+                    prompt: Some(tr!("editor-header-use-as-cover").into()),
                 });
                 cx.spawn_in(window, async move |this, cx| {
                     let Some(path) = rx
@@ -732,7 +733,7 @@ impl PageView {
         let mut buttons = div().flex().items_center().gap(tk.space_2).child(upload);
         if self.hdr.meta.cover.is_some() {
             buttons = buttons.child(
-                Button::new("cover-none", "Quitar portada")
+                Button::new("cover-none", tr!("editor-header-cover-remove"))
                     .ghost()
                     .sm()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -743,13 +744,13 @@ impl PageView {
         }
         Popover::new()
             .width(tk.menu_width + tk.space_10 * 2.)
-            .child(SectionLabel::new("Portada"))
+            .child(SectionLabel::new(tr!("editor-header-cover")))
             .child(grid)
             .child(
                 div()
                     .text_size(tk.text_xs)
                     .text_color(tk.text_faint)
-                    .child("O una imagen tuya: se guarda dentro de la libreta."),
+                    .child(tr!("editor-header-cover-own-image")),
             )
             .child(buttons)
             .into_any_element()
@@ -813,13 +814,13 @@ impl PageView {
             .items_center()
             .gap(tk.space_2)
             .child(
-                Button::new("date-today", "Hoy")
+                Button::new("date-today", tr!("editor-header-today"))
                     .sm()
                     .on_click(move |_, _, cx| set_day2(today, cx)),
             )
             .when(!p.value.is_null(), |d| {
                 d.child(
-                    Button::new("date-clear", "Quitar fecha")
+                    Button::new("date-clear", tr!("editor-header-clear-date"))
                         .ghost()
                         .sm()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -876,7 +877,7 @@ impl PageView {
             div()
                 .text_size(tk.text_sm)
                 .text_color(tk.text_faint)
-                .child(if multi { "Quitar todas" } else { "Sin valor" })
+                .child(if multi { tr!("editor-header-remove-all") } else { tr!("editor-header-no-value") })
                 .into_any_element(),
             !multi && cur.is_none(),
             cx,
@@ -909,7 +910,7 @@ impl PageView {
                         .size(tk.icon_sm)
                         .color(tk.text_faint),
                 )
-                .child(SharedString::from(format!("Añadir opción «{new}»")))
+                .child(SharedString::from(tr!("editor-header-add-option", name = new.as_str())))
                 .into_any_element();
             list = list.child(row(shown.len() + 1, label, false, cx));
         }

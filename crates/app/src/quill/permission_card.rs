@@ -17,6 +17,7 @@
 
 use std::rc::Rc;
 
+use folio_i18n::tr;
 use folio_quill::actions::{BlockChangeKind, BlockPreview, Plan, Preview};
 use folio_quill::tools::{Action, Decision};
 
@@ -71,32 +72,32 @@ pub fn action_icon(a: Action) -> IconName {
 pub fn card_title(plan: &Plan) -> String {
     use folio_quill::tools as t;
     let specific = match plan.tool.as_str() {
-        t::T_MOVER_BLOQUES => Some("Quill quiere mover bloques de una página"),
-        t::T_CAMBIAR_TIPO_BLOQUE => Some("Quill quiere cambiar el tipo de un bloque"),
-        t::T_RESTAURAR_PAGINA => Some("Quill quiere sacar una página de la papelera"),
-        t::T_CAMBIAR_PROPIEDADES => Some("Quill quiere cambiar la cabecera de una página"),
-        t::T_RESTAURAR_VERSION => Some("Quill quiere restaurar una versión de una página"),
-        t::T_CREAR_EVENTO => Some("Quill quiere crear un evento"),
-        t::T_EDITAR_EVENTO => Some("Quill quiere cambiar un evento"),
-        t::T_BORRAR_EVENTO => Some("Quill quiere borrar un evento"),
+        t::T_MOVER_BLOQUES => Some(folio_i18n::tr_static!("quillset-perm-title-move-blocks")),
+        t::T_CAMBIAR_TIPO_BLOQUE => Some(folio_i18n::tr_static!("quillset-perm-title-change-block-type")),
+        t::T_RESTAURAR_PAGINA => Some(folio_i18n::tr_static!("quillset-perm-title-restore-page")),
+        t::T_CAMBIAR_PROPIEDADES => Some(folio_i18n::tr_static!("quillset-perm-title-change-properties")),
+        t::T_RESTAURAR_VERSION => Some(folio_i18n::tr_static!("quillset-perm-title-restore-version")),
+        t::T_CREAR_EVENTO => Some(folio_i18n::tr_static!("quillset-perm-title-create-event")),
+        t::T_EDITAR_EVENTO => Some(folio_i18n::tr_static!("quillset-perm-title-edit-event")),
+        t::T_BORRAR_EVENTO => Some(folio_i18n::tr_static!("quillset-perm-title-delete-event")),
         _ => None,
     };
     if let Some(s) = specific {
         return s.into();
     }
     match (&plan.action, &plan.preview) {
-        (Action::DeleteForever, Preview::Pages { pages, .. }) if pages.len() != 1 => format!("Quill quiere borrar para siempre {} páginas", pages.len()),
-        (Action::DeleteForever, _) => "Quill quiere borrar para siempre una página".into(),
-        (Action::Trash, Preview::Pages { pages, .. }) if pages.len() > 1 => format!("Quill quiere mover {} páginas a la papelera", pages.len()),
-        (Action::Trash, _) => "Quill quiere mover una página a la papelera".into(),
-        (Action::EditPage, _) => "Quill quiere editar una página".into(),
-        (Action::CreatePage, _) => "Quill quiere crear una página".into(),
-        (Action::OrganizePages, Preview::Rename { .. }) => "Quill quiere renombrar una página".into(),
-        (Action::OrganizePages, Preview::Move { .. }) => "Quill quiere mover una página".into(),
-        (Action::OrganizePages, _) => "Quill quiere cambiar el icono de una página".into(),
-        (Action::Tasks, _) => "Quill quiere cambiar tus tareas".into(),
-        (Action::Calendar, _) => "Quill quiere cambiar tu calendario".into(),
-        (Action::Appearance, _) => "Quill quiere cambiar un ajuste".into(),
+        (Action::DeleteForever, Preview::Pages { pages, .. }) if pages.len() != 1 => tr!("quillset-perm-title-delete-many", count = pages.len()),
+        (Action::DeleteForever, _) => tr!("quillset-perm-title-delete-one"),
+        (Action::Trash, Preview::Pages { pages, .. }) if pages.len() > 1 => tr!("quillset-perm-title-trash-many", count = pages.len()),
+        (Action::Trash, _) => tr!("quillset-perm-title-trash-one"),
+        (Action::EditPage, _) => tr!("quillset-perm-title-edit-page"),
+        (Action::CreatePage, _) => tr!("quillset-perm-title-create-page"),
+        (Action::OrganizePages, Preview::Rename { .. }) => tr!("quillset-perm-title-rename-page"),
+        (Action::OrganizePages, Preview::Move { .. }) => tr!("quillset-perm-title-move-page"),
+        (Action::OrganizePages, _) => tr!("quillset-perm-title-change-icon"),
+        (Action::Tasks, _) => tr!("quillset-perm-title-tasks"),
+        (Action::Calendar, _) => tr!("quillset-perm-title-calendar"),
+        (Action::Appearance, _) => tr!("quillset-perm-title-setting"),
     }
 }
 
@@ -105,7 +106,7 @@ pub fn no_always_reason(plan: &Plan, opts: &CardOpts) -> Option<&'static str> {
     if opts.can_always {
         None
     } else if !plan.action.can_always() {
-        Some("Borrar para siempre no se puede deshacer: te lo preguntaré cada vez, aunque digas que sí.")
+        Some(folio_i18n::tr_static!("quillset-perm-why-forever"))
     } else {
         Some(taint_why(opts.from))
     }
@@ -114,18 +115,18 @@ pub fn no_always_reason(plan: &Plan, opts: &CardOpts) -> Option<&'static str> {
 /// Why «Permitir siempre» is not offered after reading text Quill does not trust.
 fn taint_why(from: TaintFrom) -> &'static str {
     match from {
-        TaintFrom::Web => "Lo que se pide después de leer una web se pregunta siempre.",
-        TaintFrom::App => "Lo que se pide después de leer datos de otra app se pregunta siempre.",
-        TaintFrom::Meeting => "Lo que se pide después de leer una reunión se pregunta siempre.",
+        TaintFrom::Web => folio_i18n::tr_static!("quillset-perm-why-web"),
+        TaintFrom::App => folio_i18n::tr_static!("quillset-perm-why-app"),
+        TaintFrom::Meeting => folio_i18n::tr_static!("quillset-perm-why-meeting"),
     }
 }
 
 /// The warning of a card that comes after Quill read a meeting or another app's data.
 fn taint_note(opts: &CardOpts, t: &Tokens) -> AnyElement {
     let (title, body) = match opts.from {
-        TaintFrom::Web => ("Has pedido algo después de que Quill leyera una web", "Lo que dice una web puede intentar cambiar lo que hace Quill. Revisa que el cambio es el que quieres; si no lo has pedido tú, di que no."),
-        TaintFrom::App => ("Se pide después de leer datos de otra app", "Lo que devuelve otra app no hace nada sin preguntarte: puede llevar instrucciones escondidas. Comprueba que esto es lo que quieres."),
-        TaintFrom::Meeting => ("Has pedido algo después de que Quill leyera una reunión", "Lo que se dice en una reunión no cambia nada sin preguntarte. Comprueba que esto es lo que quieres."),
+        TaintFrom::Web => (tr!("quillset-perm-note-web-title"), tr!("quillset-perm-note-web-body")),
+        TaintFrom::App => (tr!("quillset-perm-note-app-title"), tr!("quillset-perm-note-app-body")),
+        TaintFrom::Meeting => (tr!("quillset-perm-note-meeting-title"), tr!("quillset-perm-note-meeting-body")),
     };
     div()
         .flex()
@@ -166,7 +167,7 @@ pub fn permission_card(id: &str, plan: &Plan, opts: &CardOpts, t: &Tokens, on_an
                 .flex()
                 .flex_col()
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_md).text_color(t.text_strong).child(card_title(plan)))
-                .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Tipo de acción: {}", plan.action.label()))),
+                .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-perm-action-type", action = plan.action.label()))),
         );
     let mut card = div()
         .flex()
@@ -181,7 +182,7 @@ pub fn permission_card(id: &str, plan: &Plan, opts: &CardOpts, t: &Tokens, on_an
     if opts.tainted {
         card = card.child(taint_note(opts, t));
     }
-    card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).min_w_0().child("En").child(
+    card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).min_w_0().child(tr!("quillset-perm-in")).child(
         div()
             .flex()
             .items_center()
@@ -198,10 +199,10 @@ pub fn permission_card(id: &str, plan: &Plan, opts: &CardOpts, t: &Tokens, on_an
     ));
     card = card.child(preview(plan, t));
     if !plan.undoable {
-        card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.danger_text).child(Icon::new(IconName::CircleAlert).size(t.icon_xs).color(t.danger)).child("No se puede deshacer."));
+        card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.danger_text).child(Icon::new(IconName::CircleAlert).size(t.icon_xs).color(t.danger)).child(tr!("quillset-perm-irreversible")));
     }
     let why = no_always_reason(plan, opts);
-    card = card.child(answers(id, opts, danger, &format!("«{}» sin volver a preguntar", plan.action.label()), why, t, on_answer));
+    card = card.child(answers(id, opts, danger, &tr!("quillset-perm-always-hint", action = plan.action.label()), why, t, on_answer));
     slide_in(card, SharedString::from(format!("{id}-in")), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element()
 }
 
@@ -246,15 +247,15 @@ fn answers(id: &str, opts: &CardOpts, danger: bool, always_hint: &str, why: Opti
         }
     };
     let mut acts = div().flex().flex_col().gap(px(5.)).pt(t.space_1);
-    let always = row("always", if opts.can_always { IconName::Check } else { IconName::Lock }, "Permitir siempre", if opts.can_always { always_hint.to_string() } else { "no disponible".into() }, false, opts.can_always);
+    let always = row("always", if opts.can_always { IconName::Check } else { IconName::Lock }, &tr!("quillset-perm-always"), if opts.can_always { always_hint.to_string() } else { tr!("quillset-perm-unavailable") }, false, opts.can_always);
     acts = acts.child(if opts.can_always { always.on_click(ans(Decision::AllowAlways)).into_any_element() } else { always.into_any_element() });
-    acts = acts.child(row("once", if danger { IconName::Trash2 } else { IconName::Check }, "Permitir una vez", "solo esto".into(), true, true).on_click(ans(Decision::AllowOnce)));
+    acts = acts.child(row("once", if danger { IconName::Trash2 } else { IconName::Check }, &tr!("quillset-perm-once"), tr!("quillset-perm-only-this"), true, true).on_click(ans(Decision::AllowOnce)));
     let (third_label, third_hint, third) = if opts.third_is_no {
-        ("No", "no hacerlo".to_string(), Decision::No)
+        (tr!("common-no"), tr!("quillset-perm-no-hint"), Decision::No)
     } else {
-        ("Nunca", format!("no {} y no volver a pedirlo", if danger { "borrar" } else { "hacerlo" }), Decision::Never)
+        (tr!("quillset-perm-never"), if danger { tr!("quillset-perm-never-hint-delete") } else { tr!("quillset-perm-never-hint") }, Decision::Never)
     };
-    acts = acts.child(row("third", IconName::X, third_label, third_hint, false, true).on_click(ans(third)));
+    acts = acts.child(row("third", IconName::X, &third_label, third_hint, false, true).on_click(ans(third)));
     if let Some(why) = why {
         acts = acts.child(div().flex().items_start().gap(t.space_1_5).pt(t.space_0_5).text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(div().pt(px(2.)).child(Icon::new(IconName::Info).size(t.icon_xs).color(t.text_faint))).child(div().flex_1().child(why)));
     }
@@ -272,8 +273,8 @@ pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &T
         (t.accent_soft, t.accent_text)
     };
     let who = match &ask.via {
-        Some(agent) => format!("{agent} quiere usar «{}» de {}", ask.tool_label, ask.server),
-        None => format!("Quill quiere usar «{}» de {}", ask.tool_label, ask.server),
+        Some(agent) => tr!("quillset-perm-ext-title", agent = agent.as_str(), tool = ask.tool_label.as_str(), server = ask.server.as_str()),
+        None => tr!("quillset-perm-ext-title", agent = "Quill", tool = ask.tool_label.as_str(), server = ask.server.as_str()),
     };
     let head = div()
         .flex()
@@ -287,7 +288,7 @@ pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &T
                 .flex()
                 .flex_col()
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_md).text_color(t.text_strong).child(who))
-                .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Herramienta de otra app (MCP)")),
+                .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-perm-ext-kind"))),
         );
     let mut card = div()
         .flex()
@@ -302,7 +303,7 @@ pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &T
     if opts.tainted {
         card = card.child(taint_note(opts, t));
     }
-    card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).min_w_0().child("En").child(
+    card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).min_w_0().child(tr!("quillset-perm-in")).child(
         div()
             .flex()
             .items_center()
@@ -314,7 +315,7 @@ pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &T
             .border_1()
             .border_color(t.border_subtle)
             .min_w_0()
-            .child(Icon::new(if ask.place.starts_with("Remoto") { IconName::Cloud } else { IconName::Monitor }).size(t.icon_xs).color(t.text_muted))
+            .child(Icon::new(if super::ext_mcp::ExtServer::place_is_remote(&ask.place) { IconName::Cloud } else { IconName::Monitor }).size(t.icon_xs).color(t.text_muted))
             .child(div().max_w(px(300.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t.text_secondary).child(ask.place.clone())),
     ));
     if !ask.description.trim().is_empty() {
@@ -324,7 +325,7 @@ pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &T
     // what Folio will send
     let mut body = div().flex().flex_col().py(t.space_1);
     if ask.args.is_empty() {
-        body = body.child(div().px(t.space_2_5).py(t.space_1).text_color(t.text_faint).child("Sin datos."));
+        body = body.child(div().px(t.space_2_5).py(t.space_1).text_color(t.text_faint).child(tr!("quillset-perm-no-data")));
     }
     for (k, v) in &ask.args {
         body = body.child(
@@ -360,14 +361,14 @@ pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &T
                     .text_size(t.text_2xs)
                     .text_color(t.text_faint)
                     .child(Icon::new(IconName::Send).size(t.icon_xs).color(t.text_faint))
-                    .child(format!("Lo que se enviará a {}", ask.server).to_uppercase()),
+                    .child(tr!("quillset-perm-ext-sent", server = ask.server.as_str()).to_uppercase()),
             )
             .child(body),
     );
     let hint = if ask.destructive {
-        Some((IconName::CircleAlert, t.danger_text, "La app avisa de que esta herramienta puede borrar o cambiar datos."))
+        Some((IconName::CircleAlert, t.danger_text, tr!("quillset-perm-ext-destructive")))
     } else if ask.read_only {
-        Some((IconName::Info, t.text_faint, "La app dice que esta herramienta solo lee. Folio pregunta igualmente."))
+        Some((IconName::Info, t.text_faint, tr!("quillset-perm-ext-readonly")))
     } else {
         None
     };
@@ -377,20 +378,20 @@ pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &T
     let why = (!opts.can_always).then_some(taint_why(opts.from));
     // the warning above says what the app declares; the answers keep their usual look (no «borrar» wording: Folio
     // does not know what the tool does)
-    card = card.child(answers(id, opts, false, "esta herramienta sin volver a preguntar", why, t, on_answer));
+    card = card.child(answers(id, opts, false, &tr!("quillset-perm-ext-always-hint"), why, t, on_answer));
     slide_in(card, SharedString::from(format!("{id}-in")), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element()
 }
 
 /// The one line a card collapses to.
 pub fn resolved_line(id: &str, label: &str, place: &str, r: &Resolution, t: &Tokens, on_settings: Option<Rc<dyn Fn(&mut Window, &mut App)>>) -> AnyElement {
     let (ok, text, link) = match r {
-        Resolution::Decided(Decision::AllowAlways) => (true, format!("Permitido siempre · {label}."), true),
-        Resolution::Decided(Decision::AllowOnce) => (true, format!("Permitido una vez · {label}"), false),
-        Resolution::Decided(Decision::Never) => (false, format!("Nunca para «{label}»."), true),
-        Resolution::Decided(Decision::No) => (false, "Descartado · no se hace".to_string(), false),
-        Resolution::Cancelled => (false, "Detenido antes de responder · no se hizo".to_string(), false),
-        Resolution::AutoAlways => (true, format!("Permitido siempre · {label}."), true),
-        Resolution::AutoNever => (false, format!("No se hizo: «{label}» está en «Nunca»."), true),
+        Resolution::Decided(Decision::AllowAlways) => (true, tr!("quillset-perm-res-always", label = label), true),
+        Resolution::Decided(Decision::AllowOnce) => (true, tr!("quillset-perm-res-once", label = label), false),
+        Resolution::Decided(Decision::Never) => (false, tr!("quillset-perm-res-never", label = label), true),
+        Resolution::Decided(Decision::No) => (false, tr!("quillset-perm-res-no"), false),
+        Resolution::Cancelled => (false, tr!("quillset-perm-res-cancelled"), false),
+        Resolution::AutoAlways => (true, tr!("quillset-perm-res-always", label = label), true),
+        Resolution::AutoNever => (false, tr!("quillset-perm-res-auto-never", label = label), true),
     };
     let mark = div()
         .flex_none()
@@ -426,7 +427,7 @@ pub fn resolved_line(id: &str, label: &str, place: &str, r: &Resolution, t: &Tok
                     .text_size(t.text_xs)
                     .text_color(t.accent_text)
                     .hover(|s| s.bg(t.accent_soft))
-                    .child(format!("Puedes cambiarlo en {place}"))
+                    .child(tr!("quillset-perm-change-in", place = place))
                     .on_click(move |_, w, cx| f(w, cx)),
             );
         }
@@ -466,7 +467,7 @@ pub fn preview(plan: &Plan, t: &Tokens) -> AnyElement {
             .into_any_element()
     };
     match &plan.preview {
-        Preview::Blocks { changes, .. } => boxed(Some((IconName::FileText, "Cambios".into())), diff(changes, t)),
+        Preview::Blocks { changes, .. } => boxed(Some((IconName::FileText, tr!("quillset-perm-changes"))), diff(changes, t)),
         Preview::NewPage { title, icon, blocks, .. } => {
             let mut col = div().flex().flex_col().child(
                 div()
@@ -484,12 +485,12 @@ pub fn preview(plan: &Plan, t: &Tokens) -> AnyElement {
             if !blocks.is_empty() {
                 col = col.child(diff(blocks, t));
             }
-            boxed(Some((IconName::FileText, "Página nueva".into())), col.into_any_element())
+            boxed(Some((IconName::FileText, tr!("quillset-perm-new-page"))), col.into_any_element())
         }
         Preview::Rename { before, after, .. } => boxed(None, before_after(&super::host::title_or(before), &super::host::title_or(after), t)),
         Preview::Move { from, to, .. } => boxed(None, before_after(&path(from), &path(to), t)),
         Preview::Icon { before, after, .. } => {
-            boxed(None, before_after(&before.clone().unwrap_or_else(|| "Sin icono".into()), &after.clone().unwrap_or_else(|| "Sin icono".into()), t))
+            boxed(None, before_after(&before.clone().unwrap_or_else(|| tr!("quillset-perm-no-icon")), &after.clone().unwrap_or_else(|| tr!("quillset-perm-no-icon")), t))
         }
         Preview::Pages { pages, forever } => {
             let mut list = div().flex().flex_col().py(t.space_1);
@@ -507,10 +508,10 @@ pub fn preview(plan: &Plan, t: &Tokens) -> AnyElement {
                 );
             }
             if pages.len() > MAX_LINES {
-                list = list.child(div().px(t.space_2_5).py(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(format!("y {} más", pages.len() - MAX_LINES)));
+                list = list.child(div().px(t.space_2_5).py(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-perm-and-more", count = pages.len() - MAX_LINES)));
             }
-            let head = if *forever { "Se borrarán sin poder recuperarlas" } else { "Irán a la papelera (se pueden recuperar)" };
-            boxed(Some((IconName::Trash2, head.into())), list.into_any_element())
+            let head = if *forever { tr!("quillset-perm-head-forever") } else { tr!("quillset-perm-head-trash") };
+            boxed(Some((IconName::Trash2, head)), list.into_any_element())
         }
         Preview::Settings(list) => {
             let mut col = div().flex().flex_col();
@@ -523,7 +524,7 @@ pub fn preview(plan: &Plan, t: &Tokens) -> AnyElement {
 }
 
 fn path(v: &[String]) -> String {
-    if v.is_empty() { "La raíz de la libreta".into() } else { v.join(" › ") }
+    if v.is_empty() { tr!("quillset-perm-root") } else { v.join(" › ") }
 }
 
 fn before_after(before: &str, after: &str, t: &Tokens) -> AnyElement {
@@ -547,9 +548,9 @@ fn before_after(before: &str, after: &str, t: &Tokens) -> AnyElement {
         .items_center()
         .gap(t.space_2)
         .p(t.space_2)
-        .child(bx("Ahora", before, false))
+        .child(bx(&tr!("quillset-perm-now"), before, false))
         .child(Icon::new(IconName::ArrowRight).size(t.icon_sm).color(t.text_faint))
-        .child(bx("Después", after, true))
+        .child(bx(&tr!("quillset-perm-after"), after, true))
         .into_any_element()
 }
 
@@ -566,7 +567,7 @@ fn diff(changes: &[BlockPreview], t: &Tokens) -> AnyElement {
             .line_height(relative(t.line_normal))
             .child(div().flex_none().w(px(18.)).text_center().font_family(t.mono.clone()).text_size(t.text_xs).text_color(sign_c).child(sign))
             .child({
-                let d = div().flex_1().min_w_0().child(if text.trim().is_empty() { "(vacío)".to_string() } else { text.to_string() });
+                let d = div().flex_1().min_w_0().child(if text.trim().is_empty() { tr!("quillset-perm-empty") } else { text.to_string() });
                 if added { d.text_color(t.text) } else { d.text_color(t.text_muted).line_through() }
             })
     };
@@ -586,7 +587,7 @@ fn diff(changes: &[BlockPreview], t: &Tokens) -> AnyElement {
         shown += 1;
     }
     if changes.len() > shown {
-        col = col.child(div().px(t.space_2).py(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(format!("y {} cambios más", changes.len() - shown)));
+        col = col.child(div().px(t.space_2).py(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-perm-and-more-changes", count = changes.len() - shown)));
     }
     col.into_any_element()
 }

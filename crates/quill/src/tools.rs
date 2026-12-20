@@ -62,17 +62,17 @@ impl Action {
         Self::ALL.into_iter().find(|a| a.id() == s)
     }
 
-    /// Spanish name for cards and Ajustes ("Editar páginas").
+    /// Name, in the interface language, for cards and Ajustes ("Editar páginas").
     pub fn label(self) -> &'static str {
         match self {
-            Action::EditPage => "Editar páginas",
-            Action::CreatePage => "Crear páginas",
-            Action::OrganizePages => "Organizar páginas",
-            Action::Tasks => "Tareas",
-            Action::Trash => "Papelera",
-            Action::DeleteForever => "Borrar para siempre",
-            Action::Appearance => "Apariencia",
-            Action::Calendar => "Calendario",
+            Action::EditPage => folio_i18n::tr_static!("quillcore-tools-action-edit-page"),
+            Action::CreatePage => folio_i18n::tr_static!("quillcore-tools-action-create-page"),
+            Action::OrganizePages => folio_i18n::tr_static!("quillcore-tools-action-organize-pages"),
+            Action::Tasks => folio_i18n::tr_static!("quillcore-tools-action-tasks"),
+            Action::Trash => folio_i18n::tr_static!("quillcore-tools-action-trash"),
+            Action::DeleteForever => folio_i18n::tr_static!("quillcore-tools-action-delete-forever"),
+            Action::Appearance => folio_i18n::tr_static!("quillcore-tools-action-appearance"),
+            Action::Calendar => folio_i18n::tr_static!("quillcore-tools-action-calendar"),
         }
     }
 
@@ -194,9 +194,9 @@ impl ThemeChoice {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Oscuro",
-            Self::Light => "Claro",
-            Self::System => "Sistema",
+            Self::Dark => folio_i18n::tr_static!("quillcore-tools-theme-dark"),
+            Self::Light => folio_i18n::tr_static!("quillcore-tools-theme-light"),
+            Self::System => folio_i18n::tr_static!("quillcore-tools-theme-system"),
         }
     }
     pub fn from_arg(s: &str) -> Option<Self> {
@@ -226,10 +226,10 @@ impl AccentChoice {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Green => "Lima",
-            Self::Amber => "Ámbar",
-            Self::Blue => "Azul",
-            Self::Violet => "Violeta",
+            Self::Green => folio_i18n::tr_static!("quillcore-tools-accent-green"),
+            Self::Amber => folio_i18n::tr_static!("quillcore-tools-accent-amber"),
+            Self::Blue => folio_i18n::tr_static!("quillcore-tools-accent-blue"),
+            Self::Violet => folio_i18n::tr_static!("quillcore-tools-accent-violet"),
         }
     }
     /// The key the app stores (`green`, `amber`, `blue`, `violet`).
@@ -267,8 +267,8 @@ impl TitleFontChoice {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Serif => "Con serifa",
-            Self::Sans => "Sin serifa",
+            Self::Serif => folio_i18n::tr_static!("quillcore-tools-font-serif"),
+            Self::Sans => folio_i18n::tr_static!("quillcore-tools-font-sans"),
         }
     }
     pub fn from_arg(s: &str) -> Option<Self> {
@@ -813,61 +813,59 @@ fn arg_str<'a>(call: &'a ToolCall, k: &str) -> &'a str {
 
 fn quoted(s: &str) -> String {
     let s: String = s.chars().take(40).collect();
-    format!("«{s}»")
+    folio_i18n::pick(format!("«{s}»"), format!("“{s}”"))
 }
 
-/// A short Spanish line for the tool list in the chat («Buscando «demo»»). Never more than a title or a
+/// A short line, in the interface language, for the tool list in the chat («Buscando «demo»»). Never more than a title or a
 /// few words of the arguments.
 pub fn describe_call(call: &ToolCall) -> String {
+    use folio_i18n::tr;
     let p = arg_str(call, "pagina");
     match call.name.as_str() {
-        T_BUSCAR => format!("Buscando {}", quoted(arg_str(call, "consulta"))),
-        T_LEER_PAGINA => "Leyendo una página".into(),
-        T_LISTAR_PAGINAS => if p.is_empty() { "Mirando el árbol de páginas".into() } else { "Mirando las subpáginas".into() },
-        T_LISTAR_TAREAS => "Mirando las tareas".into(),
-        T_LISTAR_EVENTOS => "Mirando el calendario".into(),
-        T_RECORDAR => format!("Recordando {}", quoted(arg_str(call, "consulta"))),
-        T_GUARDAR_RECUERDO => format!("Guardando en la memoria {}", quoted(arg_str(call, "texto"))),
-        T_OLVIDAR_RECUERDO => "Olvidando un recuerdo".into(),
-        T_ANADIR_BLOQUES => "Añadir contenido a una página".into(),
-        T_EDITAR_BLOQUE => "Cambiar un bloque".into(),
-        T_BORRAR_BLOQUES => "Quitar bloques".into(),
-        T_CREAR_PAGINA => format!("Crear la página {}", quoted(arg_str(call, "titulo"))),
-        T_RENOMBRAR_PAGINA => format!("Renombrar a {}", quoted(arg_str(call, "titulo"))),
-        T_MOVER_PAGINA => "Mover una página".into(),
-        T_CAMBIAR_ICONO => "Cambiar un icono".into(),
-        T_CREAR_TAREA => format!("Crear la tarea {}", quoted(arg_str(call, "titulo"))),
-        T_ACTUALIZAR_TAREA => "Actualizar una tarea".into(),
-        T_MOVER_A_PAPELERA => "Mover a la papelera".into(),
-        T_BORRAR_PARA_SIEMPRE => "Borrar para siempre".into(),
-        T_VACIAR_PAPELERA => "Vaciar la papelera".into(),
-        T_CAMBIAR_APARIENCIA => "Cambiar la apariencia".into(),
-        T_LISTAR_PAPELERA => "Mirando la papelera".into(),
-        T_ENLACES_PAGINA => "Mirando los enlaces de una página".into(),
-        T_HISTORIAL_PAGINA => "Mirando el historial de una página".into(),
-        T_LISTAR_CALENDARIOS => "Mirando los calendarios".into(),
-        T_MOVER_BLOQUES => "Mover bloques".into(),
-        T_CAMBIAR_TIPO_BLOQUE => "Cambiar el tipo de un bloque".into(),
-        T_RESTAURAR_PAGINA => "Sacar una página de la papelera".into(),
-        T_CAMBIAR_PROPIEDADES => "Cambiar la cabecera de una página".into(),
-        T_RESTAURAR_VERSION => "Restaurar una versión".into(),
-        T_CREAR_EVENTO => format!("Crear el evento {}", quoted(arg_str(call, "titulo"))),
-        T_EDITAR_EVENTO => "Cambiar un evento".into(),
-        T_BORRAR_EVENTO => "Borrar un evento".into(),
+        T_BUSCAR => tr!("quillcore-tools-search", q = quoted(arg_str(call, "consulta")).as_str()),
+        T_LEER_PAGINA => tr!("quillcore-tools-read-page"),
+        T_LISTAR_TAREAS => tr!("quillcore-tools-list-tasks"),
+        T_LISTAR_EVENTOS => tr!("quillcore-tools-list-events"),
+        T_RECORDAR => tr!("quillcore-tools-recall", q = quoted(arg_str(call, "consulta")).as_str()),
+        T_GUARDAR_RECUERDO => tr!("quillcore-tools-remember", q = quoted(arg_str(call, "texto")).as_str()),
+        T_OLVIDAR_RECUERDO => tr!("quillcore-tools-forget"),
+        T_ANADIR_BLOQUES => tr!("quillcore-tools-add-blocks"),
+        T_EDITAR_BLOQUE => tr!("quillcore-tools-edit-block"),
+        T_BORRAR_BLOQUES => tr!("quillcore-tools-delete-blocks"),
+        T_CREAR_PAGINA => tr!("quillcore-tools-create-page", q = quoted(arg_str(call, "titulo")).as_str()),
+        T_RENOMBRAR_PAGINA => tr!("quillcore-tools-rename-page", q = quoted(arg_str(call, "titulo")).as_str()),
+        T_MOVER_PAGINA => tr!("quillcore-tools-move-page"),
+        T_CAMBIAR_ICONO => tr!("quillcore-tools-change-icon"),
+        T_CREAR_TAREA => tr!("quillcore-tools-create-task", q = quoted(arg_str(call, "titulo")).as_str()),
+        T_ACTUALIZAR_TAREA => tr!("quillcore-tools-update-task"),
+        T_MOVER_A_PAPELERA => tr!("quillcore-tools-trash"),
+        T_BORRAR_PARA_SIEMPRE => tr!("quillcore-tools-delete-forever"),
+        T_VACIAR_PAPELERA => tr!("quillcore-tools-empty-trash"),
+        T_CAMBIAR_APARIENCIA => tr!("quillcore-tools-appearance"),
+        T_LISTAR_PAPELERA => tr!("quillcore-tools-list-trash"),
+        T_ENLACES_PAGINA => tr!("quillcore-tools-page-links"),
+        T_HISTORIAL_PAGINA => tr!("quillcore-tools-page-history"),
+        T_LISTAR_CALENDARIOS => tr!("quillcore-tools-list-calendars"),
+        T_MOVER_BLOQUES => tr!("quillcore-tools-move-blocks"),
+        T_CAMBIAR_TIPO_BLOQUE => tr!("quillcore-tools-block-type"),
+        T_RESTAURAR_PAGINA => tr!("quillcore-tools-restore-page"),
+        T_CAMBIAR_PROPIEDADES => tr!("quillcore-tools-page-props"),
+        T_RESTAURAR_VERSION => tr!("quillcore-tools-restore-version"),
+        T_CREAR_EVENTO => tr!("quillcore-tools-create-event", q = quoted(arg_str(call, "titulo")).as_str()),
+        T_EDITAR_EVENTO => tr!("quillcore-tools-edit-event"),
+        T_BORRAR_EVENTO => tr!("quillcore-tools-delete-event"),
+        T_LISTAR_PAGINAS => if p.is_empty() { tr!("quillcore-tools-list-tree") } else { tr!("quillcore-tools-list-subpages") },
         n if crate::web::is_web(n) => crate::web::describe_call(call),
-        _ => "Herramienta desconocida".into(),
+        _ => tr!("quillcore-tools-unknown"),
     }
 }
 
 /// What the model reads when the user said «Nunca» (or «No») to a change.
 pub fn refused_message(action: Action, once: bool) -> String {
     if once {
-        format!("El usuario no ha permitido este cambio ({}). No lo intentes de nuevo en este turno; dile qué querías hacer.", action.label())
+        folio_i18n::tr!("quillcore-tools-refused-once", action = action.label())
     } else {
-        format!(
-            "El usuario no permite a Quill «{}». No lo intentes; si hace falta, dile que puede cambiarlo en Ajustes › Quill › Permisos.",
-            action.label()
-        )
+        folio_i18n::tr!("quillcore-tools-refused-never", action = action.label())
     }
 }
 

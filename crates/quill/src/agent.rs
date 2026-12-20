@@ -19,12 +19,14 @@ pub const MAX_STEPS: usize = 8;
 pub const MAX_CONTINUATIONS: usize = 4;
 
 /// What Quill says to the model to go on with a cut answer.
-pub const CONTINUE_PROMPT: &str = "Tu respuesta se ha cortado por longitud. Sigue exactamente donde lo has dejado, sin repetir nada, sin saludar y sin comentar que continúas.";
+pub fn continue_prompt() -> String {
+    folio_i18n::tr!("quillcore-agent-continue")
+}
 
 /// Ask for the rest of a cut answer. `so_far` is everything the model wrote in this answer, `piece` what the
 /// last request added, `first` whether this is the first time it goes on. Folio's engine (llama-server) continues
 /// its own unfinished message (assistant prefill), so the seam is invisible; other providers are asked with
-/// [`CONTINUE_PROMPT`].
+/// [`continue_prompt`].
 pub fn push_continuation(req: &mut folio_llm::ChatRequest, kind: folio_llm::ProviderKind, so_far: &str, piece: &str, first: bool) {
     if kind == folio_llm::ProviderKind::Embedded {
         match req.messages.last_mut() {
@@ -33,7 +35,7 @@ pub fn push_continuation(req: &mut folio_llm::ChatRequest, kind: folio_llm::Prov
         }
     } else {
         req.messages.push(Message::assistant(piece.to_string()));
-        req.messages.push(Message::user(CONTINUE_PROMPT));
+        req.messages.push(Message::user(continue_prompt()));
     }
 }
 
@@ -100,17 +102,19 @@ pub trait ToolHost: Send {
 /// Arguments of a call, checked: the object, or a Spanish error for the model.
 pub fn object_args(call: &ToolCall) -> Result<&serde_json::Map<String, Value>, String> {
     if !call.valid_json {
-        return Err(format!("Los argumentos de «{}» no son JSON válido.", call.name));
+        return Err(folio_i18n::tr!("quillcore-agent-bad-json", tool = call.name.as_str()));
     }
-    call.arguments.as_object().ok_or_else(|| format!("Los argumentos de «{}» tienen que ser un objeto JSON.", call.name))
+    call.arguments.as_object().ok_or_else(|| folio_i18n::tr!("quillcore-agent-not-object", tool = call.name.as_str()))
 }
 
 /// Said under the answer when the model or server cannot take tools (the turn was retried without them).
-pub const NOTE_NO_TOOLS: &str = "Este modelo no puede hacer cambios; solo responde.";
+pub fn note_no_tools() -> String {
+    folio_i18n::tr!("quillcore-agent-no-tools")
+}
 
 /// Said under the answer when the turn hit [`MAX_STEPS`].
 pub fn note_max_steps() -> String {
-    format!("Quill se ha detenido tras {MAX_STEPS} rondas de herramientas sin terminar. Si hace falta, pídeselo de nuevo con más detalle.")
+    folio_i18n::tr!("quillcore-agent-max-steps", count = MAX_STEPS)
 }
 
 /// What a turn starts from.
@@ -147,7 +151,7 @@ fn error_message(content: &str) -> String {
     serde_json::from_str::<Value>(content)
         .ok()
         .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_else(|| "No se pudo hacer.".into())
+        .unwrap_or_else(|| folio_i18n::tr!("quillcore-errors-failed-generic"))
 }
 
 /// Run one turn with tools: ask the model; run the calls it makes (reads and changes through `host`; names outside
@@ -268,9 +272,9 @@ pub fn run_turn(
             let mut out = if offered.contains(&call.name) {
                 host.call(call, taint)
             } else if own {
-                ToolOutcome::error(format!("La herramienta «{}» no está disponible ahora.", call.name))
+                ToolOutcome::error(folio_i18n::tr!("quillcore-agent-unavailable", tool = call.name.as_str()))
             } else {
-                ToolOutcome::error(format!("No existe la herramienta «{}». Usa solo las que se te ofrecen.", call.name))
+                ToolOutcome::error(folio_i18n::tr!("quillcore-agent-unknown-tool", tool = call.name.as_str()))
             };
             // Renumber what the tool read after everything the turn already has.
             let offset = next_n - 1;
@@ -282,7 +286,7 @@ pub fn run_turn(
                 next_n = out.sources.iter().map(|s| s.n).max().unwrap_or(offset) + 1;
             }
             taint = taint.merge(out.taint).merge(Taint { meeting_text: out.sources.iter().any(|s| s.kind == SourceKind::Meeting), web: out.sources.iter().any(|s| s.kind == SourceKind::Web), ..Taint::NONE });
-            let summary = if out.ok { "Hecho".to_string() } else { error_message(&out.content) };
+            let summary = if out.ok { folio_i18n::tr!("common-done") } else { error_message(&out.content) };
             on_event(AgentEvent::ToolFinished { call_id: call.id.clone(), ok: out.ok, summary });
             if let Some(c) = out.change.clone() {
                 on_event(AgentEvent::Changed { change_id: c.change_id, action: c.action, summary: c.summary.clone() });
@@ -308,13 +312,13 @@ pub fn run_turn(
             sources.push(s);
         }
         taint = taint.merge(Taint::web());
-        crate::NativeSearch { engine: provider.kind().native_web_search().unwrap_or("la búsqueda del proveedor").to_string(), searches: web_searches, entry_point_html: entry_point.clone(), google_grounded: entry_point.is_some() }
+        crate::NativeSearch { engine: provider.kind().native_web_search().map(str::to_string).unwrap_or_else(|| folio_i18n::tr!("quillcore-agent-provider-search")), searches: web_searches, entry_point_html: entry_point.clone(), google_grounded: entry_point.is_some() }
     });
     if hit_max_steps {
         text = format!("{}\n\n{}", text, note_max_steps()).trim().to_string();
     }
     if tools_unavailable {
-        text = format!("{text}\n\n{NOTE_NO_TOOLS}").trim().to_string();
+        text = format!("{text}\n\n{}", note_no_tools()).trim().to_string();
     }
     folio_log::debug(
         "quill: tool turn finished",

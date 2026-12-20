@@ -23,6 +23,7 @@
 //! meeting 2 s, a look every 2 s). With `FOLIO_QUILL_FAKE` the model is a deterministic stand-in
 //! ([`FakeExtractor`]) that turns each sentence of the text into a memory.
 
+use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -296,7 +297,7 @@ pub fn chat_text(msgs: &[folio_store::QuillMessage], current: ProviderKind) -> O
     let skip: Vec<bool> = (0..msgs.len()).map(|i| grounded(&msgs[i]) || (msgs[i].role == "user" && msgs.get(i + 1).is_some_and(grounded))).collect();
     let mut out = String::new();
     for m in msgs.iter().enumerate().filter(|(i, m)| m.status == folio_store::QUILL_MSG_DONE && !skip[*i]).map(|(_, m)| m) {
-        let who = if m.role == "user" { "Usuario" } else { "Quill" };
+        let who = if m.role == "user" { tr!("quillset-learn-speaker-user") } else { "Quill".to_string() };
         out.push_str(&format!("{who}: {}\n", m.text.trim()));
     }
     (!out.trim().is_empty()).then_some(out)
@@ -321,7 +322,7 @@ pub struct WriterAccess(pub WriterHandle);
 
 impl StoreAccess for WriterAccess {
     fn with_store<T: Send + 'static>(&self, f: Box<dyn FnOnce(&mut Store) -> anyhow::Result<T> + Send + 'static>) -> anyhow::Result<T> {
-        self.0.run_job_now("quill-memory", move |s| f(s)).recv_timeout(WAIT).map_err(|_| anyhow!("la libreta no respondió a tiempo"))?.map_err(|e| anyhow!(e))
+        self.0.run_job_now("quill-memory", move |s| f(s)).recv_timeout(WAIT).map_err(|_| anyhow!("the notebook did not respond in time"))?.map_err(|e| anyhow!(e))
     }
 }
 
@@ -344,7 +345,7 @@ impl FakeExtractor {
             if l.starts_with("Quill:") {
                 continue;
             }
-            let l = l.strip_prefix("Usuario:").unwrap_or(l).trim();
+            let l = l.strip_prefix("Usuario:").or_else(|| l.strip_prefix("User:")).unwrap_or(l).trim();
             let l = l.trim_start_matches(['-', '*', '•', ' ']).trim();
             let l = l.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches(['.', ')', ' ']).trim();
             let n = l.chars().count();
@@ -387,7 +388,7 @@ impl ChatProvider for FakeExtractor {
 pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &CancelToken) -> Result<Box<dyn ChatProvider>, LlmError> {
     if setup.kind == ProviderKind::Fake {
         if !super::service::fake_mode() {
-            return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún proveedor elegido."));
+            return Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-service-no-provider")));
         }
         return Ok(Box::new(FakeExtractor { kind: backend::fake_as().unwrap_or(ProviderKind::Fake) }));
     }
@@ -417,10 +418,10 @@ pub fn learn_config(p: &QuillPrefs) -> Option<LearnConfig> {
 pub fn why_not_learning(p: &QuillPrefs) -> &'static str {
     let task = super::prefs::Task::Memory;
     match task_kind(p, task) {
-        None => "la tarea Memoria no tiene modelo (No aprender, o ningún proveedor)",
-        Some(k) if !is_local(k) => "el modelo de la memoria no es de este equipo (la memoria solo aprende con modelos locales)",
-        Some(_) if ProviderSetup::for_task(p, task).is_none() => "no se pudo resolver la conexión del modelo de la memoria",
-        Some(_) => "ninguna",
+        None => "the Memory task has no model (Don't learn, or no provider)",
+        Some(k) if !is_local(k) => "the memory model is not on this computer (memory only learns with local models)",
+        Some(_) if ProviderSetup::for_task(p, task).is_none() => "could not resolve the memory model connection",
+        Some(_) => "none",
     }
 }
 
@@ -610,16 +611,16 @@ impl QuillHub {
                     // Not from the conversation on screen: say it there anyway, so it is seen when it happens.
                     if !(l.kind == MemorySourceKind::Chat && on_screen) {
                         let from = match l.kind {
-                            MemorySourceKind::Chat => "de otro chat".to_string(),
-                            MemorySourceKind::Page if !l.label.trim().is_empty() => format!("de «{}»", l.label.trim()),
-                            MemorySourceKind::Page => "de una nota".to_string(),
-                            MemorySourceKind::Meeting => "de una reunión".to_string(),
+                            MemorySourceKind::Chat => tr!("quillset-learn-from-chat"),
+                            MemorySourceKind::Page if !l.label.trim().is_empty() => tr!("quillset-learn-from-page", title = l.label.trim()),
+                            MemorySourceKind::Page => tr!("quillset-learn-from-note"),
+                            MemorySourceKind::Meeting => tr!("quillset-learn-from-meeting"),
                         };
-                        let what = if n == 1 { "1 cosa nueva".to_string() } else { format!("{n} cosas nuevas") };
+                        let what = tr!("quillset-learn-new-things", count = n);
                         let epoch = self.learner.elsewhere.as_ref().map_or(0, |e| e.epoch) + 1;
                         let message = match &l.first {
-                            Some(f) => format!("Quill aprendió {what} {from}: {f}"),
-                            None => format!("Quill aprendió {what} {from}"),
+                            Some(f) => tr!("quillset-learn-learnt-from-first", what = what.as_str(), from = from.as_str(), first = f.as_str()),
+                            None => tr!("quillset-learn-learnt-from", what = what.as_str(), from = from.as_str()),
                         };
                         self.learner.elsewhere = Some(LearnNotice { count: n, message: Some(message), first: l.first.clone(), ids, epoch });
                     }
@@ -652,7 +653,7 @@ impl QuillHub {
     /// turn that saved, updated or forgot a memory (chat.rs).
     pub(crate) fn learn_bar(&mut self, key: String, n: &LearnNotice, clears_elsewhere: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
-        let what = if n.count == 1 { "1 cosa nueva".to_string() } else { format!("{} cosas nuevas", n.count) };
+        let what = tr!("quillset-learn-new-things", count = n.count);
         let ids = n.ids.clone();
         let line = div()
             .flex()
@@ -678,11 +679,11 @@ impl QuillHub {
                     .whitespace_nowrap()
                     .child(match (&n.message, &n.first) {
                         (Some(m), _) => m.clone(),
-                        (None, Some(f)) => format!("Quill aprendió {what}: {f}"),
-                        (None, None) => format!("Quill aprendió {what}"),
+                        (None, Some(f)) => tr!("quillset-learn-learnt-first", what = what.as_str(), first = f.as_str()),
+                        (None, None) => tr!("quillset-learn-learnt", what = what.as_str()),
                     }),
             )
-            .child(Button::new(gpui::SharedString::from(format!("{key}-see")), "Ver").sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
+            .child(Button::new(gpui::SharedString::from(format!("{key}-see")), tr!("quillset-learn-see")).sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
                 if clears_elsewhere {
                     this.learner.elsewhere = None;
                 }

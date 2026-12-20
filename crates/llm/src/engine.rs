@@ -113,10 +113,10 @@ impl EnginePaths {
         let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
         let worker = match env("FOLIO_LLM_WORKER") {
             Some(p) => p,
-            None => std::env::current_exe().map_err(|_| engine_err("No se encuentra la carpeta de Folio."))?.with_file_name(worker_file_name()),
+            None => std::env::current_exe().map_err(|_| engine_err(folio_i18n::tr!("net-llm-engine-no-folder")))?.with_file_name(worker_file_name()),
         };
         if !worker.is_file() {
-            return Err(engine_err("El motor de Quill no está instalado: falta folio-llm-worker junto a Folio."));
+            return Err(engine_err(folio_i18n::tr!("net-llm-engine-worker-missing")));
         }
         let llama_dir = env("FOLIO_LLAMA_DIR").unwrap_or_else(|| worker.with_file_name("llama"));
         Ok(Self { worker, llama_dir })
@@ -285,15 +285,16 @@ enum Ev {
 
 /// The worker's error kind as the UI says it.
 pub fn error_message(kind: &str) -> &'static str {
+    use folio_i18n::tr_static;
     match kind {
-        "server_missing" => "Falta el motor de Folio (llama-server). Vuelve a instalar Folio.",
-        "model_missing" => "No se encuentra el fichero del modelo. Descárgalo de nuevo.",
-        "out_of_memory" => "No hay memoria suficiente para este modelo. Prueba uno más ligero o cierra otras aplicaciones.",
-        "bad_model" => "El fichero del modelo está dañado o este motor no lo admite. Descárgalo de nuevo.",
-        "gpu" => "La tarjeta gráfica dio un error al cargar el modelo. Prueba a actualizar su controlador.",
-        "timeout" => "El modelo tardó demasiado en cargar.",
-        "spawn" => "No se pudo iniciar el motor de Folio.",
-        _ => "El motor de Folio se cerró al cargar el modelo.",
+        "server_missing" => tr_static!("net-llm-worker-server-missing"),
+        "model_missing" => tr_static!("net-llm-worker-model-missing"),
+        "out_of_memory" => tr_static!("net-llm-worker-out-of-memory"),
+        "bad_model" => tr_static!("net-llm-worker-bad-model"),
+        "gpu" => tr_static!("net-llm-worker-gpu"),
+        "timeout" => tr_static!("net-llm-worker-timeout"),
+        "spawn" => tr_static!("net-llm-worker-spawn"),
+        _ => tr_static!("net-llm-worker-other"),
     }
 }
 
@@ -391,7 +392,7 @@ impl Engine {
 
     fn spawn(&self, slot: &mut Option<Proc>) -> Result<(), LlmError> {
         if !self.0.paths.worker.is_file() {
-            return Err(engine_err("El motor de Quill no está instalado: falta folio-llm-worker junto a Folio."));
+            return Err(engine_err(folio_i18n::tr!("net-llm-engine-worker-missing")));
         }
         let mut c = Command::new(&self.0.paths.worker);
         c.arg("--server-dir").arg(&self.0.paths.llama_dir).arg("--idle-secs").arg(self.0.idle_secs.to_string());
@@ -407,7 +408,7 @@ impl Engine {
         let started = Instant::now();
         let mut child = c.spawn().map_err(|e| {
             folio_log::warn("engine: could not start worker", &[("worker", (&self.0.paths.worker).into()), ("error", folio_log::err(&e))]);
-            engine_err("No se pudo iniciar el motor de Folio.")
+            engine_err(folio_i18n::tr!("net-llm-worker-spawn"))
         })?;
         folio_log::info(
             "engine: worker started",
@@ -423,8 +424,8 @@ impl Engine {
                 }
             });
         }
-        let out = child.stdout.take().ok_or_else(|| engine_err("No se pudo iniciar el motor de Folio."))?;
-        let stdin = child.stdin.take().ok_or_else(|| engine_err("No se pudo iniciar el motor de Folio."))?;
+        let out = child.stdout.take().ok_or_else(|| engine_err(folio_i18n::tr!("net-llm-worker-spawn")))?;
+        let stdin = child.stdin.take().ok_or_else(|| engine_err(folio_i18n::tr!("net-llm-worker-spawn")))?;
         let worker_pid = child.id();
         let generation = {
             let mut st = self.st();
@@ -439,14 +440,14 @@ impl Engine {
         std::thread::Builder::new()
             .name("folio-llm-engine".into())
             .spawn(move || read_events(out, weak, generation, worker_pid))
-            .map_err(|_| engine_err("No se pudo iniciar el motor de Folio."))?;
+            .map_err(|_| engine_err(folio_i18n::tr!("net-llm-worker-spawn")))?;
         *slot = Some(Proc { child, stdin });
         Ok(())
     }
 
     /// Write one command, starting the worker if needed (`start = false`: only if it runs).
     fn send(&self, cmd: &Cmd<'_>, start: bool) -> Result<(), LlmError> {
-        let line = serde_json::to_string(cmd).map_err(|_| engine_err("Orden no válida para el motor."))?;
+        let line = serde_json::to_string(cmd).map_err(|_| engine_err(folio_i18n::tr!("net-llm-engine-bad-order")))?;
         let mut proc = self.0.proc.lock().unwrap_or_else(|e| e.into_inner());
         for _ in 0..2 {
             let dead = match proc.as_mut() {
@@ -477,7 +478,7 @@ impl Engine {
                 stop_proc(p);
             }
         }
-        Err(engine_err("El motor de Folio no responde."))
+        Err(engine_err(folio_i18n::tr!("net-llm-engine-not-responding")))
     }
 
     /// The slot's endpoint if it is loaded.
@@ -557,7 +558,7 @@ impl Engine {
         let deadline = Instant::now() + opts.timeout + Duration::from_secs(15);
         let mut st = self.st();
         loop {
-            let other = || engine_err("Se pidió otro modelo mientras se cargaba este.");
+            let other = || engine_err(folio_i18n::tr!("net-llm-engine-other-model"));
             match st.slots.get(&slot) {
                 Some(SlotState::Ready { ep, model: m, key: k }) => {
                     if *m == model && *k == key {
@@ -579,7 +580,7 @@ impl Engine {
                     return Err(e);
                 }
                 None => {
-                    let e = engine_err("El motor de Folio se detuvo al cargar el modelo.").with_detail("slot vanished while loading (unload requested or worker restarted)");
+                    let e = engine_err(folio_i18n::tr!("net-llm-engine-stopped")).with_detail("slot vanished while loading (unload requested or worker restarted)");
                     drop(st);
                     log_load_failed(slot, &e, asked);
                     return Err(e);
@@ -621,7 +622,7 @@ impl Engine {
                 return Ok(s.clone());
             }
             if !st.alive || Instant::now() > deadline {
-                return Err(engine_err("El motor de Folio no responde."));
+                return Err(engine_err(folio_i18n::tr!("net-llm-engine-not-responding")));
             }
             st = self.0.cv.wait_timeout(st, Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
         }
@@ -644,7 +645,7 @@ impl Engine {
     /// `folio-llm-worker --status` once, without keeping anything running (Settings, the first-run screen).
     pub fn probe(paths: &EnginePaths) -> Result<WorkerStatus, LlmError> {
         if !paths.worker.is_file() {
-            return Err(engine_err("El motor de Quill no está instalado: falta folio-llm-worker junto a Folio."));
+            return Err(engine_err(folio_i18n::tr!("net-llm-engine-worker-missing")));
         }
         let mut c = Command::new(&paths.worker);
         c.arg("--status").arg("--server-dir").arg(&paths.llama_dir);
@@ -657,13 +658,13 @@ impl Engine {
         let started = Instant::now();
         let out = c.output().map_err(|e| {
             folio_log::warn("engine: could not run worker for status", &[("worker", (&paths.worker).into()), ("error", folio_log::err(&e))]);
-            engine_err("No se pudo iniciar el motor de Folio.")
+            engine_err(folio_i18n::tr!("net-llm-worker-spawn"))
         })?;
         let text = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         let line = text.lines().find(|l| l.contains("\"status\"")).ok_or_else(|| {
             folio_log::warn("engine: worker gave no status", &[("exit", out.status.code().into()), ("stderr", folio_log::text(stderr.trim())), ("ms", folio_log::since(started))]);
-            engine_err("El motor de Folio no respondió.")
+            engine_err(folio_i18n::tr!("net-llm-engine-no-reply"))
         })?;
         match serde_json::from_str::<Ev>(line) {
             Ok(Ev::Status(s)) => {
@@ -673,17 +674,17 @@ impl Engine {
                 );
                 Ok(s)
             }
-            Ok(_) => Err(engine_err("El motor de Folio respondió algo que no se entiende.")),
+            Ok(_) => Err(engine_err(folio_i18n::tr!("net-llm-engine-garbled"))),
             Err(e) => {
                 folio_log::warn("engine: unreadable worker status", &[("error", folio_log::err(&e))]);
-                Err(engine_err("El motor de Folio respondió algo que no se entiende."))
+                Err(engine_err(folio_i18n::tr!("net-llm-engine-garbled")))
             }
         }
     }
 
     /// The provider configuration of the loaded chat model (for [`crate::OpenAiCompat`] / `provider_for`).
     pub fn chat_config(&self, model_name: &str) -> Result<ProviderConfig, LlmError> {
-        let ep = self.endpoint(Slot::Chat).ok_or_else(|| engine_err("El modelo de chat no está cargado."))?;
+        let ep = self.endpoint(Slot::Chat).ok_or_else(|| engine_err(folio_i18n::tr!("net-llm-engine-chat-not-loaded")))?;
         Ok(config_for(&ep, model_name))
     }
 
@@ -726,7 +727,7 @@ fn read_events(out: std::process::ChildStdout, weak: Weak<Inner>, generation: u6
                 if protocol != PROTOCOL {
                     for s in st.slots.values_mut() {
                         if matches!(s, SlotState::Loading { .. }) {
-                            *s = SlotState::Failed(engine_err("El motor de Folio es de otra versión. Vuelve a instalar Folio.").with_detail(format!("worker protocol {protocol}, expected {PROTOCOL}")));
+                            *s = SlotState::Failed(engine_err(folio_i18n::tr!("net-llm-engine-wrong-version")).with_detail(format!("worker protocol {protocol}, expected {PROTOCOL}")));
                         }
                     }
                 }
@@ -783,7 +784,7 @@ fn read_events(out: std::process::ChildStdout, weak: Weak<Inner>, generation: u6
             st.alive = false;
             for s in st.slots.values_mut() {
                 if matches!(s, SlotState::Loading { .. }) {
-                    *s = SlotState::Failed(engine_err("El motor de Folio se cerró al cargar el modelo.").with_detail("worker ended (output closed) while loading"));
+                    *s = SlotState::Failed(engine_err(folio_i18n::tr!("net-llm-worker-other")).with_detail("worker ended (output closed) while loading"));
                 }
             }
             st.slots.retain(|_, s| matches!(s, SlotState::Failed(_)));
@@ -884,7 +885,7 @@ impl EngineEmbedder {
     pub fn new(engine: Engine, spec: &'static ModelSpec, model_path: impl Into<PathBuf>) -> Result<Self, LlmError> {
         let info = match (spec.role, spec.embed) {
             (Role::Embedding, Some(i)) => i,
-            _ => return Err(engine_err("Ese modelo no sirve para la búsqueda por significado.")),
+            _ => return Err(engine_err(folio_i18n::tr!("net-llm-engine-not-embedding"))),
         };
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
@@ -976,20 +977,20 @@ impl EngineEmbedder {
             .header("Authorization", &format!("Bearer {}", ep.api_key.as_str()))
             .header("Content-Type", "application/json")
             .send(body.to_string());
-        let mut resp = resp.map_err(|e| LlmError::new(ErrorKind::Network, "El motor de Folio no responde.").with_detail(format!("embeddings, request: {e}")))?;
+        let mut resp = resp.map_err(|e| LlmError::new(ErrorKind::Network, folio_i18n::tr!("net-llm-engine-not-responding")).with_detail(format!("embeddings, request: {e}")))?;
         let code = resp.status().as_u16();
-        let text = resp.body_mut().read_to_string().map_err(|e| LlmError::new(ErrorKind::Network, "El motor de Folio no responde.").with_detail(format!("embeddings, reading the response (HTTP {code}): {e}")))?;
+        let text = resp.body_mut().read_to_string().map_err(|e| LlmError::new(ErrorKind::Network, folio_i18n::tr!("net-llm-engine-not-responding")).with_detail(format!("embeddings, reading the response (HTTP {code}): {e}")))?;
         if code != 200 {
             let why = format!("embeddings: HTTP {code}: {}", crate::sse::error_text(&text));
             return Err(match code {
-                400 | 413 | 500 if too_large(&text) => LlmError::new(ErrorKind::ContextTooLong, "Un fragmento es demasiado largo para el modelo de búsqueda."),
-                401 | 403 => engine_err("El motor de Folio rechazó la petición."),
-                400 => LlmError::new(ErrorKind::BadRequest, "El modelo de búsqueda rechazó la petición."),
-                _ => LlmError::new(ErrorKind::Server, "El modelo de búsqueda dio un error."),
+                400 | 413 | 500 if too_large(&text) => LlmError::new(ErrorKind::ContextTooLong, folio_i18n::tr!("net-llm-engine-chunk-too-long")),
+                401 | 403 => engine_err(folio_i18n::tr!("net-llm-engine-rejected")),
+                400 => LlmError::new(ErrorKind::BadRequest, folio_i18n::tr!("net-llm-engine-search-rejected")),
+                _ => LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-engine-search-error")),
             }
             .with_detail(why));
         }
-        let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| LlmError::new(ErrorKind::Server, "El modelo de búsqueda respondió algo que no se entiende.").with_detail(format!("embeddings: invalid JSON: {e}")))?;
+        let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-engine-search-garbled")).with_detail(format!("embeddings: invalid JSON: {e}")))?;
         let mut rows: Vec<(usize, Vec<f32>)> = v["data"]
             .as_array()
             .into_iter()
@@ -1003,7 +1004,7 @@ impl EngineEmbedder {
         rows.sort_by_key(|(i, _)| *i);
         if rows.len() != input.len() || rows.iter().enumerate().any(|(n, (i, v))| *i != n || v.len() != self.info.dim) {
             let dims: Vec<usize> = rows.iter().take(3).map(|(_, v)| v.len()).collect();
-            return Err(LlmError::new(ErrorKind::Server, "El modelo de búsqueda devolvió vectores que no encajan.").with_detail(format!("embeddings: {} vectors for {} texts, expected dimension {}, seen {dims:?}", rows.len(), input.len(), self.info.dim)));
+            return Err(LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-engine-search-vectors")).with_detail(format!("embeddings: {} vectors for {} texts, expected dimension {}, seen {dims:?}", rows.len(), input.len(), self.info.dim)));
         }
         Ok(rows
             .into_iter()
@@ -1194,7 +1195,7 @@ impl Embedder for EngineEmbedder {
     fn embed(&self, texts: &[String], query: bool, cancel: &CancelToken) -> Result<Vec<Vec<f32>>, LlmError> {
         let v = self.embed_logged(texts, query, cancel)?;
         if v.iter().any(Option::is_none) {
-            return Err(LlmError::new(ErrorKind::ContextTooLong, "Un fragmento es demasiado largo para el modelo de búsqueda.").with_detail(format!("embeddings: {} of {} texts refused even cut down", v.iter().filter(|x| x.is_none()).count(), v.len())));
+            return Err(LlmError::new(ErrorKind::ContextTooLong, folio_i18n::tr!("net-llm-engine-chunk-too-long")).with_detail(format!("embeddings: {} of {} texts refused even cut down", v.iter().filter(|x| x.is_none()).count(), v.len())));
         }
         Ok(v.into_iter().flatten().collect())
     }

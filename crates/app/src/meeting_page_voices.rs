@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use folio_quill::meeting_ai::is_generic_speaker;
+use folio_meeting::proto::is_generic_speaker;
 use folio_store::{MeetingVoice, VOICE_KNOWN, VOICE_PROPOSED, VOICE_SHORT};
 use folio_ui::motion::{Edge, pulse, replay_id, slide_in, stagger};
 use folio_ui::prelude::*;
@@ -118,7 +118,7 @@ impl MeetingPage {
         // (shown at once; the app gives the rows again when the store has it)
         let speaker = self.voices.rows[ix].speaker.clone();
         self.voices.rows[ix].label = new.to_string();
-        if is_generic_speaker(new) || new == "Tú" {
+        if is_generic_speaker(new) || folio_meeting::proto::is_you(new) {
             // merged into another «Hablante N» (or the microphone): not a name for a voice
             cx.emit(MeetingEvent::VoiceRelabel { old: old.to_string(), new: new.to_string() });
         } else {
@@ -218,7 +218,7 @@ impl MeetingPage {
                     .text_size(t.text_xs)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(div().size(px(6.)).rounded_full().border_1().border_color(color))
-                    .child(SharedString::from(format!("¿{name}?")))
+                    .child(SharedString::from(folio_i18n::tr!("meet-page-voices-maybe", name = name.as_str())))
             }
             Look::Recognised if self.names_waiting() => crate::meetings_ui::speaker_chip(t, &r.speaker, color),
             Look::Recognised if self.names_arriving() => {
@@ -269,9 +269,9 @@ impl MeetingPage {
                     .items_center()
                     .gap(t.space_2)
                     .child(Icon::new(IconName::Activity).size(t.icon_sm).color(t.text_faint))
-                    .child(div().flex_1().min_w_0().child("Reconocer voces está apagado: los hablantes salen sin nombre.")),
+                    .child(div().flex_1().min_w_0().child(folio_i18n::tr!("meet-page-voices-off"))),
             )
-            .child(div().flex().child(Button::new("voices-turn-on", "Activar").ghost().sm().on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::VoicesTurnOn)))));
+            .child(div().flex().child(Button::new("voices-turn-on", folio_i18n::tr!("meet-page-voices-turn-on")).ghost().sm().on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::VoicesTurnOn)))));
         slide_in(line, "voices-off-in", t, Edge::Top, px(6.), t.motion_base).into_any_element()
     }
 
@@ -293,16 +293,16 @@ impl MeetingPage {
         let known = looks.iter().filter(|l| matches!(l, Look::Recognised | Look::Confirmed)).count();
         let unnamed = looks.iter().filter(|l| **l == Look::Unnamed).count();
         let sub = if waiting {
-            "Reconociendo voces conocidas…".to_string()
+            folio_i18n::tr!("meet-page-voices-recognising")
         } else if all_named {
-            "Todas tienen nombre".to_string()
+            folio_i18n::tr!("meet-page-voices-all-named")
         } else if looks.iter().any(|l| matches!(l, Look::Recognised | Look::Proposed)) {
-            format!("{known} de {} reconocidas", rows.len())
+            folio_i18n::tr!("meet-page-voices-recognised-of", known = known as i64, total = rows.len() as i64)
         } else if known > 0 || looks.contains(&Look::Named) {
-            format!("{} de {} con nombre", rows.len() - unnamed, rows.len())
+            folio_i18n::tr!("meet-page-voices-named-of", named = (rows.len() - unnamed) as i64, total = rows.len() as i64)
         } else {
-            let n = if unnamed == 1 { "1 voz sin nombre".to_string() } else { format!("{unnamed} voces sin nombre") };
-            if speakers.iter().any(|s| s == "Tú") { format!("{n} · «Tú» es tu micrófono") } else { n }
+            let n = folio_i18n::tr!("meet-page-voices-unnamed", count = unnamed as i64);
+            if speakers.iter().any(|s| folio_meeting::proto::is_you(s)) { folio_i18n::tr!("meet-page-voices-you-mic", n = n.as_str()) } else { n }
         };
         let colors = speaker_colors(t, &speakers);
         let color_of = |label: &str| speakers.iter().position(|s| s == label).map(|k| colors[k]).unwrap_or(t.text_muted);
@@ -314,7 +314,7 @@ impl MeetingPage {
             .py(t.space_2)
             .cursor_pointer()
             .child(pulse_if(waiting, Icon::new(IconName::Activity).size(t.icon_sm).color(t.accent), t))
-            .child(div().flex_none().font_weight(gpui::FontWeight::SEMIBOLD).text_size(t.text_sm).text_color(t.text_strong).child("Voces"))
+            .child(div().flex_none().font_weight(gpui::FontWeight::SEMIBOLD).text_size(t.text_sm).text_color(t.text_strong).child(folio_i18n::tr!("meet-page-voices-title")))
             .child(div().flex_1().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(sub)))
             .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(t.icon_sm).color(t.text_faint))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -346,7 +346,7 @@ impl MeetingPage {
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .child(pulse(div().flex_none().child(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.accent)), "voices-wait", t, 0.35))
-                    .child("Comparando con las voces de esta libreta…"),
+                    .child(folio_i18n::tr!("meet-page-voices-comparing")),
             );
         } else {
             let shares = crate::meeting::speaker_shares(self.segments());
@@ -370,9 +370,9 @@ impl MeetingPage {
                 .gap(t.space_3)
                 .text_size(t.text_xs)
                 .text_color(t.text_faint)
-                .child(div().flex().items_center().gap(t.space_1).child(dot(true)).child("Reconocida"))
-                .child(div().flex().items_center().gap(t.space_1).child(dot(false)).child("Por confirmar"))
-                .child(div().flex().items_center().gap(t.space_1).child(dot(true).opacity(0.5)).child("Sin nombre"))
+                .child(div().flex().items_center().gap(t.space_1).child(dot(true)).child(folio_i18n::tr!("meet-page-voices-legend-known")))
+                .child(div().flex().items_center().gap(t.space_1).child(dot(false)).child(folio_i18n::tr!("meet-page-voices-legend-confirm")))
+                .child(div().flex().items_center().gap(t.space_1).child(dot(true).opacity(0.5)).child(folio_i18n::tr!("meet-page-voices-legend-unnamed")))
         });
         Some(div().flex().flex_col().gap(t.space_2).child(card).children(legend).into_any_element())
     }
@@ -381,12 +381,12 @@ impl MeetingPage {
     fn voice_card_row(&self, t: &folio_ui::Tokens, i: usize, r: &MeetingVoice, lk: Look, color: gpui::Hsla, share: f32, speakers: &[String], cx: &mut Context<Self>) -> gpui::Div {
         let label = r.label.clone();
         let status: Option<(bool, String)> = match lk {
-            Look::Recognised => Some((true, "Reconocida por la voz".into())),
-            Look::Confirmed => Some((true, "Confirmada".into())),
-            Look::Named => Some((false, "Nombrada (sin recordar la voz)".into())),
-            Look::Unnamed if r.state == VOICE_SHORT => Some((false, "Habló poco para recordar su voz".into())),
-            Look::Unnamed if self.voices.saved > 0 => Some((false, "Voz nueva".into())),
-            Look::Unnamed => Some((false, "Sin nombre".into())),
+            Look::Recognised => Some((true, folio_i18n::tr!("meet-page-voices-st-recognised"))),
+            Look::Confirmed => Some((true, folio_i18n::tr!("meet-page-voices-st-confirmed"))),
+            Look::Named => Some((false, folio_i18n::tr!("meet-page-voices-st-named"))),
+            Look::Unnamed if r.state == VOICE_SHORT => Some((false, folio_i18n::tr!("meet-page-voices-st-short"))),
+            Look::Unnamed if self.voices.saved > 0 => Some((false, folio_i18n::tr!("meet-page-voices-st-new"))),
+            Look::Unnamed => Some((false, folio_i18n::tr!("meet-page-voices-st-unnamed"))),
             Look::Proposed => None,
         };
         let has_audio = self.player.is_some() && matches!(self.audio, super::AudioState::Ready);
@@ -399,12 +399,12 @@ impl MeetingPage {
                 .selected(playing)
                 .disabled(sample.is_none() || !has_audio)
                 .tooltip(match (sample.is_some(), has_audio) {
-                    (false, _) => "Sin muestra de esta voz",
-                    (true, false) if self.meeting.as_ref().is_some_and(|m| m.audio.is_none()) => "El audio de esta reunión se borró",
-                    (true, false) if matches!(self.audio, super::AudioState::Error(_)) => "No se puede reproducir el audio",
-                    (true, false) => "Cargando el audio…",
-                    _ if playing => "Parar",
-                    _ => "Escuchar unos segundos de esta voz",
+                    (false, _) => folio_i18n::tr!("meet-page-voices-tip-nosample"),
+                    (true, false) if self.meeting.as_ref().is_some_and(|m| m.audio.is_none()) => folio_i18n::tr!("meet-page-voices-tip-deleted"),
+                    (true, false) if matches!(self.audio, super::AudioState::Error(_)) => folio_i18n::tr!("meet-page-voices-tip-error"),
+                    (true, false) => folio_i18n::tr!("meet-page-voices-tip-loading"),
+                    _ if playing => folio_i18n::tr!("meet-page-voices-tip-stop"),
+                    _ => folio_i18n::tr!("meet-page-voices-tip-listen"),
                 });
             let b = match sample {
                 Some((from, to)) => b.on_click(cx.listener(move |this, _, _, cx| this.play_voice_sample(&speaker, from, to, cx))),
@@ -425,7 +425,7 @@ impl MeetingPage {
         };
         let menu = matches!(lk, Look::Recognised | Look::Confirmed | Look::Named).then(|| {
             let speaker = r.speaker.clone();
-            IconButton::new(SharedString::from(format!("voice-more-{i}")), IconName::Ellipsis).sm().tooltip("Más").on_click(cx.listener(move |this, _, _, cx| {
+            IconButton::new(SharedString::from(format!("voice-more-{i}")), IconName::Ellipsis).sm().tooltip(folio_i18n::tr!("common-more")).on_click(cx.listener(move |this, _, _, cx| {
                 this.pop = if this.pop == Pop::VoiceMenu(speaker.clone()) { Pop::None } else { Pop::VoiceMenu(speaker.clone()) };
                 cx.notify();
             }))
@@ -468,11 +468,11 @@ impl MeetingPage {
                             .text_size(t.text_sm)
                             .text_color(t.text_secondary)
                             .child(Icon::new(IconName::Activity).size(t.icon_sm).color(t.accent))
-                            .child(div().flex().flex_1().min_w_0().gap(t.space_1).child("¿Es").child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(format!("{name}?")))))
-                            .child(Button::new(SharedString::from(format!("voice-yes-{i}")), "Sí").outline().sm().icon(IconName::Check).on_click(cx.listener(move |this, _, _, cx| this.voice_confirm(i, cx))))
-                            .child(Button::new(SharedString::from(format!("voice-no-{i}")), "No").ghost().sm().on_click(cx.listener(move |this, _, _, cx| this.voice_reject(i, cx)))),
+                            .child(div().flex().flex_1().min_w_0().gap(t.space_1).child(folio_i18n::tr!("meet-page-voices-is-it")).child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(folio_i18n::tr!("meet-page-voices-is-it-name", name = name.as_str())))))
+                            .child(Button::new(SharedString::from(format!("voice-yes-{i}")), folio_i18n::tr!("meet-page-voices-yes")).outline().sm().icon(IconName::Check).on_click(cx.listener(move |this, _, _, cx| this.voice_confirm(i, cx))))
+                            .child(Button::new(SharedString::from(format!("voice-no-{i}")), folio_i18n::tr!("meet-page-voices-no")).ghost().sm().on_click(cx.listener(move |this, _, _, cx| this.voice_reject(i, cx)))),
                     )
-                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Se parece a su voz guardada, pero no lo bastante para ponerlo solo."));
+                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(folio_i18n::tr!("meet-page-voices-close-match")));
             }
             Look::Unnamed => {
                 // the event's people not used yet, a click away; «Otro…» opens the rename menu
@@ -487,7 +487,7 @@ impl MeetingPage {
                 }
                 let me = cx.entity();
                 let l2 = label.clone();
-                names = names.child(Chip::new("Otro…").icon(IconName::Pencil).on_click(SharedString::from(format!("voice-other-{i}")), move |_, window, app| {
+                names = names.child(Chip::new(folio_i18n::tr!("meet-page-voices-other")).icon(IconName::Pencil).on_click(SharedString::from(format!("voice-other-{i}")), move |_, window, app| {
                     me.update(app, |this, cx| {
                         this.pop = if this.pop == Pop::VoiceRename(l2.clone()) { Pop::None } else { Pop::VoiceRename(l2.clone()) };
                         this.rename.update(cx, |f, cx| {
@@ -511,10 +511,10 @@ impl MeetingPage {
         if self.pop == Pop::VoiceMenu(r.speaker.clone()) {
             let mut p = self.popover(t, "pop-voice-menu", 220.);
             if let (Some(_), Some(name)) = (r.voice_id, r.voice_name.clone().or_else(|| (lk != Look::Named).then(|| label.clone()))) {
-                p = p.child(self.menu_item(t, SharedString::from(format!("voice-not-{i}")), &format!("No es {name}"), Some(IconName::X), move |this, cx| this.voice_reject(i, cx), cx));
+                p = p.child(self.menu_item(t, SharedString::from(format!("voice-not-{i}")), &folio_i18n::tr!("meet-page-voices-not", name = name.as_str()), Some(IconName::X), move |this, cx| this.voice_reject(i, cx), cx));
             }
             let l2 = label.clone();
-            p = p.child(self.menu_item_w(t, SharedString::from(format!("voice-ren-{i}")), "Cambiar el nombre…", Some(IconName::Pencil), move |this, window, cx| {
+            p = p.child(self.menu_item_w(t, SharedString::from(format!("voice-ren-{i}")), &folio_i18n::tr!("meet-page-voices-rename"), Some(IconName::Pencil), move |this, window, cx| {
                 this.pop = Pop::VoiceRename(l2.clone());
                 this.rename.update(cx, |f, cx| {
                     f.set_value(&l2, cx);
@@ -555,13 +555,13 @@ impl MeetingPage {
                     .flex_col()
                     .gap(t.space_0_5)
                     .when(recognise, |d| {
-                        d.child(Checkbox::new("voices-remember", self.remember).label(crate::voices::text::REMEMBER_CARD).on_change(move |v, _, app| {
+                        d.child(Checkbox::new("voices-remember", self.remember).label(crate::voices::text::remember_card()).on_change(move |v, _, app| {
                             me.update(app, |this, cx| {
                                 this.remember = v;
                                 cx.notify();
                             })
                         }))
-                        .child(div().pl(px(26.)).text_size(t.text_xs).text_color(t.text_faint).child(crate::voices::text::REMEMBER_CARD_SUB))
+                        .child(div().pl(px(26.)).text_size(t.text_xs).text_color(t.text_faint).child(crate::voices::text::remember_card_sub()))
                     }),
             )
             .children(ask)

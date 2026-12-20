@@ -12,6 +12,7 @@
 //! look, like `cal_alarms.rs`: what fell due while Folio was closed is not done late, except within
 //! [`LATE_MS`].
 
+use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -83,7 +84,7 @@ impl EventRef {
 
     /// The title, never empty.
     pub fn title_text(&self) -> String {
-        if self.title.trim().is_empty() { "Reunión sin título".into() } else { self.title.trim().to_string() }
+        if self.title.trim().is_empty() { tr!("cal-meet-untitled") } else { self.title.trim().to_string() }
     }
 
     /// «Microsoft Teams», or the place, or nothing.
@@ -119,10 +120,10 @@ pub fn is_recorded(m: &Meeting) -> bool {
 
 /// The first line of the note: «jue 10 dic · 16:00 – 17:00 · Microsoft Teams · [Unirse](…) · Trabajo».
 pub fn info_line(ev: &EventRef) -> String {
-    let mut parts = vec![if ev.all_day { format!("{} · todo el día", day_short(ev.start.day)) } else { format!("{} · {} – {}", day_short(ev.start.day), hm(ev.start.min), hm(ev.end.min)) }];
+    let mut parts = vec![if ev.all_day { tr!("cal-meet-all-day", day = day_short(ev.start.day)) } else { format!("{} · {} – {}", day_short(ev.start.day), hm(ev.start.min), hm(ev.end.min)) }];
     if let Some(j) = &ev.join {
         parts.push(service_name(j.kind).to_string());
-        parts.push(format!("[Unirse]({})", j.url));
+        parts.push(format!("[{}]({})", tr!("cal-meet-join-link"), j.url));
     }
     let place = ev.location.trim();
     // a place that is only the meeting's address is already said
@@ -154,14 +155,14 @@ pub fn note_blocks(page_id: &str, title: &str, ev: &EventRef, started: Option<i6
     if let Some(s) = started {
         m.extra.insert("meetingNoteStartedAtMs".into(), s.into());
     }
-    let mut v = vec![m, blk("h2", "Orden del día".into())];
+    let mut v = vec![m, blk("h2", tr!("cal-meet-agenda"))];
     let items = agenda(&ev.notes, ev.join.as_ref());
     if items.is_empty() {
         v.push(blk("bullet", String::new()));
     } else {
         v.extend(items.into_iter().map(|l| blk("bullet", l)));
     }
-    v.push(blk("h2", "Notas".into()));
+    v.push(blk("h2", tr!("cal-meet-notes")));
     v.push(blk("paragraph", String::new()));
     (meeting_id, v)
 }
@@ -410,7 +411,7 @@ pub fn due_between(list: &[Upcoming], after_ms: i64, until_ms: i64, plan: &Plan)
 
 /// «Empieza ahora» / «Empieza en 5 min».
 pub fn lead_text(lead: u32) -> String {
-    if lead == 0 { "Empieza ahora".into() } else { format!("Empieza en {lead} min") }
+    if lead == 0 { tr!("cal-meet-starts-now") } else { tr!("cal-meet-starts-in", n = lead) }
 }
 
 /// The hour and minute of a UTC instant, local.
@@ -739,7 +740,7 @@ impl FolioApp {
             crate::diag::warn("calendar: could not record without asking", &[("kind", crate::cal_accounts::provider_word(&ev.provider).into()), ("busy", self.meet.busy().into())]);
         }
         if started {
-            self.toast(format!("Grabando «{}» sin preguntar", ev.title_text()), folio_ui::overlays::ToastTone::Neutral, Some(("Detener", std::rc::Rc::new(|app: &mut FolioApp, cx: &mut Context<FolioApp>| app.meet_live_cmd(crate::meeting_page::LiveCmd::Stop, cx)))), cx);
+            self.toast(tr!("cal-meet-recording-unasked", title = ev.title_text()), folio_ui::overlays::ToastTone::Neutral, Some((tr!("cal-meet-stop").as_str(), std::rc::Rc::new(|app: &mut FolioApp, cx: &mut Context<FolioApp>| app.meet_live_cmd(crate::meeting_page::LiveCmd::Stop, cx)))), cx);
         }
         // the card says what happened (and offers to join); without its own notice, one now
         let key = ev.key();
@@ -781,7 +782,7 @@ impl FolioApp {
     /// the note and records. Without a model or devices the sheet opens instead, already filled in.
     pub(crate) fn cal_meet_record(&mut self, ev: EventRef, join: bool, cx: &mut Context<Self>) {
         if self.meet.busy() {
-            self.toast_info("Ya hay una grabación en curso. Solo puede haber una a la vez.", cx);
+            self.toast_info(tr!("cal-meet-busy"), cx);
             return;
         }
         if join && let Some(j) = &ev.join {
@@ -792,9 +793,9 @@ impl FolioApp {
             match self.cal_meet_begin(ev.clone(), note.clone(), false, cx) {
                 Ok(()) => {
                     self.toast(
-                        format!("Grabando «{}»", ev.title_text()),
+                        tr!("cal-meet-recording", title = ev.title_text()),
                         folio_ui::overlays::ToastTone::Neutral,
-                        Some(("Ver", std::rc::Rc::new(|app: &mut FolioApp, cx: &mut Context<FolioApp>| app.meet_open_live(cx)))),
+                        Some((tr!("cal-meet-view").as_str(), std::rc::Rc::new(|app: &mut FolioApp, cx: &mut Context<FolioApp>| app.meet_open_live(cx)))),
                         cx,
                     );
                     return;
@@ -827,7 +828,7 @@ impl FolioApp {
     pub(crate) fn cal_meet_record_current(&mut self, cx: &mut Context<Self>) {
         let Some(page_id) = self.current_page_id().map(str::to_string) else { return };
         if self.meet.busy() {
-            self.toast_info("Ya hay una grabación en curso. Solo puede haber una a la vez.", cx);
+            self.toast_info(tr!("cal-meet-busy"), cx);
             return;
         }
         let Some(db) = self.db.clone() else { return };
@@ -854,7 +855,7 @@ impl FolioApp {
                 let title = m.title.clone().unwrap_or_else(|| this.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default());
                 if this.meet_ready_now(cx) {
                     let cfg = StartConfig {
-                        title: if title.trim().is_empty() { "Reunión sin título".into() } else { title.clone() },
+                        title: if title.trim().is_empty() { tr!("cal-meet-untitled") } else { title.clone() },
                         language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
                         mic: true,
                         system: true,
@@ -950,14 +951,14 @@ impl FolioApp {
                         } else if fresh {
                             this.reload_tree(None, cx);
                             this.toast(
-                                format!("Nota preparada: «{}»", ev.title_text()),
+                                tr!("cal-meet-note-ready", title = ev.title_text()),
                                 folio_ui::overlays::ToastTone::Neutral,
-                                Some(("Abrir", std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.go_to(&page, notes_dest(cx), None, false, cx)))),
+                                Some((tr!("cal-meet-open").as_str(), std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.go_to(&page, notes_dest(cx), None, false, cx)))),
                                 cx,
                             );
                         }
                     }
-                    Err(e) => this.toast_error(format!("No se pudo preparar la nota de «{}»: {e}", ev.title_text()), cx),
+                    Err(e) => this.toast_error(tr!("cal-meet-note-failed", title = ev.title_text(), detail = e.to_string()), cx),
                 }
             })
             .ok();
@@ -994,7 +995,7 @@ impl FolioApp {
     fn cal_meet_ask(&self) -> Option<Ask> {
         let w = self.calmeet.end.as_ref().filter(|w| w.asking)?;
         let elapsed = self.meet.live.as_ref().map(|l| crate::meeting::clock(l.elapsed_ms)).unwrap_or_default();
-        Some(Ask { title: format!("La reunión acababa a las {}", w.end_hm), detail: format!("Sigues grabando desde las {} ({elapsed}). Folio no la detiene por su cuenta.", w.since_hm) })
+        Some(Ask { title: tr!("cal-meet-ask-title", time = w.end_hm.as_str()), detail: tr!("cal-meet-ask-detail", since = w.since_hm.as_str(), elapsed = elapsed.as_str()) })
     }
 
     /// Answered in the tab strip or in the floating window (both close: they are one question).
@@ -1012,8 +1013,8 @@ impl FolioApp {
                 self.calmeet.end = None;
                 self.meet_live_cmd(crate::meeting_page::LiveCmd::Stop, cx);
             }
-            Answer::Snooze => self.toast_info(format!("Seguirás grabando. Se te preguntará de nuevo a las {}.", local_hm(now + SNOOZE_MS)), cx),
-            Answer::Keep => self.toast_info("Seguirás grabando hasta que la detengas tú.", cx),
+            Answer::Snooze => self.toast_info(tr!("cal-meet-snoozed", time = local_hm(now + SNOOZE_MS)), cx),
+            Answer::Keep => self.toast_info(tr!("cal-meet-keep-going"), cx),
         }
         self.cal_meet_push_ask(cx);
         cx.notify();
@@ -1104,7 +1105,7 @@ impl FolioApp {
         let id = n.id;
         let ev = n.ev.clone();
         let sub = if n.recording {
-            format!("Grabando · {}", ev.where_text())
+            tr!("cal-meet-recording-sub", place = ev.where_text())
         } else {
             format!("{} · {}", lead_text(n.lead), ev.where_text())
         };
@@ -1112,7 +1113,7 @@ impl FolioApp {
         if let Some(j) = ev.join.clone() {
             let url = j.url.clone();
             buttons = buttons.child(
-                Button::new(SharedString::from(format!("ntc-join-{id}")), "Unirse")
+                Button::new(SharedString::from(format!("ntc-join-{id}")), tr!("cal-meet-join"))
                     .sm()
                     .brand(crate::calendar_view::join_color(j.kind))
                     .icon(crate::calendar_view::join_icon(j.kind))
@@ -1125,22 +1126,22 @@ impl FolioApp {
         if !n.recording {
             let ev2 = ev.clone();
             buttons = buttons.child(
-                Button::new(SharedString::from(format!("ntc-rec-{id}")), if ev.join.is_some() { "Unirse y grabar" } else { "Grabar reunión" })
+                Button::new(SharedString::from(format!("ntc-rec-{id}")), if ev.join.is_some() { tr!("cal-meet-join-record") } else { tr!("cal-meet-record") })
                     .sm()
                     .outline()
                     .icon(IconName::Mic)
                     .disabled(busy)
-                    .when(busy, |b| b.tooltip("Ya hay una grabación en curso"))
+                    .when(busy, |b| b.tooltip(tr!("cal-view-recording-busy")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.cal_meet_dismiss(id, cx);
                         this.cal_meet_record(ev2.clone(), true, cx);
                     })),
             );
         }
-        buttons = buttons.child(Button::new(SharedString::from(format!("ntc-no-{id}")), "Descartar").sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
+        buttons = buttons.child(Button::new(SharedString::from(format!("ntc-no-{id}")), tr!("cal-meet-dismiss")).sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
             this.cal_meet_dismiss(id, cx);
             if !this.calmeet.notices.iter().any(|x| x.id == id && x.recording) {
-                this.toast_info("Aviso descartado. No se graba nada.", cx);
+                this.toast_info(tr!("cal-meet-dismissed"), cx);
             }
         })));
         let icon = div()
@@ -1180,14 +1181,14 @@ impl FolioApp {
                             .child(div().truncate().text_size(t.text_md).font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(ev.title_text())))
                             .child(div().truncate().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(sub))),
                     )
-                    .child(IconButton::new(SharedString::from(format!("ntc-x-{id}")), IconName::X).sm().tooltip("Descartar el aviso").on_click(cx.listener(move |this, _, _, cx| this.cal_meet_dismiss(id, cx)))),
+                    .child(IconButton::new(SharedString::from(format!("ntc-x-{id}")), IconName::X).sm().tooltip(tr!("cal-meet-dismiss-tip")).on_click(cx.listener(move |this, _, _, cx| this.cal_meet_dismiss(id, cx)))),
             )
             .when(n.auto_failed, |d| {
                 d.child(
                     div()
                         .text_size(t.text_sm)
                         .text_color(t.warning)
-                        .child("No se pudo grabar sin preguntar: falta el modelo de transcripción o un dispositivo de audio."),
+                        .child(tr!("cal-meet-auto-failed")),
                 )
             })
             .child(buttons)
@@ -1236,9 +1237,9 @@ pub fn ask_card(
                 .flex()
                 .items_center()
                 .gap(t.space_2)
-                .child(Button::new(SharedString::from(format!("{id}-stop")), "Detener").sm().danger().icon(IconName::Square).on_click(stop))
-                .child(Button::new(SharedString::from(format!("{id}-15")), "Seguir 15 min").sm().outline().on_click(snooze))
-                .child(Button::new(SharedString::from(format!("{id}-keep")), "Seguir").sm().outline().on_click(keep)),
+                .child(Button::new(SharedString::from(format!("{id}-stop")), tr!("cal-meet-stop")).sm().danger().icon(IconName::Square).on_click(stop))
+                .child(Button::new(SharedString::from(format!("{id}-15")), tr!("cal-meet-snooze")).sm().outline().on_click(snooze))
+                .child(Button::new(SharedString::from(format!("{id}-keep")), tr!("cal-meet-keep")).sm().outline().on_click(keep)),
         )
 }
 

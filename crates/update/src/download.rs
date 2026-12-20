@@ -5,6 +5,7 @@
 //! the signed index. Resuming re-hashes what is already on disk and asks for the rest with `Range`;
 //! a server that answers 200 instead of 206 restarts it from zero.
 
+use folio_i18n::tr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -170,7 +171,7 @@ impl Fetcher {
             let mut out = match status {
                 206 if have > 0 => {
                     if !content_range_starts_at(&resp, have) {
-                        return Err(UpdateError::Network("el servidor no reanudó donde se pidió".into()));
+                        return Err(UpdateError::Network(tr!("store-update-net-resume")));
                     }
                     OpenOptions::new().append(true).open(partial)?
                 }
@@ -217,7 +218,7 @@ impl Fetcher {
         }
         if have != asset.size {
             // A connection that ended early is resumed later; this is a short file from a server that said it was done.
-            return Err(UpdateError::Network(format!("la descarga se cortó ({have} de {} bytes)", asset.size)));
+            return Err(UpdateError::Network(tr!("store-update-net-cut", have = have.to_string(), total = asset.size.to_string())));
         }
         let got = hex(&hasher.finalize());
         if got != asset.sha256 {

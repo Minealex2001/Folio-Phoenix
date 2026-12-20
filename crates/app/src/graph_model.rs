@@ -1,6 +1,7 @@
 //! The data behind the graph screens: pages as nodes, links and folder membership as edges,
 //! sections (top-level folders) for the colours, neighbourhoods for the local graph. Pure.
 
+use folio_i18n::tr;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
@@ -40,7 +41,7 @@ impl GNode {
         self.degree() == 0
     }
     pub fn display_title(&self) -> &str {
-        if self.title.trim().is_empty() { "Sin título" } else { self.title.trim() }
+        if self.title.trim().is_empty() { folio_i18n::tr_static!("common-untitled") } else { self.title.trim() }
     }
 }
 
@@ -110,7 +111,7 @@ impl GraphModel {
         for (k, &r) in roots.iter().take(SECTION_COLOURS).enumerate() {
             section_of_root.insert(r, k);
             let t = g.nodes[r as usize].title.trim();
-            sections.push(Section { name: if t.is_empty() { "Sin título".into() } else { t.to_string() }, count: 0, colour: k });
+            sections.push(Section { name: if t.is_empty() { folio_i18n::tr_static!("common-untitled").into() } else { t.to_string() }, count: 0, colour: k });
         }
         let mut other: Option<usize> = None;
         let mut nodes: Vec<GNode> = Vec::with_capacity(n);
@@ -118,7 +119,7 @@ impl GraphModel {
             let section = match section_of_root.get(&root[i]) {
                 Some(&s) => s,
                 None => *other.get_or_insert_with(|| {
-                    sections.push(Section { name: "Otras".into(), count: 0, colour: OTHER_COLOUR });
+                    sections.push(Section { name: folio_i18n::tr!("views-graph-other-section").into(), count: 0, colour: OTHER_COLOUR });
                     sections.len() - 1
                 }),
             };
@@ -300,7 +301,7 @@ mod tests {
         // P (3 pages) and W (3 pages): the tie breaks by title.
         assert_eq!(m.sections[0].name, "P");
         assert_eq!(m.sections[1].name, "W");
-        assert_eq!(m.sections[2].name, "Otras");
+        assert_eq!(m.sections[2].name, folio_i18n::tr!("views-graph-other-section"));
         assert_eq!(m.sections[2].colour, OTHER_COLOUR);
         assert_eq!(m.nodes[1].section, 0);
         assert_eq!(m.nodes[4].section, 1);
@@ -379,7 +380,7 @@ mod tests {
         }
         let m = GraphModel::build(Graph { nodes, edges: vec![] });
         assert_eq!(m.sections.len(), SECTION_COLOURS + 1);
-        assert_eq!(m.sections.last().unwrap().name, "Otras");
+        assert_eq!(m.sections.last().unwrap().name, folio_i18n::tr!("views-graph-other-section"));
         assert_eq!(m.sections.last().unwrap().count, 8);
     }
 }

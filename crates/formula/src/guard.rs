@@ -5,6 +5,7 @@
 //! [`MAX_STUCK`] may be outstanding; past that, renders are refused until one of them ends.
 //! A panic in the render is caught and reported as [`ProblemKind::Crashed`].
 
+use folio_i18n::tr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -29,7 +30,7 @@ pub fn stuck() -> usize {
 /// `f` on a new thread, waiting at most `deadline` for it.
 pub fn run<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> T + Send + 'static) -> Result<T, Problem> {
     if stuck() >= MAX_STUCK {
-        return Err(Problem::new(ProblemKind::TimedOut, "Hay demasiados dibujos sin terminar; espera un momento"));
+        return Err(Problem::new(ProblemKind::TimedOut, tr!("editor-formula-err-guard-busy")));
     }
     let (tx, rx) = mpsc::sync_channel(1);
     // 0: running, 1: finished, 2: abandoned by the caller.
@@ -43,11 +44,11 @@ pub fn run<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> T + Send +
         let _ = tx.send(out);
     });
     if spawned.is_err() {
-        return Err(Problem::new(ProblemKind::Crashed, "No se pudo empezar a dibujar"));
+        return Err(Problem::new(ProblemKind::Crashed, tr!("editor-formula-err-guard-start")));
     }
     match rx.recv_timeout(deadline) {
         Ok(Ok(v)) => Ok(v),
-        Ok(Err(_)) => Err(Problem::new(ProblemKind::Crashed, "El motor de dibujo falló con esta fuente")),
+        Ok(Err(_)) => Err(Problem::new(ProblemKind::Crashed, tr!("editor-formula-err-guard-engine"))),
         Err(mpsc::RecvTimeoutError::Timeout) => {
             // Counted before the thread can see it abandoned, so its decrement never comes first.
             STUCK.fetch_add(1, Ordering::SeqCst);
@@ -57,11 +58,11 @@ pub fn run<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> T + Send +
                 if let Ok(Ok(v)) = rx.recv() {
                     return Ok(v);
                 }
-                return Err(Problem::new(ProblemKind::Crashed, "El motor de dibujo falló con esta fuente"));
+                return Err(Problem::new(ProblemKind::Crashed, tr!("editor-formula-err-guard-engine")));
             }
-            Err(Problem::new(ProblemKind::TimedOut, format!("Dibujarlo tarda demasiado (más de {} s)", deadline.as_secs())))
+            Err(Problem::new(ProblemKind::TimedOut, tr!("editor-formula-err-guard-slow", secs = deadline.as_secs() as i64)))
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Problem::new(ProblemKind::Crashed, "El motor de dibujo falló con esta fuente")),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Problem::new(ProblemKind::Crashed, tr!("editor-formula-err-guard-engine"))),
     }
 }
 

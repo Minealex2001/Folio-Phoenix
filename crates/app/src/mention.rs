@@ -13,6 +13,7 @@
 //! page is shown the live title replaces it (see [`substitute`]), so a rename is followed
 //! without touching the stored text.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -39,13 +40,13 @@ pub struct Entry {
 impl Entry {
     pub fn new(id: impl Into<String>, title: impl Into<String>, emoji: Option<String>) -> Self {
         let title = title.into();
-        let shown = if title.trim().is_empty() { "Sin título" } else { title.trim() };
+        let shown = if title.trim().is_empty() { folio_i18n::tr_static!("common-untitled") } else { title.trim() };
         Self { id: id.into(), folded: fold(shown), title, emoji }
     }
 
     /// What the UI calls the page.
     pub fn display_title(&self) -> &str {
-        if self.title.trim().is_empty() { "Sin título" } else { self.title.trim() }
+        if self.title.trim().is_empty() { folio_i18n::tr_static!("common-untitled") } else { self.title.trim() }
     }
 }
 
@@ -200,11 +201,11 @@ pub fn target_of(href: &str) -> Option<(String, Option<String>)> {
 /// The label a pasted block link gets: «Página › start of the block…» (the block's plain text, cut).
 pub fn block_label(page_title: &str, block_text: &str) -> String {
     const MAX: usize = 40;
-    let page = if page_title.trim().is_empty() { "Sin título" } else { page_title.trim() };
+    let page = if page_title.trim().is_empty() { folio_i18n::tr_static!("common-untitled") } else { page_title.trim() };
     let text: String = block_text.split_whitespace().collect::<Vec<_>>().join(" ");
     let part = match text.char_indices().nth(MAX) {
         Some((i, _)) => format!("{}…", text[..i].trim_end()),
-        None if text.is_empty() => "bloque".to_string(),
+        None if text.is_empty() => folio_i18n::tr!("views-mention-block").to_string(),
         None => text,
     };
     format!("{page} › {part}")
@@ -247,7 +248,7 @@ pub fn block_choices(blocks: &[folio_core::Block], q: &str) -> Vec<BlockHit> {
 /// The Markdown a chosen page is stored as, trailing space included.
 pub fn markdown(title: &str, page_id: &str) -> String {
     let t = title.trim();
-    let label = if t.is_empty() { "@Sin título".to_string() } else { format!("@{t}") };
+    let label = format!("@{}", if t.is_empty() { tr!("common-untitled") } else { t.to_string() });
     format!("[{label}]({}) ", page_uri(page_id))
 }
 

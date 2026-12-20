@@ -421,11 +421,11 @@ impl StreamParser for OpenAiParser {
 
     fn finish(self: Box<Self>, eof_without_stop: bool) -> Result<Finished, LlmError> {
         if eof_without_stop && self.finish.is_none() {
-            return Err(self.who.cut_by(&"el flujo terminó sin el evento de fin"));
+            return Err(self.who.cut_by(&"the stream ended without the end event"));
         }
         // DeepSeek: «interrupted because the inference system lacked resources».
         if self.finish.as_deref() == Some("insufficient_system_resource") {
-            return Err(LlmError::new(ErrorKind::Server, format!("{} se quedó sin recursos y cortó la respuesta; prueba dentro de un momento.", self.who.label)).with_detail("finish_reason insufficient_system_resource (DeepSeek)"));
+            return Err(LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-provider-out-of-resources", label = self.who.label)).with_detail("finish_reason insufficient_system_resource (DeepSeek)"));
         }
         let tool_calls = self
             .calls

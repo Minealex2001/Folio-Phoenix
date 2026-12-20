@@ -1,6 +1,7 @@
 //! The table view: a header of properties (menu, resize), a row per database row with cells
-//! edited in place, and "Nueva fila" at the end. Scrolls both ways inside the block.
+//! edited in place, and &tr!("editor-db-ui-new-row") at the end. Scrolls both ways inside the block.
 
+use folio_i18n::tr;
 use folio_core::database::{DEFAULT_COL_W, PropType, view_rows};
 use folio_ui::{Icon, IconName, Tokens};
 use gpui::{AnimationExt, AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ParentElement, SharedString, Styled, Window, canvas, div, point, prelude::*, px};
@@ -124,7 +125,7 @@ impl DatabaseView {
                 .border_color(t.border_subtle)
                 .bg(t.surface_sunken)
                 .hover(|s| s.bg(t.surface));
-            // Handle: the row's menu and "Abrir".
+            // Handle: the row's menu and &tr!("editor-db-ui-open").
             line = line.child(
                 div()
                     .relative()
@@ -202,7 +203,7 @@ impl DatabaseView {
                     let (lr, lp) = (rid.clone(), p.id.clone());
                     cell = cell.group(cg.clone()).child(
                         div().absolute().right(px(4.)).top_0().h_full().flex().items_center().invisible().group_hover(cg, |s| s.visible()).child(
-                            cells::open_button(t, SharedString::from(format!("db-co-{}-{}", row.id, p.id)), "Abrir").on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            cells::open_button(t, SharedString::from(format!("db-co-{}-{}", row.id, p.id)), &tr!("editor-db-ui-open")).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.open_link(&lr, &lp, false, cx);
                             })),
@@ -233,7 +234,7 @@ impl DatabaseView {
             body = body.child(el);
         }
         if rows.is_empty() {
-            let msg = if db.rows.is_empty() { "Sin filas todavía" } else { "Ninguna fila coincide con la búsqueda o el filtro" };
+            let msg = if db.rows.is_empty() { tr!("editor-db-ui-no-rows-yet") } else { tr!("editor-db-ui-no-rows-match-the-search-or-filter") };
             body = body.child(div().flex_none().h(px(ROW_H)).pl(px(LEAD_W + 8.)).flex().items_center().text_size(t.text_sm).text_color(t.text_faint).child(msg));
         }
         if !locked {
@@ -251,7 +252,7 @@ impl DatabaseView {
                     .cursor_pointer()
                     .hover(|s| s.bg(t.surface).text_color(t.text_secondary))
                     .child(Icon::new(IconName::Plus).size(t.icon_sm).color(t.text_faint))
-                    .child("Nueva fila")
+                    .child(tr!("editor-db-ui-new-row"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         if let Some(id) = this.add_row(None, this.defaults_for_view(), cx) {
                             this.after_add(&id, window, cx);

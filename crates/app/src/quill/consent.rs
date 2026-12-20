@@ -3,6 +3,7 @@
 
 use folio_ui::overlays::{ConfirmDialog, Dialog};
 use folio_ui::prelude::*;
+use folio_i18n::tr;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div, px, relative};
 
@@ -24,10 +25,10 @@ impl QuillHub {
         }
         if self.delete_presence.mounted() {
             let title = self.delete_target.as_ref().map(|d| d.1.clone()).unwrap_or_default();
-            let title = if title.trim().is_empty() { "Sin título".to_string() } else { title };
+            let title = if title.trim().is_empty() { tr!("common-untitled") } else { title };
             return Some(
-                ConfirmDialog::new("¿Borrar la conversación?", format!("Se borra «{title}» de la libreta, con sus respuestas. No se puede deshacer."))
-                    .confirm_label("Borrar")
+                ConfirmDialog::new(tr!("quillset-consent-delete-title"), tr!("quillset-consent-delete-body", title = title.as_str()))
+                    .confirm_label(tr!("common-delete"))
                     .danger(true)
                     .layer(true)
                     .leaving(!self.delete_presence.is_open())
@@ -60,13 +61,13 @@ impl QuillHub {
         let host = super::prefs::host_of(&url);
         let (region, via) = super::service::endpoint_of(ask.kind, &url);
         let where_note = if via.is_some() {
-            Some(format!("{host} es una dirección que pusiste tú, no la oficial de {name}: Folio no sabe dónde se procesa."))
+            Some(tr!("quillset-consent-custom-address", host = host.as_str(), name = name))
         } else {
             super::service::provider_note(ask.kind, region).map(str::to_string)
         };
         // (the first use sets Quill up before any notebook is open)
-        let nb = self.nb.as_ref().map(|n| format!("«{}»", n.name)).unwrap_or_else(|| "tu libreta".into());
-        let item = |icon: IconName, title: String, detail: &str| {
+        let nb = self.nb.as_ref().map(|n| format!("“{}”", n.name)).unwrap_or_else(|| tr!("quillset-consent-your-notebook"));
+        let item = |icon: IconName, title: String, detail: String| {
             div()
                 .flex()
                 .items_start()
@@ -79,7 +80,7 @@ impl QuillHub {
                         .flex()
                         .flex_col()
                         .child(div().text_color(t.text_strong).font_weight(FontWeight::MEDIUM).child(title))
-                        .child(div().text_size(t.text_sm).text_color(t.text_muted).child(detail.to_string())),
+                        .child(div().text_size(t.text_sm).text_color(t.text_muted).child(detail)),
                 )
         };
         let meeting = matches!(ask.then, AfterConsent::Summarize { .. });
@@ -92,8 +93,8 @@ impl QuillHub {
             .bg(t.surface_sunken)
             .border_1()
             .border_color(t.border_subtle)
-            .child(item(IconName::FileText, "La transcripción de la reunión".into(), "Entera, en partes si es larga, con los nombres de los hablantes."))
-            .child(item(IconName::Pin, "Tus notas preparadas y los marcadores".into(), "Y los invitados del evento del calendario, si la reunión viene de uno."));
+            .child(item(IconName::FileText, tr!("quillset-consent-m1-title"), tr!("quillset-consent-m1-detail")))
+            .child(item(IconName::Pin, tr!("quillset-consent-m2-title"), tr!("quillset-consent-m2-detail")));
         let sent = div()
             .flex()
             .flex_col()
@@ -103,11 +104,11 @@ impl QuillHub {
             .bg(t.surface_sunken)
             .border_1()
             .border_color(t.border_subtle)
-            .child(item(IconName::MessageSquare, "Tu pregunta".into(), "Y las anteriores de la misma conversación, para que entienda el hilo."))
-            .child(item(IconName::FileText, format!("Unos pocos fragmentos de {nb}"), "Los párrafos que Quill encuentre sobre lo que preguntas, no la libreta entera."))
-            .child(item(IconName::PanelRight, "Parte de las páginas que añadas".into(), "La página abierta y las que añadas a la conversación con «@» o con «+»."))
+            .child(item(IconName::MessageSquare, tr!("quillset-consent-s1-title"), tr!("quillset-consent-s1-detail")))
+            .child(item(IconName::FileText, tr!("quillset-consent-s2-title", nb = nb.as_str()), tr!("quillset-consent-s2-detail")))
+            .child(item(IconName::PanelRight, tr!("quillset-consent-s3-title"), tr!("quillset-consent-s3-detail")))
             // a provider that is never given pictures (DeepSeek, Copilot) does not get them
-            .when(ask.kind.sees_images(), |d| d.child(item(IconName::Image, "Las imágenes que adjuntes".into(), "Solo con la pregunta a la que las adjuntas, reducidas de tamaño.")));
+            .when(ask.kind.sees_images(), |d| d.child(item(IconName::Image, tr!("quillset-consent-s4-title"), tr!("quillset-consent-s4-detail"))));
         let never = div()
             .flex()
             .items_start()
@@ -116,13 +117,13 @@ impl QuillHub {
             .line_height(relative(t.line_normal))
             .text_color(t.text_muted)
             .child(div().pt(px(2.)).child(Icon::new(IconName::ShieldCheck).size(t.icon_sm).color(t.text_faint)))
-            .child(div().flex_1().min_w_0().child("Nunca se envían la libreta entera, tus claves ni nada de otras libretas. El índice se hace siempre en este equipo, y cada respuesta dice qué salió y adónde."));
+            .child(div().flex_1().min_w_0().child(tr!("quillset-consent-never")));
         let then = match ask.then {
-            AfterConsent::Ask(..) => "Permitir y preguntar",
-            AfterConsent::Test => "Permitir y probar",
-            AfterConsent::Inline => "Permitir y escribir",
-            AfterConsent::Summarize { names: true, .. } => "Permitir y buscar los nombres",
-            AfterConsent::Summarize { .. } => "Permitir y escribir el resumen",
+            AfterConsent::Ask(..) => tr!("quillset-consent-then-ask"),
+            AfterConsent::Test => tr!("quillset-consent-then-test"),
+            AfterConsent::Inline => tr!("quillset-consent-then-inline"),
+            AfterConsent::Summarize { names: true, .. } => tr!("quillset-consent-then-names"),
+            AfterConsent::Summarize { .. } => tr!("quillset-consent-then-summary"),
         };
         // With the user's own address it goes to that host, not to the provider: say so first.
         let to = match (via.is_some(), host.is_empty()) {
@@ -131,14 +132,19 @@ impl QuillHub {
             (false, true) => name.to_string(),
             (false, false) => format!("{name} ({host})"),
         };
-        let d = Dialog::new(if meeting { format!("Antes de enviar la reunión a {name}") } else { format!("Antes de preguntar a {name}") })
+        let d = Dialog::new(if meeting { tr!("quillset-consent-title-meeting", name = name) } else { tr!("quillset-consent-title-ask", name = name) })
             .subtitle(format!(
-                "Para {}, Quill enviará a {to} lo que hace falta. {name} lo trata según sus condiciones.{}",
-                match ask.then {
-                    AfterConsent::Summarize { names: true, .. } => "buscar los nombres de los hablantes",
-                    AfterConsent::Summarize { .. } => "escribir el resumen",
-                    _ => "responder",
-                },
+                "{}{}",
+                tr!(
+                    "quillset-consent-subtitle",
+                    purpose = match ask.then {
+                        AfterConsent::Summarize { names: true, .. } => tr!("quillset-consent-purpose-names"),
+                        AfterConsent::Summarize { .. } => tr!("quillset-consent-purpose-summary"),
+                        _ => tr!("quillset-consent-purpose-answer"),
+                    },
+                    to = to.as_str(),
+                    name = name
+                ),
                 where_note.map(|n| format!(" {n}")).unwrap_or_default()
             ))
             .icon(IconName::Cloud, false)
@@ -149,8 +155,8 @@ impl QuillHub {
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.consent_answer(false, cx)))
             .child(if meeting { sent_meeting } else { sent })
             .child(never)
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Se pregunta una vez por proveedor. Puedes retirar el permiso en Ajustes › Quill."))
-            .action(Button::new("quill-consent-no", "Cancelar").ghost().on_click(cx.listener(|this, _, _, cx| this.consent_answer(false, cx))))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-consent-once")))
+            .action(Button::new("quill-consent-no", tr!("common-cancel")).ghost().on_click(cx.listener(|this, _, _, cx| this.consent_answer(false, cx))))
             .action(Button::new("quill-consent-yes", then).primary().on_click(cx.listener(|this, _, _, cx| this.consent_answer(true, cx))));
         Some(d.into_any_element())
     }

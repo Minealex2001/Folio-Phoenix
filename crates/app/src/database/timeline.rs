@@ -1,7 +1,8 @@
 //! The timeline view: a bar per row from its start date to its end date, on a scale of days,
 //! weeks or months (40, 20 or 8 px per day, as in the old app), optionally grouped.
 
-use folio_core::database::value::{DateTime, MONTHS};
+use folio_i18n::tr;
+use folio_core::database::value::{DateTime, months_short};
 use folio_core::database::{BarDrag, board_columns, timeline_bars, view_rows, Zoom};
 use folio_ui::{Tokens, mix};
 use gpui::{AnyElement, Context, FontWeight, MouseButton, ParentElement, SharedString, Styled, div, prelude::*, px};
@@ -37,7 +38,7 @@ pub fn dragged(start: i64, end: i64, what: BarDrag, days: i64) -> (i64, i64) {
 
 fn short_day(d: i64) -> String {
     let (_, m, dn) = DateTime::from_day(d).ymd();
-    format!("{dn} {}", MONTHS[(m - 1) as usize])
+    format!("{dn} {}", months_short()[(m - 1) as usize])
 }
 const NAMES_W: f32 = 200.;
 
@@ -55,7 +56,7 @@ impl DatabaseView {
         let db = self.db();
         let view = db.active_view();
         if view.timeline_start.as_deref().and_then(|p| db.property(p)).is_none() {
-            return self.need_setting(t, "La línea de tiempo necesita una propiedad de fecha de inicio.", "Elegir en «Vista»", cx);
+            return self.need_setting(t, &tr!("editor-db-ui-the-timeline-needs-a-start-date-prop"), &tr!("editor-db-ui-choose-in-view"), cx);
         }
         let zoom = view.timeline_zoom;
         let w = day_w(zoom);
@@ -109,8 +110,8 @@ impl DatabaseView {
             let (y, m, dn) = dt.ymd();
             let mark = match zoom {
                 Zoom::Day => Some(dn.to_string()),
-                Zoom::Week => (dt.weekday() == 1).then(|| format!("{dn} {}", MONTHS[(m - 1) as usize])),
-                Zoom::Month => (dn == 1).then(|| format!("{} {y}", MONTHS[(m - 1) as usize])),
+                Zoom::Week => (dt.weekday() == 1).then(|| format!("{dn} {}", months_short()[(m - 1) as usize])),
+                Zoom::Month => (dn == 1).then(|| format!("{} {y}", months_short()[(m - 1) as usize])),
             };
             if let Some(text) = mark {
                 scale = scale.child(
@@ -143,7 +144,7 @@ impl DatabaseView {
                 let Some(bar) = bars.iter().find(|b| b.row == ri) else { continue };
                 let row = &db.rows[ri];
                 let title = db.row_title(row);
-                let title = if title.is_empty() { "Sin título".to_string() } else { title };
+                let title = if title.is_empty() { tr!("editor-db-ui-untitled") } else { title };
                 let color = group.as_ref().map(|g| g.1).unwrap_or_else(|| ui::tint(t, ri));
                 let (rid, rid2) = (row.id.clone(), row.id.clone());
                 let open = self.sheet.as_deref() == Some(row.id.as_str());
@@ -264,10 +265,10 @@ impl DatabaseView {
 
         let mut out = div().size_full().flex().flex_col();
         if bars.is_empty() {
-            out = out.child(div().px(t.space_3).py(t.space_2).text_size(t.text_sm).text_color(t.text_faint).child("Ninguna fila tiene fecha de inicio."));
+            out = out.child(div().px(t.space_3).py(t.space_2).text_size(t.text_sm).text_color(t.text_faint).child(tr!("editor-db-ui-no-rows-have-a-start-date")));
         }
         if undated > 0 {
-            out = out.child(div().px(t.space_3).py(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if undated == 1 { "1 fila sin fecha no aparece aquí.".to_string() } else { format!("{undated} filas sin fecha no aparecen aquí.") })));
+            out = out.child(div().px(t.space_3).py(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(tr!("editor-db-ui-undated-row", count = undated as i64))));
         }
         out.child(
             div()

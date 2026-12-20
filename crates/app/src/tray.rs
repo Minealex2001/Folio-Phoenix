@@ -63,30 +63,26 @@ pub struct State {
 
 /// The menu entries for a state: (id, label, enabled); `None` is a separator.
 pub fn menu_items(s: State) -> Vec<Option<(usize, &'static str, bool)>> {
-    let mut v = vec![Some((ID_OPEN, "Abrir Folio", true)), Some((ID_SEARCH, "Buscar…", s.notebook))];
+    let mut v = vec![Some((ID_OPEN, folio_i18n::tr_static!("shell-tray-open"), true)), Some((ID_SEARCH, folio_i18n::tr_static!("shell-tray-search"), s.notebook))];
     if s.recording {
-        v.push(Some((ID_STOP, "Detener la grabación", true)));
+        v.push(Some((ID_STOP, folio_i18n::tr_static!("shell-tray-stop-recording"), true)));
     } else {
-        v.push(Some((ID_MEETING, "Nueva reunión", s.notebook)));
+        v.push(Some((ID_MEETING, folio_i18n::tr_static!("shell-tray-new-meeting"), s.notebook)));
     }
     if s.can_lock {
         v.push(None);
-        v.push(Some((ID_LOCK, "Bloquear ahora", true)));
+        v.push(Some((ID_LOCK, folio_i18n::tr_static!("shell-tray-lock-now"), true)));
     }
     v.push(None);
-    v.push(Some((ID_QUIT, "Salir de Folio", true)));
+    v.push(Some((ID_QUIT, folio_i18n::tr_static!("shell-tray-quit"), true)));
     v
 }
 
 /// The tooltip for a state.
-pub fn tooltip(s: State) -> &'static str {
+pub fn tooltip(s: State) -> String {
     let nightly = folio_update::identity().edition == folio_update::Edition::Nightly;
-    match (s.recording, nightly) {
-        (true, false) => "Folio · Grabando una reunión",
-        (false, false) => "Folio",
-        (true, true) => "Folio Nightly · Grabando una reunión",
-        (false, true) => "Folio Nightly",
-    }
+    let name = if nightly { "Folio Nightly" } else { "Folio" };
+    if s.recording { folio_i18n::tr!("shell-tray-tooltip-recording", name = name) } else { name.to_string() }
 }
 
 /// Tests set `FOLIO_TEST_NO_FOREGROUND=1` so a test window never takes the foreground from the person
@@ -100,6 +96,7 @@ pub fn no_foreground() -> bool {
 thread_local! {
     static TX: RefCell<Option<UnboundedSender<Cmd>>> = const { RefCell::new(None) };
     static STATE: Cell<State> = Cell::new(State::default());
+    static SHOWN_LANG: Cell<Option<folio_i18n::Lang>> = const { Cell::new(None) };
     static HWND_: Cell<isize> = const { Cell::new(0) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
     static ICONS: Cell<[isize; 2]> = const { Cell::new([0, 0]) };
@@ -245,7 +242,7 @@ mod win {
         d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         d.uCallbackMessage = WM_TRAY;
         d.hIcon = icon(s.recording) as _;
-        copy(&mut d.szTip, tooltip(s));
+        copy(&mut d.szTip, &tooltip(s));
         // SAFETY: a filled NOTIFYICONDATAW for our own window.
         unsafe {
             let ok = Shell_NotifyIconW(NIM_ADD, &d) != 0;
@@ -382,13 +379,16 @@ mod win {
     pub fn set_state(s: State) {
         let old = STATE.with(|c| c.replace(s));
         let h = hwnd();
-        if h.is_null() || old.recording == s.recording {
+        // The tooltip is written in the interface language: it is set again when that changes.
+        let lang = folio_i18n::lang();
+        let lang_changed = SHOWN_LANG.with(|c| c.replace(Some(lang))) != Some(lang);
+        if h.is_null() || (old.recording == s.recording && !lang_changed) {
             return;
         }
         let mut d = data(h);
         d.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         d.hIcon = icon(s.recording) as _;
-        copy(&mut d.szTip, tooltip(s));
+        copy(&mut d.szTip, &tooltip(s));
         // SAFETY: our own icon.
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
     }
@@ -584,7 +584,7 @@ pub mod window {
         {
             let (tx, rx) = futures::channel::oneshot::channel();
             show(native, main, cx);
-            let answer = main.update(cx, |_, w, cx| w.prompt(gpui::PromptLevel::Warning, &text, None, &["Sí", "No"], cx)).ok();
+            let answer = main.update(cx, |_, w, cx| w.prompt(gpui::PromptLevel::Warning, &text, None, &[folio_i18n::tr_static!("common-yes"), folio_i18n::tr_static!("common-no")], cx)).ok();
             cx.spawn(async move |_| {
                 let yes = match answer {
                     Some(a) => a.await.ok() == Some(0),
@@ -716,7 +716,7 @@ mod other {
 
     thread_local! {
         static ICON: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
-        static SHOWN: Cell<Option<State>> = const { Cell::new(None) };
+        static SHOWN: Cell<Option<(State, folio_i18n::Lang)>> = const { Cell::new(None) };
     }
 
     /// Queue a command from any thread (the tray's handlers, `instance.rs`'s listener).
@@ -762,7 +762,7 @@ mod other {
         match built {
             Ok(t) => {
                 ICON.with(|c| *c.borrow_mut() = Some(t));
-                SHOWN.with(|c| c.set(Some(s)));
+                SHOWN.with(|c| c.set(Some((s, folio_i18n::lang()))));
                 crate::diag::info("tray: icon created", &[]);
             }
             Err(e) => crate::diag::error("tray: could not create the tray icon", &[("error", crate::diag::text(&e))]),
@@ -771,7 +771,9 @@ mod other {
     }
 
     pub fn set_state(s: State) {
-        if SHOWN.with(|c| c.get()) == Some(s) {
+        // Rebuilt when the state or the interface language changes (the menu is built once, in words).
+        let lang = folio_i18n::lang();
+        if SHOWN.with(|c| c.get()) == Some((s, lang)) {
             return;
         }
         ICON.with(|c| {
@@ -779,7 +781,7 @@ mod other {
                 let _ = t.set_menu(Some(Box::new(menu(s))));
                 let _ = t.set_icon(icon(s.recording));
                 let _ = t.set_tooltip(Some(tooltip(s)));
-                SHOWN.with(|c| c.set(Some(s)));
+                SHOWN.with(|c| c.set(Some((s, lang))));
             }
         });
     }
@@ -826,7 +828,7 @@ mod other {
             let mut n = notify_rust::Notification::new();
             n.summary(&t).body(&b).appname(crate::theme::app_name());
             #[cfg(not(target_os = "macos"))]
-            n.action("default", "Abrir Folio");
+            n.action("default", &folio_i18n::tr!("shell-tray-open"));
             match n.show() {
                 #[cfg(not(target_os = "macos"))]
                 Ok(h) => h.wait_for_action(|a| {

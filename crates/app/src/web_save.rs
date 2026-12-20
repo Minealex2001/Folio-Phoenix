@@ -3,6 +3,7 @@
 //! `folio-interop`'s reader (the one Quill and MCP use); the pictures are downloaded into the notebook's
 //! attachments (encrypted with it when it is). The log gets sizes and counts, never the address, title or text.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -42,9 +43,9 @@ pub fn save_web_page(writer: &WriterHandle, parent: Option<&str>, url: &str, can
     let (n_img, words) = (images.len(), art.words);
     let parent = parent.map(str::to_string);
     let rx = writer.run_job("web_save", move |store| build_page(store, parent.as_deref(), &art, &images, today_ms()));
-    let saved = rx.recv_timeout(WAIT).map_err(|_| "Se agotó el tiempo guardando la página.".to_string())?.map_err(|e| {
+    let saved = rx.recv_timeout(WAIT).map_err(|_| folio_i18n::tr!("views-web-timeout").to_string())?.map_err(|e| {
         crate::diag::warn("web_save: could not write the page", &[("error", crate::diag::text(&e))]);
-        "No se pudo guardar la página en la libreta.".to_string()
+        folio_i18n::tr!("views-web-err-save").to_string()
     })?;
     crate::diag::info("web_save: page saved", &[("images", n_img.into()), ("words", words.into()), ("ms", (started.elapsed().as_millis() as u64).into())]);
     Ok(saved)
@@ -57,7 +58,7 @@ fn today_ms() -> i64 {
 
 /// Make the page in `store`. `images`: downloaded bytes by the address the Markdown uses. `day_ms`: today (UTC midnight).
 pub(crate) fn build_page(store: &mut Store, parent: Option<&str>, art: &Article, images: &HashMap<String, Vec<u8>>, day_ms: i64) -> Result<Saved> {
-    let title = [art.title.trim(), art.site.trim()].into_iter().find(|t| !t.is_empty()).unwrap_or("Página web").to_string();
+    let title = [art.title.trim(), art.site.trim()].into_iter().find(|t| !t.is_empty()).unwrap_or(&folio_i18n::tr!("views-web-default-title")).to_string();
     let mut blocks = folio_interop::markdown_to_blocks(&art.markdown);
     let page = store.create_page(parent, &title)?;
     let r = (|| -> Result<()> {
@@ -99,8 +100,8 @@ pub(crate) fn build_page(store: &mut Store, parent: Option<&str>, art: &Article,
             store.add_attachment_ref(&hash, &page.id, &ids[i])?;
         }
         let props = json!([
-            { "id": "web-source", "name": "Fuente", "type": "url", "value": art.url },
-            { "id": "web-saved", "name": "Guardada", "type": "date", "value": day_ms },
+            { "id": "web-source", "name": folio_i18n::tr!("views-web-prop-source"), "type": "url", "value": art.url },
+            { "id": "web-saved", "name": folio_i18n::tr!("views-web-prop-saved"), "type": "date", "value": day_ms },
         ]);
         store.set_page_field(&page.id, "properties", Some(props))?;
         let about = art.byline.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(art.site.trim());

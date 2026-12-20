@@ -7,8 +7,60 @@
 //! function or property, a missing parenthesis, a wrong number of arguments, a division by zero)
 //! instead of silently giving an empty value.
 
+use folio_i18n::tr;
 use super::model::{Database, Row};
 use super::value::{self, Ctx, DAY_MS, DateTime, days_from_civil, parse_date};
+
+/// The usage text of a function in the current language: the function names never change, only the
+/// words of its arguments («texto» → «text»).
+pub fn usage_text(usage: &str) -> String {
+    if folio_i18n::lang() == folio_i18n::Lang::Es {
+        return usage.to_string();
+    }
+    const WORDS: &[(&str, &str)] = &[
+        ("condición", "condition"),
+        ("sí", "then"),
+        ("no", "else"),
+        ("texto", "text"),
+        ("buscado", "search"),
+        ("decimales", "decimals"),
+        ("exponente", "exponent"),
+        ("inicio", "start"),
+        ("fin", "end"),
+        ("buscar", "find"),
+        ("poner", "replacement"),
+        ("desde", "from"),
+        ("hasta", "to"),
+        ("fecha", "date"),
+        ("unidad", "unit"),
+    ];
+    let mut out = String::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    let flush = |word: &mut String, out: &mut String| {
+        if !word.is_empty() {
+            match WORDS.iter().find(|(es, _)| es == word) {
+                Some((_, en)) => out.push_str(en),
+                None => out.push_str(word),
+            }
+            word.clear();
+        }
+    };
+    for ch in usage.chars() {
+        if ch == '"' {
+            flush(&mut word, &mut out);
+            quoted = !quoted;
+            out.push(ch);
+        } else if !quoted && ch.is_alphabetic() {
+            word.push(ch);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
 
 /// The functions, with their minimum and maximum number of arguments (`usize::MAX`: any).
 pub const FUNCTIONS: &[(&str, usize, usize, &str)] = &[
@@ -146,7 +198,7 @@ fn split_args(body: &str) -> Result<Vec<String>, String> {
                 ')' => {
                     depth -= 1;
                     if depth < 0 {
-                        return Err("Sobra un «)»".into());
+                        return Err(tr!("editor-db-fx-extra-paren"));
                     }
                 }
                 ',' if depth == 0 => {
@@ -160,10 +212,10 @@ fn split_args(body: &str) -> Result<Vec<String>, String> {
         cur.push(ch);
     }
     if quote {
-        return Err("Faltan las comillas de cierre".into());
+        return Err(tr!("editor-db-fx-open-quote"));
     }
     if depth != 0 {
-        return Err("Falta un «)»".into());
+        return Err(tr!("editor-db-fx-missing-paren"));
     }
     let tail = cur.trim();
     if !tail.is_empty() {
@@ -183,7 +235,7 @@ pub fn parse(src: &str) -> Result<Expr, String> {
 
 fn parse_depth(src: &str, depth: usize) -> Result<Expr, String> {
     if depth > 64 {
-        return Err("La fórmula está demasiado anidada".into());
+        return Err(tr!("editor-db-fx-too-nested"));
     }
     let s = src.trim();
     if s.is_empty() {
@@ -193,7 +245,7 @@ fn parse_depth(src: &str, depth: usize) -> Result<Expr, String> {
         return Ok(Expr::Str(s[1..s.len() - 1].to_string()));
     }
     if s.starts_with('"') {
-        return Err(if s.len() < 2 || !s.ends_with('"') { "Faltan las comillas de cierre".into() } else { format!("Texto mal escrito: {s}") });
+        return Err(if s.len() < 2 || !s.ends_with('"') { tr!("editor-db-fx-open-quote") } else { tr!("editor-db-fx-bad-text", text = s) });
     }
     if let Some(n) = value::parse_num(s) {
         return Ok(Expr::Num(n));
@@ -211,7 +263,7 @@ fn parse_depth(src: &str, depth: usize) -> Result<Expr, String> {
             return Ok(Expr::Call { name: lname, args, raw: s.to_string() });
         }
         if known && !s.ends_with(')') {
-            return Err(format!("Falta un «)» en {name}(…)"));
+            return Err(tr!("editor-db-fx-missing-paren-in", name = name));
         }
     }
     Ok(Expr::Prop(s.to_string()))
@@ -233,7 +285,7 @@ fn date_arg(v: &FVal) -> Result<Option<DateTime>, String> {
     if t.trim().is_empty() {
         return Ok(None);
     }
-    parse_date(&t).map(Some).ok_or_else(|| format!("Fecha no válida: «{t}»"))
+    parse_date(&t).map(Some).ok_or_else(|| tr!("editor-db-fx-bad-date", text = t.as_str()))
 }
 
 fn add_units(d: DateTime, n: i64, unit: &str) -> DateTime {
@@ -270,10 +322,10 @@ pub fn eval(e: &Expr, env: &Env) -> Result<FVal, String> {
                 if env.db.properties.iter().any(|p| p.name == *raw || p.id == *raw) {
                     return prop(raw, env);
                 }
-                return Err(format!("No existe la función «{name}»"));
+                return Err(tr!("editor-db-fx-no-function", name = name.as_str()));
             };
             if args.len() < min || args.len() > max {
-                return Err(format!("Uso: {usage}"));
+                return Err(tr!("editor-db-fx-usage", usage = usage_text(usage)));
             }
             let vals = args.iter().map(|a| eval(a, env)).collect::<Result<Vec<_>, _>>()?;
             call(name, &vals, env)
@@ -283,10 +335,10 @@ pub fn eval(e: &Expr, env: &Env) -> Result<FVal, String> {
 
 fn prop(name: &str, env: &Env) -> Result<FVal, String> {
     let Some(p) = env.db.properties.iter().find(|p| p.name == name || p.id == name) else {
-        return Err(format!("No existe la propiedad «{name}»"));
+        return Err(tr!("editor-db-fx-no-property", name = name));
     };
     if env.depth >= MAX_DEPTH {
-        return Err("Referencia circular".into());
+        return Err(tr!("editor-db-fx-circular"));
     }
     let v = super::query::resolve_depth(env.db, env.row, p, env.ctx, env.depth + 1)?;
     Ok(FVal::from_json(&v))
@@ -312,7 +364,7 @@ fn call(name: &str, a: &[FVal], env: &Env) -> Result<FVal, String> {
         "mul" => FVal::Num(n(0) * n(1)),
         "div" => {
             if n(1) == 0. {
-                return Err("División por cero".into());
+                return Err(tr!("editor-db-fx-div-zero"));
             }
             FVal::Num(n(0) / n(1))
         }
@@ -326,14 +378,14 @@ fn call(name: &str, a: &[FVal], env: &Env) -> Result<FVal, String> {
         "abs" => FVal::Num(n(0).abs()),
         "mod" => {
             if n(1) == 0. {
-                return Err("División por cero".into());
+                return Err(tr!("editor-db-fx-div-zero"));
             }
             FVal::Num(n(0).rem_euclid(n(1)))
         }
         "power" => {
             let r = n(0).powf(n(1));
             if !r.is_finite() {
-                return Err("El resultado no es un número".into());
+                return Err(tr!("editor-db-fx-not-number"));
             }
             FVal::Num(r)
         }
@@ -388,7 +440,7 @@ fn call(name: &str, a: &[FVal], env: &Env) -> Result<FVal, String> {
             }
             None => FVal::Empty,
         },
-        _ => return Err(format!("No existe la función «{name}»")),
+        _ => return Err(tr!("editor-db-fx-no-function", name = name)),
     })
 }
 

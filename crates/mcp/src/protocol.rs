@@ -291,8 +291,8 @@ fn approve(shared: &Shared, client: &ClientInfo) -> bool {
 }
 
 fn denied_message(client: &ClientInfo) -> String {
-    let who = if client.name.is_empty() { "esta app".to_string() } else { format!("«{}»", client.name) };
-    format!("El usuario de Folio no ha permitido que {who} use esta libreta. Apruébalo en Folio y vuelve a intentarlo.")
+    let who = if client.name.is_empty() { folio_i18n::tr!("net-mcp-denied-this-app") } else { format!("«{}»", client.name) };
+    folio_i18n::tr!("net-mcp-denied", who = who.as_str())
 }
 
 fn tool_json(t: &ToolDescriptor, with_title: bool) -> Value {

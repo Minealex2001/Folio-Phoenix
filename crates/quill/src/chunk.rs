@@ -146,6 +146,37 @@ pub fn day_es(day: i64) -> String {
     format!("{}, {d} de {} de {y}", WEEKDAYS_ES[weekday(day) as usize % 7], MONTHS_ES[(m as usize).clamp(1, 12) - 1])
 }
 
+/// [`day_es`] in the interface language («Monday, December 14, 2026» in English). What Quill's texts for the user and
+/// its instructions use; the index keeps [`day_es`] (it is data, and its hashes must not change with the language).
+pub fn day_loc(day: i64) -> String {
+    match folio_i18n::lang() {
+        folio_i18n::Lang::Es => day_es(day),
+        folio_i18n::Lang::En => {
+            const WD: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+            const MO: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+            let (y, m, d) = civil_from_days(day);
+            format!("{}, {} {d}, {y}", WD[weekday(day) as usize % 7], MO[(m as usize).clamp(1, 12) - 1])
+        }
+    }
+}
+
+/// [`date_es`] in the interface language («March 3, 2025» in English).
+pub fn date_loc(day: i64) -> String {
+    match folio_i18n::lang() {
+        folio_i18n::Lang::Es => date_es(day),
+        folio_i18n::Lang::En => {
+            const MO: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+            let (y, m, d) = civil_from_days(day);
+            format!("{} {d}, {y}", MO[(m as usize).clamp(1, 12) - 1])
+        }
+    }
+}
+
+/// A time of day as «a las 10:30» / «at 10:30» after a day.
+pub fn day_at_loc(day: i64, min: u32) -> String {
+    folio_i18n::tr!("quillcore-day-at", day = day_loc(day), time = hhmm(min))
+}
+
 /// Today (UTC) as days since 1970-01-01.
 pub fn today_utc() -> i64 {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);

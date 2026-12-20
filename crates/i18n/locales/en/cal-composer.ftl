@@ -1,0 +1,13 @@
+cal-composer-in-progress = In progress
+cal-composer-remove = Remove (the words go back into the title)
+cal-composer-edit-event = Edit event
+cal-composer-tab-event = Event
+cal-composer-tab-task = Task
+cal-composer-day = Day { $day }
+cal-composer-save = Save
+cal-composer-create-event = Create event
+cal-composer-create-task = Create task
+cal-composer-key-enter = Enter
+cal-composer-create-hint = create
+cal-composer-close-hint = close
+cal-composer-more = More options

@@ -28,29 +28,27 @@ fn blk(kind: &str, text: &str) -> Block {
 
 /// The starter texts (also how «Escribir la primera nota» knows new text from seeded text).
 fn starter(encrypted: bool) -> Vec<Block> {
-    let mut v = vec![blk("paragraph", "Esta es tu libreta. Escribe donde quieras: cada línea es un bloque y con / eliges qué tipo de bloque es (tarea, tabla, imagen, código…).")];
-    let mut done = blk("todo", "Crear mi libreta");
+    starter_in(folio_i18n::lang(), encrypted)
+}
+
+fn starter_in(lang: folio_i18n::Lang, encrypted: bool) -> Vec<Block> {
+    let t = |id: &str| folio_i18n::tr_in(lang, id, None);
+    let mut v = vec![blk("paragraph", &t("onb-start-intro"))];
+    let mut done = blk("todo", &t("onb-start-todo-create"));
     done.checked = Some(true);
     v.push(done);
-    for t in ["Escribir la primera nota de verdad", crate::wording::search_task()] {
-        let mut b = blk("todo", t);
+    for text in [t("onb-start-todo-write"), crate::wording::search_task().to_string()] {
+        let mut b = blk("todo", &text);
         b.checked = Some(false);
         v.push(b);
     }
-    let mut c = blk(
-        "callout",
-        if encrypted {
-            "Tus notas se quedan en este equipo, cifradas. Cuando Folio se bloquee, tu contraseña la vuelve a abrir."
-        } else {
-            "Tus notas se quedan en este equipo. Esta libreta no está cifrada: puedes cifrarla cuando quieras en Ajustes › Libreta y seguridad."
-        },
-    );
+    let mut c = blk("callout", &t(if encrypted { "onb-start-callout-encrypted" } else { "onb-start-callout-plain" }));
     c.extra.insert("icon".into(), "🌿".into());
     v.push(c);
-    v.push(blk("h2", "Por dónde seguir"));
-    v.push(blk("bullet", "Crea páginas nuevas desde la barra lateral, y enlázalas escribiendo [[ y su nombre."));
-    v.push(blk("bullet", "Una tarea con fecha aparece en Tareas y en el Calendario."));
-    v.push(blk("bullet", "En Reuniones, Folio graba y escribe lo que se dice, sin salir de este equipo."));
+    v.push(blk("h2", &t("onb-start-next")));
+    v.push(blk("bullet", &t("onb-start-bullet-pages")));
+    v.push(blk("bullet", &t("onb-start-bullet-tasks")));
+    v.push(blk("bullet", &t("onb-start-bullet-meetings")));
     v
 }
 
@@ -58,7 +56,7 @@ fn starter(encrypted: bool) -> Vec<Block> {
 pub fn seed(db: &Path, encrypted: bool) -> Result<()> {
     let mut st = crate::opener::open_reader(db)?;
     let Some(page) = st.page_tree()?.into_iter().next().map(|e| e.meta.id) else { return Ok(()) };
-    st.rename_page(&page, "Empieza aquí")?;
+    st.rename_page(&page, &folio_i18n::tr!("onb-start-title"))?;
     // The empty first block stays last: that is where the first note goes.
     let first = format!("{page}_b0");
     let mut last: Option<String> = None;
@@ -115,7 +113,7 @@ fn evaluate(db: &Path, searched: bool, meetings: bool) -> Result<Option<(Snapsho
     let encrypted = crate::keys::is_encrypted(db);
     let has_key = crate::keys::recovery_created_ms(db).is_some();
     snap.needs_key = encrypted && (!has_key || snap.done.iter().any(|d| d == "key"));
-    let seeded: Vec<String> = starter(encrypted).into_iter().map(|b| b.text).collect();
+    let seeded: Vec<String> = folio_i18n::Lang::ALL.into_iter().flat_map(|l| starter_in(l, encrypted)).map(|b| b.text).collect();
     let wrote = st.counts()?.pages > 1 || st.load_blocks(&snap.page)?.iter().any(|b| !b.text.trim().is_empty() && !seeded.contains(&b.text));
     let today = crate::clock::Clock::now().today_iso();
     let task = st.tasks(folio_store::TaskFilter::All, &today, None)?.iter().any(|t| t.due.is_some());
@@ -125,13 +123,13 @@ fn evaluate(db: &Path, searched: bool, meetings: bool) -> Result<Option<(Snapsho
         items.push(Item { key, label, done: now || snap.done.iter().any(|d| d == key) });
     };
     if snap.needs_key {
-        push("key", "Guardar la clave de recuperación", has_key);
+        push("key", folio_i18n::tr_static!("onb-week-key"), has_key);
     }
-    push("write", "Escribir tu primera nota", wrote);
-    push("task", "Crear una tarea con fecha", task);
+    push("write", folio_i18n::tr_static!("onb-week-write"), wrote);
+    push("task", folio_i18n::tr_static!("onb-week-task"), task);
     push("search", search_label(), searched);
-    push("link", "Enlazar dos páginas con [[", link);
-    push("meetings", "Preparar Reuniones", meetings);
+    push("link", folio_i18n::tr_static!("onb-week-link"), link);
+    push("meetings", folio_i18n::tr_static!("onb-week-meetings"), meetings);
     let done: Vec<&str> = items.iter().filter(|i| i.done).map(|i| i.key).collect();
     if done.len() != snap.done.len() {
         let mut v = v.clone();
@@ -294,8 +292,8 @@ impl FolioApp {
             .items_center()
             .gap(t.space_2)
             .child(Icon::new(IconName::Leaf).size(t.icon_sm).color(t.accent_text))
-            .child(div().flex_1().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(if finished { "Ya tienes lo básico" } else { "Primera semana" }))
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("{done} de {total}")))
+            .child(div().flex_1().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(if finished { folio_i18n::tr!("onb-week-finished") } else { folio_i18n::tr!("onb-week-title") }))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("onb-week-progress", done = done, total = total)))
             .child(
                 folio_ui::tap("fw-close")
                     .flex()

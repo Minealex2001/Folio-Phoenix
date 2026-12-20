@@ -4,6 +4,7 @@
 //! capped. ZIPs at the top of an archive (Notion splits big exports into `…-Part-N.zip`) are
 //! extracted too, one level deep.
 
+use folio_i18n::tr;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::path::Path;
@@ -57,9 +58,9 @@ pub struct Stats {
 /// Extract `zip` into `dest` (which must exist and be empty).
 pub fn extract(zip: &Path, dest: &Path, limits: &Limits, progress: &Progress, notes: &mut Tally, nesting: usize, stats: &mut Stats) -> Result<()> {
     let f = File::open(zip)?;
-    let mut ar = zip::ZipArchive::new(f).map_err(|e| anyhow!("no es un ZIP válido: {e}"))?;
+    let mut ar = zip::ZipArchive::new(f).map_err(|e| anyhow!("{}", tr!("store-import-err-bad-zip", error = e.to_string())))?;
     if stats.entries + ar.len() > limits.max_files {
-        bail!("el ZIP tiene demasiados archivos (más de {})", limits.max_files);
+        bail!("{}", tr!("store-import-err-zip-many", max = limits.max_files));
     }
     progress.stage("Descomprimiendo", ar.len());
     for i in 0..ar.len() {
@@ -68,10 +69,10 @@ pub fn extract(zip: &Path, dest: &Path, limits: &Limits, progress: &Progress, no
         let name = e.name()?.into_owned();
         let parts = safe_parts(&name, limits)?;
         if e.encrypted() {
-            bail!("el ZIP está protegido con contraseña");
+            bail!("{}", tr!("store-import-err-zip-password"));
         }
         if e.is_symlink() {
-            notes.add("Enlaces simbólicos del ZIP no extraídos", Some(&name));
+            notes.add(&tr!("store-import-note-zip-symlinks"), Some(&name));
             continue;
         }
         if e.size() > limits.max_file_bytes {
@@ -94,14 +95,14 @@ pub fn extract(zip: &Path, dest: &Path, limits: &Limits, progress: &Progress, no
         let mut out = match OpenOptions::new().write(true).create_new(true).open(&p) {
             Ok(f) => f,
             Err(_) => {
-                notes.add("Archivos repetidos en el ZIP (se conserva el primero)", Some(&name));
+                notes.add(&tr!("store-import-note-zip-dupes"), Some(&name));
                 continue;
             }
         };
         let room = (limits.max_total_bytes - stats.bytes).min(limits.max_file_bytes);
         let n = std::io::copy(&mut (&mut e).take(room + 1), &mut out)?;
         if n > room {
-            bail!("el ZIP descomprimido supera el límite de tamaño ({} MiB)", limits.max_total_bytes / (1024 * 1024));
+            bail!("{}", tr!("store-import-err-zip-size", mib = limits.max_total_bytes / (1024 * 1024)));
         }
         stats.bytes += n;
         stats.entries += 1;
@@ -130,7 +131,7 @@ pub fn extract(zip: &Path, dest: &Path, limits: &Limits, progress: &Progress, no
 /// (Notion's `…-Part-N.zip`). A single top folder is the root, as in the importer. Unreadable inner ZIPs add
 /// nothing.
 pub fn names(zip: &Path, limits: &Limits) -> Result<Vec<(Vec<String>, FileKind)>> {
-    let mut ar = zip::ZipArchive::new(File::open(zip)?).map_err(|e| anyhow!("no es un ZIP válido: {e}"))?;
+    let mut ar = zip::ZipArchive::new(File::open(zip)?).map_err(|e| anyhow!("{}", tr!("store-import-err-bad-zip", error = e.to_string())))?;
     let mut out: Vec<Vec<String>> = Vec::new();
     let push = |name: &str, out: &mut Vec<Vec<String>>| -> Result<()> {
         if name.ends_with(['/', '\\']) {
@@ -142,7 +143,7 @@ pub fn names(zip: &Path, limits: &Limits) -> Result<Vec<(Vec<String>, FileKind)>
             out.push(p);
         }
         if out.len() > limits.max_files {
-            bail!("el ZIP tiene demasiados archivos (más de {})", limits.max_files);
+            bail!("{}", tr!("store-import-err-zip-many", max = limits.max_files));
         }
         Ok(())
     };

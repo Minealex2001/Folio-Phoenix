@@ -38,6 +38,11 @@ pub const PROPERTY_VISIBILITY: &[&str] = &["always", "hideEmpty", "hidden"];
 /// Default options of a new «Estado» property.
 pub const DEFAULT_STATUS: &[&str] = &["Sin empezar", "En curso", "Hecho"];
 
+/// [`DEFAULT_STATUS`] in the current language: use it to create a new «Estado» property.
+pub fn default_status() -> Vec<String> {
+    ["store-default-status-todo", "store-default-status-doing", "store-default-status-done"].iter().map(|id| folio_i18n::tr(id)).collect()
+}
+
 fn check(key: &str, v: &Value) -> Result<()> {
     let ok = match key {
         "description" => v.is_string(),

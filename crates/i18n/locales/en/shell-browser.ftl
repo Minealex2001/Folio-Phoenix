@@ -1,0 +1,12 @@
+shell-browser-filter-placeholder = Find a search engine…
+shell-browser-more = More search engines
+shell-browser-more-summary = Europe, regional, with AI
+shell-browser-none-found = No search engine has that name.
+shell-browser-more-note = European, regional and AI-answer search engines.
+shell-browser-choose = Choose…
+shell-browser-server-address = The address of your SearXNG server.
+shell-browser-server-invalid = Without a valid address (http or https), the “Search with SearXNG” button stays disabled.
+shell-browser-row-title = Search the web with
+shell-browser-row-detail = Quill's “Search with…” buttons open the search in your browser with this search engine. Folio doesn't see the results.
+shell-browser-section = Browser searches
+shell-browser-chosen = · chosen: { $name }

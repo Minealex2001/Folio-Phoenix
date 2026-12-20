@@ -1,0 +1,14 @@
+meet-engine-start-failed = Couldn’t start the audio engine ({ $error }).
+meet-engine-crashed-repeatedly = The audio engine closed several times in a row. The audio recorded up to { $time } was kept: Folio will offer to recover it.
+meet-engine-progress-chunks = { $done } of { $total } chunks
+meet-engine-separating-voices = Separating the voices on the call
+meet-engine-lanes = You and Others, by each voice’s track
+meet-engine-saving-audio = Saving the audio
+meet-engine-cannot-mute = The installed meeting engine can’t mute a track: it keeps recording. Update Folio.
+meet-engine-checking = Checking this computer…
+meet-engine-hardware-cpu = Processor · { $threads } threads for transcribing
+meet-engine-already-recording = A meeting is already being recorded.
+meet-engine-closed-at-start = The audio engine closed on start.
+meet-engine-untitled = Untitled meeting
+meet-engine-another-running = Another meeting is in progress.
+meet-engine-read-recording = Can’t read the recording: { $error }

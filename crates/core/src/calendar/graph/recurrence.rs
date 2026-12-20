@@ -9,6 +9,7 @@
 //! Only the properties a type needs are sent ("any property that you include that does not have a
 //! supported value would result in an error", recurrencepattern doc).
 
+use folio_i18n::tr;
 use serde_json::{Value, json};
 
 use crate::calendar::date::{civil_from_days, iso, weekday};
@@ -18,7 +19,7 @@ use crate::calendar::recur::{Freq, Rule, parse_rrule};
 const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
 fn unsupported() -> FetchError {
-    FetchError::new(FetchErrorKind::Config, "Outlook no admite esta forma de repetir el evento")
+    FetchError::new(FetchErrorKind::Config, tr!("cal-provider-graph-rrule"))
 }
 
 /// The first day of the week named by `WKST` (Monday when absent or unknown).

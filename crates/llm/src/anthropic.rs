@@ -360,7 +360,7 @@ impl StreamParser for AnthropicParser {
 
     fn finish(self: Box<Self>, eof_without_stop: bool) -> Result<Finished, LlmError> {
         if eof_without_stop {
-            return Err(self.who.cut_by(&"el flujo terminó sin el evento de fin"));
+            return Err(self.who.cut_by(&"the stream ended without the end event"));
         }
         let usage = (self.input.is_some() || self.output.is_some())
             .then(|| Usage { prompt_tokens: self.input.unwrap_or(0), completion_tokens: self.output.unwrap_or(0) });

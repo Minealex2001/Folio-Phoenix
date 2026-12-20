@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use folio_i18n::tr;
 use folio_llm::{CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, Egress, LlmError, ProviderKind};
 use serde_json::{Value, json};
 
@@ -94,8 +95,7 @@ impl Tally {
 
 /// A money amount the way people read it: two decimals, more when it is under a cent («0,0042»).
 fn money(a: f64) -> String {
-    let s = if a > 0. && a < 0.01 { format!("{a:.4}") } else { format!("{a:.2}") };
-    s.replace('.', ",")
+    folio_i18n::decimal(a, if a > 0. && a < 0.01 { 4 } else { 2 })
 }
 
 /// A cost said the way people read it: «3 créditos», «0,45 USD»; an estimate in dollars also in euros with the
@@ -108,7 +108,7 @@ pub fn cost_text(t: &Tally) -> Option<String> {
 /// while the day's rate is not known.
 pub fn cost_short(t: &Tally) -> Option<String> {
     match (t.cost_estimated, t.cost.get("USD"), super::prices::usd_per_eur().filter(|r| *r > 0.)) {
-        (true, Some(usd), Some(r)) => Some(format!("≈ {} €", money(usd / r))),
+        (true, Some(usd), Some(r)) => Some(tr!("quillset-usage-approx-eur", eur = money(usd / r))),
         _ => cost_text(t),
     }
 }
@@ -119,10 +119,10 @@ fn cost_label_with(cost: &BTreeMap<String, f64>, estimated: bool, usd_per_eur: O
         .map(|(c, a)| {
             let n = if (a.fract()).abs() < 1e-9 { format!("{a:.0}") } else { money(*a) };
             match c.to_ascii_lowercase().as_str() {
-                "credits" | "credit" => format!("{n} {}", if (*a - 1.).abs() < 1e-9 { "crédito" } else { "créditos" }),
+                "credits" | "credit" => tr!("quillset-usage-credits", count = if (*a - 1.).abs() < 1e-9 { 1 } else { 2 }, n = n.as_str()),
                 "usd" if estimated => match usd_per_eur.filter(|r| *r > 0.) {
-                    Some(r) => format!("≈ {} US$ · {} €", money(*a), money(a / r)),
-                    None => format!("≈ {} US$", money(*a)),
+                    Some(r) => tr!("quillset-usage-approx-both", usd = money(*a), eur = money(a / r)),
+                    None => tr!("quillset-usage-approx-usd", usd = money(*a)),
                 },
                 _ => format!("{n} {c}"),
             }

@@ -15,6 +15,7 @@
 //! Privacy: nothing read here is logged (titles, notes, places, attendees). Errors carry only the
 //! system's error code or a fixed text.
 
+use folio_i18n::tr;
 use std::sync::Arc;
 
 use folio_core::calendar::{
@@ -155,12 +156,19 @@ fn sys_error_value(e: &SysError) -> crate::diag::Value {
 }
 
 /// The message shown when the permission is missing.
-pub const NO_ACCESS: &str = "Folio no tiene permiso para leer el calendario del sistema";
+pub fn no_access() -> String {
+    tr!("cal-syscal-no-access")
+}
+
+/// Whether a stored error message is the «no permission» one, in either interface language.
+pub fn is_no_access(msg: &str) -> bool {
+    [folio_i18n::Lang::Es, folio_i18n::Lang::En].iter().any(|l| folio_i18n::tr_in(*l, "cal-syscal-no-access", None) == msg)
+}
 
 pub fn fetch_error(e: SysError) -> FetchError {
     match e {
-        SysError::NoAccess => FetchError::new(FetchErrorKind::Auth, NO_ACCESS),
-        SysError::CalendarGone => FetchError::new(FetchErrorKind::NotFound, "Este calendario ya no está en el sistema"),
+        SysError::NoAccess => FetchError::new(FetchErrorKind::Auth, no_access()),
+        SysError::CalendarGone => FetchError::new(FetchErrorKind::NotFound, tr!("cal-syscal-gone")),
         SysError::Failed(m) => FetchError::new(FetchErrorKind::Other, m),
     }
 }
@@ -192,8 +200,8 @@ fn backend_word() -> &'static str {
 pub fn access_error(a: &Access) -> Option<FetchError> {
     match a {
         Access::Granted => None,
-        Access::NotAsked | Access::Denied => Some(FetchError::new(FetchErrorKind::Auth, NO_ACCESS)),
-        Access::Restricted => Some(FetchError::new(FetchErrorKind::Auth, "Una directiva de este equipo no deja dar acceso al calendario")),
+        Access::NotAsked | Access::Denied => Some(FetchError::new(FetchErrorKind::Auth, no_access())),
+        Access::Restricted => Some(FetchError::new(FetchErrorKind::Auth, tr!("cal-syscal-restricted"))),
         Access::Unavailable(m) => Some(FetchError::new(FetchErrorKind::Config, m.clone())),
     }
 }
@@ -225,13 +233,13 @@ impl CalendarProvider for SystemProvider {
         PROVIDER
     }
     fn label(&self) -> &'static str {
-        "Calendario del sistema"
+        folio_i18n::tr_static!("cal-syscal-label")
     }
     fn validate(&self, _config: &serde_json::Value) -> Result<(), FetchError> {
         Ok(())
     }
     fn fetch(&self, _source: &Source) -> Result<Fetched, FetchError> {
-        Err(FetchError::new(FetchErrorKind::Config, "El calendario del sistema se lee como cuenta"))
+        Err(FetchError::new(FetchErrorKind::Config, tr!("cal-syscal-as-account")))
     }
     fn capabilities(&self) -> Caps {
         Caps { accounts: true, ..Caps::default() }
@@ -368,7 +376,7 @@ impl Fake {
             "granted" => Access::Granted,
             "denied" => Access::Denied,
             "restricted" => Access::Restricted,
-            "unavailable" => Access::Unavailable("No hay calendario del sistema en este equipo".into()),
+            "unavailable" => Access::Unavailable(tr!("cal-syscal-none-here")),
             _ => Access::NotAsked,
         }
     }

@@ -1,6 +1,7 @@
 //! The row sheet: a panel on the right with every property of one row, editable in place
 //! (text in place, the same choosers as the table for the rest).
 
+use folio_i18n::tr;
 use folio_core::database::PropType;
 use folio_ui::motion::{Edge, present};
 use folio_ui::{Icon, IconName, Tokens};
@@ -45,7 +46,7 @@ impl DatabaseView {
                         .text_size(t.text_sm)
                         .when(!locked && !computed, |d| d.cursor_pointer().hover(|s| s.bg(t.surface_hover)))
                         .child(if empty && p.ty != PropType::Checkbox {
-                            div().text_color(t.text_faint).child(if computed { "—" } else { "Vacío" }).into_any_element()
+                            div().text_color(t.text_faint).child(if computed { "—".to_string() } else { tr!("editor-db-ui-emptyx") }).into_any_element()
                         } else {
                             cells::cell_view(t, db, row, p, self.ctx, true, false)
                         })
@@ -65,7 +66,7 @@ impl DatabaseView {
             let link = row.values.get(&p.id).and_then(|v| super::media::cell_link(p, v)).filter(|_| editing_none(&self.edit, &rid, &p.id));
             let opener = link.map(|_| {
                 let (lr, lp) = (rid.clone(), p.id.clone());
-                div().flex_none().h(px(28.)).flex().items_center().child(cells::open_button(t, SharedString::from(format!("db-so-{}", p.id)), "Abrir").on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                div().flex_none().h(px(28.)).flex().items_center().child(cells::open_button(t, SharedString::from(format!("db-so-{}", p.id)), &tr!("editor-db-ui-open")).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_link(&lr, &lp, false, cx);
                 })))
@@ -100,9 +101,9 @@ impl DatabaseView {
             .items_center()
             .gap(t.space_1)
             .p(t.space_3)
-            .child(div().flex_1().min_w_0().truncate().text_size(t.text_lg).font_weight(FontWeight::SEMIBOLD).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { format!("Sin {}", title_prop.name.to_lowercase()) } else { title })))
+            .child(div().flex_1().min_w_0().truncate().text_size(t.text_lg).font_weight(FontWeight::SEMIBOLD).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { folio_i18n::tr!("editor-db-no-prop", name = title_prop.name.to_lowercase()) } else { title })))
             .when_some(page, |d, page| {
-                d.child(ui::tool(t, "db-sheet-page", IconName::FileText, Some("Abrir página".into()), false).on_click(cx.listener(move |this, _, _, cx| {
+                d.child(ui::tool(t, "db-sheet-page", IconName::FileText, Some(tr!("editor-db-ui-open-page").into()), false).on_click(cx.listener(move |this, _, _, cx| {
                     this.commit_edit(cx);
                     this.open_address(&format!("folio://open/{page}"), false, cx);
                 })))

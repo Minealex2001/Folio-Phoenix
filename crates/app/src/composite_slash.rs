@@ -3,6 +3,7 @@
 //! at the start of an inner block or after a space it opens under the caret; arrows move, Enter or
 //! Tab converts, Esc closes, a click on an entry converts without taking the focus from the editor.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -222,7 +223,7 @@ impl CompositeView {
         self.slash_last_sel = selected;
         let mut menu = Menu::new().width(t.menu_width + t.space_8);
         if items.is_empty() {
-            menu = menu.entry(MenuLabel::new("Sin resultados"));
+            menu = menu.entry(MenuLabel::new(tr!("editor-blocks-no-results")));
         } else {
             for i in slash::window(items.len(), selected, 9) {
                 let it = items[i];

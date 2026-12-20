@@ -2,6 +2,7 @@
 //! The blocks are read on the background executor and drawn with the same read-only blocks the
 //! version history uses; the first `PREVIEW_BLOCKS` are shown, the page itself shows the rest.
 
+use folio_i18n::tr;
 use std::path::PathBuf;
 
 use folio_ui::prelude::*;
@@ -67,7 +68,7 @@ impl PagePreview {
         });
         Self {
             page_id,
-            title: if title.trim().is_empty() { "Sin título".into() } else { title.into() },
+            title: if title.trim().is_empty() { folio_i18n::tr!("common-untitled").into() } else { title.into() },
             emoji: emoji.filter(|e| !e.trim().is_empty()),
             trail: trail.into(),
             docs: None,
@@ -115,12 +116,12 @@ impl Render for PagePreview {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(SharedString::from(format!("VISTA PREVIA · {}", self.trail.to_uppercase()))),
+                            .child(SharedString::from(tr!("views-graph-preview-title", trail = self.trail.to_uppercase()))),
                     )
                     .child(
                         IconButton::new("gp-close", IconName::X)
                             .sm()
-                            .tooltip("Cerrar la vista previa (Esc)")
+                            .tooltip(folio_i18n::tr_static!("views-graph-close-preview"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Close))),
                     ),
             )
@@ -144,20 +145,20 @@ impl Render for PagePreview {
             )
             .child(
                 div().flex().items_center().gap(t.space_2).child(
-                    Button::new("gp-open", "Abrir página")
+                    Button::new("gp-open", folio_i18n::tr_static!("views-graph-open-page-btn"))
                         .primary()
                         .sm()
                         .trailing_icon(IconName::ArrowUpRight)
-                        .tooltip("Abrir la página para editarla (Enter)")
+                        .tooltip(folio_i18n::tr_static!("views-graph-open-page-tip"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Open))),
                 ),
             );
         let body: AnyElement = if let Some(e) = &self.error {
-            div().p(t.space_4).text_size(t.text_sm).text_color(t.danger_text).child(format!("No se pudo leer la página: {e}")).into_any_element()
+            div().p(t.space_4).text_size(t.text_sm).text_color(t.danger_text).child(tr!("views-graph-err-page", error = e.to_string())).into_any_element()
         } else if let Some(docs) = &self.docs {
             let theme = cx.global::<Theme>();
             if docs.is_empty() || docs.iter().all(|d| d.display().trim().is_empty()) {
-                div().p(t.space_4).text_size(t.text_sm).text_color(t.text_faint).child("Esta página está vacía.").into_any_element()
+                div().p(t.space_4).text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("views-graph-page-empty")).into_any_element()
             } else {
                 let mut col = div().w_full().flex().flex_col().px(t.space_4).py(t.space_3);
                 for d in docs {
@@ -169,7 +170,7 @@ impl Render for PagePreview {
                             .pt(t.space_3)
                             .text_size(t.text_xs)
                             .text_color(t.text_faint)
-                            .child(format!("Se muestran {} de {} bloques. Abre la página para verla entera.", docs.len(), self.total)),
+                            .child(tr!("views-graph-shown-blocks", shown = docs.len(), total = self.total)),
                     );
                 }
                 col.into_any_element()
@@ -181,7 +182,7 @@ impl Render for PagePreview {
                 .flex_col()
                 .gap(t.space_2_5)
                 .child(ProgressBar::new(0.35).animated("gp-loading"))
-                .child(div().text_size(t.text_sm).text_color(t.text_faint).child("Cargando la página…"))
+                .child(div().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("views-graph-loading-page")))
                 .into_any_element()
         };
         div()

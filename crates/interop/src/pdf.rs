@@ -3,6 +3,7 @@
 //! embedded pictures. Light paper. Characters the fonts lack (emoji, CJK) are left out and counted.
 
 use folio_core::{Block, parse_inline};
+use folio_i18n::tr;
 use printpdf::{
     Actions, Color, Destination, PdfFontHandle, FontId, LinePoint, LinkAnnotation, Mm, Op, PaintMode, ParsedFont, PdfDocument, PdfPage, PdfSaveOptions,
     Point, Polygon, PolygonRing, Pt, RawImage, Rect, Rgb, TextItem, TextRenderingMode, WindingOrder, XObjectTransform,
@@ -34,7 +35,7 @@ pub struct Fonts {
 impl Fonts {
     pub fn load() -> anyhow::Result<Self> {
         let mut w = Vec::new();
-        let p = |b: &[u8], w: &mut Vec<_>| ParsedFont::from_bytes(b, 0, w).ok_or_else(|| anyhow::anyhow!("no se pudo leer una fuente"));
+        let p = |b: &[u8], w: &mut Vec<_>| ParsedFont::from_bytes(b, 0, w).ok_or_else(|| anyhow::anyhow!("{}", tr!("store-export-pdf-font")));
         Ok(Self { faces: [p(INTER, &mut w)?, p(INTER_I, &mut w)?, p(SERIF, &mut w)?] })
     }
 }
@@ -423,7 +424,8 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
     let mut doc = PdfDocument::new(title);
     let ids = [doc.add_font(&fonts.faces[0]), doc.add_font(&fonts.faces[1]), doc.add_font(&fonts.faces[2])];
     let mut w = Writer { fonts, ids, pages: Vec::new(), ops: Vec::new(), y: TOP, doc: &mut doc, missing: 0, anchors: HashMap::new(), jumps: Vec::new() };
-    let t = if title.trim().is_empty() { "Sin título" } else { title };
+    let untitled = tr!("common-untitled");
+    let t = if title.trim().is_empty() { untitled.as_str() } else { title };
     w.para(vec![(t.to_string(), style(Face::Serif, 24.0, INK))], LEFT, 32.0, None, false);
     w.y -= 10.0;
     blocks_pdf(&mut w, blocks, links, 0.0);
@@ -444,11 +446,11 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
         PdfPage::new(Mm(210.0), Mm(297.0), all)
     }).collect();
     if missing > 0 {
-        links.notes.add("PDF: caracteres sin glifo en las fuentes (emoji, CJK) omitidos", None);
+        links.notes.add(&folio_i18n::tr!("store-export-note-pdf-glyphs"), None);
     }
     let mut warnings = Vec::new();
     let bytes = doc.with_pages(pages).save(&PdfSaveOptions::default(), &mut warnings);
-    anyhow::ensure!(bytes.starts_with(b"%PDF"), "no se pudo generar el PDF");
+    anyhow::ensure!(bytes.starts_with(b"%PDF"), "{}", tr!("store-export-pdf-failed"));
     Ok(bytes)
 }
 
@@ -465,7 +467,7 @@ fn composite_pdf(w: &mut Writer, b: &Block, links: &mut PageLinks, x0: f32) {
         let c = Columns::load(&b.text, &mut String::new);
         let n = c.columns.len();
         for (i, col) in c.columns.iter().enumerate() {
-            label(w, format!("Columna {} de {n}", i + 1));
+            label(w, tr!("store-export-column", index = i + 1, total = n));
             blocks_pdf(w, &col.blocks, links, x0 - LEFT + 12.0);
         }
         return;
@@ -474,7 +476,7 @@ fn composite_pdf(w: &mut Writer, b: &Block, links: &mut PageLinks, x0: f32) {
     let mut st = style(Face::Sans, BODY, ACCENT);
     st.bold = true;
     w.y -= 3.0;
-    w.para(vec![(t.shown_label().to_string(), st), ("  · botón de plantilla".into(), style(Face::Sans, BODY * 0.85, FAINT))], x0, lh, Some(SOFT), false);
+    w.para(vec![(t.shown_label().to_string(), st), (format!("  · {}", tr!("store-export-template-button")), style(Face::Sans, BODY * 0.85, FAINT))], x0, lh, Some(SOFT), false);
     blocks_pdf(w, &t.blocks, links, x0 - LEFT + 12.0);
 }
 
@@ -546,17 +548,17 @@ fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f
                 let g = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                 let done = g("status") == "done";
                 check(&mut *w, done);
-                let title = Some(g("title")).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Tarea sin título".into());
+                let title = Some(g("title")).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| tr!("store-export-task-untitled"));
                 let mut r = runs(&title, &if done { style(Face::Sans, BODY, FAINT) } else { body.clone() }, links);
                 let mut meta = Vec::new();
                 if !g("dueDate").is_empty() {
-                    meta.push(format!("vence {}", g("dueDate")));
+                    meta.push(tr!("store-export-task-due", date = g("dueDate")));
                 }
                 if !g("priority").is_empty() {
-                    meta.push(format!("prioridad {}", match g("priority").as_str() { "low" => "baja".to_string(), "medium" => "media".into(), "high" => "alta".into(), "urgent" => "urgente".into(), p => p.to_string() }));
+                    meta.push(tr!("store-export-task-priority", level = g("priority").as_str(), other = g("priority").as_str()));
                 }
                 if g("status") == "in_progress" {
-                    meta.push("en curso".into());
+                    meta.push(tr!("store-export-task-in-progress"));
                 }
                 if !meta.is_empty() {
                     r.push((format!("  {}", meta.join(" · ")), style(Face::Sans, BODY * 0.9, MUTED)));
@@ -647,7 +649,7 @@ fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f
                     if addr.starts_with("http") {
                         st.link = Some(addr.clone());
                     }
-                    w.para(vec![(format!("Imagen: {addr}"), st)], x0, lh, None, false);
+                    w.para(vec![(tr!("store-export-image-link", address = addr.as_str()), st)], x0, lh, None, false);
                 }
                 if !cap.trim().is_empty() {
                     w.para(vec![(cap, style(Face::Italic, BODY * 0.9, MUTED))], x0, lh, None, false);
@@ -658,7 +660,7 @@ fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f
                 let name = if b.text.trim().is_empty() { url.rsplit('/').next().unwrap_or("archivo").to_string() } else { b.text.trim().to_string() };
                 let mut st = style(Face::Sans, BODY, ACCENT);
                 st.link = links.asset(&url).map(|p| crate::names::encode_path(&p));
-                w.para(vec![(format!("Archivo: {name}"), st)], x0, lh, Some(SOFT), false);
+                w.para(vec![(tr!("store-export-file", name = name.as_str()), st)], x0, lh, Some(SOFT), false);
             }
             "bookmark" | "embed" => {
                 let url = s(b, "url").to_string();
@@ -696,21 +698,21 @@ fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f
                 let mut head = style(Face::Sans, BODY, INK);
                 head.bold = true;
                 w.y -= 4.0;
-                w.para(vec![("Archivos de Drive".into(), head)], x0, lh, Some(SOFT), false);
+                w.para(vec![(tr!("store-export-drive-title"), head)], x0, lh, Some(SOFT), false);
                 match tree(&b.text) {
-                    Some(nodes) if nodes.is_empty() => w.para(vec![("Vacío".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
+                    Some(nodes) if nodes.is_empty() => w.para(vec![(tr!("store-export-empty"), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
                     Some(nodes) => walk(w, &nodes, 0, x0, lh, links),
-                    None => w.para(vec![("(datos del bloque no legibles)".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
+                    None => w.para(vec![(tr!("store-export-drive-unreadable"), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
                 }
             }
             "column_list" | "template_button" => composite_pdf(w, b, links, x0),
-            "kanban" => w.para(vec![("Tablero Kanban: sus tarjetas son las tareas de esta página.".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
+            "kanban" => w.para(vec![(tr!("store-export-kanban-note"), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
             "meeting_note" => {
                 let mut st = style(Face::Serif, 13.0, INK);
                 st.bold = true;
                 let t = s(b, "meetingNoteTitle");
                 w.y -= 6.0;
-                w.para(vec![(if t.is_empty() { "Reunión".into() } else { format!("Reunión: {t}") }, st)], x0, 18.0, None, false);
+                w.para(vec![(if t.is_empty() { tr!("store-export-meeting") } else { tr!("store-export-meeting-titled", title = t) }, st)], x0, 18.0, None, false);
                 if let Some(n) = b.extra.get("meetingNoteSummary").and_then(|v| v.get("narrative")).and_then(Value::as_str).filter(|n| !n.trim().is_empty()) {
                     w.para(vec![(n.to_string(), body.clone())], x0, lh, None, false);
                 }

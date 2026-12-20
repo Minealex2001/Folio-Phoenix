@@ -126,11 +126,11 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
             }
             Command::Start(a) => {
                 if run.busy.load(Ordering::SeqCst) {
-                    emit(Event::Failed { kind: ProblemKind::Unexpected, message: "Ya hay una grabación en marcha.".into() });
+                    emit(Event::Failed { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-already-recording") });
                     continue;
                 }
                 if !a.model.is_file() {
-                    emit(Event::Failed { kind: ProblemKind::ModelMissing, message: format!("Falta el modelo {}", a.model.display()) });
+                    emit(Event::Failed { kind: ProblemKind::ModelMissing, message: folio_i18n::tr!("meet-lib-model-missing", path = a.model.display().to_string()) });
                     continue;
                 }
                 // the session owns the devices from here
@@ -175,7 +175,7 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
             }
             Command::Recover(a) => {
                 if run.busy.load(Ordering::SeqCst) {
-                    emit(Event::Failed { kind: ProblemKind::Unexpected, message: "Ya hay una grabación en marcha.".into() });
+                    emit(Event::Failed { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-already-recording") });
                     continue;
                 }
                 let loader = (backend.loader)(a.model.clone(), a.gpu);

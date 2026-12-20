@@ -209,3 +209,28 @@ fn an_unregistered_block_round_trips_untouched() {
     assert!(block.extra.contains_key("issue"));
     assert_eq!(crate::block_to_canonical_json(&block), line);
 }
+
+#[test]
+fn the_catalogue_speaks_each_language_and_searches_in_both() {
+    let en = Registry::with_builtins_in(folio_i18n::Lang::En);
+    let es = Registry::with_builtins_in(folio_i18n::Lang::Es);
+    assert_eq!(en.command("folio.command.h1").map(|c| c.label.as_str()), Some("Heading 1"));
+    assert_eq!(es.command("folio.command.h1").map(|c| c.label.as_str()), Some("Título 1"));
+    assert_eq!(en.block_type("kanban").map(|b| b.label.as_str()), Some("Kanban board"));
+    assert_eq!(en.exporters().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["Markdown", "HTML", "PDF"]);
+    // The same commands, in the same order, whatever the language.
+    assert_eq!(en.commands().map(|c| c.id.as_str()).collect::<Vec<_>>(), es.commands().map(|c| c.id.as_str()).collect::<Vec<_>>());
+    // Typing the other language's word still finds the command.
+    let kw = |r: &Registry| r.command("folio.command.bullet").unwrap().keywords.clone();
+    assert!(kw(&en).iter().any(|w| w == "viñetas" || w == "vinetas") && kw(&en).iter().any(|w| w == "bulleted"));
+    assert!(kw(&es).iter().any(|w| w == "bulleted"));
+    // Every message the catalogue needs exists in both languages.
+    for r in [&en, &es] {
+        for b in r.block_types() {
+            assert!(!b.label.starts_with("shell-ext-") && !b.description.starts_with("shell-ext-"), "{}", b.id);
+        }
+        for c in r.commands() {
+            assert!(!c.label.starts_with("shell-ext-") && !c.hint.starts_with("shell-ext-"), "{}", c.id);
+        }
+    }
+}

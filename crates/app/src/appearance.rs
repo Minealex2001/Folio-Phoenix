@@ -21,13 +21,27 @@ pub const SCALE_MAX: f32 = 1.45;
 /// The size steps of the picker: label and factor.
 pub const SCALES: [(&str, f32); 4] = [("S", 0.85), ("M", 1.0), ("L", 1.15), ("XL", 1.3)];
 
-/// Text colour roles of the picker: stored name and Spanish label.
-pub const TEXT_ROLES: [(&str, &str); 5] =
-    [("subtle", "Suave"), ("primary", "Principal"), ("secondary", "Secundario"), ("tertiary", "Terciario"), ("error", "Error")];
+/// Text colour roles of the picker: stored name and label in the current language.
+pub fn text_roles() -> [(&'static str, &'static str); 5] {
+    [
+        ("subtle", folio_i18n::tr_static!("editor-blocks-role-subtle")),
+        ("primary", folio_i18n::tr_static!("editor-blocks-role-primary")),
+        ("secondary", folio_i18n::tr_static!("editor-blocks-role-secondary")),
+        ("tertiary", folio_i18n::tr_static!("editor-blocks-role-tertiary")),
+        ("error", folio_i18n::tr_static!("editor-blocks-role-error")),
+    ]
+}
 
 /// Background roles of the picker.
-pub const BG_ROLES: [(&str, &str); 5] =
-    [("surface", "Neutro"), ("primary", "Principal"), ("secondary", "Secundario"), ("tertiary", "Terciario"), ("error", "Error")];
+pub fn bg_roles() -> [(&'static str, &'static str); 5] {
+    [
+        ("surface", folio_i18n::tr_static!("editor-blocks-role-neutral")),
+        ("primary", folio_i18n::tr_static!("editor-blocks-role-primary")),
+        ("secondary", folio_i18n::tr_static!("editor-blocks-role-secondary")),
+        ("tertiary", folio_i18n::tr_static!("editor-blocks-role-tertiary")),
+        ("error", folio_i18n::tr_static!("editor-blocks-role-error")),
+    ]
+}
 
 /// What a block's `appearance` object says.
 #[derive(Clone, Debug, PartialEq)]

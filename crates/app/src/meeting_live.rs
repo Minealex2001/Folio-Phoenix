@@ -308,7 +308,7 @@ impl Live {
                     self.voices = VoicesStep::Pending;
                     if let Some(s) = self.steps.iter_mut().find(|s| s.step == Step::Voices) {
                         s.fraction = None;
-                        s.detail = "Comparando con las voces de esta libreta".into();
+                        s.detail = folio_i18n::tr!("meet-live-comparing-voices");
                     }
                 } else {
                     self.phase = Phase::Done;

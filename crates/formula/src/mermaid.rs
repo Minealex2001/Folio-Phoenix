@@ -1,5 +1,6 @@
 //! Mermaid with mermaid-rs-renderer: parse (with typed errors), lay out, write SVG in Folio's colours.
 
+use folio_i18n::tr;
 use mermaid_rs_renderer::{LayoutConfig, ParseError, Theme, compute_layout, parse_mermaid_strict, render_svg};
 
 use crate::{Lang, MAX_MERMAID_BYTES, MAX_MERMAID_LINES, Palette, Problem, ProblemKind, Rendered, Rgba};
@@ -112,20 +113,20 @@ pub fn diagram_keyword(src: &str) -> Option<&str> {
 fn spanish(e: &ParseError, src: &str) -> Problem {
     match e {
         ParseError::UnknownParticipant { name, line, .. } => {
-            Problem::new(ProblemKind::Syntax, format!("Participante o nodo «{name}» sin declarar")).at_line(src, *line, None)
+            Problem::new(ProblemKind::Syntax, tr!("editor-formula-err-mm-undeclared", name = name.as_str())).at_line(src, *line, None)
         }
-        ParseError::UnclosedSubgraph { opened_at } => Problem::new(ProblemKind::Syntax, "Falta el «end» de este bloque").at_line(src, *opened_at, None),
+        ParseError::UnclosedSubgraph { opened_at } => Problem::new(ProblemKind::Syntax, tr!("editor-formula-err-mm-end")).at_line(src, *opened_at, None),
         ParseError::UnexpectedToken { line, col, found, expected } => {
             let known = diagram_keyword(src).is_some_and(|k| DIAGRAM_TYPES.iter().any(|(t, _)| t.eq_ignore_ascii_case(k)));
             if !known && *line <= 1 {
                 let k = diagram_keyword(src).unwrap_or("");
-                return Problem::new(ProblemKind::Unsupported, format!("Tipo de diagrama desconocido o no admitido: «{k}»")).at_line(src, 1, None);
+                return Problem::new(ProblemKind::Unsupported, tr!("editor-formula-err-mm-unknown-type", kind = k)).at_line(src, 1, None);
             }
-            let p = Problem::new(ProblemKind::Syntax, format!("Inesperado «{found}»: se esperaba {expected}"));
+            let p = Problem::new(ProblemKind::Syntax, tr!("editor-formula-err-mm-unexpected", found = found.to_string(), expected = expected.to_string()));
             if *line <= 1 && *col <= 1 { p } else { p.at_line(src, *line, Some(*col)) }
         }
         ParseError::InvalidDirective { line, col, directive, reason } => {
-            Problem::new(ProblemKind::Syntax, format!("Directiva «{directive}» no válida: {reason}")).at_line(src, *line, Some(*col))
+            Problem::new(ProblemKind::Syntax, tr!("editor-formula-err-mm-directive", directive = directive.to_string(), reason = reason.to_string())).at_line(src, *line, Some(*col))
         }
         other => Problem::new(ProblemKind::Syntax, other.to_string()),
     }
@@ -134,12 +135,12 @@ fn spanish(e: &ParseError, src: &str) -> Problem {
 pub(crate) fn render(src: &str, pal: &Palette) -> Result<Rendered, Problem> {
     let src = crate::clean_source(Lang::Mermaid, src);
     if src.trim().is_empty() {
-        return Err(Problem::new(ProblemKind::Empty, "Diagrama vacío: escribe código Mermaid"));
+        return Err(Problem::new(ProblemKind::Empty, tr!("editor-formula-err-mm-empty")));
     }
     if src.len() > MAX_MERMAID_BYTES || src.lines().count() > MAX_MERMAID_LINES {
         return Err(Problem::new(
             ProblemKind::TooBig,
-            format!("El diagrama es demasiado grande para dibujarlo (máximo {} KB y {} líneas)", MAX_MERMAID_BYTES / 1024, MAX_MERMAID_LINES),
+            tr!("editor-formula-err-mm-big", kb = (MAX_MERMAID_BYTES / 1024) as i64, lines = MAX_MERMAID_LINES as i64),
         ));
     }
     let parsed = parse_mermaid_strict(src).map_err(|e| spanish(&e, src))?;
@@ -147,7 +148,7 @@ pub(crate) fn render(src: &str, pal: &Palette) -> Result<Rendered, Problem> {
     let config = LayoutConfig::default();
     let layout = compute_layout(&parsed.graph, &theme, &config);
     let svg = render_svg(&layout, &theme, &config);
-    let (svg, w, h) = sized(svg).ok_or_else(|| Problem::new(ProblemKind::Crashed, "El diagrama salió sin tamaño"))?;
+    let (svg, w, h) = sized(svg).ok_or_else(|| Problem::new(ProblemKind::Crashed, tr!("editor-formula-err-mm-no-size")))?;
     Ok(Rendered { svg, width: w, height: h, baseline: None })
 }
 

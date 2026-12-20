@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use folio_i18n::tr;
 use folio_llm::ProviderKind;
 use folio_ui::motion::{spring_for, tween, tween_bool};
 use folio_ui::prelude::*;
@@ -49,7 +50,7 @@ pub fn k_label(n: u64) -> String {
     // tenths, rounded down (as the count goes up, «12,4K» never shows more than there is)
     fn tenths(n: u64, unit: u64, suffix: &str) -> String {
         let t = n / (unit / 10);
-        if t % 10 == 0 { format!("{}{suffix}", t / 10) } else { format!("{},{}{suffix}", t / 10, t % 10) }
+        if t % 10 == 0 { format!("{}{suffix}", t / 10) } else { format!("{}{}{}{suffix}", t / 10, folio_i18n::pick(',', '.'), t % 10) }
     }
     if n < 1000 {
         n.to_string()
@@ -155,11 +156,11 @@ pub(crate) fn price_note(t: &Tally, kind: ProviderKind) -> Option<String> {
         k => provider_short(k),
     };
     if t.cost_estimated {
-        let eur = if super::prices::usd_per_eur().is_some() { " Euros con el cambio del día del Banco Central Europeo." } else { "" };
-        let short = if t.unpriced { " Faltan algunas preguntas: el precio no se pudo leer entonces." } else { "" };
-        Some(format!("Tokens contados por Folio × el precio que publica {who} para el modelo, sin descuentos de caché ni lotes.{eur}{short}"))
+        let eur = if super::prices::usd_per_eur().is_some() { tr!("quillset-usageset-price-eur") } else { String::new() };
+        let short = if t.unpriced { tr!("quillset-usageset-price-short") } else { String::new() };
+        Some(tr!("quillset-usageset-price-note", who = who, eur = eur.as_str(), short = short.as_str()))
     } else if t.unpriced && t.tokens() > 0 {
-        Some(format!("Sin estimación de gasto: no se pudo leer el precio que publica {who} para este modelo."))
+        Some(tr!("quillset-usageset-no-estimate", who = who))
     } else {
         None
     }
@@ -168,11 +169,11 @@ pub(crate) fn price_note(t: &Tally, kind: ProviderKind) -> Option<String> {
 /// «Cuenta de Folio en este equipo; no es la factura de Anthropic.»
 pub fn bill_note(kind: ProviderKind) -> String {
     if !kind.is_cloud() {
-        return "Cuenta de Folio en este equipo; no es la factura de nadie: todo ocurre en tu equipo.".into();
+        return tr!("quillset-usageset-bill-nobody");
     }
     match bill_of(kind) {
-        "" => "Cuenta de Folio en este equipo; no es la factura del proveedor.".into(),
-        who => format!("Cuenta de Folio en este equipo; no es la factura de {who}."),
+        "" => tr!("quillset-usageset-bill-provider"),
+        who => tr!("quillset-usageset-bill-who", who = who),
     }
 }
 
@@ -185,10 +186,10 @@ pub fn shown_kind(kind: ProviderKind) -> ProviderKind {
 pub fn meter_line(t: &Tally, kind: ProviderKind) -> Option<String> {
     match total_show(t) {
         TotalShow::Hidden => None,
-        TotalShow::NotReported => Some("GitHub Copilot no informa del consumo".into()),
-        TotalShow::Counted if !kind.is_cloud() => Some(format!("Esta conversación: {} tokens · gratis", super::context::thousands(t.tokens() as usize))),
+        TotalShow::NotReported => Some(tr!("quillset-usageset-copilot-no-report")),
+        TotalShow::Counted if !kind.is_cloud() => Some(tr!("quillset-usageset-meter-free", tokens = super::context::thousands(t.tokens() as usize))),
         TotalShow::Counted => {
-            let mut s = format!("Esta conversación: {} tokens enviados · {} recibidos", super::context::thousands(t.sent as usize), super::context::thousands(t.received as usize));
+            let mut s = tr!("quillset-usageset-meter", sent = super::context::thousands(t.sent as usize), received = super::context::thousands(t.received as usize));
             if let Some(c) = usage::cost_text(&t) {
                 s.push_str(&format!(" · {c}"));
             }
@@ -369,8 +370,8 @@ impl QuillHub {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_color(t.text_strong).font_weight(FontWeight::MEDIUM).child("Cuenta de Folio en este equipo; no es la factura del proveedor."))
-                    .child("Se guarda solo en este equipo. Ningún proveedor da el saldo ni el gasto en dinero con una clave normal: Folio lo estima con los precios que publica cada proveedor para cada modelo. Para el gasto real, usa el botón de cada conexión."),
+                    .child(div().text_color(t.text_strong).font_weight(FontWeight::MEDIUM).child(tr!("quillset-usageset-bill-provider")))
+                    .child(tr!("quillset-usageset-account-desc")),
             );
 
         let mut list = div().flex().flex_col().w_full();
@@ -383,16 +384,16 @@ impl QuillHub {
             .flex_col()
             .gap(t.space_4)
             .w_full()
-            .child(div().text_size(t.text_sm).text_color(t.text_muted).child("Tokens que Quill ha enviado y recibido, contados en este equipo."))
+            .child(div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-usageset-heading")))
             .child(honest);
         if nothing {
             col = col.child(
-                folio_ui::surfaces::EmptyState::new(IconName::Activity, "Aún no hay consumo contado")
-                    .description("Cuando Quill responda, aquí verás los tokens de hoy y de este mes de cada conexión."),
+                folio_ui::surfaces::EmptyState::new(IconName::Activity, tr!("quillset-usageset-empty"))
+                    .description(tr!("quillset-usageset-empty-desc")),
             );
         }
         col.child(list)
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Cada conexión lleva su propia cuenta, aunque comparta proveedor con otra."))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-usageset-per-connection")))
             .into_any_element()
     }
 
@@ -408,11 +409,11 @@ impl QuillHub {
 
         // -- name
         let sub = if copilot {
-            "Vía Copilot CLI"
+            tr!("quillset-usageset-via-cli")
         } else if local {
-            "En este equipo"
+            tr!("quillset-usageset-local")
         } else {
-            "Con tu clave"
+            tr!("quillset-usageset-with-key")
         };
         let name = div()
             .w(NAME_W)
@@ -438,7 +439,7 @@ impl QuillHub {
                                 .border_color(t.accent_soft)
                                 .text_size(t.text_2xs)
                                 .text_color(t.accent_text)
-                                .child("Gratis"),
+                                .child(tr!("quillset-usageset-free")),
                         )
                     }),
             )
@@ -448,16 +449,16 @@ impl QuillHub {
         let counted = today.tokens() > 0 || month.tokens() > 0;
         let mut body = div().flex_1().min_w_0().flex().flex_col().gap(px(6.));
         if copilot && !counted {
-            body = body.child(div().text_size(t.text_sm).text_color(t.text_secondary).child("GitHub Copilot no informa del consumo"));
+            body = body.child(div().text_size(t.text_sm).text_color(t.text_secondary).child(tr!("quillset-usageset-copilot-no-report")));
             body = body.child(div().text_size(t.text_xs).text_color(t.text_faint).child(match usage::cost_text(&month) {
-                Some(cost) => format!("Este mes, según Copilot: {cost}. La cuota de peticiones premium solo está en GitHub."),
-                None => "Si lo informa en una sesión, se suma aquí (a veces en «créditos»). La cuota de peticiones premium solo está en GitHub.".to_string(),
+                Some(cost) => tr!("quillset-usageset-copilot-month", cost = cost.as_str()),
+                None => tr!("quillset-usageset-copilot-maybe"),
             }));
         } else if !counted && month.cost.is_empty() {
-            body = body.child(div().text_size(t.text_sm).text_color(t.text_faint).child("Sin uso contado todavía."));
+            body = body.child(div().text_size(t.text_sm).text_color(t.text_faint).child(tr!("quillset-usageset-none-yet")));
         } else {
-            let free = if local { " · gratis" } else { "" };
-            for (j, (label, tally)) in [("Hoy", today), ("Este mes", month)].into_iter().enumerate() {
+            let free = if local { tr!("quillset-usageset-free-suffix") } else { String::new() };
+            for (j, (label, tally)) in [(tr!("quillset-usageset-today"), today), (tr!("quillset-usageset-month"), month)].into_iter().enumerate() {
                 let tone = if j == 1 { limit_tone(tally.tokens(), limit) } else { 0 };
                 let color = match tone {
                     2 => t.danger,
@@ -500,16 +501,16 @@ impl QuillHub {
                                 .flex_none()
                                 .text_right()
                                 .text_color(if tone == 2 { t.danger } else { t.text_secondary })
-                                .child(format!("{} tokens{free}", super::context::thousands(tally.tokens() as usize))),
+                                .child(tr!("quillset-usageset-tokens-line", tokens = super::context::thousands(tally.tokens() as usize), free = free.as_str())),
                         ),
                 );
             }
             if let Some(cost) = usage::cost_text(&month) {
                 let line = if month.cost_estimated {
-                    format!("Gasto estimado este mes: {cost}")
+                    tr!("quillset-usageset-est-month", cost = cost.as_str())
                 } else {
                     let by = if copilot { "Copilot".to_string() } else { provider_short(kind).to_string() };
-                    format!("Coste este mes, según {by}: {cost}")
+                    tr!("quillset-usageset-cost-month", by = by.as_str(), cost = cost.as_str())
                 };
                 body = body.child(div().text_size(t.text_xs).text_color(t.text_secondary).child(line));
             }
@@ -517,14 +518,14 @@ impl QuillHub {
                 body = body.child(div().text_size(t.text_xs).text_color(t.text_faint).child(note));
             }
             if month.estimated || today.estimated {
-                body = body.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Estimado en parte: este servidor no dice sus tokens y Folio los calcula por la longitud del texto."));
+                body = body.child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-usageset-partly-estimated")));
             }
         }
 
         // -- the provider's own page
         let action: AnyElement = match usage::console_url(kind) {
             Some(url) if !local => {
-                let label = if copilot { "Ver uso en GitHub".to_string() } else { format!("Ver gasto en {}", provider_short(kind)) };
+                let label = if copilot { tr!("quillset-usageset-see-github") } else { tr!("quillset-usageset-see-spend", name = provider_short(kind)) };
                 Button::new(SharedString::from(format!("quill-usage-console-{}", c.id)), label)
                     .sm()
                     .outline()
@@ -532,7 +533,7 @@ impl QuillHub {
                     .on_click(move |_, _, cx| crate::kinds::open_url(cx, url))
                     .into_any_element()
             }
-            _ if local => div().text_size(t.text_xs).text_color(t.text_faint).child("Nada sale del equipo").into_any_element(),
+            _ if local => div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-usageset-nothing-leaves")).into_any_element(),
             _ => div().into_any_element(),
         };
         let action = div().flex_none().flex().justify_end().child(action);
@@ -555,9 +556,9 @@ impl QuillHub {
                     .text_size(t.text_sm)
                     .text_color(t.text_secondary)
                     .child(Switch::new(SharedString::from(format!("quill-usage-limit-on-{}", c.id)), on).on_change(move |on, _, cx| hub.update(cx, |this, cx| this.set_usage_limit(&id, on, cx))))
-                    .child("Avisarme al pasar de")
+                    .child(tr!("quillset-usageset-alert-me"))
                     .child(div().w(px(110.)).flex_none().child(field))
-                    .child("tokens al mes"),
+                    .child(tr!("quillset-usageset-tokens-month")),
             );
         }
 
@@ -605,7 +606,7 @@ impl Render for UsageTip {
             .cursor_pointer()
             .text_color(t.accent_text)
             .hover(|s| s.underline())
-            .child("Ver consumo…")
+            .child(tr!("quillset-usageset-see-usage"))
             .child(Icon::new(IconName::ArrowRight).size(t.icon_xs).color(t.accent_text))
             .on_click(move |_, _, cx| {
                 if let Some(h) = hub.upgrade() {
@@ -632,8 +633,8 @@ impl Render for UsageTip {
             .text_color(t.text_secondary)
             .capture_any_mouse_down(|_, window, _| window.prevent_default());
         let card = if total_show(&self.total) == TotalShow::NotReported {
-            card.child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_sm).text_color(t.text_strong).child("GitHub Copilot no informa del consumo"))
-                .child(div().text_color(t.text_faint).child("Folio no inventa cifras: si Copilot no las manda, no hay nada que contar. La cuota de peticiones premium solo se ve en github.com."))
+            card.child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_sm).text_color(t.text_strong).child(tr!("quillset-usageset-copilot-no-report")))
+                .child(div().text_color(t.text_faint).child(tr!("quillset-usageset-no-invent")))
                 .child(foot.child(go))
         } else {
             let who = match (self.model.is_empty(), self.kind) {
@@ -650,28 +651,28 @@ impl Render for UsageTip {
                     .child(div().text_color(if accent { t.accent_text } else { t.text_strong }).child(v))
             };
             let mut rows = div().flex().flex_col().gap(px(3.)).mt(t.space_1);
-            rows = rows.child(kv("Enviados".into(), super::context::thousands(self.total.sent as usize), false));
-            rows = rows.child(kv("Recibidos".into(), super::context::thousands(self.total.received as usize), false));
+            rows = rows.child(kv(tr!("quillset-usageset-sent"), super::context::thousands(self.total.sent as usize), false));
+            rows = rows.child(kv(tr!("quillset-usageset-received"), super::context::thousands(self.total.received as usize), false));
             if let Some(c) = usage::cost_text(&self.total) {
                 let k = if self.total.cost_estimated {
-                    "Gasto estimado".to_string()
+                    tr!("quillset-usageset-est-spend")
                 } else if self.kind == ProviderKind::Copilot {
-                    "Coste según Copilot".to_string()
+                    tr!("quillset-usageset-cost-copilot")
                 } else {
-                    format!("Coste según {}", provider_short(self.kind))
+                    tr!("quillset-usageset-cost-according", name = provider_short(self.kind))
                 };
                 rows = rows.child(kv(k, c, true));
             } else if !self.kind.is_cloud() {
-                rows = rows.child(kv("Coste".into(), "gratis".into(), false));
+                rows = rows.child(kv(tr!("quillset-usageset-cost"), tr!("quillset-usageset-free-lower"), false));
             }
             let mut foot = foot.child(bill_note(self.kind));
             if self.total.estimated {
-                foot = foot.child("Una parte es estimada: el servidor no dijo sus tokens.");
+                foot = foot.child(tr!("quillset-usageset-part-estimated"));
             }
             if let Some(note) = price_note(&self.total, self.kind) {
                 foot = foot.child(note);
             }
-            card.child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_sm).text_color(t.text_strong).child("Total de esta conversación"))
+            card.child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_sm).text_color(t.text_strong).child(tr!("quillset-usageset-total")))
                 .when(!who.is_empty(), |d| d.child(div().text_color(t.text_faint).child(who)))
                 .child(rows)
                 .child(foot.child(go))
@@ -739,7 +740,7 @@ mod tests {
         assert!(bill_note(ProviderKind::Embedded).contains("nadie"));
         assert_eq!(provider_short(ProviderKind::Anthropic), "Claude");
         assert_eq!(meter_line(&Tally::default(), ProviderKind::OpenAi), None);
-        assert_eq!(meter_line(&Tally { unreported: true, ..Default::default() }, ProviderKind::Copilot).unwrap(), "GitHub Copilot no informa del consumo");
+        assert_eq!(meter_line(&Tally { unreported: true, ..Default::default() }, ProviderKind::Copilot).unwrap(), tr!("quillset-usageset-copilot-no-report"));
         assert_eq!(meter_line(&Tally { sent: 41_300, received: 2_150, ..Default::default() }, ProviderKind::Anthropic).unwrap(), "Esta conversación: 41.300 tokens enviados · 2.150 recibidos");
         assert_eq!(meter_line(&Tally { sent: 1_000, received: 500, ..Default::default() }, ProviderKind::Ollama).unwrap(), "Esta conversación: 1.500 tokens · gratis");
     }

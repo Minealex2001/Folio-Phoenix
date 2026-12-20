@@ -13,6 +13,7 @@
 //! checkboxes (they become page tags), equations (as their text), links to other OneNote pages.
 //! Nothing here touches the network.
 
+use folio_i18n::tr;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -112,7 +113,7 @@ pub fn convert_sources(sources: &[PathBuf], temp_dir: Option<&Path>, limits: &Li
         let pages = convert(&from, &dest, limits, progress, notes, skipped)?;
         folio_log::info("import: onenote converted", &[("pages", pages.into()), ("ms", folio_log::since(t0))]);
         if pages == 0 {
-            skipped.add("Libretas o secciones de OneNote sin páginas", Some(&name));
+            skipped.add(&tr!("store-import-note-onenote-empty"), Some(&name));
             empty += 1;
             continue;
         }
@@ -120,7 +121,7 @@ pub fn convert_sources(sources: &[PathBuf], temp_dir: Option<&Path>, limits: &Li
         out.sources.push(dest);
     }
     if out.sources.is_empty() && empty > 0 {
-        bail!("la libreta de OneNote no tiene ninguna página");
+        bail!("{}", tr!("store-import-err-onenote-empty"));
     }
     Ok(out)
 }
@@ -150,7 +151,7 @@ pub fn convert(source: &Path, dest: &Path, limits: &Limits, progress: &Progress,
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("onetoc2")))
             .min();
         if let Some(toc) = toc {
-            let nb = parser.parse_notebook(typed(&toc)?).with_context(|| "OneNote: no se pudo leer la libreta")?;
+            let nb = parser.parse_notebook(typed(&toc)?).with_context(|| tr!("store-import-err-onenote-notebook"))?;
             w.notebook(&nb, dest)?;
         } else {
             let mut ones: Vec<PathBuf> = fs::read_dir(source)?
@@ -167,18 +168,18 @@ pub fn convert(source: &Path, dest: &Path, limits: &Limits, progress: &Progress,
         match ext.as_str() {
             "onepkg" => {
                 check_size(source, limits)?;
-                let nb = parser.parse_package(typed(source)?).with_context(|| "OneNote: no se pudo leer el paquete .onepkg")?;
+                let nb = parser.parse_package(typed(source)?).with_context(|| tr!("store-import-err-onenote-package"))?;
                 w.notebook(&nb, dest)?;
             }
             "onetoc2" => {
-                let nb = parser.parse_notebook(typed(source)?).with_context(|| "OneNote: no se pudo leer la libreta")?;
+                let nb = parser.parse_notebook(typed(source)?).with_context(|| tr!("store-import-err-onenote-notebook"))?;
                 w.notebook(&nb, dest)?;
             }
             "one" => {
-                let s = parser.parse_section(typed(source)?).with_context(|| "OneNote: no se pudo leer la sección")?;
+                let s = parser.parse_section(typed(source)?).with_context(|| tr!("store-import-err-onenote-section"))?;
                 w.section(&s, dest, 0)?;
             }
-            _ => bail!("no es un archivo de OneNote"),
+            _ => bail!("{}", tr!("store-import-err-onenote-not")),
         }
     }
     Ok(w.pages)
@@ -189,14 +190,14 @@ fn folder_title(dir: &Path) -> String {
 }
 
 fn typed(p: &Path) -> Result<TypedPath<'_>> {
-    let s = p.to_str().context("OneNote: la ruta del archivo no es texto válido")?;
+    let s = p.to_str().context(tr!("store-import-err-onenote-path"))?;
     Ok(TypedPath::new(s, if cfg!(windows) { PathType::Windows } else { PathType::Unix }))
 }
 
 fn check_size(p: &Path, limits: &Limits) -> Result<()> {
     let len = fs::metadata(p)?.len();
     if len > limits.max_file_bytes {
-        bail!("el archivo de OneNote es demasiado grande ({} MB)", len / (1024 * 1024));
+        bail!("{}", tr!("store-import-err-onenote-big", mb = len / (1024 * 1024)));
     }
     Ok(())
 }
@@ -227,7 +228,7 @@ impl Writer<'_> {
     fn next_name(&mut self) -> Result<String> {
         self.files += 1;
         if self.files > self.limits.max_files {
-            bail!("demasiados elementos en la libreta de OneNote (más de {})", self.limits.max_files);
+            bail!("{}", tr!("store-import-err-onenote-many", max = self.limits.max_files));
         }
         Ok(format!("n{:05}", self.files))
     }
@@ -272,7 +273,7 @@ impl Writer<'_> {
                 SectionEntry::Section(s) => self.section(s, dir, i as i64)?,
                 SectionEntry::SectionGroup(g) => {
                     if g.display_name().eq_ignore_ascii_case(RECYCLE_BIN) {
-                        self.skipped.add("Papelera de OneNote (no se importa)", None);
+                        self.skipped.add(&tr!("store-import-note-onenote-trash"), None);
                         continue;
                     }
                     let sub = self.folder(dir, g.display_name(), i as i64)?;
@@ -290,7 +291,7 @@ impl Writer<'_> {
             Err(e) => {
                 folio_log::warn("onenote: section not read", &[("error", folio_log::text(&e.to_string()))]);
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                self.skipped.add("Secciones de OneNote que no se pudieron leer", name.as_deref());
+                self.skipped.add(&tr!("store-import-note-onenote-sections-unreadable"), name.as_deref());
                 Ok(())
             }
         }
@@ -323,14 +324,14 @@ impl Writer<'_> {
     }
 
     fn page(&mut self, page: &Page, dir: &Path, order: i64) -> Result<Doc> {
-        let title = page.title_text().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Sin título".into());
+        let title = page.title_text().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| tr!("common-untitled"));
         let mut b = Body { out: String::new(), tags: Vec::new(), dir: dir.to_path_buf(), assets: 0, ink: None };
         // OneNote places containers freely on the page: top to bottom, then left to right.
         let mut items: Vec<(f32, f32, &PageContent)> = page.contents().iter().map(|c| (offsets(c).0, offsets(c).1, c)).collect();
         if items.len() > 1 && items.iter().any(|(y, x, _)| *y != 0.0 || *x != 0.0) {
             let (lo, hi) = items.iter().fold((f32::MAX, f32::MIN), |(lo, hi), (_, x, _)| (lo.min(*x), hi.max(*x)));
             if hi - lo > 4.0 {
-                self.notes.add("Páginas de OneNote con contenedores en varias columnas: quedan uno debajo de otro", Some(&title));
+                self.notes.add(&tr!("store-import-note-onenote-columns"), Some(&title));
             }
             items.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
         }
@@ -340,7 +341,7 @@ impl Writer<'_> {
                 PageContent::Image(img) => self.image(img, 0, &mut b, &title)?,
                 PageContent::EmbeddedFile(f) => self.file(f, 0, &mut b, &title)?,
                 PageContent::Ink(ink) => self.ink(ink, 0, &mut b, &title),
-                PageContent::Unknown => self.skipped.add("Contenido de OneNote desconocido", Some(&title)),
+                PageContent::Unknown => self.skipped.add(&tr!("store-import-note-onenote-unknown"), Some(&title)),
             }
         }
         b.flush_ink();
@@ -375,7 +376,7 @@ impl Writer<'_> {
                             checked = Some(t.item_status().completed());
                         } else if !def.label().trim().is_empty() && !b.tags.iter().any(|x| x == def.label().trim()) {
                             b.tags.push(def.label().trim().to_string());
-                            self.notes.add("Etiquetas de OneNote (Importante, Pregunta…): pasan a etiquetas de la página", Some(title));
+                            self.notes.add(&tr!("store-import-note-onenote-tags"), Some(title));
                         }
                     }
                     if i == 0 && checked.is_none() && kind == "paragraph" {
@@ -384,7 +385,7 @@ impl Writer<'_> {
                         }
                     }
                     if !rt.math_inline_objects().is_empty() {
-                        self.notes.add("Ecuaciones de OneNote: quedan como texto", Some(title));
+                        self.notes.add(&tr!("store-import-note-onenote-equations"), Some(title));
                     }
                     let spans = self.spans(rt, title);
                     let text = if kind == "code" { spans.iter().map(|s| s.text.as_str()).collect() } else { crate::inline::to_folio(&spans) };
@@ -397,7 +398,7 @@ impl Writer<'_> {
                             let mut strokes = Vec::new();
                             collect_strokes(c.ink(), &mut strokes);
                             if !strokes.is_empty() {
-                                self.notes.add("Escritura a mano dentro de un párrafo de OneNote: va en un lienzo debajo del texto", Some(title));
+                                self.notes.add(&tr!("store-import-note-onenote-ink-inline"), Some(title));
                             }
                             b.add_ink(strokes, depth, true);
                         }
@@ -407,7 +408,7 @@ impl Writer<'_> {
                 Content::Image(img) => self.image(img, depth, b, title)?,
                 Content::EmbeddedFile(f) => self.file(f, depth, b, title)?,
                 Content::Ink(ink) => self.ink(ink, depth, b, title),
-                Content::Unknown => self.skipped.add("Contenido de OneNote desconocido", Some(title)),
+                Content::Unknown => self.skipped.add(&tr!("store-import-note-onenote-unknown"), Some(title)),
             }
         }
         Ok(())
@@ -451,7 +452,7 @@ impl Writer<'_> {
                         if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:") {
                             Some(t.to_string())
                         } else {
-                            self.notes.add("Enlaces a otras páginas de OneNote: quedan como texto", Some(title));
+                            self.notes.add(&tr!("store-import-note-onenote-links"), Some(title));
                             None
                         }
                     });
@@ -460,7 +461,7 @@ impl Writer<'_> {
                             onenote_parser::property::common::ColorRef::Auto => folio_core::Highlight::Yellow,
                         }), ..Marks::default() };
                     if style.font_color().is_some() {
-                        self.notes.add("Colores del texto de OneNote: no se conservan (los resaltados pasan al color de resaltado más parecido)", Some(title));
+                        self.notes.add(&tr!("store-import-note-onenote-colors"), Some(title));
                     }
                     match out.last_mut() {
                         Some(last) if last.marks == marks && last.link == link => last.text.push_str(&text),
@@ -494,11 +495,11 @@ impl Writer<'_> {
                                         }
                                         parts.extend(self.spans(rt, title));
                                     }
-                                    _ => self.notes.add("Imágenes, archivos o tablas dentro de celdas de OneNote: no se importan", Some(title)),
+                                    _ => self.notes.add(&tr!("store-import-note-onenote-cell-content"), Some(title)),
                                 }
                             }
                             if !e.children().is_empty() {
-                                self.notes.add("Sangrías dentro de celdas de OneNote: el texto queda en una línea", Some(title));
+                                self.notes.add(&tr!("store-import-note-onenote-cell-indent"), Some(title));
                             }
                         }
                         crate::inline::to_folio(&parts)
@@ -519,7 +520,7 @@ impl Writer<'_> {
             return Ok(None);
         };
         if size.is_some_and(|s| s > self.limits.max_file_bytes) {
-            self.skipped.add("Archivos de OneNote demasiado grandes", Some(name));
+            self.skipped.add(&tr!("store-import-note-onenote-too-big"), Some(name));
             return Ok(None);
         }
         let dir = b.dir.join("_adjuntos");
@@ -531,7 +532,7 @@ impl Writer<'_> {
         if n > self.limits.max_file_bytes {
             drop(out);
             let _ = fs::remove_file(dir.join(&file));
-            self.skipped.add("Archivos de OneNote demasiado grandes", Some(name));
+            self.skipped.add(&tr!("store-import-note-onenote-too-big"), Some(name));
             return Ok(None);
         }
         Ok(Some(format!("_adjuntos/{file}")))
@@ -539,7 +540,7 @@ impl Writer<'_> {
 
     fn image(&mut self, img: &Image, depth: u32, b: &mut Body, title: &str) -> Result<()> {
         if img.is_background() {
-            self.notes.add("Imágenes de fondo de OneNote: pasan a ser una imagen más", Some(title));
+            self.notes.add(&tr!("store-import-note-onenote-background"), Some(title));
         }
         let (reader, size, ext) = if img.data_status() == FileDataStatus::Available {
             (img.read(), img.size(), img.extension().map(str::to_string))
@@ -551,14 +552,14 @@ impl Writer<'_> {
         let ext = ext.unwrap_or_else(|| ".png".into());
         let ext = ext.trim_start_matches('.');
         let base = img.image_filename().map(|n| Path::new(n).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()).filter(|n| !n.is_empty()).unwrap_or_else(|| "imagen".into());
-        let Some(addr) = self.attach(b, reader, size, &format!("{base}.{ext}"), title, "Imágenes de OneNote sin datos (solo en la nube)")? else { return Ok(()) };
+        let Some(addr) = self.attach(b, reader, size, &format!("{base}.{ext}"), title, &tr!("store-import-note-onenote-images-cloud"))? else { return Ok(()) };
         let mut extra = Map::new();
         if let Some(alt) = img.alt_text().filter(|a| !a.trim().is_empty()) {
             extra.insert("alt".into(), Value::String(alt.trim().to_string()));
         }
         b.media("image", &addr, depth, extra);
         if !img.embeds().is_empty() {
-            self.notes.add("Vídeos y contenido incrustado de OneNote: queda su imagen", Some(title));
+            self.notes.add(&tr!("store-import-note-onenote-embeds"), Some(title));
         }
         Ok(())
     }
@@ -566,7 +567,7 @@ impl Writer<'_> {
     fn file(&mut self, f: &EmbeddedFile, depth: u32, b: &mut Body, title: &str) -> Result<()> {
         let reader = (f.data_status() == FileDataStatus::Available).then(|| f.read());
         let name = if f.filename().trim().is_empty() { "archivo" } else { f.filename() };
-        let Some(addr) = self.attach(b, reader, Some(f.size()), name, title, "Archivos de OneNote sin datos (solo en la nube)")? else { return Ok(()) };
+        let Some(addr) = self.attach(b, reader, Some(f.size()), name, title, &tr!("store-import-note-onenote-files-cloud"))? else { return Ok(()) };
         b.media("file", &addr, depth, Map::new());
         Ok(())
     }
@@ -584,7 +585,7 @@ impl Writer<'_> {
             }
         }
         if !strokes.is_empty() && b.ink.is_none() {
-            self.notes.add("Tinta de OneNote: pasa a un lienzo con los mismos trazos", Some(title));
+            self.notes.add(&tr!("store-import-note-onenote-ink"), Some(title));
         }
         b.add_ink(strokes, depth, false);
     }

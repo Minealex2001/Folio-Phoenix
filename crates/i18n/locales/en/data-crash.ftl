@@ -1,0 +1,32 @@
+# Crash reports: dialog and Settings. The report text itself stays in Spanish (it is for the developers on GitHub).
+
+data-crash-kind-panic = Folio internal error
+data-crash-kind-unclean = Folio didn't close properly last time
+data-crash-kind-worker = The meeting engine closed on its own
+data-crash-kind-error = Folio had an error and kept running
+data-crash-copied = Copied. Paste it wherever you like: Folio doesn't send it anywhere.
+data-crash-saved = Saved to { $path }
+data-crash-save-failed = Couldn't save: { $error }
+data-crash-issue-opened = GitHub opened in your browser. Copy the report and paste it into the issue if you want to include it.
+data-crash-title-closed = Folio closed because of an internal error
+data-crash-title-open = Folio had an error but is still open
+data-crash-subtitle = This is the report as it is stored on your computer. Folio doesn't send it: you can copy it, save it, or open an issue on GitHub and paste it there.
+data-crash-save-as = Save as…
+data-crash-open-issue = Open an issue on GitHub
+data-crash-dialog-failed = the save dialog didn't open ({ $error })
+data-crash-no-data-dir = This run has no data folder, so it keeps no log.
+data-crash-latest-copied = Latest report copied.
+data-crash-no-report = There's no report.
+data-crash-cleared = Log and reports deleted.
+data-crash-clear-failed = Couldn't delete them: { $error }
+data-crash-clear = Delete logs
+data-crash-latest-desc = { $kind } · { $date }. There are { $count } in total; the latest 20 are kept.
+data-crash-none-saved = There are no saved reports.
+data-crash-section = Log and crash reports
+data-crash-intro = Folio keeps a log of what it does on your computer, without the text of your notes, their titles, notebook names, passwords, keys or audio. It sends nothing: there are no usage statistics.
+data-crash-reports-on = If Folio has an error it shows you the report, right away or when you reopen it if it closed, so you can decide whether to share it.
+data-crash-log = Log
+data-crash-latest = Latest report
+data-crash-clear-detail = Empties the log and deletes all saved reports.
+data-crash-reports = Crash reports
+data-crash-reports-off = Off: reports are still saved on your computer, but Folio doesn't offer them to you.

@@ -1,5 +1,6 @@
 //! How a cell reads (the same in the table, the cards and the row sheet).
 
+use folio_i18n::tr;
 use folio_core::database::{Ctx, Database, PropType, Property, Row, query, value};
 use folio_ui::{Icon, IconName, Tokens};
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
@@ -91,7 +92,7 @@ pub fn cell_view(t: &Tokens, db: &Database, row: &Row, p: &Property, ctx: Ctx, w
         PropType::MultiSelect => chips(t, value::list_of(&v).into_iter().map(|s| (s.clone(), option_color(t, p, &s))).collect(), wrap),
         PropType::Files => chips(t, value::list_of(&v).into_iter().map(|s| (super::media::file_entry(&s).0, t.text_faint)).collect(), wrap),
         PropType::Relation => {
-            let items = value::list_of(&v).into_iter().map(|id| (db.row(&id).map(|r| db.row_title(r)).filter(|s| !s.is_empty()).unwrap_or_else(|| "Sin título".into()), t.info)).collect();
+            let items = value::list_of(&v).into_iter().map(|id| (db.row(&id).map(|r| db.row_title(r)).filter(|s| !s.is_empty()).unwrap_or_else(|| tr!("editor-db-ui-untitled").into()), t.info)).collect();
             chips(t, items, wrap)
         }
         PropType::Formula | PropType::Rollup => match v {

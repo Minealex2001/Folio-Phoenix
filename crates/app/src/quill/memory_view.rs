@@ -7,6 +7,7 @@
 //! Reads open the notebook for a moment on the background executor; writes are jobs of the notebook's writer.
 //! Nothing here logs memory text.
 
+use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
@@ -54,14 +55,15 @@ impl Filter {
     pub const ALL: [Filter; 7] = [Filter::All, Filter::Chat, Filter::Page, Filter::Meeting, Filter::Import, Filter::Manual, Filter::Pinned];
 
     pub fn label(self) -> &'static str {
+        use folio_i18n::tr_static;
         match self {
-            Filter::All => "Todo",
-            Filter::Chat => "Chats",
-            Filter::Page => "Notas",
-            Filter::Meeting => "Reuniones",
-            Filter::Import => "Importados",
-            Filter::Manual => "A mano",
-            Filter::Pinned => "Fijados",
+            Filter::All => tr_static!("quillui-memory-f-all"),
+            Filter::Chat => tr_static!("quillui-memory-f-chat"),
+            Filter::Page => tr_static!("quillui-memory-f-page"),
+            Filter::Meeting => tr_static!("quillui-memory-f-meeting"),
+            Filter::Import => tr_static!("quillui-memory-f-import"),
+            Filter::Manual => tr_static!("quillui-memory-f-manual"),
+            Filter::Pinned => tr_static!("quillui-memory-f-pinned"),
         }
     }
 
@@ -114,13 +116,13 @@ pub fn kind_icon(kind: &str) -> IconName {
 pub fn origin_label(m: &QuillMemory) -> String {
     let label = m.source_label.trim();
     match m.source_kind.as_str() {
-        MEMORY_SRC_CHAT => "De un chat".into(),
-        MEMORY_SRC_PAGE if !label.is_empty() => format!("De “{label}”"),
-        MEMORY_SRC_PAGE => "De una nota".into(),
-        MEMORY_SRC_MEETING => "De una reunión".into(),
-        MEMORY_SRC_IMPORT if !label.is_empty() => format!("Importado de {label}"),
-        MEMORY_SRC_IMPORT => "Importado de otra IA".into(),
-        _ => "Añadido a mano".into(),
+        MEMORY_SRC_CHAT => tr!("quillui-memory-o-chat"),
+        MEMORY_SRC_PAGE if !label.is_empty() => tr!("quillui-memory-o-page-named", label = label),
+        MEMORY_SRC_PAGE => tr!("quillui-memory-o-page"),
+        MEMORY_SRC_MEETING => tr!("quillui-memory-o-meeting"),
+        MEMORY_SRC_IMPORT if !label.is_empty() => tr!("quillui-memory-o-import-named", label = label),
+        MEMORY_SRC_IMPORT => tr!("quillui-memory-o-import"),
+        _ => tr!("quillui-memory-o-manual"),
     }
 }
 
@@ -128,19 +130,19 @@ pub fn origin_label(m: &QuillMemory) -> String {
 pub fn learnt_with(m: &QuillMemory) -> Option<String> {
     let id = m.provider.as_deref()?;
     let name = match ProviderKind::from_id(id) {
-        Some(ProviderKind::Fake) => "el proveedor de prueba".to_string(),
+        Some(ProviderKind::Fake) => tr!("quillui-memory-fake-provider"),
         Some(k) => k.label().to_string(),
         None => id.to_string(),
     };
-    Some(if m.source_kind == MEMORY_SRC_IMPORT { format!("Extraído con {name}") } else { format!("Aprendido con {name}") })
+    Some(if m.source_kind == MEMORY_SRC_IMPORT { tr!("quillui-memory-learnt-extracted", name = name.as_str()) } else { tr!("quillui-memory-learnt", name = name.as_str()) })
 }
 
 /// «hoy», «ayer», «28 nov».
 pub fn day_label(ms: i64, clock: &crate::clock::Clock) -> String {
     let day = (ms + clock.offset_ms).div_euclid(crate::clock::DAY_MS);
     match clock.today() - day {
-        0 => "hoy".into(),
-        1 => "ayer".into(),
+        0 => tr!("quillui-memory-day-today"),
+        1 => tr!("quillui-memory-day-yesterday"),
         _ => crate::clock::compact_date(day, folio_store::queries::civil_from_days(clock.today()).0),
     }
 }
@@ -163,7 +165,7 @@ pub fn groups(v: &[QuillMemory], now_ms: i64) -> Vec<(&'static str, Vec<&QuillMe
     let pinned: Vec<&QuillMemory> = v.iter().filter(|m| m.pinned).collect();
     let recent: Vec<&QuillMemory> = v.iter().filter(|m| !m.pinned && now_ms - m.updated_at < RECENT_MS).collect();
     let older: Vec<&QuillMemory> = v.iter().filter(|m| !m.pinned && now_ms - m.updated_at >= RECENT_MS).collect();
-    [("Fijados", pinned), ("Recientes", recent), ("Anteriores", older)].into_iter().filter(|g| !g.1.is_empty()).collect()
+    [(folio_i18n::tr_static!("quillui-memory-g-pinned"), pinned), (folio_i18n::tr_static!("quillui-memory-g-recent"), recent), (folio_i18n::tr_static!("quillui-memory-g-older"), older)].into_iter().filter(|g| !g.1.is_empty()).collect()
 }
 
 /// The memory screen's state (a field of the hub).
@@ -209,9 +211,9 @@ pub struct MemState {
 
 impl MemState {
     pub fn new(cx: &mut Context<QuillHub>) -> Self {
-        let query = cx.new(|cx| TextField::plain("quill-mem-search", "Buscar en la memoria…", cx).icon(IconName::Search).max_chars(120));
-        let add_field = cx.new(|cx| TextField::plain("quill-mem-add", "Algo que Quill deba saber de ti…", cx).max_chars(MAX_MEMORY_CHARS));
-        let edit_field = cx.new(|cx| TextField::plain("quill-mem-edit", "El recuerdo corregido", cx).max_chars(MAX_MEMORY_CHARS));
+        let query = cx.new(|cx| TextField::plain("quill-mem-search", &tr!("quillui-memory-ph-search"), cx).icon(IconName::Search).max_chars(120));
+        let add_field = cx.new(|cx| TextField::plain("quill-mem-add", &tr!("quillui-memory-ph-add"), cx).max_chars(MAX_MEMORY_CHARS));
+        let edit_field = cx.new(|cx| TextField::plain("quill-mem-edit", &tr!("quillui-memory-ph-edit"), cx).max_chars(MAX_MEMORY_CHARS));
         let subs = vec![
             cx.subscribe(&query, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Changed => this.memory_reload(cx),
@@ -312,14 +314,14 @@ impl QuillHub {
     pub(crate) fn mem_job<T: Send + 'static>(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Store) -> anyhow::Result<T> + Send + 'static) -> Task<anyhow::Result<T>> {
         let writer = self.nb.as_ref().map(|n| n.writer.clone());
         cx.background_spawn(async move {
-            let w = writer.ok_or_else(|| anyhow::anyhow!("no hay ninguna libreta abierta"))?;
-            w.run_job_now("quill-memory", f).recv_timeout(Duration::from_secs(20)).map_err(|_| anyhow::anyhow!("la libreta no respondió a tiempo"))?.map_err(|e| anyhow::anyhow!(e))
+            let w = writer.ok_or_else(|| anyhow::anyhow!(tr!("quillui-memory-err-no-notebook")))?;
+            w.run_job_now("quill-memory", f).recv_timeout(Duration::from_secs(20)).map_err(|_| anyhow::anyhow!(tr!("quillui-memory-err-timeout")))?.map_err(|e| anyhow::anyhow!(e))
         })
     }
 
     fn mem_fail(&mut self, what: &str, e: anyhow::Error, cx: &mut Context<Self>) {
         crate::diag::warn("quill: memory: a screen operation failed", &[("op", match what { "corregir el recuerdo" => "edit", "fijar el recuerdo" => "pin", "borrar el recuerdo" => "delete", "recuperar el recuerdo" => "restore", "añadir el recuerdo" => "add", _ => "other" }.into()), ("error", crate::diag::err(&e))]);
-        cx.emit(QuillEvent::Toast { message: format!("No se pudo {what}."), error: true });
+        cx.emit(QuillEvent::Toast { message: match what { "corregir el recuerdo" => tr!("quillui-memory-fail-edit"), "fijar el recuerdo" => tr!("quillui-memory-fail-pin"), "borrar el recuerdo" => tr!("quillui-memory-fail-delete"), "recuperar el recuerdo" => tr!("quillui-memory-fail-restore"), "añadir el recuerdo" => tr!("quillui-memory-fail-add"), _ => tr!("quillui-memory-fail-other") }, error: true });
         self.memory_reload(cx);
     }
 
@@ -418,14 +420,13 @@ impl QuillHub {
         let ids: Vec<i64> = l.report.added.iter().chain(l.report.updated.iter()).copied().collect();
         self.mem.fresh.extend(ids.iter().copied());
         let n = ids.len();
-        let what = if n == 1 { "1 cosa nueva".to_string() } else { format!("{n} cosas nuevas") };
         let from = match l.kind {
-            MemorySourceKind::Chat => "de un chat".to_string(),
-            MemorySourceKind::Page if !l.label.trim().is_empty() => format!("de “{}”", l.label.trim()),
-            MemorySourceKind::Page => "de una nota".to_string(),
-            MemorySourceKind::Meeting => "de una reunión".to_string(),
+            MemorySourceKind::Chat => tr!("quillui-memory-from-chat"),
+            MemorySourceKind::Page if !l.label.trim().is_empty() => tr!("quillui-memory-from-page-named", label = l.label.trim()),
+            MemorySourceKind::Page => tr!("quillui-memory-from-page"),
+            MemorySourceKind::Meeting => tr!("quillui-memory-from-meeting"),
         };
-        self.mem.bar = Some(format!("Quill aprendió {what} {from}. Están marcadas como nuevas."));
+        self.mem.bar = Some(tr!("quillui-memory-learnt-bar", count = n, from = from.as_str()));
         self.mem.bar_epoch += 1;
         self.memory_reload(cx);
     }
@@ -472,7 +473,7 @@ impl QuillHub {
         cx.spawn(async move |this, cx| {
             let res = task.await;
             this.update(cx, |this, cx| match res {
-                Ok(_) => cx.emit(QuillEvent::Toast { message: "Recuerdo corregido. Quill usa ya la versión nueva.".into(), error: false }),
+                Ok(_) => cx.emit(QuillEvent::Toast { message: tr!("quillui-memory-toast-edited"), error: false }),
                 Err(e) => this.mem_fail("corregir el recuerdo", e, cx),
             })
             .ok();
@@ -496,7 +497,7 @@ impl QuillHub {
             let res = task.await;
             this.update(cx, |this, cx| match res {
                 Ok(_) => cx.emit(QuillEvent::Toast {
-                    message: if pinned { "Fijado: Quill lo tendrá siempre presente.".into() } else { "Ya no está fijado.".into() },
+                    message: if pinned { tr!("quillui-memory-toast-pinned") } else { tr!("quillui-memory-toast-unpinned") },
                     error: false,
                 }),
                 Err(e) => this.mem_fail("fijar el recuerdo", e, cx),
@@ -618,7 +619,7 @@ impl QuillHub {
                 Ok(id) => {
                     this.mem.fresh.insert(id);
                     this.mem.add_field.update(cx, |f, cx| f.clear(cx));
-                    cx.emit(QuillEvent::Toast { message: "Recuerdo añadido. Quill ya lo tiene en cuenta.".into(), error: false });
+                    cx.emit(QuillEvent::Toast { message: tr!("quillui-memory-toast-added"), error: false });
                     this.memory_reload(cx);
                 }
                 Err(e) => this.mem_fail("añadir el recuerdo", e, cx),
@@ -635,7 +636,7 @@ impl QuillHub {
         match m.source_kind.as_str() {
             MEMORY_SRC_CHAT => {
                 if !self.convs.iter().any(|c| c.id == id) && self.convs_loaded {
-                    cx.emit(QuillEvent::Toast { message: "Esa conversación ya no existe.".into(), error: true });
+                    cx.emit(QuillEvent::Toast { message: tr!("quillui-memory-toast-no-chat"), error: true });
                     return;
                 }
                 self.memory_close(cx);
@@ -652,7 +653,7 @@ impl QuillHub {
                     let res = task.await;
                     this.update(cx, |_, cx| match res {
                         Ok(Some((page_id, block))) => cx.emit(QuillEvent::OpenBlock { page_id, block_id: Some(block) }),
-                        _ => cx.emit(QuillEvent::Toast { message: "Esa reunión ya no está en la libreta.".into(), error: true }),
+                        _ => cx.emit(QuillEvent::Toast { message: tr!("quillui-memory-toast-no-meeting"), error: true }),
                     })
                     .ok();
                 })
@@ -675,7 +676,7 @@ impl QuillHub {
         self.change_prefs(|p| p.memory.set(kind, on, provider), cx);
         let what = source_word(kind);
         cx.emit(QuillEvent::Toast {
-            message: if on { format!("Quill aprende de {what}.") } else { format!("Quill deja de aprender de {what}. Lo que ya sabe se queda.") },
+            message: if on { tr!("quillui-memory-toast-learning-on", what = what) } else { tr!("quillui-memory-toast-learning-off", what = what) },
             error: false,
         });
     }
@@ -713,17 +714,15 @@ impl QuillHub {
                     .on_click(cx.listener(|this, _, _, cx| this.memory_close(cx))),
             )
             .child(Icon::new(IconName::ChevronRight).size(t.icon_xs).color(t.text_faint))
-            .child(div().text_color(t.text).child("Memoria"));
+            .child(div().text_color(t.text).child(tr!("quillui-memory-crumb")));
         let name = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
         let head = div()
             .flex()
             .flex_col()
             .gap(t.space_1_5)
             .child(crumb)
-            .child(div().font_family(t.title_family()).text_size(t.text_title).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Memoria de Quill"))
-            .child(div().max_w(px(620.)).text_size(t.text_md).line_height(relative(t.line_relaxed)).text_color(t.text_muted).child(format!(
-                "Lo que Quill sabe de ti y de «{name}». Lo aprende solo de tus chats, tus notas y tus reuniones. Aquí lo ves, lo corriges o lo borras; si un recuerdo está mal, Quill deja de usarlo en cuanto lo cambias."
-            )));
+            .child(div().font_family(t.title_family()).text_size(t.text_title).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(tr!("quillui-memory-title")))
+            .child(div().max_w(px(620.)).text_size(t.text_md).line_height(relative(t.line_relaxed)).text_color(t.text_muted).child(tr!("quillui-memory-intro", name = name.as_str())));
         kids.push(fade_in(head, replay_id("quill-mem-head", self.mem.epoch), &t).into_any_element());
 
         if empty {
@@ -745,7 +744,7 @@ impl QuillHub {
                     .text_size(t.text_md)
                     .child(Icon::new(IconName::Sparkles).size(t.icon_md).color(t.accent_text))
                     .child(div().flex_1().min_w_0().child(bar))
-                    .child(IconButton::new("quill-mem-bar-x", IconName::X).sm().tooltip("Cerrar el aviso").on_click(cx.listener(|this, _, _, cx| {
+                    .child(IconButton::new("quill-mem-bar-x", IconName::X).sm().tooltip(folio_i18n::tr_static!("quillui-memory-close-notice")).on_click(cx.listener(|this, _, _, cx| {
                         this.mem.bar = None;
                         cx.notify();
                     })));
@@ -757,9 +756,11 @@ impl QuillHub {
             let q = self.mem.query.read(cx).value().trim().to_string();
             if self.mem.loaded && self.mem.list.is_empty() {
                 let msg = if q.is_empty() {
-                    format!("No hay recuerdos en «{}».", self.mem.filter.label())
+                    tr!("quillui-memory-empty-filter", filter = self.mem.filter.label())
+                } else if self.mem.filter != Filter::All {
+                    tr!("quillui-memory-empty-search-filter", query = q.as_str())
                 } else {
-                    format!("Nada en la memoria coincide con «{q}»{}.", if self.mem.filter != Filter::All { " con este filtro" } else { "" })
+                    tr!("quillui-memory-empty-search", query = q.as_str())
                 };
                 kids.push(div().py(t.space_8).text_center().text_size(t.text_md).text_color(t.text_faint).child(msg).into_any_element());
             }
@@ -789,7 +790,7 @@ impl QuillHub {
             let rest = self.mem.list.len().saturating_sub(self.mem.limit);
             if rest > 0 {
                 let more = div().flex().justify_center().pt(t.space_4).child(
-                    Button::new("quill-mem-more", format!("Mostrar más ({rest})")).sm().outline().on_click(cx.listener(|this, _, _, cx| {
+                    Button::new("quill-mem-more", tr!("quillui-memory-show-more", rest = rest)).sm().outline().on_click(cx.listener(|this, _, _, cx| {
                         this.mem.limit += PAGE;
                         cx.notify();
                     })),
@@ -828,9 +829,9 @@ impl QuillHub {
                 .text_size(t.text_xs)
                 .text_color(t.text_faint)
                 .child(Icon::new(IconName::Brain).size(t.icon_xs).color(t.text_faint))
-                .child(if total == 0 { "Memoria vacía".to_string() } else if total == 1 { "1 recuerdo".into() } else { format!("{total} recuerdos") });
+                .child(tr!("quillui-memory-count", count = total));
             if self.learner.busy {
-                s = s.child(div().flex_1()).child(super::setup::busy_line(&t, "Quill está aprendiendo…").text_size(t.text_xs));
+                s = s.child(div().flex_1()).child(super::setup::busy_line(&t, folio_i18n::tr_static!("quillui-memory-learning")).text_size(t.text_xs));
             }
             s
         };
@@ -853,7 +854,7 @@ impl QuillHub {
         let q = self.mem.query.read(cx).value().trim().to_string();
         let results = (!q.is_empty()).then(|| {
             let n = self.mem.list.len();
-            div().flex_none().text_size(t.text_sm).text_color(t.text_faint).child(if n == 1 { "1 resultado".to_string() } else { format!("{n} resultados") })
+            div().flex_none().text_size(t.text_sm).text_color(t.text_faint).child(tr!("quillui-memory-results", count = n))
         });
         let search = div()
             .flex()
@@ -862,14 +863,14 @@ impl QuillHub {
             .child(div().flex_1().min_w_0().child(self.mem.query.clone()))
             .children(results)
             .when(!q.is_empty(), |d| {
-                d.child(IconButton::new("quill-mem-clear", IconName::X).sm().tooltip("Borrar la búsqueda").on_click(cx.listener(|this, _, window, cx| {
+                d.child(IconButton::new("quill-mem-clear", IconName::X).sm().tooltip(folio_i18n::tr_static!("quillui-memory-clear-search")).on_click(cx.listener(|this, _, window, cx| {
                     this.mem.query.update(cx, |f, cx| {
                         f.clear(cx);
                         f.focus(window, cx);
                     })
                 })))
             })
-            .child(Button::new("quill-mem-add-btn", "Añadir").sm().outline().icon(IconName::Plus).tooltip("Añadir un recuerdo a mano").on_click(cx.listener(|this, _, window, cx| this.memory_start_add(window, cx))));
+            .child(Button::new("quill-mem-add-btn", folio_i18n::tr_static!("common-add")).sm().outline().icon(IconName::Plus).tooltip(folio_i18n::tr_static!("quillui-memory-add-btn-tip")).on_click(cx.listener(|this, _, window, cx| this.memory_start_add(window, cx))));
         let mut pills = div().flex().flex_wrap().gap(t.space_1_5).mt(t.space_3);
         for f in Filter::ALL {
             let n = f.count(&self.mem.counts);
@@ -910,7 +911,7 @@ impl QuillHub {
             .bg(t.surface)
             .border_1()
             .border_color(t.accent_border)
-            .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child("Añadir un recuerdo"))
+            .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(tr!("quillui-memory-add-title")))
             .child(self.mem.add_field.clone())
             .child(
                 div()
@@ -919,12 +920,12 @@ impl QuillHub {
                     .gap(t.space_1_5)
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
-                    .child(div().flex_1().min_w_0().child("Intro guarda · Esc cancela. Un hecho por recuerdo, que se entienda solo."))
-                    .child(Button::new("quill-mem-add-cancel", "Cancelar").sm().ghost().on_click(cx.listener(|this, _, _, cx| {
+                    .child(div().flex_1().min_w_0().child(tr!("quillui-memory-add-hint")))
+                    .child(Button::new("quill-mem-add-cancel", folio_i18n::tr_static!("common-cancel")).sm().ghost().on_click(cx.listener(|this, _, _, cx| {
                         this.mem.adding = false;
                         cx.notify();
                     })))
-                    .child(Button::new("quill-mem-add-save", "Guardar").sm().primary().on_click(cx.listener(|this, _, _, cx| this.memory_add_now(cx)))),
+                    .child(Button::new("quill-mem-add-save", folio_i18n::tr_static!("common-save")).sm().primary().on_click(cx.listener(|this, _, _, cx| this.memory_add_now(cx)))),
             );
         slide_in(el, "quill-mem-adding", t, Edge::Top, px(6.), t.motion_slow).into_any_element()
     }
@@ -954,9 +955,9 @@ impl QuillHub {
             .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(origin_label(m)))
             .when(m.source_id.is_some() && matches!(m.source_kind.as_str(), MEMORY_SRC_CHAT | MEMORY_SRC_PAGE | MEMORY_SRC_MEETING), |d| {
                 let tip = match m.source_kind.as_str() {
-                    MEMORY_SRC_CHAT if !m.source_label.trim().is_empty() => format!("Abrir el chat «{}»", m.source_label.trim()),
-                    MEMORY_SRC_MEETING if !m.source_label.trim().is_empty() => format!("Abrir la reunión «{}»", m.source_label.trim()),
-                    _ => "Abrir el origen".to_string(),
+                    MEMORY_SRC_CHAT if !m.source_label.trim().is_empty() => tr!("quillui-memory-open-chat", label = m.source_label.trim()),
+                    MEMORY_SRC_MEETING if !m.source_label.trim().is_empty() => tr!("quillui-memory-open-meeting", label = m.source_label.trim()),
+                    _ => tr!("quillui-memory-open-origin"),
                 };
                 d.cursor_pointer().hover(|s| s.bg(t.accent_soft).text_color(t.accent_text)).tooltip(Tooltip::text(tip)).on_click(cx.listener(move |this, _, _, cx| this.memory_open_origin(&mc, cx)))
             });
@@ -965,10 +966,10 @@ impl QuillHub {
             meta = meta.child(format!("· {w}"));
         }
         if m.edited {
-            meta = meta.child(div().italic().child("· corregido por ti"));
+            meta = meta.child(div().italic().child(format!("· {}", tr!("quillui-memory-edited-by-you"))));
         }
         if fresh {
-            meta = meta.child(div().px(t.space_1_5).rounded(t.radius_full).bg(t.accent).text_color(t.on_accent).text_size(t.text_2xs).font_weight(FontWeight::SEMIBOLD).child("Nuevo"));
+            meta = meta.child(div().px(t.space_1_5).rounded(t.radius_full).bg(t.accent).text_color(t.on_accent).text_size(t.text_2xs).font_weight(FontWeight::SEMIBOLD).child(tr!("quillui-memory-new")));
         }
         let body: AnyElement = if editing {
             fade_in(
@@ -984,13 +985,13 @@ impl QuillHub {
                             .gap(t.space_1_5)
                             .text_size(t.text_xs)
                             .text_color(t.text_faint)
-                            .child("Intro guarda · Esc cancela")
+                            .child(tr!("quillui-memory-edit-hint"))
                             .child(div().flex_1())
-                            .child(Button::new(("quill-mem-cancel", id as u64), "Cancelar").sm().ghost().on_click(cx.listener(|this, _, _, cx| {
+                            .child(Button::new(("quill-mem-cancel", id as u64), folio_i18n::tr_static!("common-cancel")).sm().ghost().on_click(cx.listener(|this, _, _, cx| {
                                 this.mem.editing = None;
                                 cx.notify();
                             })))
-                            .child(Button::new(("quill-mem-save", id as u64), "Guardar").sm().primary().on_click(cx.listener(|this, _, _, cx| this.memory_save_edit(cx)))),
+                            .child(Button::new(("quill-mem-save", id as u64), folio_i18n::tr_static!("common-save")).sm().primary().on_click(cx.listener(|this, _, _, cx| this.memory_save_edit(cx)))),
                     ),
                 ("quill-mem-edit", id as u64),
                 t,
@@ -1010,7 +1011,7 @@ impl QuillHub {
                         IconButton::new(("quill-mem-pin", id as u64), IconName::Pin)
                             .sm()
                             .selected(m.pinned)
-                            .tooltip(if m.pinned { "Dejar de fijar" } else { "Fijar: Quill lo tiene siempre presente" })
+                            .tooltip(if m.pinned { folio_i18n::tr_static!("quillui-memory-unpin") } else { folio_i18n::tr_static!("quillui-memory-pin") })
                             .on_click(cx.listener(move |this, _, _, cx| this.memory_toggle_pin(id, cx))),
                     ),
                 )
@@ -1020,8 +1021,8 @@ impl QuillHub {
                         .gap(t.space_0_5)
                         .invisible()
                         .group_hover(group.clone(), |s| s.visible())
-                        .child(IconButton::new(("quill-mem-ed", id as u64), IconName::Pencil).sm().tooltip("Corregir").on_click(cx.listener(move |this, _, window, cx| this.memory_start_edit(id, window, cx))))
-                        .child(IconButton::new(("quill-mem-del", id as u64), IconName::Trash2).sm().tooltip("Borrar").on_click(cx.listener(move |this, _, _, cx| this.memory_delete(id, cx)))),
+                        .child(IconButton::new(("quill-mem-ed", id as u64), IconName::Pencil).sm().tooltip(folio_i18n::tr_static!("quillui-memory-correct")).on_click(cx.listener(move |this, _, window, cx| this.memory_start_edit(id, window, cx))))
+                        .child(IconButton::new(("quill-mem-del", id as u64), IconName::Trash2).sm().tooltip(folio_i18n::tr_static!("common-delete")).on_click(cx.listener(move |this, _, _, cx| this.memory_delete(id, cx)))),
                 )
             });
         let row = div()
@@ -1060,12 +1061,12 @@ impl QuillHub {
             .flex_wrap()
             .justify_center()
             .gap(t.space_2)
-            .child(Button::new("quill-mem-e-chat", "Hablar con Quill").primary().icon(IconName::Sparkles).on_click(cx.listener(|this, _, _, cx| this.memory_close(cx))))
-            .child(Button::new("quill-mem-e-add", "Añadir uno a mano").outline().icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| this.memory_start_add(window, cx))))
-            .child(Button::new("quill-mem-e-imp", "Importar de otra IA").outline().icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.import_open(cx))));
+            .child(Button::new("quill-mem-e-chat", folio_i18n::tr_static!("quillui-memory-empty-chat")).primary().icon(IconName::Sparkles).on_click(cx.listener(|this, _, _, cx| this.memory_close(cx))))
+            .child(Button::new("quill-mem-e-add", folio_i18n::tr_static!("quillui-memory-empty-add")).outline().icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| this.memory_start_add(window, cx))))
+            .child(Button::new("quill-mem-e-imp", folio_i18n::tr_static!("quillui-memory-empty-import")).outline().icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.import_open(cx))));
         let mut el = div().flex().flex_col().mt(t.space_6).child(
-            EmptyState::new(IconName::Brain, "Quill aún no recuerda nada de esta libreta")
-                .description("Irá aprendiendo solo de tus chats, tus notas y tus reuniones: quién lleva qué, qué se decidió, cómo te gusta trabajar. Todo aparecerá aquí con su origen, para que lo corrijas o lo borres.")
+            EmptyState::new(IconName::Brain, folio_i18n::tr_static!("quillui-memory-empty-title"))
+                .description(folio_i18n::tr_static!("quillui-memory-empty-desc"))
                 .action(actions),
         );
         if self.mem.adding {
@@ -1088,23 +1089,21 @@ impl QuillHub {
                 .child(div().text_size(t.text_sm).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(title.to_string()))
         };
         let p = |s: String| div().text_size(t.text_sm).line_height(relative(t.line_normal)).text_color(t.text_muted).child(s);
-        let mut sources = card("Aprende de").child(p("Apaga una fuente y Quill deja de aprender de ella. Lo que ya sabe se queda hasta que lo borres.".into()));
+        let mut sources = card(folio_i18n::tr_static!("quillui-memory-card-learns")).child(p(tr!("quillui-memory-card-learns-desc")));
         sources = sources.child(self.render_source_switches(t, "quill-mem", cx));
         if !self.prefs.configured() {
-            sources = sources.child(p("Quill está apagado o sin modelo: no aprende nada hasta que lo configures.".into()));
+            sources = sources.child(p(tr!("quillui-memory-learns-off")));
         } else if memory_kind(&self.prefs).is_none() {
-            sources = sources.child(p("No aprende: la memoria solo usa modelos de este equipo y no hay ninguno elegido (Ajustes › Quill › Modelo y proveedor).".into()));
+            sources = sources.child(p(tr!("quillui-memory-learns-no-local")));
         }
         let name = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
-        let import = card("Importar de otra IA")
-            .child(p("Trae lo que ChatGPT, Claude o Gemini recuerdan de ti. Ves la lista antes de guardar nada.".into()))
-            .child(div().child(Button::new("quill-mem-import", "Importar de otra IA").sm().outline().icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.import_open(cx)))));
-        let stored = card("Dónde se guarda").child(p(format!(
-            "Dentro de «{name}», cifrada con ella. Otra libreta tiene su propia memoria y Quill no mezcla las dos. Viaja con las copias de seguridad."
-        )));
-        let uses = card("Cómo la usa")
-            .child(p("Quill busca en la memoria igual que en tus páginas y la cita cuando la usa. Los recuerdos fijados los tiene siempre presentes. En un chat temporal no la usa ni la amplía.".into()))
-            .child(div().child(Button::new("quill-mem-settings", "Ajustes de la memoria").sm().ghost().icon(IconName::SlidersHorizontal).on_click(cx.listener(|_, _, _, cx| cx.emit(QuillEvent::OpenSettings)))));
+        let import = card(folio_i18n::tr_static!("quillui-memory-card-import"))
+            .child(p(tr!("quillui-memory-card-import-desc")))
+            .child(div().child(Button::new("quill-mem-import", folio_i18n::tr_static!("quillui-memory-empty-import")).sm().outline().icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.import_open(cx)))));
+        let stored = card(folio_i18n::tr_static!("quillui-memory-card-stored")).child(p(tr!("quillui-memory-card-stored-desc", name = name.as_str())));
+        let uses = card(folio_i18n::tr_static!("quillui-memory-card-uses"))
+            .child(p(tr!("quillui-memory-card-uses-desc")))
+            .child(div().child(Button::new("quill-mem-settings", folio_i18n::tr_static!("quillui-memory-settings-btn")).sm().ghost().icon(IconName::SlidersHorizontal).on_click(cx.listener(|_, _, _, cx| cx.emit(QuillEvent::OpenSettings)))));
         div()
             .id("quill-mem-aside")
             .w(px(284.))
@@ -1125,17 +1124,17 @@ impl QuillHub {
         let hub = cx.entity();
         let mut col = div().flex().flex_col().gap(t.space_1);
         for (kind, icon, label, store_kind) in [
-            (MemorySourceKind::Chat, IconName::MessageSquare, "Chats", MEMORY_SRC_CHAT),
-            (MemorySourceKind::Page, IconName::FileText, "Notas", MEMORY_SRC_PAGE),
-            (MemorySourceKind::Meeting, IconName::Video, "Reuniones", MEMORY_SRC_MEETING),
+            (MemorySourceKind::Chat, IconName::MessageSquare, folio_i18n::tr_static!("quillui-memory-f-chat"), MEMORY_SRC_CHAT),
+            (MemorySourceKind::Page, IconName::FileText, folio_i18n::tr_static!("quillui-memory-f-page"), MEMORY_SRC_PAGE),
+            (MemorySourceKind::Meeting, IconName::Video, folio_i18n::tr_static!("quillui-memory-f-meeting"), MEMORY_SRC_MEETING),
         ] {
             let on = self.prefs.memory.source_on(kind, provider.or(Some(ProviderKind::Embedded)));
             let n = self.mem.counts.by_kind.get(store_kind).copied().unwrap_or(0);
             let h = hub.clone();
             let sub = match kind {
-                MemorySourceKind::Chat => "con el mismo modelo que vio el chat".to_string(),
-                _ if provider.is_some_and(|p| !is_local(p)) && !on => format!("apagado: saldría a {}", provider.map(|p| p.label()).unwrap_or_default()),
-                _ => if n == 1 { "1 recuerdo".to_string() } else { format!("{n} recuerdos") },
+                MemorySourceKind::Chat => tr!("quillui-memory-src-chats-sub"),
+                _ if provider.is_some_and(|p| !is_local(p)) && !on => tr!("quillui-memory-src-off-cloud", provider = provider.map(|p| p.label()).unwrap_or_default()),
+                _ => tr!("quillui-memory-count", count = n),
             };
             col = col.child(
                 div()
@@ -1158,16 +1157,13 @@ impl QuillHub {
                             .flex()
                             .flex_col()
                             .gap(t.space_2)
-                            .child(div().text_size(t.text_sm).child(format!(
-                                "Para aprender de {what}, Quill enviará su texto a {}. Sale del equipo y lo trata ese proveedor. Con un modelo en este equipo no sale nada.",
-                                p.label()
-                            )))
+                            .child(div().text_size(t.text_sm).child(tr!("quillui-memory-warn", what = what, provider = p.label())))
                             .child(
                                 div()
                                     .flex()
                                     .gap(t.space_1_5)
-                                    .child(Button::new(SharedString::from(format!("{prefix}-warn-ok")), format!("Enviar a {}", p.label())).sm().primary().on_click(cx.listener(move |this, _, _, cx| this.memory_switch(kind, true, true, cx))))
-                                    .child(Button::new(SharedString::from(format!("{prefix}-warn-no")), "Cancelar").sm().ghost().on_click(cx.listener(|this, _, _, cx| {
+                                    .child(Button::new(SharedString::from(format!("{prefix}-warn-ok")), tr!("quillui-memory-warn-send", provider = p.label())).sm().primary().on_click(cx.listener(move |this, _, _, cx| this.memory_switch(kind, true, true, cx))))
+                                    .child(Button::new(SharedString::from(format!("{prefix}-warn-no")), folio_i18n::tr_static!("common-cancel")).sm().ghost().on_click(cx.listener(|this, _, _, cx| {
                                         this.mem.warn = None;
                                         cx.notify();
                                     }))),
@@ -1194,8 +1190,8 @@ impl QuillHub {
             .text_size(t.text_md)
             .text_color(t.text)
             .child(Icon::new(IconName::Trash2).size(t.icon_sm).color(t.text_muted))
-            .child("Recuerdo borrado. Quill ya no lo usa.")
-            .child(Button::new("quill-mem-undo", "Deshacer").sm().outline().icon(IconName::Undo2).on_click(cx.listener(|this, _, _, cx| this.memory_undo(cx))));
+            .child(tr!("quillui-memory-deleted"))
+            .child(Button::new("quill-mem-undo", folio_i18n::tr_static!("common-undo")).sm().outline().icon(IconName::Undo2).on_click(cx.listener(|this, _, _, cx| this.memory_undo(cx))));
         let el = present(&self.mem.undo_presence, div().id("quill-mem-undo-bar").child(bar), "quill-mem-undo-p", t, Edge::Bottom, px(10.), cx)?;
         Some(div().absolute().bottom(t.space_4).left_0().right_0().flex().justify_center().child(el).into_any_element())
     }
@@ -1203,9 +1199,9 @@ impl QuillHub {
 
 fn source_word(kind: MemorySourceKind) -> &'static str {
     match kind {
-        MemorySourceKind::Chat => "los chats",
-        MemorySourceKind::Page => "las notas",
-        MemorySourceKind::Meeting => "las reuniones",
+        MemorySourceKind::Chat => folio_i18n::tr_static!("quillui-memory-what-chats"),
+        MemorySourceKind::Page => folio_i18n::tr_static!("quillui-memory-what-pages"),
+        MemorySourceKind::Meeting => folio_i18n::tr_static!("quillui-memory-what-meetings"),
     }
 }
 

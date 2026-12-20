@@ -16,6 +16,7 @@
 //! the other installer with its normal window; macOS puts `Folio Nightly.app` next to `Folio.app`;
 //! Linux puts the other AppImage next to this one; and the other app is started.
 
+use folio_i18n::tr;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -51,7 +52,7 @@ pub enum Applied {
 
 /// Detect how this process was installed.
 pub fn detect_install() -> InstallKind {
-    let Ok(exe) = std::env::current_exe() else { return InstallKind::Unsupported("no se sabe dónde está el programa".into()) };
+    let Ok(exe) = std::env::current_exe() else { return InstallKind::Unsupported(tr!("store-update-why-unknown-exe")) };
     detect_install_from(&exe, std::env::var_os("APPIMAGE").map(PathBuf::from))
 }
 
@@ -61,7 +62,7 @@ pub fn detect_install_from(exe: &Path, appimage: Option<PathBuf>) -> InstallKind
         return if dir.join("unins000.exe").is_file() {
             InstallKind::WindowsInstaller { app_dir: dir.to_path_buf() }
         } else {
-            InstallKind::Unsupported("no se instaló con el instalador de Folio".into())
+            InstallKind::Unsupported(tr!("store-update-why-not-installer"))
         };
     }
     if cfg!(target_os = "macos") {
@@ -71,12 +72,12 @@ pub fn detect_install_from(exe: &Path, appimage: Option<PathBuf>) -> InstallKind
             Some(a) if a.extension().is_some_and(|e| e == "app") && exe.parent().is_some_and(|p| p.ends_with("Contents/MacOS")) => {
                 InstallKind::MacBundle { app: a.to_path_buf() }
             }
-            _ => InstallKind::Unsupported("no se está ejecutando desde Folio.app".into()),
+            _ => InstallKind::Unsupported(tr!("store-update-why-not-bundle")),
         };
     }
     match appimage {
         Some(p) if p.is_absolute() && p.is_file() => InstallKind::AppImage { path: p },
-        _ => InstallKind::Unsupported("no se está ejecutando desde el AppImage de Folio".into()),
+        _ => InstallKind::Unsupported(tr!("store-update-why-not-appimage")),
     }
 }
 
@@ -89,9 +90,9 @@ pub fn apply(file: &VerifiedFile, target: &Target, me: &Identity, kind: &Install
         #[cfg(windows)]
         InstallKind::WindowsInstaller { .. } => windows::run_installer(file, side),
         #[cfg(not(windows))]
-        InstallKind::WindowsInstaller { .. } => Err(UpdateError::NotInstalled("instalador de Windows en otro sistema".into())),
+        InstallKind::WindowsInstaller { .. } => Err(UpdateError::NotInstalled(tr!("store-update-apply-wrong-os-installer"))),
         InstallKind::MacBundle { app } => {
-            let parent = app.parent().ok_or_else(|| UpdateError::Apply("carpeta de Folio.app".into()))?;
+            let parent = app.parent().ok_or_else(|| UpdateError::Apply(tr!("store-update-apply-no-app-folder")))?;
             if side {
                 let dest = parent.join(format!("{}.app", other.display_name));
                 install_app_zip(file, &dest, other.bundle_id)?;
@@ -104,7 +105,7 @@ pub fn apply(file: &VerifiedFile, target: &Target, me: &Identity, kind: &Install
             }
         }
         InstallKind::AppImage { path } => {
-            let dir = path.parent().ok_or_else(|| UpdateError::Apply("carpeta del AppImage".into()))?;
+            let dir = path.parent().ok_or_else(|| UpdateError::Apply(tr!("store-update-apply-no-appimage-folder")))?;
             if side {
                 let name = format!("{}-{}.AppImage", other.display_name.replace(' ', "-"), std::env::consts::ARCH);
                 let dest = dir.join(name);
@@ -123,11 +124,11 @@ pub fn apply(file: &VerifiedFile, target: &Target, me: &Identity, kind: &Install
 /// Copy `file` to a temporary name beside `dest`, hashing what is written; if it is the verified
 /// file, make it executable and rename it over `dest` (atomic on the same file system).
 pub fn replace_file(file: &VerifiedFile, dest: &Path) -> Result<()> {
-    let dir = dest.parent().ok_or_else(|| UpdateError::Apply("destino sin carpeta".into()))?;
+    let dir = dest.parent().ok_or_else(|| UpdateError::Apply(tr!("store-update-apply-no-dest-folder")))?;
     let tmp = dir.join(format!(".folio-update-{}.tmp", std::process::id()));
     let r = (|| -> Result<()> {
         let mut from = File::open(&file.path)?;
-        let mut to = File::create(&tmp).map_err(|e| UpdateError::Apply(format!("no se puede escribir en {}: {e}", dir.display())))?;
+        let mut to = File::create(&tmp).map_err(|e| UpdateError::Apply(tr!("store-update-apply-cannot-write-dir", path = dir.display().to_string(), error = e.to_string())))?;
         let mut h = Sha256::new();
         let mut buf = vec![0u8; 256 * 1024];
         let mut n = 0u64;
@@ -149,7 +150,7 @@ pub fn replace_file(file: &VerifiedFile, dest: &Path) -> Result<()> {
             return Err(UpdateError::HashMismatch);
         }
         set_executable(&tmp)?;
-        fs::rename(&tmp, dest).map_err(|e| UpdateError::Apply(format!("no se pudo reemplazar {}: {e}", dest.display())))?;
+        fs::rename(&tmp, dest).map_err(|e| UpdateError::Apply(tr!("store-update-apply-cannot-replace", path = dest.display().to_string(), error = e.to_string())))?;
         Ok(())
     })();
     if r.is_err() {
@@ -174,18 +175,18 @@ fn set_executable(_: &Path) -> Result<()> {
 /// next to `dest`, check its bundle id, and swap it into `dest` in one step (or rename if `dest` is
 /// not there yet). The old bundle is removed afterwards.
 pub fn install_app_zip(file: &VerifiedFile, dest: &Path, bundle_id: &str) -> Result<()> {
-    let parent = dest.parent().ok_or_else(|| UpdateError::Apply("destino sin carpeta".into()))?;
+    let parent = dest.parent().ok_or_else(|| UpdateError::Apply(tr!("store-update-apply-no-dest-folder")))?;
     let work = parent.join(format!(".folio-update-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
-    fs::create_dir_all(&work).map_err(|e| UpdateError::Apply(format!("no se puede escribir en {}: {e}", parent.display())))?;
+    fs::create_dir_all(&work).map_err(|e| UpdateError::Apply(tr!("store-update-apply-cannot-write", path = parent.display().to_string(), error = e.to_string())))?;
     let r = (|| -> Result<()> {
         let app = extract_app_zip(file, &work)?;
         let found = bundle_id_of(&app)?;
         if found != bundle_id {
-            return Err(UpdateError::Apply(format!("el paquete es «{found}», se esperaba «{bundle_id}»")));
+            return Err(UpdateError::Apply(tr!("store-update-apply-wrong-bundle", found = found.to_string(), expected = bundle_id.to_string())));
         }
         if !app.join("Contents/MacOS/folio").is_file() {
-            return Err(UpdateError::Apply("al paquete le falta el programa".into()));
+            return Err(UpdateError::Apply(tr!("store-update-apply-no-program")));
         }
         if dest.exists() {
             swap_dirs(&app, dest)?;
@@ -204,23 +205,23 @@ pub fn install_app_zip(file: &VerifiedFile, dest: &Path, bundle_id: &str) -> Res
 pub fn extract_app_zip(file: &VerifiedFile, into: &Path) -> Result<PathBuf> {
     let f = File::open(&file.path)?;
     crate::download::reverify(&file.path, file.size, &file.sha256)?;
-    let mut z = zip::ZipArchive::new(f).map_err(|e| UpdateError::Apply(format!("ZIP ilegible: {e}")))?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| UpdateError::Apply(tr!("store-update-apply-zip-unreadable", error = e.to_string())))?;
     let mut top: Option<String> = None;
     for i in 0..z.len() {
-        let mut e = z.by_index(i).map_err(|e| UpdateError::Apply(format!("ZIP: {e}")))?;
-        let name = e.name().map(|n| n.into_owned()).map_err(|e| UpdateError::Apply(format!("ZIP: {e}")))?;
+        let mut e = z.by_index(i).map_err(|e| UpdateError::Apply(tr!("store-update-apply-zip-error", error = e.to_string())))?;
+        let name = e.name().map(|n| n.into_owned()).map_err(|e| UpdateError::Apply(tr!("store-update-apply-zip-error", error = e.to_string())))?;
         // Skip the AppleDouble entries ditto adds for extended attributes.
         if name.starts_with("__MACOSX/") {
             continue;
         }
-        let rel = e.enclosed_name().ok_or_else(|| UpdateError::Apply(format!("ruta no permitida en el ZIP: {name}")))?;
+        let rel = e.enclosed_name().ok_or_else(|| UpdateError::Apply(tr!("store-update-apply-zip-bad-path", name = name.as_str())))?;
         let first = rel.components().next().and_then(|c| c.as_os_str().to_str()).unwrap_or("").to_string();
         if !first.ends_with(".app") {
-            return Err(UpdateError::Apply(format!("el ZIP no contiene solo un .app: {name}")));
+            return Err(UpdateError::Apply(tr!("store-update-apply-zip-not-one-app", name = name.as_str())));
         }
         match &top {
             None => top = Some(first),
-            Some(t) if *t != first => return Err(UpdateError::Apply("el ZIP contiene más de un .app".into())),
+            Some(t) if *t != first => return Err(UpdateError::Apply(tr!("store-update-apply-many-apps"))),
             _ => {}
         }
         let out = into.join(&rel);
@@ -239,7 +240,7 @@ pub fn extract_app_zip(file: &VerifiedFile, into: &Path) -> Result<PathBuf> {
             let resolved = out.parent().unwrap_or(into).join(&target);
             let norm = normalise(&resolved);
             if Path::new(&target).is_absolute() || !norm.starts_with(normalise(&into.join(top.as_deref().unwrap_or("")))) {
-                return Err(UpdateError::Apply(format!("enlace no permitido en el ZIP: {name}")));
+                return Err(UpdateError::Apply(tr!("store-update-apply-zip-bad-link", name = name.as_str())));
             }
             symlink(&target, &out)?;
             continue;
@@ -253,7 +254,7 @@ pub fn extract_app_zip(file: &VerifiedFile, into: &Path) -> Result<PathBuf> {
             fs::set_permissions(&out, fs::Permissions::from_mode(mode & 0o777))?;
         }
     }
-    let top = top.ok_or_else(|| UpdateError::Apply("el ZIP está vacío".into()))?;
+    let top = top.ok_or_else(|| UpdateError::Apply(tr!("store-update-apply-empty-zip")))?;
     Ok(into.join(top))
 }
 
@@ -284,9 +285,9 @@ fn symlink(_: &str, _: &Path) -> std::io::Result<()> {
 /// `CFBundleIdentifier` of a bundle's XML `Info.plist` (what `tools/macos/bundle.sh` writes).
 pub fn bundle_id_of(app: &Path) -> Result<String> {
     let text = fs::read_to_string(app.join("Contents/Info.plist")).map_err(|e| UpdateError::Apply(format!("Info.plist: {e}")))?;
-    let after = text.split("<key>CFBundleIdentifier</key>").nth(1).ok_or_else(|| UpdateError::Apply("Info.plist sin identificador".into()))?;
+    let after = text.split("<key>CFBundleIdentifier</key>").nth(1).ok_or_else(|| UpdateError::Apply(tr!("store-update-apply-plist-no-id")))?;
     let s = after.trim_start().strip_prefix("<string>").and_then(|r| r.split("</string>").next());
-    s.map(|s| s.trim().to_string()).ok_or_else(|| UpdateError::Apply("Info.plist sin identificador".into()))
+    s.map(|s| s.trim().to_string()).ok_or_else(|| UpdateError::Apply(tr!("store-update-apply-plist-no-id")))
 }
 
 /// Exchange two paths in one step: `renamex_np(RENAME_SWAP)` on macOS
@@ -297,8 +298,8 @@ pub fn swap_dirs(a: &Path, b: &Path) -> Result<()> {
     {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
-        let ca = CString::new(a.as_os_str().as_bytes()).map_err(|_| UpdateError::Apply("ruta".into()))?;
-        let cb = CString::new(b.as_os_str().as_bytes()).map_err(|_| UpdateError::Apply("ruta".into()))?;
+        let ca = CString::new(a.as_os_str().as_bytes()).map_err(|_| UpdateError::Apply(tr!("store-update-apply-path")))?;
+        let cb = CString::new(b.as_os_str().as_bytes()).map_err(|_| UpdateError::Apply(tr!("store-update-apply-path")))?;
         #[cfg(target_os = "macos")]
         let rc = unsafe { libc::renamex_np(ca.as_ptr(), cb.as_ptr(), libc::RENAME_SWAP) };
         #[cfg(target_os = "linux")]
@@ -309,14 +310,14 @@ pub fn swap_dirs(a: &Path, b: &Path) -> Result<()> {
             -1
         };
         if rc != 0 {
-            return Err(UpdateError::Apply(format!("no se pudo cambiar {} por la versión nueva: {}", b.display(), std::io::Error::last_os_error())));
+            return Err(UpdateError::Apply(tr!("store-update-apply-swap-failed", path = b.display().to_string(), error = std::io::Error::last_os_error().to_string())));
         }
         Ok(())
     }
     #[cfg(not(unix))]
     {
         let _ = (a, b);
-        Err(UpdateError::Apply("intercambio de carpetas solo en macOS y Linux".into()))
+        Err(UpdateError::Apply(tr!("store-update-apply-swap-unsupported")))
     }
 }
 
@@ -338,7 +339,7 @@ fn relaunch_after_exit(path: &Path) -> Result<()> {
         .spawn()
         .map_err(|e| {
             folio_log::error("update: could not prepare the restart", &[("error", folio_log::err(&e))]);
-            UpdateError::Apply(format!("no se pudo preparar el reinicio: {e}"))
+            UpdateError::Apply(tr!("store-update-apply-restart-prepare", error = e.to_string()))
         })?;
     folio_log::info("update: restart prepared", &[]);
     Ok(())
@@ -362,7 +363,7 @@ fn launch_now(path: &Path) -> Result<()> {
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     c.spawn().map_err(|e| {
         folio_log::error("update: could not open the other install", &[("error", folio_log::err(&e))]);
-        UpdateError::Apply(format!("no se pudo abrir {}: {e}", path.display()))
+        UpdateError::Apply(tr!("store-update-apply-open-failed", path = path.display().to_string(), error = e.to_string()))
     })?;
     Ok(())
 }
@@ -409,7 +410,7 @@ mod windows {
         }
         let child = cmd.spawn().map_err(|e| {
             folio_log::error("update: could not launch the installer", &[("error", folio_log::err(&e))]);
-            UpdateError::Apply(format!("no se pudo abrir el instalador: {e}"))
+            UpdateError::Apply(tr!("store-update-apply-open-installer", error = e.to_string()))
         })?;
         folio_log::info("update: installer launched", &[("pid", child.id().into()), ("side_by_side", side.into())]);
         drop(f);

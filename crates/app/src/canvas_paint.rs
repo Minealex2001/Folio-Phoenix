@@ -3,6 +3,7 @@
 //! editor. Only what is inside the view is drawn (culling), so hundreds of nodes and strokes stay
 //! smooth; text too small to read is not shaped.
 
+use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
@@ -844,18 +845,18 @@ fn paint_card(s: &Scene, n: &Node, screen: Bounds<Pixels>, k: f32, fill: Hsla, t
         NodeType::Page => {
             let (title, icon) = match &s.cards {
                 Some(c) => (c.titles)(n),
-                None => (if n.text.trim().is_empty() { "Sin título".into() } else { n.text.trim().to_string() }, None),
+                None => (if n.text.trim().is_empty() { folio_i18n::tr_static!("common-untitled").into() } else { n.text.trim().to_string() }, None),
             };
-            paint_card_header(screen, k, tint, icon.as_deref().unwrap_or("▤"), &title, "Página", pal, window, cx);
+            paint_card_header(screen, k, tint, icon.as_deref().unwrap_or("▤"), &title, folio_i18n::tr_static!("views-canvas-kind-page"), pal, window, cx);
             let body = Bounds::new(point(screen.origin.x, screen.origin.y + px(CARD_HEADER * k)), size(screen.size.width, (screen.size.height - px(CARD_HEADER * k)).max(px(0.))));
             let state = s.cards.as_ref().and_then(|c| c.pages.get(n.page_id()?));
             match state {
                 Some(crate::canvas_cards::PageCard::Ready(lines)) if !lines.is_empty() => paint_md(lines, body, k, text_c, 12., 8., pal, window, cx),
-                Some(crate::canvas_cards::PageCard::Ready(_)) => paint_text("Página vacía", body, k, pal.faint, false, 2., pal, window, cx),
+                Some(crate::canvas_cards::PageCard::Ready(_)) => paint_text(folio_i18n::tr_static!("views-canvas-page-empty"), body, k, pal.faint, false, 2., pal, window, cx),
                 Some(crate::canvas_cards::PageCard::Gone) | None if n.page_id().is_none() || matches!(state, Some(crate::canvas_cards::PageCard::Gone)) => {
-                    paint_text("Esta página no está en la libreta", body, k, pal.faint, false, 2., pal, window, cx)
+                    paint_text(folio_i18n::tr_static!("views-canvas-page-missing"), body, k, pal.faint, false, 2., pal, window, cx)
                 }
-                _ => paint_text(if s.cards.is_some() { "Cargando…" } else { "Página de la libreta" }, body, k, pal.faint, false, 2., pal, window, cx),
+                _ => paint_text(if s.cards.is_some() { folio_i18n::tr_static!("common-loading") } else { folio_i18n::tr_static!("views-canvas-ask-page") }, body, k, pal.faint, false, 2., pal, window, cx),
             }
         }
         NodeType::File => {
@@ -912,7 +913,7 @@ fn paint_card(s: &Scene, n: &Node, screen: Bounds<Pixels>, k: f32, fill: Hsla, t
             let url = n.url().unwrap_or("");
             paint_line(&format!("🌐 {}", crate::canvas_cards::domain(url)), point(x, y), w, fs, FontWeight::NORMAL, pal.faint, pal, window, cx);
             y += px(fs * 1.6);
-            let title = if loading { "Cargando vista previa…" } else { n.ex("linkTitle").unwrap_or(url) };
+            let title = if loading { folio_i18n::tr_static!("views-canvas-loading-preview") } else { n.ex("linkTitle").unwrap_or(url) };
             paint_line(title, point(x, y), w, 13. * k, FontWeight::SEMIBOLD, pal.strong, pal, window, cx);
             y += px(13. * k * 1.6);
             if let Some(d) = n.ex("linkDescription") {
@@ -1056,11 +1057,11 @@ fn paint_node(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, grow: f32, 
                     stroke_poly(window, &pts, true, 1., pal.node_border);
                     let url = n.image_url.as_deref().unwrap_or("");
                     let label = if url.is_empty() {
-                        "Sin imagen"
+                        folio_i18n::tr_static!("views-canvas-no-image")
                     } else if s.still_images || other.is_some() {
-                        "Imagen"
+                        folio_i18n::tr_static!("views-canvas-kind-image")
                     } else {
-                        "Cargando imagen…"
+                        folio_i18n::tr_static!("views-canvas-loading-image")
                     };
                     paint_text(label, text_box(screen, m.rotation), k, pal.faint, true, 0., pal, window, cx);
                     if other.is_none() && !url.is_empty() && !s.still_images {
@@ -1107,14 +1108,14 @@ fn paint_node(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, grow: f32, 
                         text = format!("• {text}");
                     }
                     if text.trim().is_empty() {
-                        text = "Bloque vacío".into();
+                        text = folio_i18n::tr_static!("views-canvas-block-empty").into();
                     }
                 }
                 let placeholder = !editing && text.trim().is_empty() && n.ty == NodeType::Text;
                 if placeholder && !s.handles {
                     text.clear();
                 }
-                let (shown, color) = if placeholder { ("Doble clic para escribir".to_string(), alpha(text_c, 0.4 * fade)) } else if todo.is_some() && checked { (text, alpha(text_c, 0.55 * fade)) } else { (text, alpha(text_c, fade)) };
+                let (shown, color) = if placeholder { (folio_i18n::tr_static!("views-canvas-type-hint").to_string(), alpha(text_c, 0.4 * fade)) } else if todo.is_some() && checked { (text, alpha(text_c, 0.55 * fade)) } else { (text, alpha(text_c, fade)) };
                 let inset = todo.map(|t| t.1).unwrap_or(0.);
                 let mut turned = false;
                 if rotated && FONT * k >= 4. && (!shown.trim().is_empty() || todo.is_some()) {

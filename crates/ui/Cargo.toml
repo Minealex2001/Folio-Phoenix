@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+folio-i18n.workspace = true
 gpui = "0.3.0"
 anyhow.workspace = true
 # Emoji data (names, groups) for the emoji picker. MIT OR Apache-2.0, plus Unicode-3.0 for the data.

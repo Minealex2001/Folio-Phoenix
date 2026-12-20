@@ -34,10 +34,10 @@ pub fn days_left(trashed_at_ms: Option<i64>, now_ms: i64, retention_days: i64) -
 /// "se borra hoy", "se borra mañana", "se borra en 12 días", "no caduca".
 pub fn days_left_label(days: Option<i64>) -> String {
     match days {
-        None => "no caduca".into(),
-        Some(0) => "se borra hoy".into(),
-        Some(1) => "se borra mañana".into(),
-        Some(n) => format!("se borra en {n} días"),
+        None => folio_i18n::tr!("data-notebooks-trash-never"),
+        Some(0) => folio_i18n::tr!("data-notebooks-trash-today"),
+        Some(1) => folio_i18n::tr!("data-notebooks-trash-tomorrow"),
+        Some(n) => folio_i18n::tr!("data-notebooks-trash-in-days", count = n),
     }
 }
 
@@ -45,8 +45,7 @@ pub fn days_left_label(days: Option<i64>) -> String {
 pub fn children_label(n: usize) -> String {
     match n {
         0 => String::new(),
-        1 => "1 subpágina".into(),
-        n => format!("{n} subpáginas"),
+        n => folio_i18n::tr!("data-notebooks-trash-subpages", count = n as i64),
     }
 }
 
@@ -56,17 +55,22 @@ pub fn matches_query(title: &str, query: &str) -> bool {
     if q.is_empty() {
         return true;
     }
-    let shown = if title.trim().is_empty() { "sin título" } else { title };
-    shown.to_lowercase().contains(&q)
+    if title.trim().is_empty() {
+        // An untitled page is found by the word in either language.
+        let (cur, en) = (folio_i18n::tr!("common-untitled").to_lowercase(), folio_i18n::tr_in(folio_i18n::Lang::En, "common-untitled", None).to_lowercase());
+        return "sin título".contains(&q) || cur.contains(&q) || en.contains(&q);
+    }
+    title.to_lowercase().contains(&q)
 }
 
 /// Where a restored page went, for the toast.
 pub fn restore_message(title: &str, r: &TrashRestore) -> String {
-    let title = if title.trim().is_empty() { "Sin título" } else { title };
+    let untitled = folio_i18n::tr!("common-untitled");
+    let title = if title.trim().is_empty() { untitled.as_str() } else { title };
     match (&r.parent_title, r.to_root) {
-        (Some(p), _) => format!("«{title}» restaurada en «{}»", if p.trim().is_empty() { "Sin título" } else { p }),
-        (None, true) => format!("«{title}» restaurada en el nivel raíz (su página madre ya no existe)"),
-        (None, false) => format!("«{title}» restaurada en el nivel raíz"),
+        (Some(p), _) => folio_i18n::tr!("data-notebooks-trash-restored-in", title = title, parent = if p.trim().is_empty() { untitled.as_str() } else { p.as_str() }),
+        (None, true) => folio_i18n::tr!("data-notebooks-trash-restored-root-gone", title = title),
+        (None, false) => folio_i18n::tr!("data-notebooks-trash-restored-root", title = title),
     }
 }
 
@@ -120,7 +124,7 @@ impl TrashView {
     pub fn new(db: PathBuf, writer: WriterHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
             let mut e = TextEditor::new(window, cx);
-            e.set_placeholder("Buscar en la papelera");
+            e.set_placeholder(&folio_i18n::tr!("data-notebooks-trash-search"));
             e
         });
         search.update(cx, |e, cx| e.load(String::new(), 0..0, window, cx));
@@ -234,11 +238,11 @@ impl TrashView {
                     }
                     Ok(Err(e)) => {
                         crate::diag::warn("trash: could not restore the page", &[("page", crate::diag::text(&id)), ("error", crate::diag::text(&e))]);
-                        cx.emit(TrashEvent::Failed(format!("No se pudo restaurar: {e}")))
+                        cx.emit(TrashEvent::Failed(folio_i18n::tr!("data-notebooks-trash-restore-failed", error = e.to_string().as_str())))
                     }
                     Err(_) => {
                         crate::diag::error("trash: the writer did not respond while restoring (30 s)", &[("page", crate::diag::text(&id))]);
-                        cx.emit(TrashEvent::Failed("No se pudo restaurar: tiempo agotado".into()))
+                        cx.emit(TrashEvent::Failed(folio_i18n::tr!("data-notebooks-trash-restore-timeout")))
                     }
                 }
                 cx.notify();
@@ -264,16 +268,16 @@ impl TrashView {
                         match r {
                             Ok(Ok(_)) => {
                                 this.remove_row(&id, cx);
-                                let t = if title.trim().is_empty() { "Sin título".to_string() } else { title };
-                                cx.emit(TrashEvent::Notice(format!("«{t}» se eliminó para siempre")));
+                                let t = if title.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { title };
+                                cx.emit(TrashEvent::Notice(folio_i18n::tr!("data-notebooks-trash-deleted", title = t.as_str())));
                             }
                             Ok(Err(e)) => {
                                 crate::diag::warn("trash: could not delete the page", &[("page", crate::diag::text(&id)), ("error", crate::diag::text(&e))]);
-                                cx.emit(TrashEvent::Failed(format!("No se pudo eliminar: {e}")))
+                                cx.emit(TrashEvent::Failed(folio_i18n::tr!("data-notebooks-trash-delete-failed", error = e.to_string().as_str())))
                             }
                             Err(_) => {
                                 crate::diag::error("trash: the writer did not respond while deleting", &[("page", crate::diag::text(&id))]);
-                                cx.emit(TrashEvent::Failed("No se pudo eliminar: tiempo agotado".into()))
+                                cx.emit(TrashEvent::Failed(folio_i18n::tr!("data-notebooks-trash-delete-timeout")))
                             }
                         }
                         cx.notify();
@@ -293,19 +297,15 @@ impl TrashView {
                                 for id in ids {
                                     this.remove_row(&id, cx);
                                 }
-                                cx.emit(TrashEvent::Notice(if n == 1 {
-                                    "Papelera vaciada (1 página eliminada)".into()
-                                } else {
-                                    format!("Papelera vaciada ({n} páginas eliminadas)")
-                                }));
+                                cx.emit(TrashEvent::Notice(folio_i18n::tr!("data-notebooks-trash-emptied", count = n as i64)));
                             }
                             Ok(Err(e)) => {
                                 crate::diag::warn("trash: could not empty the trash", &[("error", crate::diag::text(&e))]);
-                                cx.emit(TrashEvent::Failed(format!("No se pudo vaciar la papelera: {e}")))
+                                cx.emit(TrashEvent::Failed(folio_i18n::tr!("data-notebooks-trash-empty-failed", error = e.to_string().as_str())))
                             }
                             Err(_) => {
                                 crate::diag::error("trash: the writer did not respond while emptying", &[]);
-                                cx.emit(TrashEvent::Failed("No se pudo vaciar la papelera: tiempo agotado".into()))
+                                cx.emit(TrashEvent::Failed(folio_i18n::tr!("data-notebooks-trash-empty-timeout")))
                             }
                         }
                         cx.notify();
@@ -320,10 +320,10 @@ impl TrashView {
     fn render_item(&self, it: &Item, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let p = &it.page;
         let id = p.id.clone();
-        let title = if p.title.trim().is_empty() { "Sin título".to_string() } else { p.title.clone() };
+        let title = if p.title.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { p.title.clone() };
         let mut meta: Vec<String> = Vec::new();
         if let Some(ms) = p.trashed_at_ms {
-            meta.push(format!("Movida el {}", moment_label(ms, now_ms(), &off)));
+            meta.push(folio_i18n::tr!("data-notebooks-trash-moved", when = moment_label(ms, now_ms(), &off).as_str()));
         }
         meta.push(days_left_label(days_left(p.trashed_at_ms, now_ms(), RETENTION_DAYS)));
         let c = children_label(p.child_count);
@@ -331,9 +331,9 @@ impl TrashView {
             meta.push(c);
         }
         meta.push(match &p.parent_title {
-            Some(pt) => format!("volverá a «{}»", if pt.trim().is_empty() { "Sin título" } else { pt }),
-            None if p.parent_id.is_some() => "volverá al nivel raíz".to_string(),
-            None => "nivel raíz".to_string(),
+            Some(pt) => folio_i18n::tr!("data-notebooks-trash-returns-to", parent = if pt.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { pt.clone() }.as_str()),
+            None if p.parent_id.is_some() => folio_i18n::tr!("data-notebooks-trash-returns-root"),
+            None => folio_i18n::tr!("data-notebooks-trash-root"),
         });
         let (rid, did, dtitle) = (id.clone(), id.clone(), title.clone());
         let eid = SharedString::from(format!("trash-{id}"));
@@ -362,7 +362,7 @@ impl TrashView {
                     .child(div().truncate().text_size(t.text_xs).text_color(t.text_faint).child(meta.join(" · "))),
             )
             .child(
-                Button::new(SharedString::from(format!("trash-restore-{id}")), "Restaurar")
+                Button::new(SharedString::from(format!("trash-restore-{id}")), folio_i18n::tr!("data-notebooks-trash-restore"))
                     .outline()
                     .sm()
                     .icon(IconName::Undo2)
@@ -371,7 +371,7 @@ impl TrashView {
             )
             .child(
                 IconButton::new(SharedString::from(format!("trash-del-{id}")), IconName::Trash2)
-                    .tooltip("Eliminar para siempre")
+                    .tooltip(folio_i18n::tr!("data-notebooks-trash-delete-forever"))
                     .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.ask(Confirm::One(did.clone(), dtitle.clone()), window, cx)
@@ -403,17 +403,17 @@ impl Render for TrashView {
                             .text_size(t.text_h2 * 1.3)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.text_strong)
-                            .child("Papelera"),
+                            .child(folio_i18n::tr!("data-notebooks-trash-title")),
                     )
                     .child(
                         div()
                             .text_size(t.text_sm)
                             .text_color(t.text_faint)
-                            .child(format!("Las páginas se borran solas a los {RETENTION_DAYS} días. Mientras tanto puedes restaurarlas con sus subpáginas.")),
+                            .child(folio_i18n::tr!("data-notebooks-trash-detail", days = RETENTION_DAYS as i64)),
                     ),
             )
             .child(
-                Button::new("trash-empty", "Vaciar papelera")
+                Button::new("trash-empty", folio_i18n::tr!("data-notebooks-trash-empty"))
                     .danger()
                     .sm()
                     .icon(IconName::Trash2)
@@ -425,22 +425,22 @@ impl Render for TrashView {
             );
         let search = InputShell::new("trash-search")
             .icon(IconName::Search)
-            .placeholder("Buscar en la papelera")
+            .placeholder(folio_i18n::tr!("data-notebooks-trash-search"))
             .focused(false)
             .content(self.search.clone());
         let mut list_el = div().w_full().flex().flex_col().gap(t.space_0_5);
         if let Some(e) = &self.error {
-            list_el = list_el.child(div().text_size(t.text_md).text_color(t.danger_text).child(format!("No se pudo leer la papelera: {e}")));
+            list_el = list_el.child(div().text_size(t.text_md).text_color(t.danger_text).child(folio_i18n::tr!("data-notebooks-trash-read-failed", error = e.to_string().as_str())));
         } else if !self.loaded {
-            list_el = list_el.child(div().text_size(t.text_md).text_color(t.text_faint).child("Cargando…"));
+            list_el = list_el.child(div().text_size(t.text_md).text_color(t.text_faint).child(folio_i18n::tr!("common-loading")));
         } else if total == 0 {
             list_el = list_el.child(
                 div().py(t.space_8).flex().flex_col().items_center().gap(t.space_2)
                     .child(Icon::new(IconName::Trash2).size(t.icon_xl).color(t.text_faint))
-                    .child(div().text_size(t.text_md).text_color(t.text_faint).child("La papelera está vacía")),
+                    .child(div().text_size(t.text_md).text_color(t.text_faint).child(folio_i18n::tr!("data-notebooks-trash-is-empty"))),
             );
         } else if visible.is_empty() && !query_empty {
-            list_el = list_el.child(div().py(t.space_6).text_size(t.text_md).text_color(t.text_faint).child("Ninguna página coincide con la búsqueda"));
+            list_el = list_el.child(div().py(t.space_6).text_size(t.text_md).text_color(t.text_faint).child(folio_i18n::tr!("data-notebooks-trash-no-match")));
         } else {
             for i in visible {
                 list_el = list_el.child(self.render_item(&self.items[i], &t, cx));
@@ -488,27 +488,21 @@ impl Render for TrashView {
         if self.confirm_presence.mounted() {
             let (title, msg, label) = match &self.confirm {
                 Some(Confirm::One(_, name)) => (
-                    "¿Eliminar para siempre?".to_string(),
-                    format!(
-                        "«{}» y sus subpáginas se eliminarán definitivamente, con todas sus versiones. Esta acción no se puede deshacer.",
-                        if name.trim().is_empty() { "Sin título" } else { name }
-                    ),
-                    "Eliminar para siempre".to_string(),
+                    folio_i18n::tr!("data-notebooks-trash-confirm-title"),
+                    folio_i18n::tr!("data-notebooks-trash-confirm-one", title = if name.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { name.clone() }.as_str()),
+                    folio_i18n::tr!("data-notebooks-trash-delete-forever"),
                 ),
                 Some(Confirm::Empty(n)) => (
-                    "¿Vaciar la papelera?".to_string(),
-                    format!(
-                        "Se eliminarán definitivamente {} de la papelera, con sus versiones. Esta acción no se puede deshacer.",
-                        if *n == 1 { "1 página".to_string() } else { format!("{n} páginas") }
-                    ),
-                    "Vaciar papelera".to_string(),
+                    folio_i18n::tr!("data-notebooks-trash-confirm-empty-title"),
+                    folio_i18n::tr!("data-notebooks-trash-confirm-empty", count = *n as i64),
+                    folio_i18n::tr!("data-notebooks-trash-empty"),
                 ),
                 None => (String::new(), String::new(), String::new()),
             };
             root = root.child(
                 ConfirmDialog::new(title, msg)
                     .confirm_label(label)
-                    .cancel_label("Cancelar")
+                    .cancel_label(folio_i18n::tr!("common-cancel"))
                     .danger(true)
                     .layer(true)
                     .leaving(!self.confirm_presence.is_open())

@@ -96,19 +96,19 @@ impl FolioApp {
                     let before = rep.before.id;
                     let undo: ToastFn = std::rc::Rc::new(move |this, cx| this.restore_version_silent(before, cx));
                     this.toast(
-                        "Versión restaurada. Lo que había antes quedó guardado en el historial.",
+                        folio_i18n::tr!("shell-misc-version-restored"),
                         ToastTone::Success,
-                        Some(("Deshacer", undo)),
+                        Some((folio_i18n::tr_static!("common-undo"), undo)),
                         cx,
                     );
                 }
                 Ok(Err(e)) => {
-                    this.toast_error(format!("No se pudo restaurar la versión: {e}"), cx);
+                    this.toast_error(folio_i18n::tr!("shell-misc-version-restore-failed", error = e.to_string()), cx);
                     if let Some(p) = &this.preview {
                         p.update(cx, |p, cx| p.set_busy(false, cx));
                     }
                 }
-                Err(_) => this.toast_error("No se pudo restaurar la versión: tiempo agotado", cx),
+                Err(_) => this.toast_error(folio_i18n::tr!("shell-misc-version-restore-timeout"), cx),
             })
             .ok();
         }));
@@ -124,10 +124,10 @@ impl FolioApp {
             this.update(cx, |this, cx| match r {
                 Ok(Ok(_)) => {
                     this.after_restore(cx);
-                    this.toast_info("Restauración deshecha", cx);
+                    this.toast_info(folio_i18n::tr!("shell-misc-restore-undone"), cx);
                 }
-                Ok(Err(e)) => this.toast_error(format!("No se pudo deshacer: {e}"), cx),
-                Err(_) => this.toast_error("No se pudo deshacer: tiempo agotado", cx),
+                Ok(Err(e)) => this.toast_error(folio_i18n::tr!("shell-misc-undo-failed", error = e.to_string()), cx),
+                Err(_) => this.toast_error(folio_i18n::tr!("shell-misc-undo-timeout"), cx),
             })
             .ok();
         }));
@@ -205,7 +205,7 @@ impl FolioApp {
         self.screens_dirty(cx);
         let Some(root) = ids.first().cloned() else { return };
         let undo: ToastFn = std::rc::Rc::new(move |this, cx| this.undo_trash(root.clone(), cx));
-        self.toast(format!("«{title}» movida a la papelera"), ToastTone::Neutral, Some(("Deshacer", undo)), cx);
+        self.toast(folio_i18n::tr!("shell-misc-moved-to-trash", title = title.to_string()), ToastTone::Neutral, Some((folio_i18n::tr_static!("common-undo"), undo)), cx);
     }
 
     fn undo_trash(&mut self, id: String, cx: &mut Context<Self>) {
@@ -219,13 +219,13 @@ impl FolioApp {
                     this.refresh_trash_count(cx);
                     this.screens_dirty(cx);
                     this.go_to(&id, Dest::Current, None, false, cx);
-                    this.toast_info(if res.to_root { "Página restaurada en el nivel raíz" } else { "Página restaurada" }, cx);
+                    this.toast_info(if res.to_root { folio_i18n::tr!("shell-misc-page-restored-root") } else { folio_i18n::tr!("shell-misc-page-restored") }, cx);
                     if let Some(t) = &this.trash_view {
                         t.update(cx, |t, cx| t.reload(cx));
                     }
                 }
-                Ok(Err(e)) => this.toast_error(format!("No se pudo restaurar: {e}"), cx),
-                Err(_) => this.toast_error("No se pudo restaurar: tiempo agotado", cx),
+                Ok(Err(e)) => this.toast_error(folio_i18n::tr!("shell-misc-restore-failed", error = e.to_string()), cx),
+                Err(_) => this.toast_error(folio_i18n::tr!("shell-misc-restore-timeout"), cx),
             })
             .ok();
         }));

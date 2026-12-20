@@ -34,12 +34,12 @@ impl Channel {
         Channel::ALL.into_iter().find(|c| c.id().eq_ignore_ascii_case(s.trim()))
     }
 
-    /// Spanish name for the interface.
+    /// Name for the interface, in the current language (use [`Channel::id`] for logs).
     pub fn label(self) -> &'static str {
         match self {
-            Channel::Stable => "Estable",
-            Channel::Beta => "Beta",
-            Channel::Nightly => "Nightly",
+            Channel::Stable => folio_i18n::tr_static!("store-update-channel-stable"),
+            Channel::Beta => folio_i18n::tr_static!("store-update-channel-beta"),
+            Channel::Nightly => folio_i18n::tr_static!("store-update-channel-nightly"),
         }
     }
 

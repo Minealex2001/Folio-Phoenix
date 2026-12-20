@@ -11,7 +11,6 @@ use crate::home_image;
 use crate::prefs::{Accent, AppearancePref, FormatBar, NAV_LAYOUTS, WEEK_STARTS};
 
 const THEMES: [AppearancePref; 3] = [AppearancePref::System, AppearancePref::Dark, AppearancePref::Light];
-const NO_PICTURE: &str = "Folio no puede abrir esa imagen. Prueba con otra: PNG, JPG, WebP, GIF o BMP, de hasta 64 MB.";
 
 impl Onboarding {
     pub(super) fn look_pane(&mut self, tab: usize, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -31,13 +30,13 @@ impl Onboarding {
         let s = &self.settings;
         let theme = Segmented::new(
             "onb-theme",
-            vec![("Sistema".into(), Some(IconName::Monitor)), ("Oscuro".into(), Some(IconName::Moon)), ("Claro".into(), Some(IconName::Sun))],
+            vec![(folio_i18n::tr_static!("onb-theme-system").into(), Some(IconName::Monitor)), (folio_i18n::tr_static!("onb-theme-dark").into(), Some(IconName::Moon)), (folio_i18n::tr_static!("onb-theme-light").into(), Some(IconName::Sun))],
             THEMES.iter().position(|a| *a == s.appearance).unwrap_or(0),
         )
         .width(self.inner_w())
         .on_select(parts::select(cx, |this, i, cx| {
             this.change(|s| s.appearance = THEMES[i], cx);
-            this.say(["Como lo tengas en el equipo.", "Más recogido. Mis noches preferidas.", "¡Buenos días!"][i], None, cx);
+            this.say([folio_i18n::tr_static!("onb-theme-say-system"), folio_i18n::tr_static!("onb-theme-say-dark"), folio_i18n::tr_static!("onb-theme-say-light")][i], None, cx);
         }));
         let accents = Accent::ALL.map(|a| {
             let on = s.accent == a;
@@ -74,7 +73,7 @@ impl Onboarding {
             let art = div().font_family(family).text_size(px(26.)).text_color(t.text_strong).child("Aa");
             parts::pic(t, id, name, s.title_font == font, art, self.art_h(), cx.listener(move |this, _, _, cx| {
                 this.change(|s| s.title_font = font, cx);
-                this.say(if font == TitleFont::Serif { "Con serifa, como los libros." } else { "Limpia y moderna." }, None, cx);
+                this.say(if font == TitleFont::Serif { folio_i18n::tr_static!("onb-font-say-serif") } else { folio_i18n::tr_static!("onb-font-say-sans") }, None, cx);
             }))
             .into_any_element()
         };
@@ -82,9 +81,9 @@ impl Onboarding {
             .flex()
             .flex_col()
             .gap(t.space_4)
-            .child(parts::field(t, "Tema", theme).child(div().text_size(t.text_2xs).text_color(t.text_faint).child(system_theme_note())))
-            .child(parts::field(t, "Color de acento", div().flex().gap(t.space_2).children(accents)))
-            .child(parts::field(t, "Títulos", parts::pairs(t, vec![font("onb-serif", TitleFont::Serif, "Como un libro"), font("onb-sans", TitleFont::Sans, "Como una app")])))
+            .child(parts::field(t, folio_i18n::tr_static!("onb-look-theme"), theme).child(div().text_size(t.text_2xs).text_color(t.text_faint).child(system_theme_note())))
+            .child(parts::field(t, folio_i18n::tr_static!("onb-look-accent"), div().flex().gap(t.space_2).children(accents)))
+            .child(parts::field(t, folio_i18n::tr_static!("onb-look-titles"), parts::pairs(t, vec![font("onb-serif", TitleFont::Serif, folio_i18n::tr_static!("onb-font-serif")), font("onb-sans", TitleFont::Sans, folio_i18n::tr_static!("onb-font-sans"))])))
             .into_any_element()
     }
 
@@ -92,13 +91,13 @@ impl Onboarding {
         let bar = |w: f32, h: f32, c: gpui::Hsla| div().w(px(w)).h(px(h)).rounded(t.radius_xs).bg(c);
         // A window of Folio in four strokes.
         let window = |inside: gpui::Div| div().relative().w(px(86.)).h(px(if self.short { 32. } else { 48. })).rounded(t.radius_sm).border_1().border_color(t.border_strong).bg(t.bg_content).overflow_hidden().child(inside);
-        let navs = NAV_LAYOUTS.iter().enumerate().map(|(i, (layout, key, label))| {
+        let navs = NAV_LAYOUTS.iter().enumerate().map(|(i, (layout, key, _))| {
             let nav = *layout;
             let marks: Vec<_> = (0..3).map(|n| bar(if i == 0 { 5. } else { 18. }, if i == 0 { 5. } else { 3. }, if n == 0 { t.accent } else { t.text_faint })).collect();
             let side = div().flex().when(i != 0, |d| d.flex_col()).gap(px(3.)).p(px(5.)).w(px(28.)).h_full().bg(t.surface_hover).children(marks);
-            parts::pic(t, SharedString::from(format!("onb-nav-{key}")), *label, self.settings.nav == nav, window(side), self.art_h(), cx.listener(move |this, _, _, cx| {
+            parts::pic(t, SharedString::from(format!("onb-nav-{key}")), crate::prefs::nav_layout_label(*layout), self.settings.nav == nav, window(side), self.art_h(), cx.listener(move |this, _, _, cx| {
                 this.change(|s| s.nav = nav, cx);
-                this.say(if i == 0 { "Iconos, para ir rápido." } else { "Con su nombre al lado, para no dudar." }, None, cx);
+                this.say(if i == 0 { folio_i18n::tr_static!("onb-nav-say-icons") } else { folio_i18n::tr_static!("onb-nav-say-list") }, None, cx);
             }))
             .into_any_element()
         });
@@ -109,13 +108,13 @@ impl Onboarding {
             let page = div().size_full().child(div().p(px(6.)).flex().flex_col().gap(px(3.)).child(bar(34., 4., t.text_muted)).child(bar(50., 2., t.text_faint)).child(bar(44., 2., t.text_faint))).child(div().absolute().top_0().right_0().h_full().w(px(10.)).bg(t.surface_hover)).child(dot);
             parts::pic(t, id, label, rail == in_rail, window(page), self.art_h(), cx.listener(move |this, _, _, cx| {
                 this.hub.update(cx, |h, cx| h.change_prefs(|p| p.corner.in_rail = in_rail, cx));
-                this.say(if in_rail { "En la barra, sin molestar." } else { "Aquí abajo, a mano." }, None, cx);
+                this.say(if in_rail { folio_i18n::tr_static!("onb-corner-say-rail") } else { folio_i18n::tr_static!("onb-corner-say-float") }, None, cx);
                 cx.notify();
             }))
             .into_any_element()
         };
-        let spots = vec![spot("onb-q-float", "Flotando", false), spot("onb-q-rail", "En la barra derecha", true)];
-        div().flex().flex_col().gap(t.space_4).child(parts::field(t, "Navegación", parts::pairs(t, navs))).child(parts::field(t, "Quill en tus páginas", parts::pairs(t, spots))).into_any_element()
+        let spots = vec![spot("onb-q-float", folio_i18n::tr_static!("onb-corner-float"), false), spot("onb-q-rail", folio_i18n::tr_static!("onb-corner-rail"), true)];
+        div().flex().flex_col().gap(t.space_4).child(parts::field(t, folio_i18n::tr_static!("onb-look-nav"), parts::pairs(t, navs))).child(parts::field(t, folio_i18n::tr_static!("onb-look-quill"), parts::pairs(t, spots))).into_any_element()
     }
 
     fn look_landscape(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -149,7 +148,7 @@ impl Onboarding {
                 )
                 .into_any_element()
         });
-        div().flex().flex_col().gap(t.space_4).child(parts::field(t, "Tu Inicio", parts::pairs(t, scenes.into()))).child(parts::field(t, "Colores", parts::chips(t, tints))).into_any_element()
+        div().flex().flex_col().gap(t.space_4).child(parts::field(t, folio_i18n::tr_static!("onb-look-home"), parts::pairs(t, scenes.into()))).child(parts::field(t, folio_i18n::tr_static!("onb-look-colors"), parts::chips(t, tints))).into_any_element()
     }
 
     fn look_details(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -159,37 +158,37 @@ impl Onboarding {
             this.change(|s| s.format_bar = b, cx);
             this.say(lines::format_bar(b), None, cx);
         }));
-        let week = Segmented::new("onb-week", WEEK_STARTS.iter().map(|(_, l)| ((*l).into(), None)).collect(), WEEK_STARTS.iter().position(|(d, _)| *d == s.week_start).unwrap_or(0)).width(self.inner_w()).on_select(parts::select(cx, |this, i: usize, cx| {
+        let week = Segmented::new("onb-week", WEEK_STARTS.iter().map(|(d, _)| (crate::prefs::week_start_label(*d).into(), None)).collect(), WEEK_STARTS.iter().position(|(d, _)| *d == s.week_start).unwrap_or(0)).width(self.inner_w()).on_select(parts::select(cx, |this, i: usize, cx| {
             let first = WEEK_STARTS[i].0;
             this.change(|s| s.week_start = first, cx);
             this.say(lines::week(first as u32), None, cx);
         }));
         let switches = [
-            parts::switch_row(t, "onb-motion", "Paisaje vivo", "Nubes, estrellas y un poco de profundidad al mover el ratón.", s.home.motion, parts::select(cx, |this, v, cx| {
+            parts::switch_row(t, "onb-motion", folio_i18n::tr_static!("onb-motion-title"), folio_i18n::tr_static!("onb-motion-text"), s.home.motion, parts::select(cx, |this, v, cx| {
                 this.change(|s| s.home.motion = v, cx);
                 this.say(lines::switch("motion", v), None, cx);
             }))
             .into_any_element(),
-            parts::switch_row(t, "onb-calm", "Reducir movimiento", "Quita deslizamientos y animaciones en toda la app.", s.reduce_motion, parts::select(cx, |this, v, cx| {
+            parts::switch_row(t, "onb-calm", folio_i18n::tr_static!("onb-calm-title"), folio_i18n::tr_static!("onb-calm-text"), s.reduce_motion, parts::select(cx, |this, v, cx| {
                 this.change(|s| s.reduce_motion = v, cx);
                 this.say(lines::switch("calm", v), None, cx);
             }))
             .into_any_element(),
         ];
         let picture = if s.home.image.is_some() {
-            parts::path_row(t, "onb-photo-off", IconName::Image, "Tu imagen está en Inicio", "Quitar", cx.listener(|this, _, _, cx| {
+            parts::path_row(t, "onb-photo-off", IconName::Image, folio_i18n::tr_static!("onb-photo-on"), folio_i18n::tr_static!("common-remove"), cx.listener(|this, _, _, cx| {
                 this.change(|s| s.home.image = None, cx);
-                this.say("Vuelve el paisaje.", None, cx);
+                this.say(folio_i18n::tr_static!("onb-photo-say-off"), None, cx);
             }))
         } else {
-            parts::path_row(t, "onb-photo", IconName::Image, "Usar una imagen mía en Inicio", "Elegir…", cx.listener(|this, _, _, cx| this.pick_picture(cx)))
+            parts::path_row(t, "onb-photo", IconName::Image, folio_i18n::tr_static!("onb-photo-use"), folio_i18n::tr_static!("onb-photo-pick"), cx.listener(|this, _, _, cx| this.pick_picture(cx)))
         };
         div()
             .flex()
             .flex_col()
             .gap(t.space_3)
-            .child(parts::field(t, "Barra de formato", div().flex().child(bars)))
-            .child(parts::field(t, "La semana empieza en", div().flex().child(week)))
+            .child(parts::field(t, folio_i18n::tr_static!("onb-look-fbar"), div().flex().child(bars)))
+            .child(parts::field(t, folio_i18n::tr_static!("onb-look-week"), div().flex().child(week)))
             .child(parts::rows(t, switches))
             .child(picture)
             .into_any_element()
@@ -198,7 +197,7 @@ impl Onboarding {
     fn pick_picture(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         let forced = test_pick("FOLIO_TEST_PICK_HOME_IMAGE");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Usar en Inicio".into()) }));
+        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-photo-prompt").into()) }));
         let Some(data) = meeting_prefs::dir(cx) else { return };
         self.task = Some(cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {
@@ -218,13 +217,13 @@ impl Onboarding {
                             },
                             cx,
                         );
-                        this.say("Qué bonita. La encuadras luego, desde Inicio.", Some(Gesture::Happy), cx);
+                        this.say(folio_i18n::tr_static!("onb-photo-say-on"), Some(Gesture::Happy), cx);
                     }
                     // The step was left meanwhile: the copy goes with the others nobody uses.
                     Ok(_) => this.tidy_pictures(cx),
                     Err(e) => {
                         crate::diag::warn("home: could not take a header picture", &[("error", crate::diag::err(&e))]);
-                        this.error = Some(NO_PICTURE.into());
+                        this.error = Some(folio_i18n::tr_static!("onb-look-no-picture").into());
                     }
                 }
                 cx.notify();

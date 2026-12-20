@@ -3,6 +3,7 @@
 //!
 //! A child module of `calendar_view` (it reads the screen's state directly).
 
+use folio_i18n::tr;
 use folio_core::calendar::{Calendar, model::PALETTE};
 use folio_ui::motion::{Presence, pop_in, replay_id, slide_in};
 use folio_ui::motion::Edge;
@@ -21,14 +22,15 @@ use crate::field::{FieldEvent, TextField};
 
 /// Names of the palette keys, as the colour menu says them.
 pub fn color_name(key: &str) -> &'static str {
+    use folio_i18n::tr_static;
     match key {
-        "info" => "Azul",
-        "warning" => "Ámbar",
-        "danger" => "Rojo",
-        "violet" => "Violeta",
-        "success" => "Verde",
-        "neutral" => "Gris",
-        _ => "Musgo",
+        "info" => tr_static!("cal-own-color-info"),
+        "warning" => tr_static!("cal-own-color-warning"),
+        "danger" => tr_static!("cal-own-color-danger"),
+        "violet" => tr_static!("cal-own-color-violet"),
+        "success" => tr_static!("cal-own-color-success"),
+        "neutral" => tr_static!("cal-own-color-neutral"),
+        _ => tr_static!("cal-own-color-moss"),
     }
 }
 
@@ -41,11 +43,11 @@ pub fn free_color(cals: &[Calendar]) -> &'static str {
 pub fn name_problem(cals: &[Calendar], name: &str, except: Option<&str>) -> Option<&'static str> {
     let n = name.trim();
     if n.is_empty() {
-        return Some("Ponle un nombre al calendario.");
+        return Some(folio_i18n::tr_static!("cal-own-name-empty"));
     }
     let low = n.to_lowercase();
     if cals.iter().any(|c| Some(c.id.as_str()) != except && c.name.trim().to_lowercase() == low) {
-        return Some("Ya hay un calendario con ese nombre.");
+        return Some(folio_i18n::tr_static!("cal-own-name-taken"));
     }
     None
 }
@@ -151,7 +153,7 @@ impl CalendarScreen {
             return;
         }
         self.own.renaming = None;
-        let field = cx.new(|cx| TextField::plain("cal-new-name", "Nombre del calendario", cx).max_chars(40));
+        let field = cx.new(|cx| TextField::plain("cal-new-name", folio_i18n::tr_static!("cal-own-name-placeholder"), cx).max_chars(40));
         field.update(cx, |f, cx| f.focus(window, cx));
         self.own.field_sub = Some(cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| match ev {
             FieldEvent::Submit => this.create_calendar(window, cx),
@@ -194,7 +196,7 @@ impl CalendarScreen {
         }
         self.end_field(window, cx);
         self.write_undoable(
-            format!("Calendario «{name}» creado"),
+            tr!("cal-own-created", name = name.as_str()),
             None,
             move |w| {
                 cal_data::put_calendar(w, cal)?;
@@ -209,7 +211,7 @@ impl CalendarScreen {
     fn start_cal_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(cur) = self.cals().into_iter().find(|c| c.id == id) else { return };
         self.own.creating = None;
-        let field = cx.new(|cx| TextField::plain("cal-rename", "Nombre", cx).max_chars(40));
+        let field = cx.new(|cx| TextField::plain("cal-rename", folio_i18n::tr_static!("cal-own-rename-placeholder"), cx).max_chars(40));
         field.update(cx, |f, cx| {
             f.set_value(&cur.name, cx);
             f.select_all(cx);
@@ -227,7 +229,7 @@ impl CalendarScreen {
                 } else {
                     this.end_field(window, cx);
                     let after = Calendar { name: text.clone(), ..cur.clone() };
-                    this.put_calendars(vec![after], vec![cur.clone()], format!("«{}» ahora se llama «{text}»", cur.name), cx);
+                    this.put_calendars(vec![after], vec![cur.clone()], tr!("cal-own-renamed", old = cur.name.as_str(), new = text.as_str()), cx);
                 }
             }
             FieldEvent::Escape => this.end_field(window, cx),
@@ -266,14 +268,14 @@ impl CalendarScreen {
             return;
         }
         let after = Calendar { color: key.to_string(), ..cur.clone() };
-        self.put_calendars(vec![after], vec![cur.clone()], format!("Color de «{}»: {}", cur.name, color_name(key).to_lowercase()), cx);
+        self.put_calendars(vec![after], vec![cur.clone()], tr!("cal-own-color-set", name = cur.name.as_str(), color = color_name(key).to_lowercase()), cx);
     }
 
     fn solo_cal(&mut self, id: &str, cx: &mut Context<Self>) {
         let before = self.cals();
         let Some(name) = before.iter().find(|c| c.id == id).map(|c| c.name.clone()) else { return };
         let (after, only) = solo(&before, id);
-        let msg = if only { format!("Mostrando solo «{name}»") } else { "Mostrando todos los calendarios".to_string() };
+        let msg = if only { tr!("cal-own-showing-only", name = name.as_str()) } else { tr!("cal-own-showing-all") };
         self.put_calendars(after, before, msg, cx);
     }
 
@@ -355,7 +357,7 @@ impl CalendarScreen {
             .flex()
             .flex_col()
             .child(div().px(t.space_2).pt(t.space_1_5).pb(t.space_1).text_size(t.text_xs).font_weight(FontWeight::MEDIUM).text_color(t.text_faint).truncate().child(cal.name.clone()))
-            .child(item("rename", Some(IconName::Pencil), "Renombrar".into(), false, None).on_click(cx.listener(move |this, _, window, cx| {
+            .child(item("rename", Some(IconName::Pencil), tr!("cal-own-menu-rename"), false, None).on_click(cx.listener(move |this, _, window, cx| {
                 this.close_cal_menu(cx);
                 this.start_cal_rename(&i1, window, cx);
             })))
@@ -363,7 +365,7 @@ impl CalendarScreen {
                 item(
                     "color",
                     None,
-                    "Color".into(),
+                    tr!("cal-own-menu-color"),
                     false,
                     Some(div().text_size(t.text_caption).text_color(t.text_faint).child(color_name(&cal.color)).into_any_element()),
                 )
@@ -374,14 +376,14 @@ impl CalendarScreen {
                 })),
             )
             .when(self.own.menu_colors, |d| d.child(slide_in(swatches, "cm-sw", t, Edge::Top, px(4.), t.motion_fast)))
-            .child(item("solo", Some(IconName::Eye), if only { "Mostrar todos".into() } else { "Mostrar solo este".into() }, false, None).on_click(cx.listener(
+            .child(item("solo", Some(IconName::Eye), if only { tr!("cal-own-menu-show-all") } else { tr!("cal-own-menu-show-only") }, false, None).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.close_cal_menu(cx);
                     this.solo_cal(&i2, cx);
                 },
             )))
             .child(div().h_px().mx(t.space_1).my(t.space_1).bg(t.border_subtle))
-            .child(item("del", Some(IconName::Trash2), "Eliminar…".into(), true, None).on_click(cx.listener(move |this, _, _, cx| {
+            .child(item("del", Some(IconName::Trash2), tr!("cal-own-menu-delete"), true, None).on_click(cx.listener(move |this, _, _, cx| {
                 this.close_cal_menu(cx);
                 this.open_cal_delete(&i3, cx);
             })));
@@ -440,15 +442,14 @@ impl CalendarScreen {
                 match res {
                     Ok(((cal, events), move_to)) => {
                         let n = events.len();
-                        let what = |one: &str, many: &str| if n == 1 { one.to_string() } else { format!("{n} {many}") };
                         let tail = match (n, move_to) {
                             (0, _) => String::new(),
-                            (_, Some(_)) => format!(" · {} a «{to_name}»", what("1 evento movido", "eventos movidos")),
-                            (_, None) => format!(" · {}", what("1 evento eliminado", "eventos eliminados")),
+                            (_, Some(_)) => format!(" · {}", tr!("cal-own-tail-moved", count = n, to = to_name.as_str())),
+                            (_, None) => format!(" · {}", tr!("cal-own-tail-removed", count = n)),
                         };
-                        cx.emit(CalEvent::Undoable { message: format!("«{name}» eliminado{tail}"), undo: CalUndo::Calendars { put: vec![cal], events, remove: None } });
+                        cx.emit(CalEvent::Undoable { message: tr!("cal-own-deleted", name = name.as_str(), tail = tail.as_str()), undo: CalUndo::Calendars { put: vec![cal], events, remove: None } });
                     }
-                    Err(e) => cx.emit(CalEvent::Error(format!("No se pudo eliminar el calendario: {e:#}"))),
+                    Err(e) => cx.emit(CalEvent::Error(tr!("cal-own-delete-failed", detail = format!("{e:#}")))),
                 }
                 this.reload(cx);
             })
@@ -469,29 +470,29 @@ impl CalendarScreen {
         let epoch = self.own.del_presence.epoch();
         let close = cx.listener(|this, _: &ClickEvent, _, cx| this.close_cal_delete(cx));
         let dlg = if others.is_empty() {
-            Dialog::new(format!("No se puede eliminar «{}»", cal.name))
-                .subtitle("Es tu único calendario propio.")
+            Dialog::new(tr!("cal-own-cant-delete", name = cal.name.as_str()))
+                .subtitle(tr!("cal-own-only-one"))
                 .icon(IconName::Info, false)
                 .width(px(500.))
                 .child(div().text_size(t.text_sm).text_color(t.text_muted).child(
-                    "Siempre tiene que quedar al menos un calendario propio: es donde se guardan los eventos que creas. Crea otro primero y luego podrás eliminar este.",
+                    tr!("cal-own-keep-one"),
                 ))
-                .action(Button::new("cdel-ok", "Entendido").outline().on_click(close))
-                .action(Button::new("cdel-new", "Crear otro calendario").primary().icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| {
+                .action(Button::new("cdel-ok", tr!("cal-own-understood")).outline().on_click(close))
+                .action(Button::new("cdel-new", tr!("cal-own-create-another")).primary().icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| {
                     this.close_cal_delete(cx);
                     this.open_creator(window, cx);
                 })))
         } else {
             let sub = match d.count {
-                None => "Contando sus eventos…".to_string(),
-                Some((0, _)) => "No tiene ningún evento.".to_string(),
+                None => tr!("cal-own-counting"),
+                Some((0, _)) => tr!("cal-own-no-events"),
                 Some((n, r)) => {
                     let rep = match r {
                         0 => String::new(),
-                        1 => " (1 se repite)".into(),
-                        r => format!(" ({r} se repiten)"),
+                        1 => format!(" {}", tr!("cal-own-repeat-one")),
+                        r => format!(" {}", tr!("cal-own-repeat-many", n = r)),
                     };
-                    format!("Tiene {n} {}{rep}.", if n == 1 { "evento" } else { "eventos" })
+                    tr!("cal-own-has-events", n = n, rep = rep.as_str())
                 }
             };
             let has = d.count.is_none_or(|(n, _)| n > 0);
@@ -554,7 +555,7 @@ impl CalendarScreen {
                     .flex()
                     .flex_col()
                     .gap(t.space_2)
-                    .child(radio("cdel-move", moving, "Mover sus eventos a…".into(), pills.into_any_element()).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(radio("cdel-move", moving, tr!("cal-own-move-to"), pills.into_any_element()).on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(d) = &mut this.own.del
                             && d.move_to.is_none()
                         {
@@ -566,11 +567,11 @@ impl CalendarScreen {
                         radio(
                             "cdel-del",
                             !moving,
-                            "Eliminarlos también".into(),
+                            tr!("cal-own-delete-too"),
                             div()
                                 .text_size(t.text_xs)
                                 .text_color(t.text_faint)
-                                .child(format!("Se borran {} de este calendario. Se puede deshacer unos segundos.", if n == 1 { "el evento".to_string() } else { format!("los {n} eventos") }))
+                                .child(tr!("cal-own-delete-note", n = n))
                                 .into_any_element(),
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -582,17 +583,17 @@ impl CalendarScreen {
                     )
                     .into_any_element()
             } else {
-                div().text_size(t.text_sm).text_color(t.text_muted).child("Se quita el calendario de la libreta. Se puede deshacer unos segundos.").into_any_element()
+                div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("cal-own-remove-note")).into_any_element()
             };
-            let ok = Button::new("cdel-go", if moving || !has { "Eliminar calendario" } else { "Eliminar calendario y eventos" });
+            let ok = Button::new("cdel-go", if moving || !has { tr!("cal-own-delete-calendar") } else { tr!("cal-own-delete-calendar-events") });
             let ok = if moving || !has { ok.primary() } else { ok.danger() };
-            Dialog::new(format!("Eliminar «{}»", cal.name))
+            Dialog::new(tr!("cal-own-delete-title", name = cal.name.as_str()))
                 .subtitle(sub)
                 .icon(IconName::Trash2, true)
                 .width(px(500.))
                 .child(body)
-                .child(div().pt(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child("Las tareas y las reuniones no se tocan."))
-                .action(Button::new("cdel-cancel", "Cancelar").outline().on_click(close))
+                .child(div().pt(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(tr!("cal-own-untouched")))
+                .action(Button::new("cdel-cancel", tr!("common-cancel")).outline().on_click(close))
                 .action(ok.disabled(d.count.is_none()).on_click(cx.listener(|this, _, _, cx| this.confirm_cal_delete(cx))))
         };
         let dlg = dlg.layer(true).leaving(leaving).epoch(epoch).on_backdrop_click(cx.listener(|this, _, _, cx| this.close_cal_delete(cx)));
@@ -612,11 +613,11 @@ impl CalendarScreen {
                 .px(t.space_2)
                 .pt(t.space_3)
                 .pb(t.space_1)
-                .child(div().flex_1().text_size(t.text_2xs).font_weight(FontWeight::MEDIUM).text_color(t.text_faint).child("PROPIOS"))
+                .child(div().flex_1().text_size(t.text_2xs).font_weight(FontWeight::MEDIUM).text_color(t.text_faint).child(tr!("cal-own-own-header")))
                 .child(
                     IconButton::new("cal-own-add", IconName::Plus)
                         .sm()
-                        .tooltip("Crear un calendario")
+                        .tooltip(tr!("cal-own-create-tip"))
                         .disabled(self.locked)
                         .on_click(cx.listener(|this, _, window, cx| this.open_creator(window, cx))),
                 )
@@ -665,8 +666,8 @@ impl CalendarScreen {
                         .flex()
                         .justify_end()
                         .gap(t.space_1_5)
-                        .child(Button::new("cn-cancel", "Cancelar").ghost().sm().on_click(cx.listener(|this, _, window, cx| this.end_field(window, cx))))
-                        .child(Button::new("cn-ok", "Crear").primary().sm().on_click(cx.listener(|this, _, window, cx| this.create_calendar(window, cx)))),
+                        .child(Button::new("cn-cancel", tr!("common-cancel")).ghost().sm().on_click(cx.listener(|this, _, window, cx| this.end_field(window, cx))))
+                        .child(Button::new("cn-ok", tr!("common-create")).primary().sm().on_click(cx.listener(|this, _, window, cx| this.create_calendar(window, cx)))),
                 );
             out.push(slide_in(boxed, replay_id("cal-own-new", self.own.epoch), t, Edge::Top, px(6.), t.motion_base).into_any_element());
         }
