@@ -124,6 +124,20 @@ El audio del sistema se graba a través de PipeWire. Los datos van en `$XDG_DATA
 - [`CLAUDE.md`](CLAUDE.md): reglas de trabajo del proyecto, cómo probar en la app y trampas conocidas de
   GPUI.
 
+## Apoya Folio
+
+Folio es gratuito y local: tus notas se quedan en tu dispositivo. Si quieres apoyar su
+desarrollo, puedes hacerlo en [GitHub Sponsors](https://github.com/sponsors/Minealex2001),
+con una aportación mensual o puntual. Patrocinar no desbloquea funciones: ayuda a cubrir la
+firma de binarios, el dominio y, más adelante, los servidores de Folio Cloud.
+
+### Patrocinadores
+
+Todavía no hay patrocinadores. ¿Te animas a ser el primero?
+[Apoya Folio en GitHub Sponsors](https://github.com/sponsors/Minealex2001).
+
+<!-- Los patrocinadores de los niveles con nombre o logo en el README se añaden aquí. -->
+
 ## Licencia
 
 Código propietario. Todos los derechos reservados.
