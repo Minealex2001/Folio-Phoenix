@@ -1,7 +1,7 @@
 //! Folio's Markdown-inline subset parser. Never panics; unbalanced markers
 //! stay literal.
 
-use crate::{Marks, Span};
+use crate::{Highlight, Marks, Span};
 
 const MAX_DEPTH: usize = 32;
 
@@ -422,6 +422,301 @@ fn parse_range(
         }
     }
     flush!();
+}
+
+// ---------------------------------------------------------------- writing
+
+/// Folio inline text for `spans`: the inverse of [`parse`]. The plain spelling is used when Folio
+/// reads it back as the same runs; otherwise the markup characters inside the text are escaped.
+/// (Moved here from `folio-interop` so the store can write block text from its CRDT.)
+pub(crate) fn spans_to_inline(spans: &[Span]) -> String {
+    let (spans, st) = choose(spans);
+    write(&spans, st, false)
+}
+
+/// [`spans_to_inline`] for a Markdown file: highlights in a colour other than yellow are written
+/// the way Obsidian's Highlightr plugin writes them (`<mark style="background: #RRGGBBA6;">…</mark>`).
+pub(crate) fn spans_to_markdown_inline(spans: &[Span]) -> String {
+    let (spans, st) = choose(spans);
+    write(&spans, st, true)
+}
+
+/// Adjacent runs with the same marks and link joined, empty runs dropped.
+pub(crate) fn merge_spans(spans: &[Span]) -> Vec<Span> {
+    merge(spans)
+}
+
+/// How to spell the runs: escape the markup characters inside the text or not, and which character
+/// writes italic (`*` next to bold would read as `***`; `_` cannot close inside a word).
+#[derive(Clone, Copy)]
+struct Style {
+    esc: bool,
+    italic: char,
+}
+
+/// Italic `*`, `s` (smart: `_` right after a `*`) or `_`; plain text first, then escaped.
+const STYLES: [Style; 6] = [
+    Style { esc: false, italic: '*' },
+    Style { esc: true, italic: '*' },
+    Style { esc: false, italic: 's' },
+    Style { esc: true, italic: 's' },
+    Style { esc: false, italic: '_' },
+    Style { esc: true, italic: '_' },
+];
+
+/// The runs to write and how, so Folio reads them back the same. Tries the plainest spelling
+/// first; the first that reads back as the same runs wins. Some runs cannot be spelled at all in
+/// Markdown (italic closing and bold closing at one point, emphasis on a lone space): then the
+/// formatting that cannot be written is dropped, step by step, but never the text.
+fn choose(spans: &[Span]) -> (Vec<Span>, Style) {
+    let spans = merge(spans);
+    let try_all = |v: &[Span]| STYLES.into_iter().find(|st| same(&parse(&write(v, *st, false)), v));
+    if let Some(st) = try_all(&spans) {
+        return (spans, st);
+    }
+    // Emphasis cannot start or end on a space (`**b* c***`): move the spaces at the edges of a
+    // run out to the marks its neighbours share. Only the spaces change formatting.
+    let shifted = merge(&shift_spaces(&spans));
+    if let Some(st) = try_all(&shifted) {
+        return (shifted, st);
+    }
+    let drop = |v: &[Span], f: &dyn Fn(&mut Marks)| -> Vec<Span> {
+        merge(&v.iter().map(|s| {
+            let mut s = s.clone();
+            if !s.marks.code && !s.marks.math {
+                f(&mut s.marks);
+            }
+            s
+        }).collect::<Vec<_>>())
+    };
+    let steps: [&dyn Fn(&mut Marks); 3] = [
+        // Italic where it meets bold or strike.
+        &|m: &mut Marks| if m.bold || m.strike { m.italic = false },
+        // All italic.
+        &|m: &mut Marks| m.italic = false,
+        // All emphasis (bold, italic, strike); highlight, underline, code, maths and links stay.
+        &|m: &mut Marks| { m.italic = false; m.bold = false; m.strike = false },
+    ];
+    for f in steps {
+        let v = drop(&shifted, f);
+        if let Some(st) = try_all(&v) {
+            return (v, st);
+        }
+    }
+    // Text, links, code and maths only: escaped text always reads back as text.
+    let v = drop(&shifted, &|m: &mut Marks| *m = Marks::default());
+    (v, STYLES[1])
+}
+
+fn common(a: &Marks, b: &Marks) -> Marks {
+    Marks { bold: a.bold && b.bold, italic: a.italic && b.italic, strike: a.strike && b.strike, underline: a.underline && b.underline, highlight: if a.highlight == b.highlight { a.highlight } else { None }, code: false, math: false }
+}
+
+fn shift_spaces(spans: &[Span]) -> Vec<Span> {
+    let none = Marks::default();
+    let mut out = Vec::new();
+    for (i, s) in spans.iter().enumerate() {
+        if s.marks.code || s.marks.math || s.marks == none {
+            out.push(s.clone());
+            continue;
+        }
+        let prev = if i > 0 && spans[i - 1].link == s.link { spans[i - 1].marks } else { none };
+        let next = spans.get(i + 1).filter(|n| n.link == s.link).map(|n| n.marks).unwrap_or(none);
+        let body = s.text.trim_start();
+        let lead = &s.text[..s.text.len() - body.len()];
+        let mid = body.trim_end();
+        let tail = &body[mid.len()..];
+        for (t, m) in [(lead, common(&prev, &s.marks)), (mid, s.marks), (tail, common(&s.marks, &next))] {
+            if !t.is_empty() {
+                out.push(Span { text: t.to_string(), marks: m, link: s.link.clone() });
+            }
+        }
+    }
+    out
+}
+
+fn merge(spans: &[Span]) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::new();
+    for s in spans {
+        if s.text.is_empty() {
+            continue;
+        }
+        match out.last_mut() {
+            Some(l) if l.marks == s.marks && l.link == s.link => l.text.push_str(&s.text),
+            _ => out.push(s.clone()),
+        }
+    }
+    out
+}
+
+fn same(a: &[Span], b: &[Span]) -> bool {
+    merge(a) == merge(b)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum M {
+    Bold,
+    Italic,
+    Strike,
+    Mark(Highlight),
+    Under,
+}
+
+fn has(m: &Marks, k: M) -> bool {
+    match k {
+        M::Bold => m.bold,
+        M::Italic => m.italic,
+        M::Strike => m.strike,
+        M::Mark(h) => m.highlight == Some(h),
+        M::Under => m.underline,
+    }
+}
+
+/// `md`: for a Markdown file (see [`to_markdown`]).
+fn open(k: M, md: bool, italic: char) -> String {
+    match k {
+        M::Bold => "**".into(),
+        M::Italic => italic.to_string(),
+        M::Strike => "~~".into(),
+        M::Mark(h) if md && h != Highlight::Yellow => {
+            let (r, g, b) = h.rgb();
+            format!("<mark style=\"background: #{r:02X}{g:02X}{b:02X}A6;\">")
+        }
+        M::Mark(h) => h.opener(),
+        M::Under => "<u>".into(),
+    }
+}
+
+fn close(k: M, md: bool, italic: char) -> String {
+    match k {
+        M::Under => "</u>".into(),
+        M::Mark(h) if md && h != Highlight::Yellow => "</mark>".into(),
+        M::Mark(_) => "==".into(),
+        other => open(other, md, italic),
+    }
+}
+
+fn escape(t: &str) -> String {
+    let mut o = String::with_capacity(t.len());
+    for c in t.chars() {
+        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '~' | '=' | '<') {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o
+}
+
+fn code(t: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for c in t.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest + 1);
+    let pad = if t.starts_with('`') || t.ends_with('`') { " " } else { "" };
+    format!("{fence}{pad}{t}{pad}{fence}")
+}
+
+fn write(spans: &[Span], st: Style, md: bool) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < spans.len() {
+        let link = spans[i].link.clone();
+        let mut j = i;
+        while j < spans.len() && spans[j].link == link {
+            j += 1;
+        }
+        let inner = write_marks(&spans[i..j], st, md);
+        match link {
+            Some(url) => {
+                out.push('[');
+                out.push_str(&inner);
+                out.push_str("](");
+                out.push_str(&url_text(&url));
+                out.push(')');
+            }
+            None => out.push_str(&inner),
+        }
+        i = j;
+    }
+    out
+}
+
+/// A link address as written between `(` and `)`: as is when it reads back the same, else with
+/// `\`, `(` and `)` escaped (the parser unescapes them).
+fn url_text(url: &str) -> String {
+    let mut depth = 0i32;
+    let balanced = url.chars().all(|c| {
+        depth += match c {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        depth >= 0
+    }) && depth == 0;
+    let plain = balanced && !url.contains('\\') && !url.starts_with('<') && url.trim() == url && !url.chars().any(char::is_whitespace);
+    if plain {
+        return url.to_string();
+    }
+    let mut o = String::with_capacity(url.len() + 4);
+    for c in url.chars() {
+        if matches!(c, '\\' | '(' | ')') {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o
+}
+
+/// How many runs from `from` on keep mark `k` without a break.
+fn lasts(spans: &[Span], from: usize, k: M) -> usize {
+    spans[from..].iter().take_while(|s| has(&s.marks, k)).count()
+}
+
+fn write_marks(spans: &[Span], st: Style, md: bool) -> String {
+    let mut out = String::new();
+    // Open marks with the delimiter character each italic was opened with.
+    let mut stack: Vec<(M, char)> = Vec::new();
+    for (i, s) in spans.iter().enumerate() {
+        while stack.iter().any(|(k, _)| !has(&s.marks, *k)) {
+            let (k, c) = stack.pop().unwrap();
+            out.push_str(&close(k, md, c));
+        }
+        let mark = s.marks.highlight.map(M::Mark);
+        // The mark that lasts longest goes first (outermost), so fewer marks close and reopen.
+        let mut opens: Vec<M> = [Some(M::Bold), Some(M::Italic), Some(M::Strike), mark, Some(M::Under)]
+            .into_iter()
+            .flatten()
+            .filter(|k| has(&s.marks, *k) && !stack.iter().any(|(x, _)| x == k))
+            .collect();
+        opens.sort_by_key(|k| std::cmp::Reverse(lasts(spans, i, *k)));
+        for k in opens {
+            // Smart italic: `_` right after a `*` (so `**` + `*` never reads as `***`), else `*`.
+            let c = match st.italic {
+                's' if out.ends_with('*') => '_',
+                's' => '*',
+                c => c,
+            };
+            out.push_str(&open(k, md, c));
+            stack.push((k, c));
+        }
+        if s.marks.math {
+            // The formula's source as written (\( … \)): escaping it would turn it into text.
+            out.push_str(&s.text);
+        } else if s.marks.code {
+            out.push_str(&code(&s.text));
+        } else if st.esc {
+            out.push_str(&escape(&s.text));
+        } else {
+            out.push_str(&s.text);
+        }
+    }
+    while let Some((k, c)) = stack.pop() {
+        out.push_str(&close(k, md, c));
+    }
+    out
 }
 
 #[cfg(test)]

@@ -216,7 +216,7 @@ impl Store {
             tx.execute("UPDATE pages SET parent_id = NULL WHERE id = ?1", [page_id])?;
         }
         log_op(&tx, &actor, Some(page_id), None, "page.restore", Some(&serde_json::json!({"pages": ids.len(), "toRoot": to_root}).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(TrashRestore { ids, to_root, parent_id, parent_title })
     }
 
@@ -243,7 +243,7 @@ impl Store {
         }
         let ids = subtree(&rows, &children, page_id);
         let rep = purge_rows(&tx, &actor, &ids)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(rep)
     }
 
@@ -266,7 +266,7 @@ impl Store {
             st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
         let rep = purge_rows(&tx, &actor, &ids)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(rep)
     }
 }

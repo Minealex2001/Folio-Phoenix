@@ -15,5 +15,7 @@ quick-xml = "0.42"
 
 [dev-dependencies]
 tempfile = "3"
+# Property tests of the inline writer (tests/inline_roundtrip.rs). MIT OR Apache-2.0.
+proptest = "1"
 # Only for the CalDAV test against a real server (tests/caldav_server.rs); plain http to 127.0.0.1.
 ureq = { version = "3", default-features = false }

@@ -329,7 +329,7 @@ impl Store {
         // bypassed them (now or in a later change) must still leave the whole notebook to index.
         crate::quill::mark_all_dirty(&tx)?;
         log_op(&tx, &actor, None, None, "vault.import", Some(&serde_json::json!({"pages": metas.len(), "blocks": blocks_total, "ids_replaced": n_empty + n_dup_page + n_dup_other}).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit_bulk(tx, &mut self.crdt)?;
         Ok(ImportReport {
             pages: metas.len(),
             blocks: blocks_total,

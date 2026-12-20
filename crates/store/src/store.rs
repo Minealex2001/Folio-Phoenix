@@ -107,6 +107,8 @@ pub struct Store {
     /// Data key of an encrypted notebook (zeroized on drop); `None` for a plain one.
     pub(crate) dek: Option<crate::crypto::Dek>,
     pub(crate) opts: StoreOptions,
+    /// The CRDT documents' side of this handle (`crdt/mod.rs`).
+    pub(crate) crdt: crate::crdt::CrdtState,
 }
 
 type Hint = (String, String, Run);
@@ -429,7 +431,9 @@ impl Store {
             }
         };
         let role = crate::members::role_of(&conn, &opts.member)?;
+        let crdt = crate::crdt::CrdtState::new(&opts.member, &device);
         Ok(Self {
+            crdt,
             conn,
             path: path.to_path_buf(),
             actor: OpActor { app: opts.actor.clone(), member: opts.member.clone(), device },
@@ -591,7 +595,7 @@ impl Store {
         self.require(Action::Edit)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let v = f(&tx)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(v)
     }
 
@@ -711,7 +715,7 @@ impl Store {
         )?
         .execute(params![format!("{id}_b0"), id, order::spread(1).remove(0)])?;
         log_op(&tx, &actor, Some(&id), None, "page.create", Some(&serde_json::json!({"title": title, "parent": parent}).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(PageMeta {
             id,
             title: title.to_string(),
@@ -754,7 +758,7 @@ impl Store {
             tx.prepare_cached("UPDATE pages SET trashed_at = ?1 WHERE id = ?2")?.execute(params![stamp, id])?;
             log_op(&tx, &actor, Some(id), None, "page.trash", Some(&stamp))?;
         }
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(ids)
     }
 
@@ -801,7 +805,7 @@ impl Store {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(seq) = block_seq(&tx, page_id, block_id)? else { return Ok(false) };
         update_text(&tx, &actor, seq, page_id, block_id, text)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
     }
 
@@ -813,7 +817,7 @@ impl Store {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some((page, id)) = row_ident(&tx, row)? else { return Ok(false) };
         update_text(&tx, &actor, row, &page, &id, text)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
     }
 
@@ -830,7 +834,7 @@ impl Store {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(seq) = block_seq(&tx, page_id, block_id)? else { return Ok(false) };
         update_fields(&tx, &actor, seq, page_id, block_id, patch)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
     }
 
@@ -844,7 +848,7 @@ impl Store {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some((page, id)) = row_ident(&tx, row)? else { return Ok(false) };
         update_fields(&tx, &actor, row, &page, &id, patch)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
     }
 
@@ -891,7 +895,7 @@ impl Store {
             return Ok(false);
         }
         log_op(&tx, &actor, Some(page_id), None, "page.rename", Some(&serde_json::json!({ "title": title }).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
     }
 
@@ -975,7 +979,7 @@ impl Store {
             }
         }
         log_op(&tx, &actor, Some(page_id), None, "page.move", Some(&serde_json::json!({ "parent": new_parent, "after": after }).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(())
     }
 
@@ -991,7 +995,7 @@ impl Store {
             return Ok(false);
         }
         log_op(&tx, &actor, Some(page_id), None, "page.icon", Some(&serde_json::json!({ "icon": icon }).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
     }
 
@@ -1016,7 +1020,7 @@ impl Store {
         }
         if !rows.is_empty() {
             log_op(&tx, &actor, Some(page_id), None, "page.repair_ids", Some(&serde_json::json!({ "blocks": rows.len() }).to_string()))?;
-            tx.commit()?;
+            crate::crdt::commit(tx, &mut self.crdt)?;
         }
         Ok(rows.len())
     }
@@ -1089,7 +1093,7 @@ impl Store {
         ])?;
         crate::links::process_dirty(&tx)?;
         log_op(&tx, &actor, Some(page_id), Some(&id), "block.insert", Some(&block_to_canonical_json(block)))?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         self.hint = Some((page_id.to_string(), key, run));
         if let Some(n) = rekeyed {
             self.rebalances += 1;
@@ -1104,7 +1108,7 @@ impl Store {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(seq) = block_seq(&tx, page_id, block_id)? else { return Ok(false) };
         delete_row(&tx, &actor, seq, page_id, block_id)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
     }
 
@@ -1115,7 +1119,7 @@ impl Store {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some((page, id)) = row_ident(&tx, row)? else { return Ok(false) };
         delete_row(&tx, &actor, row, &page, &id)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
     }
 
@@ -1137,7 +1141,7 @@ impl Store {
         let (key, rekeyed, run) = place_key(&tx, &actor, page_id, prev, next, Some(seq), &self.hint, &mut self.jitter)?;
         tx.prepare_cached("UPDATE blocks SET ord = ?1 WHERE seq = ?2")?.execute(params![key, seq])?;
         log_op(&tx, &actor, Some(page_id), Some(block_id), "block.move", Some(&serde_json::json!({"after": prev, "before": next}).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         self.hint = Some((page_id.to_string(), key, run));
         if let Some(n) = rekeyed {
             self.rebalances += 1;

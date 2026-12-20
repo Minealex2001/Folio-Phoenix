@@ -1,0 +1,310 @@
+//! Block text as CRDT text plus marks, and back.
+//!
+//! A block of a text kind (paragraph, headings, lists, quote, callout, toggle, task) keeps its text
+//! as a `LoroText` without any markup characters; the formatting lives in Loro's rich-text marks
+//! (`folio_core::parse_inline` reads the block string into runs, `folio_core::spans_to_inline`
+//! writes it back). Any other kind (code, Mermaid, equation, tables and the JSON payloads of
+//! databases, canvases…) keeps its text as is, without marks ("raw").
+//!
+//! Marks:
+//! - `bold`, `italic`, `code`, `strike`, `underline`: `true`, expand after (typing at the end of a
+//!   bold word stays bold, as in the editor).
+//! - `highlight`: the colour id (`yellow`, `green`…), `link`: the address (mentions are
+//!   `folio://…` links in the text format, so they are links here too). Both expand none: text typed
+//!   next to them is not part of them.
+//! - `math`: an inline formula is ONE character, U+FFFC, whose `math` mark holds the whole source
+//!   `\( … \)`. Concurrent edits cannot split it: deleting the character removes the whole formula,
+//!   nothing can be typed inside it, and two edits of the same formula are two writes of one mark
+//!   value (the later wins, both are whole formulas). Each formula is marked on its own character,
+//!   so two equal formulas side by side stay two.
+
+use folio_core::{Highlight, Marks, Span};
+use loro::{ExpandType, LoroText, LoroValue, StyleConfig, StyleConfigMap, TextDelta, UpdateOptions};
+
+/// The character that stands for an inline formula in the CRDT text.
+pub(crate) const PLACEHOLDER: char = '\u{FFFC}';
+
+const BOOL_KEYS: [&str; 5] = ["bold", "italic", "code", "strike", "underline"];
+const VALUE_KEYS: [&str; 3] = ["highlight", "link", "math"];
+
+/// Every mark key, in a fixed order.
+pub(crate) const KEYS: [&str; 8] = ["bold", "italic", "code", "strike", "underline", "highlight", "link", "math"];
+
+/// The style configuration every page document uses (the expansion of a mark is recorded in its
+/// operation, so all devices must agree on it).
+pub(crate) fn styles() -> StyleConfigMap {
+    let mut m = StyleConfigMap::new();
+    for k in BOOL_KEYS {
+        m.insert(k.into(), StyleConfig { expand: ExpandType::After });
+    }
+    for k in VALUE_KEYS {
+        m.insert(k.into(), StyleConfig { expand: ExpandType::None });
+    }
+    m
+}
+
+/// Kinds whose `text` is Folio's Markdown-inline (the editor's `Kind::is_text`, its aliases, and tasks).
+pub(crate) fn is_rich_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "paragraph"
+            | "text"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "heading1"
+            | "heading2"
+            | "heading3"
+            | "bullet"
+            | "bulleted"
+            | "numbered"
+            | "todo"
+            | "checkbox"
+            | "quote"
+            | "callout"
+            | "toggle"
+            | "task"
+    )
+}
+
+/// A mark value: `true` for the flags, a string for highlight, link and math.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum V {
+    On,
+    S(String),
+}
+
+impl V {
+    fn to_loro(&self) -> LoroValue {
+        match self {
+            V::On => LoroValue::Bool(true),
+            V::S(s) => LoroValue::String(s.clone().into()),
+        }
+    }
+
+    fn from_loro(v: &LoroValue) -> Option<V> {
+        match v {
+            LoroValue::Bool(true) => Some(V::On),
+            LoroValue::String(s) => Some(V::S(s.to_string())),
+            _ => None,
+        }
+    }
+}
+
+/// Text without markup plus, per mark key, the value of each character.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Content {
+    pub plain: String,
+    /// `marks[k][i]`: value of key `KEYS[k]` on character `i`.
+    pub marks: Vec<Vec<Option<V>>>,
+}
+
+impl Content {
+    fn empty_marks(n: usize) -> Vec<Vec<Option<V>>> {
+        (0..KEYS.len()).map(|_| vec![None; n]).collect()
+    }
+
+    /// A raw text: the characters as they are, no marks.
+    pub fn raw(text: &str) -> Content {
+        let n = text.chars().count();
+        Content { plain: text.to_string(), marks: Self::empty_marks(n) }
+    }
+
+    /// The runs Folio reads from a block string.
+    pub fn from_spans(spans: &[Span]) -> Content {
+        let mut plain = String::new();
+        let mut marks: Vec<Vec<Option<V>>> = (0..KEYS.len()).map(|_| Vec::new()).collect();
+        for s in spans {
+            let chars: Vec<char> = if s.marks.math { vec![PLACEHOLDER] } else { s.text.chars().collect() };
+            for c in chars {
+                plain.push(c);
+                let m = &s.marks;
+                let vals = [
+                    m.bold.then_some(V::On),
+                    m.italic.then_some(V::On),
+                    m.code.then_some(V::On),
+                    m.strike.then_some(V::On),
+                    m.underline.then_some(V::On),
+                    m.highlight.map(|h| V::S(h.id().to_string())),
+                    s.link.clone().map(V::S),
+                    m.math.then(|| V::S(s.text.clone())),
+                ];
+                for (k, v) in vals.into_iter().enumerate() {
+                    marks[k].push(v);
+                }
+            }
+        }
+        Content { plain, marks }
+    }
+
+    /// The content of a block string for a block of kind `rich` or not.
+    pub fn of_block_text(text: &str, rich: bool) -> Content {
+        if rich { Content::from_spans(&folio_core::parse_inline(text)) } else { Content::raw(text) }
+    }
+
+    /// Read a `LoroText` (marks included).
+    pub fn read(t: &LoroText) -> Content {
+        let mut plain = String::new();
+        let mut marks: Vec<Vec<Option<V>>> = (0..KEYS.len()).map(|_| Vec::new()).collect();
+        for d in t.to_delta() {
+            let TextDelta::Insert { insert, attributes } = d else { continue };
+            let vals: Vec<Option<V>> =
+                KEYS.iter().map(|k| attributes.as_ref().and_then(|a| a.get(*k)).and_then(V::from_loro)).collect();
+            for c in insert.chars() {
+                plain.push(c);
+                for (k, v) in vals.iter().enumerate() {
+                    marks[k].push(v.clone());
+                }
+            }
+        }
+        Content { plain, marks }
+    }
+
+    /// The runs this content stands for (inverse of [`Content::from_spans`]).
+    pub fn spans(&self) -> Vec<Span> {
+        let chars: Vec<char> = self.plain.chars().collect();
+        let mut out: Vec<Span> = Vec::new();
+        let flag = |k: usize, i: usize| self.marks[k][i].is_some();
+        let s_val = |k: usize, i: usize| match &self.marks[k][i] {
+            Some(V::S(s)) => Some(s.clone()),
+            _ => None,
+        };
+        for (i, &c) in chars.iter().enumerate() {
+            let math = if c == PLACEHOLDER { s_val(7, i) } else { None };
+            let marks = Marks {
+                bold: flag(0, i),
+                italic: flag(1, i),
+                code: flag(2, i),
+                strike: flag(3, i),
+                underline: flag(4, i),
+                highlight: s_val(5, i).map(|id| Highlight::ALL.into_iter().find(|h| h.id() == id).unwrap_or_default()),
+                math: math.is_some(),
+            };
+            let link = s_val(6, i);
+            if let Some(src) = math {
+                out.push(Span { text: src, marks, link });
+                continue;
+            }
+            match out.last_mut() {
+                Some(l) if !l.marks.math && l.marks == marks && l.link == link => l.text.push(c),
+                _ => out.push(Span { text: c.to_string(), marks, link }),
+            }
+        }
+        out
+    }
+
+    /// The block string this content stands for: Folio inline text for a rich block, the
+    /// characters for a raw one.
+    pub fn to_block_text(&self, rich: bool) -> String {
+        if rich { folio_core::spans_to_inline(&self.spans()) } else { self.plain.clone() }
+    }
+}
+
+/// Make `t` say `want`, with the fewest changes: a character diff of the plain text (Loro's
+/// `update`), then, per mark key, `mark`/`unmark` over the ranges whose value differs. Math marks
+/// go one character at a time (see the module comment).
+pub(crate) fn apply(t: &LoroText, want: &Content) -> anyhow::Result<()> {
+    if t.to_string() != want.plain {
+        t.update(&want.plain, UpdateOptions::default()).map_err(|e| anyhow::anyhow!("text update: {e:?}"))?;
+    }
+    let cur = Content::read(t);
+    debug_assert_eq!(cur.plain, want.plain);
+    let n = want.plain.chars().count();
+    for (k, key) in KEYS.iter().enumerate() {
+        let (a, b) = (&cur.marks[k], &want.marks[k]);
+        let mut i = 0;
+        while i < n {
+            if a[i] == b[i] {
+                i += 1;
+                continue;
+            }
+            let mut j = i + 1;
+            if *key != "math" {
+                while j < n && a[j] != b[j] && b[j] == b[i] {
+                    j += 1;
+                }
+            }
+            match &b[i] {
+                Some(v) => t.mark(i..j, key, v.to_loro())?,
+                None => t.unmark(i..j, key)?,
+            }
+            i = j;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loro::LoroDoc;
+
+    fn doc() -> LoroDoc {
+        let d = LoroDoc::new();
+        d.config_text_style(styles());
+        d
+    }
+
+    #[test]
+    fn block_text_round_trips_through_the_crdt() {
+        let d = doc();
+        let t = d.get_text("t");
+        for s in [
+            "plain",
+            "a **bold** and *italic* [link](https://e.com/x) ==mark== =={green}g== `code` ~~s~~ <u>u</u>",
+            r"formula \(x^2\) and \(x^2\)\(y\) here",
+            "[mention](folio://open/p1#b2) end",
+            "",
+        ] {
+            apply(&t, &Content::of_block_text(s, true)).unwrap();
+            d.commit();
+            let back = Content::read(&t).to_block_text(true);
+            assert_eq!(back, s, "{s}");
+        }
+    }
+
+    #[test]
+    fn minimal_changes_keep_concurrent_edits() {
+        let a = doc();
+        a.set_peer_id(1).unwrap();
+        let ta = a.get_text("t");
+        apply(&ta, &Content::of_block_text("see the word here", true)).unwrap();
+        a.commit();
+        let b = doc();
+        b.set_peer_id(2).unwrap();
+        b.import(&a.export(loro::ExportMode::all_updates()).unwrap()).unwrap();
+        let tb = b.get_text("t");
+        // A links "word"; B types inside it.
+        apply(&ta, &Content::of_block_text("see the [word](https://x) here", true)).unwrap();
+        apply(&tb, &Content::of_block_text("see the woXYrd here", true)).unwrap();
+        a.commit();
+        b.commit();
+        let (ua, ub) = (a.export(loro::ExportMode::all_updates()).unwrap(), b.export(loro::ExportMode::all_updates()).unwrap());
+        a.import(&ub).unwrap();
+        b.import(&ua).unwrap();
+        let (sa, sb) = (Content::read(&ta).to_block_text(true), Content::read(&tb).to_block_text(true));
+        assert_eq!(sa, sb);
+        assert_eq!(sa, "see the [woXYrd](https://x) here");
+    }
+
+    #[test]
+    fn a_formula_is_one_character() {
+        let d = doc();
+        let t = d.get_text("t");
+        apply(&t, &Content::of_block_text(r"a \(x+1\) b", true)).unwrap();
+        assert_eq!(t.to_string().chars().count(), 5);
+        // Editing the formula changes the mark, not the text.
+        apply(&t, &Content::of_block_text(r"a \(x+2\) b", true)).unwrap();
+        assert_eq!(t.to_string(), format!("a {PLACEHOLDER} b"));
+        assert_eq!(Content::read(&t).to_block_text(true), r"a \(x+2\) b");
+    }
+
+    #[test]
+    fn raw_text_has_no_marks() {
+        let d = doc();
+        let t = d.get_text("t");
+        apply(&t, &Content::of_block_text("fn a() { *x* }", false)).unwrap();
+        assert_eq!(Content::read(&t).to_block_text(false), "fn a() { *x* }");
+        assert!(Content::read(&t).marks.iter().all(|m| m.iter().all(Option::is_none)));
+    }
+}

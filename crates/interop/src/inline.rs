@@ -1,13 +1,15 @@
 //! Folio's inline Markdown (the block `text`): writing formatted runs back into it, and rewriting
 //! the link addresses inside it.
 
-use folio_core::{Highlight, Marks, Span, parse_inline};
+use folio_core::{Highlight, Span, parse_inline};
+#[cfg(test)]
+use folio_core::{Marks, merge_spans as merge};
 
 /// Folio inline text for `spans`. The plain spelling is used when Folio reads it back as the same
-/// runs; otherwise the markup characters inside the text are escaped.
+/// runs; otherwise the markup characters inside the text are escaped. (The writer lives in
+/// `folio_core::spans_to_inline`, so the store can use it too.)
 pub fn to_folio(spans: &[Span]) -> String {
-    let (spans, esc) = choose(spans);
-    write(&spans, esc, false)
+    folio_core::spans_to_inline(spans)
 }
 
 /// A block text for a Markdown file: the same, except that highlights in a colour other than yellow
@@ -18,192 +20,7 @@ pub fn to_markdown(text: &str) -> String {
     if !spans.iter().any(|s| s.marks.highlight.is_some_and(|h| h != Highlight::Yellow)) {
         return text.to_string();
     }
-    let (spans, esc) = choose(&spans);
-    write(&spans, esc, true)
-}
-
-/// The runs to write and whether their text needs escaping, so Folio reads them back the same.
-fn choose(spans: &[Span]) -> (Vec<Span>, bool) {
-    let spans = merge(spans);
-    if same(&parse_inline(&write(&spans, false, false)), &spans) {
-        return (spans, false);
-    }
-    if same(&parse_inline(&write(&spans, true, false)), &spans) {
-        return (spans, true);
-    }
-    // Emphasis cannot start or end on a space (`**b* c***`): move the spaces at the edges of a
-    // run out to the marks its neighbours share. Only the spaces change formatting.
-    let shifted = merge(&shift_spaces(&spans));
-    let plain = same(&parse_inline(&write(&shifted, false, false)), &shifted);
-    (shifted, !plain)
-}
-
-fn common(a: &Marks, b: &Marks) -> Marks {
-    Marks { bold: a.bold && b.bold, italic: a.italic && b.italic, strike: a.strike && b.strike, underline: a.underline && b.underline, highlight: if a.highlight == b.highlight { a.highlight } else { None }, code: false, math: false }
-}
-
-fn shift_spaces(spans: &[Span]) -> Vec<Span> {
-    let none = Marks::default();
-    let mut out = Vec::new();
-    for (i, s) in spans.iter().enumerate() {
-        if s.marks.code || s.marks.math || s.marks == none {
-            out.push(s.clone());
-            continue;
-        }
-        let prev = if i > 0 && spans[i - 1].link == s.link { spans[i - 1].marks } else { none };
-        let next = spans.get(i + 1).filter(|n| n.link == s.link).map(|n| n.marks).unwrap_or(none);
-        let body = s.text.trim_start();
-        let lead = &s.text[..s.text.len() - body.len()];
-        let mid = body.trim_end();
-        let tail = &body[mid.len()..];
-        for (t, m) in [(lead, common(&prev, &s.marks)), (mid, s.marks), (tail, common(&s.marks, &next))] {
-            if !t.is_empty() {
-                out.push(Span { text: t.to_string(), marks: m, link: s.link.clone() });
-            }
-        }
-    }
-    out
-}
-
-fn merge(spans: &[Span]) -> Vec<Span> {
-    let mut out: Vec<Span> = Vec::new();
-    for s in spans {
-        if s.text.is_empty() {
-            continue;
-        }
-        match out.last_mut() {
-            Some(l) if l.marks == s.marks && l.link == s.link => l.text.push_str(&s.text),
-            _ => out.push(s.clone()),
-        }
-    }
-    out
-}
-
-fn same(a: &[Span], b: &[Span]) -> bool {
-    merge(a) == merge(b)
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum M {
-    Bold,
-    Italic,
-    Strike,
-    Mark(Highlight),
-    Under,
-}
-
-fn has(m: &Marks, k: M) -> bool {
-    match k {
-        M::Bold => m.bold,
-        M::Italic => m.italic,
-        M::Strike => m.strike,
-        M::Mark(h) => m.highlight == Some(h),
-        M::Under => m.underline,
-    }
-}
-
-/// `md`: for a Markdown file (see [`to_markdown`]).
-fn open(k: M, md: bool) -> String {
-    match k {
-        M::Bold => "**".into(),
-        M::Italic => "*".into(),
-        M::Strike => "~~".into(),
-        M::Mark(h) if md && h != Highlight::Yellow => {
-            let (r, g, b) = h.rgb();
-            format!("<mark style=\"background: #{r:02X}{g:02X}{b:02X}A6;\">")
-        }
-        M::Mark(h) => h.opener(),
-        M::Under => "<u>".into(),
-    }
-}
-
-fn close(k: M, md: bool) -> String {
-    match k {
-        M::Under => "</u>".into(),
-        M::Mark(h) if md && h != Highlight::Yellow => "</mark>".into(),
-        M::Mark(_) => "==".into(),
-        other => open(other, md),
-    }
-}
-
-fn escape(t: &str) -> String {
-    let mut o = String::with_capacity(t.len());
-    for c in t.chars() {
-        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '~' | '=' | '<') {
-            o.push('\\');
-        }
-        o.push(c);
-    }
-    o
-}
-
-fn code(t: &str) -> String {
-    let mut longest = 0;
-    let mut run = 0;
-    for c in t.chars() {
-        run = if c == '`' { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    let fence = "`".repeat(longest + 1);
-    let pad = if t.starts_with('`') || t.ends_with('`') { " " } else { "" };
-    format!("{fence}{pad}{t}{pad}{fence}")
-}
-
-fn write(spans: &[Span], esc: bool, md: bool) -> String {
-    let mut out = String::new();
-    let mut i = 0;
-    while i < spans.len() {
-        let link = spans[i].link.clone();
-        let mut j = i;
-        while j < spans.len() && spans[j].link == link {
-            j += 1;
-        }
-        let inner = write_marks(&spans[i..j], esc, md);
-        match link {
-            Some(url) => {
-                out.push('[');
-                out.push_str(&inner);
-                out.push_str("](");
-                out.push_str(&url);
-                out.push(')');
-            }
-            None => out.push_str(&inner),
-        }
-        i = j;
-    }
-    out
-}
-
-fn write_marks(spans: &[Span], esc: bool, md: bool) -> String {
-    let mut out = String::new();
-    let mut stack: Vec<M> = Vec::new();
-    for s in spans {
-        while stack.iter().any(|k| !has(&s.marks, *k)) {
-            let k = stack.pop().unwrap();
-            out.push_str(&close(k, md));
-        }
-        let mark = s.marks.highlight.map(M::Mark);
-        for k in [Some(M::Bold), Some(M::Italic), Some(M::Strike), mark, Some(M::Under)].into_iter().flatten() {
-            if has(&s.marks, k) && !stack.contains(&k) {
-                out.push_str(&open(k, md));
-                stack.push(k);
-            }
-        }
-        if s.marks.math {
-            // The formula's source as written (\( … \)): escaping it would turn it into text.
-            out.push_str(&s.text);
-        } else if s.marks.code {
-            out.push_str(&code(&s.text));
-        } else if esc {
-            out.push_str(&escape(&s.text));
-        } else {
-            out.push_str(&s.text);
-        }
-    }
-    while let Some(k) = stack.pop() {
-        out.push_str(&close(k, md));
-    }
-    out
+    folio_core::spans_to_markdown_inline(&spans)
 }
 
 /// Rewrite every `](address)` of a Folio inline text. `f` returns the new address or `None` to keep
@@ -277,7 +94,10 @@ mod tests {
         let spans = vec![sp("a ", false, false, None), sp("b", true, false, None), sp(" c", true, true, None), sp("d", false, false, Some("https://x.org"))];
         let t = to_folio(&spans);
         // Only the space before "c" loses its italic (emphasis cannot start on a space).
-        assert_eq!(merge(&parse_inline(&t)), merge(&shift_spaces(&spans)), "{t}");
+        let mut want = spans.clone();
+        want[2].text = "c".into();
+        want.insert(2, sp(" ", true, false, None));
+        assert_eq!(merge(&parse_inline(&t)), merge(&want), "{t}");
         assert_eq!(plain(&t), "a b cd");
         // Literal markup characters stay plain when Folio would read them as text anyway.
         assert_eq!(to_folio(&[sp("2*3 = 6", false, false, None)]), "2*3 = 6");

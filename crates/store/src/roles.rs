@@ -283,6 +283,7 @@ mod tests {
             ("bulk.rs", include_str!("bulk.rs")),
             ("calendar.rs", include_str!("calendar.rs")),
             ("calendar/accounts.rs", include_str!("calendar/accounts.rs")),
+            ("crdt/remote.rs", include_str!("crdt/remote.rs")),
             ("encrypted.rs", include_str!("encrypted.rs")),
             ("history.rs", include_str!("history.rs")),
             ("links.rs", include_str!("links.rs")),

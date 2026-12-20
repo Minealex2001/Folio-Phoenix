@@ -36,6 +36,10 @@ dirs = "6"
 plist = { version = "1", default-features = false }
 # Backups are one ZIP file (entries stored, not compressed: attachments are mostly compressed or encrypted already). MIT.
 zip = { version = "9", default-features = false }
+# CRDT documents next to the tables (src/crdt, Folio Cloud C1b; docs/INFORME_CRDT.md). MIT.
+loro = "=1.21.2"
 
 [dev-dependencies]
 tempfile = "3"
+# Random convergence tests of the CRDT documents (tests/crdt.rs). MIT OR Apache-2.0.
+proptest = "1"

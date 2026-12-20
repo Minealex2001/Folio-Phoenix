@@ -7,6 +7,7 @@ pub mod attachments;
 pub mod backup;
 mod bulk;
 mod calendar;
+mod crdt;
 pub mod crypto;
 pub mod history;
 pub mod hlc;
@@ -43,6 +44,7 @@ pub use encrypted::{InjectedFailure, recover_conversion};
 pub use calendar::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 pub use meetings::{MeetingRow, PickPage};
 pub use members::Member;
+pub use crdt::{ConflictKind, CrdtConflict, CrdtImportReport, Resolution};
 pub use roles::{Action, PermissionDenied, Role};
 pub use hlc::{Hlc, HlcStamp};
 pub use quill::{

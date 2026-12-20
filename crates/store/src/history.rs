@@ -595,7 +595,7 @@ impl Store {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let info = create_in(&tx, &actor, page_id, reason, label, now_ms, false)?.expect("not skipped");
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(info)
     }
 
@@ -618,7 +618,7 @@ impl Store {
             return Ok(None);
         }
         let info = create_in(&tx, &actor, page_id, SnapshotReason::Auto, None, now_ms, true)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(info)
     }
 
@@ -664,7 +664,7 @@ impl Store {
         if n > 0 {
             sweep_chunks(&tx)?;
         }
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(n > 0)
     }
 
@@ -913,7 +913,7 @@ impl Store {
             ),
         )?;
         crate::links::process_dirty(&tx)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(rep)
     }
 
@@ -952,7 +952,7 @@ impl Store {
             rep.chunks_deleted = n;
             rep.bytes_freed = b;
         }
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(rep)
     }
 }

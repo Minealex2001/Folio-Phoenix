@@ -1,0 +1,723 @@
+//! CRDT documents beside the tables (Folio Cloud C1b): local writes keep both in step, changes
+//! merge between devices, conflicts wait for a person.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use folio_core::{Block, merge_spans, parse_inline};
+use folio_store::schema::{self, MIGRATIONS};
+use folio_store::{ConflictKind, KdfParams, Resolution, Role, Store, StoreOptions, Synchronous};
+use proptest::prelude::*;
+use tempfile::TempDir;
+
+fn opts(device: &str) -> StoreOptions {
+    StoreOptions { synchronous: Synchronous::Off, device: Some(device.into()), ..Default::default() }
+}
+
+fn para(id: &str, text: &str) -> Block {
+    Block { id: id.into(), kind: "paragraph".into(), text: text.into(), depth: 0, checked: None, extra: Default::default() }
+}
+
+fn new_store(dir: &TempDir, name: &str) -> Store {
+    Store::create(dir.path().join(format!("{name}.db")), opts(name)).unwrap()
+}
+
+/// Send everything `from` has to `to`.
+fn send(from: &mut Store, to: &mut Store) {
+    let bytes = from.crdt_export_all().unwrap();
+    let rep = to.crdt_import(&bytes).unwrap();
+    assert!(rep.rejected.is_empty(), "rejected: {:?}", rep.rejected);
+}
+
+fn sync(a: &mut Store, b: &mut Store) {
+    send(a, b);
+    send(b, a);
+}
+
+fn consistent(s: &Store) {
+    let bad = s.check_crdt_consistency().unwrap();
+    assert!(bad.is_empty(), "inconsistent: {bad:?}");
+}
+
+/// What a person sees: the page tree and every block, with text compared by its runs.
+fn view(s: &Store) -> Vec<String> {
+    let mut out = Vec::new();
+    for e in s.page_tree().unwrap() {
+        out.push(format!("page {} parent={:?} depth={} title={:?} emoji={:?} extra={:?}", e.meta.id, e.meta.parent_id.as_deref().filter(|p| !p.is_empty()), e.depth, e.meta.title, e.meta.emoji, e.meta.extra));
+        for b in s.load_blocks(&e.meta.id).unwrap() {
+            out.push(format!("  {} {} d{} {:?} {:?} {:?}", b.id, b.kind, b.depth, b.checked, merge_spans(&parse_inline(&b.text)), b.extra));
+        }
+    }
+    out
+}
+
+fn texts(s: &Store, page: &str) -> Vec<String> {
+    s.load_blocks(page).unwrap().into_iter().map(|b| b.text).collect()
+}
+
+fn ids(s: &Store, page: &str) -> Vec<String> {
+    s.load_blocks(page).unwrap().into_iter().map(|b| b.id).collect()
+}
+
+/// Two devices with one page shared, holding `blocks`.
+fn pair(dir: &TempDir, blocks: &[(&str, &str)]) -> (Store, Store, String) {
+    let mut a = new_store(dir, "a");
+    let mut b = new_store(dir, "b");
+    let page = a.create_page(None, "Shared").unwrap().id;
+    a.delete_block(&page, &format!("{page}_b0")).unwrap();
+    for (id, t) in blocks {
+        a.insert_block(&page, None, None, &para(id, t)).unwrap();
+    }
+    send(&mut a, &mut b);
+    assert_eq!(view(&a), view(&b));
+    (a, b, page)
+}
+
+#[test]
+fn local_writes_build_documents_and_stay_consistent() {
+    let dir = TempDir::new().unwrap();
+    let mut s = new_store(&dir, "a");
+    assert!(s.crdt_doc_ids().unwrap().is_empty(), "nothing is built before the first write");
+    let p = s.create_page(None, "One").unwrap().id;
+    let q = s.create_page(Some(&p), "Two").unwrap().id;
+    s.insert_block(&p, None, None, &para("x", "plain **bold** and [link](https://e.com)")).unwrap();
+    s.insert_block(&p, Some("x"), None, &para("y", "second")).unwrap();
+    s.update_block_text(&p, "x", "plain **bold** and *more* [link](https://e.com) \\(x^2\\)").unwrap();
+    s.move_block(&p, "y", None, Some("x")).unwrap();
+    s.rename_page(&q, "Two!").unwrap();
+    s.set_page_icon(&q, Some("📄")).unwrap();
+    s.move_page(&q, None, Some(&p)).unwrap();
+    s.delete_block(&p, "y").unwrap();
+    s.trash_page(&q).unwrap();
+    consistent(&s);
+    let docs = s.crdt_doc_ids().unwrap();
+    assert!(docs.contains(&"nb".to_string()) && docs.contains(&format!("page:{p}")), "{docs:?}");
+    let (n, bytes) = s.crdt_outbox_stats().unwrap();
+    assert!(n > 0 && bytes > 0);
+}
+
+#[test]
+fn concurrent_edits_of_one_paragraph_merge_the_same_in_both_orders() {
+    for a_first in [true, false] {
+        let dir = TempDir::new().unwrap();
+        let (mut a, mut b, page) = pair(&dir, &[("p", "hello world")]);
+        a.update_block_text(&page, "p", "**hello** world!").unwrap();
+        b.update_block_text(&page, "p", "hello brave *world*").unwrap();
+        let from_a = a.crdt_export_all().unwrap();
+        let from_b = b.crdt_export_all().unwrap();
+        if a_first {
+            b.crdt_import(&from_a).unwrap();
+            a.crdt_import(&from_b).unwrap();
+        } else {
+            a.crdt_import(&from_b).unwrap();
+            b.crdt_import(&from_a).unwrap();
+        }
+        assert_eq!(a.load_blocks(&page).unwrap(), b.load_blocks(&page).unwrap());
+        assert_eq!(a.crdt_digest().unwrap(), b.crdt_digest().unwrap());
+        // A's "!" typed at the end of "world" while B made "world" italic: italic grows over
+        // text typed at its end, concurrent or not (Peritext), so the "!" is italic too.
+        assert_eq!(texts(&a, &page), vec!["**hello** brave *world!*".to_string()]);
+        consistent(&a);
+        consistent(&b);
+    }
+}
+
+#[test]
+fn delete_versus_edit_becomes_a_conflict_resolved_either_way() {
+    for how in [Resolution::Keep, Resolution::Delete] {
+        let dir = TempDir::new().unwrap();
+        let (mut a, mut b, page) = pair(&dir, &[("x", "keep me"), ("y", "doomed")]);
+        a.delete_block(&page, "y").unwrap();
+        b.update_block_text(&page, "y", "doomed, but edited").unwrap();
+        sync(&mut a, &mut b);
+        for s in [&a, &b] {
+            assert_eq!(ids(s, &page), vec!["x", "y"], "the edited block is kept until someone decides");
+            let c = s.crdt_conflicts().unwrap();
+            assert_eq!(c.len(), 1);
+            assert_eq!((c[0].kind, c[0].page_id.as_str(), c[0].block_id.as_deref()), (ConflictKind::Block, page.as_str(), Some("y")));
+            consistent(s);
+        }
+        assert_eq!(texts(&a, &page)[1], "doomed, but edited");
+        let id = a.crdt_conflicts().unwrap()[0].id;
+        assert!(a.resolve_conflict(id, how).unwrap());
+        sync(&mut a, &mut b);
+        let want: Vec<&str> = if how == Resolution::Keep { vec!["x", "y"] } else { vec!["x"] };
+        for s in [&a, &b] {
+            assert_eq!(ids(s, &page), want);
+            assert!(s.crdt_conflicts().unwrap().is_empty(), "settled on both devices");
+            consistent(s);
+        }
+        assert_eq!(a.crdt_digest().unwrap(), b.crdt_digest().unwrap());
+    }
+}
+
+#[test]
+fn a_deletion_that_saw_everything_is_not_a_conflict() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b, page) = pair(&dir, &[("x", "one"), ("y", "two")]);
+    b.update_block_text(&page, "y", "two, edited").unwrap();
+    sync(&mut a, &mut b);
+    a.delete_block(&page, "y").unwrap();
+    b.move_block(&page, "x", Some("y"), None).unwrap();
+    sync(&mut a, &mut b);
+    for s in [&a, &b] {
+        assert_eq!(ids(s, &page), vec!["x"]);
+        assert!(s.crdt_conflicts().unwrap().is_empty());
+        consistent(s);
+    }
+}
+
+#[test]
+fn concurrent_block_moves_converge() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b, page) = pair(&dir, &[("1", "a"), ("2", "b"), ("3", "c"), ("4", "d"), ("5", "e")]);
+    a.move_block(&page, "1", Some("5"), None).unwrap();
+    b.move_block(&page, "1", Some("3"), Some("4")).unwrap();
+    b.move_block(&page, "5", None, Some("2")).unwrap();
+    a.insert_block(&page, Some("2"), Some("3"), &para("6", "new on a")).unwrap();
+    sync(&mut a, &mut b);
+    assert_eq!(ids(&a, &page), ids(&b, &page));
+    let got = ids(&a, &page);
+    assert_eq!(got.len(), 6, "every block once: {got:?}");
+    assert_eq!(a.crdt_digest().unwrap(), b.crdt_digest().unwrap());
+    consistent(&a);
+    consistent(&b);
+}
+
+#[test]
+fn concurrent_page_moves_never_make_a_cycle() {
+    let dir = TempDir::new().unwrap();
+    let mut a = new_store(&dir, "a");
+    let mut b = new_store(&dir, "b");
+    let p = a.create_page(None, "P").unwrap().id;
+    let q = a.create_page(None, "Q").unwrap().id;
+    let r = a.create_page(None, "R").unwrap().id;
+    send(&mut a, &mut b);
+    a.move_page(&p, Some(&q), None).unwrap();
+    b.move_page(&q, Some(&p), None).unwrap();
+    b.move_page(&r, None, None).unwrap();
+    sync(&mut a, &mut b);
+    assert_eq!(view(&a), view(&b));
+    let tree = a.page_tree().unwrap();
+    assert_eq!(tree.len(), 3);
+    let parent = |id: &str| tree.iter().find(|e| e.meta.id == id).unwrap().meta.parent_id.clone().filter(|x| !x.is_empty());
+    assert!(!(parent(&p).as_deref() == Some(q.as_str()) && parent(&q).as_deref() == Some(p.as_str())), "no cycle");
+    assert!(parent(&p).is_none() || parent(&q).is_none());
+    assert_eq!(a.crdt_digest().unwrap(), b.crdt_digest().unwrap());
+    consistent(&a);
+    consistent(&b);
+}
+
+#[test]
+fn a_page_moved_into_a_trashed_page_stays_in_the_trash() {
+    let dir = TempDir::new().unwrap();
+    let mut a = new_store(&dir, "a");
+    let mut b = new_store(&dir, "b");
+    let t = a.create_page(None, "Trash me").unwrap().id;
+    let m = a.create_page(None, "Mover").unwrap().id;
+    send(&mut a, &mut b);
+    a.trash_page(&t).unwrap();
+    b.move_page(&m, Some(&t), None).unwrap();
+    sync(&mut a, &mut b);
+    for s in [&a, &b] {
+        let live: Vec<String> = s.page_tree().unwrap().into_iter().map(|e| e.meta.id).collect();
+        assert!(!live.contains(&t) && !live.contains(&m), "{live:?}");
+        consistent(s);
+    }
+    // Restoring the trashed page brings the mover back with it, on both devices.
+    a.restore_trashed_page(&t).unwrap();
+    sync(&mut a, &mut b);
+    for s in [&a, &b] {
+        let tree = s.page_tree().unwrap();
+        assert_eq!(tree.iter().find(|e| e.meta.id == m).unwrap().meta.parent_id.as_deref(), Some(t.as_str()));
+        consistent(s);
+    }
+}
+
+#[test]
+fn page_deleted_for_ever_versus_edit_is_a_conflict() {
+    for how in [Resolution::Keep, Resolution::Delete] {
+        let dir = TempDir::new().unwrap();
+        let (mut a, mut b, page) = pair(&dir, &[("x", "text")]);
+        a.trash_page(&page).unwrap();
+        a.purge_trashed_page(&page).unwrap();
+        b.update_block_text(&page, "x", "text edited elsewhere").unwrap();
+        sync(&mut a, &mut b);
+        // B keeps its page (it changed it after A's last view); A got it back from B's changes? No:
+        // A deleted it; B lists the conflict.
+        let c = b.crdt_conflicts().unwrap();
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0].kind, ConflictKind::Page);
+        assert_eq!(texts(&b, &page), vec!["text edited elsewhere".to_string()]);
+        consistent(&b);
+        consistent(&a);
+        b.resolve_conflict(c[0].id, how).unwrap();
+        sync(&mut a, &mut b);
+        for s in [&a, &b] {
+            let live: Vec<String> = s.page_tree().unwrap().into_iter().map(|e| e.meta.id).collect();
+            assert_eq!(live.contains(&page), how == Resolution::Keep, "{how:?}");
+            assert!(s.crdt_conflicts().unwrap().is_empty());
+            consistent(s);
+        }
+        if how == Resolution::Keep {
+            assert_eq!(texts(&a, &page), vec!["text edited elsewhere".to_string()]);
+        }
+    }
+}
+
+#[test]
+fn a_purge_that_saw_everything_deletes_on_the_other_device() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b, page) = pair(&dir, &[("x", "text")]);
+    a.trash_page(&page).unwrap();
+    a.purge_trashed_page(&page).unwrap();
+    send(&mut a, &mut b);
+    assert!(b.page_tree().unwrap().is_empty());
+    assert!(b.crdt_conflicts().unwrap().is_empty());
+    consistent(&b);
+}
+
+/// Two copies of a notebook from before C1b (same rows, two devices) build the same documents:
+/// merging them does not duplicate anything, and an empty side never wipes a full one.
+#[test]
+fn copies_of_an_old_notebook_merge_without_duplicates() {
+    let dir = TempDir::new().unwrap();
+    let a_db = old_notebook(&dir, "a", 3);
+    let b_db = dir.path().join("b.db");
+    std::fs::copy(&a_db, &b_db).unwrap();
+    let mut a = Store::open(&a_db, opts("dev-a")).unwrap();
+    let mut b = Store::open(&b_db, opts("dev-b")).unwrap();
+    assert_eq!(a.schema_version().unwrap(), schema::latest_version());
+    assert!(a.crdt_doc_ids().unwrap().is_empty());
+    a.update_block_text("p1", "b1", "edited on a").unwrap();
+    b.update_block_text("p1", "b3", "edited on b").unwrap();
+    // A fresh device with nothing.
+    let mut c = new_store(&dir, "c");
+    sync(&mut a, &mut b);
+    send(&mut a, &mut c);
+    for s in [&a, &b, &c] {
+        assert_eq!(texts(s, "p1"), vec!["edited on a", "old 2", "edited on b"]);
+        assert_eq!(s.page_tree().unwrap().len(), 1);
+        consistent(s);
+    }
+    // C, which had nothing, sends back: A keeps everything.
+    send(&mut c, &mut a);
+    assert_eq!(texts(&a, "p1"), vec!["edited on a", "old 2", "edited on b"]);
+}
+
+/// A notebook file in format 11 with one page of `n` blocks.
+fn old_notebook(dir: &TempDir, name: &str, n: usize) -> PathBuf {
+    let db = dir.path().join(format!("{name}.db"));
+    let mut c = rusqlite::Connection::open(&db).unwrap();
+    let v11 = MIGRATIONS.iter().position(|m| m.name == "members_and_clock").unwrap() + 1;
+    schema::migrate_with_for_tests(&mut c, &MIGRATIONS[..v11]).unwrap();
+    c.execute("INSERT INTO pages(id, parent_id, sort_key, title, emoji, trashed_at, extra) VALUES ('p1', NULL, 'a0', 'Old', NULL, NULL, '{}')", []).unwrap();
+    let keys = folio_store::order::spread(n);
+    let tx = c.transaction().unwrap();
+    for (i, k) in keys.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO blocks(id, page_id, ord, kind, text, depth) VALUES (?1, 'p1', ?2, 'paragraph', ?3, 0)",
+            rusqlite::params![format!("b{}", i + 1), k, format!("old {}", i + 1)],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    assert_eq!(schema::stored_version(&c).unwrap(), 11);
+    db
+}
+
+#[test]
+fn format_11_notebook_migrates_and_builds_documents_on_first_write() {
+    let dir = TempDir::new().unwrap();
+    let db = old_notebook(&dir, "old", 4);
+    let mut s = Store::open(&db, opts("dev")).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 12);
+    assert!(s.crdt_doc_ids().unwrap().is_empty());
+    s.update_block_text("p1", "b2", "**new** text").unwrap();
+    assert_eq!(s.crdt_doc_ids().unwrap(), vec!["page:p1".to_string()]);
+    consistent(&s);
+    s.rename_page("p1", "Renamed").unwrap();
+    assert_eq!(s.crdt_doc_ids().unwrap(), vec!["nb".to_string(), "page:p1".to_string()]);
+    consistent(&s);
+    // Reopened, the documents load from the file.
+    drop(s);
+    let mut s = Store::open(&db, opts("dev")).unwrap();
+    s.update_block_text("p1", "b3", "again").unwrap();
+    consistent(&s);
+}
+
+#[test]
+fn encrypted_notebooks_keep_documents_inside_the_encrypted_file() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("enc.folio");
+    let marker = "quokkazanzibar";
+    {
+        let mut s = Store::create_encrypted_with(&db, opts("e1"), "pw", KdfParams::insecure_fast_for_tests()).unwrap();
+        let p = s.create_page(None, marker).unwrap().id;
+        s.delete_block(&p, &format!("{p}_b0")).unwrap();
+        s.insert_block(&p, None, None, &para("x", &format!("{marker} text"))).unwrap();
+        consistent(&s);
+        assert!(!s.crdt_doc_ids().unwrap().is_empty());
+        let bytes = s.crdt_export_all().unwrap();
+        let mut plain = new_store(&dir, "plain");
+        plain.crdt_import(&bytes).unwrap();
+        assert_eq!(texts(&plain, &p), vec![format!("{marker} text")]);
+    }
+    for entry in std::fs::read_dir(dir.path()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().unwrap().to_string_lossy().starts_with("enc") {
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(!bytes.windows(marker.len()).any(|w| w == marker.as_bytes()), "plain text in {path:?}");
+        }
+    }
+    let mut s = Store::open_with_password(&db, opts("e1"), "pw").unwrap();
+    let p = s.page_tree().unwrap()[0].meta.id.clone();
+    s.update_block_text(&p, "x", "changed").unwrap();
+    consistent(&s);
+}
+
+#[test]
+fn two_handles_on_one_file_writing_in_turn_stay_consistent() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("one.db");
+    let mut h1 = Store::create(&db, opts("same")).unwrap();
+    let page = h1.create_page(None, "P").unwrap().id;
+    h1.insert_block(&page, None, None, &para("x", "start")).unwrap();
+    let mut h2 = Store::open(&db, opts("same")).unwrap();
+    for i in 0..20 {
+        let (w, other) = if i % 2 == 0 { (&mut h1, "h1") } else { (&mut h2, "h2") };
+        w.update_block_text(&page, "x", &format!("turn {i} by {other}")).unwrap();
+        w.insert_block(&page, None, None, &para(&format!("n{i}"), &format!("added {i}"))).unwrap();
+        if i % 5 == 4 {
+            w.move_block(&page, "x", None, None).unwrap();
+        }
+    }
+    consistent(&h1);
+    consistent(&h2);
+    let mut c = new_store(&dir, "c");
+    send(&mut h2, &mut c);
+    assert_eq!(h1.load_blocks(&page).unwrap(), c.load_blocks(&page).unwrap());
+}
+
+#[test]
+fn changes_from_a_member_without_write_rights_are_refused() {
+    let dir = TempDir::new().unwrap();
+    // B's notebook knows "r" as a reader.
+    let mut b = new_store(&dir, "b");
+    b.add_member("r", Role::Reader, None, None).unwrap();
+    // X: a notebook where "r" may edit (a stand-in for a device that claims to be "r").
+    let x_db = dir.path().join("x.db");
+    let mut x = Store::create(&x_db, opts("x")).unwrap();
+    x.add_member("r", Role::Editor, None, None).unwrap();
+    drop(x);
+    let mut x = Store::open(&x_db, StoreOptions { member: "r".into(), ..opts("x") }).unwrap();
+    let p = x.create_page(None, "From r").unwrap().id;
+    x.insert_block(&p, None, None, &para("z", "sneaky")).unwrap();
+    let rep = b.crdt_import(&x.crdt_export_all().unwrap()).unwrap();
+    assert!(!rep.rejected.is_empty());
+    assert!(b.page_tree().unwrap().is_empty());
+    // A reader may still receive changes.
+    let mut a = new_store(&dir, "a");
+    let q = a.create_page(None, "From the owner").unwrap().id;
+    let r_db = dir.path().join("b.db");
+    drop(b);
+    let mut b_as_reader = Store::open(&r_db, StoreOptions { member: "r".into(), ..opts("b") }).unwrap();
+    let rep = b_as_reader.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+    assert!(rep.rejected.is_empty());
+    assert!(b_as_reader.page_tree().unwrap().iter().any(|e| e.meta.id == q));
+}
+
+#[test]
+fn remote_clock_far_ahead_is_clamped() {
+    let dir = TempDir::new().unwrap();
+    let mut a = new_store(&dir, "a");
+    let mut b = new_store(&dir, "b");
+    a.create_page(None, "P").unwrap();
+    // Push A's clock an hour ahead.
+    let ahead = folio_store::HlcStamp { hlc: folio_store::Hlc::new(folio_store::hlc::wall_now() + 3_600_000, 0), device: "z".into() };
+    a.hlc_observe(&ahead).unwrap();
+    a.rename_page(&a.page_tree().unwrap()[0].meta.id.clone(), "Q").unwrap();
+    let rep = b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+    assert!(rep.clock_clamped);
+    let now = b.hlc_now().unwrap();
+    assert!(now.hlc.wall_ms < folio_store::hlc::wall_now() + 11 * 60 * 1000);
+}
+
+#[test]
+fn history_restore_and_bulk_import_keep_documents_in_step() {
+    let dir = TempDir::new().unwrap();
+    let mut s = new_store(&dir, "a");
+    let p = s.create_page(None, "P").unwrap().id;
+    s.insert_block(&p, None, None, &para("x", "v1")).unwrap();
+    let snap = s.create_snapshot(&p, folio_store::SnapshotReason::Manual, None).unwrap().id;
+    s.update_block_text(&p, "x", "v2").unwrap();
+    s.insert_block(&p, None, None, &para("y", "later")).unwrap();
+    s.restore_snapshot(snap).unwrap();
+    consistent(&s);
+    let mut b = new_store(&dir, "b");
+    send(&mut s, &mut b);
+    assert_eq!(view(&s), view(&b));
+}
+
+#[test]
+fn incremental_export_since_a_version() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b, page) = pair(&dir, &[("x", "one")]);
+    let doc = format!("page:{page}");
+    let v = b.crdt_version(&doc).unwrap().unwrap();
+    a.update_block_text(&page, "x", "one two").unwrap();
+    let delta = a.crdt_export(&doc, Some(&v)).unwrap();
+    let full = a.crdt_export(&doc, None).unwrap();
+    assert!(delta.len() < full.len());
+    b.crdt_import(&delta).unwrap();
+    assert_eq!(texts(&b, &page), vec!["one two".to_string()]);
+    consistent(&b);
+}
+
+/// One keystroke on a 5,000-block page, and the first write that builds its document.
+#[test]
+fn performance_of_a_keystroke_on_a_large_page() {
+    let dir = TempDir::new().unwrap();
+    let db = old_notebook(&dir, "big", 5000);
+    let mut s = Store::open(&db, opts("dev")).unwrap();
+    let t = Instant::now();
+    s.update_block_text("p1", "b2500", "first").unwrap();
+    let first = t.elapsed();
+    let (n0, bytes0) = s.crdt_outbox_stats().unwrap();
+    let mut text = String::from("first");
+    let keys = 300;
+    let t = Instant::now();
+    let mut worst = Duration::ZERO;
+    for i in 0..keys {
+        text.push(if i % 7 == 0 { ' ' } else { 'a' });
+        let k = Instant::now();
+        s.update_block_text("p1", "b2500", &text).unwrap();
+        worst = worst.max(k.elapsed());
+    }
+    let per = t.elapsed() / keys;
+    let (n1, bytes1) = s.crdt_outbox_stats().unwrap();
+    eprintln!(
+        "perf: first write (builds a 5000-block document) {:?}; keystroke avg {:?}, worst {:?}; outbox {} entries, {} bytes after {} keystrokes ({} bytes/keystroke incl. compaction)",
+        first,
+        per,
+        worst,
+        n1 - n0,
+        bytes1 - bytes0,
+        keys,
+        (bytes1 - bytes0) / keys as i64
+    );
+    consistent(&s);
+    assert!(per < Duration::from_millis(16), "keystroke took {per:?}");
+}
+
+// ------------------------------------------------------------------ random convergence
+
+#[derive(Clone, Debug)]
+enum Op {
+    Insert { page: u8, at: u8, text: u8 },
+    Edit { page: u8, block: u8, text: u8 },
+    Delete { page: u8, block: u8 },
+    Move { page: u8, block: u8, at: u8 },
+    NewPage { parent: Option<u8> },
+    MovePage { page: u8, parent: Option<u8> },
+    Trash { page: u8 },
+    Restore { page: u8 },
+    Rename { page: u8, title: u8 },
+    Fields { page: u8, block: u8, kind: u8 },
+    Purge { page: u8 },
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    Do(u8, Op),
+    Sync(u8, u8),
+}
+
+const TEXTS: &[&str] = &["", "plain", "**bold** text", "*it* and `code`", "a [link](https://x.y) here", "~~gone~~ __u__", "==mark== \\(x\\)", "mixed **b *bi*** end"];
+
+fn op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        4 => (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(page, at, text)| Op::Insert { page, at, text }),
+        4 => (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(page, block, text)| Op::Edit { page, block, text }),
+        2 => (any::<u8>(), any::<u8>()).prop_map(|(page, block)| Op::Delete { page, block }),
+        2 => (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(page, block, at)| Op::Move { page, block, at }),
+        1 => proptest::option::of(any::<u8>()).prop_map(|parent| Op::NewPage { parent }),
+        1 => (any::<u8>(), proptest::option::of(any::<u8>())).prop_map(|(page, parent)| Op::MovePage { page, parent }),
+        1 => any::<u8>().prop_map(|page| Op::Trash { page }),
+        1 => any::<u8>().prop_map(|page| Op::Restore { page }),
+        1 => (any::<u8>(), any::<u8>()).prop_map(|(page, title)| Op::Rename { page, title }),
+        2 => (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(page, block, kind)| Op::Fields { page, block, kind }),
+        1 => any::<u8>().prop_map(|page| Op::Purge { page }),
+    ]
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        5 => (0u8..3, op()).prop_map(|(s, o)| Step::Do(s, o)),
+        1 => (0u8..3, 0u8..3).prop_map(|(a, b)| Step::Sync(a, b)),
+    ]
+}
+
+fn pick<T: Clone>(v: &[T], i: u8) -> Option<T> {
+    (!v.is_empty()).then(|| v[i as usize % v.len()].clone())
+}
+
+fn apply(s: &mut Store, op: &Op, n: &mut usize) {
+    let live: Vec<String> = s.page_tree().unwrap().into_iter().map(|e| e.meta.id).collect();
+    let trashed: Vec<String> = s.list_trashed_pages().unwrap().into_iter().map(|t| t.id).collect();
+    match op {
+        Op::Insert { page, at, text } => {
+            let Some(p) = pick(&live, *page) else { return };
+            let ids = ids(s, &p);
+            let prev = pick(&ids, *at);
+            *n += 1;
+            let id = format!("{}-{n}", s.path().file_stem().unwrap().to_string_lossy());
+            s.insert_block(&p, prev.as_deref(), None, &para(&id, TEXTS[*text as usize % TEXTS.len()])).unwrap();
+        }
+        Op::Edit { page, block, text } => {
+            let Some(p) = pick(&live, *page) else { return };
+            let Some(b) = pick(&ids(s, &p), *block) else { return };
+            let old = s.load_blocks(&p).unwrap().into_iter().find(|x| x.id == b).unwrap().text;
+            let t = TEXTS[*text as usize % TEXTS.len()];
+            let new = if text % 2 == 0 { format!("{old}{t}") } else { t.to_string() };
+            s.update_block_text(&p, &b, &new).unwrap();
+        }
+        Op::Delete { page, block } => {
+            let Some(p) = pick(&live, *page) else { return };
+            let Some(b) = pick(&ids(s, &p), *block) else { return };
+            s.delete_block(&p, &b).unwrap();
+        }
+        Op::Move { page, block, at } => {
+            let Some(p) = pick(&live, *page) else { return };
+            let ids = ids(s, &p);
+            let Some(b) = pick(&ids, *block) else { return };
+            let Some(prev) = pick(&ids, *at) else { return };
+            if prev != b {
+                s.move_block(&p, &b, Some(&prev), None).unwrap();
+            }
+        }
+        Op::NewPage { parent } => {
+            let par = parent.and_then(|i| pick(&live, i));
+            s.create_page(par.as_deref(), "new").unwrap();
+        }
+        Op::MovePage { page, parent } => {
+            let Some(p) = pick(&live, *page) else { return };
+            let par = parent.and_then(|i| pick(&live, i));
+            let _ = s.move_page(&p, par.as_deref(), None); // refuses cycles locally
+        }
+        Op::Trash { page } => {
+            let Some(p) = pick(&live, *page) else { return };
+            s.trash_page(&p).unwrap();
+        }
+        Op::Restore { page } => {
+            let Some(p) = pick(&trashed, *page) else { return };
+            s.restore_trashed_page(&p).unwrap();
+        }
+        Op::Rename { page, title } => {
+            let Some(p) = pick(&live, *page) else { return };
+            s.rename_page(&p, &format!("t{title}")).unwrap();
+        }
+        Op::Fields { page, block, kind } => {
+            let Some(p) = pick(&live, *page) else { return };
+            let Some(b) = pick(&ids(s, &p), *block) else { return };
+            const KINDS: &[&str] = &["paragraph", "h1", "todo", "code", "quote", "bullet"];
+            let k = KINDS[*kind as usize % KINDS.len()];
+            let mut extra = serde_json::Map::new();
+            if kind % 3 == 0 {
+                extra.insert("color".into(), serde_json::json!(format!("c{}", kind % 5)));
+            }
+            let patch = folio_store::BlockPatch {
+                kind: Some(k.into()),
+                depth: Some(u32::from(kind % 3)),
+                checked: Some((k == "todo").then_some(kind % 2 == 0)),
+                extra: Some(extra),
+                ..Default::default()
+            };
+            s.update_block_fields(&p, &b, &patch).unwrap();
+        }
+        Op::Purge { page } => {
+            let Some(p) = pick(&trashed, *page) else { return };
+            s.purge_trashed_page(&p).unwrap();
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 64, max_shrink_iters: 400, .. ProptestConfig::default() })]
+    #[test]
+    fn three_devices_converge(steps in proptest::collection::vec(step(), 1..60)) {
+        let dir = TempDir::new().unwrap();
+        let mut s: Vec<Store> = (0..3).map(|i| new_store(&dir, &format!("s{i}"))).collect();
+        let p = s[0].create_page(None, "start").unwrap().id;
+        s[0].insert_block(&p, None, None, &para("seed", "seed **text**")).unwrap();
+        let bytes = s[0].crdt_export_all().unwrap();
+        s[1].crdt_import(&bytes).unwrap();
+        s[2].crdt_import(&bytes).unwrap();
+        let mut n = 0;
+        for st in &steps {
+            match st {
+                Step::Do(i, o) => apply(&mut s[*i as usize], o, &mut n),
+                Step::Sync(a, b) if a != b => {
+                    let bytes = s[*a as usize].crdt_export_all().unwrap();
+                    let rep = s[*b as usize].crdt_import(&bytes).unwrap();
+                    prop_assert!(rep.rejected.is_empty());
+                }
+                Step::Sync(..) => {}
+            }
+            for x in &s {
+                let bad = x.check_crdt_consistency().unwrap();
+                prop_assert!(bad.is_empty(), "after {:?}: {:?}", st, bad);
+            }
+        }
+        // Everyone gets everything. A page deleted for ever on one device and changed on another
+        // waits on the device that changed it (the other one no longer has it) until a person
+        // decides: here they keep it, and everyone gets everything again.
+        let exchange = |s: &mut Vec<Store>| {
+            for _ in 0..2 {
+                for a in 0..3 {
+                    for b in 0..3 {
+                        if a != b {
+                            let bytes = s[a].crdt_export_all().unwrap();
+                            let rep = s[b].crdt_import(&bytes).unwrap();
+                            assert!(rep.rejected.is_empty(), "rejected {:?}", rep.rejected);
+                        }
+                    }
+                }
+            }
+        };
+        exchange(&mut s);
+        for _ in 0..3 {
+            let mut any = false;
+            for x in s.iter_mut() {
+                for c in x.crdt_conflicts().unwrap() {
+                    if c.kind == ConflictKind::Page {
+                        x.resolve_conflict(c.id, Resolution::Keep).unwrap();
+                        any = true;
+                    }
+                }
+            }
+            if !any {
+                break;
+            }
+            exchange(&mut s);
+        }
+        let v0 = view(&s[0]);
+        for x in &s[1..] {
+            prop_assert_eq!(&view(x), &v0);
+        }
+        let d0 = s[0].crdt_digest().unwrap();
+        for x in &s {
+            prop_assert_eq!(&x.crdt_digest().unwrap(), &d0);
+            let bad = x.check_crdt_consistency().unwrap();
+            prop_assert!(bad.is_empty(), "{:?}", bad);
+            let list = |s: &Store| {
+                let mut v: Vec<_> = s.crdt_conflicts().unwrap().into_iter().map(|c| (c.kind == ConflictKind::Page, c.page_id, c.block_id)).collect();
+                v.sort();
+                v
+            };
+            let (c, c0) = (list(x), list(&s[0]));
+            prop_assert_eq!(c, c0);
+        }
+    }
+}
+

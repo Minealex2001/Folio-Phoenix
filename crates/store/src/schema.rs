@@ -547,6 +547,93 @@ INSERT INTO members(member_id, role, name, sign_key, added_by, added_at, removed
   VALUES ('local', 'owner', NULL, NULL, NULL, CAST(strftime('%s','now') AS INTEGER) * 1000, NULL);
 ";
 
+/// Migration 12 (Folio Cloud C1b, `crdt/mod.rs`): CRDT documents beside the tables, the outbox for
+/// sync, the authors of changes, conflicts waiting for a person, and the dirty marks that triggers
+/// leave on every touched page and block (with the row as it was before, the first time it is
+/// touched since the last flush). Documents are built lazily: nothing is converted here.
+const CRDT: &str = "
+CREATE TABLE crdt_docs (
+  doc_id       TEXT PRIMARY KEY,           -- 'nb' or 'page:<id>'
+  snapshot     BLOB NOT NULL,              -- Loro snapshot
+  version      BLOB NOT NULL,              -- encoded version vector of the snapshot
+  updated_at   INTEGER NOT NULL,
+  snapshot_seq INTEGER NOT NULL DEFAULT 0  -- outbox entries after this are not in the snapshot
+) WITHOUT ROWID;
+-- What changes on every write, apart from the snapshot (rewriting a row rewrites its blob).
+CREATE TABLE crdt_heads (
+  doc_id     TEXT PRIMARY KEY,
+  version    BLOB NOT NULL,                -- encoded version vector of snapshot + outbox tail
+  gen        INTEGER NOT NULL DEFAULT 0,   -- bumped by every write (in-memory copies check it)
+  tail_count INTEGER NOT NULL DEFAULT 0,   -- outbox entries after the snapshot
+  tail_bytes INTEGER NOT NULL DEFAULT 0,
+  snapshot_bytes INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+) WITHOUT ROWID;
+-- Versions of documents dropped here (pages deleted for ever): this device's own changes in them may
+-- come back from others without being mistaken for a copied file writing as this device.
+CREATE TABLE crdt_dropped (
+  doc_id  TEXT PRIMARY KEY,
+  version BLOB NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE sync_outbox (
+  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_id     TEXT NOT NULL,
+  change     BLOB NOT NULL,                -- Loro update
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX sync_outbox_doc ON sync_outbox(doc_id, seq);
+CREATE TABLE crdt_peers (
+  peer     INTEGER PRIMARY KEY,            -- Loro peer id (as i64)
+  member   TEXT NOT NULL,
+  device   TEXT NOT NULL,
+  added_at INTEGER NOT NULL
+);
+CREATE TABLE crdt_conflicts (
+  id          INTEGER PRIMARY KEY,
+  kind        TEXT NOT NULL,               -- 'block' | 'page'
+  page_id     TEXT NOT NULL,
+  block_id    TEXT NOT NULL DEFAULT '',
+  detected_at INTEGER NOT NULL,
+  UNIQUE(kind, page_id, block_id)
+);
+CREATE TABLE crdt_dirty_blocks (
+  page_id  TEXT NOT NULL,
+  block_id TEXT NOT NULL,
+  existed  INTEGER NOT NULL,               -- 0: the row did not exist before
+  ord TEXT, kind TEXT, text TEXT, depth INTEGER, checked INTEGER, extra TEXT,
+  PRIMARY KEY(page_id, block_id)
+) WITHOUT ROWID;
+CREATE TABLE crdt_dirty_pages (
+  page_id  TEXT PRIMARY KEY,
+  existed  INTEGER NOT NULL,
+  parent_id TEXT, sort_key TEXT, title TEXT, emoji TEXT, trashed_at TEXT, extra TEXT
+) WITHOUT ROWID;
+CREATE TRIGGER crdt_blocks_ai AFTER INSERT ON blocks BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_blocks(page_id, block_id, existed) VALUES (new.page_id, new.id, 0);
+END;
+CREATE TRIGGER crdt_blocks_ad AFTER DELETE ON blocks BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_blocks(page_id, block_id, existed, ord, kind, text, depth, checked, extra)
+    VALUES (old.page_id, old.id, 1, old.ord, old.kind, old.text, old.depth, old.checked, old.extra);
+END;
+CREATE TRIGGER crdt_blocks_au AFTER UPDATE ON blocks BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_blocks(page_id, block_id, existed, ord, kind, text, depth, checked, extra)
+    VALUES (old.page_id, old.id, 1, old.ord, old.kind, old.text, old.depth, old.checked, old.extra);
+  INSERT OR IGNORE INTO crdt_dirty_blocks(page_id, block_id, existed) VALUES (new.page_id, new.id, 0);
+END;
+CREATE TRIGGER crdt_pages_ai AFTER INSERT ON pages BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_pages(page_id, existed) VALUES (new.id, 0);
+END;
+CREATE TRIGGER crdt_pages_ad AFTER DELETE ON pages BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_pages(page_id, existed, parent_id, sort_key, title, emoji, trashed_at, extra)
+    VALUES (old.id, 1, old.parent_id, old.sort_key, old.title, old.emoji, old.trashed_at, old.extra);
+END;
+CREATE TRIGGER crdt_pages_au AFTER UPDATE ON pages BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_pages(page_id, existed, parent_id, sort_key, title, emoji, trashed_at, extra)
+    VALUES (old.id, 1, old.parent_id, old.sort_key, old.title, old.emoji, old.trashed_at, old.extra);
+  INSERT OR IGNORE INTO crdt_dirty_pages(page_id, existed) VALUES (new.id, 0);
+END;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -559,6 +646,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "quill_memory", sql: QUILL_MEMORY },
     Migration { name: "voices", sql: VOICES },
     Migration { name: "members_and_clock", sql: MEMBERS_AND_CLOCK },
+    Migration { name: "crdt", sql: CRDT },
 ];
 
 pub fn latest_version() -> i64 {

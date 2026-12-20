@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8f5aa1dce07a80bbf18e489e8dcb7096db22ce76a59c47f462e1c8c0d7f59297 # shrinks to spans = [Span { text: "word", marks: Marks { bold: false, italic: true, code: false, strike: false, underline: false, highlight: None, math: false }, link: None }, Span { text: "word", marks: Marks { bold: true, italic: false, code: false, strike: false, underline: false, highlight: None, math: false }, link: None }]
+cc 86a45e6af1024356e3a6ad79aae029f6fecf078a0ed17bdb01cf719d1d189c9f # shrinks to t = "_a_**_**"
+cc 18da1bf64803265b51dd2dcb79658346ed35c481c4bce53630463e86e6064a60 # shrinks to spans = [Span { text: "word", marks: Marks { bold: true, italic: false, code: false, strike: false, underline: false, highlight: None, math: false }, link: None }, Span { text: "word", marks: Marks { bold: true, italic: true, code: false, strike: false, underline: false, highlight: None, math: false }, link: None }, Span { text: "word", marks: Marks { bold: false, italic: true, code: false, strike: false, underline: false, highlight: None, math: false }, link: None }]
+cc ec8385a087ba17f581f3bdde79220428e9c21bec6cfd48178002530704b783ce # shrinks to t = "[](\\()"
+cc e59bb05d60dcebeb9b5d5e321e08e169e8c423136fb18cc304461792618ce705 # shrinks to spans = [Span { text: "word", marks: Marks { bold: true, italic: true, code: false, strike: true, underline: false, highlight: None, math: false }, link: None }, Span { text: "word", marks: Marks { bold: true, italic: false, code: false, strike: false, underline: false, highlight: None, math: false }, link: None }, Span { text: "word", marks: Marks { bold: false, italic: true, code: false, strike: false, underline: false, highlight: None, math: false }, link: None }]
+cc 67712f91585e61443845867268ec7353010b2be37abdee7b7dc4bc50adc3ff16 # shrinks to t = "==[ ]()=="

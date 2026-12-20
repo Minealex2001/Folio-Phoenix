@@ -266,6 +266,26 @@ pub fn parse_inline(text: &str) -> Vec<Span> {
     inline::parse(text)
 }
 
+/// Write formatted runs back as Folio's Markdown-inline text: the inverse of [`parse_inline`].
+/// `parse_inline(&spans_to_inline(&s))` gives back `s` (adjacent equal runs merged), except that
+/// emphasis cannot start or end on a space, so such spaces lose that mark. For every text `t`,
+/// `parse_inline(&spans_to_inline(&parse_inline(t)))` equals `parse_inline(t)`.
+pub fn spans_to_inline(spans: &[Span]) -> String {
+    inline::spans_to_inline(spans)
+}
+
+/// [`spans_to_inline`] for a Markdown file: highlights in a colour other than yellow are written as
+/// Obsidian's Highlightr plugin writes them (`<mark style="background: #RRGGBBA6;">…</mark>`).
+pub fn spans_to_markdown_inline(spans: &[Span]) -> String {
+    inline::spans_to_markdown_inline(spans)
+}
+
+/// Adjacent runs with the same marks and link joined, empty runs dropped (math runs stay apart only
+/// in [`parse_inline`]'s output; here they join like any other equal runs).
+pub fn merge_spans(spans: &[Span]) -> Vec<Span> {
+    inline::merge_spans(spans)
+}
+
 /// Serialize a block as one canonical JSONL line (sorted keys, no
 /// whitespace), matching the Flutter app's encoder.
 pub fn block_to_canonical_json(block: &Block) -> String {

@@ -148,7 +148,7 @@ impl Store {
             }
         }
         crate::links::process_dirty(&tx)?;
-        tx.commit()?;
+        crate::crdt::commit_bulk(tx, &mut self.crdt)?;
         Ok(blocks_total)
     }
 

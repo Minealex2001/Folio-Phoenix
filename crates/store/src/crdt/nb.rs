@@ -1,0 +1,409 @@
+//! The notebook document (`nb`): the tree of pages.
+//!
+//! - `pages`: LoroTree, one node per page, in sibling order. Node meta: `id` (the Folio page id),
+//!   `title`, `emoji`, `trashed` (the `trashed_at` column's JSON text, or null), one `x.<key>` entry
+//!   per top-level key of the page's `extra` (sections' `isSection`, folders, properties…), and,
+//!   once deleted for ever, `purged` (HLC), `seen` (fingerprint of the meta the purger saw) and
+//!   `seen_doc` (the version of the page document the purger had).
+//! - `page_nodes`: map page id → tree node (`peer:counter`). Folio ids and tree ids are mapped
+//!   explicitly; if a page ever has two nodes (two independent builds merged), the one in this map
+//!   is the page and the other is ignored.
+//!
+//! A page is in the trash when its node, or the nearest ancestor that says so, has `trashed`: a page
+//! moved into a trashed page goes to the trash with it.
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::Result;
+use loro::{LoroDoc, LoroMap, LoroTree, LoroValue, TreeID, TreeParentId, ValueOrContainer};
+use serde_json::{Map, Value};
+
+use super::io::{self, PRow};
+use super::page::{extra_of, write_extra};
+
+pub(crate) const DOC: &str = "nb";
+
+pub(crate) fn tree(doc: &LoroDoc) -> LoroTree {
+    doc.get_tree("pages")
+}
+
+fn index(doc: &LoroDoc) -> LoroMap {
+    doc.get_map("page_nodes")
+}
+
+pub(crate) fn tid_str(t: TreeID) -> String {
+    format!("{}:{}", t.peer, t.counter)
+}
+
+fn parse_tid(s: &str) -> Option<TreeID> {
+    let (p, c) = s.split_once(':')?;
+    Some(TreeID { peer: p.parse().ok()?, counter: c.parse().ok()? })
+}
+
+fn mval(m: &LoroMap, key: &str) -> LoroValue {
+    match m.get(key) {
+        Some(ValueOrContainer::Value(v)) => v,
+        _ => LoroValue::Null,
+    }
+}
+
+fn mstr(m: &LoroMap, key: &str) -> Option<String> {
+    match mval(m, key) {
+        LoroValue::String(s) => Some(s.to_string()),
+        _ => None,
+    }
+}
+
+fn set_if(m: &LoroMap, key: &str, v: LoroValue) -> Result<()> {
+    if mval(m, key) != v || m.get(key).is_none() {
+        m.insert(key, v)?;
+    }
+    Ok(())
+}
+
+fn opt(s: &Option<String>) -> LoroValue {
+    s.as_ref().map_or(LoroValue::Null, |s| LoroValue::String(s.clone().into()))
+}
+
+/// The node of a page (as the `page_nodes` map says).
+pub(crate) fn node_of(doc: &LoroDoc, page: &str) -> Option<TreeID> {
+    let t = parse_tid(&mstr(&index(doc), page)?)?;
+    tree(doc).contains(t).then_some(t)
+}
+
+pub(crate) fn alive(doc: &LoroDoc, t: TreeID) -> bool {
+    !tree(doc).is_node_deleted(&t).unwrap_or(true)
+}
+
+pub(crate) fn meta(doc: &LoroDoc, t: TreeID) -> Option<LoroMap> {
+    tree(doc).get_meta(t).ok()
+}
+
+fn page_id_of(doc: &LoroDoc, t: TreeID) -> Option<String> {
+    mstr(&meta(doc, t)?, "id")
+}
+
+/// What a person sees of a page's meta (not its place, not the purge fields).
+pub(crate) fn meta_fingerprint(m: &LoroMap) -> String {
+    let s = serde_json::json!([mstr(m, "title"), mstr(m, "emoji"), mstr(m, "trashed"), extra_of(m)]).to_string();
+    io::hash_hex(&s)
+}
+
+/// A live page as the document holds it.
+#[derive(Clone, Debug)]
+pub(crate) struct NbPage {
+    pub id: String,
+    pub parent: Option<String>,
+    pub title: String,
+    pub emoji: Option<String>,
+    /// Own `trashed`, or the nearest ancestor's.
+    pub trashed: Option<String>,
+    pub extra: Map<String, Value>,
+}
+
+pub(crate) struct NbView {
+    /// Live pages, depth first, in sibling order.
+    pub pages: Vec<NbPage>,
+    /// Sibling order: parent page (None: top) → children page ids.
+    pub children: HashMap<Option<String>, Vec<String>>,
+}
+
+impl NbView {
+    pub fn read(doc: &LoroDoc) -> NbView {
+        let tr = tree(doc);
+        let mut pages = Vec::new();
+        let mut children: HashMap<Option<String>, Vec<String>> = HashMap::new();
+        // (node, parent page id, inherited trashed)
+        let mut stack: Vec<(TreeID, Option<String>, Option<String>)> =
+            tr.children(TreeParentId::Root).unwrap_or_default().into_iter().rev().map(|n| (n, None, None)).collect();
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some((n, parent, inherited)) = stack.pop() {
+            let Some(m) = meta(doc, n) else { continue };
+            let Some(id) = mstr(&m, "id") else { continue };
+            let canonical = node_of(doc, &id) == Some(n) && seen.insert(id.clone());
+            let own = mstr(&m, "trashed");
+            let trashed = own.or(inherited.clone());
+            if canonical {
+                children.entry(parent.clone()).or_default().push(id.clone());
+                pages.push(NbPage {
+                    id: id.clone(),
+                    parent: parent.clone(),
+                    title: mstr(&m, "title").unwrap_or_default(),
+                    emoji: mstr(&m, "emoji"),
+                    trashed: trashed.clone(),
+                    extra: extra_of(&m),
+                });
+            }
+            for c in tr.children(TreeParentId::Node(n)).unwrap_or_default().into_iter().rev() {
+                stack.push((c, Some(id.clone()), trashed.clone()));
+            }
+        }
+        NbView { pages, children }
+    }
+
+    pub fn ids(&self) -> HashSet<String> {
+        self.pages.iter().map(|p| p.id.clone()).collect()
+    }
+}
+
+/// `trashed` of the nearest ancestor of node `t` that has one.
+fn inherited_trash(doc: &LoroDoc, t: TreeID) -> Option<String> {
+    let tr = tree(doc);
+    let mut cur = tr.parent(t);
+    let mut guard = 0;
+    while let Some(TreeParentId::Node(p)) = cur {
+        if let Some(v) = meta(doc, p).and_then(|m| mstr(&m, "trashed")) {
+            return Some(v);
+        }
+        cur = tr.parent(p);
+        guard += 1;
+        if guard > 100_000 {
+            break;
+        }
+    }
+    None
+}
+
+/// Write a row's fields into a node's meta, changing only what differs. `trashed` is only written
+/// when the row differs from what the node shows (its own value or an ancestor's).
+fn write_meta(doc: &LoroDoc, t: TreeID, row: &PRow) -> Result<()> {
+    let Some(m) = meta(doc, t) else { return Ok(()) };
+    set_if(&m, "id", LoroValue::String(row.id.clone().into()))?;
+    set_if(&m, "title", LoroValue::String(row.title.clone().into()))?;
+    set_if(&m, "emoji", opt(&row.emoji))?;
+    let own = mstr(&m, "trashed");
+    let shows = own.clone().or_else(|| inherited_trash(doc, t));
+    if shows != row.trashed {
+        m.insert("trashed", opt(&row.trashed))?;
+    }
+    write_extra(&m, &row.extra)
+}
+
+fn create_node(doc: &LoroDoc, row: &PRow, parent: Option<TreeID>) -> Result<TreeID> {
+    let t = tree(doc).create(parent)?;
+    index(doc).insert(&row.id, tid_str(t))?;
+    write_meta(doc, t, row)?;
+    Ok(t)
+}
+
+/// The parent a row really has: an existing page other than itself, else the top.
+fn norm_parent(row: &PRow, exists: &dyn Fn(&str) -> bool) -> Option<String> {
+    row.parent.clone().filter(|p| !p.is_empty() && *p != row.id && exists(p))
+}
+
+/// Parents of every row, with cycles broken the way `Store::page_tree` shows them (members of a
+/// cycle go to the top).
+fn parents(rows: &[PRow]) -> HashMap<String, Option<String>> {
+    let ids: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    let mut p: HashMap<String, Option<String>> = rows.iter().map(|r| (r.id.clone(), norm_parent(r, &|x| ids.contains(x)))).collect();
+    let keys: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+    for k in keys {
+        let mut seen = HashSet::new();
+        let mut cur = Some(k.clone());
+        while let Some(c) = cur {
+            if !seen.insert(c.clone()) {
+                // A cycle through `c`: cut it there.
+                p.insert(c, None);
+                break;
+            }
+            cur = p.get(&c).cloned().flatten();
+        }
+    }
+    p
+}
+
+/// Build the notebook document from the page rows, deterministically (see `page::genesis`).
+pub(crate) fn genesis(rows: &[PRow]) -> Result<LoroDoc> {
+    let mut rows = rows.to_vec();
+    rows.sort_by(|a, b| a.sort_key.cmp(&b.sort_key).then(a.id.cmp(&b.id)));
+    let canon = serde_json::to_string(
+        &rows.iter().map(|r| serde_json::json!([r.id, r.parent, r.sort_key, r.title, r.emoji, r.trashed, r.extra])).collect::<Vec<_>>(),
+    )?;
+    let doc = io::new_doc();
+    doc.set_peer_id(io::h64(&[b"folio-genesis-1", DOC.as_bytes(), canon.as_bytes()]))?;
+    let par = parents(&rows);
+    let mut kids: HashMap<Option<String>, Vec<&PRow>> = HashMap::new();
+    for r in &rows {
+        kids.entry(par.get(&r.id).cloned().flatten()).or_default().push(r);
+    }
+    let mut stack: Vec<(&PRow, Option<TreeID>)> = kids.get(&None).map(|v| v.iter().rev().map(|r| (*r, None)).collect()).unwrap_or_default();
+    while let Some((r, parent)) = stack.pop() {
+        let t = create_node(&doc, r, parent)?;
+        if let Some(v) = kids.get(&Some(r.id.clone())) {
+            for c in v.iter().rev() {
+                stack.push((c, Some(t)));
+            }
+        }
+    }
+    doc.commit();
+    Ok(doc)
+}
+
+/// The page rows before this transaction's unflushed changes.
+pub(crate) fn rows_before(conn: &rusqlite::Connection, dirty: &[io::DirtyPage]) -> Result<Vec<PRow>> {
+    let touched: HashSet<&str> = dirty.iter().map(|d| d.id.as_str()).collect();
+    let mut rows: Vec<PRow> = io::page_rows(conn)?.into_iter().filter(|r| !touched.contains(r.id.as_str())).collect();
+    rows.extend(dirty.iter().filter_map(|d| d.before.clone()));
+    Ok(rows)
+}
+
+/// Bring the tree in line with the rows of the touched pages (local changes). `hlc` gives a fresh
+/// clock value; `seen_doc` the version of a page's document (recorded when it is deleted for ever).
+pub(crate) fn reconcile(
+    doc: &LoroDoc,
+    conn: &rusqlite::Connection,
+    dirty: &[io::DirtyPage],
+    hlc: &mut dyn FnMut() -> Result<String>,
+    seen_doc: &dyn Fn(&str) -> Result<Vec<u8>>,
+) -> Result<()> {
+    // Fast path: only meta changed (rename, icon, fields) on pages that have a node.
+    let mut structural = false;
+    let mut current: HashMap<String, Option<PRow>> = HashMap::new();
+    for d in dirty {
+        let row = io::page_row(conn, &d.id)?;
+        let node = node_of(doc, &d.id).filter(|t| alive(doc, *t));
+        match (&row, &d.before, node) {
+            (Some(r), Some(b), Some(_)) if r.parent == b.parent && r.sort_key == b.sort_key => {}
+            (None, _, None) => {}
+            _ => structural = true,
+        }
+        current.insert(d.id.clone(), row);
+    }
+    if !structural {
+        for d in dirty {
+            if let (Some(Some(r)), Some(t)) = (current.get(&d.id), node_of(doc, &d.id)) {
+                write_meta(doc, t, r)?;
+            }
+        }
+        return Ok(());
+    }
+    let rows = io::page_rows(conn)?;
+    let by_id: HashMap<&str, &PRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
+    let par = parents(&rows);
+    // Siblings in row order (rows come sorted by sort_key, id).
+    let mut sibs: HashMap<Option<String>, Vec<&str>> = HashMap::new();
+    for r in &rows {
+        sibs.entry(par.get(&r.id).cloned().flatten()).or_default().push(r.id.as_str());
+    }
+    let depth = |id: &str| -> usize {
+        let mut n = 0;
+        let mut cur = par.get(id).cloned().flatten();
+        while let Some(c) = cur {
+            n += 1;
+            if n > rows.len() {
+                break;
+            }
+            cur = par.get(&c).cloned().flatten();
+        }
+        n
+    };
+    let tr = tree(doc);
+    // Pages deleted for ever: deepest first, each with its own record.
+    let mut gone: Vec<(usize, String, TreeID)> = Vec::new();
+    for d in dirty {
+        if by_id.contains_key(d.id.as_str()) {
+            continue;
+        }
+        if let Some(t) = node_of(doc, &d.id).filter(|t| alive(doc, *t)) {
+            let mut n = 0;
+            let mut cur = tr.parent(t);
+            while let Some(TreeParentId::Node(p)) = cur {
+                n += 1;
+                cur = tr.parent(p);
+            }
+            gone.push((n, d.id.clone(), t));
+        }
+    }
+    gone.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let gone_ids: HashSet<String> = gone.iter().map(|g| g.1.clone()).collect();
+    for (_, id, t) in gone {
+        // Children that still have rows keep living: to the top (their rows point at a page that no
+        // longer exists, which reads as the top).
+        for c in tr.children(TreeParentId::Node(t)).unwrap_or_default() {
+            if let Some(cid) = page_id_of(doc, c).filter(|cid| !gone_ids.contains(cid) && by_id.contains_key(cid.as_str())) {
+                let list = sibs.get(&par.get(&cid).cloned().flatten()).cloned().unwrap_or_default();
+                let to = par.get(&cid).cloned().flatten().and_then(|p| node_of(doc, &p)).filter(|n| alive(doc, *n) && *n != t);
+                place(doc, c, &cid, to, &list)?;
+            }
+        }
+        if let Some(m) = meta(doc, t) {
+            m.insert("purged", hlc()?)?;
+            m.insert("seen", meta_fingerprint(&m))?;
+            m.insert("seen_doc", seen_doc(&id)?)?;
+        }
+        tr.delete(t)?;
+    }
+    // Live rows touched: parents first, so a new parent exists before its children.
+    let mut live: Vec<&PRow> = dirty.iter().filter_map(|d| by_id.get(d.id.as_str()).copied()).collect();
+    live.sort_by_key(|r| depth(&r.id));
+    for r in &live {
+        let want_parent = match par.get(&r.id).cloned().flatten() {
+            Some(p) => match node_of(doc, &p).filter(|t| alive(doc, *t)) {
+                Some(t) => Some(t),
+                None => {
+                    // The parent has no live node (a page deleted elsewhere and kept here as a
+                    // conflict, now given a subpage: kept): a new node, at the top, in place.
+                    match by_id.get(p.as_str()) {
+                        Some(pr) => {
+                            let n = create_node(doc, pr, None)?;
+                            let top = sibs.get(&None).cloned().unwrap_or_default();
+                            place(doc, n, &pr.id, None, &top)?;
+                            conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'page' AND page_id = ?1")?.execute([&pr.id])?;
+                            Some(n)
+                        }
+                        None => None,
+                    }
+                }
+            },
+            None => None,
+        };
+        let t = match node_of(doc, &r.id).filter(|t| alive(doc, *t)) {
+            Some(t) => t,
+            None => {
+                // New, or deleted elsewhere and changed here (a conflict): changing it keeps it.
+                conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'page' AND page_id = ?1")?.execute([&r.id])?;
+                create_node(doc, r, want_parent)?
+            }
+        };
+        let list = sibs.get(&par.get(&r.id).cloned().flatten()).cloned().unwrap_or_default();
+        place(doc, t, &r.id, want_parent, &list)?;
+        // After the move: whether it shows as trashed depends on its new ancestors.
+        write_meta(doc, t, r)?;
+    }
+    Ok(())
+}
+
+/// Put node `t` (page `id`) under `parent`, right after the nearest earlier sibling in row order
+/// (`list`: the sibling ids in row order) that is already there, or first.
+fn place(doc: &LoroDoc, t: TreeID, id: &str, parent: Option<TreeID>, list: &[&str]) -> Result<()> {
+    let tr = tree(doc);
+    let me = list.iter().position(|x| *x == id).unwrap_or(0);
+    let want: TreeParentId = parent.into();
+    let prev = list[..me].iter().rev().find_map(|x| node_of(doc, x).filter(|n| *n != t && alive(doc, *n) && tr.parent(*n) == Some(want)));
+    let kids = tr.children(want).unwrap_or_default();
+    let pos = kids.iter().position(|k| *k == t);
+    let ok = tr.parent(t) == Some(want)
+        && match prev {
+            Some(p) => pos.is_some_and(|i| i > 0 && kids[i - 1] == p),
+            None => pos == Some(0),
+        };
+    if ok {
+        return Ok(());
+    }
+    let res = match prev {
+        Some(p) => tr.mov_after(t, p),
+        None => tr.mov_to(t, parent, 0),
+    };
+    if let Err(e) = res {
+        // A move the tree refuses (it would make a cycle): to the top.
+        folio_log::warn("crdt: page move refused by the tree; moved to the top", &[("page", folio_log::text(id)), ("error", folio_log::text(format!("{e}")))]);
+        tr.mov_to(t, None::<TreeID>, 0)?;
+    }
+    Ok(())
+}
+
+/// Give a page that was kept after a conflict a new node, under its row's parent (or the top).
+pub(crate) fn recreate(doc: &LoroDoc, row: &PRow) -> Result<TreeID> {
+    let parent = row.parent.as_deref().and_then(|p| node_of(doc, p)).filter(|t| alive(doc, *t));
+    create_node(doc, row, parent)
+}

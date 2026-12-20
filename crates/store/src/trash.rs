@@ -115,7 +115,7 @@ impl Store {
         if rep.snapshots > 0 {
             sweep_unreferenced_chunks(&tx)?;
         }
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(rep)
     }
 }

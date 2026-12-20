@@ -156,7 +156,7 @@ impl Store {
         }
         tx.execute("UPDATE pages SET extra = ?1 WHERE id = ?2", params![serde_json::to_string(&map)?, page_id])?;
         log_op(&tx, &actor, Some(page_id), None, "page.field", Some(&serde_json::json!({ "key": key, "value": value }).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
     }
 

@@ -1111,6 +1111,31 @@ Notas:
     limpieza automática (adjuntos, instantáneas, papelera) exigen dueño o editor, así que en una libreta compartida un lector
     no las hará.
   - Las claves `ui.*` de kv cuentan como del dispositivo, como `local.*`.
+- **C1b hecho el 2026-12-20**, en `crates/store/src/crdt/` (Loro 1.21.2):
+  - `page:<id>`: lista movible `order` y un mapa por bloque (tipo, nivel, casilla, texto con marcas, una entrada por clave de
+    `extra`); borrado suave (`deleted`, `seen`, `prev`). `nb`: árbol de páginas con sus datos y la papelera heredada del
+    antepasado (una página movida a una página en la papelera se va con ella y vuelve al restaurarla).
+  - Texto: diferencia de caracteres y marcas por clave sobre lo que cambia. Negrita, cursiva, código, tachado y subrayado se
+    extienden al escribir al final; resaltado, enlace y fórmula no. Una fórmula en línea es un solo carácter con su fuente.
+    Si el editor escribe marcas no canónicas, la vista guarda su cadena en las escrituras locales; los cambios remotos
+    escriben la forma canónica (`folio_core::spans_to_inline`, que se movió aquí desde `folio-interop`).
+  - Migración 12 «crdt»: `crdt_docs`, `crdt_heads`, `sync_outbox`, `crdt_peers`, `crdt_conflicts`, `crdt_dropped` y marcas
+    de filas cambiadas por disparadores (cualquier escritura SQL queda recogida). Los documentos se crean la primera vez
+    que se escribe la página, desde sus filas y con un id de par sacado del contenido: dos copias de una libreta antigua
+    los crean iguales y se fusionan sin duplicados.
+  - `crdt_export` / `crdt_import`: rechaza cambios de quien no sea dueño o editor activo; reloj remoto con tope de 10 min;
+    choques «borrar contra editar» en bloques y páginas, que se quedan en la vista hasta `resolve_conflict`.
+  - Rendimiento (debug, PC del dueño): una pulsación en una página de 5.000 bloques, 0,31 ms de media y 3 ms como mucho;
+    crear el documento de esa página la primera vez, 145 ms; 93 B de cola de salida por pulsación; insertar un bloque,
+    unos 0,4 ms más que antes.
+  - Probado: 19 pruebas de la #59 y una aleatoria con tres dispositivos (vista igual al documento tras cada paso y todo
+    igual al final); en la app, una libreta de formato 11 hecha con C1a se abrió con C1b, hizo la copia «Antes del formato
+    12», se editó y creó su documento. `cargo test --workspace` en verde (2.127).
+  - Pendiente para C2: una página borrada para siempre en un dispositivo y cambiada en otro solo sale como conflicto en
+    el que la cambió; los cambios de Loro que llegan sin sus anteriores no se guardan (C2 tendrá que reenviarlos); nada va
+    firmado todavía.
+  - El formato sobre espacios no siempre se puede escribir en Markdown (`==[ ]()==`): se pierde al escribir, sin efecto
+    visible; la prueba de ida y vuelta lo tiene en cuenta.
 - C2 y C3 son lo más largo. El orden de C4 a C8 se puede cambiar según lo que pida el dueño.
 - Los pagos (C9) van al final a propósito: primero tiene que funcionar lo que se va a cobrar.
 - **Reparto con subagentes** (como el resto del proyecto, `sonnet` por defecto y `opus` como máximo):
