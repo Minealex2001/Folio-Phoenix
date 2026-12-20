@@ -326,7 +326,7 @@ impl StreamParser for GeminiParser {
             return Err(self.who.stream_error(err));
         }
         if let Some(reason) = v.pointer("/promptFeedback/blockReason").and_then(|b| b.as_str()) {
-            return Err(LlmError::new(ErrorKind::BadRequest, "Gemini bloqueó la pregunta.").with_detail(format!("promptFeedback.blockReason: {reason}")));
+            return Err(LlmError::new(ErrorKind::BadRequest, folio_i18n::tr!("net-llm-gemini-blocked")).with_detail(format!("promptFeedback.blockReason: {reason}")));
         }
         if let Some(u) = v.get("usageMetadata") {
             let thoughts = sse::as_u32(u.get("thoughtsTokenCount")).unwrap_or(0);
@@ -383,16 +383,16 @@ impl StreamParser for GeminiParser {
             Ok(Finished { usage, truncated, tool_calls: calls, web_citations: web.citations, web_searches: searches, search_entry_point_html: web.entry_point })
         };
         match self.finish.as_deref() {
-            None => Err(self.who.cut_by(&"el flujo terminó sin motivo de fin")),
+            None => Err(self.who.cut_by(&"the stream ended without a finish reason")),
             Some("STOP") | Some("MAX_TOKENS") | Some("FINISH_REASON_UNSPECIFIED") => {
                 done(self.finish.as_deref() == Some("MAX_TOKENS"), self.calls, self.usage)
             }
             Some("MALFORMED_FUNCTION_CALL") if self.calls.is_empty() => {
-                Err(LlmError::new(ErrorKind::Server, "Gemini preparó una llamada a una herramienta mal formada.").with_detail("finishReason MALFORMED_FUNCTION_CALL with no valid calls"))
+                Err(LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-gemini-malformed")).with_detail("finishReason MALFORMED_FUNCTION_CALL with no valid calls"))
             }
             // SAFETY, RECITATION, BLOCKLIST, PROHIBITED_CONTENT, SPII, OTHER…
             Some(_) if !self.any_text && self.calls.is_empty() => {
-                Err(LlmError::new(ErrorKind::BadRequest, "Gemini no quiso responder a esta pregunta.").with_detail(format!("finishReason {} with no text or calls", self.finish.as_deref().unwrap_or("-"))))
+                Err(LlmError::new(ErrorKind::BadRequest, folio_i18n::tr!("net-llm-gemini-refused")).with_detail(format!("finishReason {} with no text or calls", self.finish.as_deref().unwrap_or("-"))))
             }
             Some(_) => done(false, self.calls, self.usage),
         }

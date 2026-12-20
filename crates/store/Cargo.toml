@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 folio-core.workspace = true

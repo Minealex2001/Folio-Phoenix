@@ -12,12 +12,14 @@ use crate::first_run;
 const STAGGER: Duration = Duration::from_millis(60);
 const RISE: Duration = Duration::from_millis(400);
 
-const SKILLS: [(Skill, IconName, &str, &str); 4] = [
-    (Skill::Find, IconName::Search, "Encuentro", "«¿Cuándo era lo del dentista?» Busco en tus notas, te contesto y te enseño de dónde lo saco."),
-    (Skill::Remember, IconName::Brain, "Recuerdo", "Me quedo con lo importante de un día para otro. Puedes ver y corregir todo lo que sé."),
-    (Skill::Act, IconName::Pencil, "Hago", "«Pásame esto a tareas.» Lo hago si me das permiso, y siempre se puede deshacer."),
-    (Skill::Listen, IconName::Mic, "Escucho", "En las reuniones tomo nota de quién dijo qué y te dejo un resumen."),
-];
+fn skills() -> [(Skill, IconName, &'static str, &'static str); 4] {
+    [
+        (Skill::Find, IconName::Search, folio_i18n::tr_static!("onb-skill-find"), folio_i18n::tr_static!("onb-skill-find-text")),
+        (Skill::Remember, IconName::Brain, folio_i18n::tr_static!("onb-skill-remember"), folio_i18n::tr_static!("onb-skill-remember-text")),
+        (Skill::Act, IconName::Pencil, folio_i18n::tr_static!("onb-skill-act"), folio_i18n::tr_static!("onb-skill-act-text")),
+        (Skill::Listen, IconName::Mic, folio_i18n::tr_static!("onb-skill-listen"), folio_i18n::tr_static!("onb-skill-listen-text")),
+    ]
+}
 
 impl Onboarding {
     // -- welcome -----------------------------------------------------------------------------------
@@ -40,15 +42,15 @@ impl Onboarding {
         let features = div()
             .flex()
             .gap(t.space_2_5)
-            .child(feature(IconName::FileText, "Notas", "Páginas, tablas, tableros y todo lo que quieras enlazar."))
-            .child(feature(IconName::SquareCheck, "Tareas y calendario", "Lo de hoy a la vista, junto a tus notas."))
-            .child(feature(IconName::Mic, "Reuniones", "Se graban y se escriben solas, en tu equipo."));
+            .child(feature(IconName::FileText, folio_i18n::tr_static!("onb-feat-notes"), folio_i18n::tr_static!("onb-feat-notes-text")))
+            .child(feature(IconName::SquareCheck, folio_i18n::tr_static!("onb-feat-tasks"), folio_i18n::tr_static!("onb-feat-tasks-text")))
+            .child(feature(IconName::Mic, folio_i18n::tr_static!("onb-feat-meetings"), folio_i18n::tr_static!("onb-feat-meetings-text")));
         let buttons = div()
             .flex()
             .justify_center()
             .gap(t.space_2)
-            .child(Button::new("onb-w-new", "Empezar").primary().size(ControlSize::Xl).trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.start(false, cx))))
-            .child(div().rounded(t.radius_lg).bg(t.surface.opacity(0.88)).child(Button::new("onb-w-imp", "Traer lo que ya tengo").outline().size(ControlSize::Xl).on_click(cx.listener(|this, _, _, cx| this.start(true, cx)))));
+            .child(Button::new("onb-w-new", folio_i18n::tr_static!("onb-welcome-start")).primary().size(ControlSize::Xl).trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.start(false, cx))))
+            .child(div().rounded(t.radius_lg).bg(t.surface.opacity(0.88)).child(Button::new("onb-w-imp", folio_i18n::tr_static!("onb-welcome-import")).outline().size(ControlSize::Xl).on_click(cx.listener(|this, _, _, cx| this.start(true, cx)))));
         let gap = if self.short { t.space_4 } else { t.space_6 };
         div()
             .w_full()
@@ -64,27 +66,48 @@ impl Onboarding {
                     .line_height(relative(1.1))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_strong)
-                    .child("Bienvenido a Folio"),
+                    .child(folio_i18n::tr_static!("onb-welcome-title")),
                 "onb-w-0",
                 0,
             ))
             .child(rise(
-                div().pt(t.space_3).text_center().text_size(t.text_xl).line_height(relative(t.line_normal)).text_color(t.text_secondary).child("Un sitio tranquilo para lo que piensas, lo que tienes que hacer y lo que se habla."),
+                div().pt(t.space_3).text_center().text_size(t.text_xl).line_height(relative(t.line_normal)).text_color(t.text_secondary).child(folio_i18n::tr_static!("onb-welcome-sub")),
                 "onb-w-1",
                 1,
             ))
             .child(rise(div().pt(gap).child(features), "onb-w-2", 2))
             .child(rise(div().pt(gap).child(buttons), "onb-w-3", 3))
-            .child(rise(div().pt(t.space_3).text_center().text_size(t.text_meta).text_color(t.text_muted).child("Sin cuenta. Tus cosas se quedan en este equipo."), "onb-w-4", 4))
+            .child(rise(div().pt(t.space_3).text_center().text_size(t.text_meta).text_color(t.text_muted).child(folio_i18n::tr_static!("onb-welcome-foot")), "onb-w-4", 4))
             .children(self.error_line(t))
             .into_any_element()
+    }
+
+    // -- the language, on the first screen -----------------------------------------------------------
+
+    /// «Sistema (…) | Español | English» in the corner of the welcome screen. Choosing one applies it at once
+    /// (this screen is drawn again in it) and is kept in the settings; the first one follows the system.
+    pub(super) fn language_picker(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.step != Step::Welcome || self.mode != Mode::FirstRun {
+            return None;
+        }
+        let mut options = vec![(folio_i18n::tr!("language-system", name = folio_i18n::system_lang().native_name()).into(), Some(IconName::Languages))];
+        options.extend(folio_i18n::Lang::ALL.iter().map(|l| (SharedString::from(l.native_name()), None)));
+        let chosen = match self.settings.language.as_deref().and_then(folio_i18n::Lang::from_code) {
+            None => 0,
+            Some(l) => 1 + folio_i18n::Lang::ALL.iter().position(|x| *x == l).unwrap_or(0),
+        };
+        let seg = Segmented::new("onb-language", options, chosen).on_select(parts::select(cx, |this, i: usize, cx| {
+            let code = i.checked_sub(1).and_then(|n| folio_i18n::Lang::ALL.get(n)).map(|l| l.code());
+            this.choose_language(code, cx);
+        }));
+        Some(stagger(div().child(seg), replay_id("onb-w-lang", self.entry), t, 5, STAGGER, RISE).into_any_element())
     }
 
     // -- «Hola, soy Quill» -------------------------------------------------------------------------
 
     pub(super) fn hello_body(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let told = SKILLS.iter().find(|s| Some(s.0) == self.skill).map(|s| s.3).unwrap_or("Toca una y te cuento.");
-        let cards = SKILLS.map(|(skill, icon, name, _)| {
+        let told = skills().iter().find(|s| Some(s.0) == self.skill).map(|s| s.3).unwrap_or(folio_i18n::tr_static!("onb-skill-tap"));
+        let cards = skills().map(|(skill, icon, name, _)| {
             let on = self.skill == Some(skill);
             let over = self.skill_over == Some(skill);
             // It rises under the pointer, and its icon grows when it is the one chosen.
@@ -126,8 +149,8 @@ impl Onboarding {
             .w_full()
             .flex()
             .flex_col()
-            .child(parts::title(t, "Hola, soy Quill").text_size(px(if self.short { 40. } else { 48. })))
-            .child(div().pt(t.space_2).max_w(px(460.)).text_size(t.text_xl).line_height(relative(1.5)).text_color(t.text).child("Vivo en tu libreta y te echo una mano con ella. Antes, te ayudo a montarla: son unos tres minutos."))
+            .child(parts::title(t, folio_i18n::tr_static!("onb-hello-title")).text_size(px(if self.short { 40. } else { 48. })))
+            .child(div().pt(t.space_2).max_w(px(460.)).text_size(t.text_xl).line_height(relative(1.5)).text_color(t.text).child(folio_i18n::tr_static!("onb-hello-sub")))
             .child(div().pt(t.space_5).flex().gap(t.space_2).children(cards))
             .child(parts::plate(t).mt(t.space_2_5).min_h(px(66.)).px(t.space_4).py(t.space_3).flex().items_center().child(text))
             .child(
@@ -136,8 +159,8 @@ impl Onboarding {
                     .flex()
                     .items_center()
                     .gap(t.space_2_5)
-                    .child(Button::new("onb-h-next", "Encantado, Quill").primary().size(ControlSize::Xl).trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.next(cx))))
-                    .child(Button::new("onb-h-back", "Atrás").ghost().size(ControlSize::Lg).icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.back(cx)))),
+                    .child(Button::new("onb-h-next", folio_i18n::tr_static!("onb-hello-next")).primary().size(ControlSize::Xl).trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.next(cx))))
+                    .child(Button::new("onb-h-back", folio_i18n::tr_static!("common-back")).ghost().size(ControlSize::Lg).icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.back(cx)))),
             )
             .into_any_element()
     }
@@ -147,7 +170,7 @@ impl Onboarding {
     /// «Nueva | Importar», over the first step of «Nueva libreta».
     pub(super) fn new_or_import(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
         (self.mode == Mode::NewNotebook && self.created.is_none()).then(|| {
-            let seg = Segmented::new("onb-newimp", vec![("Nueva".into(), Some(IconName::Plus)), ("Importar".into(), Some(IconName::Download))], usize::from(self.import_tab)).on_select(parts::select(cx, |this, i, cx| {
+            let seg = Segmented::new("onb-newimp", vec![(folio_i18n::tr_static!("onb-seg-new").into(), Some(IconName::Plus)), (folio_i18n::tr_static!("onb-seg-import").into(), Some(IconName::Download))], usize::from(self.import_tab)).on_select(parts::select(cx, |this, i, cx| {
                 this.import_tab = i == 1;
                 this.error = None;
                 this.say(lines::step(if this.import_tab { Step::Import } else { Step::Name }), None, cx);
@@ -159,11 +182,10 @@ impl Onboarding {
 
     pub(super) fn import_body(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let found = match self.old_vaults.len() {
-            0 => "No lo encuentro en este equipo. Si tienes su carpeta, elígela.".to_string(),
-            1 => "Hay una libreta en este equipo. O elige una carpeta.".to_string(),
-            n => format!("Hay {n} libretas en este equipo; se traen de una en una. O elige una carpeta."),
+            0 => folio_i18n::tr!("onb-old-none"),
+            n => folio_i18n::tr!("onb-old-found", count = n),
         };
-        let mut old = div().flex().flex_col().gap(t.space_1).child(parts::option(t, "onb-old-pick", IconName::Leaf, "Folio anterior", found, None, cx.listener(|this, _, _, cx| this.pick_old(cx))));
+        let mut old = div().flex().flex_col().gap(t.space_1).child(parts::option(t, "onb-old-pick", IconName::Leaf, folio_i18n::tr_static!("onb-old-title"), found, None, cx.listener(|this, _, _, cx| this.pick_old(cx))));
         for (i, v) in self.old_vaults.iter().enumerate() {
             let dir = v.dir.clone();
             old = old.child(
@@ -180,7 +202,7 @@ impl Onboarding {
                     .text_size(t.text_meta)
                     .child(Icon::new(if v.encrypted { IconName::Lock } else { IconName::BookOpen }).size(t.icon_sm).color(t.text_muted))
                     .child(div().flex_1().min_w_0().truncate().text_color(t.text_strong).child(v.label()))
-                    .child(div().flex_none().text_color(t.accent_text).child("Traer"))
+                    .child(div().flex_none().text_color(t.accent_text).child(folio_i18n::tr_static!("onb-old-bring")))
                     .on_click(cx.listener(move |this, _, _, cx| this.import_old(None, Some(dir.clone()), cx))),
             );
         }
@@ -189,12 +211,12 @@ impl Onboarding {
             .flex_col()
             .gap(t.space_2)
             .children(self.new_or_import(t, cx))
-            .child(parts::title(t, "¿Qué quieres traer?"))
-            .child(div().pb(t.space_2).child(parts::sub(t, "Se crea una libreta nueva con ello. El original no se toca.")))
+            .child(parts::title(t, folio_i18n::tr_static!("onb-imp-title")))
+            .child(div().pb(t.space_2).child(parts::sub(t, folio_i18n::tr_static!("onb-imp-sub"))))
             .child(old)
-            .child(parts::option(t, "onb-imp-backup", IconName::Upload, "Copia de seguridad", "Un archivo .foliobackup, con su cifrado.", None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::RestoreBackup))))
-            .child(parts::option(t, "onb-imp-md", IconName::FolderOpen, "Markdown u Obsidian", "Una carpeta con sus subcarpetas e imágenes.", None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))
-            .child(parts::option(t, "onb-imp-notion", IconName::FileText, "Notion", "El ZIP de «Exportar», en Markdown y CSV.", None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))
+            .child(parts::option(t, "onb-imp-backup", IconName::Upload, folio_i18n::tr_static!("onb-imp-backup"), folio_i18n::tr_static!("onb-imp-backup-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::RestoreBackup))))
+            .child(parts::option(t, "onb-imp-md", IconName::FolderOpen, folio_i18n::tr_static!("onb-imp-md"), folio_i18n::tr_static!("onb-imp-md-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))
+            .child(parts::option(t, "onb-imp-notion", IconName::FileText, folio_i18n::tr_static!("onb-imp-notion"), folio_i18n::tr_static!("onb-imp-notion-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))
             .children(self.error_line(t))
             .into_any_element()
     }
@@ -210,7 +232,7 @@ impl Onboarding {
 
     fn pick_old(&mut self, cx: &mut Context<Self>) {
         let forced = first_run::test_pick("FOLIO_TEST_PICK_OLD");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Buscar aquí".into()) }));
+        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-old-search-here").into()) }));
         self.task = Some(cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {
                 (Some(p), _) => Some(p),
@@ -250,26 +272,26 @@ impl Onboarding {
         };
         let resume = self.resume.unwrap_or(Resume::AfterNotebook);
         let (title, sub) = match resume {
-            Resume::BeforeNotebook => ("Seguimos donde lo dejaste", "Todavía no se había creado nada. Guardamos el nombre y la protección que elegiste; la contraseña no, nunca se guarda."),
-            Resume::AtKey => ("Faltaba guardar la clave", "Cerraste Folio en el paso de la clave de recuperación. Esa clave ya no se puede volver a enseñar: Folio no guarda copia legible."),
-            Resume::AfterNotebook => ("Seguimos donde lo dejaste", "Tu libreta ya existe. Quedan unas pantallas cortas; también puedes entrar ya y decidirlas en Ajustes."),
+            Resume::BeforeNotebook => (folio_i18n::tr_static!("onb-resume-title"), folio_i18n::tr_static!("onb-resume-before")),
+            Resume::AtKey => (folio_i18n::tr_static!("onb-resume-key-title"), folio_i18n::tr_static!("onb-resume-key")),
+            Resume::AfterNotebook => (folio_i18n::tr_static!("onb-resume-title"), folio_i18n::tr_static!("onb-resume-after")),
         };
         let mut rows = div().flex().flex_col().gap(t.space_2);
         match resume {
             Resume::BeforeNotebook => {
-                rows = rows.child(row(0, format!("Nombre: «{name}»"))).child(row(0, if self.encrypted { "Cifrada con contraseña".into() } else { "Sin cifrar".into() }));
+                rows = rows.child(row(0, folio_i18n::tr!("onb-resume-name", name = name.as_str()))).child(row(0, if self.encrypted { folio_i18n::tr!("onb-resume-encrypted") } else { folio_i18n::tr!("onb-resume-plain") }));
                 if self.encrypted {
-                    rows = rows.child(row(2, "Contraseña y clave de recuperación".into()));
+                    rows = rows.child(row(2, folio_i18n::tr!("onb-resume-pw-key")));
                 }
             }
             Resume::AtKey => {
-                rows = rows.child(row(0, format!("«{name}» está creada y cifrada"))).child(row(1, "Clave de recuperación sin confirmar".into()));
+                rows = rows.child(row(0, folio_i18n::tr!("onb-resume-created-encrypted", name = name.as_str()))).child(row(1, folio_i18n::tr!("onb-resume-key-unconfirmed")));
             }
             Resume::AfterNotebook => {
-                rows = rows.child(row(0, format!("«{name}» creada")));
+                rows = rows.child(row(0, folio_i18n::tr!("onb-resume-created", name = name.as_str())));
                 if self.encrypted {
                     let has_key = self.created.as_ref().and_then(|i| keys::recovery_created_ms(&i.db)).is_some();
-                    rows = rows.child(if has_key { row(0, "Clave de recuperación guardada".into()) } else { row(1, "Sin clave de recuperación".into()) });
+                    rows = rows.child(if has_key { row(0, folio_i18n::tr!("onb-resume-key-saved")) } else { row(1, folio_i18n::tr!("onb-resume-no-key")) });
                 }
             }
         }
@@ -277,8 +299,8 @@ impl Onboarding {
         let mut col = div().flex().flex_col().gap(t.space_3).child(parts::title(t, title)).child(parts::sub(t, sub)).child(rows);
         if resume == Resume::AtKey {
             col = col
-                .child(div().pt(t.space_1).child(parts::field(t, "Tu contraseña, para crear una clave nueva", self.resume_pw.clone())))
-                .child(parts::tip(t, IconName::Info, "La clave anterior deja de valer en cuanto se cree la nueva. Para seguir sin clave también hace falta la contraseña."));
+                .child(div().pt(t.space_1).child(parts::field(t, folio_i18n::tr_static!("onb-resume-pw-label"), self.resume_pw.clone())))
+                .child(parts::tip(t, IconName::Info, folio_i18n::tr_static!("onb-resume-pw-tip")));
         }
         col.children(self.error_line(t)).into_any_element()
     }
@@ -287,5 +309,5 @@ impl Onboarding {
 /// The settings steps from the one that was open when Folio closed.
 fn steps_left(s: &Settings) -> String {
     let from = s.first_run.as_ref().and_then(|m| Step::from_key(&m.step)).map(Step::number).unwrap_or(0);
-    [(Step::Look, "Hazlo tuyo"), (Step::Device, "En tu equipo"), (Step::Meet, "Reuniones"), (Step::Quill, "Quill")].into_iter().filter(|(s, _)| s.number() >= from).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
+    [(Step::Look, folio_i18n::tr_static!("onb-title-look")), (Step::Device, folio_i18n::tr_static!("onb-title-device")), (Step::Meet, folio_i18n::tr_static!("onb-title-meet")), (Step::Quill, folio_i18n::tr_static!("onb-title-quill"))].into_iter().filter(|(s, _)| s.number() >= from).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
 }

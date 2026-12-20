@@ -22,7 +22,7 @@ fn history_request(id1: &str, id2: &str) -> ChatRequest {
             Message::user("¿Qué hay sobre el lanzamiento?"),
             Message::assistant_calls(
                 "Busco.",
-                vec![call(id1, "buscar", json!({"consulta": "lanzamiento"})), call(id2, "listar", json!({}))],
+                vec![call(id1, "search", json!({"query": "lanzamiento"})), call(id2, "list", json!({}))],
             ),
             Message::tool_result(id1, "<fuente n=\"1\">El lanzamiento es el martes.</fuente>"),
             Message::tool_result(id2, "[\"Inicio\",\"Lanzamiento\"]"),
@@ -47,10 +47,10 @@ fn oa_two_calls() -> String {
     let mut s = String::new();
     s += &oa_chunk(r#"{"role":"assistant","content":"Miro "}"#, "null");
     s += &oa_chunk(r#"{"content":"tus notas."}"#, "null");
-    s += &oa_chunk(r#"{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"buscar","arguments":""}}]}"#, "null");
-    s += &oa_chunk(r#"{"tool_calls":[{"index":0,"function":{"arguments":"{\"cons"}}]}"#, "null");
-    s += &oa_chunk(r#"{"tool_calls":[{"index":1,"id":"call_def","type":"function","function":{"name":"listar","arguments":""}}]}"#, "null");
-    s += &oa_chunk(r#"{"tool_calls":[{"index":0,"function":{"arguments":"ulta\": \"lanza"}}]}"#, "null");
+    s += &oa_chunk(r#"{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"search","arguments":""}}]}"#, "null");
+    s += &oa_chunk(r#"{"tool_calls":[{"index":0,"function":{"arguments":"{\"qu"}}]}"#, "null");
+    s += &oa_chunk(r#"{"tool_calls":[{"index":1,"id":"call_def","type":"function","function":{"name":"list","arguments":""}}]}"#, "null");
+    s += &oa_chunk(r#"{"tool_calls":[{"index":0,"function":{"arguments":"ery\": \"lanza"}}]}"#, "null");
     s += &oa_chunk(r#"{"tool_calls":[{"index":0,"function":{"arguments":"miento\"}"}}]}"#, "null");
     s += &oa_chunk(r#"{"tool_calls":[{"index":1,"function":{"arguments":"{}"}}]}"#, "null");
     s += &oa_chunk("{}", "\"tool_calls\"");
@@ -69,19 +69,19 @@ fn openai_sends_tools_and_joins_streamed_parallel_calls() {
     assert!(!done.truncated);
     assert_eq!(done.tool_calls.len(), 2);
     let (a, b) = (&done.tool_calls[0], &done.tool_calls[1]);
-    assert_eq!((a.id.as_str(), a.name.as_str()), ("call_abc", "buscar"));
+    assert_eq!((a.id.as_str(), a.name.as_str()), ("call_abc", "search"));
     assert!(a.valid_json);
-    assert_eq!(a.arguments, json!({"consulta": "lanzamiento"}));
-    assert_eq!(a.raw, "{\"consulta\": \"lanzamiento\"}");
-    assert_eq!((b.id.as_str(), b.name.as_str(), &b.arguments), ("call_def", "listar", &json!({})));
+    assert_eq!(a.arguments, json!({"query": "lanzamiento"}));
+    assert_eq!(a.raw, "{\"query\": \"lanzamiento\"}");
+    assert_eq!((b.id.as_str(), b.name.as_str(), &b.arguments), ("call_def", "list", &json!({})));
 
     let body = server.request(0).json();
     let tools = body["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 2);
     assert_eq!(tools[0]["type"], "function");
-    assert_eq!(tools[0]["function"]["name"], "buscar");
+    assert_eq!(tools[0]["function"]["name"], "search");
     assert_eq!(tools[0]["function"]["description"], "Busca en la libreta.");
-    assert_eq!(tools[0]["function"]["parameters"]["required"][0], "consulta");
+    assert_eq!(tools[0]["function"]["parameters"]["required"][0], "query");
     // Automatic choice: nothing forced; OpenAI keeps its default parallel calls.
     assert!(body.get("tool_choice").is_none());
     assert!(body.get("parallel_tool_calls").is_none());
@@ -119,10 +119,10 @@ fn openai_history_round_trip() {
     assert_eq!(m[2]["content"], "Busco.");
     assert_eq!(m[2]["tool_calls"][0]["id"], "call_abc");
     assert_eq!(m[2]["tool_calls"][0]["type"], "function");
-    assert_eq!(m[2]["tool_calls"][0]["function"]["name"], "buscar");
+    assert_eq!(m[2]["tool_calls"][0]["function"]["name"], "search");
     // Arguments go back as a JSON string.
     let args: Value = serde_json::from_str(m[2]["tool_calls"][0]["function"]["arguments"].as_str().unwrap()).unwrap();
-    assert_eq!(args, json!({"consulta": "lanzamiento"}));
+    assert_eq!(args, json!({"query": "lanzamiento"}));
     assert_eq!(m[2]["tool_calls"][1]["function"]["arguments"], "{}");
     assert_eq!(m[3], json!({"role": "tool", "content": "<fuente n=\"1\">El lanzamiento es el martes.</fuente>", "tool_call_id": "call_abc"}));
     assert_eq!(m[4]["tool_call_id"], "call_def");
@@ -131,7 +131,7 @@ fn openai_history_round_trip() {
 
 #[test]
 fn invalid_json_arguments_are_kept_raw() {
-    let s = oa_chunk(r#"{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"buscar","arguments":"{\"consulta\": "}}]}"#, "null")
+    let s = oa_chunk(r#"{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"search","arguments":"{\"query\": "}}]}"#, "null")
         + &oa_chunk("{}", "\"tool_calls\"")
         + "data: [DONE]\n\n";
     let server = Server::start(vec![Reply::sse(&s)]);
@@ -140,7 +140,7 @@ fn invalid_json_arguments_are_kept_raw() {
     let c = &done.tool_calls[0];
     assert!(!c.valid_json);
     assert_eq!(c.arguments, Value::Null);
-    assert_eq!(c.raw, "{\"consulta\": ");
+    assert_eq!(c.raw, "{\"query\": ");
 
     // Sent back, the invalid arguments become `{}` (llama-server would reject the request otherwise).
     let server = Server::start(vec![Reply::sse(&(oa_chunk(r#"{"content":"ok"}"#, "\"stop\"") + "data: [DONE]\n\n"))]);
@@ -156,14 +156,14 @@ fn invalid_json_arguments_are_kept_raw() {
 #[test]
 fn calls_without_ids_or_indexes_get_ids() {
     // A server that omits `index` and `id`: pieces continue the latest call; an id is generated.
-    let s = oa_chunk(r#"{"tool_calls":[{"function":{"name":"buscar","arguments":"{\"consulta\":"}}]}"#, "null")
+    let s = oa_chunk(r#"{"tool_calls":[{"function":{"name":"search","arguments":"{\"query\":"}}]}"#, "null")
         + &oa_chunk(r#"{"tool_calls":[{"function":{"arguments":"\"x\"}"}}]}"#, "null")
         + &oa_chunk("{}", "\"tool_calls\"");
     let server = Server::start(vec![Reply::sse(&s)]);
     let p = provider_for(config(ProviderKind::LmStudio, &server.base, "m", None));
     let done = run_req(p.as_ref(), &tools_request(), &CancelToken::new()).0.unwrap();
     assert_eq!(done.tool_calls.len(), 1);
-    assert_eq!(done.tool_calls[0].arguments, json!({"consulta": "x"}));
+    assert_eq!(done.tool_calls[0].arguments, json!({"query": "x"}));
     assert!(!done.tool_calls[0].id.is_empty());
 }
 
@@ -198,7 +198,7 @@ fn llama_server_without_jinja_and_key_never_shown() {
 #[test]
 fn openai_cancel_in_the_middle_of_a_call() {
     let s = oa_chunk(r#"{"content":"Miro"}"#, "null")
-        + &oa_chunk(r#"{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"buscar","arguments":"{\"cons"}}]}"#, "null");
+        + &oa_chunk(r#"{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"search","arguments":"{\"qu"}}]}"#, "null");
     let server = Server::start(vec![Reply::sse(&s).then(End::Stall)]);
     let p = provider_for(config(ProviderKind::Embedded, &server.base, "m", None));
     assert_cancel_mid_stream_with(p.as_ref(), &server, &tools_request());
@@ -206,7 +206,7 @@ fn openai_cancel_in_the_middle_of_a_call() {
 
 #[test]
 fn openai_stream_cut_in_a_call_is_an_error() {
-    let s = oa_chunk(r#"{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"buscar","arguments":"{\"cons"}}]}"#, "null");
+    let s = oa_chunk(r#"{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"search","arguments":"{\"qu"}}]}"#, "null");
     let server = Server::start(vec![Reply::sse(&s)]);
     let p = provider_for(config(ProviderKind::LmStudio, &server.base, "m", None));
     assert_eq!(run_req(p.as_ref(), &tools_request(), &CancelToken::new()).0.unwrap_err().kind, ErrorKind::Network);
@@ -219,14 +219,14 @@ fn openai_stream_cut_in_a_call_is_an_error() {
 #[test]
 fn mistral_whole_calls_in_one_delta_and_ids() {
     // Mistral: calls may come whole in one delta (both with index 0, distinct ids), arguments as a string or object.
-    let s = "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"mistral-test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"D681PevKs\",\"function\":{\"name\":\"buscar\",\"arguments\":\"{\\\"consulta\\\": \\\"lanzamiento\\\"}\"},\"index\":0},{\"id\":\"x9Kq2LmZa\",\"function\":{\"name\":\"listar\",\"arguments\":{}},\"index\":0}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\ndata: [DONE]\n\n";
+    let s = "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"mistral-test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"D681PevKs\",\"function\":{\"name\":\"search\",\"arguments\":\"{\\\"query\\\": \\\"lanzamiento\\\"}\"},\"index\":0},{\"id\":\"x9Kq2LmZa\",\"function\":{\"name\":\"list\",\"arguments\":{}},\"index\":0}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\ndata: [DONE]\n\n";
     let server = Server::start(vec![Reply::sse(s)]);
     let p = provider_for(config(ProviderKind::Mistral, &server.base, "mistral-test", Some(KEY)));
     let done = run_req(p.as_ref(), &tools_request(), &CancelToken::new()).0.unwrap();
     assert_eq!(done.tool_calls.len(), 2);
     assert_eq!(done.tool_calls[0].id, "D681PevKs");
-    assert_eq!(done.tool_calls[0].arguments, json!({"consulta": "lanzamiento"}));
-    assert_eq!((done.tool_calls[1].name.as_str(), &done.tool_calls[1].arguments), ("listar", &json!({})));
+    assert_eq!(done.tool_calls[0].arguments, json!({"query": "lanzamiento"}));
+    assert_eq!((done.tool_calls[1].name.as_str(), &done.tool_calls[1].arguments), ("list", &json!({})));
     assert!(server.request(0).json().get("tool_choice").is_none());
 }
 
@@ -243,8 +243,8 @@ fn mistral_history_maps_foreign_ids_and_names_results() {
     assert!(mapped.bytes().all(|b| b.is_ascii_alphanumeric()));
     assert_eq!(m[3]["tool_call_id"], "D681PevKs");
     assert_eq!(m[4]["tool_call_id"], mapped.as_str());
-    assert_eq!(m[3]["name"], "buscar");
-    assert_eq!(m[4]["name"], "listar");
+    assert_eq!(m[3]["name"], "search");
+    assert_eq!(m[4]["name"], "list");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -261,13 +261,13 @@ fn anthropic_two_calls() -> String {
     s += &ev("content_block_start", r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#);
     s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Miro tus notas."}}"#);
     s += &ev("content_block_stop", r#"{"type":"content_block_stop","index":0}"#);
-    s += &ev("content_block_start", r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_01","name":"buscar","input":{}}}"#);
+    s += &ev("content_block_start", r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_01","name":"search","input":{}}}"#);
     s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":""}}"#);
-    s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"consulta\":"}}"#);
+    s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"query\":"}}"#);
     s += &ev("ping", r#"{"type":"ping"}"#);
     s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":" \"lanzamiento\"}"}}"#);
     s += &ev("content_block_stop", r#"{"type":"content_block_stop","index":1}"#);
-    s += &ev("content_block_start", r#"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_02","name":"listar","input":{}}}"#);
+    s += &ev("content_block_start", r#"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_02","name":"list","input":{}}}"#);
     s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":""}}"#);
     s += &ev("content_block_stop", r#"{"type":"content_block_stop","index":2}"#);
     s += &ev("message_delta", r#"{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":89}}"#);
@@ -286,12 +286,12 @@ fn anthropic_sends_tools_and_joins_input_json() {
     assert_eq!(done.usage, Some(Usage { prompt_tokens: 50, completion_tokens: 89 }));
     assert_eq!(done.tool_calls.len(), 2);
     assert_eq!(done.tool_calls[0].id, "toolu_01");
-    assert_eq!(done.tool_calls[0].arguments, json!({"consulta": "lanzamiento"}));
+    assert_eq!(done.tool_calls[0].arguments, json!({"query": "lanzamiento"}));
     // Empty input JSON means `{}`.
-    assert_eq!((done.tool_calls[1].name.as_str(), done.tool_calls[1].valid_json, &done.tool_calls[1].arguments), ("listar", true, &json!({})));
+    assert_eq!((done.tool_calls[1].name.as_str(), done.tool_calls[1].valid_json, &done.tool_calls[1].arguments), ("list", true, &json!({})));
 
     let body = server.request(0).json();
-    assert_eq!(body["tools"][0], json!({"name": "buscar", "description": "Busca en la libreta.", "input_schema": tools()[0].parameters}));
+    assert_eq!(body["tools"][0], json!({"name": "search", "description": "Busca en la libreta.", "input_schema": tools()[0].parameters}));
     assert!(body.get("tool_choice").is_none());
 }
 
@@ -315,8 +315,8 @@ fn anthropic_history_merges_results_into_one_user_message() {
     assert_eq!(m.len(), 3, "{m:?}");
     assert_eq!(m[1]["role"], "assistant");
     assert_eq!(m[1]["content"][0], json!({"type": "text", "text": "Busco."}));
-    assert_eq!(m[1]["content"][1], json!({"type": "tool_use", "id": "toolu_01", "name": "buscar", "input": {"consulta": "lanzamiento"}}));
-    assert_eq!(m[1]["content"][2], json!({"type": "tool_use", "id": "toolu_02", "name": "listar", "input": {}}));
+    assert_eq!(m[1]["content"][1], json!({"type": "tool_use", "id": "toolu_01", "name": "search", "input": {"query": "lanzamiento"}}));
+    assert_eq!(m[1]["content"][2], json!({"type": "tool_use", "id": "toolu_02", "name": "list", "input": {}}));
     assert_eq!(m[2]["role"], "user");
     let blocks = m[2]["content"].as_array().unwrap();
     assert_eq!(blocks.len(), 3);
@@ -329,8 +329,8 @@ fn anthropic_history_merges_results_into_one_user_message() {
 
 #[test]
 fn anthropic_invalid_input_json() {
-    let s = ev("content_block_start", r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_01","name":"buscar","input":{}}}"#)
-        + &ev("content_block_delta", r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"consulta\": tru"}}"#)
+    let s = ev("content_block_start", r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_01","name":"search","input":{}}}"#)
+        + &ev("content_block_delta", r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\": tru"}}"#)
         + &ev("message_delta", r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#)
         + &ev("message_stop", r#"{"type":"message_stop"}"#);
     let server = Server::start(vec![Reply::sse(&s)]);
@@ -338,13 +338,13 @@ fn anthropic_invalid_input_json() {
     let done = run_req(p.as_ref(), &tools_request(), &CancelToken::new()).0.unwrap();
     let c = &done.tool_calls[0];
     assert!(!c.valid_json && c.arguments.is_null());
-    assert_eq!(c.raw, "{\"consulta\": tru");
+    assert_eq!(c.raw, "{\"query\": tru");
 }
 
 #[test]
 fn anthropic_cancel_in_the_middle_of_a_call() {
     let s = ev("content_block_delta", r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Miro"}}"#)
-        + &ev("content_block_start", r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_01","name":"buscar","input":{}}}"#)
+        + &ev("content_block_start", r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_01","name":"search","input":{}}}"#)
         + &ev("content_block_delta", r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"cons"}}"#);
     let server = Server::start(vec![Reply::sse(&s).then(End::Stall)]);
     let p = provider_for(config(ProviderKind::Anthropic, &server.base, "claude-test", Some(KEY)));
@@ -365,7 +365,7 @@ fn gemini_sends_declarations_and_keeps_ids_and_signatures() {
     // Gemini 3 style: ids, a thought signature on the first call only (thought-signatures docs).
     let s = g_resp(r#"{"text": "Miro tus notas."}"#, None)
         + &g_resp(
-            r#"{"functionCall": {"name": "buscar", "args": {"consulta": "lanzamiento"}, "id": "fc1"}, "thoughtSignature": "U2lnQUJD+/=="}, {"functionCall": {"name": "listar", "args": {}, "id": "fc2"}}"#,
+            r#"{"functionCall": {"name": "search", "args": {"query": "lanzamiento"}, "id": "fc1"}, "thoughtSignature": "U2lnQUJD+/=="}, {"functionCall": {"name": "list", "args": {}, "id": "fc2"}}"#,
             Some("STOP"),
         );
     let server = Server::start_with_prefix(vec![Reply::sse(&s)], "/v1beta");
@@ -374,15 +374,15 @@ fn gemini_sends_declarations_and_keeps_ids_and_signatures() {
     let done = r.unwrap();
     assert_eq!(text, "Miro tus notas.");
     assert_eq!(done.tool_calls.len(), 2);
-    assert_eq!(done.tool_calls[0].name, "buscar");
-    assert_eq!(done.tool_calls[0].arguments, json!({"consulta": "lanzamiento"}));
+    assert_eq!(done.tool_calls[0].name, "search");
+    assert_eq!(done.tool_calls[0].arguments, json!({"query": "lanzamiento"}));
     assert_eq!(done.tool_calls[1].id, "fc2");
     let body = server.request(0).json();
     assert_eq!(
         body["tools"],
         json!([{"functionDeclarations": [
-            {"name": "buscar", "description": "Busca en la libreta.", "parameters": tools()[0].parameters},
-            {"name": "listar", "description": "Lista las páginas.", "parameters": tools()[1].parameters},
+            {"name": "search", "description": "Busca en la libreta.", "parameters": tools()[0].parameters},
+            {"name": "list", "description": "Lista las páginas.", "parameters": tools()[1].parameters},
         ]}])
     );
     assert!(body.get("toolConfig").is_none());
@@ -405,17 +405,17 @@ fn gemini_sends_declarations_and_keeps_ids_and_signatures() {
     assert_eq!(c[1]["parts"][0], json!({"text": "Miro tus notas."}));
     assert_eq!(
         c[1]["parts"][1],
-        json!({"functionCall": {"name": "buscar", "args": {"consulta": "lanzamiento"}, "id": "fc1"}, "thoughtSignature": "U2lnQUJD+/=="})
+        json!({"functionCall": {"name": "search", "args": {"query": "lanzamiento"}, "id": "fc1"}, "thoughtSignature": "U2lnQUJD+/=="})
     );
-    assert_eq!(c[1]["parts"][2], json!({"functionCall": {"name": "listar", "args": {}, "id": "fc2"}}));
+    assert_eq!(c[1]["parts"][2], json!({"functionCall": {"name": "list", "args": {}, "id": "fc2"}}));
     assert_eq!(c[2]["role"], "user");
-    assert_eq!(c[2]["parts"][0], json!({"functionResponse": {"name": "buscar", "id": "fc1", "response": {"result": {"paginas": 2}}}}));
-    assert_eq!(c[2]["parts"][1], json!({"functionResponse": {"name": "listar", "id": "fc2", "response": {"result": "Inicio, Lanzamiento"}}}));
+    assert_eq!(c[2]["parts"][0], json!({"functionResponse": {"name": "search", "id": "fc1", "response": {"result": {"paginas": 2}}}}));
+    assert_eq!(c[2]["parts"][1], json!({"functionResponse": {"name": "list", "id": "fc2", "response": {"result": "Inicio, Lanzamiento"}}}));
 }
 
 #[test]
 fn gemini_calls_without_ids_get_one_that_is_not_sent_back() {
-    let s = g_resp(r#"{"functionCall": {"name": "buscar", "args": {"consulta": "x"}}}, {"functionCall": {"name": "listar"}}"#, Some("STOP"));
+    let s = g_resp(r#"{"functionCall": {"name": "search", "args": {"query": "x"}}}, {"functionCall": {"name": "list"}}"#, Some("STOP"));
     let server = Server::start_with_prefix(vec![Reply::sse(&s)], "/v1beta");
     let p = provider_for(config(ProviderKind::Gemini, &server.base, "gemini-2.0-flash", Some(KEY)));
     let done = run_req(p.as_ref(), &tools_request(), &CancelToken::new()).0.unwrap();
@@ -431,8 +431,8 @@ fn gemini_calls_without_ids_get_one_that_is_not_sent_back() {
     req.messages.push(Message::tool_result(&b.id, "dos"));
     run_req(p.as_ref(), &req, &CancelToken::new()).0.unwrap();
     let c = server.request(0).json()["contents"].clone();
-    assert_eq!(c[1]["parts"][0], json!({"functionCall": {"name": "buscar", "args": {"consulta": "x"}}}));
-    assert_eq!(c[2]["parts"][1], json!({"functionResponse": {"name": "listar", "response": {"result": "dos"}}}));
+    assert_eq!(c[1]["parts"][0], json!({"functionCall": {"name": "search", "args": {"query": "x"}}}));
+    assert_eq!(c[2]["parts"][1], json!({"functionResponse": {"name": "list", "response": {"result": "dos"}}}));
 }
 
 #[test]
@@ -454,7 +454,7 @@ fn gemini_malformed_call() {
 
 #[test]
 fn gemini_cancel_in_the_middle_of_a_turn_with_calls() {
-    let s = g_resp(r#"{"text": "Miro"}"#, None) + &g_resp(r#"{"functionCall": {"name": "buscar", "args": {"consulta": "x"}, "id": "fc1"}}"#, None);
+    let s = g_resp(r#"{"text": "Miro"}"#, None) + &g_resp(r#"{"functionCall": {"name": "search", "args": {"query": "x"}, "id": "fc1"}}"#, None);
     let server = Server::start_with_prefix(vec![Reply::sse(&s).then(End::Stall)], "/v1beta");
     let p = provider_for(config(ProviderKind::Gemini, &server.base, "gemini-test", Some(KEY)));
     assert_cancel_mid_stream_with(p.as_ref(), &server, &tools_request());

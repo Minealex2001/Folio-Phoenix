@@ -3330,6 +3330,8 @@ Used by:
 - thiserror-impl 2.0.21 (<https://github.com/dtolnay/thiserror>)
 - typed-path 0.12.4 (<https://github.com/chipsenkbeil/typed-path>)
 - typed-path 0.13.0 (<https://github.com/chipsenkbeil/typed-path>)
+- unic-langid 0.9.6 (<https://github.com/zbraniecki/unic-locale>)
+- unic-langid-impl 0.9.6 (<https://github.com/zbraniecki/unic-locale>)
 - unicode-ident 1.0.27 (<https://github.com/dtolnay/unicode-ident>)
 - utf8-zero 0.8.1 (<https://github.com/algesten/utf8-zero>)
 - waker-fn 1.2.0 (<https://github.com/smol-rs/waker-fn>)
@@ -3417,6 +3419,46 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
+- azul-core 0.0.22 (<https://github.com/maps4print/azul>)
+- azul-css 0.0.22 (<https://github.com/maps4print/azul>)
+- azul-layout 0.0.22 (<https://github.com/maps4print/azul>)
+- fluent-langneg 0.13.1 (<https://github.com/projectfluent/fluent-langneg-rs>)
+- intl_pluralrules 7.0.2 (<https://github.com/zbraniecki/pluralrules>)
+- objc2-event-kit 0.3.2 (<https://github.com/madsmtm/objc2>)
+- ratex-font 0.1.16 (<https://github.com/erweixin/RaTeX>)
+- ratex-font-loader 0.1.16 (<https://github.com/erweixin/RaTeX>)
+- ratex-katex-fonts 0.1.16 (<https://github.com/erweixin/RaTeX>)
+- ratex-layout 0.1.16 (<https://github.com/erweixin/RaTeX>)
+- ratex-lexer 0.1.16 (<https://github.com/erweixin/RaTeX>)
+- ratex-parser 0.1.16 (<https://github.com/erweixin/RaTeX>)
+- ratex-svg 0.1.16 (<https://github.com/erweixin/RaTeX>)
+- ratex-types 0.1.16 (<https://github.com/erweixin/RaTeX>)
+- ratex-unicode-font 0.1.16 (<https://github.com/erweixin/RaTeX>)
+- taffy 0.10.1 (<https://github.com/DioxusLabs/taffy>)
+
+```text
+MIT License
+
+Copyright (c) <year> <copyright holders>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+Used by:
+
 - bitflags 2.13.2 (<https://github.com/bitflags/bitflags>)
 - log 0.4.35 (<https://github.com/rust-lang/log>)
 - num 0.4.3 (<https://github.com/rust-num/num>)
@@ -3458,44 +3500,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-```
-
-Used by:
-
-- azul-core 0.0.22 (<https://github.com/maps4print/azul>)
-- azul-css 0.0.22 (<https://github.com/maps4print/azul>)
-- azul-layout 0.0.22 (<https://github.com/maps4print/azul>)
-- objc2-event-kit 0.3.2 (<https://github.com/madsmtm/objc2>)
-- ratex-font 0.1.16 (<https://github.com/erweixin/RaTeX>)
-- ratex-font-loader 0.1.16 (<https://github.com/erweixin/RaTeX>)
-- ratex-katex-fonts 0.1.16 (<https://github.com/erweixin/RaTeX>)
-- ratex-layout 0.1.16 (<https://github.com/erweixin/RaTeX>)
-- ratex-lexer 0.1.16 (<https://github.com/erweixin/RaTeX>)
-- ratex-parser 0.1.16 (<https://github.com/erweixin/RaTeX>)
-- ratex-svg 0.1.16 (<https://github.com/erweixin/RaTeX>)
-- ratex-types 0.1.16 (<https://github.com/erweixin/RaTeX>)
-- ratex-unicode-font 0.1.16 (<https://github.com/erweixin/RaTeX>)
-- taffy 0.10.1 (<https://github.com/DioxusLabs/taffy>)
-
-```text
-MIT License
-
-Copyright (c) <year> <copyright holders>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-associated documentation files (the "Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
-following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial
-portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
-LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
-EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
-USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 Used by:
@@ -4677,6 +4681,34 @@ in the Software without restriction, including without limitation the rights
 to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
 furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Used by:
+
+- fluent-bundle 0.16.0 (<https://github.com/projectfluent/fluent-rs>)
+- fluent-syntax 0.12.0 (<https://github.com/projectfluent/fluent-rs>)
+- intl-memoizer 0.5.3 (<https://github.com/projectfluent/fluent-rs>)
+
+```text
+Copyright 2017 Mozilla
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
@@ -11985,6 +12017,92 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+Used by:
+
+- type-map 0.5.1 (<https://github.com/kardeiz/type-map>)
+
+```text
+Copyright (c) 2022 Jacob Brown
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---
+
+Copyright (c) 2017-NOW Actix Team
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```
 
 ### Mozilla Public License 2.0 (MPL-2.0)

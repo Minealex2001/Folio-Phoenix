@@ -4,6 +4,7 @@
 //!
 //! A child module of `calendar_view` (it reads the screen's state directly).
 
+use folio_i18n::tr;
 use folio_core::calendar::series::{self, Scope};
 use folio_core::calendar::{ItemData, OwnEvent, Wall, When, WriteOp};
 use folio_ui::motion::Presence;
@@ -106,8 +107,8 @@ impl CalendarScreen {
                     let data = if occ.is_some() { occurrence_data(&ev.data, start, end) } else { ev.data.clone() };
                     this.show_sheet(Some(ev.id), ev.calendar_id, data, occ, window, cx);
                 }
-                Ok(None) => cx.emit(CalEvent::Error("Ese evento ya no existe.".into())),
-                Err(e) => cx.emit(CalEvent::Error(format!("No se pudo abrir el evento: {e:#}"))),
+                Ok(None) => cx.emit(CalEvent::Error(tr!("cal-edit-gone"))),
+                Err(e) => cx.emit(CalEvent::Error(tr!("cal-edit-open-failed", detail = format!("{e:#}")))),
             });
         })
         .detach();
@@ -128,8 +129,8 @@ impl CalendarScreen {
                     let data = if occ.is_some() { occurrence_data(&it.data, start, end) } else { it.data.clone() };
                     this.show_sheet(Some(it.external_id), src, data, occ, window, cx);
                 }
-                Ok(None) => cx.emit(CalEvent::Error("Ese evento ya no existe.".into())),
-                Err(e) => cx.emit(CalEvent::Error(format!("No se pudo abrir el evento: {e:#}"))),
+                Ok(None) => cx.emit(CalEvent::Error(tr!("cal-edit-gone"))),
+                Err(e) => cx.emit(CalEvent::Error(tr!("cal-edit-open-failed", detail = format!("{e:#}")))),
             });
         })
         .detach();
@@ -142,7 +143,7 @@ impl CalendarScreen {
         }
         let cals = self.target_calendars();
         let Some(cal) = calendar_id.filter(|c| cals.iter().any(|x| &x.id == c)).or_else(|| cals.iter().find(|c| c.visible).or(cals.first()).map(|c| c.id.clone())) else {
-            cx.emit(CalEvent::Error("Crea un calendario propio primero.".into()));
+            cx.emit(CalEvent::Error(tr!("cal-edit-need-calendar")));
             return;
         };
         self.close_detail(cx);
@@ -160,7 +161,7 @@ impl CalendarScreen {
             (None, _) => self.target_calendars(),
         };
         let repeat_note = (id.is_some() && account.as_ref().is_some_and(|s| s.provider == "microsoft"))
-            .then_some("Cada repetición se cambia por separado. La serie, en Outlook.");
+            .then_some(folio_i18n::tr_static!("cal-edit-repeat-note"));
         let one_alarm = self.data.as_ref().map(|d| d.sources.iter().filter(|s| s.provider == "microsoft").map(|s| s.id.clone()).collect()).unwrap_or_default();
         let services = self.data.as_ref().map(|d| d.sources.iter().filter(|s| crate::cal_accounts::writable(s)).map(|s| (s.id.clone(), service_of(&s.provider).to_string())).collect()).unwrap_or_default();
         self.edit.account = if id.is_some() { account.map(|s| s.id) } else { None };
@@ -201,26 +202,26 @@ impl CalendarScreen {
             SheetEvent::Save { id: None, calendar_id, data, .. } if self.account_source(calendar_id).is_some() => {
                 let (src, data) = (calendar_id.clone(), data.clone());
                 self.close_sheet(window, cx);
-                let msg = format!("Evento «{}» creado", data.title);
+                let msg = tr!("cal-edit-created", title = data.title.as_str());
                 self.change_account(src.clone(), msg, move |w| crate::cal_accounts::local_change(w, &src, WriteOp::Create { id: crate::ids::uuid_v4(), data }), cx);
             }
             SheetEvent::Save { id: Some(id), data, occurrence: None, .. } if self.edit.account.is_some() => {
                 let (src, id, data) = (self.edit.account.clone().unwrap_or_default(), id.clone(), data.clone());
                 self.close_sheet(window, cx);
-                let msg = format!("Evento «{}» guardado", data.title);
+                let msg = tr!("cal-edit-saved", title = data.title.as_str());
                 self.change_account(src.clone(), msg, move |w| crate::cal_accounts::local_change(w, &src, WriteOp::Update { id, etag: None, data, scope: Scope::All }), cx);
             }
             SheetEvent::Delete { id, occurrence: None } if self.edit.account.is_some() => {
                 let (src, id) = (self.edit.account.clone().unwrap_or_default(), id.clone());
                 self.close_sheet(window, cx);
-                self.change_account(src.clone(), "Evento eliminado".into(), move |w| crate::cal_accounts::local_change(w, &src, WriteOp::Delete { id, etag: None, scope: Scope::All }), cx);
+                self.change_account(src.clone(), tr!("cal-edit-deleted"), move |w| crate::cal_accounts::local_change(w, &src, WriteOp::Delete { id, etag: None, scope: Scope::All }), cx);
             }
             SheetEvent::Save { id: None, calendar_id, data, .. } => {
                 let ev = OwnEvent { id: format!("ev_{}", crate::ids::uuid_v4()), calendar_id: calendar_id.clone(), data: data.clone() };
                 let (id, title) = (ev.id.clone(), ev.data.title.clone());
                 self.close_sheet(window, cx);
                 self.write_undoable(
-                    format!("Evento «{title}» creado"),
+                    tr!("cal-edit-created", title = title.as_str()),
                     Some(id.clone()),
                     move |w| {
                         cal_data::put_event(w, ev)?;
@@ -232,7 +233,7 @@ impl CalendarScreen {
             SheetEvent::Save { id: Some(id), calendar_id, data, occurrence: None, .. } => {
                 let (cal, data) = (calendar_id.clone(), data.clone());
                 self.close_sheet(window, cx);
-                self.change_event(id.clone(), format!("Evento «{}» guardado", data.title), move |e| Some(OwnEvent { calendar_id: cal, data, ..e.clone() }), cx);
+                self.change_event(id.clone(), tr!("cal-edit-saved", title = data.title.as_str()), move |e| Some(OwnEvent { calendar_id: cal, data, ..e.clone() }), cx);
             }
             SheetEvent::Save { id: Some(id), calendar_id, data, occurrence: Some(occ), rule_changed } => {
                 let account = self.edit.account.clone();
@@ -302,17 +303,17 @@ impl CalendarScreen {
         self.close_sheet(window, cx);
         let (id, msg) = match &p {
             Pending::Save { id, drag: Some((_, msg)), .. } => (id.clone(), msg.clone()),
-            Pending::Save { id, data, .. } => (id.clone(), format!("Evento «{}» guardado", data.title)),
+            Pending::Save { id, data, .. } => (id.clone(), tr!("cal-edit-saved", title = data.title.as_str())),
             Pending::Delete { id, .. } => (id.clone(), String::new()),
         };
         let what = match scope {
-            Scope::One => "esta vez",
-            Scope::Following => "esta y las siguientes",
-            Scope::All => "toda la serie",
+            Scope::One => tr!("cal-edit-scope-one"),
+            Scope::Following => tr!("cal-edit-scope-following"),
+            Scope::All => tr!("cal-edit-scope-all"),
         };
         let message = match &p {
-            Pending::Save { .. } => format!("{msg} · {what}"),
-            Pending::Delete { .. } => format!("Eliminado: {what}"),
+            Pending::Save { .. } => tr!("cal-edit-msg-scope", msg = msg.as_str(), what = what.as_str()),
+            Pending::Delete { .. } => tr!("cal-edit-deleted-scope", what = what.as_str()),
         };
         if let Pending::Save { account: Some(src), .. } | Pending::Delete { account: Some(src), .. } = &p {
             // An account's series: the same split as an own one, sent as changes to the server (a
@@ -394,8 +395,8 @@ impl CalendarScreen {
                     this.ask_scope(Pending::Save { id: it.id.clone(), calendar_id, data, occ, rule_changed: false, account: acct, drag: Some((title, message)) }, cx);
                 }
                 Ok(Some(_)) => this.change_one(&it, acct, start, end, keep_open, message, cx),
-                Ok(None) => cx.emit(CalEvent::Error("Ese evento ya no existe.".into())),
-                Err(e) => cx.emit(CalEvent::Error(format!("No se pudo leer el evento: {e:#}"))),
+                Ok(None) => cx.emit(CalEvent::Error(tr!("cal-edit-gone"))),
+                Err(e) => cx.emit(CalEvent::Error(tr!("cal-edit-read-failed", detail = format!("{e:#}")))),
             });
         })
         .detach();
@@ -426,10 +427,10 @@ impl CalendarScreen {
         let p = self.edit.pending.as_ref()?;
         let (title, rule_changed, delete) = match p {
             Pending::Save { drag: Some((title, _)), .. } => (title.clone(), false, false),
-            Pending::Save { data, rule_changed, .. } => (format!("Guardar «{}»", data.title), *rule_changed, false),
-            Pending::Delete { title, .. } => (if title.is_empty() { "Eliminar el evento".to_string() } else { format!("Eliminar «{title}»") }, false, true),
+            Pending::Save { data, rule_changed, .. } => (tr!("cal-edit-save-title", title = data.title.as_str()), *rule_changed, false),
+            Pending::Delete { title, .. } => (if title.is_empty() { tr!("cal-edit-delete-event") } else { tr!("cal-edit-delete-title", title = title.as_str()) }, false, true),
         };
-        let opt = |id: &'static str, label: &'static str, sub: &'static str, scope: Scope, cx: &mut Context<Self>| {
+        let opt = |id: &'static str, label: String, sub: String, scope: Scope, cx: &mut Context<Self>| {
             let hover = t.surface_hover;
             folio_ui::tap(id)
                 .flex()
@@ -448,13 +449,13 @@ impl CalendarScreen {
         };
         let mut list = div().flex().flex_col().gap(t.space_2);
         if !rule_changed {
-            list = list.child(opt("sc-one", "Solo este", "Las demás veces no cambian.", Scope::One, cx));
+            list = list.child(opt("sc-one", tr!("cal-edit-opt-one"), tr!("cal-edit-opt-one-sub"), Scope::One, cx));
         }
         list = list
-            .child(opt("sc-following", "Este y los siguientes", "Las veces anteriores se quedan como estaban.", Scope::Following, cx))
-            .child(opt("sc-all", "Todos", "Toda la serie, también las veces pasadas.", Scope::All, cx));
+            .child(opt("sc-following", tr!("cal-edit-opt-following"), tr!("cal-edit-opt-following-sub"), Scope::Following, cx))
+            .child(opt("sc-all", tr!("cal-edit-opt-all"), tr!("cal-edit-opt-all-sub"), Scope::All, cx));
         let dlg = Dialog::new(SharedString::from(title))
-            .subtitle(if rule_changed { "Cambiaste la repetición: se aplica desde esta vez o a toda la serie." } else { "Este evento se repite. ¿A qué veces se aplica?" })
+            .subtitle(if rule_changed { tr!("cal-edit-rule-changed") } else { tr!("cal-edit-repeats") })
             .icon(IconName::RefreshCw, delete)
             .width(px(420.))
             .layer(true)
@@ -462,7 +463,7 @@ impl CalendarScreen {
             .epoch(self.edit.scope_presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.cancel_scope(cx)))
             .child(list)
-            .action(Button::new("sc-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.cancel_scope(cx))));
+            .action(Button::new("sc-cancel", tr!("common-cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.cancel_scope(cx))));
         Some(div().absolute().top_0().left_0().size_full().child(dlg).into_any_element())
     }
 }

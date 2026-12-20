@@ -163,7 +163,7 @@ pub fn bytes_progress(done: u64, total: u64) -> String {
     if total == 0 {
         return crate::backups::size_label(done);
     }
-    format!("{} de {} · {} %", crate::backups::size_label(done.min(total)), crate::backups::size_label(total), percent(done, total))
+    folio_i18n::tr!("data-update-bytes-progress", done = crate::backups::size_label(done.min(total)).as_str(), total = crate::backups::size_label(total).as_str(), pct = percent(done, total) as i64)
 }
 
 /// «Folio 0.1.0 · Beta» (the channel this Folio follows), «Folio Nightly 0.1.0-nightly.…»,
@@ -174,8 +174,8 @@ pub fn version_title(display_name: &str, edition: Edition, version: &str, follow
         Edition::Main => {
             let kind = match followed {
                 Channel::Stable | Channel::Beta => followed.label(),
-                Channel::Nightly if version.contains('-') => "Beta",
-                Channel::Nightly => "Estable",
+                Channel::Nightly if version.contains('-') => Channel::Beta.label(),
+                Channel::Nightly => Channel::Stable.label(),
             };
             format!("{display_name} {version} · {kind}")
         }
@@ -186,12 +186,8 @@ pub fn version_title(display_name: &str, edition: Edition, version: &str, follow
 /// The plain warning under the channel selector, when the channel chosen is another installation.
 pub fn channel_note(edition: Edition, channel: Channel) -> Option<&'static str> {
     match (edition, channel) {
-        (Edition::Main | Edition::Dev, Channel::Nightly) => Some(
-            "Nightly se compila cada noche desde el código en desarrollo: puede fallar o perder datos. Se instala aparte, como «Folio Nightly», con sus propias libretas: no toca las de Folio.",
-        ),
-        (Edition::Nightly, Channel::Stable | Channel::Beta) => Some(
-            "Estable y Beta son otra instalación: «Folio» se instala aparte, con sus propias libretas. Folio Nightly sigue aquí con las suyas; no se mezclan.",
-        ),
+        (Edition::Main | Edition::Dev, Channel::Nightly) => Some(folio_i18n::tr_static!("data-update-note-nightly")),
+        (Edition::Nightly, Channel::Stable | Channel::Beta) => Some(folio_i18n::tr_static!("data-update-note-stable")),
         _ => None,
     }
 }
@@ -199,26 +195,23 @@ pub fn channel_note(edition: Edition, channel: Channel) -> Option<&'static str> 
 /// The result of the last check, in a sentence (None when it found something to install).
 pub fn decision_text(d: &Decision, channel: Channel) -> Option<String> {
     match d {
-        Decision::UpToDate => Some(format!("Tienes la última versión del canal {}.", channel.label())),
-        Decision::NothingPublished => Some(format!("El canal {} todavía no tiene ninguna versión publicada.", channel.label())),
-        Decision::WaitForChannel { installed, channel_latest } => Some(format!(
-            "Tienes la {installed}; {ch} está en {channel_latest}. Folio esperará a que {ch} llegue a tu versión; no se instala una más antigua.",
-            ch = channel.label()
-        )),
-        Decision::NoAssetForPlatform { version } => Some(format!("La versión {version} no tiene instalador para este sistema todavía.")),
+        Decision::UpToDate => Some(folio_i18n::tr!("data-update-up-to-date", channel = channel.label())),
+        Decision::NothingPublished => Some(folio_i18n::tr!("data-update-nothing-published", channel = channel.label())),
+        Decision::WaitForChannel { installed, channel_latest } => Some(folio_i18n::tr!("data-update-wait", installed = installed.to_string().as_str(), channel = channel.label(), latest = channel_latest.to_string().as_str())),
+        Decision::NoAssetForPlatform { version } => Some(folio_i18n::tr!("data-update-no-asset", version = version.to_string().as_str())),
         Decision::Available(_) => None,
     }
 }
 
 /// «11 dic 2026» from an RFC 3339 date; the text as it is if it is not one.
 pub fn release_date(s: &str) -> String {
-    const M: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
     let parts: Vec<&str> = s.get(..10).unwrap_or("").split('-').collect();
     if let [y, m, d] = parts[..]
         && let (Ok(y), Ok(m), Ok(d)) = (y.parse::<u32>(), m.parse::<usize>(), d.parse::<u32>())
         && (1..=12).contains(&m)
     {
-        return format!("{d} {} {y}", M[m - 1]);
+        let month = folio_i18n::tr(&format!("common-month-short-{m}"));
+        return folio_i18n::tr!("data-update-release-date", day = d as i64, month = month.as_str(), year = y as i64);
     }
     s.to_string()
 }
@@ -226,12 +219,12 @@ pub fn release_date(s: &str) -> String {
 /// The progress of applying: (sentence, fraction).
 pub fn apply_label(step: Option<ApplyStep>) -> (String, f32) {
     match step {
-        None => ("Preparando…".into(), 0.),
+        None => (folio_i18n::tr!("data-update-preparing"), 0.),
         Some(ApplyStep::BackingUp { done, of }) => {
             let n = of.max(1);
-            (format!("Copia de seguridad de las libretas: {} de {n}…", (done + 1).min(n)), done as f32 / n as f32)
+            (folio_i18n::tr!("data-update-backing-up", n = (done + 1).min(n) as i64, total = n as i64), done as f32 / n as f32)
         }
-        Some(ApplyStep::Installing) => ("Instalando la nueva versión…".into(), 1.),
+        Some(ApplyStep::Installing) => (folio_i18n::tr!("data-update-installing"), 1.),
     }
 }
 
@@ -339,13 +332,13 @@ impl UpdateGlue {
     pub(crate) fn new(data_dir: Option<&Path>) -> Self {
         let updater = data_dir.map(|d| Arc::new(open_updater(d)));
         if let Some(u) = &updater {
-            crate::crash::set_channel(u.channel().label());
+            crate::crash::set_channel(u.channel().id());
             crate::diag::info(
                 "update: updater ready",
                 &[
                     ("app", crate::diag::text(u.identity().display_name)),
                     ("version", crate::diag::text(u.installed().to_string())),
-                    ("channel", crate::diag::text(u.channel().label())),
+                    ("channel", crate::diag::text(u.channel().id())),
                     ("cannot_update", crate::diag::text(u.blocker().map(|b| b.to_string()).unwrap_or_else(|| "-".into()))),
                 ],
             );
@@ -476,7 +469,7 @@ impl FolioApp {
         let Some(u) = self.updater() else { return };
         if let Some((_, to)) = u.state().just_updated {
             crate::diag::info("update: Folio has been updated", &[("to_version", crate::diag::text(&to))]);
-            self.toast_info(format!("Folio se ha actualizado a {to}."), cx);
+            self.toast_info(folio_i18n::tr!("data-update-updated-to", version = to.as_str()), cx);
             self.upd.just_updated = Some(to);
             u.dismiss_just_updated();
         }
@@ -545,7 +538,7 @@ impl FolioApp {
             result: self.upd.decision.as_ref().and_then(|d| decision_text(d, channel)),
             stage,
             install_problem: match u.install_kind() {
-                InstallKind::Unsupported(why) => Some(format!("Esta copia de Folio no puede instalar actualizaciones sola: {why}.")),
+                InstallKind::Unsupported(why) => Some(folio_i18n::tr!("data-update-cant-self-update", why = why.to_string().as_str())),
                 _ => None,
             },
             busy_reason: self.update_busy(cx).reason(),
@@ -577,7 +570,7 @@ impl FolioApp {
         let Some(u) = self.updater() else { return };
         match a {
             UpdateAction::SetChannel(c) => {
-                crate::crash::set_channel(c.label());
+                crate::crash::set_channel(c.id());
                 self.update_set_channel(c, cx)
             }
             UpdateAction::SetAuto(on) => {
@@ -726,7 +719,7 @@ impl FolioApp {
         }
         let busy = self.update_busy(cx);
         if let Some(why) = busy.reason() {
-            self.toast_error(format!("No se puede actualizar ahora: {why}."), cx);
+            self.toast_error(folio_i18n::tr!("data-update-cant-now", why = why), cx);
             return;
         }
         let needs_backup = u.ready_needs_backup();
@@ -746,7 +739,7 @@ impl FolioApp {
         let root = match root {
             Some(r) => r,
             None if needs_backup => {
-                self.toast_error("No se encuentra la carpeta de las copias de seguridad. Elige una en Ajustes › Copias de seguridad antes de actualizar.", cx);
+                self.toast_error(folio_i18n::tr!("data-update-no-backup-folder"), cx);
                 return;
             }
             // Not used: nothing is backed up.
@@ -782,9 +775,9 @@ impl FolioApp {
                     }
                     Ok(Applied::SideInstalled(_)) => {
                         crate::diag::info("update: the other install was left side by side", &[]);
-                        this.toast_info(format!("{side_name} se ha instalado aparte y se ha abierto. Esta copia sigue igual."), cx);
+                        this.toast_info(folio_i18n::tr!("data-update-side-installed", name = side_name), cx);
                     }
-                    Err(UpdateError::Cancelled) => this.toast_info("Actualización cancelada. No se ha instalado nada.", cx),
+                    Err(UpdateError::Cancelled) => this.toast_info(folio_i18n::tr!("data-update-cancelled"), cx),
                     Err(e) => {
                         // The engine logged the cause; this is what the person was told.
                         crate::diag::warn("update: apply error notice shown to the user", &[("error", crate::diag::err(&e))]);

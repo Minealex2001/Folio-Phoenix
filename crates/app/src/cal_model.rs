@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use folio_i18n::tr;
+
 use folio_core::calendar::date::{civil_from_days, days_from_civil, days_in_month, week_start_of, weekday};
 use folio_core::calendar::{self as fc, ItemKind, SyncStatus, Wall};
 use folio_store::{TaskItem, TaskKind};
@@ -170,7 +172,7 @@ pub fn occurrence_items(
     let join = fc::find_join(data.url.as_deref(), &data.location, &data.notes);
     // A place that is only the meeting's address reads as the service, not as a long URL.
     let place = match &join {
-        Some(j) if data.location.trim().trim_matches(['<', '>']) == j.url => format!("Reunión de {}", j.kind.name()),
+        Some(j) if data.location.trim().trim_matches(['<', '>']) == j.url => tr!("cal-model-join-place", kind = j.kind.name()),
         _ => data.location.clone(),
     };
     fc::expand(data, from, to, offset_at)
@@ -269,37 +271,28 @@ pub fn step_anchor(view: View, anchor: i64, dir: i64) -> i64 {
     }
 }
 
-pub const MONTHS: [&str; 12] =
-    ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
-pub const MONTHS_SHORT: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-pub const WEEKDAYS: [&str; 7] = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
-pub const WEEKDAYS_SHORT: [&str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
-
-fn cap(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-}
+pub use crate::clock::{cap, month_names as months, month_names_short as months_short, weekday_names as weekdays, weekday_names_short as weekdays_short};
 
 /// The big title of a view and its small suffix ("Diciembre", "2026").
 pub fn title(view: View, anchor: i64, first_wd: u32) -> (String, String) {
     let (y, m, d) = civil_from_days(anchor);
     match view {
-        View::Month => (cap(MONTHS[m as usize - 1]), y.to_string()),
+        View::Month => (cap(months()[m as usize - 1]), y.to_string()),
         View::Week => {
             let s = week_start(anchor, first_wd);
             let (_, m1, d1) = civil_from_days(s);
             let (y2, m2, d2) = civil_from_days(s + 6);
             let main = if m1 == m2 {
-                format!("{d1} – {d2} de {}", MONTHS[m2 as usize - 1])
+                tr!("cal-model-week-month", d1 = d1, d2 = d2, month = months()[m2 as usize - 1])
             } else {
-                format!("{d1} {} – {d2} {}", MONTHS_SHORT[m1 as usize - 1], MONTHS_SHORT[m2 as usize - 1])
+                tr!("cal-model-range-short", d1 = d1, d2 = d2, m1 = months_short()[m1 as usize - 1], m2 = months_short()[m2 as usize - 1])
             };
             (main, y2.to_string())
         }
-        View::Day => (format!("{} {d} de {}", cap(WEEKDAYS[weekday(anchor) as usize]), MONTHS[m as usize - 1]), y.to_string()),
+        View::Day => (tr!("cal-clock-day-title", weekday = cap(weekdays()[weekday(anchor) as usize]), date = crate::clock::day_month(d as u32, m as u32)), y.to_string()),
         View::Agenda => {
             let (_, m2, d2) = civil_from_days(anchor + AGENDA_DAYS - 1);
-            ("Próximos 14 días".to_string(), format!("{d} {} – {d2} {}", MONTHS_SHORT[m as usize - 1], MONTHS_SHORT[m2 as usize - 1]))
+            (tr!("cal-model-next-14"), tr!("cal-model-range-short", d1 = d, d2 = d2, m1 = months_short()[m as usize - 1], m2 = months_short()[m2 as usize - 1]))
         }
     }
 }
@@ -307,13 +300,13 @@ pub fn title(view: View, anchor: i64, first_wd: u32) -> (String, String) {
 /// "Jueves 10 de diciembre".
 pub fn day_title(day: i64) -> String {
     let (_, m, d) = civil_from_days(day);
-    format!("{} {d} de {}", cap(WEEKDAYS[weekday(day) as usize]), MONTHS[m as usize - 1])
+    tr!("cal-clock-day-title", weekday = cap(weekdays()[weekday(day) as usize]), date = crate::clock::day_month(d as u32, m as u32))
 }
 
 /// "jue 10 dic".
 pub fn day_short(day: i64) -> String {
     let (_, m, d) = civil_from_days(day);
-    format!("{} {d} {}", WEEKDAYS_SHORT[weekday(day) as usize], MONTHS_SHORT[m as usize - 1])
+    tr!("cal-clock-day-short", weekday = weekdays_short()[weekday(day) as usize], day = d, month = months_short()[m as usize - 1])
 }
 
 // ------------------------------------------------------------------ per-day buckets
@@ -447,7 +440,7 @@ pub fn day_of_span(it: &CalItem, day: i64) -> Option<String> {
         return None;
     }
     let (a, b) = it.days();
-    (b > a && (a..=b).contains(&day)).then(|| format!("Día {} de {}", day - a + 1, b - a + 1))
+    (b > a && (a..=b).contains(&day)).then(|| tr!("cal-model-day-of", n = day - a + 1, total = b - a + 1))
 }
 
 // ------------------------------------------------------------------ time grid
@@ -641,7 +634,7 @@ pub fn busy_view(items: &[CalItem]) -> Vec<CalItem> {
             origin: i.origin,
             id: String::new(),
             group: String::new(),
-            title: "Ocupado".into(),
+            title: tr!("cal-model-busy"),
             sub: String::new(),
             start: i.start,
             end: i.end,
@@ -688,13 +681,13 @@ pub fn unpack_error(s: &str) -> (&str, &str) {
 pub fn age_text(age_ms: i64) -> String {
     let m = (age_ms / 60_000).max(0);
     if m < 1 {
-        "hace un momento".into()
+        tr!("cal-model-age-now")
     } else if m < 60 {
-        format!("hace {m} min")
+        tr!("cal-model-age-min", n = m)
     } else if m < 60 * 48 {
-        format!("hace {} h", m / 60)
+        tr!("cal-model-age-hours", n = m / 60)
     } else {
-        format!("hace {} d", m / 1440)
+        tr!("cal-model-age-days", n = m / 1440)
     }
 }
 

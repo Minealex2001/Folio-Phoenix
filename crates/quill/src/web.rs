@@ -1,9 +1,9 @@
-//! Quill's web tools (docs/PLAN_MIGRACION.md, «Quill y la web»): `buscar_web` and `leer_web`. Only their
+//! Quill's web tools (docs/PLAN_MIGRACION.md, «Quill y la web»): `web_search` and `read_web`. Only their
 //! definitions, the line shown while they run and how a long page is cut; the app runs them (`folio-web`) and only
 //! offers them when the user turned the web on in Ajustes › Quill › Web. They are not in the registry
 //! ([`crate::tools::all`]): the MCP server and the Copilot bridge never offer them.
 //!
-//! Both read (never ask). What they return is a `<fuente tipo="web">` ([`crate::prompt::web_block`]) and taints the
+//! Both read (never ask). What they return is a `<source kind="web">` ([`crate::prompt::web_block`]) and taints the
 //! turn ([`crate::tools::Taint::web`]): a change after it always asks.
 
 use folio_llm::{CancelToken, ChatProvider, ChatRequest, LlmError, ToolCall, ToolSpec};
@@ -11,40 +11,40 @@ use folio_llm::{CancelToken, ChatProvider, ChatRequest, LlmError, ToolCall, Tool
 use crate::Source;
 use serde_json::{Value, json};
 
-pub const T_BUSCAR_WEB: &str = "buscar_web";
-pub const T_LEER_WEB: &str = "leer_web";
+pub const T_WEB_SEARCH: &str = "web_search";
+pub const T_READ_WEB: &str = "read_web";
 
-/// Characters of a page given to the model in one `leer_web` call; the rest with `desde`.
+/// Characters of a page given to the model in one `read_web` call; the rest with `from`.
 pub const PAGE_PIECE_CHARS: usize = 12_000;
 
 /// Whether `name` is one of the web tools.
 pub fn is_web(name: &str) -> bool {
-    name == T_BUSCAR_WEB || name == T_LEER_WEB
+    name == T_WEB_SEARCH || name == T_READ_WEB
 }
 
-/// The tools a turn offers: `leer_web` always (once the web is on), `buscar_web` only with a search engine.
+/// The tools a turn offers: `read_web` always (once the web is on), `web_search` only with a search engine.
 pub fn specs(search: bool) -> Vec<ToolSpec> {
     let mut v = Vec::new();
     if search {
         v.push(ToolSpec {
-            name: T_BUSCAR_WEB.into(),
-            description: "Busca en internet con el buscador que eligió el usuario. Devuelve títulos, direcciones y fragmentos; \
-para leer una página entera usa leer_web con su dirección. Úsala solo si la libreta no basta para responder."
+            name: T_WEB_SEARCH.into(),
+            description: "Searches the internet with the search engine the user chose. Returns titles, addresses and snippets; \
+to read a whole page use read_web with its address. Use it only if the notebook is not enough to answer."
                 .into(),
             parameters: json!({"type": "object", "properties": {
-                "consulta": {"type": "string", "description": "Qué buscar, con palabras clave."},
-                "limite": {"type": "integer", "description": "1-10; 6 por defecto."}
-            }, "required": ["consulta"]}),
+                "query": {"type": "string", "description": "What to search for, as keywords."},
+                "limit": {"type": "integer", "description": "1-10; default 6."}
+            }, "required": ["query"]}),
         });
     }
     v.push(ToolSpec {
-        name: T_LEER_WEB.into(),
-        description: "Descarga una página web (http o https) y devuelve su artículo como texto, sin menús ni anuncios. Si es \
-larga devuelve un trozo y dice desde qué carácter seguir. No abre direcciones de este equipo ni de la red local."
+        name: T_READ_WEB.into(),
+        description: "Downloads a web page (http or https) and returns its article as text, without menus or ads. A long page \
+comes in parts and the result says which character to continue from. Addresses of this computer or the local network are not opened."
             .into(),
         parameters: json!({"type": "object", "properties": {
-            "url": {"type": "string", "description": "La dirección completa, con https://."},
-            "desde": {"type": "integer", "description": "Carácter desde el que seguir una página larga (0 = el principio)."}
+            "url": {"type": "string", "description": "The full address, with https://."},
+            "from": {"type": "integer", "description": "Character to continue a long page from (0 = the start)."}
         }, "required": ["url"]}),
     });
     v
@@ -58,30 +58,36 @@ pub fn site(url: &str) -> String {
     host.strip_prefix("www.").unwrap_or(host).to_lowercase()
 }
 
-/// A short Spanish line for the steps in the chat. Only the site of a URL, never its path or query.
+/// A short line, in the interface language, for the steps in the chat. Only the site of a URL, never its path or query.
 pub fn describe_call(call: &ToolCall) -> String {
     let arg = |k: &str| call.arguments.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
     match call.name.as_str() {
-        T_BUSCAR_WEB => {
-            let q: String = arg("consulta").chars().take(SEARCH_LINE_CHARS).collect();
-            format!("{SEARCH_LINE_PREFIX}{q}»")
+        T_WEB_SEARCH => {
+            let q: String = arg("query").chars().take(SEARCH_LINE_CHARS).collect();
+            folio_i18n::tr!("quillcore-web-searching", query = q.as_str())
         }
-        T_LEER_WEB => {
+        T_READ_WEB => {
             let s = site(&arg("url"));
-            if s.is_empty() { "Leyendo una web".into() } else { format!("Leyendo {s}") }
+            if s.is_empty() { folio_i18n::tr!("quillcore-web-reading-page") } else { folio_i18n::tr!("quillcore-web-reading", site = s.as_str()) }
         }
         _ => call.name.clone(),
     }
 }
 
-/// How a `buscar_web` step starts; the query follows, then `»` ([`searched_query`] reads it back).
+/// How a Spanish `web_search` step starts; the query follows, then `»` ([`searched_query`] reads it back, also in
+/// English: «Searching the web for “…”», and in lines stored in either language).
 pub const SEARCH_LINE_PREFIX: &str = "Buscando en la web «";
+const SEARCH_LINE_PREFIX_EN: &str = "Searching the web for “";
 const SEARCH_LINE_CHARS: usize = 120;
 
-/// The query of a `buscar_web` step line (also of a stored one), for «Buscar en <buscador>» (the app opens it in
+/// The query of a `web_search` step line (also of a stored one), for «Buscar en <buscador>» (the app opens it in
 /// the user's browser with the engine chosen in Ajustes › Quill › Web).
 pub fn searched_query(line: &str) -> Option<&str> {
-    line.strip_prefix(SEARCH_LINE_PREFIX)?.strip_suffix('»').map(str::trim).filter(|q| !q.is_empty())
+    let rest = match line.strip_prefix(SEARCH_LINE_PREFIX) {
+        Some(r) => r.strip_suffix('»')?,
+        None => line.strip_prefix(SEARCH_LINE_PREFIX_EN)?.strip_suffix('”')?,
+    };
+    Some(rest.trim()).filter(|q| !q.is_empty())
 }
 
 /// What a separate grounded search found ([`research`]).
@@ -109,7 +115,10 @@ impl Research {
     }
 }
 
-const RESEARCH_PROMPT: &str = "Busca en la web lo necesario para responder a la pregunta del usuario. Resume en español lo que encuentres, con datos concretos, fechas y cifras, sin inventar nada. Si la web no lo dice, dilo.";
+
+/// What [`research`] asks the provider (English: only the model reads it; the summary follows the question's language).
+const RESEARCH_PROMPT: &str = "Search the web for what you need to answer the user's question. Summarize what you find, in the language of \
+the question, with concrete facts, dates and figures, without making anything up. If the web does not say, say so.";
 
 /// The provider's own web search as a request of its own, without tools (Gemini can't search in a request that
 /// also has function tools): its findings become web sources of the turn ([`Research::sources`]).
@@ -196,16 +205,16 @@ mod tests {
 
     #[test]
     fn names_lines_and_pieces() {
-        assert!(is_web(T_LEER_WEB) && is_web(T_BUSCAR_WEB) && !is_web("buscar"));
-        assert!(crate::tools::find(T_LEER_WEB).is_none(), "not in the closed registry");
+        assert!(is_web(T_READ_WEB) && is_web(T_WEB_SEARCH) && !is_web("buscar"));
+        assert!(crate::tools::find(T_READ_WEB).is_none(), "not in the closed registry");
         assert_eq!(specs(false).len(), 1);
         assert_eq!(specs(true).len(), 2);
         assert_eq!(site("https://www.SQLite.org/releaselog?x=1"), "sqlite.org");
         assert_eq!(site("http://user@host.example:8080/a"), "host.example:8080");
         let call = |name: &str, args: Value| ToolCall { id: "c".into(), name: name.into(), raw: args.to_string(), arguments: args, valid_json: true };
-        assert_eq!(describe_call(&call(T_LEER_WEB, json!({"url": "https://sqlite.org/secret/path?q=1"}))), "Leyendo sqlite.org");
-        assert_eq!(describe_call(&call(T_BUSCAR_WEB, json!({"consulta": "SQLite"}))), "Buscando en la web «SQLite»");
-        assert_eq!(crate::tools::describe_call(&call(T_LEER_WEB, json!({"url": "https://a.org"}))), "Leyendo a.org");
+        assert_eq!(describe_call(&call(T_READ_WEB, json!({"url": "https://sqlite.org/secret/path?q=1"}))), "Leyendo sqlite.org");
+        assert_eq!(describe_call(&call(T_WEB_SEARCH, json!({"query": "SQLite"}))), "Buscando en la web «SQLite»");
+        assert_eq!(crate::tools::describe_call(&call(T_READ_WEB, json!({"url": "https://a.org"}))), "Leyendo a.org");
 
         assert_eq!(searched_query("Buscando en la web «SQLite 3.50»"), Some("SQLite 3.50"));
         assert_eq!(searched_query("Leyendo sqlite.org"), None);

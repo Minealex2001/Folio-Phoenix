@@ -3,7 +3,8 @@
 //! stores, and words itself in Spanish. Only what [`super::recur`] can expand is representable; any
 //! other rule reads as `None` and is kept untouched.
 
-use super::date::{MONTHS_ES, WEEKDAYS_ES, civil_from_days, weekday, weekday_ordinal};
+use super::date::{civil_from_days, weekday, weekday_ordinal};
+use folio_i18n::tr;
 use super::recur::{Freq, parse_rrule};
 
 /// How a monthly (or yearly) series picks its day.
@@ -57,28 +58,43 @@ pub enum Preset {
 }
 
 const DAY_CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-const ORDINALS_ES: [&str; 6] = ["", "primer", "segundo", "tercer", "cuarto", "quinto"];
-
-fn ordinal_es(n: i32) -> &'static str {
-    if n == -1 { "último" } else { ORDINALS_ES[(n.clamp(1, 5)) as usize] }
+fn ordinal_es(n: i32) -> String {
+    if n == -1 { tr!("cal-repeat-ord-last") } else { tr(&format!("cal-repeat-ord-{}", n.clamp(1, 5))) }
 }
 
-/// `a, b y c`.
+fn weekday_name(wd: impl Into<i64>) -> String {
+    tr(&format!("common-weekday-{}", wd.into().rem_euclid(7) + 1))
+}
+
+fn month_name(m: impl Into<i64>) -> String {
+    tr(&format!("common-month-{}", m.into().clamp(1, 12)))
+}
+
+/// `a, b y c` / `a, b and c`.
 fn list_es(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
-        [head @ .., last] => format!("{} y {last}", head.join(", ")),
+        [head @ .., last] => tr!("cal-repeat-and", head = head.join(", "), last = last.as_str()),
     }
+}
+
+fn date_text(m: impl Into<i64>, d: impl Into<i64>) -> String {
+    tr!("common-date-day-month", day = d.into(), month = month_name(m))
 }
 
 fn day_text(day: i64, start_day: i64) -> String {
     let (y, m, d) = civil_from_days(day);
-    let mut s = format!("{d} de {}", MONTHS_ES[m as usize - 1]);
     if y != civil_from_days(start_day).0 {
-        s.push_str(&format!(" de {y}"));
+        tr!("common-date-day-month-year", day = d, month = month_name(m), year = y)
+    } else {
+        date_text(m, d)
     }
-    s
+}
+
+/// «Cada semana el jueves» and the like: the head («Cada semana») plus what follows.
+fn on_weekday(head: &str, wd: impl Into<i64>) -> String {
+    tr!("cal-repeat-on-weekday", head = head, weekday = weekday_name(wd))
 }
 
 impl Repeat {
@@ -197,12 +213,13 @@ impl Repeat {
         parts.join(";")
     }
 
-    /// One line in Spanish, as in the mockup: «Cada 2 semanas, lunes y miércoles, hasta el 31 de marzo».
+    /// One line in the interface language, as in the mockup: «Cada 2 semanas, lunes y miércoles, hasta el
+    /// 31 de marzo».
     pub fn summary(&self, start_day: i64) -> String {
         let n = self.interval.max(1);
         let (_, sm, sd) = civil_from_days(start_day);
         let mut s = match self.freq {
-            Freq::Daily => if n == 1 { "Cada día".to_string() } else { format!("Cada {n} días") },
+            Freq::Daily => tr!("cal-repeat-days", n = n),
             Freq::Weekly => {
                 let mut days = self.weekdays.clone();
                 days.sort_unstable();
@@ -211,36 +228,37 @@ impl Repeat {
                     days.push(weekday(start_day));
                 }
                 if n == 1 && days == [0, 1, 2, 3, 4] {
-                    "De lunes a viernes".to_string()
+                    tr!("cal-repeat-weekday-range")
                 } else if n == 1 && days.len() == 7 {
-                    "Cada día".to_string()
+                    tr!("cal-repeat-days", n = 1)
                 } else {
-                    let head = if n == 1 { "Cada semana".to_string() } else { format!("Cada {n} semanas") };
+                    let head = tr!("cal-repeat-weeks", n = n);
                     if days.len() == 1 {
-                        format!("{head} el {}", WEEKDAYS_ES[days[0] as usize % 7])
+                        on_weekday(&head, days[0])
                     } else {
-                        let names: Vec<String> = days.iter().map(|d| WEEKDAYS_ES[*d as usize % 7].to_string()).collect();
-                        format!("{head}, {}", list_es(&names))
+                        let names: Vec<String> = days.iter().map(|d| weekday_name(*d)).collect();
+                        tr!("cal-repeat-on-weekdays", head = head.as_str(), days = list_es(&names))
                     }
                 }
             }
             Freq::Monthly => {
-                let head = if n == 1 { "Cada mes".to_string() } else { format!("Cada {n} meses") };
+                let head = tr!("cal-repeat-months", n = n);
                 match self.month_day {
-                    MonthDay::SameDay => format!("{head} el día {sd}"),
-                    MonthDay::NthWeekday(o, wd) => format!("{head} el {} {}", ordinal_es(o), WEEKDAYS_ES[wd as usize % 7]),
+                    MonthDay::SameDay => tr!("cal-repeat-month-day", head = head.as_str(), day = sd),
+                    MonthDay::NthWeekday(o, wd) => {
+                        tr!("cal-repeat-month-nth", head = head.as_str(), ordinal = ordinal_es(o), weekday = weekday_name(wd))
+                    }
                 }
             }
             Freq::Yearly => {
-                let head = if n == 1 { "Cada año".to_string() } else { format!("Cada {n} años") };
-                format!("{head} el {sd} de {}", MONTHS_ES[sm as usize - 1])
+                let head = tr!("cal-repeat-years", n = n);
+                tr!("cal-repeat-on-date", head = head.as_str(), date = date_text(sm, sd))
             }
         };
         match self.ends {
             Ends::Never => {}
-            Ends::Until(d) => s.push_str(&format!(", hasta el {}", day_text(d, start_day))),
-            Ends::Count(1) => s.push_str(", 1 vez"),
-            Ends::Count(c) => s.push_str(&format!(", {c} veces")),
+            Ends::Until(d) => s = tr!("cal-repeat-until", text = s.as_str(), date = day_text(d, start_day)),
+            Ends::Count(c) => s = tr!("cal-repeat-count", text = s.as_str(), count = c),
         }
         s
     }
@@ -269,15 +287,21 @@ impl Preset {
     /// segundo jueves», …); `Custom` is not in it (the sheet adds «Personalizada…»).
     pub fn menu(start_day: i64) -> Vec<(Preset, String)> {
         let (_, m, d) = civil_from_days(start_day);
-        let wd = WEEKDAYS_ES[weekday(start_day) as usize];
+        let wd = weekday(start_day);
+        let week = tr!("cal-repeat-weeks", n = 1);
+        let month = tr!("cal-repeat-months", n = 1);
+        let year = tr!("cal-repeat-years", n = 1);
         vec![
-            (Preset::None, "No se repite".to_string()),
-            (Preset::Daily, "Cada día".to_string()),
-            (Preset::Weekly, format!("Cada semana el {wd}")),
-            (Preset::Weekdays, "Días laborables (lun–vie)".to_string()),
-            (Preset::MonthlyDay, format!("Cada mes el día {d}")),
-            (Preset::MonthlyNth, format!("Cada mes el {} {wd}", ordinal_es(weekday_ordinal(start_day)))),
-            (Preset::Yearly, format!("Cada año el {d} de {}", MONTHS_ES[m as usize - 1])),
+            (Preset::None, tr!("cal-repeat-none")),
+            (Preset::Daily, tr!("cal-repeat-days", n = 1)),
+            (Preset::Weekly, on_weekday(&week, wd)),
+            (Preset::Weekdays, tr!("cal-repeat-weekdays-menu")),
+            (Preset::MonthlyDay, tr!("cal-repeat-month-day", head = month.as_str(), day = d)),
+            (
+                Preset::MonthlyNth,
+                tr!("cal-repeat-month-nth", head = month.as_str(), ordinal = ordinal_es(weekday_ordinal(start_day)), weekday = weekday_name(wd)),
+            ),
+            (Preset::Yearly, tr!("cal-repeat-on-date", head = year.as_str(), date = date_text(m, d))),
         ]
     }
 

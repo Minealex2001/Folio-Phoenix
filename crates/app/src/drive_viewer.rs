@@ -5,6 +5,7 @@
 //!
 //! The old app showed the picture in a dialog with pinch zoom and no previous / next.
 
+use folio_i18n::tr;
 use folio_ui::motion::{self, Presence};
 use folio_ui::{Icon, IconName, Tokens, tokens};
 use gpui::{
@@ -243,8 +244,8 @@ impl DriveView {
                 .gap(t.space_3)
                 .text_color(faint)
                 .child(Icon::new(IconName::CircleAlert).size(px(40.)).color(faint))
-                .child(div().text_size(t.text_md).text_color(white).child("No se puede mostrar esta imagen"))
-                .child(div().text_size(t.text_sm).child("No está en la libreta o su formato no se puede dibujar."))
+                .child(div().text_size(t.text_md).text_color(white).child(folio_i18n::tr_static!("views-drive-viewer-cant")))
+                .child(div().text_size(t.text_sm).child(folio_i18n::tr_static!("views-drive-viewer-cant-desc")))
                 .into_any_element(),
             _ => div()
                 .size_full()
@@ -303,7 +304,7 @@ impl DriveView {
             .gap(t.space_2)
             .child(Icon::new(IconName::Image).size(t.icon_md).color(faint))
             .child(div().min_w_0().max_w(px(520.)).truncate().text_size(t.text_md).text_color(white).child(SharedString::from(name)))
-            .when(n > 1, |d| d.child(div().text_size(t.text_sm).text_color(faint).child(SharedString::from(format!("{} de {n}", ix + 1)))))
+            .when(n > 1, |d| d.child(div().text_size(t.text_sm).text_color(faint).child(SharedString::from(tr!("views-drive-viewer-pos", n = ix + 1, total = n)))))
             .child(div().flex_1())
             .child(btn("dv-viewer-zout", IconName::Minus, None).on_click(cx.listener(|this, _, _, cx| this.viewer_zoom(1. / ZOOM_STEP, cx))))
             .child(
@@ -320,11 +321,11 @@ impl DriveView {
             )
             .child(btn("dv-viewer-zin", IconName::Plus, None).on_click(cx.listener(|this, _, _, cx| this.viewer_zoom(ZOOM_STEP, cx))))
             .child(div().w(t.space_3))
-            .child(btn("dv-viewer-sys", IconName::ExternalLink, Some("Abrir con el sistema")).on_click(cx.listener({
+            .child(btn("dv-viewer-sys", IconName::ExternalLink, Some(folio_i18n::tr_static!("views-drive-open-system"))).on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.open_with_system(&id, cx)
             })))
-            .child(btn("dv-viewer-save", IconName::Download, Some("Guardar una copia…")).on_click(cx.listener({
+            .child(btn("dv-viewer-save", IconName::Download, Some(folio_i18n::tr_static!("views-drive-save-copy"))).on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.save_entry(&id, cx)
             })))
@@ -337,7 +338,7 @@ impl DriveView {
             .justify_center()
             .text_size(t.text_xs)
             .text_color(faint)
-            .child(if n > 1 { "← → para cambiar de imagen · rueda o + − para ampliar · Esc para cerrar" } else { "Rueda o + − para ampliar · arrastra para moverla · Esc para cerrar" });
+            .child(if n > 1 { folio_i18n::tr_static!("views-drive-viewer-help-many") } else { folio_i18n::tr_static!("views-drive-viewer-help-one") });
 
         let layer = div()
             .id("dv-viewer")

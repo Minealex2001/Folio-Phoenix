@@ -2,13 +2,13 @@
 //! they are named and described to the model. The connection itself is `folio_mcp::client`; the app glues both
 //! (`crates/app/src/quill/ext_mcp.rs`).
 //!
-//! - Name for the model: `<servidor>__<herramienta>`, both sanitized to `[A-Za-z0-9_-]` (OpenAI, Claude, Gemini and
+//! - Name for the model: `<server>__<tool>`, both sanitized to `[A-Za-z0-9_-]` (OpenAI, Claude, Gemini and
 //!   Mistral all accept `^[a-zA-Z0-9_-]{1,64}$`), at most 64 characters, unique in the turn.
 //! - Schema: trimmed to what every provider takes (types, properties, required, items, enum, descriptions, bounds),
 //!   at most [`MAX_SCHEMA_BYTES`]; a tool whose schema is still bigger is offered with a free-form object.
 //! - At most [`MAX_TOOLS`] external tools per turn (the rest are left out, the first ones of each server first):
 //!   every tool costs context, and small models choose worse with many.
-//! - Results: text only, at most [`MAX_RESULT_CHARS`], wrapped in `<datos_externos>` ([`crate::prompt::external_block`]).
+//! - Results: text only, at most [`MAX_RESULT_CHARS`], wrapped in `<external_data>` ([`crate::prompt::external_block`]).
 
 use folio_llm::ToolSpec;
 use serde_json::{Map, Value, json};
@@ -197,7 +197,7 @@ pub fn spec(name: &str, server_label: &str, title: Option<&str>, description: &s
 
 /// The line shown while it runs: «Usando search_issues (Jira)».
 pub fn describe(server_label: &str, tool: &str) -> String {
-    format!("Usando {tool} ({server_label})")
+    folio_i18n::tr!("quillcore-tools-using", tool = tool, server = server_label)
 }
 
 #[cfg(test)]

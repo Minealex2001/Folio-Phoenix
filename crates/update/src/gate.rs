@@ -1,5 +1,6 @@
 //! Before a release that writes a newer notebook format: a backup of every notebook with the backup
-//! engine (`folio_store::backup`), into `<backups>/Antes de actualizar a <version>`. If any backup
+//! engine (`folio_store::backup`), into `<backups>/Antes de actualizar a <version>` (`Before updating to <version>` in an English
+//! installation, see `folio_i18n::names_lang`). If any backup
 //! fails, the update stops there and nothing is installed.
 //!
 //! An encrypted notebook that is not open (no key in memory) is backed up sealed: its files are
@@ -29,7 +30,7 @@ pub fn needs_backup(notebook_format: i64) -> bool {
 
 /// The folder for the backups made before updating to `version`.
 pub fn backup_folder(backups_root: &Path, version: &str) -> PathBuf {
-    backups_root.join(format!("Antes de actualizar a {}", backup::safe_file_stem(version)))
+    backups_root.join(folio_i18n::tr_name!("names-before-update", version = backup::safe_file_stem(version)))
 }
 
 /// Back up every notebook into `out_dir` (created if needed). All or nothing: on the first failure

@@ -57,7 +57,7 @@ impl StdioWire {
     pub fn spawn(command: &str, args: &[String], env: &[(String, Zeroizing<String>)], cwd: Option<&Path>) -> Result<Self, McpError> {
         let command = command.trim();
         if command.is_empty() {
-            return Err(McpError::new(ErrorKind::Spawn, "Falta la orden que arranca el servidor."));
+            return Err(McpError::new(ErrorKind::Spawn, folio_i18n::tr!("net-mcp-no-command")));
         }
         let mut cmd = build_command(command, args);
         for (k, v) in env {
@@ -77,11 +77,11 @@ impl StdioWire {
             );
             e
         }).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => McpError::new(ErrorKind::Spawn, format!("No se encuentra «{command}» en este equipo. Comprueba la orden o instálala.")),
-            std::io::ErrorKind::PermissionDenied => McpError::new(ErrorKind::Spawn, format!("El sistema no deja ejecutar «{command}».")),
-            _ => McpError::new(ErrorKind::Spawn, format!("No se pudo arrancar «{command}».")),
+            std::io::ErrorKind::NotFound => McpError::new(ErrorKind::Spawn, folio_i18n::tr!("net-mcp-cmd-not-found", command = command)),
+            std::io::ErrorKind::PermissionDenied => McpError::new(ErrorKind::Spawn, folio_i18n::tr!("net-mcp-cmd-denied", command = command)),
+            _ => McpError::new(ErrorKind::Spawn, folio_i18n::tr!("net-mcp-cmd-failed", command = command)),
         })?;
-        let stdout = child.stdout.take().ok_or_else(|| McpError::new(ErrorKind::Spawn, "No se pudo leer la salida del servidor."))?;
+        let stdout = child.stdout.take().ok_or_else(|| McpError::new(ErrorKind::Spawn, folio_i18n::tr!("net-mcp-no-output")))?;
         let stdin = child.stdin.take();
         let pid = child.id();
         folio_log::info("mcp: server started", &[("program", folio_log::text(&program)), ("pid", pid.into()), ("args", args.len().into()), ("variables", env.len().into()), ("cwd", cwd.is_some().into()), ("ms", folio_log::since(started))]);
@@ -155,7 +155,7 @@ impl StdioWire {
                     }
                 }
             })
-            .map_err(|_| McpError::new(ErrorKind::Spawn, "No se pudo leer la salida del servidor."))?;
+            .map_err(|_| McpError::new(ErrorKind::Spawn, folio_i18n::tr!("net-mcp-no-output")))?;
         Ok(StdioWire { program, child, stdin, lines })
     }
 
@@ -172,7 +172,7 @@ impl StdioWire {
 }
 
 fn gone() -> McpError {
-    McpError::new(ErrorKind::Transport, "El servidor MCP se cerró.")
+    McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-closed"))
 }
 
 impl Wire for StdioWire {
@@ -182,7 +182,7 @@ impl Wire for StdioWire {
         let until = Instant::now() + timeout;
         loop {
             if cancel() {
-                self.cancel_request(&id, "Cancelado por el usuario");
+                self.cancel_request(&id, "Cancelled by the user");
                 return Err(McpError::cancelled());
             }
             if Instant::now() > until {

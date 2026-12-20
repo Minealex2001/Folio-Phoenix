@@ -101,7 +101,7 @@ pub fn explorer_command(exe: &Path) -> String {
 /// Registry values to write: (subkey under `Software\Classes`, value name (`""` = the default value), data).
 /// As Microsoft's «File Types» page asks, the ProgID is also listed under the extension's `OpenWithProgids`.
 pub fn registry_values(ext: &str, prog_id: &str, exe: &Path) -> Vec<(String, String, String)> {
-    let name = format!("Copia de seguridad de {}", app_name_of(prog_id));
+    let name = folio_i18n::tr!("data-notebooks-assoc-type", app = app_name_of(prog_id));
     vec![
         (ext.to_string(), String::new(), prog_id.to_string()),
         (format!("{ext}\\OpenWithProgids"), prog_id.to_string(), String::new()),
@@ -330,8 +330,9 @@ pub mod linux {
 
     /// The launcher (the same as `tools/linux/folio.desktop`, with this program in `Exec`).
     pub fn desktop_entry(app_name: &str, exec: &str, mime: &str) -> String {
+        let comment = folio_i18n::tr!("data-notebooks-assoc-comment");
         format!(
-            "[Desktop Entry]\nType=Application\nName={app_name}\nComment=Notas, tareas, calendario y reuniones\nExec={exec}\nIcon=folio\nTerminal=false\nCategories=Office;\nMimeType={mime};\nStartupWMClass=folio\n"
+            "[Desktop Entry]\nType=Application\nName={app_name}\nComment={comment}\nExec={exec}\nIcon=folio\nTerminal=false\nCategories=Office;\nMimeType={mime};\nStartupWMClass=folio\n"
         )
     }
 

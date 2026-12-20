@@ -306,9 +306,9 @@ impl IntegrationsView {
             this.update(cx, |this, cx| {
                 this.syncing.remove(&id);
                 match res {
-                    Ok(_) if tell => this.say(format!("Sincronizado: {display} está al día"), IconName::CircleCheck, false, cx),
+                    Ok(_) if tell => this.say(folio_i18n::tr!("cal-integ-synced", name = display.as_str()), IconName::CircleCheck, false, cx),
                     Ok(_) => {}
-                    Err(e) => this.say(format!("No se pudo sincronizar {display}: {e}"), IconName::CircleAlert, true, cx),
+                    Err(e) => this.say(folio_i18n::tr!("cal-integ-sync-failed", name = display.as_str(), err = e.to_string()), IconName::CircleAlert, true, cx),
                 }
                 this.changed(cx);
             })
@@ -350,7 +350,7 @@ impl IntegrationsView {
                 match res {
                     Ok(true) => this.changed(cx),
                     Ok(false) => {}
-                    Err(e) => this.say(format!("No se pudo desconectar la cuenta: {e}"), IconName::CircleAlert, true, cx),
+                    Err(e) => this.say(folio_i18n::tr!("cal-integ-disconnect-failed", err = e.to_string()), IconName::CircleAlert, true, cx),
                 }
                 cx.notify();
             })
@@ -366,7 +366,7 @@ impl IntegrationsView {
             return;
         }
         self.fresh = Some(p.stored.account.id.clone());
-        self.say(format!("{} vuelve a estar conectada", p.stored.account.display), IconName::Undo2, false, cx);
+        self.say(folio_i18n::tr!("cal-integ-reconnected", name = p.stored.account.display.as_str()), IconName::Undo2, false, cx);
     }
 
     // ------------------------------------------------------------ ICS subscriptions
@@ -487,7 +487,7 @@ impl IntegrationsView {
             let opened = task.await;
             this.update(cx, |this, cx| {
                 if !opened {
-                    this.say("Este sistema no tiene una página de privacidad para el calendario", IconName::Info, false, cx);
+                    this.say(folio_i18n::tr_static!("cal-integ-no-privacy"), IconName::Info, false, cx);
                 }
                 cx.notify();
             })
@@ -521,10 +521,10 @@ impl IntegrationsView {
                     .gap(t.space_2)
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(title))
                     .children(system.then(|| {
-                        div().flex().flex_none().items_center().gap(t.space_1).text_size(t.text_xs).text_color(t.text_muted).child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)).child("Solo lectura")
+                        div().flex().flex_none().items_center().gap(t.space_1).text_size(t.text_xs).text_color(t.text_muted).child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)).child(folio_i18n::tr_static!("cal-acct-readonly"))
                     }))
                     .child(
-                        Button::new(SharedString::from(format!("integ-cfg-{id}")), "Configurar")
+                        Button::new(SharedString::from(format!("integ-cfg-{id}")), folio_i18n::tr_static!("cal-integ-configure"))
                             .outline()
                             .sm()
                             .on_click(cx.listener(move |this, _, window, cx| this.open_configure(&cid, window, cx))),
@@ -539,7 +539,7 @@ impl IntegrationsView {
                     .items_center()
                     .gap(t.space_2)
                     .children(detail.clone().map(|d| div().flex_1().min_w_0().text_size(t.text_xs).text_color(t.text_muted).child(d)))
-                    .child(Button::new(SharedString::from(format!("integ-retry-{id}")), "Reintentar").ghost().sm().icon(IconName::RefreshCw).on_click(cx.listener(move |this, _, _, cx| this.sync(rid.clone(), true, cx)))),
+                    .child(Button::new(SharedString::from(format!("integ-retry-{id}")), folio_i18n::tr_static!("cal-integ-retry")).ghost().sm().icon(IconName::RefreshCw).on_click(cx.listener(move |this, _, _, cx| this.sync(rid.clone(), true, cx)))),
             );
         }
         if no_access {
@@ -558,14 +558,14 @@ impl IntegrationsView {
                             .items_center()
                             .gap(t.space_2)
                             .children(privacy_page_offered().then(|| {
-                                Button::new(SharedString::from(format!("integ-privacy-{id}")), "Abrir ajustes de privacidad")
+                                Button::new(SharedString::from(format!("integ-privacy-{id}")), folio_i18n::tr_static!("cal-acct-open-privacy"))
                                     .sm()
                                     .icon(IconName::ExternalLink)
                                     .brand(t.warning)
                                     .on_click(cx.listener(|this, _, _, cx| this.open_privacy(cx)))
                             }))
                             .child(
-                                Button::new(SharedString::from(format!("integ-recheck-{id}")), "Volver a comprobar")
+                                Button::new(SharedString::from(format!("integ-recheck-{id}")), folio_i18n::tr_static!("cal-acct-recheck"))
                                     .outline()
                                     .sm()
                                     .icon(IconName::RefreshCw)
@@ -578,7 +578,7 @@ impl IntegrationsView {
             let rid = id.clone();
             r = r.child(
                 div().child(
-                    Button::new(SharedString::from(format!("integ-reauth-{id}")), "Volver a iniciar sesión")
+                    Button::new(SharedString::from(format!("integ-reauth-{id}")), folio_i18n::tr_static!("cal-acct-sign-in-again"))
                         .sm()
                         .icon(IconName::LogIn)
                         .brand(t.warning)
@@ -604,35 +604,35 @@ impl IntegrationsView {
     fn card(&self, t: &Tokens, provider: &'static str, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let soon = matches!(provider, "google");
         let (name, desc) = match provider {
-            "icloud" => ("iCloud", "Tus calendarios de iCloud (Apple Calendar), con una contraseña de app."),
-            "caldav" => ("CalDAV", "Nextcloud, Fastmail, Radicale y servidores propios."),
-            "microsoft" => ("Microsoft", "Outlook.com, Microsoft 365 y Exchange Online."),
-            "google" => ("Google", "Google Calendar y las cuentas de Google Workspace."),
+            "icloud" => ("iCloud", folio_i18n::tr_static!("cal-integ-icloud-desc")),
+            "caldav" => ("CalDAV", folio_i18n::tr_static!("cal-integ-caldav-desc")),
+            "microsoft" => ("Microsoft", folio_i18n::tr_static!("cal-integ-microsoft-desc")),
+            "google" => ("Google", folio_i18n::tr_static!("cal-integ-google-desc")),
             crate::syscal::PROVIDER => (crate::wording::system_calendar_name(), crate::wording::system_calendar_desc()),
-            _ => ("Suscripciones ICS", "Calendarios de solo lectura a partir de una dirección web."),
+            _ => (folio_i18n::tr_static!("cal-acct-name-ics"), folio_i18n::tr_static!("cal-integ-ics-desc")),
         };
         let pending = self.pending.as_ref().map(|p| p.stored.account.id.clone());
         let accounts: Vec<&AccountRow> = self.rows.iter().filter(|r| r.provider() == provider && Some(r.id()) != pending.as_deref()).collect();
         let bad = accounts.iter().any(|r| r.stored.status != AccountStatus::Ok || matches!(account_health(r, false, 0).0, AcctHealth::Error | AcctHealth::NoAccess));
         let system = crate::syscal::is_system(provider);
         let (chip, mid, foot): (Option<gpui::Div>, Option<AnyElement>, AnyElement) = if soon {
-            let note = if provider == "google" { "Llegará cuando Google apruebe Folio" } else { "Se está preparando el inicio de sesión" };
+            let note = if provider == "google" { folio_i18n::tr_static!("cal-integ-google-soon") } else { folio_i18n::tr_static!("cal-integ-ms-soon") };
             (
-                Some(Self::chip(t, "Próximamente", Some(t.warning))),
+                Some(Self::chip(t, folio_i18n::tr_static!("cal-integ-soon"), Some(t.warning))),
                 None,
                 div()
                     .flex()
                     .items_center()
                     .gap(t.space_2)
                     .child(div().flex_1().min_w_0().text_size(t.text_xs).text_color(t.text_faint).child(note))
-                    .child(Button::new(SharedString::from(format!("integ-conn-{provider}")), "Conectar").outline().sm().disabled(true))
+                    .child(Button::new(SharedString::from(format!("integ-conn-{provider}")), folio_i18n::tr_static!("cal-acct-connect")).outline().sm().disabled(true))
                     .into_any_element(),
             )
         } else if provider == "ics" {
             let n = self.ics.len();
-            let names = if n == 0 { "Sin suscripciones".to_string() } else { self.ics.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(" · ") };
+            let names = if n == 0 { folio_i18n::tr_static!("cal-integ-no-subs").to_string() } else { self.ics.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(" · ") };
             (
-                (n > 0).then(|| Self::chip(t, if n == 1 { "1 suscripción".to_string() } else { format!("{n} suscripciones") }, None)),
+                (n > 0).then(|| Self::chip(t, folio_i18n::tr!("cal-integ-subs", n = n), None)),
                 Some(
                     div()
                         .flex()
@@ -644,10 +644,10 @@ impl IntegrationsView {
                         .border_color(t.border_subtle)
                         .bg(t.surface_sunken)
                         .child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_sm).text_color(if n == 0 { t.text_muted } else { t.text_strong }).child(names))
-                        .child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_muted).child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)).child("Solo lectura"))
+                        .child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_muted).child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)).child(folio_i18n::tr_static!("cal-acct-readonly")))
                         .into_any_element(),
                 ),
-                div().flex().justify_end().child(Button::new("integ-ics", "Gestionar").outline().sm().on_click(cx.listener(|this, _, window, cx| this.open_ics(window, cx)))).into_any_element(),
+                div().flex().justify_end().child(Button::new("integ-ics", folio_i18n::tr_static!("cal-integ-manage")).outline().sm().on_click(cx.listener(|this, _, window, cx| this.open_ics(window, cx)))).into_any_element(),
             )
         } else if !accounts.is_empty() {
             let n = accounts.len();
@@ -655,14 +655,14 @@ impl IntegrationsView {
             for r in &accounts {
                 col = col.child(self.account_row(t, r, cx));
             }
-            let chip = if system { Self::chip(t, "Conectado", Some(t.accent_text)) } else { Self::chip(t, if n == 1 { "1 cuenta".to_string() } else { format!("{n} cuentas") }, None) };
+            let chip = if system { Self::chip(t, folio_i18n::tr_static!("cal-integ-connected"), Some(t.accent_text)) } else { Self::chip(t, folio_i18n::tr!("cal-integ-accounts", n = n), None) };
             // There is one system calendar: nothing to add once it is connected.
             let foot = if system {
                 div().into_any_element()
             } else {
                 div()
                     .child(
-                        Button::new(SharedString::from(format!("integ-add-{provider}")), "Añadir otra cuenta")
+                        Button::new(SharedString::from(format!("integ-add-{provider}")), folio_i18n::tr_static!("cal-integ-add-another"))
                             .ghost()
                             .sm()
                             .icon(IconName::Plus)
@@ -673,13 +673,13 @@ impl IntegrationsView {
             (Some(chip), Some(col.into_any_element()), foot)
         } else {
             (
-                Some(Self::chip(t, "Sin conectar", None)),
+                Some(Self::chip(t, folio_i18n::tr_static!("cal-integ-not-connected"), None)),
                 None,
                 div()
                     .flex()
                     .justify_end()
                     .child(
-                        Button::new(SharedString::from(format!("integ-conn-{provider}")), "Conectar")
+                        Button::new(SharedString::from(format!("integ-conn-{provider}")), folio_i18n::tr_static!("cal-acct-connect"))
                             .primary()
                             .sm()
                             .on_click(cx.listener(move |this, _, window, cx| this.open_connect(provider, window, cx))),
@@ -740,7 +740,7 @@ impl IntegrationsView {
             .shadow(t.shadow_raised())
             .child(Icon::new(IconName::Unlink).size(t.icon_md).color(t.text_muted))
             .child(div().flex_1().min_w_0().text_size(t.text_sm).text_color(t.text_strong).child(if p.stored.account.display == n { format!("{n} desconectado") } else { format!("{n} desconectado: {}", p.stored.account.display) }))
-            .child(Button::new("integ-undo", "Deshacer").outline().sm().icon(IconName::Undo2).on_click(cx.listener(|this, _, _, cx| this.undo_disconnect(cx))));
+            .child(Button::new("integ-undo", folio_i18n::tr_static!("cal-integ-undo")).outline().sm().icon(IconName::Undo2).on_click(cx.listener(|this, _, _, cx| this.undo_disconnect(cx))));
         Some(slide_in(strip, replay_id("integ-undo", p.epoch), t, Edge::Bottom, px(8.), t.motion_slow).into_any_element())
     }
 
@@ -780,8 +780,8 @@ impl IntegrationsView {
             .gap(t.space_2)
             .py(t.space_2)
             .cursor_pointer()
-            .child(div().text_size(t.text_sm).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Más adelante"))
-            .child(div().flex_1().text_size(t.text_xs).text_color(t.text_faint).child(format!("{} servicios · todavía no existen", LATER.len())))
+            .child(div().text_size(t.text_sm).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-integ-later")))
+            .child(div().flex_1().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("cal-integ-later-count", n = LATER.len())))
             .child(chevron)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.later = !this.later;
@@ -809,7 +809,7 @@ impl IntegrationsView {
                     .child(*n);
                 grid = grid.child(stagger(item, replay_id(format!("integ-later-{i}"), self.later_epoch), t, i, Duration::from_millis(30), t.motion_base));
             }
-            col = col.child(grid).child(div().pt(t.space_2).text_size(t.text_xs).text_color(t.text_faint).child("Se verán aquí cuando existan. Ninguno está conectado ni guarda nada."));
+            col = col.child(grid).child(div().pt(t.space_2).text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("cal-integ-later-note")));
         }
         col.into_any_element()
     }
@@ -819,28 +819,28 @@ impl Render for IntegrationsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         if self.ctx.is_none() {
-            return EmptyState::new(IconName::Link, "No hay una libreta abierta")
-                .description("Las cuentas son de cada libreta: abre una para conectar las suyas.")
+            return EmptyState::new(IconName::Link, folio_i18n::tr_static!("cal-integ-no-notebook"))
+                .description(folio_i18n::tr_static!("cal-integ-no-notebook-desc"))
                 .into_any_element();
         }
-        let lead = div().text_size(t.text_sm).text_color(t.text_muted).child("Conecta cuentas para que sus datos aparezcan en Folio. Por ahora, calendarios.");
+        let lead = div().text_size(t.text_sm).text_color(t.text_muted).child(folio_i18n::tr_static!("cal-integ-lead"));
         let vault = Callout::new().tone(CalloutTone::Info).icon(IconName::Lock).child(
             div()
                 .text_size(t.text_sm)
                 .text_color(t.text_secondary)
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Las cuentas son de esta libreta"))
-                .child("Cada libreta conecta las suyas. Si cambias de libreta no verás las de esta, y el acceso no sale de este equipo."),
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-integ-per-notebook")))
+                .child(folio_i18n::tr_static!("cal-integ-per-notebook-desc")),
         );
         let mut col = div().flex().flex_col().gap(t.space_4).child(lead).child(vault);
         if let Some(e) = &self.load_error {
-            col = col.child(Callout::new().tone(CalloutTone::Danger).icon(IconName::CircleAlert).text(format!("No se pudieron leer las cuentas: {e}")));
+            col = col.child(Callout::new().tone(CalloutTone::Danger).icon(IconName::CircleAlert).text(folio_i18n::tr!("cal-integ-read-failed", err = e.to_string())));
         }
         let group_head = div()
             .flex()
             .flex_col()
             .gap(t.space_0_5)
-            .child(div().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Calendarios"))
-            .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Verás sus eventos junto a los tuyos en el calendario."));
+            .child(div().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-integ-calendars")))
+            .child(div().text_size(t.text_xs).text_color(t.text_muted).child(folio_i18n::tr_static!("cal-integ-calendars-desc")));
         let mut grid = div().flex().flex_col().gap(t.space_3);
         if self.loaded {
             // The two read-only kinds share the last row.
@@ -862,11 +862,11 @@ impl Render for IntegrationsView {
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .child(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.text_muted).spin(true))
-                    .child("Leyendo las cuentas…"),
+                    .child(folio_i18n::tr_static!("cal-integ-reading")),
             );
         }
         col = col.child(div().flex().flex_col().gap(t.space_3).child(group_head).child(grid));
         col = col.child(div().h(px(1.)).bg(t.border_subtle)).child(self.later_el(&t, cx));
-        folio_ui::forms::SettingsSection::new("Integraciones").child(col).into_any_element()
+        folio_ui::forms::SettingsSection::new(folio_i18n::tr_static!("cal-integ-title")).child(col).into_any_element()
     }
 }

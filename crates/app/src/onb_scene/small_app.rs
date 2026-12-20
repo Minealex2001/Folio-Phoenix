@@ -44,9 +44,26 @@ pub struct Frame<'a> {
     pub face: bool,
 }
 
-const NAV: [(IconName, &str); 4] = [(IconName::House, "Inicio"), (IconName::SquareCheck, "Tareas"), (IconName::Calendar, "Calendario"), (IconName::Video, "Reuniones")];
-const NOTE: &str = "Cuatro días en abril, sin prisa. Barrios con cuestas, librerías y una tarde entera junto al río.";
-const MARKED: (usize, usize) = (23, 32);
+fn nav_items() -> [(IconName, &'static str); 4] {
+    [
+        (IconName::House, folio_i18n::tr_static!("onb-scene-nav-home")),
+        (IconName::SquareCheck, folio_i18n::tr_static!("onb-scene-nav-tasks")),
+        (IconName::Calendar, folio_i18n::tr_static!("onb-scene-nav-calendar")),
+        (IconName::Video, folio_i18n::tr_static!("onb-scene-nav-meetings")),
+    ]
+}
+
+/// The sample note of the small Folio.
+fn note() -> &'static str {
+    folio_i18n::tr_static!("onb-scene-note")
+}
+
+/// The words of the note the format bar floats under (byte range).
+fn marked() -> (usize, usize) {
+    let words = folio_i18n::tr_static!("onb-scene-note-marked");
+    let at = note().find(words).unwrap_or(0);
+    (at, at + words.len())
+}
 
 impl SmallApp {
     pub fn new() -> Self {
@@ -116,7 +133,7 @@ impl SmallApp {
         let unit = (inner - 6.) / 5.5;
         let mut nav = div().relative().w(p(inner)).h(p(lerp(34., 136., list)));
         let mut x = 0.;
-        for (i, (icon, label)) in NAV.into_iter().enumerate() {
+        for (i, (icon, label)) in nav_items().into_iter().enumerate() {
             let on = i == 0;
             let w = if on { unit * 2.5 } else { unit };
             // In a row the icon is in the middle (with its name, the open one); in a list, at the left.
@@ -142,7 +159,7 @@ impl SmallApp {
             );
             x += w + 2.;
         }
-        let tree = ["Empieza aquí", "Viaje a Lisboa", "Lecturas"].map(|name| {
+        let tree = [folio_i18n::tr_static!("onb-scene-page-start"), folio_i18n::tr_static!("onb-scene-page-trip"), folio_i18n::tr_static!("onb-scene-page-reading")].map(|name| {
             div().flex().items_center().gap(p(8.)).h(p(28.)).px(p(8.)).whitespace_nowrap().child(Icon::new(IconName::FileText).size(p(16.)).color(t.text_secondary)).child(name)
         });
         div()
@@ -177,7 +194,7 @@ impl SmallApp {
                 div()
                     .mt(p(14.))
                     .text_color(t.text_secondary)
-                    .child(div().px(p(8.)).pb(p(4.)).text_size(p(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_faint).child("Notas"))
+                    .child(div().px(p(8.)).pb(p(4.)).text_size(p(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_faint).child(folio_i18n::tr_static!("onb-scene-notes")))
                     .children(tree),
             )
     }
@@ -219,13 +236,13 @@ impl SmallApp {
                                 .line_height(relative(1.1))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.text_strong)
-                                .child("Buenos días"),
+                                .child(folio_i18n::tr_static!("onb-scene-greeting")),
                         )
-                        .child(div().absolute().left(g(22., 28.)).top(g(54., 74.)).w(g(196., 226.)).text_size(g(13., 15.)).child("Hoy tienes 2 tareas. Lo demás puede esperar.")),
+                        .child(div().absolute().left(g(22., 28.)).top(g(54., 74.)).w(g(196., 226.)).text_size(g(13., 15.)).child(folio_i18n::tr_static!("onb-scene-today-summary"))),
                 )
-                .child(div().mt(p(18.)).mb(p(6.)).font_family(titles.clone()).text_size(p(17.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Hoy"))
-                .child(Self::task(k, "Reservar el tren", t))
-                .child(Self::task(k, "Llamar a la librería", t)),
+                .child(div().mt(p(18.)).mb(p(6.)).font_family(titles.clone()).text_size(p(17.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("onb-scene-today")))
+                .child(Self::task(k, folio_i18n::tr_static!("onb-scene-task-train"), t))
+                .child(Self::task(k, folio_i18n::tr_static!("onb-scene-task-bookshop"), t)),
         )
     }
 
@@ -250,9 +267,10 @@ impl SmallApp {
         let down = lerp(26., 60., top);
         // The bar floats under the marked words.
         let m = Measure { family: t.sans.clone(), window };
-        let mark_at = 24. + m.width(&NOTE[..MARKED.0], 14., 400) + m.width(&NOTE[MARKED.0..MARKED.1], 14., 400) / 2.;
+        let (note, marked) = (note(), marked());
+        let mark_at = 24. + m.width(&note[..marked.0], 14., 400) + m.width(&note[marked.0..marked.1], 14., 400) / 2.;
         let text_w = (w - 24. - 84.).min(382.);
-        let text = StyledText::new(NOTE).with_highlights([(MARKED.0..MARKED.1, HighlightStyle { background_color: Some(mix(t.accent, t.bg_content, 0.30)), ..Default::default() })]);
+        let text = StyledText::new(note).with_highlights([(marked.0..marked.1, HighlightStyle { background_color: Some(mix(t.accent, t.bg_content, 0.30)), ..Default::default() })]);
         let bar = div()
             .absolute()
             .top(p(down + 46.8 + 25. + 8. * (1. - float)))
@@ -272,10 +290,10 @@ impl SmallApp {
                     .left(p(24.))
                     .top(p(down))
                     .w(p(w - 24. - 84.))
-                    .child(div().mb(p(10.)).font_family(titles.clone()).text_size(p(32.)).line_height(relative(1.15)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Viaje a Lisboa"))
+                    .child(div().mb(p(10.)).font_family(titles.clone()).text_size(p(32.)).line_height(relative(1.15)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("onb-scene-page-trip")))
                     .child(div().w(p(text_w)).text_size(p(14.)).child(text))
-                    .child(div().mt(p(18.)).mb(p(6.)).font_family(titles.clone()).text_size(p(17.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Por decidir"))
-                    .child(Self::task(k, "Hotel en Alfama o en Graça", t)),
+                    .child(div().mt(p(18.)).mb(p(6.)).font_family(titles.clone()).text_size(p(17.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("onb-scene-to-decide")))
+                    .child(Self::task(k, folio_i18n::tr_static!("onb-scene-task-hotel"), t)),
             )
             .children((float > 0.01).then_some(bar))
             .children((top > 0.01).then(|| {
@@ -331,6 +349,10 @@ mod tests {
 
     #[test]
     fn the_marked_words_are_the_ones_meant() {
-        assert_eq!(&NOTE[MARKED.0..MARKED.1], "sin prisa");
+        let (n, m) = (note(), marked());
+        assert_eq!(&n[m.0..m.1], "sin prisa");
+        let en = folio_i18n::tr_in(folio_i18n::Lang::En, "onb-scene-note", None);
+        let words = folio_i18n::tr_in(folio_i18n::Lang::En, "onb-scene-note-marked", None);
+        assert!(en.contains(&words));
     }
 }

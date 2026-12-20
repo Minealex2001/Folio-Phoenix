@@ -70,11 +70,11 @@ impl BookmarkType {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Important => "Importante",
-            Self::Decision => "Decisión",
-            Self::ActionItem => "Acción",
-            Self::Question => "Pregunta",
-            Self::Note => "Nota",
+            Self::Important => folio_i18n::tr_static!("meet-bm-important"),
+            Self::Decision => folio_i18n::tr_static!("meet-bm-decision"),
+            Self::ActionItem => folio_i18n::tr_static!("meet-bm-action"),
+            Self::Question => folio_i18n::tr_static!("meet-bm-question"),
+            Self::Note => folio_i18n::tr_static!("meet-bm-note"),
         }
     }
 }
@@ -1000,34 +1000,34 @@ pub fn export_markdown(title: &str, when: Option<&str>, m: &Meeting) -> String {
     }
     let at = |ms: Option<i64>| ms.map(|t| format!(" ({})", clock(t))).unwrap_or_default();
     if !m.summary.narrative.is_empty() {
-        o.extend(["### Resumen".into(), String::new(), m.summary.narrative.clone(), String::new()]);
+        o.extend([format!("### {}", folio_i18n::tr!("meet-export-summary")), String::new(), m.summary.narrative.clone(), String::new()]);
     }
     if !m.summary.key_points.is_empty() {
-        o.push("### Puntos clave".into());
+        o.push(format!("### {}", folio_i18n::tr!("meet-export-key-points")));
         o.extend(m.summary.key_points.iter().map(|k| format!("- {k}")));
         o.push(String::new());
     }
     if !m.summary.decisions.is_empty() {
-        o.push("### Decisiones".into());
+        o.push(format!("### {}", folio_i18n::tr!("meet-export-decisions")));
         o.extend(m.summary.decisions.iter().map(|d| format!("- {}{}", d.text, at(d.at_ms))));
         o.push(String::new());
     }
     if !m.summary.actions.is_empty() {
-        o.push("### Acciones".into());
+        o.push(format!("### {}", folio_i18n::tr!("meet-export-actions")));
         for a in &m.summary.actions {
             let mut extra = String::new();
             if let Some(w) = &a.assignee {
                 extra += &format!(" @{w}");
             }
             if let Some(d) = &a.due {
-                extra += &format!(" (para {d})");
+                extra += &format!(" ({})", folio_i18n::tr!("meet-export-due", date = d.as_str()));
             }
             o.push(format!("- [{}] {}{extra}", if a.task_block_id.is_some() { 'x' } else { ' ' }, a.title));
         }
         o.push(String::new());
     }
     if !m.bookmarks.is_empty() {
-        o.push("### Marcadores".into());
+        o.push(format!("### {}", folio_i18n::tr!("meet-export-markers")));
         for b in &m.bookmarks {
             let label = if b.label.is_empty() { String::new() } else { format!(" — {}", b.label) };
             o.push(format!("- {} · {}{label}", clock(b.at_ms), b.kind.label()));
@@ -1035,7 +1035,7 @@ pub fn export_markdown(title: &str, when: Option<&str>, m: &Meeting) -> String {
         o.push(String::new());
     }
     if !m.segments.is_empty() {
-        o.push("### Transcripción".into());
+        o.push(format!("### {}", folio_i18n::tr!("meet-export-transcript")));
         o.push(String::new());
         for s in &m.segments {
             let t = s.start_ms.map(|t| format!("[{}] ", clock(t))).unwrap_or_default();

@@ -1,6 +1,6 @@
 //! Crash reports, kept on this computer. Nothing here sends anything: there is no Folio server.
 //!
-//! * At start ([`init`]) Folio writes a session marker (`logs/sesion.json`); a clean exit ([`clean_exit`])
+//! * At start ([`init`]) Folio writes a session marker (`logs/sesion.json`, `session.json` in an English installation); a clean exit ([`clean_exit`])
 //!   removes it. A marker left from the previous run means that run did not end cleanly.
 //! * The panic hook writes a report file (`informes/fallo-<fecha>.txt`) with the version, channel, system,
 //!   GPU, the panic message and backtrace and the last lines of the log, all scrubbed ([`crate::diag::scrub`]),
@@ -12,7 +12,7 @@
 //!   offers it there and then with «Informes de fallo» on. The same error (same kind, message and place) is
 //!   written once per run, and at most [`MAX_LIVE`] reports per run.
 //! * On the next start, [`Startup::offer`] is the report of a panic that ended the previous run, once: it is
-//!   marked as seen (`informes/vistos.json`) as soon as it is offered or the user chose not to be asked.
+//!   marked as seen (`informes/vistos.json`, `reports/seen.json` in English) as soon as it is offered or the user chose not to be asked.
 //!   A run that ended without a panic (killed, a native crash, the system shutting down) leaves a report too
 //!   but is not offered: a logout would read as a crash.
 //!
@@ -27,10 +27,15 @@ use serde_json::{Value, json};
 
 use crate::diag::{self, Level};
 
-pub const REPORTS_DIR: &str = "informes";
 pub const LOGS_DIR: &str = "logs";
-const SESSION_FILE: &str = "sesion.json";
-const SEEN_FILE: &str = "vistos.json";
+/// The run marker in `logs/`, named in the installation's language (`folio_i18n::names_lang`).
+fn session_file() -> &'static str {
+    if matches!(folio_i18n::names_lang(), folio_i18n::Lang::Es) { "sesion.json" } else { "session.json" }
+}
+/// The reports already offered, in the reports folder; named like [`session_file`].
+fn seen_file() -> &'static str {
+    if matches!(folio_i18n::names_lang(), folio_i18n::Lang::Es) { "vistos.json" } else { "seen.json" }
+}
 /// Reports older than the newest this many are deleted at start.
 const KEEP_REPORTS: usize = 20;
 /// Log lines at the end of a report.
@@ -52,22 +57,39 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The start of the report's file name, in the installation's language (`folio_i18n::names_lang`).
+    /// Plain words, not Fluent: the panic hook calls this.
     fn key(self) -> &'static str {
+        self.key_in(folio_i18n::names_lang())
+    }
+    fn key_in(self, lang: folio_i18n::Lang) -> &'static str {
+        let es = matches!(lang, folio_i18n::Lang::Es);
         match self {
-            Kind::Panic => "fallo",
-            Kind::Unclean => "cierre",
-            Kind::Worker => "reuniones",
+            Kind::Panic => if es { "fallo" } else { "crash" },
+            Kind::Unclean => if es { "cierre" } else { "unclean-exit" },
+            Kind::Worker => if es { "reuniones" } else { "meetings" },
             Kind::Error => "error",
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             // Written when it happens, before anyone knows whether Folio survives it.
-            Kind::Panic => "Error interno de Folio",
-            Kind::Unclean => "Folio no se cerró bien la última vez",
-            Kind::Worker => "El motor de reuniones se cerró solo",
-            Kind::Error => "Folio tuvo un error y siguió abierto",
+            Kind::Panic => folio_i18n::tr_static!("data-crash-kind-panic"),
+            Kind::Unclean => folio_i18n::tr_static!("data-crash-kind-unclean"),
+            Kind::Worker => folio_i18n::tr_static!("data-crash-kind-worker"),
+            Kind::Error => folio_i18n::tr_static!("data-crash-kind-error"),
         }
+    }
+
+    /// [`Kind::label`] in Spanish: the text of a report is Spanish whatever the interface language.
+    pub fn label_es(self) -> String {
+        let id = match self {
+            Kind::Panic => "data-crash-kind-panic",
+            Kind::Unclean => "data-crash-kind-unclean",
+            Kind::Worker => "data-crash-kind-worker",
+            Kind::Error => "data-crash-kind-error",
+        };
+        folio_i18n::tr_in(folio_i18n::Lang::Es, id, None)
     }
 }
 
@@ -103,7 +125,7 @@ impl Facts {
         Self {
             version: env!("CARGO_PKG_VERSION").to_string(),
             edition: id.display_name,
-            channel: id.default_channel.label(),
+            channel: id.default_channel.id(),
             system: system_description(),
         }
     }
@@ -157,7 +179,9 @@ pub fn logs_dir(data: &Path) -> PathBuf {
 }
 
 pub fn reports_dir(data: &Path) -> PathBuf {
-    data.join(REPORTS_DIR)
+    // `informes` or `reports`, by the installation's language (`folio_i18n::names_lang`). Plain words,
+    // not Fluent: the panic hook calls this.
+    data.join(if matches!(folio_i18n::names_lang(), folio_i18n::Lang::Es) { "informes" } else { "reports" })
 }
 
 /// Start the log, look at how the previous run ended, write this run's marker and install the panic
@@ -185,7 +209,7 @@ pub fn init(data: &Path) -> Startup {
     }
     prune(data);
     let _ = std::fs::create_dir_all(&logs);
-    let _ = std::fs::write(logs.join(SESSION_FILE), json!({"inicio": now, "version": facts.version}).to_string());
+    let _ = std::fs::write(logs.join(session_file()), json!({"inicio": now, "version": facts.version}).to_string());
     diag::info("startup: session", &[("version", env!("CARGO_PKG_VERSION").into()), ("edition", facts.edition.into()), ("channel", facts.channel.into())]);
     let _ = state().set(State { data: data.to_path_buf(), facts });
     if let Ok(mut p) = pending().lock() {
@@ -235,7 +259,7 @@ pub fn set_channel(label: &'static str) {
 pub fn clean_exit() {
     let Some(s) = state().get() else { return };
     diag::info("shutdown: clean exit", &[]);
-    let _ = std::fs::remove_file(logs_dir(&s.data).join(SESSION_FILE));
+    let _ = std::fs::remove_file(logs_dir(&s.data).join(session_file()));
 }
 
 /// The meeting worker stopped by itself during a session (`times` in the last two minutes).
@@ -302,7 +326,7 @@ fn current_gpu() -> String {
 }
 
 fn read_session(logs: &Path) -> Option<i64> {
-    let b = std::fs::read(logs.join(SESSION_FILE)).ok()?;
+    let b = std::fs::read(logs.join(session_file())).ok()?;
     let v: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
     Some(v.get("inicio").and_then(Value::as_i64).unwrap_or(0))
 }
@@ -383,7 +407,7 @@ fn trim_backtrace(bt: &str) -> String {
 pub fn compose(f: &Facts, gpu: &str, kind: Kind, at_ms: i64, extra: Option<&str>, tail: &[String]) -> String {
     let mut s = String::new();
     s.push_str("Informe de fallo de Folio\n");
-    s.push_str(&format!("Qué pasó: {}\n", kind.label()));
+    s.push_str(&format!("Qué pasó: {}\n", kind.label_es()));
     s.push_str(&format!("Fecha (UTC): {}\n", diag::utc_stamp(at_ms)));
     s.push_str(&format!("Versión: {} ({})\n", f.version, f.edition));
     s.push_str(&format!("Canal: {}\n", f.channel));
@@ -416,7 +440,10 @@ fn write_report(data: &Path, kind: Kind, at_ms: i64, text: &str) -> std::io::Res
 }
 
 fn kind_of(name: &str) -> Option<Kind> {
-    [Kind::Panic, Kind::Unclean, Kind::Worker, Kind::Error].into_iter().find(|k| name.starts_with(&format!("{}-", k.key())))
+    // Either language: the file names only depend on the installation, but reading both costs nothing.
+    [Kind::Panic, Kind::Unclean, Kind::Worker, Kind::Error]
+        .into_iter()
+        .find(|k| folio_i18n::Lang::ALL.iter().any(|l| name.starts_with(&format!("{}-", k.key_in(*l)))))
 }
 
 /// `YYYY-MM-DDTHH-MM-SS-mmmZ` back to milliseconds.
@@ -456,7 +483,7 @@ pub fn latest(data: &Path) -> Option<Report> {
 }
 
 fn seen_ids(data: &Path) -> Vec<String> {
-    std::fs::read(reports_dir(data).join(SEEN_FILE))
+    std::fs::read(reports_dir(data).join(seen_file()))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()))
@@ -472,7 +499,7 @@ pub fn mark_seen(data: &Path, id: &str) {
     let keep = seen.len().saturating_sub(100);
     let dir = reports_dir(data);
     let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join(SEEN_FILE), Value::from(seen[keep..].to_vec()).to_string());
+    let _ = std::fs::write(dir.join(seen_file()), Value::from(seen[keep..].to_vec()).to_string());
 }
 
 /// Keep the newest [`KEEP_REPORTS`].
@@ -612,7 +639,7 @@ mod tests {
         // A run that panicked: its marker is still there and a panic report was written after it started.
         let logs = logs_dir(data);
         std::fs::create_dir_all(&logs).unwrap();
-        std::fs::write(logs.join(SESSION_FILE), r#"{"inicio": 1000}"#).unwrap();
+        std::fs::write(logs.join(session_file()), r#"{"inicio": 1000}"#).unwrap();
         let p = write_report(data, Kind::Panic, 5000, "informe").unwrap();
         write_report(data, Kind::Worker, 3000, "motor").unwrap();
         assert_eq!(read_session(&logs), Some(1000));

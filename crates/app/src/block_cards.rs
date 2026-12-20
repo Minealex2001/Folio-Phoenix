@@ -2,6 +2,7 @@
 //! equation, breadcrumb and table of contents, plus the honest placeholder for kinds that are
 //! still to come (kanban, canvas, ...). `blocks.rs` calls [`render`] for every `Kind::Other`.
 
+use folio_i18n::tr;
 use gpui::{AnimationExt as _, AnyElement, IntoElement, MouseButton, ObjectFit, ParentElement, SharedString, Styled, div, prelude::*, px};
 
 use folio_ui::{Icon, IconName};
@@ -123,7 +124,7 @@ pub fn placeholder(name: &str, theme: &Theme) -> AnyElement {
 fn placeholder_for(name: &str, block: Option<&DocBlock>, theme: &Theme) -> AnyElement {
     use folio_core::extensions::Fallback;
     let desc = crate::slash::registry().block_type(name);
-    let note = if desc.is_some() { "· se abrirá en una versión posterior" } else { "· no está disponible; sus datos se conservan" };
+    let note = if desc.is_some() { tr!("editor-blocks-card-placeholder-later") } else { tr!("editor-blocks-card-placeholder-missing") };
     let text = block
         .filter(|_| desc.is_some_and(|d| d.fallback == Fallback::PlainText))
         .map(|b| b.source.trim().to_string())
@@ -234,7 +235,7 @@ fn bookmark(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: Option<&KindUi
                 page.update(cx, |p, cx| p.open_address_popover(uid, at, window, cx)).ok();
             })
             .child(icon_tile(IconName::Link, theme))
-            .child(div().child("Marcador sin dirección: haz clic para escribirla"))
+            .child(div().child(tr!("editor-blocks-card-bookmark-empty-click")))
             .on_mouse_down(MouseButton::Right, menu_handler(rc, uid))
             .into_any_element();
     }
@@ -305,11 +306,11 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
             .border_dashed()
             .child(icon_tile(kind_icon(kind, ""), theme))
             .child(div().flex_1().min_w_0().truncate().child(match kind {
-                "audio" => "Sin audio",
-                "video" => "Sin vídeo",
-                _ => "Sin archivo",
+                "audio" => tr!("editor-blocks-card-no-audio"),
+                "video" => tr!("editor-blocks-card-no-video"),
+                _ => tr!("editor-blocks-card-no-file"),
             }))
-            .child(button(("file-pick", ix), "Elegir archivo…", IconName::Paperclip, true, theme).on_click(move |_, window, cx| {
+            .child(button(("file-pick", ix), folio_i18n::tr_static!("editor-blocks-card-choose-file"), IconName::Paperclip, true, theme).on_click(move |_, window, cx| {
                 page.update(cx, |p, cx| p.pick_file_for(kind, Some(uid), window, cx)).ok();
             }))
             .into_any_element();
@@ -328,7 +329,7 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
             }
             (nm, parts.join(" · "), false)
         }
-        Some(FileState::Missing) => (shown, "No está en la libreta".to_string(), true),
+        Some(FileState::Missing) => (shown, tr!("editor-blocks-card-not-in-notebook"), true),
         _ => (shown, String::new(), false),
     };
     let nm = if nm.is_empty() { file_block::name_of(url) } else { nm };
@@ -337,8 +338,8 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
         detail = if detail.is_empty() { file_block::clock(d) } else { format!("{} · {detail}", file_block::clock(d)) };
     }
     let (open_label, open_icon) = match kind {
-        "audio" | "video" => ("Abrir en reproductor", IconName::Play),
-        _ => ("Abrir", IconName::ExternalLink),
+        "audio" | "video" => (folio_i18n::tr_static!("editor-blocks-card-open-player"), IconName::Play),
+        _ => (folio_i18n::tr_static!("editor-blocks-open"), IconName::ExternalLink),
     };
     let (p1, p2, p3) = (rc.page.clone(), rc.page.clone(), rc.page.clone());
     shell(theme, ("file", ix))
@@ -363,12 +364,12 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
             d.child(button(("file-open", ix), open_label, open_icon, true, theme).on_click(move |_, _, cx| {
                 p1.update(cx, |p, cx| p.open_file_block(uid, cx)).ok();
             }))
-            .child(button(("file-save", ix), "Guardar como…", IconName::Download, false, theme).on_click(move |_, _, cx| {
+            .child(button(("file-save", ix), folio_i18n::tr_static!("editor-blocks-save-as"), IconName::Download, false, theme).on_click(move |_, _, cx| {
                 p2.update(cx, |p, cx| p.save_file_block(uid, cx)).ok();
             }))
         })
         .when(missing, |d| {
-            d.child(button(("file-pick", ix), "Elegir otro…", IconName::Paperclip, false, theme).on_click(move |_, window, cx| {
+            d.child(button(("file-pick", ix), folio_i18n::tr_static!("editor-blocks-card-choose-other"), IconName::Paperclip, false, theme).on_click(move |_, window, cx| {
                 p3.update(cx, |p, cx| p.pick_file_for(kind, Some(uid), window, cx)).ok();
             }))
         })
@@ -430,7 +431,7 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
                 page.update(cx, |p, cx| p.open_address_popover(uid, at, window, cx)).ok();
             })
             .child(icon_tile(icon, theme))
-            .child(div().flex_1().min_w_0().truncate().child("Sin dirección: haz clic para escribirla"))
+            .child(div().flex_1().min_w_0().truncate().child(tr!("editor-blocks-card-embed-no-address")))
             .into_any_element();
     }
     let openable = crate::attach::is_http_url(&url);
@@ -480,30 +481,30 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
             .into_any_element()
     };
     if !openable {
-        return text_card(CARD_H, fallback_title, vec![host.clone().unwrap_or_else(|| "Solo se abren direcciones http y https".into())], None);
+        return text_card(CARD_H, fallback_title, vec![host.clone().unwrap_or_else(|| tr!("editor-blocks-card-embed-http-only"))], None);
     }
     match ep::state(&url) {
         // Nothing was asked of the site: remote content is off and this card was not allowed.
         None => {
             let u = url.clone();
-            let btn = button(("embed-load", ix), "Cargar vista previa", IconName::Download, true, theme).on_click(move |_, _, cx| {
+            let btn = button(("embed-load", ix), folio_i18n::tr_static!("editor-blocks-card-embed-load"), IconName::Download, true, theme).on_click(move |_, _, cx| {
                 let u = u.clone();
                 page.update(cx, |p, cx| p.allow_embed(u, cx)).ok();
             });
             text_card(
                 ep::TEXT_H,
                 fallback_title,
-                vec![host.clone().unwrap_or_default(), format!("Se conectará a {} para cargar la vista previa", host.as_deref().unwrap_or("el sitio"))],
+                vec![host.clone().unwrap_or_default(), tr!("editor-blocks-card-embed-will-connect", host = host.clone().unwrap_or_else(|| tr!("editor-blocks-card-embed-the-site")))],
                 Some(btn),
             )
         }
         Some(State::Failed) => {
             let u = url.clone();
-            let btn = button(("embed-retry", ix), "Reintentar", IconName::RefreshCw, false, theme).on_click(move |_, _, cx| {
+            let btn = button(("embed-retry", ix), folio_i18n::tr_static!("editor-blocks-card-embed-retry"), IconName::RefreshCw, false, theme).on_click(move |_, _, cx| {
                 let u = u.clone();
                 page.update(cx, |p, cx| p.retry_embed(u, cx)).ok();
             });
-            text_card(ep::COMPACT_H, fallback_title, vec!["No se pudo cargar la vista previa".into()], Some(btn))
+            text_card(ep::COMPACT_H, fallback_title, vec![tr!("editor-blocks-card-embed-failed")], Some(btn))
         }
         Some(State::Loading) => {
             let bar = |w: f32, h: f32| div().w(px(w)).max_w_full().h(px(h)).rounded(px(4.)).bg(theme.divider);
@@ -627,7 +628,7 @@ fn child_page(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
     let entry = rc.dir.as_ref().and_then(|d| d.get(&id));
     let (title, emoji, exists) = match entry {
         Some(e) => (e.display_title().to_string(), e.emoji.clone(), true),
-        None => ("Página no encontrada".to_string(), None, false),
+        None => (tr!("editor-blocks-card-page-not-found"), None, false),
     };
     let page = rc.page.clone();
     shell(theme, ("child", ix))
@@ -659,7 +660,7 @@ fn breadcrumb(rc: &RowCtx<'_>, theme: &Theme, ui: Option<&KindUi>) -> AnyElement
     let mut row = div().w_full().my(px(4.)).h(px(28.)).flex().items_center().gap(px(4.)).text_size(theme.small_size).text_color(theme.text_muted);
     let crumbs = ui.map(|u| u.crumbs.as_slice()).unwrap_or(&[]);
     if crumbs.is_empty() {
-        row = row.text_color(theme.text_faint).child("Esta página no tiene páginas superiores");
+        row = row.text_color(theme.text_faint).child(tr!("editor-blocks-card-crumb-none"));
     }
     for (n, (id, label)) in crumbs.iter().enumerate() {
         let (page, id) = (rc.page.clone(), id.clone());
@@ -700,9 +701,9 @@ fn toc(rc: &RowCtx<'_>, theme: &Theme, ui: Option<&KindUi>) -> AnyElement {
         .border_color(theme.border)
         .text_size(theme.small_size)
         .text_color(theme.text_muted);
-    col = col.child(div().text_color(theme.text_faint).child("Contenido"));
+    col = col.child(div().text_color(theme.text_faint).child(tr!("editor-blocks-card-toc-title")));
     if items.is_empty() {
-        col = col.child(div().text_color(theme.text_faint).child("Esta página aún no tiene títulos"));
+        col = col.child(div().text_color(theme.text_faint).child(tr!("editor-blocks-card-toc-empty")));
     }
     for (n, (level, id, title)) in items.iter().enumerate().take(40) {
         let (page, id) = (rc.page.clone(), id.clone());

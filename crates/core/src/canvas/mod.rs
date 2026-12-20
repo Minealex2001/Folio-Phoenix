@@ -22,6 +22,7 @@ pub use geom::{Camera, EdgePath, Rect, MAX_SCALE, MIN_SCALE};
 pub use svg::{SvgStyle, to_svg};
 pub use templates::{Template, template};
 
+use folio_i18n::tr;
 use serde_json::{Map, Number, Value};
 
 /// What a node is.
@@ -107,10 +108,10 @@ impl ShapeType {
     /// Spanish name (menus).
     pub fn label(&self) -> &'static str {
         match self {
-            ShapeType::Ellipse => "Elipse",
-            ShapeType::Diamond => "Rombo",
-            ShapeType::Triangle => "Triángulo",
-            _ => "Rectángulo",
+            ShapeType::Ellipse => folio_i18n::tr_static!("views-canvas-shape-ellipse"),
+            ShapeType::Diamond => folio_i18n::tr_static!("views-canvas-shape-diamond"),
+            ShapeType::Triangle => folio_i18n::tr_static!("views-canvas-shape-triangle"),
+            _ => folio_i18n::tr_static!("views-canvas-shape-rectangle"),
         }
     }
 }
@@ -147,10 +148,10 @@ impl EdgeStyle {
     }
     pub fn label(&self) -> &'static str {
         match self {
-            EdgeStyle::Straight => "Recta",
-            EdgeStyle::Curve => "Curva",
-            EdgeStyle::Bezier => "Bézier",
-            _ => "Flecha",
+            EdgeStyle::Straight => folio_i18n::tr_static!("views-canvas-edge-straight"),
+            EdgeStyle::Curve => folio_i18n::tr_static!("views-canvas-edge-curve"),
+            EdgeStyle::Bezier => folio_i18n::tr_static!("views-canvas-edge-bezier"),
+            _ => folio_i18n::tr_static!("views-canvas-edge-arrow"),
         }
     }
     /// Every style but `straight` ends in an arrowhead (old app).
@@ -320,6 +321,21 @@ pub struct Preset {
     pub name: &'static str,
     pub dark: &'static str,
     pub light: &'static str,
+}
+
+impl Preset {
+    /// Name in the current language (`name` is the Spanish reference).
+    pub fn label(&self) -> &'static str {
+        match self.id {
+            "1" => folio_i18n::tr_static!("views-canvas-color-1"),
+            "2" => folio_i18n::tr_static!("views-canvas-color-2"),
+            "3" => folio_i18n::tr_static!("views-canvas-color-3"),
+            "4" => folio_i18n::tr_static!("views-canvas-color-4"),
+            "5" => folio_i18n::tr_static!("views-canvas-color-5"),
+            "6" => folio_i18n::tr_static!("views-canvas-color-6"),
+            _ => self.name,
+        }
+    }
 }
 
 pub const PRESETS: [Preset; 6] = [
@@ -560,7 +576,7 @@ fn rest(o: &Map<String, Value>, known: &[&str]) -> Map<String, Value> {
 }
 
 fn obj(v: &Value) -> Result<&Map<String, Value>, ParseError> {
-    v.as_object().ok_or_else(|| ParseError("se esperaba un objeto".into()))
+    v.as_object().ok_or_else(|| ParseError(tr!("views-canvas-parse-object")))
 }
 
 fn arr<'a>(o: &'a Map<String, Value>, k: &str) -> &'a [Value] {
@@ -720,8 +736,8 @@ impl Stroke {
 impl Edge {
     fn from_json(v: &Value) -> Result<Self, ParseError> {
         let o = obj(v)?;
-        let from = s(o, "fromNodeId").ok_or_else(|| ParseError("conector sin origen".into()))?;
-        let to = s(o, "toNodeId").ok_or_else(|| ParseError("conector sin destino".into()))?;
+        let from = s(o, "fromNodeId").ok_or_else(|| ParseError(tr!("views-canvas-parse-edge-from")))?;
+        let to = s(o, "toNodeId").ok_or_else(|| ParseError(tr!("views-canvas-parse-edge-to")))?;
         Ok(Self {
             id: s(o, "id").unwrap_or_else(new_id),
             from_node_id: from,
@@ -765,13 +781,13 @@ impl CanvasData {
         if text.trim().is_empty() {
             return Ok(Self::default());
         }
-        let v: Value = serde_json::from_str(text).map_err(|e| ParseError(format!("JSON no válido: {e}")))?;
+        let v: Value = serde_json::from_str(text).map_err(|e| ParseError(tr!("views-canvas-parse-json", error = e.to_string())))?;
         let o = obj(&v)?;
         let list = |k: &str| -> Result<&[Value], ParseError> {
             match o.get(k) {
                 None | Some(Value::Null) => Ok(&[]),
                 Some(Value::Array(a)) => Ok(a.as_slice()),
-                Some(_) => Err(ParseError(format!("«{k}» no es una lista"))),
+                Some(_) => Err(ParseError(tr!("views-canvas-parse-list", key = k))),
             }
         };
         Ok(Self {
@@ -875,20 +891,17 @@ impl CanvasData {
 
     /// One line describing the canvas ("3 notas, 2 conectores, 1 trazo").
     pub fn summary(&self) -> String {
-        fn plural(n: usize, one: &str, many: &str) -> String {
-            format!("{n} {}", if n == 1 { one } else { many })
-        }
         let mut parts = Vec::new();
         if !self.nodes.is_empty() {
-            parts.push(plural(self.nodes.len(), "elemento", "elementos"));
+            parts.push(folio_i18n::tr!("views-canvas-summary-nodes", count = self.nodes.len()));
         }
         if !self.edges.is_empty() {
-            parts.push(plural(self.edges.len(), "conector", "conectores"));
+            parts.push(folio_i18n::tr!("views-canvas-summary-edges", count = self.edges.len()));
         }
         if !self.strokes.is_empty() {
-            parts.push(plural(self.strokes.len(), "trazo", "trazos"));
+            parts.push(folio_i18n::tr!("views-canvas-summary-strokes", count = self.strokes.len()));
         }
-        if parts.is_empty() { "Lienzo vacío".into() } else { parts.join(", ") }
+        if parts.is_empty() { folio_i18n::tr!("views-canvas-summary-empty") } else { parts.join(", ") }
     }
 }
 

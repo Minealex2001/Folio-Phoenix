@@ -120,9 +120,10 @@ set -e
 echo "exit code after the provoked panic: $CODE"
 LOG="$CL"
 [ "$CODE" -ne 0 ] || fail "Folio exited cleanly after a panic"
-R="$(ls "$C"/informes/fallo-*.txt 2>/dev/null | head -n 1)"
+# `informes/fallo-…` in a Spanish installation, `reports/crash-…` in an English one (folio_i18n::names_lang).
+R="$(ls "$C"/informes/fallo-*.txt "$C"/reports/crash-*.txt 2>/dev/null | head -n 1)"
 [ -n "$R" ] || fail "no crash report was written"
-[ -f "$C/logs/sesion.json" ] || fail "the session marker was removed by a crash"
+[ -f "$C/logs/sesion.json" ] || [ -f "$C/logs/session.json" ] || fail "the session marker was removed by a crash"
 echo "--- crash report ---"; cat "$R"
 grep -q "FOLIO_DEBUG_PANIC" "$R" || fail "the report does not carry the panic message"
 grep -q "^Versión: " "$R" || fail "the report has no version"
@@ -173,11 +174,11 @@ EP=$!
 FLOG="$EL.folio"
 for _ in $(seq 1 60); do log_since "$E7" 0 | grep -q "crash: error report offered" && break; sleep 1; done
 log_since "$E7" 0 > "$FLOG"
-grep -q "crash: error report offered.*report=«fallo-" "$FLOG" || { kill "$EP" 2>/dev/null; fail "the error was not offered while Folio ran"; }
+grep -Eq "crash: error report offered.*report=«(fallo|crash)-" "$FLOG" || { kill "$EP" 2>/dev/null; fail "the error was not offered while Folio ran"; }
 sleep 2
 kill -0 "$EP" 2>/dev/null || fail "Folio did not survive an error on a background thread"
-ls "$E7"/informes/fallo-*.txt >/dev/null 2>&1 || fail "the error left no report"
-if grep -qF "$HOME" "$E7"/informes/fallo-*.txt; then fail "a path under the home folder reached the error report"; fi
+ls "$E7"/informes/fallo-*.txt "$E7"/reports/crash-*.txt 2>/dev/null | grep -q . || fail "the error left no report"
+if cat "$E7"/informes/fallo-*.txt "$E7"/reports/crash-*.txt 2>/dev/null | grep -qF "$HOME"; then fail "a path under the home folder reached the error report"; fi
 kill "$EP"; wait "$EP" 2>/dev/null || true
 echo "ok: an error Folio survives was offered while it ran"
 E2L="$T/error2.log"

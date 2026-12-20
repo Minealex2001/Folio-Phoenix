@@ -51,9 +51,9 @@ fn streams_reasoning_text_and_usage() {
 
 #[test]
 fn tool_calls_by_index_and_history() {
-    let s = chunk(r#"{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_abc123","type":"function","function":{"name":"buscar","arguments":"{\"consulta\":"}}]}"#, "null")
+    let s = chunk(r#"{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_abc123","type":"function","function":{"name":"search","arguments":"{\"query\":"}}]}"#, "null")
         + &chunk(r#"{"tool_calls":[{"index":0,"function":{"arguments":" \"lanzamiento\"}"}}]}"#, "null")
-        + &chunk(r#"{"tool_calls":[{"index":1,"id":"call_def456","type":"function","function":{"name":"listar","arguments":"{}"}}]}"#, "null")
+        + &chunk(r#"{"tool_calls":[{"index":1,"id":"call_def456","type":"function","function":{"name":"list","arguments":"{}"}}]}"#, "null")
         + &chunk("{}", "\"tool_calls\"")
         + USAGE
         + "data: [DONE]\n\n";
@@ -61,10 +61,10 @@ fn tool_calls_by_index_and_history() {
     let p = provider_for(config(ProviderKind::Meta, &server.base, "muse-spark-1.3", Some(KEY)));
     let done = run_req(p.as_ref(), &tools_request(), &CancelToken::new()).0.unwrap();
     assert_eq!(done.tool_calls.len(), 2);
-    assert_eq!(done.tool_calls[0].arguments, json!({"consulta": "lanzamiento"}));
+    assert_eq!(done.tool_calls[0].arguments, json!({"query": "lanzamiento"}));
     assert_eq!(done.tool_calls[1].id, "call_def456");
     let body = server.request(0).json();
-    assert_eq!(body["tools"][0]["function"]["name"], "buscar");
+    assert_eq!(body["tools"][0]["function"]["name"], "search");
     // Only "auto" is accepted, and it is the default: never sent.
     assert!(body.get("tool_choice").is_none());
 

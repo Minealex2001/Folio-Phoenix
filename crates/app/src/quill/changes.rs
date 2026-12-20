@@ -7,6 +7,7 @@
 
 use std::rc::Rc;
 
+use folio_i18n::{tr, tr_static};
 use folio_quill::actions::{self, UndoCtx, UndoOutcome};
 use folio_quill::agent::AgentEvent;
 use folio_quill::tools::{Action, Decision, Rule};
@@ -45,7 +46,7 @@ impl Subject {
     pub fn label(&self) -> String {
         match self {
             Subject::Action(a) => a.label().to_string(),
-            Subject::External { server, tool } => format!("{tool} de {server}"),
+            Subject::External { server, tool } => tr!("quillui-ctx-subject-external", tool = tool.as_str(), server = server.as_str()),
         }
     }
 }
@@ -237,7 +238,7 @@ impl TurnActs {
                 }
             }
             if s.state == StepState::Running {
-                s.state = StepState::Failed("Detenido".into());
+                s.state = StepState::Failed(tr!("quillui-ctx-stopped"));
             }
         }
     }
@@ -297,7 +298,7 @@ impl TurnActs {
                 let (ok, err) = match &s.state {
                     StepState::Done => (true, None),
                     StepState::Failed(m) => (false, Some(m.clone())),
-                    StepState::Running => (false, Some("Detenido".to_string())),
+                    StepState::Running => (false, Some(tr!("quillui-ctx-stopped"))),
                 };
                 let card = s.card.as_ref().map(|c| match &c.subject {
                     Subject::Action(a) => json!({"action": a.id(), "res": c.resolution.map(res_id)}),
@@ -328,7 +329,7 @@ impl TurnActs {
             let state = if s.get("ok").and_then(Value::as_bool).unwrap_or(false) {
                 StepState::Done
             } else {
-                StepState::Failed(s.get("err").and_then(Value::as_str).unwrap_or("No se pudo hacer.").to_string())
+                StepState::Failed(s.get("err").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| tr!("quillui-ctx-step-failed")))
             };
             let card = s.get("card").filter(|c| !c.is_null()).and_then(|c| {
                 let subject = match c.get("ext") {
@@ -382,9 +383,9 @@ pub fn row_from_store(c: &QuillChange, title: Option<String>) -> Option<ChangeRo
     let action = Action::from_id(&c.action)?;
     let undo = actions::Undo::from_json(&c.undo);
     let dest = match action {
-        Action::Appearance => "Ajustes › Apariencia".to_string(),
-        Action::Calendar => "Calendario".to_string(),
-        _ => title.unwrap_or_else(|| "Una página que ya no está".into()),
+        Action::Appearance => tr!("quillui-ctx-dest-appearance"),
+        Action::Calendar => tr!("quillui-ctx-dest-calendar"),
+        _ => title.unwrap_or_else(|| tr!("quillui-ctx-dest-gone")),
     };
     Some(ChangeRow {
         id: c.id,
@@ -531,28 +532,31 @@ impl QuillHub {
                 let res = (|| -> Result<UndoOutcome, String> {
                     let row = s.quill_change(id).map_err(|e| {
                         crate::diag::warn("quill: undo: could not read the change", &[("change", id.into()), ("error", crate::diag::err(&e))]);
-                        "No se pudo leer el cambio.".to_string()
-                    })?.ok_or("Ese cambio ya no está.")?;
+                        tr!("quillui-ctx-undo-read")
+                    })?.ok_or_else(|| tr!("quillui-ctx-undo-gone"))?;
                     let u = actions::Undo::from_json(&row.undo).ok_or_else(|| {
                         crate::diag::warn("quill: undo: the undo record is not understood", &[("change", id.into()), ("action", crate::diag::text(&row.action)), ("bytes", row.undo.to_string().len().into())]);
-                        "No se sabe deshacer ese cambio."
+                        tr!("quillui-ctx-undo-unknown")
                     })?;
                     let ctx = UndoCtx { snapshot_id: row.snapshot_id, appearance };
                     let o = if redo { actions::redo(s, &u, &ctx) } else { actions::undo(s, &u, &ctx) }.inspect_err(|e| {
-                        // the message is Spanish for the user and may name a page: its size only
+                        // the message may name a page: its size only
                         crate::diag::warn(if redo { "quill: could not redo a change" } else { "quill: could not undo a change" }, &[("change", id.into()), ("action", crate::diag::text(&row.action)), ("message_chars", e.chars().count().into())]);
-                    })?;
+                    })
+                    // the actions' errors are written in English (they also reach the model): the detail
+                    // only in an English interface, a translated line otherwise
+                    .map_err(|e| if folio_i18n::lang() == folio_i18n::Lang::En { e } else if redo { tr!("quillui-ctx-toast-redo-failed") } else { tr!("quillui-ctx-toast-undo-failed") })?;
                     if let UndoOutcome::Conflict { snapshot_id, .. } = &o {
                         // kept, so reopening the conversation explains it again with «Ver historial»
                         s.quill_change_set_conflict(id, *snapshot_id).map_err(|e| {
                             crate::diag::warn("quill: undo: could not save the conflict", &[("change", id.into()), ("error", crate::diag::err(&e))]);
-                            "No se pudo guardar el estado.".to_string()
+                            tr!("quillui-ctx-undo-state")
                         })?;
                     }
                     if matches!(o, UndoOutcome::Done { .. } | UndoOutcome::Appearance(_)) {
                         s.quill_change_set_state(id, if redo { CHANGE_APPLIED } else { CHANGE_UNDONE }).map_err(|e| {
                             crate::diag::warn("quill: undo: could not save the change state", &[("change", id.into()), ("error", crate::diag::err(&e))]);
-                            "No se pudo guardar el estado.".to_string()
+                            tr!("quillui-ctx-undo-state")
                         })?;
                     }
                     Ok(o)
@@ -572,7 +576,7 @@ impl QuillHub {
                             Err(e) => crate::diag::error("quill: undo job timed out", &[("redo", redo.into()), ("error", crate::diag::err(&e))]),
                             Ok(Ok(_)) => {}
                         }
-                        cx.emit(QuillEvent::Toast { message: if redo { "No se pudo rehacer.".into() } else { "No se pudo deshacer.".into() }, error: true });
+                        cx.emit(QuillEvent::Toast { message: if redo { tr!("quillui-ctx-toast-redo-failed") } else { tr!("quillui-ctx-toast-undo-failed") }, error: true });
                         if let Some(a) = this.acts_of(turn) {
                             a.changes.iter_mut().for_each(|c| c.busy = false);
                         }
@@ -635,7 +639,7 @@ impl QuillHub {
                 match b.url(&this.browser_query, server.as_deref()) {
                     Some(url) => crate::kinds::open_url(cx, &url),
                     // SearXNG with no address yet: its field is in Ajustes › General
-                    None => cx.emit(QuillEvent::Toast { message: "Escribe la dirección de tu servidor SearXNG en Ajustes › General.".into(), error: false }),
+                    None => cx.emit(QuillEvent::Toast { message: tr!("quillui-ctx-toast-searxng"), error: false }),
                 }
                 cx.notify();
             });
@@ -691,22 +695,22 @@ impl QuillHub {
                         // not chosen yet: a small menu picks it (stored for next time) and the search opens
                         None => {
                             let q = q.to_string();
-                            live(button.child(Icon::new(IconName::Search).size(t.icon_xs).color(t.text_faint)).child("Buscar en la web…"))
-                                .tooltip(Tooltip::text("Elige con qué buscador abrir las búsquedas en tu navegador."))
+                            live(button.child(Icon::new(IconName::Search).size(t.icon_xs).color(t.text_faint)).child(tr!("quillui-ctx-search-web")))
+                                .tooltip(Tooltip::text(tr_static!("quillui-ctx-search-web-tip")))
                                 .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| this.pick_browser(q.clone(), ev.position(), window, cx)))
                         }
                         Some(browser) => {
                             let c = t.text_faint;
                             let button = button
                                 .child(super::settings_web::logo_img(browser.logo(), 12., move || Icon::new(IconName::Search).size(px(12.)).color(c).into_any_element()))
-                                .child(format!("Buscar en {}", browser.name()));
+                                .child(tr!("quillui-ctx-search-in", engine = browser.name()));
                             // SearXNG without a valid address: the button stays, disabled, and says why
                             match browser.url(q, server.as_deref()) {
                                 Some(url) => live(button).on_click(move |_, _, cx| {
                                     crate::diag::info("quill: web: search opened in the browser", &[("engine", browser.id().into())]);
                                     crate::kinds::open_url(cx, &url);
                                 }),
-                                None => button.opacity(0.5).tooltip(Tooltip::text("Falta la dirección de tu servidor SearXNG en Ajustes › General.")),
+                                None => button.opacity(0.5).tooltip(Tooltip::text(tr_static!("quillui-ctx-searxng-missing"))),
                             }
                         }
                     });
@@ -734,7 +738,7 @@ impl QuillHub {
                         let go = Rc::new(move |_: &mut gpui::Window, cx: &mut gpui::App| {
                             hub.update(cx, |h, cx| if external { h.open_external(cx) } else { h.open_permissions(cx) })
                         });
-                        let place = if external { "Ajustes › Quill › Herramientas externas" } else { "Ajustes › Quill › Permisos" };
+                        let place = if external { tr_static!("quillui-ctx-place-external") } else { tr_static!("quillui-ctx-place-permissions") };
                         permission_card::resolved_line(&id, &card.subject.label(), place, r, t, Some(go))
                     }
                     (None, None) => continue,
@@ -761,26 +765,26 @@ impl QuillHub {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.text_strong)
             .child(Icon::new(IconName::CircleCheck).size(t.icon_md).color(t.accent))
-            .child(div().flex_1().child(if n == 1 { "Quill hizo 1 cambio".to_string() } else { format!("Quill hizo {n} cambios") }));
+            .child(div().flex_1().child(tr!("quillui-ctx-made-changes", count = n)));
         let all = turn.acts.undo_all_targets();
         if n > 1 && !all.is_empty() {
-            head = head.child(Button::new(("quill-undo-all", tid as usize), "Deshacer todo").sm().ghost().icon(IconName::Undo2).on_click(cx.listener(move |this, _, _, cx| this.undo_changes(tid, all.clone(), false, cx))));
+            head = head.child(Button::new(("quill-undo-all", tid as usize), tr_static!("quillui-ctx-undo-all")).sm().ghost().icon(IconName::Undo2).on_click(cx.listener(move |this, _, _, cx| this.undo_changes(tid, all.clone(), false, cx))));
         }
         let mut col = div().flex().flex_col().px(t.space_3).pt(t.space_2_5).pb(t.space_1_5).rounded(t.radius_lg).bg(t.accent_faint).border_1().border_color(t.accent_border).child(head);
         for c in changes {
             let undone = c.state == ChangeState::Undone;
-            let perm = if c.permission == "always" { "Permiso: siempre" } else { "Permiso: una vez" };
+            let perm = if c.permission == "always" { tr!("quillui-ctx-perm-always") } else { tr!("quillui-ctx-perm-once") };
             let id = c.id;
             let action: AnyElement = if c.busy {
                 Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.accent_text).spin(true).into_any_element()
             } else if c.state == ChangeState::Conflict {
                 div().into_any_element()
             } else if !c.undoable {
-                div().text_size(t.text_xs).text_color(t.text_faint).child("No se puede deshacer").into_any_element()
+                div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillui-ctx-cannot-undo")).into_any_element()
             } else if undone {
-                Button::new(("quill-redo", id as usize), "Rehacer").sm().icon(IconName::Redo2).on_click(cx.listener(move |this, _, _, cx| this.undo_changes(tid, vec![id], true, cx))).into_any_element()
+                Button::new(("quill-redo", id as usize), tr_static!("quillui-ctx-redo")).sm().icon(IconName::Redo2).on_click(cx.listener(move |this, _, _, cx| this.undo_changes(tid, vec![id], true, cx))).into_any_element()
             } else {
-                Button::new(("quill-undo", id as usize), "Deshacer").sm().icon(IconName::Undo2).on_click(cx.listener(move |this, _, _, cx| this.undo_changes(tid, vec![id], false, cx))).into_any_element()
+                Button::new(("quill-undo", id as usize), tr_static!("quillui-ctx-undo")).sm().icon(IconName::Undo2).on_click(cx.listener(move |this, _, _, cx| this.undo_changes(tid, vec![id], false, cx))).into_any_element()
             };
             let text = div()
                 .flex()
@@ -791,7 +795,7 @@ impl QuillHub {
                     let d = div().min_w_0().text_size(t.text_sm).line_height(relative(t.line_normal)).child(c.summary.clone());
                     if undone { d.text_color(t.text_faint).line_through() } else { d.text_color(t.text) }
                 })
-                .when(undone, |d| d.child(fade_in(div().flex_none().px(t.space_1_5).rounded(t.radius_sm).bg(t.surface).text_size(t.text_2xs).text_color(t.text_muted).child("Deshecho"), replay_id(SharedString::from(format!("quill-undone-{id}")), 0), t)));
+                .when(undone, |d| d.child(fade_in(div().flex_none().px(t.space_1_5).rounded(t.radius_sm).bg(t.surface).text_size(t.text_2xs).text_color(t.text_muted).child(tr!("quillui-ctx-undone")), replay_id(SharedString::from(format!("quill-undone-{id}")), 0), t)));
             let row = div()
                 .flex()
                 .items_start()
@@ -819,12 +823,12 @@ impl QuillHub {
                     .items_start()
                     .gap(t.space_1)
                     .child(div().text_size(t.text_xs).text_color(t.warning).line_height(relative(t.line_normal)).child(if c.action == Action::Calendar {
-                        "Este evento cambió después de que Quill lo tocara, así que no se ha deshecho nada."
+                        tr!("quillui-ctx-conflict-event")
                     } else {
-                        "Esto cambió después de que Quill lo tocara, así que no se ha deshecho nada. En el historial de la página está la versión de antes."
+                        tr!("quillui-ctx-conflict-page")
                     }));
                 if let (Some(p), Some(s)) = (page, snap) {
-                    note = note.child(div().child(Button::new(("quill-conflict-hist", id as usize), "Ver historial").sm().ghost().icon(IconName::History).on_click(cx.listener(move |_, _, _, cx| cx.emit(QuillEvent::OpenHistory { page_id: p.clone(), snapshot_id: s })))));
+                    note = note.child(div().child(Button::new(("quill-conflict-hist", id as usize), tr_static!("quillui-ctx-view-history")).sm().ghost().icon(IconName::History).on_click(cx.listener(move |_, _, _, cx| cx.emit(QuillEvent::OpenHistory { page_id: p.clone(), snapshot_id: s })))));
                 }
                 let wrapped = div().flex().flex_col().child(row).child(div().pl(t.space_6).pb(t.space_2).child(note));
                 col = col.child(slide_in(wrapped, replay_id(SharedString::from(format!("quill-chg-{id}")), 1), t, Edge::Bottom, px(4.), t.motion_slow));
@@ -845,8 +849,8 @@ impl QuillHub {
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
                     .child(Icon::new(IconName::History).size(t.icon_xs).color(t.text_faint))
-                    .child(div().flex_1().min_w_0().child("Cada cambio queda también en el historial de la página."))
-                    .child(Button::new(("quill-hist", tid as usize), "Ver historial").sm().ghost().on_click(cx.listener(move |_, _, _, cx| cx.emit(QuillEvent::OpenHistory { page_id: p.clone(), snapshot_id: s })))),
+                    .child(div().flex_1().min_w_0().child(tr!("quillui-ctx-history-note")))
+                    .child(Button::new(("quill-hist", tid as usize), tr_static!("quillui-ctx-view-history")).sm().ghost().on_click(cx.listener(move |_, _, _, cx| cx.emit(QuillEvent::OpenHistory { page_id: p.clone(), snapshot_id: s })))),
             );
         }
         Some(slide_in(col, replay_id(SharedString::from(format!("quill-chg-list-{tid}")), 0), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element())
@@ -856,9 +860,9 @@ impl QuillHub {
 /// The rules shown in Ajustes, for tests and the settings page.
 pub fn rule_label(r: Rule) -> &'static str {
     match r {
-        Rule::Ask => "Preguntar",
-        Rule::Always => "Siempre",
-        Rule::Never => "Nunca",
+        Rule::Ask => tr_static!("quillui-ctx-rule-ask"),
+        Rule::Always => tr_static!("quillui-ctx-rule-always"),
+        Rule::Never => tr_static!("quillui-ctx-rule-never"),
     }
 }
 

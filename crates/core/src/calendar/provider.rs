@@ -23,6 +23,7 @@
 //! ICS subscriptions keep using [`CalendarProvider::fetch`]; every new method has a default, so
 //! existing providers and callers behave exactly as before.
 
+use folio_i18n::tr;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -351,7 +352,7 @@ pub trait HttpClient: Send + Sync {
 }
 
 fn unsupported(what: &str) -> FetchError {
-    FetchError::new(FetchErrorKind::Config, format!("this source does not support {what}"))
+    FetchError::new(FetchErrorKind::Config, { let _ = what; tr!("cal-provider-no-accounts") })
 }
 
 /// An external source of events and tasks.
@@ -371,7 +372,7 @@ pub trait CalendarProvider: Send + Sync {
     /// Send a locally changed item to the source and return its new sync status. Only
     /// providers with `writable() == true` implement this.
     fn push(&self, _source: &Source, _item: &ExternalItem) -> Result<super::model::SyncStatus, FetchError> {
-        Err(FetchError::new(FetchErrorKind::Other, "this source is read-only"))
+        Err(FetchError::new(FetchErrorKind::Other, tr!("cal-provider-read-only")))
     }
 
     // ---------------------------------------------------------------- accounts (all optional)
@@ -403,7 +404,7 @@ pub trait CalendarProvider: Send + Sync {
     /// Send one change. [`FetchErrorKind::Conflict`]: the item changed on the server meanwhile
     /// (the server's version wins). Blocking.
     fn write(&self, _account: &Account, _calendar_id: &str, _op: &WriteOp, _cred: &Credentials) -> Result<Written, FetchError> {
-        Err(FetchError::new(FetchErrorKind::Other, "this source is read-only"))
+        Err(FetchError::new(FetchErrorKind::Other, tr!("cal-provider-read-only")))
     }
 }
 
@@ -471,7 +472,7 @@ pub fn normalize_url(raw: &str) -> Result<String, FetchError> {
     let rest = l.strip_prefix("https://").or_else(|| l.strip_prefix("http://"));
     match rest {
         Some(r) if !r.is_empty() && !r.starts_with('/') && !u.chars().any(|c| c.is_whitespace() || c.is_control()) => Ok(u),
-        _ => Err(FetchError::new(FetchErrorKind::Config, "La dirección debe empezar por https:// (o webcal://) y no llevar espacios")),
+        _ => Err(FetchError::new(FetchErrorKind::Config, tr!("cal-provider-ics-url"))),
     }
 }
 
@@ -480,7 +481,7 @@ impl CalendarProvider for IcsProvider {
         "ics"
     }
     fn label(&self) -> &'static str {
-        "Dirección ICS"
+        folio_i18n::tr_static!("cal-provider-ics-label")
     }
     fn validate(&self, config: &serde_json::Value) -> Result<(), FetchError> {
         let url = config.get("url").and_then(|v| v.as_str()).unwrap_or("");

@@ -1,0 +1,15 @@
+cal-msoauth-cancelled = Sign-in with Microsoft was cancelled.
+cal-msoauth-admin = Your organization has to approve Folio.
+cal-msoauth-stopped = Stopped waiting for the browser.
+cal-msoauth-incomplete = Microsoft did not complete the sign-in ({ $err }).
+cal-msoauth-no-access = Microsoft did not return an access token
+cal-msoauth-signed-out = Microsoft signed the session out
+cal-msoauth-throttled = Microsoft asks to wait a little
+cal-msoauth-rejected = Microsoft rejected the access (HTTP { $status }{ $sep }{ $code })
+cal-msoauth-page-ok = You can go back to Folio now. You can close this tab.
+cal-msoauth-page-ok-title = Signed in
+cal-msoauth-page-admin-title = Your organization’s approval is missing
+cal-msoauth-page-admin-text = Go back to Folio: you will see what to do there.
+cal-msoauth-page-fail-title = Not signed in
+cal-msoauth-page-fail-text = Go back to Folio to try again.
+cal-msoauth-page-404 = This address is only used for signing in.

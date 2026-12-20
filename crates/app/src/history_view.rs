@@ -4,6 +4,7 @@
 //! Reads go through short-lived read connections on the background executor; every change
 //! (snapshot, pin, label, delete, restore) goes through the writer thread (`WriterHandle::run_job`).
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -293,7 +294,7 @@ impl HistoryPanel {
         cx.notify();
     }
 
-    /// "Guardar versión ahora".
+    /// folio_i18n::tr_static!("views-history-save-now").
     pub fn save_now(&mut self, label: Option<String>, cx: &mut Context<Self>) {
         let (Some(w), Some(page)) = (self.writer.clone(), self.page_id.clone()) else { return };
         self.busy = true;
@@ -304,16 +305,16 @@ impl HistoryPanel {
                 this.busy = false;
                 match r {
                     Ok(Ok(_)) => {
-                        cx.emit(HistoryEvent::Notice("Versión guardada".into()));
+                        cx.emit(HistoryEvent::Notice(folio_i18n::tr!("views-history-saved").into()));
                         this.refresh(cx);
                     }
                     Ok(Err(e)) => {
                         crate::diag::warn("history: could not save the version", &[("error", crate::diag::text(&e))]);
-                        cx.emit(HistoryEvent::Failed(format!("No se pudo guardar la versión: {e}")))
+                        cx.emit(HistoryEvent::Failed(tr!("views-history-err-save", error = e.to_string())))
                     }
                     Err(_) => {
                         crate::diag::error("history: the writer did not respond while saving a version (30 s)", &[]);
-                        cx.emit(HistoryEvent::Failed("No se pudo guardar la versión: tiempo agotado".into()))
+                        cx.emit(HistoryEvent::Failed(folio_i18n::tr!("views-history-err-save-timeout").into()))
                     }
                 }
                 cx.notify();
@@ -339,11 +340,11 @@ impl HistoryPanel {
                     Ok(Ok(_)) => after(this, cx),
                     Ok(Err(e)) => {
                         crate::diag::warn("history: an action failed", &[("action", name.into()), ("error", crate::diag::text(&e))]);
-                        cx.emit(HistoryEvent::Failed(format!("{what}: {e}")))
+                        cx.emit(HistoryEvent::Failed(tr!("views-history-err-job", what = what, error = e.to_string())))
                     }
                     Err(_) => {
                         crate::diag::error("history: the writer did not respond (30 s)", &[("action", name.into())]);
-                        cx.emit(HistoryEvent::Failed(format!("{what}: tiempo agotado")))
+                        cx.emit(HistoryEvent::Failed(tr!("views-history-err-job-timeout", what = what)))
                     }
                 }
                 this.refresh(cx);
@@ -354,11 +355,11 @@ impl HistoryPanel {
     }
 
     fn set_pinned(&mut self, id: i64, pinned: bool, cx: &mut Context<Self>) {
-        self.simple_job("pin", "No se pudo cambiar el fijado", move |s| s.set_snapshot_pinned(id, pinned), cx, |_, _| {});
+        self.simple_job("pin", folio_i18n::tr_static!("views-history-err-pin"), move |s| s.set_snapshot_pinned(id, pinned), cx, |_, _| {});
     }
 
     fn set_label(&mut self, id: i64, label: Option<String>, cx: &mut Context<Self>) {
-        self.simple_job("label", "No se pudo cambiar la etiqueta", move |s| s.set_snapshot_label(id, label.as_deref()), cx, |_, _| {});
+        self.simple_job("label", folio_i18n::tr_static!("views-history-err-label"), move |s| s.set_snapshot_label(id, label.as_deref()), cx, |_, _| {});
     }
 
     fn delete(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -370,7 +371,7 @@ impl HistoryPanel {
         self.summaries.clear();
         self.simple_job(
             "delete-snapshot",
-            "No se pudo eliminar la versión",
+            folio_i18n::tr_static!("views-history-err-delete"),
             move |s| s.delete_snapshot(id),
             cx,
             move |_, cx| cx.emit(HistoryEvent::Deleted(id)),
@@ -407,7 +408,7 @@ impl HistoryPanel {
                 IconButton::new(SharedString::from(format!("snap-pin-{id}")), IconName::Pin)
                     .sm()
                     .selected(r.info.pinned)
-                    .tooltip(if r.info.pinned { "Quitar el fijado" } else { "Fijar (no se borra nunca)" })
+                    .tooltip(if r.info.pinned { folio_i18n::tr_static!("views-history-unpin") } else { folio_i18n::tr_static!("views-history-pin") })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         let p = this.rows.iter().find(|r| r.info.id == id).map(|r| r.info.pinned).unwrap_or(false);
@@ -417,7 +418,7 @@ impl HistoryPanel {
             .child(
                 IconButton::new(SharedString::from(format!("snap-ren-{id}")), IconName::Pencil)
                     .sm()
-                    .tooltip("Poner etiqueta")
+                    .tooltip(folio_i18n::tr_static!("views-history-set-label"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         let cur = this.rows.iter().find(|r| r.info.id == id).and_then(|r| r.info.label.clone()).unwrap_or_default();
@@ -427,7 +428,7 @@ impl HistoryPanel {
             .child(
                 IconButton::new(SharedString::from(format!("snap-del-{id}")), IconName::Trash2)
                     .sm()
-                    .tooltip("Eliminar esta versión")
+                    .tooltip(folio_i18n::tr_static!("views-history-delete-version"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.confirm_delete = Some(id);
@@ -437,11 +438,11 @@ impl HistoryPanel {
         line1 = line1.child(actions);
         let mut hint: Vec<String> = Vec::new();
         if let Some(c) = r.counts.filter(|c| c.total() > 0) {
-            hint.push(format!("{} {}", c.short(), if c.total() == 1 { "bloque" } else { "bloques" }));
+            hint.push(tr!("views-history-blocks-noun", changes = c.short(), count = c.total()));
         } else if let Some(h) = size_hint(r.info.n_blocks, r.older_blocks) {
             hint.push(h);
         }
-        hint.push(format!("{} en total", r.info.n_blocks));
+        hint.push(tr!("views-history-total", count = r.info.n_blocks));
         let mut body = div()
             .id(eid.clone())
             .w_full()
@@ -473,15 +474,15 @@ impl HistoryPanel {
                     .items_center()
                     .gap(t.space_2)
                     .pt(t.space_1)
-                    .child(div().flex_1().text_size(t.text_xs).text_color(t.danger_text).child("¿Eliminar esta versión?"))
-                    .child(Button::new(SharedString::from(format!("snap-del-no-{id}")), "Cancelar").ghost().sm().on_click(
+                    .child(div().flex_1().text_size(t.text_xs).text_color(t.danger_text).child(folio_i18n::tr_static!("views-history-delete-confirm")))
+                    .child(Button::new(SharedString::from(format!("snap-del-no-{id}")), folio_i18n::tr_static!("common-cancel")).ghost().sm().on_click(
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.confirm_delete = None;
                             cx.notify();
                         }),
                     ))
-                    .child(Button::new(SharedString::from(format!("snap-del-yes-{id}")), "Eliminar").danger().sm().on_click(
+                    .child(Button::new(SharedString::from(format!("snap-del-yes-{id}")), folio_i18n::tr_static!("common-delete")).danger().sm().on_click(
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.delete(id, cx);
@@ -503,7 +504,7 @@ impl Render for HistoryPanel {
         let mut col = div().w_full().flex().flex_col().gap(t.space_3);
         let can_save = self.page_id.is_some() && self.writer.is_some() && !self.busy;
         col = col.child(
-            Button::new("hist-save", "Guardar versión ahora")
+            Button::new("hist-save", folio_i18n::tr_static!("views-history-save-now"))
                 .primary()
                 .sm()
                 .icon(IconName::History)
@@ -512,8 +513,8 @@ impl Render for HistoryPanel {
         );
         if let (Some(editor), Some(form)) = (self.editor.clone(), self.form.as_ref()) {
             let (hint, ok) = match form {
-                Form::Save => ("Etiqueta opcional, p. ej. «Antes de la revisión»", "Guardar"),
-                Form::Rename(_) => ("Etiqueta de la versión (vacía: sin etiqueta)", "Aceptar"),
+                Form::Save => (folio_i18n::tr_static!("views-history-form-save-hint"), folio_i18n::tr_static!("common-save")),
+                Form::Rename(_) => (folio_i18n::tr_static!("views-history-form-rename-hint"), folio_i18n::tr_static!("common-ok")),
             };
             let form_el = div()
                 .flex()
@@ -526,25 +527,25 @@ impl Render for HistoryPanel {
                         .flex()
                         .justify_end()
                         .gap(t.space_2)
-                        .child(Button::new("hist-form-cancel", "Cancelar").ghost().sm().on_click(cx.listener(|this, _, _, cx| this.close_form(cx))))
+                        .child(Button::new("hist-form-cancel", folio_i18n::tr_static!("common-cancel")).ghost().sm().on_click(cx.listener(|this, _, _, cx| this.close_form(cx))))
                         .child(Button::new("hist-form-ok", ok).primary().sm().on_click(cx.listener(|this, _, _, cx| this.submit_form(cx)))),
                 );
             col = col.child(slide_in(form_el, replay_id("hist-form", self.epoch), &t, Edge::Top, px(6.), t.motion_base));
         }
         let mut list_el = div().w_full().flex().flex_col().gap(t.space_1);
         if self.page_id.is_none() {
-            list_el = list_el.child(div().text_size(t.text_sm).text_color(t.text_faint).child("Abre una página para ver sus versiones."));
+            list_el = list_el.child(div().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("views-history-open-hint")));
         } else if let Some(e) = &self.error {
-            list_el = list_el.child(div().text_size(t.text_sm).text_color(t.danger_text).child(format!("No se pudo leer el historial: {e}")));
+            list_el = list_el.child(div().text_size(t.text_sm).text_color(t.danger_text).child(tr!("views-history-err-read", error = e.to_string())));
         } else if !self.loaded {
-            list_el = list_el.child(div().text_size(t.text_sm).text_color(t.text_faint).child("Cargando versiones…"));
+            list_el = list_el.child(div().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("views-history-loading")));
         } else if self.rows.is_empty() {
             list_el = list_el.child(
                 div()
                     .text_size(t.text_sm)
                     .line_height(gpui::relative(t.line_relaxed))
                     .text_color(t.text_faint)
-                    .child("Esta página aún no tiene versiones. Se guardan solas mientras escribes, o puedes guardar una ahora."),
+                    .child(folio_i18n::tr_static!("views-history-empty")),
             );
         } else {
             let ts: Vec<i64> = self.rows.iter().map(|r| r.info.created_at_ms).collect();
@@ -570,7 +571,7 @@ impl Render for HistoryPanel {
                     .text_size(t.text_xs)
                     .line_height(gpui::relative(t.line_normal))
                     .text_color(t.text_faint)
-                    .child("Las versiones antiguas se aligeran solas: se conserva la última de cada día pasado el primero y se descartan las de más de 6 meses. Las fijadas se quedan siempre."),
+                    .child(folio_i18n::tr_static!("views-history-prune-note")),
             );
         }
         col.child(fade_in(list_el, replay_id("hist-list", self.epoch), &t))
@@ -644,17 +645,17 @@ pub fn compute_preview(db: &PathBuf, writer: Option<&WriterHandle>, id: i64) -> 
             w.flush(Duration::from_secs(10));
         }
         let store = open_reader(db)?;
-        let snap = store.load_snapshot(id)?.ok_or_else(|| anyhow::anyhow!("la versión ya no existe"))?;
+        let snap = store.load_snapshot(id)?.ok_or_else(|| anyhow::anyhow!(folio_i18n::tr!("views-history-err-gone")))?;
         let current = store.load_blocks(&snap.info.page_id)?;
         let current_title = store.page_title(&snap.info.page_id)?;
-        let title_note = current_title.filter(|c| *c != snap.meta.title).map(|c| format!("Ahora el título es «{c}»"));
+        let title_note = current_title.filter(|c| *c != snap.meta.title).map(|c| tr!("views-history-title-now", title = c));
         let vs_current = build_diff(&snap.blocks, &current, title_note);
         // The version before this one (the list is newest first).
         let all = store.list_snapshots(&snap.info.page_id)?;
         let prev_id = all.iter().position(|i| i.id == id).and_then(|p| all.get(p + 1)).map(|i| i.id);
         let vs_previous = match prev_id.map(|p| store.load_snapshot(p)).transpose()?.flatten() {
             Some(prev) => {
-                let note = (prev.meta.title != snap.meta.title).then(|| format!("Antes el título era «{}»", prev.meta.title));
+                let note = (prev.meta.title != snap.meta.title).then(|| tr!("views-history-title-before", title = prev.meta.title.as_str()));
                 Some(build_diff(&prev.blocks, &snap.blocks, note))
             }
             None => None,
@@ -785,9 +786,9 @@ impl PreviewView {
 
     fn banner(&self, d: &PreviewData, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let when = moment_label(d.info.created_at_ms, now_ms(), &off);
-        let mut text = format!("Estás viendo la versión del {when}");
+        let mut text = tr!("views-history-viewing", when = when.as_str());
         if let Some(l) = d.info.label.as_deref().filter(|l| !l.trim().is_empty()).map(display_label) {
-            text.push_str(&format!(" · «{l}»"));
+            text.push_str(&format!(" · “{l}”"));
         }
         let snap = d.info.id;
         let top = div()
@@ -807,13 +808,13 @@ impl PreviewView {
                     .child(text),
             )
             .child(
-                Button::new("prev-back", "Volver a la actual")
+                Button::new("prev-back", folio_i18n::tr_static!("views-history-back-current"))
                     .outline()
                     .sm()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Close))),
             )
             .child(
-                Button::new("prev-restore", "Restaurar esta versión")
+                Button::new("prev-restore", folio_i18n::tr_static!("views-history-restore"))
                     .primary()
                     .sm()
                     .icon(IconName::Undo2)
@@ -848,15 +849,15 @@ impl PreviewView {
             .flex()
             .items_center()
             .gap(t.space_1_5)
-            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Comparar con"))
+            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr_static!("views-history-compare-with")))
             .child(
-                Chip::new("Actual")
+                Chip::new(folio_i18n::tr_static!("views-history-cmp-current"))
                     .selected(on(DiffBase::Current)).solid(true)
                     .into_element_clickable("prev-base-current", cx.listener(|this, _, _, cx| this.set_base(DiffBase::Current, cx))),
             );
         if d.vs_previous.is_some() {
             row = row.child(
-                Chip::new("Anterior")
+                Chip::new(folio_i18n::tr_static!("views-history-cmp-previous"))
                     .selected(on(DiffBase::Previous)).solid(true)
                     .into_element_clickable("prev-base-previous", cx.listener(|this, _, _, cx| this.set_base(DiffBase::Previous, cx))),
             );
@@ -876,12 +877,12 @@ impl PreviewView {
             .border_b_1()
             .border_color(t.border_subtle)
             .child(
-                Chip::new("Versión")
+                Chip::new(folio_i18n::tr_static!("views-history-tab-version"))
                     .selected(!self.diff_mode)
                     .into_element_clickable("prev-mode-version", cx.listener(|this, _, _, cx| this.set_diff_mode(false, cx))),
             )
             .child(
-                Chip::new("Cambios")
+                Chip::new(folio_i18n::tr_static!("views-history-tab-changes"))
                     .icon(IconName::Layers)
                     .selected(self.diff_mode)
                     .into_element_clickable("prev-mode-diff", cx.listener(|this, _, _, cx| this.set_diff_mode(true, cx))),
@@ -891,29 +892,29 @@ impl PreviewView {
             let pos = self.current.and_then(|r| ds.changes.iter().position(|&c| c == r));
             let label = match (pos, ds.changes.len()) {
                 (_, 0) => ds.counts.summary(),
-                (Some(p), n) => format!("Cambio {} de {n} · {}", p + 1, ds.counts.summary()),
-                (None, 1) => format!("1 cambio · {}", ds.counts.summary()),
-                (None, n) => format!("{n} cambios · {}", ds.counts.summary()),
+                (Some(p), n) => tr!("views-history-change-pos", n = p + 1, total = n, summary = ds.counts.summary()),
+                (None, 1) => tr!("views-history-change-one", summary = ds.counts.summary()),
+                (None, n) => tr!("views-history-change-n", count = n, summary = ds.counts.summary()),
             };
             bar = bar
                 .child(div().flex_1().min_w_0().truncate().text_size(t.text_sm).text_color(t.text_secondary).child(label))
                 .child(
                     IconButton::new("prev-change-up", IconName::ChevronUp)
                         .sm()
-                        .tooltip("Cambio anterior")
+                        .tooltip(folio_i18n::tr_static!("views-history-prev-change"))
                         .disabled(ds.changes.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| this.step(false, cx))),
                 )
                 .child(
                     IconButton::new("prev-change-down", IconName::ChevronDown)
                         .sm()
-                        .tooltip("Cambio siguiente")
+                        .tooltip(folio_i18n::tr_static!("views-history-next-change"))
                         .disabled(ds.changes.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| this.step(true, cx))),
                 );
         } else {
             bar = bar.child(
-                div().flex_1().text_size(t.text_sm).text_color(t.text_faint).child("Solo lectura. Nada de esto cambia tu página hasta que restaures."),
+                div().flex_1().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("views-history-readonly-note")),
             );
         }
         bar.into_any_element()
@@ -934,8 +935,8 @@ impl ChipClick for Chip {
 /// The label to show: the store writes English labels for the snapshots it takes itself.
 fn display_label(label: &str) -> String {
     match label {
-        "before restore" => "Antes de restaurar".into(),
-        "before undo" => "Antes de deshacer".into(),
+        "before restore" => folio_i18n::tr!("views-history-label-before-restore").into(),
+        "before undo" => folio_i18n::tr!("views-history-label-before-undo").into(),
         other => other.to_string(),
     }
 }
@@ -944,10 +945,10 @@ fn display_label(label: &str) -> String {
 fn mark_tag(m: &RowMark) -> Option<&'static str> {
     match m {
         RowMark::Same => None,
-        RowMark::Added => Some("Añadido"),
-        RowMark::Removed => Some("Eliminado"),
-        RowMark::Changed { .. } => Some("Modificado"),
-        RowMark::Moved => Some("Movido"),
+        RowMark::Added => Some(folio_i18n::tr_static!("views-history-mark-added")),
+        RowMark::Removed => Some(folio_i18n::tr_static!("views-history-mark-removed")),
+        RowMark::Changed { .. } => Some(folio_i18n::tr_static!("views-history-mark-changed")),
+        RowMark::Moved => Some(folio_i18n::tr_static!("views-history-mark-moved")),
     }
 }
 
@@ -1049,7 +1050,7 @@ pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> 
             .text_size(theme.small_size)
             .text_color(theme.text_muted)
             .child(Icon::new(IconName::Image).size(theme.icon_size).color(theme.text_muted))
-            .child(SharedString::from(format!("Imagen · {}", block.display())))
+            .child(SharedString::from(tr!("views-history-image-block", name = block.display().to_string())))
             .into_any_element(),
         Kind::Other(name) if &**name == "drive" => div()
             .px(px(12.))
@@ -1065,8 +1066,8 @@ pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> 
             .text_color(theme.text_muted)
             .child(Icon::new(IconName::FolderOpen).size(theme.icon_size).color(theme.text_muted))
             .child(SharedString::from(match crate::drive_data::DriveData::parse(&block.source) {
-                Some(d) => format!("Archivos de Drive · {}", d.summary()),
-                None => "Archivos de Drive".to_string(),
+                Some(d) => tr!("views-history-drive-block", summary = d.summary()),
+                None => folio_i18n::tr!("views-history-drive-block-plain").to_string(),
             }))
             .into_any_element(),
         Kind::Other(name) if folio_interop::composite::is_composite(name) => crate::composite_view::read_only(name, &block.source, theme),
@@ -1098,7 +1099,7 @@ pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> 
             .border_color(theme.border)
             .text_size(theme.small_size)
             .text_color(theme.text_muted)
-            .child(SharedString::from(format!("Bloque «{name}»")))
+            .child(SharedString::from(tr!("views-history-unknown-block", name = name.to_string())))
             .into_any_element(),
         Kind::Paragraph => text(),
     };
@@ -1188,9 +1189,9 @@ fn preview_row(d: &PreviewData, diff: Option<DiffBase>, ix: usize, selected: boo
                 _ => None,
             };
             let b: String = readable.as_deref().unwrap_or(before).chars().take(240).collect();
-            format!("Antes: {}", if b.trim().is_empty() { "(vacío)".to_string() } else { b })
+            tr!("views-history-before", what = if b.trim().is_empty() { tr!("views-drive-raw-empty") } else { b })
         } else {
-            format!("Cambió: {}", fields.join(", "))
+            tr!("views-history-changed-fields", fields = fields.join(", "))
         };
         content = content.child(div().pb(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(line));
     }
@@ -1213,7 +1214,7 @@ impl Render for PreviewView {
         let t = tokens(cx).clone();
         let mut root = div().size_full().flex().flex_col().bg(t.bg_content);
         let Some(d) = self.data.clone() else {
-            let msg = self.error.clone().map(|e| format!("No se pudo abrir la versión: {e}")).unwrap_or_else(|| "Cargando la versión…".into());
+            let msg = self.error.clone().map(|e| tr!("views-history-err-open", error = e.to_string())).unwrap_or_else(|| folio_i18n::tr!("views-history-loading-version").into());
             return root
                 .child(
                     div()
@@ -1222,7 +1223,7 @@ impl Render for PreviewView {
                         .px(t.space_4)
                         .py(t.space_2_5)
                         .bg(t.accent_soft)
-                        .child(Button::new("prev-back-err", "Volver a la actual").outline().sm().on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Close)))),
+                        .child(Button::new("prev-back-err", folio_i18n::tr_static!("views-history-back-current")).outline().sm().on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Close)))),
                 )
                 .child(div().p(t.space_6).text_size(t.text_md).text_color(if self.error.is_some() { t.danger_text } else { t.text_faint }).child(msg));
         };
@@ -1248,7 +1249,7 @@ impl Render for PreviewView {
                     .text_size(t.text_h2 * 1.4)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_strong)
-                    .child(if d.version_title.trim().is_empty() { "Sin título".to_string() } else { d.version_title.clone() }),
+                    .child(if d.version_title.trim().is_empty() { folio_i18n::tr!("common-untitled").to_string() } else { d.version_title.clone() }),
             );
             if let (true, Some(note)) = (diff, d.diff(self.base).title_note.clone()) {
                 h = h.child(div().text_size(t.text_xs).text_color(t.warning).child(note));

@@ -11,6 +11,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, ClipboardItem, Context, IntoElement, SharedString, Window, div};
 use zeroize::Zeroizing;
 
+use folio_i18n::tr;
+
 use crate::keys;
 use crate::recovery_pdf::{self, SheetInfo};
 
@@ -43,7 +45,7 @@ pub fn key_panel(
                 .text_size(t.text_caption)
                 .text_color(t.text_faint)
                 .child(Icon::new(IconName::KeyRound).size(t.icon_sm).color(t.text_faint))
-                .child("CLAVE DE RECUPERACIÓN"),
+                .child(tr!("data-security-key-panel-title")),
         )
         .child(KeyGrid::new(SharedString::from(format!("{id}-grid")), groups).epoch(epoch))
         .child(
@@ -51,15 +53,15 @@ pub fn key_panel(
                 .flex()
                 .items_center()
                 .gap(t.space_2)
-                .child(Button::new(SharedString::from(format!("{id}-pdf")), "Guardar PDF").outline().icon(IconName::Download).on_click(on_pdf))
+                .child(Button::new(SharedString::from(format!("{id}-pdf")), tr!("data-security-key-save-pdf")).outline().icon(IconName::Download).on_click(on_pdf))
                 .child(
-                    Button::new(SharedString::from(format!("{id}-copy")), if copied { "Copiada" } else { "Copiar" })
+                    Button::new(SharedString::from(format!("{id}-copy")), if copied { tr!("data-security-key-copied") } else { tr!("data-security-key-copy") })
                         .outline()
                         .icon(if copied { IconName::Check } else { IconName::Copy })
                         .on_click(on_copy),
                 )
                 .children(copied.then(|| {
-                    div().text_size(t.text_xs).text_color(t.text_faint).child("El portapapeles se vaciará en 60 s.")
+                    div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("data-security-key-clipboard-note"))
                 })),
         )
 }
@@ -109,7 +111,7 @@ pub fn save_pdf<V: 'static>(
                 Ok(Ok(p)) => p,
                 Ok(Err(e)) => {
                     crate::diag::warn("keyring: could not open the save dialog for the recovery sheet", &[("error", crate::diag::err(&e))]);
-                    this.update(cx, |v, cx| done(v, Err(format!("no se pudo abrir el cuadro de guardado: {e}")), cx)).ok();
+                    this.update(cx, |v, cx| done(v, Err(tr!("data-security-key-save-dialog-failed", error = e.to_string().as_str())), cx)).ok();
                     return;
                 }
                 Err(_) => None,

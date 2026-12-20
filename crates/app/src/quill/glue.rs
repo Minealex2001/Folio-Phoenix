@@ -20,7 +20,7 @@ impl FolioApp {
         match ev {
             QuillEvent::OpenBlock { page_id, block_id } => {
                 if !self.rows.iter().any(|r| &r.id == page_id) {
-                    self.toast_error("Esa página ya no existe o está en la papelera.", cx);
+                    self.toast_error(&folio_i18n::tr!("quillui-misc-page-gone"), cx);
                     return;
                 }
                 // A cited meeting opens on the meeting screen (from where it was asked about, too).
@@ -63,7 +63,7 @@ impl FolioApp {
             QuillEvent::PageSaved { message, page_id } => {
                 let id = page_id.clone();
                 let f: crate::toasts::ToastFn = std::rc::Rc::new(move |this: &mut FolioApp, cx: &mut Context<FolioApp>| this.go_to(&id, Dest::Current, None, false, cx));
-                self.toast(message.clone(), folio_ui::overlays::ToastTone::Neutral, Some(("Abrir", f)), cx);
+                self.toast(message.clone(), folio_ui::overlays::ToastTone::Neutral, Some((folio_i18n::tr_static!("quillui-misc-toast-open"), f)), cx);
             }
             QuillEvent::BrowserSearchChosen(b) => {
                 let id = Some(b.id().to_string());
@@ -121,7 +121,7 @@ impl FolioApp {
             }
             QuillEvent::OpenHistory { page_id, snapshot_id } => {
                 if !self.rows.iter().any(|r| &r.id == page_id) {
-                    self.toast_error("Esa página ya no existe o está en la papelera.", cx);
+                    self.toast_error(&folio_i18n::tr!("quillui-misc-page-gone"), cx);
                     return;
                 }
                 let snap = *snapshot_id;
@@ -319,10 +319,10 @@ impl FolioApp {
             let res = task.await;
             this.update(cx, |this, cx| match res {
                 Ok(Some((day, key))) => this.open_calendar_at(day, key, cx),
-                Ok(None) => this.toast_error("Ese evento ya no está en el calendario.", cx),
+                Ok(None) => this.toast_error(&folio_i18n::tr!("quillui-misc-event-gone"), cx),
                 Err(e) => {
                     crate::diag::warn("quill: could not open the cited event", &[("error", crate::diag::err(&e))]);
-                    this.toast_error("No se pudo abrir el evento.", cx);
+                    this.toast_error(&folio_i18n::tr!("quillui-misc-event-open-failed"), cx);
                 }
             })
             .ok();

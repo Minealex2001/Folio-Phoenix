@@ -6,12 +6,13 @@
 //!
 //! A child module of `calendar_view` (it reads the screen's state directly).
 
+use folio_i18n::tr;
 use folio_core::calendar::{ItemData, WriteOp};
 use folio_ui::motion::{Edge, Presence, present};
 use folio_ui::prelude::*;
 use folio_ui::{Tokens, tokens};
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px};
+use gpui::{AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, ParentElement, SharedString, Styled, div, px};
 
 use super::{CalEvent, CalendarScreen};
 use crate::cal_data;
@@ -34,7 +35,7 @@ pub struct Conflict {
 
 impl Conflict {
     pub fn title(&self) -> String {
-        self.mine.as_ref().or(self.server.as_ref()).map(|d| d.title.clone()).unwrap_or_else(|| "un evento".into())
+        self.mine.as_ref().or(self.server.as_ref()).map(|d| d.title.clone()).unwrap_or_else(|| tr!("cal-conflict-event"))
     }
 }
 
@@ -47,17 +48,15 @@ pub fn service_name(provider: &str, display: &str) -> String {
         _ => {
             // A CalDAV account is known by its server.
             let host = display.rsplit('@').next().unwrap_or(display);
-            if host.is_empty() || host == display { "el servidor".into() } else { host.to_string() }
+            if host.is_empty() || host == display { tr!("cal-conflict-server") } else { host.to_string() }
         }
     }
 }
 
 /// «de iCloud», «del servidor».
 pub fn of_service(service: &str) -> String {
-    match service.strip_prefix("el ") {
-        Some(rest) => format!("del {rest}"),
-        None => format!("de {service}"),
-    }
+    let generic = [folio_i18n::Lang::Es, folio_i18n::Lang::En].iter().any(|l| folio_i18n::tr_in(*l, "cal-conflict-server", None) == service);
+    if generic { tr!("cal-conflict-of-server") } else { tr!("cal-conflict-of", service = service) }
 }
 
 /// The conflicts of the notebook, oldest first (read on the background executor).
@@ -69,7 +68,7 @@ pub fn load(store: &folio_store::Store) -> anyhow::Result<Vec<Conflict>> {
         let src = sources.iter().find(|s| s.id == e.source_id);
         let link = store.cal_source_link(&e.source_id)?;
         let acct = link.as_ref().and_then(|l| accounts.iter().find(|a| a.account.id == l.account_id));
-        let service = acct.map(|a| service_name(&a.account.provider, &a.account.display)).unwrap_or_else(|| "el servidor".into());
+        let service = acct.map(|a| service_name(&a.account.provider, &a.account.display)).unwrap_or_else(|| tr!("cal-conflict-server"));
         let where_ = match (src, acct) {
             (Some(s), Some(a)) => format!("{} · {}", s.name, a.account.display),
             (Some(s), None) => s.name.clone(),
@@ -102,8 +101,8 @@ pub fn when_text(d: &ItemData) -> String {
 /// One side of the comparison: what is different is what the user needs to see.
 pub fn version_text(d: Option<&ItemData>, other: Option<&ItemData>) -> String {
     match (d, other) {
-        (None, _) => "Eliminado".into(),
-        (Some(d), Some(o)) if d.title != o.title => format!("«{}» · {}", d.title, when_text(d)),
+        (None, _) => tr!("cal-conflict-deleted"),
+        (Some(d), Some(o)) if d.title != o.title => tr!("cal-conflict-title-when", title = d.title.as_str(), when = when_text(d)),
         (Some(d), _) => {
             let mut s = when_text(d);
             if !d.location.is_empty() {
@@ -163,18 +162,18 @@ impl CalendarScreen {
                     writer
                         .run_job_now("calendar", move |s| if recover { s.cal_conflict_reapply(seq, &crate::ids::uuid_v4()).map(|_| ()) } else { s.cal_conflict_dismiss(seq) })
                         .recv_timeout(std::time::Duration::from_secs(20))
-                        .map_err(|_| "tiempo agotado".to_string())?
+                        .map_err(|_| tr!("cal-conflict-timeout"))?
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.conflicts.busy = None;
                 match res {
                     Ok(()) if recover => {
-                        cx.emit(CalEvent::Info(format!("Tu cambio en «{title}» se vuelve a aplicar en {}.", c.service)));
+                        cx.emit(CalEvent::Info(tr!("cal-conflict-reapplied", title = title.as_str(), service = c.service.as_str())));
                         this.sync_now(src, cx);
                     }
-                    Ok(()) => cx.emit(CalEvent::Info(format!("Te quedas con la versión {}.", of_service(&c.service)))),
-                    Err(e) => cx.emit(CalEvent::Error(format!("No se pudo: {e}"))),
+                    Ok(()) => cx.emit(CalEvent::Info(tr!("cal-conflict-kept", of = of_service(&c.service)))),
+                    Err(e) => cx.emit(CalEvent::Error(tr!("cal-conflict-failed", detail = e.to_string()))),
                 }
                 this.reload(cx);
             })
@@ -193,11 +192,11 @@ impl CalendarScreen {
         let busy = self.conflicts.busy.is_some();
         let title = c.title();
         let text = match (&c.mine, &c.server) {
-            (None, _) => format!("No se borró «{title}»: alguien lo había cambiado en {}.", c.service),
-            (Some(_), None) => format!("Tu cambio en «{title}» no se guardó: se había borrado en {}.", c.service),
-            _ => format!("Tu cambio en «{title}» no se guardó: se había cambiado en {}.", c.service),
+            (None, _) => tr!("cal-conflict-not-deleted", title = title.as_str(), service = c.service.as_str()),
+            (Some(_), None) => tr!("cal-conflict-not-saved-deleted", title = title.as_str(), service = c.service.as_str()),
+            _ => tr!("cal-conflict-not-saved-changed", title = title.as_str(), service = c.service.as_str()),
         };
-        let recover_label = if c.mine.is_some() && c.server.is_none() { "Volver a crearlo" } else { "Recuperarla" };
+        let recover_label = if c.mine.is_some() && c.server.is_none() { tr!("cal-conflict-recreate") } else { tr!("cal-conflict-recover") };
         let (c1, c2, c3) = (c.clone(), c.clone(), c.clone());
         let row = div()
             .flex()
@@ -217,16 +216,16 @@ impl CalendarScreen {
                     .flex()
                     .flex_col()
                     .child(div().text_size(t.text_sm).text_color(t.text_strong).child(text))
-                    .when(more > 0, |d| d.child(div().text_size(t.text_xs).text_color(t.text_muted).child(if more == 1 { "Y otro cambio más que no se guardó.".to_string() } else { format!("Y {more} cambios más que no se guardaron.") }))),
+                    .when(more > 0, |d| d.child(div().text_size(t.text_xs).text_color(t.text_muted).child(tr!("cal-conflict-more", n = more)))),
             )
             .child(
-                Button::new("cf-mine", if self.conflicts.compare { "Ocultar" } else { "Ver mi versión" }).sm().outline().disabled(busy).on_click(cx.listener(|this, _, _, cx| {
+                Button::new("cf-mine", if self.conflicts.compare { tr!("cal-conflict-hide") } else { tr!("cal-conflict-view-mine") }).sm().outline().disabled(busy).on_click(cx.listener(|this, _, _, cx| {
                     this.conflicts.compare = !this.conflicts.compare;
                     cx.notify();
                 })),
             )
             .child(Button::new("cf-recover", recover_label).sm().primary().disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.conflict_answer(c1.clone(), true, cx))))
-            .child(IconButton::new("cf-dismiss", IconName::X).sm().tooltip(format!("Quedarme con la versión {}", of_service(&c.service))).disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.conflict_answer(c2.clone(), false, cx))));
+            .child(IconButton::new("cf-dismiss", IconName::X).sm().tooltip(tr!("cal-conflict-keep-tip", of = of_service(&c.service))).disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.conflict_answer(c2.clone(), false, cx))));
         let compare = self.conflicts.compare.then(|| {
             let side = |label: String, value: String, strong: bool| {
                 div()
@@ -253,13 +252,13 @@ impl CalendarScreen {
                     div()
                         .flex()
                         .gap(t.space_2)
-                        .child(side("Tu versión (no guardada)".into(), version_text(c3.mine.as_ref(), c3.server.as_ref()), false))
-                        .child(side(format!("En {} ahora", c3.service), version_text(c3.server.as_ref(), c3.mine.as_ref()), true)),
+                        .child(side(tr!("cal-conflict-yours"), version_text(c3.mine.as_ref(), c3.server.as_ref()), false))
+                        .child(side(tr!("cal-conflict-now-on", service = c3.service.as_str()), version_text(c3.server.as_ref(), c3.mine.as_ref()), true)),
                 )
                 .child(div().text_size(t.text_xs).text_color(t.text_muted).child(format!(
-                    "Gana la versión {}: Folio no pisa lo que alguien cambió antes que tú.{}",
-                    of_service(&c3.service),
-                    if c3.where_.is_empty() { String::new() } else { format!(" Calendario: {}.", c3.where_) }
+                    "{}{}",
+                    tr!("cal-conflict-wins", of = of_service(&c3.service)),
+                    if c3.where_.is_empty() { String::new() } else { format!(" {}", tr!("cal-conflict-calendar-note", name = c3.where_.as_str())) }
                 )));
             folio_ui::motion::slide_in(card, folio_ui::motion::replay_id("cf-cmp", c3.seq as usize), t, Edge::Top, px(4.), t.motion_base)
         });

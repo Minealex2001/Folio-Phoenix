@@ -55,8 +55,12 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// For the permission check, which must not hold the settings screen.
 const QUICK_TIMEOUT: Duration = Duration::from_secs(5);
 
-const UNAVAILABLE: &str = "No se encuentra el servicio de calendario del escritorio (Evolution Data Server). Instala GNOME Calendar o Evolution para usarlo.";
-const NO_BUS: &str = "No hay un bus de sesión de escritorio (D-Bus) al que conectarse, y sin él Folio no puede leer el calendario del sistema.";
+fn unavailable() -> String {
+    folio_i18n::tr!("cal-syscal-eds-missing")
+}
+fn no_bus() -> String {
+    folio_i18n::tr!("cal-syscal-no-bus")
+}
 
 pub struct Sys;
 
@@ -70,12 +74,12 @@ impl Backend for Sys {
     fn access(&self) -> Access {
         let conn = match connect(QUICK_TIMEOUT) {
             Ok(c) => c,
-            Err(_) => return Access::Unavailable(NO_BUS.into()),
+            Err(_) => return Access::Unavailable(no_bus()),
         };
         match service_names(&conn) {
             Ok(names) if pick_service(&names, SOURCES_PREFIX).is_some() && pick_service(&names, CALENDAR_PREFIX).is_some() => Access::Granted,
-            Ok(_) => Access::Unavailable(UNAVAILABLE.into()),
-            Err(_) => Access::Unavailable(NO_BUS.into()),
+            Ok(_) => Access::Unavailable(unavailable()),
+            Err(_) => Access::Unavailable(no_bus()),
         }
     }
 
@@ -85,12 +89,12 @@ impl Backend for Sys {
     }
 
     fn calendars(&self) -> Result<Vec<SysCalendar>, SysError> {
-        let conn = connect(TIMEOUT).map_err(|_| SysError::Failed(NO_BUS.into()))?;
+        let conn = connect(TIMEOUT).map_err(|_| SysError::Failed(no_bus()))?;
         read_calendars(&conn)
     }
 
     fn events(&self, calendar_id: &str, from_ms: i64, to_ms: i64) -> Result<Vec<SysEvent>, SysError> {
-        let conn = connect(TIMEOUT).map_err(|_| SysError::Failed(NO_BUS.into()))?;
+        let conn = connect(TIMEOUT).map_err(|_| SysError::Failed(no_bus()))?;
         read_events(&conn, calendar_id, from_ms, to_ms)
     }
 
@@ -110,10 +114,10 @@ fn connect(timeout: Duration) -> zbus::Result<Connection> {
 fn failed(e: &zbus::Error) -> SysError {
     let code = match e {
         zbus::Error::MethodError(name, _, _) => name.to_string(),
-        zbus::Error::InputOutput(_) => "sin conexión con el bus".to_string(),
-        _ => "error de comunicación".to_string(),
+        zbus::Error::InputOutput(_) => folio_i18n::tr!("cal-syscal-bus-down"),
+        _ => folio_i18n::tr!("cal-syscal-comm-error"),
     };
-    SysError::Failed(format!("El servicio de calendario del escritorio no respondió bien ({code})"))
+    SysError::Failed(folio_i18n::tr!("cal-syscal-eds-failed", code = code))
 }
 
 fn proxy<'a>(conn: &Connection, dest: &'a str, path: &'a str, iface: &'a str) -> Result<Proxy<'a>, SysError> {
@@ -149,7 +153,7 @@ fn pick_service(names: &[String], prefix: &str) -> Option<String> {
 
 fn service(conn: &Connection, prefix: &str) -> Result<String, SysError> {
     let names = service_names(conn).map_err(|e| failed(&e))?;
-    pick_service(&names, prefix).ok_or_else(|| SysError::Failed(UNAVAILABLE.into()))
+    pick_service(&names, prefix).ok_or_else(|| SysError::Failed(unavailable()))
 }
 
 /// `(uid, Data)` of every source.
@@ -432,7 +436,7 @@ fn calendar_of(uid: &str, kf: &KeyFile, all: &[(String, KeyFile)], locales: &[St
     let account = parent.filter(|(_, p)| p.has_group("Collection")).and_then(|(_, p)| p.get_localized("Data Source", "DisplayName", locales)).filter(|a| !a.is_empty());
     Some(SysCalendar {
         id: uid.to_string(),
-        name: kf.get_localized("Data Source", "DisplayName", locales).filter(|n| !n.is_empty()).unwrap_or_else(|| "Calendario".to_string()),
+        name: kf.get_localized("Data Source", "DisplayName", locales).filter(|n| !n.is_empty()).unwrap_or_else(|| folio_i18n::tr!("cal-syscal-default-name")),
         color: kf.get("Calendar", "Color").and_then(|c| color_of(&c)),
         account,
     })

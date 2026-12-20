@@ -33,8 +33,8 @@ impl QuillHub {
                 .text_size(t.text_xs)
                 .text_color(t.accent_text)
                 .child(Icon::new(IconName::Clock).size(t.icon_sm).color(t.accent_text))
-                .child("Temporal");
-            return Some(div().id(id).child(mark).tooltip(Tooltip::text("Chat temporal: no se guarda ni usa la memoria. «Conversación nueva» lo deja.")).into_any_element());
+                .child(folio_i18n::tr!("quillui-misc-temp-label"));
+            return Some(div().id(id).child(mark).tooltip(Tooltip::text(folio_i18n::tr_static!("quillui-misc-temp-tip-mark"))).into_any_element());
         }
         let label_color = if on { t.accent_text } else { t.text_muted };
         // The accent fill fades in under the label when switched on.
@@ -53,11 +53,11 @@ impl QuillHub {
             .cursor_pointer()
             .hover(|s| s.bg(t.surface_hover))
             .child(fill)
-            .child(div().relative().flex().items_center().gap(t.space_1).text_size(t.text_xs).text_color(label_color).child(Icon::new(IconName::Clock).size(t.icon_sm).color(label_color)).child("Temporal"))
+            .child(div().relative().flex().items_center().gap(t.space_1).text_size(t.text_xs).text_color(label_color).child(Icon::new(IconName::Clock).size(t.icon_sm).color(label_color)).child(folio_i18n::tr!("quillui-misc-temp-label")))
             .tooltip(Tooltip::text(if on {
-                "Chat temporal activado: no se guarda en la libreta, no usa ni amplía la memoria y se borra al cerrarlo"
+                folio_i18n::tr_static!("quillui-misc-temp-tip-on")
             } else {
-                "Activar chat temporal: no se guarda en la libreta ni usa la memoria"
+                folio_i18n::tr_static!("quillui-misc-temp-tip-off")
             }))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.panel_history = false;

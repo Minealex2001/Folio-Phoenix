@@ -58,7 +58,7 @@ fn find(sel: &str, loopback: bool) -> Result<cpal::Device, (ProblemKind, String)
     let missing = if loopback { ProblemKind::SystemUnavailable } else { ProblemKind::NoMic };
     if sel.is_empty() {
         let d = if loopback { host.default_output_device() } else { host.default_input_device() };
-        return d.ok_or((missing, if loopback { "No hay dispositivo de salida".into() } else { "No hay ningún micrófono".into() }));
+        return d.ok_or((missing, if loopback { folio_i18n::tr!("meet-lib-no-output") } else { folio_i18n::tr!("meet-lib-no-mic") }));
     }
     let lc = sel.to_lowercase();
     let devs = host.devices().map_err(|e| (ProblemKind::Unexpected, e.to_string()))?;
@@ -68,7 +68,7 @@ fn find(sel: &str, loopback: bool) -> Result<cpal::Device, (ProblemKind, String)
             return Ok(d);
         }
     }
-    Err((missing, format!("No se encuentra «{sel}»")))
+    Err((missing, folio_i18n::tr!("meet-lib-device-missing", name = sel)))
 }
 
 #[derive(Default)]
@@ -154,7 +154,7 @@ fn open(sel: &str, loopback: bool) -> Result<Lane, (ProblemKind, String)> {
                 None,
             )
         }
-        other => return Err((unavailable, format!("{name}: formato {other:?} no compatible"))),
+        other => return Err((unavailable, folio_i18n::tr!("meet-lib-format-unsupported", name = name.as_str(), format = format!("{other:?}")))),
     };
     let stream = built.map_err(|e| {
         let kind = match e.kind() {
@@ -211,7 +211,7 @@ impl Slot {
             if st.gone.load(Ordering::Relaxed) || stalled {
                 let why = st.last_error.lock().map(|s| s.clone()).unwrap_or_default();
                 let kind = if self.loopback { ProblemKind::SystemLost } else { ProblemKind::MicLost };
-                out.push((kind, format!("{} dejó de responder{}", l.name, if why.is_empty() { String::new() } else { format!(": {why}") })));
+                out.push((kind, if why.is_empty() { folio_i18n::tr!("meet-lib-device-stopped", name = l.name.as_str()) } else { folio_i18n::tr!("meet-lib-device-stopped-why", name = l.name.as_str(), why = why.as_str()) }));
                 self.lane = None;
                 self.lost_at = Some(now);
                 self.retry_at = now + Duration::from_secs(2);
@@ -220,12 +220,12 @@ impl Slot {
             // privacy switch: the stream runs but every sample is exactly zero
             if !self.loopback && !self.told_permission && now.duration_since(l.opened) > Duration::from_millis(1500) && st.frames.load(Ordering::Relaxed) > 8_000 && st.nonzero.load(Ordering::Relaxed) == 0 {
                 self.told_permission = true;
-                out.push((ProblemKind::MicPermission, format!("{} solo entrega silencio absoluto: Windows no deja usar el micrófono", l.name)));
+                out.push((ProblemKind::MicPermission, folio_i18n::tr!("meet-lib-mic-silence", name = l.name.as_str())));
             }
         } else if self.lost_at.is_some() && now >= self.retry_at {
             self.retry_at = now + Duration::from_secs(2);
             if let Ok(l) = open(&sel, self.loopback) {
-                out.push((ProblemKind::Recovered, format!("{} is recording again", l.name)));
+                out.push((ProblemKind::Recovered, folio_i18n::tr!("meet-lib-device-back", name = l.name.as_str())));
                 self.lane = Some(l);
                 self.lost_at = None;
             }
@@ -261,7 +261,7 @@ impl DeviceSource {
                 let _ = thread.join();
                 Err(e)
             }
-            Err(_) => Err((ProblemKind::Unexpected, "el hilo de captura terminó".into())),
+            Err(_) => Err((ProblemKind::Unexpected, folio_i18n::tr!("meet-lib-capture-thread"))),
         }
     }
 }
@@ -287,7 +287,7 @@ fn run(mic: Option<String>, system: Option<String>, tx: Sender<Msg>, stop: Arc<A
         }
     }
     if slots.iter().all(|s| s.lane.is_none()) {
-        let e = first_problems.into_iter().next().unwrap_or((ProblemKind::Unexpected, "no se eligió nada que grabar".into()));
+        let e = first_problems.into_iter().next().unwrap_or((ProblemKind::Unexpected, folio_i18n::tr!("meet-lib-nothing-to-record")));
         let _ = ready.send(Err(e));
         return;
     }

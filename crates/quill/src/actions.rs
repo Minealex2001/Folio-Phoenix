@@ -1,7 +1,7 @@
 //! The change tools of the registry: plan → (the user allows) → apply → undo / redo.
 //!
 //! - [`plan`] checks the arguments, resolves pages and blocks, and builds the [`Preview`] the permission card
-//!   shows (block differences, before → after, the exact list of pages for a deletion) plus a one-line Spanish
+//!   shows (block differences, before → after, the exact list of pages for a deletion) plus a one-line
 //!   summary. Nothing is written.
 //! - [`apply`] takes a page history snapshot first (reason `quill`, label «Quill: <resumen>»), makes the change
 //!   and returns what undoes it ([`Undo`], stored as JSON in `quill_changes.undo`).
@@ -156,7 +156,7 @@ pub enum Preview {
 pub struct Plan {
     pub tool: String,
     pub action: Action,
-    /// One line in Spanish («Añadir 3 bloques a «Lanzamiento»»).
+    /// One line in the interface language («Añadir 3 bloques a «Lanzamiento»»).
     pub summary: String,
     pub preview: Preview,
     /// The main page touched (none for emptying the trash, appearance).
@@ -291,34 +291,19 @@ fn short(s: &str) -> String {
     if s.chars().count() > 48 {
         out.push('…');
     }
-    format!("«{out}»")
+    folio_i18n::pick(format!("«{out}»"), format!("“{out}”"))
 }
 
 fn db_err<T: std::fmt::Debug>(e: T) -> String {
     folio_log::warn("quill: actions: notebook error", &[("op", "read_write".into()), ("error", folio_log::text(format!("{e:?}")))]);
-    "No se pudo leer o escribir la libreta.".into()
+    String::from("Could not read or write the notebook.").into()
 }
-/// The error mapper that keeps the cause: the model (or the user) reads the Spanish `what`, the log gets the real
-/// error (a database error: technical, never notebook text).
-/// The operation as a log word (the Spanish `what` is for the reader of the answer).
-fn log_op(what: &str) -> &'static str {
-    match what {
-        "No se pudo mover la página." | "No se pudo mover." => "move_page",
-        "No se pudo mover a la papelera." => "trash_page",
-        "No se pudo borrar la página." => "delete_page",
-        "No se pudo vaciar la papelera." => "empty_trash",
-        "No se pudo buscar en la libreta." => "search",
-        "No se pudo leer la página." => "read_page",
-        "No se pudo leer la libreta." => "read_notebook",
-        "No se pudieron leer las tareas." => "read_tasks",
-        "No se pudo leer la memoria." => "read_memory",
-        _ => "other",
-    }
-}
-fn failed<E: std::fmt::Debug>(what: &'static str) -> impl FnOnce(E) -> String {
+/// The error mapper that keeps the cause: the model (or the user) reads `what` (in the interface language), the log gets
+/// the real error (a database error: technical, never notebook text) under the English word `op`.
+fn failed<E: std::fmt::Debug>(op: &'static str, what: impl FnOnce() -> String) -> impl FnOnce(E) -> String {
     move |e| {
-        folio_log::warn("quill: actions: notebook error", &[("op", log_op(what).into()), ("error", folio_log::text(format!("{e:?}")))]);
-        what.to_string()
+        folio_log::warn("quill: actions: notebook error", &[("op", op.into()), ("error", folio_log::text(format!("{e:?}")))]);
+        what()
     }
 }
 
@@ -330,9 +315,9 @@ struct Found {
 }
 
 fn find_block(store: &Store, id: &str) -> Result<Found, String> {
-    let (page_id, _) = store.find_block(id.trim()).map_err(db_err)?.ok_or_else(|| format!("No existe el bloque {id}. Lee la página para ver los ids."))?;
+    let (page_id, _) = store.find_block(id.trim()).map_err(db_err)?.ok_or_else(|| format!("Block {} does not exist. Read the page to see the ids.", id))?;
     let blocks = store.load_blocks(&page_id).map_err(db_err)?;
-    let i = blocks.iter().position(|b| b.id == id.trim()).ok_or("No existe ese bloque.")?;
+    let i = blocks.iter().position(|b| b.id == id.trim()).ok_or_else(|| String::from("That block does not exist."))?;
     Ok(Found { page_id, block: blocks[i].clone() })
 }
 
@@ -349,8 +334,8 @@ fn same(a: &Block, b: &Block) -> bool {
 fn live_page_title(store: &Store, page_id: &str) -> Result<String, String> {
     match store.quill_page_info(page_id).map_err(db_err)? {
         Some(p) if !p.trashed => Ok(p.title),
-        Some(_) => Err("Esa página está en la papelera.".into()),
-        None => Err("Esa página ya no existe.".into()),
+        Some(_) => Err(String::from("That page is in the Trash.").into()),
+        None => Err(String::from("That page no longer exists.").into()),
     }
 }
 
@@ -380,22 +365,22 @@ const TEXT_KINDS: [&str; 15] =
 
 fn priority_name(s: &str) -> Result<Option<&'static str>, String> {
     Ok(Some(match s {
-        "urgente" => "highest",
-        "alta" => "high",
-        "media" => "medium",
-        "baja" => "low",
-        "muy_baja" | "muy baja" => "lowest",
-        "ninguna" | "" => return Ok(None),
-        _ => return Err(format!("Prioridad desconocida. Usa una de: {}.", tools::PRIORITIES.join(", "))),
+        "urgent" | "urgente" => "highest",
+        "high" | "alta" => "high",
+        "medium" | "media" => "medium",
+        "low" | "baja" => "low",
+        "lowest" | "muy_baja" | "muy baja" => "lowest",
+        "none" | "ninguna" | "" => return Ok(None),
+        _ => return Err(format!("Unknown priority. Use one of: {}.", tools::PRIORITIES.join(", "))),
     }))
 }
 
 fn due_arg(m: &Map<String, Value>) -> Result<Option<String>, String> {
-    let v = arg(m, "vence");
+    let v = arg(m, "due");
     if v.is_empty() {
         return Ok(None);
     }
-    let d = parse_day(v).ok_or("«vence» tiene que ser una fecha AAAA-MM-DD.")?;
+    let d = parse_day(v).ok_or_else(|| String::from("\"due\" must be a date in YYYY-MM-DD format."))?;
     Ok(Some(folio_store::queries::iso_date(d)))
 }
 
@@ -416,8 +401,10 @@ fn set_status(m: &mut Map<String, Value>, status: &str) {
 
 // ------------------------------------------------------------------ plan
 
-/// Check a change call and build what the card shows. `Err` is a Spanish message for the model.
+/// Check a change call and build what the card shows. `Err` is an English message for the model.
 pub fn plan(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, String> {
+    // Old (Spanish) tool and argument names still work: a stored or scripted call may use them.
+    let call = &tools::normalized(call);
     let p = plan_inner(store, call, ctx)?;
     refuse_if_locked(store, &p)?;
     Ok(p)
@@ -429,14 +416,14 @@ fn refuse_if_locked(store: &Store, plan: &Plan) -> Result<(), String> {
     let Some(id) = &plan.page_id else { return Ok(()) };
     if store.page_locked(id).map_err(db_err)? {
         let title = live_page_title(store, id).unwrap_or_default();
-        return Err(format!("La página «{}» está bloqueada: el usuario tiene que desbloquearla antes de que se pueda cambiar.", short(&title)));
+        return Err(format!("The page {} is locked: the user has to unlock it before it can be changed.", short(&title)));
     }
     Ok(())
 }
 
 fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, String> {
-    let def = tools::find(&call.name).ok_or_else(|| format!("No existe la herramienta «{}».", call.name))?;
-    let action = def.action.ok_or_else(|| format!("«{}» solo lee: no hace falta permiso.", call.name))?;
+    let def = tools::find(&call.name).ok_or_else(|| format!("There is no tool called \"{}\".", call.name.as_str()))?;
+    let action = def.action.ok_or_else(|| format!("\"{}\" only reads: no permission is needed.", call.name.as_str()))?;
     let m = object_args(call)?;
     let mk = |summary: String, preview: Preview, page_id: Option<String>, op: Op| Plan {
         tool: call.name.clone(),
@@ -448,40 +435,40 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
         op,
     };
     match call.name.as_str() {
-        tools::T_ANADIR_BLOQUES => {
-            let page = resolve_page(store, arg(m, "pagina"), false)?;
+        tools::T_ADD_BLOCKS => {
+            let page = resolve_page(store, arg(m, "page"), false)?;
             let blocks = markdown_blocks(m.get("markdown").and_then(Value::as_str).unwrap_or(""));
             if blocks.is_empty() {
-                return Err("«markdown» está vacío: no hay nada que añadir.".into());
+                return Err(String::from("\"markdown\" is empty: there is nothing to add.").into());
             }
             if blocks.len() > 200 {
-                return Err("Demasiados bloques de una vez (máximo 200).".into());
+                return Err(String::from("Too many blocks at once (200 at most).").into());
             }
-            let after = match arg(m, "despues_de") {
+            let after = match arg(m, "after") {
                 "" => None,
                 a => {
                     let f = find_block(store, a)?;
                     if f.page_id != page.id {
-                        return Err("«despues_de» es un bloque de otra página.".into());
+                        return Err(String::from("\"after\" is a block of another page.").into());
                     }
                     Some(f.block.id)
                 }
             };
             let n = blocks.len();
-            let summary = format!("Añadir {} a {}", if n == 1 { "1 bloque".into() } else { format!("{n} bloques") }, short(&page.title));
+            let summary = folio_i18n::tr!("quillcore-actions-add-blocks", count = n, page = short(&page.title).as_str());
             let preview = Preview::Blocks { page_id: page.id.clone(), page_title: page.title.clone(), changes: blocks.iter().map(added).collect() };
             Ok(mk(summary, preview, Some(page.id.clone()), Op::AddBlocks { page_id: page.id, after, blocks }))
         }
-        tools::T_EDITAR_BLOQUE => {
-            let f = find_block(store, arg(m, "bloque"))?;
+        tools::T_EDIT_BLOCK => {
+            let f = find_block(store, arg(m, "block"))?;
             let title = live_page_title(store, &f.page_id)?;
             if f.block.kind == "task" {
-                return Err("Ese bloque es una tarea: usa actualizar_tarea.".into());
+                return Err(String::from("That block is a task: use update_task.").into());
             }
             if !TEXT_KINDS.contains(&f.block.kind.as_str()) && f.block.kind != "code" {
-                return Err(format!("Un bloque de tipo «{}» no se puede editar como texto.", f.block.kind));
+                return Err(format!("A block of type \"{}\" cannot be edited as text.", f.block.kind.as_str()));
             }
-            let Some(text) = m.get("texto").and_then(Value::as_str) else { return Err("Falta «texto».".into()) };
+            let Some(text) = m.get("text").and_then(Value::as_str) else { return Err(crate::read_tools::missing_arg("text")) };
             let mut text = text.trim_end().to_string();
             if f.block.kind != "code" {
                 text = text.trim().to_string();
@@ -500,7 +487,7 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                 }
             }
             if text == f.block.text {
-                return Err("El bloque ya tiene ese texto.".into());
+                return Err(String::from("The block already has that text.").into());
             }
             let mut after = f.block.clone();
             after.text = text;
@@ -514,16 +501,16 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                     after: Some(block_readable(&after)),
                 }],
             };
-            Ok(mk(format!("Cambiar un bloque de {}", short(&title)), preview, Some(f.page_id.clone()), Op::EditBlock { page_id: f.page_id, before: f.block, after }))
+            Ok(mk(folio_i18n::tr!("quillcore-actions-edit-block", page = short(&title).as_str()), preview, Some(f.page_id.clone()), Op::EditBlock { page_id: f.page_id, before: f.block, after }))
         }
-        tools::T_BORRAR_BLOQUES => {
-            let ids: Vec<String> = match m.get("bloques") {
+        tools::T_DELETE_BLOCKS => {
+            let ids: Vec<String> = match m.get("blocks") {
                 Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
                 Some(Value::String(s)) => s.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
                 _ => Vec::new(),
             };
             if ids.is_empty() {
-                return Err("Falta «bloques» (una lista de ids).".into());
+                return Err(String::from("Missing \"blocks\" (a list of ids).").into());
             }
             let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
             let first = find_block(store, &ids[0])?;
@@ -533,12 +520,12 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                 if !all.iter().any(|b| &b.id == id) {
                     let f = find_block(store, id)?;
                     if f.page_id != first.page_id {
-                        return Err("Todos los bloques tienen que ser de la misma página.".into());
+                        return Err(String::from("All the blocks must be on the same page.").into());
                     }
                 }
             }
             if wanted.len() >= all.len() {
-                return Err("No se pueden quitar todos los bloques de una página: muévela a la papelera si sobra.".into());
+                return Err(String::from("You cannot remove every block of a page: move the page to the Trash if it is not needed.").into());
             }
             let placed: Vec<PlacedBlock> = all
                 .iter()
@@ -548,50 +535,50 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                 .collect();
             let n = placed.len();
             let preview = Preview::Blocks { page_id: first.page_id.clone(), page_title: title.clone(), changes: placed.iter().map(|p| removed(&p.block)).collect() };
-            let summary = format!("Quitar {} de {}", if n == 1 { "1 bloque".into() } else { format!("{n} bloques") }, short(&title));
+            let summary = folio_i18n::tr!("quillcore-actions-remove-blocks", count = n, page = short(&title).as_str());
             Ok(mk(summary, preview, Some(first.page_id.clone()), Op::DeleteBlocks { page_id: first.page_id, blocks: placed }))
         }
-        tools::T_CREAR_PAGINA => {
-            let title = arg(m, "titulo");
+        tools::T_CREATE_PAGE => {
+            let title = arg(m, "title");
             if title.is_empty() {
-                return Err("Falta «titulo».".into());
+                return Err(crate::read_tools::missing_arg("title"));
             }
-            let parent = match arg(m, "padre") {
+            let parent = match arg(m, "parent") {
                 "" => None,
                 p => Some(resolve_page(store, p, false)?.id),
             };
-            let icon = Some(arg(m, "icono").to_string()).filter(|i| !i.is_empty());
+            let icon = Some(arg(m, "icon").to_string()).filter(|i| !i.is_empty());
             let blocks = markdown_blocks(m.get("markdown").and_then(Value::as_str).unwrap_or(""));
             let path = parent_path(store, parent.as_deref())?;
             let preview = Preview::NewPage { title: title.to_string(), icon: icon.clone(), parent_path: path, blocks: blocks.iter().map(added).collect() };
-            Ok(mk(format!("Crear la página {}", short(title)), preview, None, Op::CreatePage { parent, title: title.to_string(), icon, blocks }))
+            Ok(mk(folio_i18n::tr!("quillcore-actions-create-page", page = short(title).as_str()), preview, None, Op::CreatePage { parent, title: title.to_string(), icon, blocks }))
         }
-        tools::T_RENOMBRAR_PAGINA => {
-            let page = resolve_page(store, arg(m, "pagina"), false)?;
-            let after = arg(m, "titulo");
+        tools::T_RENAME_PAGE => {
+            let page = resolve_page(store, arg(m, "page"), false)?;
+            let after = arg(m, "title");
             if after.is_empty() {
-                return Err("Falta «titulo».".into());
+                return Err(crate::read_tools::missing_arg("title"));
             }
             if after == page.title {
-                return Err("La página ya tiene ese título.".into());
+                return Err(String::from("The page already has that title.").into());
             }
-            let summary = format!("Renombrar {} a {}", short(&page.title), short(after));
+            let summary = folio_i18n::tr!("quillcore-errors-rename-summary", from = short(&page.title), to = short(after));
             let preview = Preview::Rename { page_id: page.id.clone(), before: page.title.clone(), after: after.to_string() };
             Ok(mk(summary, preview, Some(page.id.clone()), Op::Rename { page_id: page.id, before: page.title, after: after.to_string() }))
         }
-        tools::T_MOVER_PAGINA => {
-            let page = resolve_page(store, arg(m, "pagina"), false)?;
-            let to_parent = match arg(m, "destino") {
-                "" | "raiz" | "raíz" => None,
+        tools::T_MOVE_PAGE => {
+            let page = resolve_page(store, arg(m, "page"), false)?;
+            let to_parent = match arg(m, "target") {
+                "" | "root" | "raiz" | "raíz" => None,
                 d => Some(resolve_page(store, d, false)?.id),
             };
             if to_parent.as_deref() == Some(page.id.as_str()) {
-                return Err("Una página no puede ir dentro de sí misma.".into());
+                return Err(String::from("A page cannot go inside itself.").into());
             }
             if let Some(tp) = &to_parent {
                 let sub = store.quill_live_subtree(&page.id).map_err(db_err)?;
                 if sub.iter().any(|x| x == tp) {
-                    return Err("No se puede mover una página dentro de una de sus subpáginas.".into());
+                    return Err(String::from("You cannot move a page inside one of its subpages.").into());
                 }
             }
             let tree = store.page_tree().map_err(db_err)?;
@@ -609,98 +596,98 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
             let from_sibs = siblings(page.parent_id.as_deref());
             let from_after = from_sibs.iter().position(|x| *x == page.id).and_then(|i| i.checked_sub(1)).map(|i| from_sibs[i].clone());
             let to_sibs: Vec<String> = siblings(to_parent.as_deref()).into_iter().filter(|x| *x != page.id).collect();
-            let to_after = match arg(m, "despues_de") {
+            let to_after = match arg(m, "after") {
                 "" => to_sibs.last().cloned(),
                 a => {
                     let p = resolve_page(store, a, false)?;
                     if !to_sibs.contains(&p.id) {
-                        return Err("«despues_de» no es una página dentro del destino.".into());
+                        return Err(String::from("\"after\" is not a page inside the target.").into());
                     }
                     Some(p.id)
                 }
             };
             if to_parent == page.parent_id && to_after == from_after {
-                return Err("La página ya está ahí.".into());
+                return Err(String::from("The page is already there.").into());
             }
             let from = parent_path(store, page.parent_id.as_deref())?;
             let to = parent_path(store, to_parent.as_deref())?;
-            let where_to = if to.is_empty() { "la raíz".to_string() } else { short(to.last().map(String::as_str).unwrap_or("")) };
-            let summary = format!("Mover {} a {where_to}", short(&page.title));
+            let where_to = if to.is_empty() { folio_i18n::tr!("quillcore-actions-root") } else { short(to.last().map(String::as_str).unwrap_or("")) };
+            let summary = folio_i18n::tr!("quillcore-errors-move-summary", page = short(&page.title), to = where_to);
             let preview = Preview::Move { page_id: page.id.clone(), page_title: page.title.clone(), from, to };
             Ok(mk(summary, preview, Some(page.id.clone()), Op::Move { page_id: page.id, from_parent: page.parent_id, from_after, to_parent, to_after }))
         }
-        tools::T_CAMBIAR_ICONO => {
-            let page = resolve_page(store, arg(m, "pagina"), false)?;
-            let after = Some(arg(m, "icono").to_string()).filter(|i| !i.is_empty());
+        tools::T_SET_ICON => {
+            let page = resolve_page(store, arg(m, "page"), false)?;
+            let after = Some(arg(m, "icon").to_string()).filter(|i| !i.is_empty());
             if let Some(i) = &after {
                 if i.chars().count() > 8 || i.chars().any(|c| c.is_ascii_alphanumeric()) {
-                    return Err("«icono» tiene que ser un solo emoji.".into());
+                    return Err(String::from("\"icon\" must be a single emoji.").into());
                 }
             }
             let before = page.emoji.clone().filter(|e| !e.trim().is_empty());
             if before == after {
-                return Err("La página ya tiene ese icono.".into());
+                return Err(String::from("The page already has that icon.").into());
             }
             let summary = match &after {
-                Some(i) => format!("Poner el icono {i} a {}", short(&page.title)),
-                None => format!("Quitar el icono de {}", short(&page.title)),
+                Some(i) => folio_i18n::tr!("quillcore-actions-set-icon", icon = i.as_str(), page = short(&page.title).as_str()),
+                None => folio_i18n::tr!("quillcore-actions-remove-icon", page = short(&page.title).as_str()),
             };
             let preview = Preview::Icon { page_id: page.id.clone(), page_title: page.title.clone(), before: before.clone(), after: after.clone() };
             Ok(mk(summary, preview, Some(page.id.clone()), Op::Icon { page_id: page.id, before, after }))
         }
-        tools::T_CREAR_TAREA => {
-            let page = resolve_page(store, arg(m, "pagina"), false)?;
-            let title = arg(m, "titulo");
+        tools::T_CREATE_TASK => {
+            let page = resolve_page(store, arg(m, "page"), false)?;
+            let title = arg(m, "title");
             if title.is_empty() {
-                return Err("Falta «titulo».".into());
+                return Err(crate::read_tools::missing_arg("title"));
             }
             let mut t = Map::new();
             t.insert("v".into(), json!(4));
             t.insert("title".into(), json!(title));
             t.insert("status".into(), json!("todo"));
-            if let Some(p) = priority_name(arg(m, "prioridad"))? {
+            if let Some(p) = priority_name(arg(m, "priority"))? {
                 t.insert("priority".into(), json!(p));
             }
             if let Some(d) = due_arg(m)? {
                 t.insert("dueDate".into(), json!(d));
             }
-            let desc = arg(m, "descripcion");
+            let desc = arg(m, "description");
             if !desc.is_empty() {
                 t.insert("description".into(), json!(desc));
             }
             let b = blk("task", Value::Object(t).to_string(), 0);
-            let after = match arg(m, "despues_de") {
+            let after = match arg(m, "after") {
                 "" => None,
                 a => {
                     let f = find_block(store, a)?;
                     if f.page_id != page.id {
-                        return Err("«despues_de» es un bloque de otra página.".into());
+                        return Err(String::from("\"after\" is a block of another page.").into());
                     }
                     Some(f.block.id)
                 }
             };
             let preview = Preview::Blocks { page_id: page.id.clone(), page_title: page.title.clone(), changes: vec![added(&b)] };
-            Ok(mk(format!("Crear la tarea {} en {}", short(title), short(&page.title)), preview, Some(page.id.clone()), Op::AddBlocks { page_id: page.id, after, blocks: vec![b] }))
+            Ok(mk(folio_i18n::tr!("quillcore-actions-create-task", title = short(title).as_str(), page = short(&page.title).as_str()), preview, Some(page.id.clone()), Op::AddBlocks { page_id: page.id, after, blocks: vec![b] }))
         }
-        tools::T_ACTUALIZAR_TAREA => {
-            let f = find_block(store, arg(m, "bloque"))?;
+        tools::T_UPDATE_TASK => {
+            let f = find_block(store, arg(m, "block"))?;
             let title = live_page_title(store, &f.page_id)?;
             let mut after = f.block.clone();
-            let estado = arg(m, "estado");
-            let hecha = m.get("hecha").and_then(Value::as_bool);
-            let new_title = arg(m, "titulo");
+            let estado = arg(m, "status");
+            let hecha = m.get("done").and_then(Value::as_bool);
+            let new_title = arg(m, "title");
             match f.block.kind.as_str() {
                 "task" => {
                     let mut t = match serde_json::from_str::<Value>(&f.block.text) {
                         Ok(Value::Object(t)) => t,
-                        _ => return Err("No se puede leer esa tarea.".into()),
+                        _ => return Err(String::from("That task cannot be read.").into()),
                     };
                     let status = match (estado, hecha) {
-                        ("hecha", _) | ("", Some(true)) => Some("done"),
-                        ("pendiente", _) | ("", Some(false)) => Some("todo"),
-                        ("en_curso", _) => Some("in_progress"),
+                        ("done", _) | ("", Some(true)) => Some("done"),
+                        ("todo", _) | ("", Some(false)) => Some("todo"),
+                        ("in_progress", _) => Some("in_progress"),
                         ("", None) => None,
-                        _ => return Err(format!("Estado desconocido. Usa uno de: {}.", tools::TASK_STATES.join(", "))),
+                        _ => return Err(format!("Unknown status. Use one of: {}.", tools::TASK_STATES.join(", "))),
                     };
                     if let Some(s) = status {
                         set_status(&mut t, s);
@@ -708,7 +695,7 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                     if !new_title.is_empty() {
                         t.insert("title".into(), json!(new_title));
                     }
-                    if has(m, "vence") {
+                    if has(m, "due") {
                         match due_arg(m)? {
                             Some(d) => {
                                 let time = t.get("dueDate").and_then(Value::as_str).and_then(|o| o.get(10..)).filter(|x| x.starts_with('T')).unwrap_or("").to_string();
@@ -719,8 +706,8 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                             }
                         }
                     }
-                    if has(m, "prioridad") {
-                        match priority_name(arg(m, "prioridad"))? {
+                    if has(m, "priority") {
+                        match priority_name(arg(m, "priority"))? {
                             Some(p) => {
                                 t.insert("priority".into(), json!(p));
                             }
@@ -733,16 +720,16 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                 }
                 "todo" | "checkbox" => {
                     match (estado, hecha) {
-                        ("hecha", _) | ("", Some(true)) => after.checked = Some(true),
-                        ("pendiente", _) | ("", Some(false)) => after.checked = Some(false),
-                        ("en_curso", _) => return Err("Una casilla no tiene estado «en curso»: solo hecha o pendiente.".into()),
+                        ("done", _) | ("", Some(true)) => after.checked = Some(true),
+                        ("todo", _) | ("", Some(false)) => after.checked = Some(false),
+                        ("in_progress", _) => return Err(String::from("A checkbox has no \"in_progress\" status: only done or todo.").into()),
                         ("", None) => {}
-                        _ => return Err(format!("Estado desconocido. Usa uno de: {}.", tools::TASK_STATES.join(", "))),
+                        _ => return Err(format!("Unknown status. Use one of: {}.", tools::TASK_STATES.join(", "))),
                     }
                     if !new_title.is_empty() {
                         after.text = new_title.to_string();
                     }
-                    if has(m, "vence") {
+                    if has(m, "due") {
                         match due_arg(m)? {
                             Some(d) => {
                                 after.extra.insert("dueDate".into(), json!(d));
@@ -752,8 +739,8 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                             }
                         }
                     }
-                    if has(m, "prioridad") {
-                        match priority_name(arg(m, "prioridad"))? {
+                    if has(m, "priority") {
+                        match priority_name(arg(m, "priority"))? {
                             Some(p) => {
                                 after.extra.insert("priority".into(), json!(p));
                             }
@@ -763,31 +750,31 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                         }
                     }
                 }
-                other => return Err(format!("Ese bloque no es una tarea ni una casilla (es «{other}»).")),
+                other => return Err(format!("That block is neither a task nor a checkbox (it is \"{}\").", other)),
             }
             if same(&after, &f.block) {
-                return Err("La tarea ya está así.".into());
+                return Err(String::from("The task is already like that.").into());
             }
             let preview = Preview::Blocks {
                 page_id: f.page_id.clone(),
                 page_title: title.clone(),
                 changes: vec![BlockPreview { change: BlockChangeKind::Changed, block_kind: f.block.kind.clone(), before: Some(block_readable(&f.block)), after: Some(block_readable(&after)) }],
             };
-            Ok(mk(format!("Actualizar una tarea de {}", short(&title)), preview, Some(f.page_id.clone()), Op::EditBlock { page_id: f.page_id, before: f.block, after }))
+            Ok(mk(folio_i18n::tr!("quillcore-actions-update-task", page = short(&title).as_str()), preview, Some(f.page_id.clone()), Op::EditBlock { page_id: f.page_id, before: f.block, after }))
         }
-        tools::T_MOVER_A_PAPELERA => {
-            let page = resolve_page(store, arg(m, "pagina"), false)?;
+        tools::T_MOVE_TO_TRASH => {
+            let page = resolve_page(store, arg(m, "page"), false)?;
             let ids = store.quill_live_subtree(&page.id).map_err(db_err)?;
             let pages = ids.iter().map(|i| page_line(store, i)).collect::<Result<Vec<_>, _>>()?;
             let summary = if ids.len() > 1 {
-                format!("Mover {} y {} subpáginas a la papelera", short(&page.title), ids.len() - 1)
+                folio_i18n::tr!("quillcore-actions-trash-with-subpages", page = short(&page.title).as_str(), count = ids.len() - 1)
             } else {
-                format!("Mover {} a la papelera", short(&page.title))
+                folio_i18n::tr!("quillcore-actions-trash", page = short(&page.title).as_str())
             };
             Ok(mk(summary, Preview::Pages { pages, forever: false }, Some(page.id.clone()), Op::Trash { page_id: page.id, ids }))
         }
-        tools::T_BORRAR_PARA_SIEMPRE => {
-            let page = resolve_page(store, arg(m, "pagina"), true)?;
+        tools::T_DELETE_FOREVER => {
+            let page = resolve_page(store, arg(m, "page"), true)?;
             let ids = if page.trashed {
                 // The trash entry stands for the pages trashed with it.
                 let mut v = vec![page.id.clone()];
@@ -808,63 +795,63 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
             };
             let pages = ids.iter().map(|i| page_line(store, i)).collect::<Result<Vec<_>, _>>()?;
             let summary = if ids.len() > 1 {
-                format!("Borrar para siempre {} y {} subpáginas", short(&page.title), ids.len() - 1)
+                folio_i18n::tr!("quillcore-actions-delete-with-subpages", page = short(&page.title).as_str(), count = ids.len() - 1)
             } else {
-                format!("Borrar para siempre {}", short(&page.title))
+                folio_i18n::tr!("quillcore-errors-delete-forever", page = short(&page.title))
             };
             Ok(mk(summary, Preview::Pages { pages, forever: true }, Some(page.id.clone()), Op::DeleteForever { page_id: page.id, ids, trashed: page.trashed }))
         }
-        tools::T_VACIAR_PAPELERA => {
+        tools::T_EMPTY_TRASH => {
             let ids = store.quill_trashed_ids().map_err(db_err)?;
             if ids.is_empty() {
-                return Err("La papelera ya está vacía.".into());
+                return Err(String::from("The Trash is already empty.").into());
             }
             let pages = ids.iter().map(|i| page_line(store, i)).collect::<Result<Vec<_>, _>>()?;
-            let summary = format!("Vaciar la papelera ({} {})", ids.len(), if ids.len() == 1 { "página" } else { "páginas" });
+            let summary = folio_i18n::tr!("quillcore-actions-empty-trash", count = ids.len());
             Ok(mk(summary, Preview::Pages { pages, forever: true }, None, Op::EmptyTrash { ids }))
         }
-        tools::T_CAMBIAR_APARIENCIA => {
+        tools::T_SET_APPEARANCE => {
             let mut ch = AppearanceChange::default();
-            if has(m, "tema") {
-                ch.theme = Some(ThemeChoice::from_arg(arg(m, "tema")).ok_or("Tema desconocido: oscuro, claro o sistema.")?);
+            if has(m, "theme") {
+                ch.theme = Some(ThemeChoice::from_arg(arg(m, "theme")).ok_or_else(|| String::from("Unknown theme: dark, light or system."))?);
             }
-            if has(m, "acento") {
-                ch.accent = Some(AccentChoice::from_arg(arg(m, "acento")).ok_or("Acento desconocido: lima, ambar, azul o violeta.")?);
+            if has(m, "accent") {
+                ch.accent = Some(AccentChoice::from_arg(arg(m, "accent")).ok_or_else(|| String::from("Unknown accent: green, amber, blue or violet."))?);
             }
-            if has(m, "letra_titulos") {
-                ch.title_font = Some(TitleFontChoice::from_arg(arg(m, "letra_titulos")).ok_or("Letra desconocida: serif o sans.")?);
+            if has(m, "title_font") {
+                ch.title_font = Some(TitleFontChoice::from_arg(arg(m, "title_font")).ok_or_else(|| String::from("Unknown font: serif or sans."))?);
             }
             for k in m.keys() {
-                if !["tema", "acento", "letra_titulos"].contains(&k.as_str()) {
-                    return Err(format!("Quill solo puede cambiar el tema, el acento y la letra de los títulos, no «{k}». El resto se cambia en Ajustes."));
+                if !["theme", "accent", "title_font"].contains(&k.as_str()) {
+                    return Err(format!("Quill can only change the theme, the accent and the title font, not \"{}\". The rest is changed in Settings.", k.as_str()));
                 }
             }
             if ch.is_empty() {
-                return Err("No has dicho qué cambiar (tema, acento o letra_titulos).".into());
+                return Err(String::from("You did not say what to change (theme, accent or title_font).").into());
             }
             let before = ctx.appearance.restricted_to(&ch);
             if ch.holds_in(&ctx.appearance) {
-                return Err("La apariencia ya es esa.".into());
+                return Err(String::from("The appearance is already like that.").into());
             }
             let mut rows = Vec::new();
             let opt = |o: Option<&'static str>| o.unwrap_or("—").to_string();
             if let Some(t) = ch.theme {
-                rows.push(SettingPreview { label: "Tema", before: opt(before.theme.map(|x| x.label())), after: t.label().into() });
+                rows.push(SettingPreview { label: folio_i18n::tr_static!("quillcore-actions-setting-theme"), before: opt(before.theme.map(|x| x.label())), after: t.label().into() });
             }
             if let Some(a) = ch.accent {
-                rows.push(SettingPreview { label: "Acento", before: opt(before.accent.map(|x| x.label())), after: a.label().into() });
+                rows.push(SettingPreview { label: folio_i18n::tr_static!("quillcore-actions-setting-accent"), before: opt(before.accent.map(|x| x.label())), after: a.label().into() });
             }
             if let Some(f) = ch.title_font {
-                rows.push(SettingPreview { label: "Letra de los títulos", before: opt(before.title_font.map(|x| x.label())), after: f.label().into() });
+                rows.push(SettingPreview { label: folio_i18n::tr_static!("quillcore-actions-setting-font"), before: opt(before.title_font.map(|x| x.label())), after: f.label().into() });
             }
-            let summary = format!("Cambiar la apariencia: {}", rows.iter().map(|r| format!("{} {}", r.label.to_lowercase(), r.after.to_lowercase())).collect::<Vec<_>>().join(", "));
+            let summary = folio_i18n::tr!("quillcore-actions-appearance", changes = rows.iter().map(|r| format!("{} {}", r.label.to_lowercase(), r.after.to_lowercase())).collect::<Vec<_>>().join(", ").as_str());
             Ok(mk(summary, Preview::Settings(rows), None, Op::Appearance { before, after: ch }))
         }
         name if more::handles(name) => {
             let (summary, preview, page_id, op) = more::plan(store, name, m)?;
             Ok(mk(summary, preview, page_id, op))
         }
-        other => Err(format!("«{other}» no es una herramienta de cambio.")),
+        other => Err(format!("\"{}\" is not a change tool.", other)),
     }
 }
 
@@ -880,7 +867,7 @@ fn insert_run(store: &mut Store, page_id: &str, after: Option<&str>, blocks: &[B
     let next0 = match after {
         Some(a) => {
             let all = store.load_blocks(page_id).map_err(db_err)?;
-            let i = all.iter().position(|b| b.id == a).ok_or("El bloque de referencia ya no existe.")?;
+            let i = all.iter().position(|b| b.id == a).ok_or_else(|| String::from("The reference block no longer exists."))?;
             all.get(i + 1).map(|b| b.id.clone())
         }
         None => None,
@@ -905,7 +892,7 @@ fn insert_run(store: &mut Store, page_id: &str, after: Option<&str>, blocks: &[B
                 for p in done.iter().rev() {
                     let _ = store.delete_block(page_id, &p.block.id);
                 }
-                return Err("No se pudieron añadir los bloques.".into());
+                return Err(String::from("Could not add the blocks.").into());
             }
         }
     }
@@ -946,7 +933,7 @@ fn reinsert(store: &mut Store, page_id: &str, blocks: &[PlacedBlock]) -> Result<
             for id in done.iter().rev() {
                 let _ = store.delete_block(page_id, id);
             }
-            return Err("No se pudieron volver a poner los bloques.".into());
+            return Err(String::from("Could not put the blocks back.").into());
         }
         done.push(p.block.id.clone());
     }
@@ -963,17 +950,17 @@ fn set_block(store: &mut Store, page_id: &str, b: &Block) -> Result<(), String> 
     };
     match store.update_block_fields(page_id, &b.id, &patch) {
         Ok(true) => Ok(()),
-        Ok(false) => Err("Ese bloque ya no existe.".into()),
+        Ok(false) => Err(String::from("That block no longer exists.")),
         Err(e) => {
             folio_log::warn("quill: actions: could not change a block", &[("page", folio_log::text(page_id)), ("block", folio_log::text(&b.id)), ("error", folio_log::text(format!("{e:?}")))]);
-            Err("No se pudo cambiar el bloque.".into())
+            Err(String::from("Could not change the block.").into())
         }
     }
 }
 
 fn applied(plan: &Plan, undo: Undo, snapshot_id: Option<i64>, page_id: Option<String>, extra: Value) -> Applied {
     let tree_changed = undo.tree_changed() || matches!(plan.op, Op::DeleteForever { .. } | Op::EmptyTrash { .. });
-    let mut for_model = json!({"hecho": true, "herramienta": plan.tool, "pagina": page_id});
+    let mut for_model = json!({"done": true, "tool": plan.tool, "page": page_id});
     if let (Value::Object(a), Value::Object(b)) = (&mut for_model, extra) {
         a.extend(b);
     }
@@ -989,22 +976,22 @@ pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
             let snap = snapshot(store, page_id, &plan.summary)?;
             let placed = insert_run(store, page_id, after.as_deref(), blocks)?;
             let ids: Vec<String> = placed.iter().map(|p| p.block.id.clone()).collect();
-            Ok(applied(plan, Undo::AddedBlocks { page_id: page_id.clone(), blocks: placed }, snap, Some(page_id.clone()), json!({"bloques_nuevos": ids})))
+            Ok(applied(plan, Undo::AddedBlocks { page_id: page_id.clone(), blocks: placed }, snap, Some(page_id.clone()), json!({"new_blocks": ids})))
         }
         Op::EditBlock { page_id, before, after } => {
             let cur = current_block(store, &before.id)?.ok_or("Ese bloque ya no existe.")?;
             if !same(&cur, before) {
-                return Err("El bloque cambió mientras tanto: léelo de nuevo.".into());
+                return Err(String::from("The block changed in the meantime: read it again.").into());
             }
             let snap = snapshot(store, page_id, &plan.summary)?;
             set_block(store, page_id, after)?;
-            Ok(applied(plan, Undo::EditedBlock { page_id: page_id.clone(), before: before.clone(), after: after.clone() }, snap, Some(page_id.clone()), json!({"bloque": after.id})))
+            Ok(applied(plan, Undo::EditedBlock { page_id: page_id.clone(), before: before.clone(), after: after.clone() }, snap, Some(page_id.clone()), json!({"block": after.id})))
         }
         Op::DeleteBlocks { page_id, blocks } => {
             for p in blocks {
-                let cur = current_block(store, &p.block.id)?.ok_or("Uno de los bloques ya no existe.")?;
+                let cur = current_block(store, &p.block.id)?.ok_or_else(|| String::from("One of the blocks no longer exists."))?;
                 if !same(&cur, &p.block) {
-                    return Err("Un bloque cambió mientras tanto: léelo de nuevo.".into());
+                    return Err(String::from("A block changed in the meantime: read it again.").into());
                 }
             }
             let snap = snapshot(store, page_id, &plan.summary)?;
@@ -1014,11 +1001,11 @@ pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
                     Ok(true) => gone.push(p.clone()),
                     _ => {
                         let _ = reinsert(store, page_id, &gone);
-                        return Err("No se pudieron quitar los bloques.".into());
+                        return Err(String::from("Could not remove the blocks.").into());
                     }
                 }
             }
-            Ok(applied(plan, Undo::DeletedBlocks { page_id: page_id.clone(), blocks: blocks.clone() }, snap, Some(page_id.clone()), json!({"bloques_quitados": blocks.len()})))
+            Ok(applied(plan, Undo::DeletedBlocks { page_id: page_id.clone(), blocks: blocks.clone() }, snap, Some(page_id.clone()), json!({"removed_blocks": blocks.len()})))
         }
         Op::CreatePage { parent, title, icon, blocks } => {
             if let Some(p) = parent {
@@ -1051,12 +1038,12 @@ pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
                 }
             };
             let ids: Vec<String> = written.iter().map(|b| b.id.clone()).collect();
-            Ok(applied(plan, Undo::CreatedPage { page_id: page.id.clone(), title: title.clone(), blocks: written }, None, Some(page.id), json!({"bloques_nuevos": ids})))
+            Ok(applied(plan, Undo::CreatedPage { page_id: page.id.clone(), title: title.clone(), blocks: written }, None, Some(page.id), json!({"new_blocks": ids})))
         }
         Op::Rename { page_id, before, after } => {
             let now = live_page_title(store, page_id)?;
             if &now != before {
-                return Err("El título cambió mientras tanto.".into());
+                return Err(String::from("The title changed in the meantime.").into());
             }
             let snap = snapshot(store, page_id, &plan.summary)?;
             store.rename_page(page_id, after).map_err(db_err)?;
@@ -1065,9 +1052,9 @@ pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
         Op::Move { page_id, from_parent, from_after, to_parent, to_after } => {
             live_page_title(store, page_id)?;
             let snap = snapshot(store, page_id, &plan.summary)?;
-            store.move_page(page_id, to_parent.as_deref(), to_after.as_deref()).map_err(failed("No se pudo mover la página."))?;
+            store.move_page(page_id, to_parent.as_deref(), to_after.as_deref()).map_err(failed("move_page", || String::from("Could not move the page.")))?;
             let undo = Undo::Moved { page_id: page_id.clone(), from_parent: from_parent.clone(), from_after: from_after.clone(), to_parent: to_parent.clone(), to_after: to_after.clone() };
-            Ok(applied(plan, undo, snap, Some(page_id.clone()), json!({"destino": to_parent})))
+            Ok(applied(plan, undo, snap, Some(page_id.clone()), json!({"target": to_parent})))
         }
         Op::Icon { page_id, before, after } => {
             live_page_title(store, page_id)?;
@@ -1078,19 +1065,19 @@ pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
         Op::Trash { page_id, .. } => {
             live_page_title(store, page_id)?;
             let snap = snapshot(store, page_id, &plan.summary)?;
-            let ids = store.trash_page(page_id).map_err(failed("No se pudo mover a la papelera."))?;
-            Ok(applied(plan, Undo::Trashed { page_id: page_id.clone() }, snap, Some(page_id.clone()), json!({"paginas": ids.len()})))
+            let ids = store.trash_page(page_id).map_err(failed("trash_page", || String::from("Could not move it to the Trash.")))?;
+            Ok(applied(plan, Undo::Trashed { page_id: page_id.clone() }, snap, Some(page_id.clone()), json!({"pages": ids.len()})))
         }
         Op::DeleteForever { page_id, trashed, .. } => {
             if !*trashed {
-                store.trash_page(page_id).map_err(failed("No se pudo borrar la página."))?;
+                store.trash_page(page_id).map_err(failed("delete_page", || String::from("Could not delete the page.")))?;
             }
-            let r = store.purge_trashed_page(page_id).map_err(failed("No se pudo borrar la página."))?;
-            Ok(applied(plan, Undo::None, None, None, json!({"paginas_borradas": r.pages})))
+            let r = store.purge_trashed_page(page_id).map_err(failed("delete_page", || String::from("Could not delete the page.")))?;
+            Ok(applied(plan, Undo::None, None, None, json!({"deleted_pages": r.pages})))
         }
         Op::EmptyTrash { .. } => {
-            let r = store.empty_trash().map_err(failed("No se pudo vaciar la papelera."))?;
-            Ok(applied(plan, Undo::None, None, None, json!({"paginas_borradas": r.pages})))
+            let r = store.empty_trash().map_err(failed("empty_trash", || String::from("Could not empty the Trash.")))?;
+            Ok(applied(plan, Undo::None, None, None, json!({"deleted_pages": r.pages})))
         }
         Op::Appearance { before, after } => {
             let mut a = applied(plan, Undo::Appearance { before: *before, after: *after }, None, None, json!({}));
@@ -1144,7 +1131,7 @@ fn place_of(store: &Store, page_id: &str) -> Result<(Option<String>, Option<Stri
     let tree = store.page_tree().map_err(db_err)?;
     let live: HashSet<&str> = tree.iter().map(|e| e.meta.id.as_str()).collect();
     let parent_of = |e: &folio_core::PageTreeEntry| e.meta.parent_id.clone().filter(|p| !p.is_empty() && *p != e.meta.id && live.contains(p.as_str()));
-    let me = tree.iter().find(|e| e.meta.id == page_id).ok_or("Esa página ya no existe.")?;
+    let me = tree.iter().find(|e| e.meta.id == page_id).ok_or_else(|| String::from("That page no longer exists."))?;
     let parent = parent_of(me);
     let sibs: Vec<&str> = tree.iter().filter(|e| parent_of(e) == parent).map(|e| e.meta.id.as_str()).collect();
     let prev = sibs.iter().position(|x| *x == page_id).and_then(|i| i.checked_sub(1)).map(|i| sibs[i].to_string());
@@ -1258,7 +1245,7 @@ fn move_back(store: &mut Store, page_id: &str, parent: Option<&str>, after: Opti
         .filter(|e| e.meta.id != page_id && e.meta.parent_id.as_deref().filter(|x| !x.is_empty()) == parent)
         .map(|e| e.meta.id.clone())
         .last();
-    store.move_page(page_id, parent, last.as_deref()).map_err(failed("No se pudo mover."))
+    store.move_page(page_id, parent, last.as_deref()).map_err(failed("move_page", || String::from("Could not move it.")))
 }
 
 /// Redo a change that was undone, only if nothing changed since the undo.

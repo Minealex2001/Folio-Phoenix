@@ -3,6 +3,7 @@
 //! Remote pictures are not fetched: they stay as links.
 
 use base64::Engine;
+use folio_i18n::tr;
 use folio_core::{Block, parse_inline};
 use serde_json::Value;
 
@@ -118,7 +119,7 @@ fn image(b: &Block, links: &mut PageLinks) -> String {
     let (addr, cap) = if !url.is_empty() && !(b.text.starts_with("http") || b.text.starts_with("attachments/")) { (url, b.text.clone()) } else { (b.text.trim().to_string(), String::new()) };
     let cap_html = if cap.trim().is_empty() { String::new() } else { format!("<figcaption>{}</figcaption>", esc(&cap)) };
     if addr.starts_with("http://") || addr.starts_with("https://") {
-        return format!("<p><a href=\"{}\">Imagen: {}</a></p>{cap_html}", esc(&addr), esc(&addr));
+        return format!("<p><a href=\"{}\">{}</a></p>{cap_html}", esc(&addr), esc(&tr!("store-export-image-link", address = addr.as_str())));
     }
     match links.image_bytes(&addr).and_then(|bytes| mime(&bytes).map(|m| (m, bytes))) {
         Some((m, bytes)) => format!(
@@ -126,7 +127,7 @@ fn image(b: &Block, links: &mut PageLinks) -> String {
             esc(&cap),
             base64::engine::general_purpose::STANDARD.encode(bytes)
         ),
-        None => format!("<p class=\"note\">Imagen no disponible: {}</p>", esc(&addr)),
+        None => format!("<p class=\"note\">{}</p>", esc(&tr!("store-export-image-missing", address = addr.as_str()))),
     }
 }
 
@@ -136,15 +137,15 @@ fn task(b: &Block, links: &mut PageLinks) -> String {
     let done = g("status") == "done";
     let mut meta = Vec::new();
     if !g("dueDate").is_empty() {
-        meta.push(format!("vence {}", g("dueDate")));
+        meta.push(tr!("store-export-task-due", date = g("dueDate")));
     }
     if !g("priority").is_empty() {
-        meta.push(format!("prioridad {}", match g("priority").as_str() { "low" => "baja", "medium" => "media", "high" => "alta", "urgent" => "urgente", p => p }));
+        meta.push(tr!("store-export-task-priority", level = g("priority").as_str(), other = g("priority").as_str()));
     }
     if g("status") == "in_progress" {
-        meta.push("en curso".into());
+        meta.push(tr!("store-export-task-in-progress"));
     }
-    let title = if g("title").trim().is_empty() { "Tarea sin título".to_string() } else { g("title") };
+    let title = if g("title").trim().is_empty() { tr!("store-export-task-untitled") } else { g("title") };
     format!(
         "<div class=\"li\"><span class=\"m\">{}</span><span><span{}>{}</span> <span class=\"meta\">{}</span></span></div>",
         if done { "☑" } else { "☐" },
@@ -176,8 +177,8 @@ fn drive(b: &Block, links: &mut PageLinks) -> String {
         h
     }
     match tree(&b.text) {
-        Some(nodes) if nodes.is_empty() => "<p class=\"note\">Archivos de Drive: vacío</p>".into(),
-        Some(nodes) => format!("<div class=\"card\"><strong>Archivos de Drive</strong>{}</div>", list(&nodes, links)),
+        Some(nodes) if nodes.is_empty() => format!("<p class=\"note\">{}</p>", esc(&tr!("store-export-drive-empty"))),
+        Some(nodes) => format!("<div class=\"card\"><strong>{}</strong>{}</div>", esc(&tr!("store-export-drive-title")), list(&nodes, links)),
         None => format!("<pre><code>{}</code></pre>", esc(&b.text)),
     }
 }
@@ -189,8 +190,9 @@ pub fn page(title: &str, emoji: Option<&str>, blocks: &[Block], links: &mut Page
         Some(e) if !e.is_empty() => format!("{} {}", esc(e), esc(title)),
         _ => esc(title),
     };
+    let lang = folio_i18n::lang().code();
     format!(
-        "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Folio\">\n<title>{}</title>\n<style>{CSS}</style>\n</head>\n<body>\n<main>\n<h1 class=\"title\">{heading}</h1>\n{body}</main>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Folio\">\n<title>{}</title>\n<style>{CSS}</style>\n</head>\n<body>\n<main>\n<h1 class=\"title\">{heading}</h1>\n{body}</main>\n</body>\n</html>\n",
         esc(title)
     )
 }
@@ -210,8 +212,9 @@ fn composite_html(b: &Block, links: &mut PageLinks) -> String {
     }
     let t = Template::load(&b.text);
     format!(
-        "<div class=\"template\" style=\"border:1px dashed #b9b6a8;border-radius:8px;padding:.6em 1em;margin:.6em 0\"><p class=\"note\"><strong>{}</strong> · botón de plantilla</p>\n{}</div>",
+        "<div class=\"template\" style=\"border:1px dashed #b9b6a8;border-radius:8px;padding:.6em 1em;margin:.6em 0\"><p class=\"note\"><strong>{}</strong> · {}</p>\n{}</div>",
         esc(t.shown_label()),
+        esc(&tr!("store-export-template-button")),
         blocks_html(&t.blocks, links)
     )
 }
@@ -291,10 +294,10 @@ fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
             }
             "task" => task(b, links),
             "drive" => drive(b, links),
-            "kanban" => "<p class=\"note\">Tablero Kanban: sus tarjetas son las tareas de esta página.</p>".into(),
+            "kanban" => format!("<p class=\"note\">{}</p>", esc(&tr!("store-export-kanban-note"))),
             "column_list" | "template_button" => composite_html(b, links),
             "meeting_note" => {
-                let mut h = format!("<h3>Reunión{}</h3>", if s(b, "meetingNoteTitle").is_empty() { String::new() } else { format!(": {}", esc(s(b, "meetingNoteTitle"))) });
+                let mut h = format!("<h3>{}</h3>", esc(&if s(b, "meetingNoteTitle").is_empty() { tr!("store-export-meeting") } else { tr!("store-export-meeting-titled", title = s(b, "meetingNoteTitle")) }));
                 if let Some(n) = b.extra.get("meetingNoteSummary").and_then(|v| v.get("narrative")).and_then(Value::as_str).filter(|n| !n.trim().is_empty()) {
                     h.push_str(&format!("<p>{}</p>", esc(n)));
                 }

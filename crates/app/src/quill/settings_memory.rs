@@ -7,6 +7,8 @@ use folio_ui::prelude::*;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};
 
+use folio_i18n::tr;
+
 use super::learn::memory_kind;
 use super::service::QuillHub;
 
@@ -19,24 +21,20 @@ impl QuillHub {
         }
         // Memory only learns with a model on this computer («Qué usa cada cosa», Ajustes › Quill › Modelo y proveedor)
         let desc = if !self.prefs.configured() {
-            "Quill está apagado o sin modelo: no aprende nada hasta que lo configures.".to_string()
+            tr!("quillset-memset-off")
         } else if memory_kind(&self.prefs).is_none() {
-            "Quill no aprende: «Memoria» no tiene un modelo de este equipo. Elígelo en Modelo y proveedor › Qué usa cada cosa.".to_string()
+            tr!("quillset-memset-no-model")
         } else {
-            "Quill aprende con un modelo de este equipo: nada sale del equipo.".to_string()
+            tr!("quillset-memset-learning")
         };
         let total = self.mem.counts.total;
         let open_desc = if self.nb.is_none() {
-            "Abre una libreta: cada una tiene su propia memoria.".to_string()
+            tr!("quillset-memset-open-nb")
         } else if self.locked {
-            "Desbloquea la libreta para ver su memoria.".to_string()
+            tr!("quillset-memset-locked")
         } else if total == 0 {
-            "Todavía no recuerda nada de esta libreta.".to_string()
-        } else if total == 1 {
-            "1 recuerdo en esta libreta.".to_string()
-        } else {
-            format!("{total} recuerdos en esta libreta.")
-        };
+            tr!("quillset-memset-empty")
+        } else { tr!("quillset-memset-count", count = total) };
         let switches = self.render_source_switches(&t, "quill-set-mem", cx);
         let closed = self.nb.is_none() || self.locked;
         div()
@@ -46,8 +44,8 @@ impl QuillHub {
             .child(
                 SettingsGroup::new()
                     .row(
-                        SettingsRow::new("Ver y corregir la memoria").description(open_desc).control(
-                            Button::new("quill-set-mem-open", "Abrir Quill › Memoria")
+                        SettingsRow::new(tr!("quillset-memset-see-edit")).description(open_desc).control(
+                            Button::new("quill-set-mem-open", tr!("quillset-memset-open"))
                                 .sm()
                                 .icon(IconName::Brain)
                                 .disabled(closed)
@@ -55,10 +53,10 @@ impl QuillHub {
                         ),
                     )
                     .row(
-                        SettingsRow::new("Importar de otra IA")
-                            .description("Trae lo que ChatGPT, Claude o Gemini recuerdan de ti. Ves la lista antes de guardar nada.")
+                        SettingsRow::new(tr!("quillset-memset-import"))
+                            .description(tr!("quillset-memset-import-desc"))
                             .control(
-                                Button::new("quill-set-mem-import", "Importar…")
+                                Button::new("quill-set-mem-import", tr!("quillset-memset-import-btn"))
                                     .sm()
                                     .outline()
                                     .icon(IconName::Download)
@@ -70,7 +68,7 @@ impl QuillHub {
                             ),
                     ),
             )
-            .child(SettingsGroup::new().row(SettingsRow::new("Aprender de").badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).child(switches))))
+            .child(SettingsGroup::new().row(SettingsRow::new(tr!("quillset-memset-learn-from")).badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).child(switches))))
             .into_any_element()
     }
 }

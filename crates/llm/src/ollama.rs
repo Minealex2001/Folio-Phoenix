@@ -203,7 +203,7 @@ fn stream_on_helper(
         }
         buf.clear();
         match reader.read_until(b'\n', &mut buf) {
-            Ok(0) => return Err(who.cut_by(&"el servidor cerró el flujo sin marca de fin")),
+            Ok(0) => return Err(who.cut_by(&"the server closed the stream without an end marker")),
             Ok(_) => parser.line(&String::from_utf8_lossy(&buf), emit)?,
             Err(e) => {
                 if cancel.is_cancelled() {
@@ -251,7 +251,7 @@ impl ChatProvider for OllamaNative {
             let _ = tx.send(Msg::Done(result));
         });
         if spawned.is_err() {
-            return Err(LlmError::new(ErrorKind::Server, "No se pudo empezar la petición.").with_detail("could not create the request thread"));
+            return Err(LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-provider-request-failed")).with_detail("could not create the request thread"));
         }
         let mut ttft_ms = None;
         loop {
@@ -277,7 +277,7 @@ impl ChatProvider for OllamaNative {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     agent.shutdown();
-                    return Err(LlmError::new(ErrorKind::Server, "La petición terminó de forma inesperada.").with_detail("the request thread ended without a result (panic?)"));
+                    return Err(LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-provider-request-ended")).with_detail("the request thread ended without a result (panic?)"));
                 }
             }
         }

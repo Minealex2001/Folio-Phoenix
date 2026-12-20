@@ -1,6 +1,6 @@
 //! Export a page, a page with its subpages, or the whole notebook as Markdown, HTML or PDF, into a
 //! folder or a ZIP. The folder tree mirrors the page tree: a page with subpages is `Name.md` plus a
-//! folder `Name/` holding the subpages; attachments go to `adjuntos/` at the top.
+//! folder `Name/` holding the subpages; attachments go to `adjuntos/` (`attachments/` in English) at the top.
 //!
 //! Nothing is left half-written: a failed or cancelled export removes what it wrote (the ZIP is
 //! written under a temporary name and renamed at the end).
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use folio_core::Block;
+use folio_i18n::tr;
 use folio_store::{AttachmentInfo, Store};
 use serde_json::{Map, Value};
 
@@ -119,7 +120,7 @@ impl Sink {
                 if let Some(parent) = p.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                let mut f = File::create(&p).with_context(|| format!("no se pudo crear {}", p.display()))?;
+                let mut f = File::create(&p).with_context(|| tr!("store-export-err-create", path = p.display().to_string()))?;
                 created.push(p);
                 Ok(std::io::copy(data, &mut f)?)
             }
@@ -250,10 +251,10 @@ impl crate::mdout::Links for PageLinks<'_> {
             Err(_) => return None,
         };
         if out.as_text > 0 {
-            self.notes.add("Lienzos en .canvas: las formas y los bloques de Folio van como tarjetas de texto (la página conserva el lienzo entero)", None);
+            self.notes.add(&tr!("store-export-note-canvas-shapes"), None);
         }
         if out.strokes_left_out > 0 {
-            self.notes.add("Lienzos en .canvas: los trazos a mano no caben en JSON Canvas (la página conserva el lienzo entero)", None);
+            self.notes.add(&tr!("store-export-note-canvas-strokes"), None);
         }
         // ponytail: `<stem> 2.canvas` could meet the canvas of a page called «<stem> 2»; rare enough.
         let n = self.canvases.len();
@@ -268,7 +269,7 @@ impl crate::mdout::Links for PageLinks<'_> {
         match self.assets.path_of(address) {
             Some(p) => Some(relative(self.dir, &p)),
             None => {
-                self.notes.add("Adjuntos que faltan en la libreta (se deja la dirección)", Some(address));
+                self.notes.add(&tr!("store-export-note-missing-attachments"), Some(address));
                 None
             }
         }
@@ -280,7 +281,7 @@ impl PageLinks<'_> {
     pub(crate) fn image_bytes(&mut self, address: &str) -> Option<Vec<u8>> {
         let h = self.assets.hash_of(address)?;
         if self.assets.by_hash[&h].size > 40 * 1024 * 1024 {
-            self.notes.add("Imágenes de más de 40 MiB no incrustadas", Some(address));
+            self.notes.add(&tr!("store-export-note-big-images"), Some(address));
             return None;
         }
         self.store.read_attachment(&h).ok()
@@ -290,7 +291,7 @@ impl PageLinks<'_> {
 fn collect(store: &Store, scope: &ExportScope) -> Result<Vec<(folio_core::PageTreeEntry, usize)>> {
     let tree = store.page_tree()?;
     let pick = |id: &str| -> Result<Vec<(folio_core::PageTreeEntry, usize)>> {
-        let start = tree.iter().position(|e| e.meta.id == id).ok_or_else(|| anyhow!("la página no existe o está en la papelera"))?;
+        let start = tree.iter().position(|e| e.meta.id == id).ok_or_else(|| anyhow!("{}", tr!("store-export-err-page-missing")))?;
         let d0 = tree[start].depth;
         let mut v = vec![(tree[start].clone(), 0)];
         for e in &tree[start + 1..] {
@@ -322,9 +323,9 @@ fn collect(store: &Store, scope: &ExportScope) -> Result<Vec<(folio_core::PageTr
 pub fn export(store: &Store, opts: &ExportOptions, progress: &Progress) -> Result<ExportReport> {
     let t0 = Instant::now();
     let scope = match &opts.scope {
-        ExportScope::Page(_) => "página",
-        ExportScope::PageTree(_) => "página con subpáginas",
-        ExportScope::Notebook => "libreta",
+        ExportScope::Page(_) => "page",
+        ExportScope::PageTree(_) => "page with subpages",
+        ExportScope::Notebook => "notebook",
     };
     folio_log::info("export: started", &[("format", folio_log::text(opts.format.exporter_id())), ("scope", scope.into()), ("zip", opts.zip.into()), ("dest", opts.dest.as_path().into())]);
     let r = export_inner(store, opts, progress);
@@ -349,12 +350,12 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
 
     // Root folder name and where the files go.
     let root_name = match &opts.scope {
-        ExportScope::Notebook => safe_stem(&opts.notebook_name, "Libreta"),
-        _ => safe_stem(&picked[0].0.meta.title, "Sin título"),
+        ExportScope::Notebook => safe_stem(&opts.notebook_name, &tr!("store-export-notebook-name")),
+        _ => safe_stem(&picked[0].0.meta.title, &tr!("common-untitled")),
     };
     let (mut sink, prefix, output): (Sink, Vec<String>, PathBuf) = if opts.zip {
         let tmp = opts.dest.with_extension("zip.part");
-        let f = File::create(&tmp).with_context(|| format!("no se pudo crear {}", tmp.display()))?;
+        let f = File::create(&tmp).with_context(|| tr!("store-export-err-create", path = tmp.display().to_string()))?;
         let prefix = if single { Vec::new() } else { vec![root_name.clone()] };
         (Sink::Zip { tmp, final_path: opts.dest.clone(), zip: Some(zip::ZipWriter::new(f)) }, prefix, opts.dest.clone())
     } else if single {
@@ -376,16 +377,18 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
         // File paths of the pages.
         let ids: std::collections::HashSet<&str> = picked.iter().map(|(e, _)| e.meta.id.as_str()).collect();
         let mut taken_by_dir: HashMap<Vec<String>, Taken> = HashMap::new();
+        // `adjuntos/` or `attachments/`, in the language of the interface at export time.
+        let att_dir = tr!("names-export-attachments");
         let mut root_taken = Taken::new();
-        root_taken.reserve("adjuntos");
+        root_taken.reserve(&att_dir);
         if single && !opts.zip {
-            // Next to the chosen file: never overwrite what is already in `adjuntos/`.
-            if let Ok(rd) = fs::read_dir(opts.dest.parent().unwrap_or(Path::new(".")).join("adjuntos")) {
+            // Next to the chosen file: never overwrite what is already in the attachments folder.
+            if let Ok(rd) = fs::read_dir(opts.dest.parent().unwrap_or(Path::new(".")).join(&att_dir)) {
                 let mut t = Taken::new();
                 for e in rd.flatten() {
                     t.reserve(&e.file_name().to_string_lossy());
                 }
-                taken_by_dir.insert(vec!["adjuntos".into()], t);
+                taken_by_dir.insert(vec![att_dir.clone()], t);
             }
         }
         taken_by_dir.insert(Vec::new(), root_taken);
@@ -403,9 +406,9 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
                 None => Vec::new(),
             };
             let stem = if single && !opts.zip {
-                opts.dest.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| safe_stem(&m.title, "Sin título"))
+                opts.dest.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| safe_stem(&m.title, &tr!("common-untitled")))
             } else {
-                taken_by_dir.entry(dir.clone()).or_default().unique(&safe_stem(&m.title, "Sin título"), "")
+                taken_by_dir.entry(dir.clone()).or_default().unique(&safe_stem(&m.title, &tr!("common-untitled")), "")
             };
             index.insert(m.id.clone(), entries.len());
             entries.push(Entry { id: m.id.clone(), title: m.title.clone(), emoji: m.emoji.clone(), extra: m.extra.clone(), dir, stem, order: *order });
@@ -423,13 +426,13 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
             by_v1: atts.iter().filter_map(|a| a.original_name.clone().map(|n| (n, a.hash.clone()))).collect(),
             by_hash: atts.into_iter().map(|a| (a.hash.clone(), a)).collect(),
             chosen: HashMap::new(),
-            taken: taken_by_dir.remove(&vec!["adjuntos".to_string()]).unwrap_or_default(),
-            dir: vec!["adjuntos".into()],
+            taken: taken_by_dir.remove(&vec![att_dir.clone()]).unwrap_or_default(),
+            dir: vec![att_dir.clone()],
         };
         let times = store.page_op_times().unwrap_or_default();
         let mut rep = ExportReport { output: output.clone(), ..Default::default() };
         let mut notes = Tally::default();
-        progress.stage("Exportando páginas", entries.len());
+        progress.stage(&tr!("store-export-stage-pages"), entries.len());
         let mut pdf_fonts = None;
         // Blocks a page embed or a link points at get a `^id` in the Markdown (a heading is named by its
         // text instead) and an anchor in HTML.
@@ -540,7 +543,7 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
         }
         // Attachments, streamed (decrypted on the fly for encrypted notebooks).
         let chosen: Vec<(String, Vec<String>)> = assets.chosen.iter().map(|(h, p)| (h.clone(), p.clone())).collect();
-        progress.stage("Copiando adjuntos", chosen.len());
+        progress.stage(&tr!("store-export-stage-attachments"), chosen.len());
         for (h, p) in chosen {
             progress.check()?;
             let mut rel = prefix.clone();
@@ -550,7 +553,7 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
                     rep.bytes += sink.write(&rel, &mut r)?;
                     rep.attachments += 1;
                 }
-                Err(_) => notes.add("Adjuntos que no se pudieron leer", Some(&h[..12])),
+                Err(_) => notes.add(&tr!("store-export-note-unreadable-attachments"), Some(&h[..12])),
             }
             progress.step();
         }
@@ -574,21 +577,21 @@ fn page_times(e: &Entry, ops: Option<&(i64, i64)>) -> (Option<String>, Option<St
 
 fn note_kinds(blocks: &[Block], f: ExportFormat, t: &mut Tally) {
     for b in blocks {
-        let what = match (f, b.kind.as_str()) {
-            (ExportFormat::Markdown, "task") => "Tareas: fecha, prioridad y estado en texto y en un comentario folio",
-            (ExportFormat::Markdown, "kanban") => "Tableros Kanban: configuración en un comentario folio (las tarjetas son las tareas)",
-            (ExportFormat::Markdown, "meeting_note") => "Reuniones: transcripción legible + datos completos en un comentario folio",
-            (ExportFormat::Markdown, "database") => "Bases de datos: tabla legible de la vista activa + datos completos en un comentario folio",
-            (_, "database") => "Bases de datos: tabla de la vista activa (sin filtros; fórmulas y rollups calculados)",
-            (ExportFormat::Markdown, "canvas") => "Lienzos: un archivo .canvas junto a la página (JSON Canvas, se abre en Obsidian) y datos completos en un comentario folio",
-            (ExportFormat::Markdown, "toggle") => "Desplegables escritos como listas",
-            (ExportFormat::Markdown, "callout") => "Avisos escritos como «> [!NOTE]»",
-            (_, "kanban") => "Tableros Kanban mostrados como nota (las tarjetas aparecen como tareas)",
-            (_, "meeting_note") => "Reuniones: resumen y transcripción en texto (sin audio)",
-            (ExportFormat::Pdf, "audio" | "video") => "Audio y vídeo: solo el nombre del archivo (copiado en adjuntos/)",
-            (ExportFormat::Html | ExportFormat::Pdf, "toc" | "breadcrumb") => "Índices y rutas de página omitidos",
+        let what: String = match (f, b.kind.as_str()) {
+            (ExportFormat::Markdown, "task") => tr!("store-export-kind-task-md"),
+            (ExportFormat::Markdown, "kanban") => tr!("store-export-kind-kanban-md"),
+            (ExportFormat::Markdown, "meeting_note") => tr!("store-export-kind-meeting-md"),
+            (ExportFormat::Markdown, "database") => tr!("store-export-kind-database-md"),
+            (_, "database") => tr!("store-export-kind-database-other"),
+            (ExportFormat::Markdown, "canvas") => tr!("store-export-kind-canvas-md"),
+            (ExportFormat::Markdown, "toggle") => tr!("store-export-kind-toggle-md"),
+            (ExportFormat::Markdown, "callout") => tr!("store-export-kind-callout-md"),
+            (_, "kanban") => tr!("store-export-kind-kanban-other"),
+            (_, "meeting_note") => tr!("store-export-kind-meeting-other"),
+            (ExportFormat::Pdf, "audio" | "video") => tr!("store-export-kind-media-pdf"),
+            (ExportFormat::Html | ExportFormat::Pdf, "toc" | "breadcrumb") => tr!("store-export-kind-toc-omitted"),
             _ => continue,
         };
-        t.add(what, None);
+        t.add(&what, None);
     }
 }

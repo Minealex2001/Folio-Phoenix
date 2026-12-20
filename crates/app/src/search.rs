@@ -32,8 +32,15 @@ pub enum Command {
 /// Commands offered for what has been typed (all of them while it is empty).
 fn commands_for(query: &str) -> Vec<(Command, &'static str, IconName)> {
     let q = crate::graph_model::fold(query.trim());
-    let all = [(Command::Graph, "Vista de grafo", IconName::GitBranch)];
-    all.into_iter().filter(|(_, label, _)| q.is_empty() || crate::graph_model::fold(label).contains(&q)).collect()
+    let all = [(Command::Graph, folio_i18n::tr_static!("shell-search-graph-view"), IconName::GitBranch)];
+    // Matches the name in both languages («grafo» finds it in English too).
+    all.into_iter()
+        .filter(|(_, label, _)| {
+            q.is_empty()
+                || crate::graph_model::fold(label).contains(&q)
+                || folio_i18n::Lang::ALL.iter().any(|l| crate::graph_model::fold(&folio_i18n::tr_in(*l, "shell-search-graph-view", None)).contains(&q))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -240,13 +247,13 @@ impl SearchView {
                 this.loaded = generation;
                 match result {
                     Ok((hits, events)) => {
-                        this.message = (hits.is_empty() && events.is_empty()).then(|| "Sin resultados".to_string());
+                        this.message = (hits.is_empty() && events.is_empty()).then(|| folio_i18n::tr!("shell-settings-no-results"));
                         this.events = events;
                         this.year = folio_store::queries::civil_from_days(Clock::now().today()).0;
                         this.hits = hits
                             .into_iter()
                             .map(|h| {
-                                let look = this.titles.get(&h.page_id).cloned().unwrap_or_else(|| PageLook { title: "Sin título".into(), ..Default::default() });
+                                let look = this.titles.get(&h.page_id).cloned().unwrap_or_else(|| PageLook { title: folio_i18n::tr!("common-untitled"), ..Default::default() });
                                 Hit {
                                 title: look.title,
                                 emoji: look.emoji,
@@ -263,7 +270,7 @@ impl SearchView {
                     Err(e) => {
                         this.hits.clear();
                         this.events.clear();
-                        this.message = Some(format!("La búsqueda falló: {e}"));
+                        this.message = Some(folio_i18n::tr!("shell-search-failed", error = e.to_string()));
                     }
                 }
                 cx.notify();
@@ -278,12 +285,12 @@ impl Render for SearchView {
         let t = tokens(cx).clone();
         folio_ui::overlays::mark_modal(window, cx);
         let empty_query = self.editor.read(cx).text().trim().is_empty();
-        let mut palette = CommandPalette::new("Buscar páginas y bloques…")
+        let mut palette = CommandPalette::new(folio_i18n::tr!("shell-search-placeholder"))
             .input(self.editor.clone())
-            .footer("↑ ↓ para moverte · Enter para abrir · Esc para cerrar")
+            .footer(folio_i18n::tr!("shell-search-footer"))
             .still();
         if empty_query {
-            palette = palette.message("Escribe para buscar en páginas y bloques");
+            palette = palette.message(folio_i18n::tr!("shell-search-type-to-search"));
         } else if let Some(m) = self.message.clone() {
             palette = palette.message(m);
         }
@@ -292,7 +299,7 @@ impl Render for SearchView {
             let cmd = *cmd;
             palette = palette.item(
                 PaletteItem::new(*icon, SharedString::from(*label))
-                    .detail("Comando")
+                    .detail(folio_i18n::tr!("shell-search-command"))
                     .selected(i == self.selected)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(SearchEvent::Command(cmd)))),
             );
@@ -313,8 +320,8 @@ impl Render for SearchView {
                 }));
                 let kind = match (h.is_section, h.folder) {
                     _ if h.block_id.is_some() => None,
-                    (true, _) => Some("Sección"),
-                    (_, true) => Some("Carpeta"),
+                    (true, _) => Some(folio_i18n::tr_static!("shell-search-section")),
+                    (_, true) => Some(folio_i18n::tr_static!("shell-search-folder")),
                     _ => None,
                 };
                 let (detail, hits) = hit_detail(h.section.as_deref(), detail, hits, kind);
@@ -338,7 +345,7 @@ impl Render for SearchView {
                         this.open_selected(cx);
                     }));
                 if j == 0 {
-                    item = item.section("Eventos");
+                    item = item.section(folio_i18n::tr!("shell-home-legend-events"));
                 }
                 palette = palette.item(item);
             }
@@ -346,7 +353,7 @@ impl Render for SearchView {
         if self.quill {
             let i = off + if empty_query { 0 } else { self.hits.len() + self.events.len() };
             let typed = self.editor.read(cx).text().trim().to_string();
-            let label = if typed.is_empty() { "Preguntar a Quill".to_string() } else { format!("Preguntar a Quill: «{typed}»") };
+            let label = if typed.is_empty() { folio_i18n::tr!("shell-search-ask-quill") } else { folio_i18n::tr!("shell-search-ask-quill-typed", text = typed.as_str()) };
             palette = palette.item(
                 PaletteItem::new(IconName::Quill, SharedString::from(label))
                     .detail("Quill")

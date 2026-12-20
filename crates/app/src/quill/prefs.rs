@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use folio_i18n::tr;
 use folio_llm::{ProviderKind, Region};
 use gpui::{App, Global};
 use serde_json::{Value, json};
@@ -57,10 +58,10 @@ pub enum Where {
 impl Where {
     pub fn label(&self) -> &'static str {
         match self {
-            Where::Local => "en este equipo",
-            Where::Eu => "UE",
-            Where::OutsideEu => "fuera de la UE",
-            Where::Own(_) => "dirección propia",
+            Where::Local => folio_i18n::tr_static!("quillset-where-local"),
+            Where::Eu => folio_i18n::tr_static!("quillset-where-eu"),
+            Where::OutsideEu => folio_i18n::tr_static!("quillset-where-outside-eu"),
+            Where::Own(_) => folio_i18n::tr_static!("quillset-where-own"),
         }
     }
 }
@@ -79,13 +80,13 @@ impl Connection {
     /// The name shown when the user gave none: «Motor de Folio», «Gemini», «Mistral (UE)»…
     pub fn default_name(kind: ProviderKind, region: Option<Region>, custom: bool) -> String {
         match kind {
-            ProviderKind::Embedded => "Motor de Folio".into(),
-            ProviderKind::Fake => "Proveedor de prueba".into(),
+            ProviderKind::Embedded => tr!("quillset-provider-folio-engine"),
+            ProviderKind::Fake => tr!("quillset-provider-fake"),
             ProviderKind::Ollama | ProviderKind::LmStudio => kind.label().into(),
             k => {
                 let base = super::service::short_label(k);
                 match region.filter(|_| !custom && !k.regions().is_empty()) {
-                    Some(Region::Eu) => format!("{base} (UE)"),
+                    Some(Region::Eu) => tr!("quillset-provider-eu-suffix", base = base),
                     _ => base.to_string(),
                 }
             }
@@ -791,23 +792,23 @@ impl Task {
 
     pub fn label(self) -> &'static str {
         match self {
-            Task::Chat => "Chat",
-            Task::Editor => "Dentro de las páginas",
-            Task::MeetingSummary => "Resumen de reuniones",
-            Task::MeetingNames => "Nombres de hablantes",
-            Task::MeetingQuestions => "Preguntas sobre una reunión",
-            Task::Memory => "Memoria",
+            Task::Chat => folio_i18n::tr_static!("quillset-task-chat"),
+            Task::Editor => folio_i18n::tr_static!("quillset-task-editor"),
+            Task::MeetingSummary => folio_i18n::tr_static!("quillset-task-meeting-summary"),
+            Task::MeetingNames => folio_i18n::tr_static!("quillset-task-meeting-names"),
+            Task::MeetingQuestions => folio_i18n::tr_static!("quillset-task-meeting-questions"),
+            Task::Memory => folio_i18n::tr_static!("quillset-task-memory"),
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            Task::Chat => "El panel, la pantalla completa y Quill en la esquina.",
-            Task::Editor => "Lo que Quill escribe o sugiere en el editor.",
-            Task::MeetingSummary => "El resumen, las decisiones y las acciones de una reunión.",
-            Task::MeetingNames => "Quién es cada «Hablante» de una transcripción.",
-            Task::MeetingQuestions => "Lo que preguntas en la pantalla de una reunión.",
-            Task::Memory => "Aprender de los chats, las notas y las reuniones.",
+            Task::Chat => folio_i18n::tr_static!("quillset-task-chat-desc"),
+            Task::Editor => folio_i18n::tr_static!("quillset-task-editor-desc"),
+            Task::MeetingSummary => folio_i18n::tr_static!("quillset-task-meeting-summary-desc"),
+            Task::MeetingNames => folio_i18n::tr_static!("quillset-task-meeting-names-desc"),
+            Task::MeetingQuestions => folio_i18n::tr_static!("quillset-task-meeting-questions-desc"),
+            Task::Memory => folio_i18n::tr_static!("quillset-task-memory-desc"),
         }
     }
 
@@ -1048,10 +1049,10 @@ pub fn check_server_url(url: &str) -> Result<String, &'static str> {
     let host = host_of(u);
     let loopback = host == "localhost" || host == "::1" || host.starts_with("127.");
     if !(lower.starts_with("https://") || (lower.starts_with("http://") && loopback)) {
-        return Err("La dirección tiene que empezar por https:// (http:// solo vale para este equipo).");
+        return Err(folio_i18n::tr_static!("quillset-url-scheme"));
     }
     if host.is_empty() || u.contains(char::is_whitespace) {
-        return Err("Falta el servidor en la dirección.");
+        return Err(folio_i18n::tr_static!("quillset-url-host"));
     }
     Ok(u.to_string())
 }

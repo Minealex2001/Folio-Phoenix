@@ -196,17 +196,17 @@ impl Who {
         LlmError::new(kind, message).with_detail(detail)
     }
     pub fn timed_out_by(&self, why: &dyn std::fmt::Display) -> LlmError {
-        self.base(ErrorKind::Network, format!("{} no respondió a tiempo.", self.label), "timed out", Some(&why.to_string()))
+        self.base(ErrorKind::Network, folio_i18n::tr!("net-llm-provider-timeout", label = self.label), "timed out", Some(&why.to_string()))
     }
     pub fn cut_by(&self, why: &dyn std::fmt::Display) -> LlmError {
-        self.base(ErrorKind::Network, format!("Se cortó la conexión con {} antes de terminar la respuesta.", self.label), "connection cut before the end", Some(&why.to_string()))
+        self.base(ErrorKind::Network, folio_i18n::tr!("net-llm-provider-cut", label = self.label), "connection cut before the end", Some(&why.to_string()))
     }
     pub fn garbled(&self) -> LlmError {
-        self.base(ErrorKind::Server, format!("{} devolvió una respuesta que no se entiende.", self.label), "unexpected response shape", None)
+        self.base(ErrorKind::Server, folio_i18n::tr!("net-llm-provider-garbled", label = self.label), "unexpected response shape", None)
     }
     /// A body or event that did not parse: `why` is the JSON error (position and kind, never the text).
     pub fn garbled_by(&self, why: &dyn std::fmt::Display) -> LlmError {
-        self.base(ErrorKind::Server, format!("{} devolvió una respuesta que no se entiende.", self.label), "response is not valid JSON", Some(&why.to_string()))
+        self.base(ErrorKind::Server, folio_i18n::tr!("net-llm-provider-garbled", label = self.label), "response is not valid JSON", Some(&why.to_string()))
     }
 
     /// Classifies an HTTP failure. `body` is only inspected, never copied into the message (it may echo the key,
@@ -233,23 +233,23 @@ impl Who {
         let bad_key = has(&["api key not valid", "api_key_invalid", "invalid api key", "invalid_api_key", "incorrect api key"]);
 
         let (kind, message) = if self.tools && status != 401 && status != 403 && status != 429 && status < 500 && Self::tools_rejected(&lower) {
-            (ErrorKind::ToolsUnsupported, format!("El modelo «{}» de {} no puede usar herramientas.", self.model, self.label))
+            (ErrorKind::ToolsUnsupported, folio_i18n::tr!("net-llm-provider-no-tools", model = self.model.as_str(), label = self.label))
         } else if status == 401 || status == 403 || bad_key {
-            (ErrorKind::Auth, "La clave no es válida o no tiene permiso.".to_string())
+            (ErrorKind::Auth, folio_i18n::tr!("net-llm-provider-bad-key"))
         } else if status == 402 {
-            (ErrorKind::BadRequest, format!("{} no responde hasta que la cuenta tenga saldo o el pago configurado.", self.label))
+            (ErrorKind::BadRequest, folio_i18n::tr!("net-llm-provider-no-credit", label = self.label))
         } else if status == 429 {
-            (ErrorKind::RateLimit, "El proveedor limita las peticiones; prueba dentro de un momento.".to_string())
+            (ErrorKind::RateLimit, folio_i18n::tr!("net-llm-provider-rate-limit"))
         } else if context && status < 500 {
-            (ErrorKind::ContextTooLong, "La pregunta y las fuentes no caben en el contexto del modelo.".to_string())
+            (ErrorKind::ContextTooLong, folio_i18n::tr!("net-llm-provider-context"))
         } else if status == 404 || (model_missing && status < 500) {
-            (ErrorKind::ModelNotFound, format!("El modelo «{}» no está disponible en {}.", self.model, self.label))
+            (ErrorKind::ModelNotFound, folio_i18n::tr!("net-llm-provider-no-model", model = self.model.as_str(), label = self.label))
         } else if status == 529 || status == 503 {
-            (ErrorKind::Server, format!("{} está saturado; prueba dentro de un momento.", self.label))
+            (ErrorKind::Server, folio_i18n::tr!("net-llm-provider-busy", label = self.label))
         } else if status >= 500 {
-            (ErrorKind::Server, format!("{} devolvió un error (HTTP {status}).", self.label))
+            (ErrorKind::Server, folio_i18n::tr!("net-llm-provider-server-error", label = self.label, status = status))
         } else {
-            (ErrorKind::BadRequest, format!("{} rechazó la petición (HTTP {status}).", self.label))
+            (ErrorKind::BadRequest, folio_i18n::tr!("net-llm-provider-bad-request", label = self.label, status = status))
         };
         LlmError::new(kind, message).with_detail(format!("HTTP {status} from {} (model {}): {}", self.label, self.model, error_text(body)))
     }
@@ -289,7 +289,7 @@ pub(crate) fn tools_rejected(lower: &str) -> bool {
     pub fn transport(&self, e: &ureq::Error) -> LlmError {
         match e {
             ureq::Error::Timeout(_) => self.timed_out_by(e),
-            _ => self.base(ErrorKind::Network, format!("No se pudo conectar con {}.", self.label), "could not connect", Some(&e.to_string())),
+            _ => self.base(ErrorKind::Network, folio_i18n::tr!("net-llm-provider-cannot-connect", label = self.label), "could not connect", Some(&e.to_string())),
         }
     }
 }
@@ -504,7 +504,7 @@ pub(crate) fn run_stream(
         let _ = tx.send(Msg::Done(result));
     });
     if spawned.is_err() {
-        return Err(LlmError::new(ErrorKind::Server, "No se pudo empezar la petición.").with_detail("could not create the request thread"));
+        return Err(LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-provider-request-failed")).with_detail("could not create the request thread"));
     }
 
     let mut ttft_ms = None;
@@ -531,7 +531,7 @@ pub(crate) fn run_stream(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 agent.shutdown();
-                return Err(LlmError::new(ErrorKind::Server, "La petición terminó de forma inesperada.").with_detail("the request thread ended without a result (panic?)"));
+                return Err(LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-provider-request-ended")).with_detail("the request thread ended without a result (panic?)"));
             }
         }
     }
@@ -723,11 +723,11 @@ mod tests {
 
     #[test]
     fn tool_call_arguments() {
-        let ok = tool_call("a".into(), "buscar".into(), "{\"q\":\"x\"}".into());
+        let ok = tool_call("a".into(), "search".into(), "{\"q\":\"x\"}".into());
         assert!(ok.valid_json && ok.arguments["q"] == "x");
-        let empty = tool_call("b".into(), "listar".into(), " ".into());
+        let empty = tool_call("b".into(), "list".into(), " ".into());
         assert!(empty.valid_json && empty.arguments == serde_json::json!({}));
-        let bad = tool_call("c".into(), "buscar".into(), "{\"q\": ".into());
+        let bad = tool_call("c".into(), "search".into(), "{\"q\": ".into());
         assert!(!bad.valid_json && bad.arguments.is_null() && bad.raw == "{\"q\": ");
         assert_eq!(arguments_text(&bad), "{}");
         assert_ne!(generated_call_id(), generated_call_id());

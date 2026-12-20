@@ -2,6 +2,7 @@
 //! the title, and every other column gets the type its values look like (number, checkbox,
 //! date, URL, email, selection, multiple selection, or text).
 
+use folio_i18n::tr;
 use serde_json::Value;
 
 use super::model::{Database, PropType, Property, Row};
@@ -123,7 +124,7 @@ impl Database {
         let cols = header.len().max(rows.iter().map(Vec::len).max().unwrap_or(0)).max(1);
         let mut props: Vec<Property> = Vec::new();
         for c in 0..cols {
-            let raw = header.get(c).map(|h| h.trim()).filter(|h| !h.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Columna {}", c + 1));
+            let raw = header.get(c).map(|h| h.trim()).filter(|h| !h.is_empty()).map(str::to_string).unwrap_or_else(|| tr!("editor-db-default-column", n = c as i64 + 1));
             let mut name = raw.clone();
             let mut n = 2;
             while props.iter().any(|p| p.name.eq_ignore_ascii_case(&name)) {

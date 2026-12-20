@@ -127,7 +127,7 @@ impl UpdateState {
                 StartOutcome::Updated { from: from_version.clone(), to: running.to_string() }
             }
             _ => {
-                self.last_error = Some(format!("La actualización a {} no se aplicó: Folio sigue en {running}.", target.version));
+                self.last_error = Some(folio_i18n::tr!("store-update-not-applied", version = target.version.as_str(), running = running.to_string()));
                 StartOutcome::DidNotApply { version: target.version.clone() }
             }
         };

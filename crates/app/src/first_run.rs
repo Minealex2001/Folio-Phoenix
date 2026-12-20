@@ -71,11 +71,11 @@ pub use crate::wording::{mic_permission, system_theme_note};
 /// What recording the computer's own audio needs.
 pub fn system_audio_note() -> &'static str {
     if cfg!(windows) {
-        "El audio del equipo se graba sin permisos extra."
+        folio_i18n::tr_static!("onb-sysaudio-windows")
     } else if cfg!(target_os = "macos") {
-        "Para grabar el audio del equipo, macOS (14.6 o posterior) también pide permiso la primera vez."
+        folio_i18n::tr_static!("onb-sysaudio-macos")
     } else {
-        "El audio del equipo se graba a través de PipeWire."
+        folio_i18n::tr_static!("onb-sysaudio-linux")
     }
 }
 

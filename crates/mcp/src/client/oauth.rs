@@ -121,7 +121,7 @@ fn check_url(url: &str) -> Result<(), McpError> {
     if url.starts_with("https://") || (url.starts_with("http://") && is_loopback_url(url)) {
         Ok(())
     } else {
-        Err(McpError::new(ErrorKind::Auth, "El servidor de inicio de sesión no usa una dirección segura (https)."))
+        Err(McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-not-https")))
     }
 }
 
@@ -144,7 +144,7 @@ fn get_json(url: &str) -> Result<(u16, Value), McpError> {
         .call()
         .map_err(|e| {
             folio_log::warn("mcp: oauth: could not connect (GET)", &[("host", host_for_log(url)), ("error", folio_log::err(&e))]);
-            McpError::new(ErrorKind::Transport, "No se pudo conectar con el servidor de inicio de sesión.")
+            McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-auth-cannot-connect"))
         })?;
     let status = resp.status().as_u16();
     let v = resp.into_body().with_config().limit(1024 * 1024).read_to_string().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
@@ -161,7 +161,7 @@ fn post(url: &str, ctype: &str, body: String, basic: Option<(&str, &str)>) -> Re
     }
     let resp = req.send(body.into_bytes()).map_err(|e| {
         folio_log::warn("mcp: oauth: could not connect (POST)", &[("host", host_for_log(url)), ("error", folio_log::err(&e))]);
-        McpError::new(ErrorKind::Transport, "No se pudo conectar con el servidor de inicio de sesión.")
+        McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-auth-cannot-connect"))
     })?;
     let status = resp.status().as_u16();
     let v = resp.into_body().with_config().limit(1024 * 1024).read_to_string().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
@@ -299,7 +299,7 @@ pub fn discover(mcp_url: &str, challenge: Option<&Challenge>) -> Result<Discover
             break;
         }
     }
-    let prm = prm.ok_or_else(|| McpError::new(ErrorKind::Auth, "El servidor MCP no dice dónde iniciar sesión (no publica sus metadatos OAuth)."))?;
+    let prm = prm.ok_or_else(|| McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-no-metadata")))?;
     let canonical = canonical_resource(mcp_url);
     // RFC 9728 §3.3: the metadata's resource must be the endpoint (or the origin/path it lives under).
     let resource = match prm.get("resource").and_then(Value::as_str) {
@@ -308,14 +308,14 @@ pub fn discover(mcp_url: &str, challenge: Option<&Challenge>) -> Result<Discover
             if canonical == r || canonical.starts_with(&format!("{r}/")) {
                 r
             } else {
-                return Err(McpError::new(ErrorKind::Auth, "Los metadatos OAuth del servidor MCP son de otra dirección: Folio no los usa."));
+                return Err(McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-metadata-mismatch")));
             }
         }
         None => canonical,
     };
     let issuer = prm["authorization_servers"][0].as_str().unwrap_or("").trim().to_string();
     if issuer.is_empty() {
-        return Err(McpError::new(ErrorKind::Auth, "El servidor MCP no dice dónde iniciar sesión."));
+        return Err(McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-no-server")));
     }
     let mut meta: Option<Value> = None;
     for u in auth_server_metadata_urls(&issuer) {
@@ -327,12 +327,12 @@ pub fn discover(mcp_url: &str, challenge: Option<&Challenge>) -> Result<Discover
             }
         }
     }
-    let m = meta.ok_or_else(|| McpError::new(ErrorKind::Auth, "No se pudieron leer los datos del servidor de inicio de sesión."))?;
+    let m = meta.ok_or_else(|| McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-unreadable")))?;
     let s = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_string);
     let server = AuthServer {
         issuer: issuer.clone(),
-        authorization_endpoint: s("authorization_endpoint").ok_or_else(|| McpError::protocol("sin authorization_endpoint"))?,
-        token_endpoint: s("token_endpoint").ok_or_else(|| McpError::protocol("sin token_endpoint"))?,
+        authorization_endpoint: s("authorization_endpoint").ok_or_else(|| McpError::protocol("no authorization_endpoint"))?,
+        token_endpoint: s("token_endpoint").ok_or_else(|| McpError::protocol("no token_endpoint"))?,
         registration_endpoint: s("registration_endpoint"),
         scopes_supported: strs(&m, "scopes_supported"),
         iss_parameter_supported: m.get("authorization_response_iss_parameter_supported").and_then(Value::as_bool).unwrap_or(false),
@@ -382,7 +382,7 @@ pub fn register(server: &AuthServer, redirect_uri: &str, client_name: &str) -> R
     let Some(ep) = &server.registration_endpoint else {
         return Err(McpError::new(
             ErrorKind::Auth,
-            "Este servidor no deja que Folio se registre solo. Pide a quien lo administra un «client id» para Folio y escríbelo en Avanzado.",
+            folio_i18n::tr!("net-mcp-auth-no-registration"),
         ));
     };
     let body = json!({
@@ -395,9 +395,9 @@ pub fn register(server: &AuthServer, redirect_uri: &str, client_name: &str) -> R
     });
     let (status, v) = post(ep, "application/json", body.to_string(), None)?;
     if !(200..300).contains(&status) {
-        return Err(McpError::new(ErrorKind::Auth, format!("El servidor de inicio de sesión no aceptó registrar a Folio (HTTP {status}).")));
+        return Err(McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-register-refused", status = status)));
     }
-    let id = v.get("client_id").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| McpError::protocol("registro sin client_id"))?;
+    let id = v.get("client_id").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| McpError::protocol("registration without client_id"))?;
     let secret = v.get("client_secret").and_then(Value::as_str).map(|s| Zeroizing::new(s.to_string()));
     let method = v.get("token_endpoint_auth_method").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| if secret.is_some() { "client_secret_basic".into() } else { "none".into() });
     Ok(ClientReg { client_id: id.to_string(), client_secret: secret, auth_method: method })
@@ -433,7 +433,7 @@ fn token_call<'a>(token_endpoint: &str, reg: &'a ClientReg, mut pairs: Vec<(&'a 
     }
     let (status, v) = post(token_endpoint, "application/x-www-form-urlencoded", form(&pairs), basic)?;
     if status == 200 {
-        let access = v.get("access_token").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| McpError::protocol("sin access_token"))?;
+        let access = v.get("access_token").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| McpError::protocol("no access_token"))?;
         let exp = v.get("expires_in").and_then(|e| e.as_i64().or_else(|| e.as_str().and_then(|s| s.parse().ok())));
         return Ok(Tokens {
             access: Zeroizing::new(access.to_string()),
@@ -447,8 +447,8 @@ fn token_call<'a>(token_endpoint: &str, reg: &'a ClientReg, mut pairs: Vec<(&'a 
         &[("host", host_for_log(token_endpoint)), ("status", status.into()), ("oauth_error", folio_log::text(code)), ("grant", pairs.iter().find(|(k, _)| *k == "grant_type").map(|(_, v)| folio_log::text(*v)).into()), ("client_method", folio_log::text(&reg.auth_method))],
     );
     Err(match code {
-        "invalid_grant" => McpError::new(ErrorKind::Auth, "La sesión del servidor MCP caducó: inicia sesión otra vez."),
-        _ => McpError::new(ErrorKind::Auth, format!("El servidor de inicio de sesión rechazó la petición (HTTP {status}{}{code}).", if code.is_empty() { "" } else { ", " })),
+        "invalid_grant" => McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-expired")),
+        _ => McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-rejected", status = status, sep = if code.is_empty() { "" } else { ", " }, code = code)),
     })
 }
 
@@ -638,7 +638,7 @@ impl Loopback {
         let until = Instant::now() + limit;
         loop {
             if stop() || Instant::now() > until {
-                return Err(McpError::new(ErrorKind::Cancelled, "Se dejó de esperar al navegador."));
+                return Err(McpError::new(ErrorKind::Cancelled, folio_i18n::tr!("net-mcp-auth-stopped-waiting")));
             }
             let Ok((stream, _)) = self.listener.accept() else {
                 std::thread::sleep(Duration::from_millis(100));
@@ -653,11 +653,12 @@ impl Loopback {
 
 fn page(title: &str, text: &str) -> String {
     format!(
-        "<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>Folio</title>\
+        "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><title>Folio</title>\
 <style>body{{margin:0;height:100vh;display:grid;place-items:center;background:#101211;color:#e6e8e6;\
 font:15px/1.5 system-ui,sans-serif}}main{{max-width:420px;padding:32px;text-align:center}}\
 h1{{font:500 22px/1.3 Georgia,serif;margin:0 0 8px}}p{{color:#a3a8a4;margin:0}}</style></head>\
-<body><main><h1>{title}</h1><p>{text}</p></main></body></html>"
+<body><main><h1>{title}</h1><p>{text}</p></main></body></html>",
+        lang = folio_i18n::lang().code()
     )
 }
 
@@ -669,18 +670,18 @@ pub fn read_answer(params: &HashMap<String, String>, state: &str, expected_iss: 
     match params.get("iss") {
         Some(iss) if iss != expected_iss => {
             // RFC 9207: a mismatch is not acted on, not even its error.
-            return Some(Err(McpError::new(ErrorKind::Auth, "La respuesta del inicio de sesión no viene del servidor esperado. Por seguridad, Folio la descarta.")));
+            return Some(Err(McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-wrong-issuer"))));
         }
         None if iss_required => {
-            return Some(Err(McpError::new(ErrorKind::Auth, "La respuesta del inicio de sesión no dice de qué servidor viene. Por seguridad, Folio la descarta.")));
+            return Some(Err(McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-no-issuer"))));
         }
         _ => {}
     }
     if let Some(err) = params.get("error") {
         return Some(Err(if err == "access_denied" {
-            McpError::new(ErrorKind::Cancelled, "Se canceló el inicio de sesión.")
+            McpError::new(ErrorKind::Cancelled, folio_i18n::tr!("net-mcp-auth-cancelled"))
         } else {
-            McpError::new(ErrorKind::Auth, format!("El servidor no completó el inicio de sesión ({}).", err.chars().take(60).collect::<String>()))
+            McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-incomplete", why = err.chars().take(60).collect::<String>()))
         }));
     }
     params.get("code").map(|c| Ok(Zeroizing::new(c.clone())))
@@ -705,9 +706,9 @@ fn serve(mut s: TcpStream, state: &str, expected_iss: &str, iss_required: bool) 
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let answer = if path == "/callback" { read_answer(&parse_query(query), state, expected_iss, iss_required) } else { None };
     let (status, html) = match &answer {
-        Some(Ok(_)) => ("200 OK", page("Sesión iniciada", "Ya puedes volver a Folio. Esta pestaña se puede cerrar.")),
-        Some(Err(_)) => ("200 OK", page("No se inició sesión", "Vuelve a Folio para intentarlo de nuevo.")),
-        None => ("404 Not Found", page("Folio", "Esta dirección solo sirve para iniciar sesión.")),
+        Some(Ok(_)) => ("200 OK", page(&folio_i18n::tr!("net-mcp-page-ok-title"), &folio_i18n::tr!("net-mcp-page-ok-text"))),
+        Some(Err(_)) => ("200 OK", page(&folio_i18n::tr!("net-mcp-page-failed-title"), &folio_i18n::tr!("net-mcp-page-failed-text"))),
+        None => ("404 Not Found", page("Folio", &folio_i18n::tr!("net-mcp-page-other"))),
     };
     let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{html}", html.len());
     let _ = s.flush();
@@ -757,9 +758,9 @@ pub fn begin(mcp_url: &str, challenge: Option<&Challenge>, client_name: &str, pr
     let d = discover(mcp_url, challenge).inspect_err(|e| folio_log::warn("mcp: oauth: sign-in server not found", &[("host", host_for_log(mcp_url)), ("message", folio_log::text(&e.message))]))?;
     if !d.server.s256 {
         folio_log::warn("mcp: oauth: server does not support PKCE S256", &[("issuer", host_for_log(&d.server.issuer))]);
-        return Err(McpError::new(ErrorKind::Auth, "El servidor de inicio de sesión no admite PKCE (S256), que Folio exige por seguridad."));
+        return Err(McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-auth-no-pkce")));
     }
-    let lb = Loopback::bind().map_err(|_| McpError::new(ErrorKind::Transport, "No se pudo preparar la vuelta del navegador."))?;
+    let lb = Loopback::bind().map_err(|_| McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-auth-no-loopback")))?;
     let redirect = lb.redirect_uri();
     let reg = match preset.filter(|p| !p.client_id.is_empty()) {
         Some(p) => p,

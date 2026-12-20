@@ -8,6 +8,7 @@
 //! kept aside as a conflict («Recuperar»); the secret lives where `acct_secrets` says, never in the
 //! account's config.
 
+use folio_i18n::tr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,7 +100,7 @@ impl HttpClient for UreqClient {
     fn send(&self, req: HttpRequest) -> Result<HttpResponse, FetchError> {
         if !crate::attach::is_http_url(&req.url) {
             crate::diag::warn("accounts: address rejected (not http or https)", &[]);
-            return Err(FetchError::new(FetchErrorKind::Config, "Solo se admiten direcciones http y https"));
+            return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-http-only")));
         }
         let t0 = std::time::Instant::now();
         let (method, host) = (req.method.clone(), host_of(&req.url));
@@ -107,16 +108,16 @@ impl HttpClient for UreqClient {
         for (k, v) in &req.headers {
             b = b.header(k.as_str(), v.as_str());
         }
-        let r = b.body(req.body).map_err(|_| FetchError::new(FetchErrorKind::Config, "La dirección no es válida"))?;
+        let r = b.body(req.body).map_err(|_| FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-bad-url")))?;
         let mut resp = self.agent.run(r).map_err(|e| {
             use ureq::Error as E;
             let detail = if matches!(e, E::BadUri(_)) { crate::diag::text("invalid address") } else { crate::diag::err(&e) };
             crate::diag::warn("accounts: HTTP request failed", &[("method", crate::diag::text(&method)), ("host", host.clone()), ("error", detail), ("ms", crate::diag::since(t0))]);
             match e {
-                E::Timeout(_) => FetchError::new(FetchErrorKind::Offline, "El servidor no respondió a tiempo"),
-                E::BadUri(_) => FetchError::new(FetchErrorKind::Config, "La dirección no es válida"),
-                E::HostNotFound => FetchError::new(FetchErrorKind::Offline, "No se encuentra el servidor"),
-                _ => FetchError::new(FetchErrorKind::Offline, "No hay conexión con el servidor"),
+                E::Timeout(_) => FetchError::new(FetchErrorKind::Offline, tr!("cal-accounts-timeout")),
+                E::BadUri(_) => FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-bad-url")),
+                E::HostNotFound => FetchError::new(FetchErrorKind::Offline, tr!("cal-accounts-no-host")),
+                _ => FetchError::new(FetchErrorKind::Offline, tr!("cal-accounts-offline")),
             }
         })?;
         let status = resp.status().as_u16();
@@ -128,7 +129,7 @@ impl HttpClient for UreqClient {
             .read_to_vec()
             .map_err(|e| {
                 crate::diag::warn("accounts: HTTP response cut off or too large", &[("method", crate::diag::text(&method)), ("host", host.clone()), ("status", status.into()), ("error", crate::diag::err(&e))]);
-                FetchError::new(FetchErrorKind::Offline, "La respuesta del servidor se cortó o es demasiado grande")
+                FetchError::new(FetchErrorKind::Offline, tr!("cal-accounts-cut-off"))
             })?;
         if status >= 400 {
             // The server's own words about the failure (never a calendar: those answer 2xx).
@@ -277,12 +278,12 @@ pub fn writable(s: &Source) -> bool {
 pub fn sign_in_message(provider: &str, e: &FetchError) -> String {
     match e.kind {
         FetchErrorKind::Auth | FetchErrorKind::AuthExpired if provider == "icloud" => {
-            "Apple no acepta esa contraseña. Asegúrate de usar una contraseña de app, no la de tu Apple ID.".into()
+            tr!("cal-accounts-apple-password")
         }
-        FetchErrorKind::Auth | FetchErrorKind::AuthExpired if provider == "microsoft" => "Microsoft no dio acceso a los calendarios de esta cuenta.".into(),
-        FetchErrorKind::Auth | FetchErrorKind::AuthExpired => "El servidor no acepta ese usuario o esa contraseña.".into(),
-        FetchErrorKind::Offline => format!("No se pudo conectar: {}", e.message),
-        FetchErrorKind::NotFound | FetchErrorKind::Config => format!("No se encontraron calendarios en esa dirección: {}", e.message),
+        FetchErrorKind::Auth | FetchErrorKind::AuthExpired if provider == "microsoft" => tr!("cal-accounts-ms-denied"),
+        FetchErrorKind::Auth | FetchErrorKind::AuthExpired => tr!("cal-accounts-server-denied"),
+        FetchErrorKind::Offline => tr!("cal-accounts-connect-failed", detail = e.message.as_str()),
+        FetchErrorKind::NotFound | FetchErrorKind::Config => tr!("cal-accounts-no-calendars", detail = e.message.as_str()),
         _ => e.message.clone(),
     }
 }
@@ -299,7 +300,7 @@ pub struct Found {
 /// The system calendar: check the permission (the system may show its prompt and this waits for the
 /// answer) and list its calendars. Nothing is stored. Blocking.
 pub fn sign_in_system(reg: &Registry) -> Result<Found, FetchError> {
-    let p = reg.get(crate::syscal::PROVIDER).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
+    let p = reg.get(crate::syscal::PROVIDER).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-no-account-type")))?;
     let draft = Account { id: format!("acc_{}", crate::ids::uuid_v4()), provider: crate::syscal::PROVIDER.into(), display: String::new(), config: json!({}) };
     let cred = Credentials::new("", "");
     let account = p.discover(&draft, &cred).map_err(|e| log_sign_in("system", &e))?;
@@ -310,7 +311,7 @@ pub fn sign_in_system(reg: &Registry) -> Result<Found, FetchError> {
 
 /// Check the sign-in and list the calendars. Nothing is stored. Blocking.
 pub fn sign_in(reg: &Registry, provider: &str, server: &str, user: &str, password: Zeroizing<String>) -> Result<Found, FetchError> {
-    let p = reg.get(provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
+    let p = reg.get(provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-no-account-type")))?;
     let mut cfg = serde_json::Map::new();
     cfg.insert("user".into(), json!(user.trim()));
     if !server.trim().is_empty() {
@@ -330,8 +331,8 @@ pub fn sign_in(reg: &Registry, provider: &str, server: &str, user: &str, passwor
 /// After the browser sign-in ([`crate::ms_oauth::sign_in`]): who signed in and their calendars.
 /// The secret kept is the refresh token. Nothing is stored. Blocking.
 pub fn sign_in_oauth(reg: &Registry, provider: &str, tokens: crate::ms_oauth::Tokens) -> Result<Found, FetchError> {
-    let p = reg.get(provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
-    let refresh = tokens.refresh.clone().ok_or_else(|| FetchError::new(FetchErrorKind::BadData, "Microsoft no dejó mantener la sesión iniciada"))?;
+    let p = reg.get(provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-no-account-type")))?;
+    let refresh = tokens.refresh.clone().ok_or_else(|| FetchError::new(FetchErrorKind::BadData, tr!("cal-accounts-ms-no-session")))?;
     let draft = Account { id: format!("acc_{}", crate::ids::uuid_v4()), provider: provider.into(), display: String::new(), config: json!({}) };
     let cred = Credentials::new("", tokens.access.as_str());
     let word = provider_word(provider);
@@ -351,7 +352,7 @@ pub fn reauth_oauth(reg: &Registry, writer: &WriterHandle, db: &Path, account: &
     let (was, now) = (account_user(account), account_user(&found.account));
     if !was.eq_ignore_ascii_case(&now) {
         crate::diag::warn("accounts: signed in with a different account than the one being renewed", &[("kind", provider_word(&account.provider).into())]);
-        return Err(FetchError::new(FetchErrorKind::Config, format!("Has iniciado sesión como {now}. Esta cuenta es {was}: vuelve a intentarlo con ella.")));
+        return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-other-account", now = now.as_str(), was = was.as_str())));
     }
     update_secret(writer, db, account, &found.password).map_err(other)?;
     crate::ms_oauth::remember_access(&account.id, &keep);
@@ -421,7 +422,7 @@ pub fn save_account(
             Ok(())
         })
         .recv_timeout(Duration::from_secs(20))
-        .map_err(|_| anyhow!("la libreta no respondió"))
+        .map_err(|_| anyhow!(tr!("cal-accounts-no-answer")))
         .and_then(|r| r.map_err(|e| anyhow!(e)));
     if let Err(e) = r {
         crate::diag::error("accounts: could not save the account in the notebook", &[("kind", provider_word(&found_provider).into()), ("error", crate::diag::err(&e))]);
@@ -466,7 +467,7 @@ fn run<T: Send + 'static>(writer: &WriterHandle, f: impl FnOnce(&mut folio_store
     writer
         .run_job_now("account", f)
         .recv_timeout(Duration::from_secs(20))
-        .map_err(|_| anyhow!("la libreta no respondió"))?
+        .map_err(|_| anyhow!(tr!("cal-accounts-no-answer")))?
         .map_err(|e| anyhow!(e))
 }
 
@@ -490,7 +491,7 @@ pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Resul
         }
         Err(e) => {
             crate::diag::error("accounts: could not read the saved access", &[("kind", provider_word(&account.provider).into()), ("place", crate::diag::text(acct_secrets::place_key(account_place(account)))), ("error", crate::diag::err(&e))]);
-            return Err(FetchError::new(FetchErrorKind::Other, format!("No se pudo leer el acceso guardado: {e}")));
+            return Err(FetchError::new(FetchErrorKind::Other, tr!("cal-accounts-read-secret-failed", detail = e.to_string())));
         }
     };
     if !is_oauth(&account.provider) {
@@ -508,7 +509,7 @@ pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Resul
     {
         store.put(&key, r.as_bytes()).map_err(|e| {
             crate::diag::error("accounts: could not save the new refresh token", &[("error", crate::diag::err(&e))]);
-            FetchError::new(FetchErrorKind::Other, format!("No se pudo guardar el acceso: {e}"))
+            FetchError::new(FetchErrorKind::Other, tr!("cal-accounts-save-secret-failed", detail = e.to_string()))
         })?;
     }
     crate::ms_oauth::remember_access(&account.id, &t);
@@ -654,13 +655,13 @@ fn other(e: anyhow::Error) -> FetchError {
 /// tries again with a new access token first).
 fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source, last_try: bool) -> Result<Synced, FetchError> {
     let reader = crate::opener::open_reader(db).map_err(other)?;
-    let link = reader.cal_source_link(&source.id).map_err(other)?.ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este calendario no es de ninguna cuenta"))?;
-    let stored = reader.cal_account(&link.account_id).map_err(other)?.ok_or_else(|| FetchError::new(FetchErrorKind::Config, "La cuenta ya no existe"))?;
+    let link = reader.cal_source_link(&source.id).map_err(other)?.ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-no-source-account")))?;
+    let stored = reader.cal_account(&link.account_id).map_err(other)?.ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-account-gone")))?;
     if stored.status == AccountStatus::Reauth {
-        return Err(FetchError::new(FetchErrorKind::AuthExpired, "Hay que volver a iniciar sesión"));
+        return Err(FetchError::new(FetchErrorKind::AuthExpired, tr!("cal-accounts-sign-in-again")));
     }
     let account = stored.account;
-    let p = reg.get(&account.provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
+    let p = reg.get(&account.provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-no-account-type")))?;
     let system = crate::syscal::is_system(&account.provider);
     let reauth = |msg: &str| {
         crate::diag::warn("calendar: the account needs to sign in again or get permission", &[("kind", provider_word(&account.provider).into()), ("account", crate::diag::text(&account.id)), ("last_try", last_try.into()), ("reason", crate::diag::text(msg))]);
@@ -672,15 +673,15 @@ fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source,
         }
         crate::ms_oauth::forget_access(&account.id);
         if !last_try {
-            return FetchError::new(FetchErrorKind::AuthExpired, "Hay que volver a iniciar sesión");
+            return FetchError::new(FetchErrorKind::AuthExpired, tr!("cal-accounts-sign-in-again"));
         }
         let (id, msg) = (account.id.clone(), msg.to_string());
         let _ = run(writer, move |s| s.cal_set_account_status(&id, AccountStatus::Reauth, Some(&msg)));
-        FetchError::new(FetchErrorKind::AuthExpired, "Hay que volver a iniciar sesión")
+        FetchError::new(FetchErrorKind::AuthExpired, tr!("cal-accounts-sign-in-again"))
     };
     let cred = match credentials(db, writer, &account) {
         Ok(Some(c)) => c,
-        Ok(None) => return Err(reauth("no hay acceso guardado")),
+        Ok(None) => return Err(reauth(&tr!("cal-accounts-no-stored-access"))),
         Err(e) if e.kind == FetchErrorKind::AuthExpired => return Err(reauth(&e.message)),
         Err(e) => return Err(e),
     };
@@ -831,7 +832,7 @@ mod tests {
         let reader = crate::opener::open_reader(&db).unwrap();
         assert_eq!(reader.cal_account(&id).unwrap().unwrap().status, AccountStatus::Ok, "never «Volver a iniciar sesión»");
         let src = reader.cal_sources().unwrap().into_iter().find(|s| s.id == work.id).unwrap();
-        assert_eq!(m::unpack_error(src.last_error.as_deref().unwrap()), ("auth", crate::syscal::NO_ACCESS));
+        assert_eq!(m::unpack_error(src.last_error.as_deref().unwrap()), ("auth", crate::syscal::no_access().as_str()));
         drop(reader);
 
         // Given back: the next sync works and clears the error.

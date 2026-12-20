@@ -97,6 +97,23 @@ impl ModelSpec {
     pub fn url_at(&self, endpoint: &str) -> String {
         format!("{}/{}/resolve/{}/{}", endpoint.trim_end_matches('/'), self.repo, self.revision, self.file)
     }
+    /// The picker's one-line description in the interface language (the `label` field is the Spanish reference).
+    pub fn label_text(&self) -> String {
+        let key = if self.role == Role::Projector {
+            "net-llm-model-vision-label".to_string()
+        } else {
+            let slug: String = self.id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+            format!("net-llm-model-{slug}")
+        };
+        if folio_i18n::has(&key) { folio_i18n::tr(&key) } else { self.label.to_string() }
+    }
+    /// The model's name in the interface language (a vision projector is «<model> vision»).
+    pub fn name_text(&self) -> String {
+        match self.name.strip_prefix("Visión de ") {
+            Some(base) if self.role == Role::Projector => folio_i18n::tr!("net-llm-model-vision-name", model = base),
+            _ => self.name.to_string(),
+        }
+    }
     pub fn size_mb(&self) -> u32 {
         (self.bytes / 1_000_000) as u32
     }

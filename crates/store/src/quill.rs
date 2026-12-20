@@ -189,6 +189,9 @@ const STOPWORDS: &[&str] = &[
     "si", "sido", "sin", "sobre", "son", "su", "sus", "tambien", "te", "tengo", "tiene", "tienen", "tu", "tus", "un", "una",
     "unas", "uno", "unos", "usted", "y", "ya", "yo", "dime", "dice", "decir", "dijo", "puedes", "puede", "sabes", "hice",
     "hacer", "hago", "libreta", "notas", "nota", "the", "and", "of", "to", "in", "is", "what", "who", "when", "where", "how",
+    "an", "are", "was", "were", "do", "does", "did", "my", "i", "you", "your", "for", "on", "at", "by", "with", "from", "that",
+    "this", "these", "those", "it", "its", "be", "been", "have", "has", "had", "about", "which", "why", "can", "could", "tell",
+    "me", "show", "any", "some", "there", "not", "notebook", "note",
 ];
 
 fn fold(c: char) -> char {

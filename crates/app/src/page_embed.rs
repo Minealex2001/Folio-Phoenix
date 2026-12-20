@@ -35,6 +35,7 @@
 //! undone text back to the source page. Every change to a page, from here or from the page
 //! editor, is announced with [`page_changed`]; views showing that page read it again.
 
+use folio_i18n::tr;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -453,7 +454,7 @@ impl PageEmbedView {
             None => {
                 let d = cx.new(|cx| {
                     let mut d = CompositeView::new(Mode::Document, source, window, cx);
-                    d.set_other_note("se ve en su página");
+                    d.set_other_note(folio_i18n::tr_static!("editor-blocks-shown-on-page"));
                     // The 40 px strip a task's description keeps under it was the empty band at the foot of embeds.
                     d.set_below_height(8.);
                     d
@@ -557,9 +558,9 @@ impl PageEmbedView {
         }
         self.notice_at = Some(now);
         let msg = if self.locked {
-            format!("«{}» está bloqueada: desbloquéala en su página para editarla.", self.shown_title())
+            tr!("editor-embed-locked-named", title = self.shown_title())
         } else {
-            "Esta página está bloqueada: desbloquéala para editar lo que incrusta.".to_string()
+            tr!("editor-embed-locked")
         };
         cx.emit(EmbedEvent::Notice(msg));
     }
@@ -607,7 +608,7 @@ impl PageEmbedView {
         let live = self.spec.page_id().and_then(|id| self.dir.as_ref()?.get(id)).map(|e| e.display_title().to_string());
         // An imported `![[note]]` with no note keeps that note's name.
         let known = self.spec.missing().filter(|n| !n.trim().is_empty()).map(|n| n.trim().to_string());
-        live.or(known).unwrap_or_else(|| if self.title.trim().is_empty() { "Sin título".into() } else { self.title.trim().to_string() })
+        live.or(known).unwrap_or_else(|| if self.title.trim().is_empty() { tr!("common-untitled") } else { self.title.trim().to_string() })
     }
 
     fn shown_emoji(&self) -> Option<String> {
@@ -638,12 +639,12 @@ impl PageEmbedView {
         let Some(id) = self.spec.page_id() else { return };
         let uri = folio_store::links::folio_page_uri(id);
         crate::selection::port(cx).write(gpui::ClipboardItem::new_string(uri), cx);
-        cx.emit(EmbedEvent::Notice("Enlace copiado.".into()));
+        cx.emit(EmbedEvent::Notice(tr!("editor-embed-link-copied")));
     }
 
     fn convert_to_text(&mut self, cx: &mut Context<Self>) {
         let Some(r) = self.range.clone().filter(|_| self.target == Target::Ready) else {
-            cx.emit(EmbedEvent::Notice("La página aún no se ha leído: inténtalo en un momento.".into()));
+            cx.emit(EmbedEvent::Notice(tr!("editor-embed-not-read-yet")));
             return;
         };
         let blocks = self.page[r].to_vec();
@@ -663,11 +664,11 @@ impl PageEmbedView {
                 match r {
                     Ok(Ok(())) => {
                         cx.emit(EmbedEvent::PagesChanged);
-                        cx.emit(EmbedEvent::Notice("Página restaurada.".into()));
+                        cx.emit(EmbedEvent::Notice(tr!("editor-embed-restored")));
                     }
                     _ => {
                         crate::diag::warn("page-embed: restore failed", &[]);
-                        cx.emit(EmbedEvent::Notice("No se pudo restaurar la página.".into()));
+                        cx.emit(EmbedEvent::Notice(tr!("editor-embed-restore-failed")));
                     }
                 }
                 v.reload(window, cx);
@@ -689,7 +690,7 @@ impl PageEmbedView {
                     cx.emit(EmbedEvent::PagesChanged);
                     v.change_spec(|s| s.set_page(&meta.id, &Part::Whole), window, cx);
                 }
-                _ => cx.emit(EmbedEvent::Notice("No se pudo crear la página.".into())),
+                _ => cx.emit(EmbedEvent::Notice(tr!("editor-embed-create-failed"))),
             })
             .ok();
         })
@@ -705,11 +706,11 @@ impl PageEmbedView {
 
     fn open_picker(&mut self, parts: Option<PartKind>, window: &mut Window, cx: &mut Context<Self>) {
         let hint = match parts {
-            Some(PartKind::Section) => "Buscar un título…",
-            Some(PartKind::Block) => "Buscar un bloque…",
-            None => "Buscar una página…",
+            Some(PartKind::Section) => tr!("editor-embed-search-section"),
+            Some(PartKind::Block) => tr!("editor-embed-search-block"),
+            None => tr!("editor-embed-search-page"),
         };
-        let field = cx.new(|cx| TextField::plain("pe-search", hint, cx).icon(IconName::Search).compact());
+        let field = cx.new(|cx| TextField::plain("pe-search", &hint, cx).icon(IconName::Search).compact());
         let sub = cx.subscribe_in(&field, window, |this, f, ev: &FieldEvent, window, cx| match ev {
             FieldEvent::Changed => cx.notify(),
             FieldEvent::Submit => {
@@ -807,7 +808,7 @@ impl PageEmbedView {
             return None;
         }
         let me = cx.entity().downgrade();
-        let item = |label: &'static str, icon: IconName, f: fn(&mut PageEmbedView, &mut Window, &mut Context<PageEmbedView>)| {
+        let item = |label: String, icon: IconName, f: fn(&mut PageEmbedView, &mut Window, &mut Context<PageEmbedView>)| {
             let me = me.clone();
             MenuItem::new(label).icon(icon).on_click(move |_, window, cx| {
                 me.update(cx, |v, cx| {
@@ -821,34 +822,34 @@ impl PageEmbedView {
         let link = self.spec.as_link(setting_as_link(cx));
         let ready = self.target == Target::Ready;
         // Wide enough for «Convertir en texto (deja de ser en vivo)» and the Mod+clic hint.
-        let mut menu = Menu::new().width(px(340.)).entry(MenuLabel::new("Mostrar"));
+        let mut menu = Menu::new().width(px(340.)).entry(MenuLabel::new(tr!("editor-embed-show")));
         menu = menu
-            .entry(item("La página entera", IconName::FileText, |v, w, cx| v.change_spec(|s| s.set_part(&Part::Whole), w, cx)).checked(part == Part::Whole))
-            .entry(item("Una sección…", IconName::Heading2, |v, w, cx| v.open_picker(Some(PartKind::Section), w, cx)).checked(matches!(part, Part::Heading(_))))
-            .entry(item("Un bloque…", IconName::AlignLeft, |v, w, cx| v.open_picker(Some(PartKind::Block), w, cx)).checked(matches!(part, Part::Block(_))))
+            .entry(item(tr!("editor-embed-whole"), IconName::FileText, |v, w, cx| v.change_spec(|s| s.set_part(&Part::Whole), w, cx)).checked(part == Part::Whole))
+            .entry(item(tr!("editor-embed-a-section"), IconName::Heading2, |v, w, cx| v.open_picker(Some(PartKind::Section), w, cx)).checked(matches!(part, Part::Heading(_))))
+            .entry(item(tr!("editor-embed-a-block"), IconName::AlignLeft, |v, w, cx| v.open_picker(Some(PartKind::Block), w, cx)).checked(matches!(part, Part::Block(_))))
             .entry(MenuSeparator);
         menu = menu.entry(if link {
-            item("Ver la página dentro", IconName::BookOpen, |v, w, cx| {
+            item(tr!("editor-embed-view-inside"), IconName::BookOpen, |v, w, cx| {
                 // Back to the setting when it says «inside», else this block's own choice.
                 let own = if setting_as_link(cx) { Some(false) } else { None };
                 v.change_spec(|s| s.set_show_link(own), w, cx);
             })
         } else {
-            item("Ver como enlace", IconName::Link, |v, w, cx| {
+            item(tr!("editor-embed-view-link"), IconName::Link, |v, w, cx| {
                 let own = if setting_as_link(cx) { None } else { Some(true) };
                 v.change_spec(|s| s.set_show_link(own), w, cx);
-                cx.emit(EmbedEvent::Notice("Este bloque se ve como enlace.".into()));
+                cx.emit(EmbedEvent::Notice(tr!("editor-embed-now-link")));
             })
         });
         menu = menu
-            .entry(item("Abrir en una pestaña nueva", IconName::ExternalLink, |v, _, cx| v.open(true, cx)).shortcut(crate::wording::shortcut("Mod+clic")))
-            .entry(item("Copiar enlace", IconName::Copy, |v, _, cx| v.copy_link(cx)))
+            .entry(item(tr!("editor-embed-open-new-tab"), IconName::ExternalLink, |v, _, cx| v.open(true, cx)).shortcut(crate::wording::shortcut("Mod+clic")))
+            .entry(item(tr!("editor-embed-copy-link"), IconName::Copy, |v, _, cx| v.copy_link(cx)))
             .entry(MenuSeparator);
         if ready {
-            menu = menu.entry(item("Convertir en texto (deja de ser en vivo)", IconName::Type, |v, _, cx| v.convert_to_text(cx)));
+            menu = menu.entry(item(tr!("editor-embed-to-text"), IconName::Type, |v, _, cx| v.convert_to_text(cx)));
         }
         let me2 = me.clone();
-        menu = menu.entry(MenuItem::new("Quitar bloque").icon(IconName::Trash2).danger(true).on_click(move |_, _, cx| {
+        menu = menu.entry(MenuItem::new(tr!("editor-embed-remove-block")).icon(IconName::Trash2).danger(true).on_click(move |_, _, cx| {
             me2.update(cx, |v, cx| {
                 v.close_menu(cx);
                 cx.emit(EmbedEvent::Remove);
@@ -1000,7 +1001,7 @@ impl PageEmbedView {
     fn quit_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.opts.block_menu.then(|| {
             let me = cx.entity().downgrade();
-            Button::new("pe-quit", "Quitar bloque")
+            Button::new("pe-quit", tr!("editor-embed-remove-block"))
                 .outline()
                 .sm()
                 .on_click(move |_, _, cx| {
@@ -1033,14 +1034,14 @@ impl PageEmbedView {
         match p.parts.clone() {
             Some((id, title, blocks, kind)) => {
                 hint = match kind {
-                    PartKind::Section => format!("Una sección de «{title}»"),
-                    PartKind::Block => format!("Un bloque de «{title}»"),
+                    PartKind::Section => tr!("editor-embed-section-of", title = title.as_str()),
+                    PartKind::Block => tr!("editor-embed-block-of", title = title.as_str()),
                 };
                 let choices = part_choices(&blocks, kind, &q);
                 if choices.is_empty() {
                     list = list.child(small_text(theme).px(px(8.)).py(px(4.)).text_color(theme.text_faint).child(match kind {
-                        PartKind::Section => "No tiene títulos que coincidan.",
-                        PartKind::Block => "No tiene bloques con texto que coincidan.",
+                        PartKind::Section => tr!("editor-embed-no-headings"),
+                        PartKind::Block => tr!("editor-embed-no-blocks"),
                     }));
                 }
                 for (i, (part, label, level)) in choices.into_iter().enumerate() {
@@ -1049,13 +1050,13 @@ impl PageEmbedView {
                 }
             }
             None => {
-                hint = "Página incrustada: elige qué página se ve aquí dentro".into();
+                hint = tr!("editor-embed-pick-hint");
                 let hits = self.hits(&q);
                 if hits.is_empty() {
-                    list = list.child(small_text(theme).px(px(8.)).py(px(4.)).text_color(theme.text_faint).child("Ninguna página coincide."));
+                    list = list.child(small_text(theme).px(px(8.)).py(px(4.)).text_color(theme.text_faint).child(tr!("editor-embed-no-match")));
                 }
                 for (i, h) in hits.into_iter().enumerate() {
-                    let t = if h.title.trim().is_empty() { "Sin título".to_string() } else { h.title.trim().to_string() };
+                    let t = if h.title.trim().is_empty() { tr!("common-untitled") } else { h.title.trim().to_string() };
                     let label = match &h.emoji {
                         Some(e) => format!("{e} {t}"),
                         None => t.clone(),
@@ -1076,7 +1077,7 @@ impl PageEmbedView {
                             cx.stop_propagation();
                             this.pick_parts_of(id2.clone(), t.clone(), window, cx);
                         }))
-                        .child("Una parte ›");
+                        .child(tr!("editor-embed-a-part"));
                     list = list.child(
                         row(("pe-hit", i), label, 1)
                             .group(SharedString::from(format!("pe-hit-{i}")))
@@ -1109,12 +1110,12 @@ impl PageEmbedView {
 
     fn render_link_card(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let sections = self.range.clone().map(|r| data::section_count(&self.page[r])).unwrap_or(0);
-        let mut sub = vec!["Página incrustada".to_string()];
+        let mut sub = vec![tr!("editor-embed-link-sub")];
         if sections > 0 {
-            sub.push(if sections == 1 { "1 sección".into() } else { format!("{sections} secciones") });
+            sub.push(tr!("editor-embed-sections", count = sections as i64));
         }
         if let Some(ms) = self.edited_ms {
-            sub.push(format!("editada {}", crate::clock::relative(&crate::clock::Clock::now(), ms).to_lowercase()));
+            sub.push(tr!("editor-embed-edited", when = crate::clock::relative(&crate::clock::Clock::now(), ms).to_lowercase()));
         }
         let icon: AnyElement = match self.shown_emoji() {
             Some(e) => div().child(SharedString::from(e)).into_any_element(),
@@ -1220,7 +1221,7 @@ impl PageEmbedView {
             });
         let mut out = vec![body.into_any_element()];
         if long && !self.editing {
-            let label = if self.spec.expanded() { "Mostrar menos" } else { "Mostrar todo" };
+            let label = if self.spec.expanded() { tr!("editor-embed-show-less") } else { tr!("editor-embed-show-all") };
             out.push(
                 div()
                     .flex()
@@ -1275,50 +1276,50 @@ impl Render for PageEmbedView {
                 header = false;
                 body.push(self.render_picker(&theme, cx));
             }
-            Target::Loading => body.push(small_text(&theme).px(px(14.)).pb(px(10.)).text_color(theme.text_faint).child("Leyendo la página…").into_any_element()),
+            Target::Loading => body.push(small_text(&theme).px(px(14.)).pb(px(10.)).text_color(theme.text_faint).child(tr!("editor-embed-reading")).into_any_element()),
             Target::Stopped(stop) => {
                 rule = theme.warning;
                 let me = cx.entity().downgrade();
-                let open = Button::new("pe-loop-open", "Abrir").outline().sm().on_click(move |_, _, cx| {
+                let open = Button::new("pe-loop-open", tr!("editor-embed-open")).outline().sm().on_click(move |_, _, cx| {
                     me.update(cx, |v, cx| v.open(false, cx)).ok();
                 });
                 let (head, detail) = match stop {
-                    Stop::Loop => ("Esta página ya se muestra más arriba.", "Aquí va como enlace para no repetirla sin fin."),
-                    Stop::TooDeep => ("Hay demasiadas páginas una dentro de otra.", "Desde aquí va como enlace."),
+                    Stop::Loop => (tr!("editor-embed-loop-head"), tr!("editor-embed-loop-detail")),
+                    Stop::TooDeep => (tr!("editor-embed-deep-head"), tr!("editor-embed-deep-detail")),
                 };
-                body.push(self.state_row(IconName::RefreshCw, head.into(), detail.into(), vec![open.into_any_element()], &theme));
+                body.push(self.state_row(IconName::RefreshCw, head, detail, vec![open.into_any_element()], &theme));
             }
             Target::Trashed => {
                 rule = theme.error;
                 let me = cx.entity().downgrade();
-                let restore = Button::new("pe-restore", "Restaurar").primary().sm().on_click(move |_, window, cx| {
+                let restore = Button::new("pe-restore", tr!("editor-embed-restore")).primary().sm().on_click(move |_, window, cx| {
                     me.update(cx, |v, cx| v.restore(window, cx)).ok();
                 });
                 let mut b: Vec<AnyElement> = self.quit_button(cx).into_iter().collect();
                 b.push(restore.into_any_element());
-                body.push(self.state_row(IconName::Trash2, format!("«{title}» está en la papelera."), "Restáurala para verla aquí otra vez.".into(), b, &theme));
+                body.push(self.state_row(IconName::Trash2, tr!("editor-embed-trashed", title = title.as_str()), tr!("editor-embed-trashed-detail"), b, &theme));
             }
             Target::Missing => {
                 rule = theme.warning;
                 let (name, detail) = match self.spec.missing() {
-                    Some(n) => (n.to_string(), "Venía en la importación, pero esa nota no estaba."),
-                    None => (if self.title.is_empty() { "La página".to_string() } else { title.clone() }, "Se borró para siempre."),
+                    Some(n) => (n.to_string(), tr!("editor-embed-missing-import")),
+                    None => (if self.title.is_empty() { tr!("editor-embed-the-page") } else { title.clone() }, tr!("editor-embed-missing-deleted")),
                 };
                 let me = cx.entity().downgrade();
-                let create = Button::new("pe-create", "Crear página").primary().sm().on_click(move |_, window, cx| {
+                let create = Button::new("pe-create", tr!("editor-embed-create-page")).primary().sm().on_click(move |_, window, cx| {
                     me.update(cx, |v, cx| v.create_page(window, cx)).ok();
                 });
                 let mut b: Vec<AnyElement> = self.quit_button(cx).into_iter().collect();
                 b.push(create.into_any_element());
-                body.push(self.state_row(IconName::Plus, format!("«{name}» no existe."), detail.into(), b, &theme));
+                body.push(self.state_row(IconName::Plus, tr!("editor-embed-missing", name = name.as_str()), detail, b, &theme));
             }
             Target::Ready if self.range.is_none() => {
                 rule = theme.warning;
                 let me = cx.entity().downgrade();
-                let whole = Button::new("pe-whole", "Mostrar la página entera").outline().sm().on_click(move |_, window, cx| {
+                let whole = Button::new("pe-whole", tr!("editor-embed-whole-button")).outline().sm().on_click(move |_, window, cx| {
                     me.update(cx, |v, cx| v.change_spec(|s| s.set_part(&Part::Whole), window, cx)).ok();
                 });
-                body.push(self.state_row(IconName::CircleAlert, format!("Esa parte ya no está en «{title}»."), "Quizá se cambió el título o se borró el bloque.".into(), vec![whole.into_any_element()], &theme));
+                body.push(self.state_row(IconName::CircleAlert, tr!("editor-embed-part-gone", title = title.as_str()), tr!("editor-embed-part-gone-detail"), vec![whole.into_any_element()], &theme));
             }
             Target::Ready => {
                 if self.picker.is_some() {
@@ -1327,7 +1328,7 @@ impl Render for PageEmbedView {
                 if edit_look {
                     body.push(
                         slide_in(
-                            small_text(&theme).px(px(12.)).pb(px(6.)).flex().items_center().gap(px(6.)).text_color(theme.link).child(Icon::new(IconName::Pencil).size(theme.icon_size * 0.8).color(theme.link)).child(div().flex_1().min_w_0().child(SharedString::from(format!("Editas «{title}»: se cambia en todas partes donde está.")))),
+                            small_text(&theme).px(px(12.)).pb(px(6.)).flex().items_center().gap(px(6.)).text_color(theme.link).child(Icon::new(IconName::Pencil).size(theme.icon_size * 0.8).color(theme.link)).child(div().flex_1().min_w_0().child(SharedString::from(tr!("editor-embed-editing-note", title = title.as_str())))),
                             replay_id("pe-note", self.epoch),
                             &t,
                             Edge::Top,

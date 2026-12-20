@@ -646,7 +646,6 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 - **Biblioteca de componentes de GPUI:** si se usa alguna o se hacen los componentes desde cero (fase 2).
 - **Cuándo vuelve el móvil:** no antes de la fase 7.
 - **Orden de las integraciones** de la fase 7.
-- **Formato de internacionalización en Rust** para las cadenas de los ARB existentes (fase 3).
 - **Editor visual en vivo, paquetes visuales y widgets de Home:** si se mantienen tal cual, se rediseñan o se descartan una vez exista el sistema de diseño propio.
 - **Cliente web:** si habrá algún día un cliente web de Folio.
 
@@ -1314,7 +1313,7 @@ Por orden de prioridad propuesta. Cada una empieza con su mockup.
   usarlos para entrenar (3.3(iv)). En NGC no hay GGUF de los modelos de Folio.
 - **MCP**: órdenes para Claude Code y GitHub Copilot en «Conectar otras apps». Probado en la app que se copian.
 - **Un solo importador de Markdown**:
-  - Quill y el MCP (`anadir_bloques`, `crear_pagina`) usan el de `folio-interop` (`markdown_to_blocks`), el mismo
+  - Quill y el MCP (`add_blocks`, `create_page`) usan el de `folio-interop` (`markdown_to_blocks`), el mismo
     de «Importar Markdown». El analizador propio de `folio-quill` se ha borrado.
   - Arreglos para lo que llega de Confluence:
     - fuera «[anchor macro]» y las líneas que son solo una macro;
@@ -1618,7 +1617,7 @@ dentro del bloque `embed`, para YouTube y webs incrustadas (`FolioApp/docs/FEATU
   preguntan aunque la regla sea «Siempre», con el aviso «Has pedido esto después de que Quill leyera una
   web» y «No» como tercer botón. Lo que pide la propia web se muestra citado como dato y sin «Permitir
   siempre». La prueba de inyección de `crates/quill` se amplía con una web que pide borrar páginas.
-- **Direcciones locales**: `leer_web` y el punto 1 no abren `localhost`, direcciones de este equipo ni de la
+- **Direcciones locales**: `read_web` y el punto 1 no abren `localhost`, direcciones de este equipo ni de la
   red local (IPv4 e IPv6 privadas, enlace local), tampoco tras una redirección ni por un nombre que resuelva
   a ellas. Sin esto, una web podría hacer que Quill llame al servidor MCP de Folio (`127.0.0.1:45831`). Es el
   «bloqueo de redirecciones locales» que ya estaba pendiente, y vale también para las imágenes remotas.
@@ -1651,7 +1650,7 @@ como en los navegadores; listas largas no, desplegables.
   porque no admite herramientas a la vez) y Claude. OpenAI (Folio usa Chat Completions) y Mistral (solo en su API de
   agentes): no. Condiciones de Google: lo de Gemini no pasa a la memoria ni se guarda como página; sus «sugerencias de
   búsqueda» se muestran como botones con sus enlaces (aproximación: Folio no pinta su HTML).
-- Quill: `buscar_web` y `leer_web` (`crates/quill/src/web.rs`, `app/src/quill/web_tools.rs`), solo con el interruptor
+- Quill: `web_search` y `read_web` (`crates/quill/src/web.rs`, `app/src/quill/web_tools.rs`), solo con el interruptor
   de Ajustes › Quill › Web encendido (apagado por defecto); fuentes web citadas; lo leído en la web cuenta como
   contaminación (los cambios después preguntan siempre, sin «Permitir siempre»); nunca por MCP ni Copilot.
 - «Buscar en …»: abre la búsqueda en el navegador del usuario (Folio no lee esa página). 26 buscadores
@@ -1789,3 +1788,42 @@ Pedido por el dueño: la misma ventana en los tres sistemas y usar la barra de m
   «+», ← y F11. **Sin probar** (el dueño pidió parar las pruebas; las hará otro agente): arrastrar, doble clic, clic
   derecho, el menú de «Ajustar», Aero Snap, botones atenuados sin foco, el «≡» con ratón y teclado (F10, que no se cuelen
   teclas al editor), Edición › Copiar sobre el editor. macOS y Linux: «solo compila» (alto de los semáforos estimado).
+
+## Idiomas: español e inglés (2026-12-20, rama `claude/jolly-curie-h3qnhv`)
+
+Pedido por el dueño: «traducir la app al inglés». Decidido con él: selector (español, inglés y «Sistema»; por defecto
+el del sistema), formato Fluent, todo de una vez, y que sigan el idioma también Quill, el contenido que Folio crea y
+las exportaciones. Cierra la decisión abierta «Formato de internacionalización en Rust» (la app Flutter tenía 6
+idiomas con ARB; con Fluent añadir otro es añadir una carpeta `locales/<código>` y su variante en `Lang`).
+
+- Crate `crates/i18n` (`folio-i18n`): `tr!`, `tr_static!`, `lang()`/`set_lang`, `pick`, `decimal`, `resolve`.
+  Ficheros por área en `locales/{es,en}/`, incrustados por `build.rs`. Unos 6.800 mensajes por idioma en 100 ficheros.
+- Ajuste «Idioma» en Ajustes › Apariencia y selector en la bienvenida del primer uso; `App::language_changed`
+  rehace menús, bandeja y ventanas. `FOLIO_LANG` para pruebas.
+- Quill: contesta en el idioma de la pregunta; resúmenes de reuniones, recuerdos, títulos propuestos y nombres de
+  hablantes, en el idioma de la interfaz (se le dice al modelo «Write … in Spanish/English»); el editor, en el del texto.
+  Cambio: el resumen de una reunión sale en el idioma de la interfaz (antes, en el de la reunión).
+  Corrección (2026-12-20): lo que solo lee el modelo va siempre en inglés, escrito en el código y no en `.ftl`:
+  instrucciones, nombres y argumentos de herramientas (`search`, `read_page`, `add_blocks`…), descripciones,
+  resultados, errores y etiquetas (`<source>`, `<data>`, `<profile>`…). Los nombres en español de antes se siguen
+  aceptando (`tools::canonical_name`, `tools::normalize_call`). Los permisos (`Action::id`) no cambian. Los trozos
+  del índice siguen en español (son datos guardados).
+- Reconocimiento en los dos idiomas: «Sin título», «Hablante N»/«Tú», «Reuniones», columnas de Kanban, estados,
+  fechas de texto natural («tomorrow», «Friday at 17:00»), valores de bases de datos.
+- Nombres fuera de la libreta (dueño, mismo día): carpeta de copias («Copias de seguridad» / «Backups»), «Antes de
+  actualizar a …», «Antes del formato …», `informes/` / `reports/` (con `fallo-…` / `crash-…`), `sesion.json`,
+  `vistos.json` y las entradas de desbloqueo rápido siguen el idioma de la **instalación** (`folio_i18n::names_lang`,
+  `namesLanguage` en `settings.json`): una instalación existente se queda en español; una nueva, el del sistema. La
+  carpeta `adjuntos/` / `attachments/` de una exportación sigue el idioma de la interfaz. Probado bajo Xvfb: instalación
+  nueva con el sistema en inglés (`Documents/Folio/Backups`, `reports/crash-….txt`) y existente (`Copias de seguridad`,
+  `informes/fallo-….txt`). El desbloqueo rápido en macOS y Windows, «solo compila».
+- Lo que solo lee el modelo de Quill (prompts, herramientas, sus resultados y errores) pasa a inglés siempre (dueño, mismo día).
+- Se quedan en español a propósito: el cuerpo del informe de fallo, la galería de `folio-ui` y los datos de prueba
+  (`demo_seed`, motor y proveedor falsos).
+- No cambian en caliente (se ven en el idioma nuevo al reabrir): los marcadores de algunos campos de texto creados
+  con la pantalla (buscar en Ajustes, contraseñas, captura rápida…) y los mensajes ya mostrados.
+- Probado: `cargo test --workspace` en Linux (2.052 pruebas), Folio abierto en inglés bajo Xvfb (bienvenida,
+  Inicio, Tareas, Reuniones, Ajustes, menú ≡) y cambio de idioma en caliente desde la bienvenida y desde Ajustes.
+  Sin probar: Windows y macOS (solo CI), el resto de pantallas en inglés con datos reales, longitudes de texto en
+  inglés en todos los diálogos, el trabajador de reuniones (no se compiló aquí).
+

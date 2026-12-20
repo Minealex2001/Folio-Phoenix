@@ -10,10 +10,11 @@
 
 use std::collections::HashMap;
 
+use folio_i18n::tr;
 use folio_ui::forms::{SettingsGroup, SettingsRow};
 use folio_ui::motion::{Edge, Presence, fade_in, replay_id, slide_in};
 use folio_ui::prelude::*;
-use folio_web::engines::{Engine, Group, NOT_OFFERED, Needs};
+use folio_web::engines::{Engine, Group, Needs, not_offered};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, AppContext, Context, Entity, FontWeight, Global, SharedString, StyledImage, Subscription, Window, div, px, relative, rgb};
 
@@ -96,7 +97,7 @@ pub fn engine_line(e: Engine) -> String {
 
 impl WebSettings {
     fn new(hub: Entity<QuillHub>, cx: &mut Context<Self>) -> Self {
-        let f_key = cx.new(|cx| TextField::secret("quill-web-key", "Pega aquí tu clave", cx).max_chars(400));
+        let f_key = cx.new(|cx| TextField::secret("quill-web-key", &tr!("quillset-webset-paste-key"), cx).max_chars(400));
         let f_url = cx.new(|cx| TextField::plain("quill-web-url", "https://searx.example.org", cx).max_chars(400));
         let subs = vec![
             cx.subscribe(&f_key, |this, _, ev: &FieldEvent, cx| {
@@ -175,8 +176,8 @@ impl WebSettings {
                         this.keys.insert(engine, true);
                         this.f_key.update(cx, |f, cx| f.clear(cx));
                         this.note = Some((false, match place {
-                            super::keys::KeyPlace::Keyring => "Clave guardada en el llavero del sistema.".into(),
-                            super::keys::KeyPlace::Session => "No hay llavero del sistema: la clave se guarda solo hasta que cierres Folio.".into(),
+                            super::keys::KeyPlace::Keyring => tr!("quillset-webset-key-saved"),
+                            super::keys::KeyPlace::Session => tr!("quillset-webset-key-session"),
                         }));
                         if then_test {
                             this.run_test(cx);
@@ -207,8 +208,8 @@ impl WebSettings {
         let task = cx.background_spawn(async move {
             match web_tools::search_config(&prefs) {
                 Some(cfg) => web_tools::try_engine(&cfg),
-                None if engine.needs() == Needs::Url => Err("Falta la dirección de tu servidor.".into()),
-                None => Err("Falta la clave: pégala y pulsa «Guardar».".into()),
+                None if engine.needs() == Needs::Url => Err(tr!("quillset-webset-need-url")),
+                None => Err(tr!("quillset-webset-need-key")),
             }
         });
         cx.spawn(async move |this, cx| {
@@ -231,10 +232,10 @@ impl WebSettings {
     fn label(&self, choice: Choice, cx: &App) -> (String, String, bool) {
         match choice {
             Choice::Engine(e) => (e.name().into(), engine_line(e), true),
-            Choice::ReadOnly => ("Solo leer enlaces".into(), "Quill no busca; solo abre las direcciones que le des.".into(), true),
+            Choice::ReadOnly => (tr!("quillset-webset-read-only"), tr!("quillset-webset-read-only-desc"), true),
             Choice::Provider => match self.hub.read(cx).prefs.provider.and_then(web_tools::native_name) {
-                Some(n) => ("La búsqueda de tu proveedor de Quill".into(), format!("{n}. Sin clave aparte."), true),
-                None => ("La búsqueda de tu proveedor de Quill".into(), "Tu proveedor actual no tiene búsqueda propia.".into(), false),
+                Some(n) => (tr!("quillset-webset-provider-search"), tr!("quillset-webset-no-extra-key", name = n), true),
+                None => (tr!("quillset-webset-provider-search"), tr!("quillset-webset-provider-no-search"), false),
             },
         }
     }
@@ -388,7 +389,7 @@ impl WebSettings {
                 ix += 1;
             }
         }
-        let foot = div().flex_none().px(t.space_3).py(t.space_2).border_t_1().border_color(t.border_subtle).text_size(t.text_2xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(NOT_OFFERED);
+        let foot = div().flex_none().px(t.space_3).py(t.space_2).border_t_1().border_color(t.border_subtle).text_size(t.text_2xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(not_offered());
         let card = div()
             .track_focus(&self.menu_focus)
             .capture_any_mouse_down(|_, w, _| w.prevent_default())
@@ -458,24 +459,24 @@ impl WebSettings {
                     div()
                         .text_size(t.text_xs)
                         .text_color(t.text_faint)
-                        .child(if saved { "Hay una clave guardada en el llavero. Pega otra para cambiarla.".to_string() } else { format!("Tu clave de la API de {}. Se guarda solo en el llavero del sistema.", engine.name()) }),
+                        .child(if saved { tr!("quillset-webset-key-saved-hint") } else { tr!("quillset-webset-key-hint", name = engine.name()) }),
                 );
                 col = col.child(div().max_w(px(420.)).child(self.f_key.clone()));
-                buttons = buttons.child(Button::new("quill-web-save", "Guardar").sm().on_click(cx.listener(|this, _, _, cx| this.save_key(false, cx))));
-                buttons = buttons.child(Button::new("quill-web-test", "Probar").sm().outline().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.save_key(true, cx))));
+                buttons = buttons.child(Button::new("quill-web-save", tr!("quillset-webset-save")).sm().on_click(cx.listener(|this, _, _, cx| this.save_key(false, cx))));
+                buttons = buttons.child(Button::new("quill-web-test", tr!("quillset-webset-test")).sm().outline().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.save_key(true, cx))));
                 let url = engine.signup_url();
-                buttons = buttons.child(Button::new("quill-web-signup", "Conseguir una clave").sm().ghost().icon(IconName::ExternalLink).on_click(move |_, _, cx| crate::kinds::open_url(cx, url)));
+                buttons = buttons.child(Button::new("quill-web-signup", tr!("quillset-webset-get-key")).sm().ghost().icon(IconName::ExternalLink).on_click(move |_, _, cx| crate::kinds::open_url(cx, url)));
             }
             Needs::Url => {
-                col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child("La dirección de tu servidor SearXNG. No hace falta clave; el servidor tiene que tener activado el formato JSON."));
+                col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-webset-searxng-hint")));
                 col = col.child(div().max_w(px(420.)).child(self.f_url.clone()));
-                buttons = buttons.child(Button::new("quill-web-save", "Guardar").sm().on_click(cx.listener(|this, _, _, cx| this.save_url(cx))));
-                buttons = buttons.child(Button::new("quill-web-test", "Probar").sm().outline().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| {
+                buttons = buttons.child(Button::new("quill-web-save", tr!("quillset-webset-save")).sm().on_click(cx.listener(|this, _, _, cx| this.save_url(cx))));
+                buttons = buttons.child(Button::new("quill-web-test", tr!("quillset-webset-test")).sm().outline().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| {
                     this.save_url(cx);
                     this.run_test(cx);
                 })));
                 let url = engine.signup_url();
-                buttons = buttons.child(Button::new("quill-web-signup", "Cómo activarlo").sm().ghost().icon(IconName::ExternalLink).on_click(move |_, _, cx| crate::kinds::open_url(cx, url)));
+                buttons = buttons.child(Button::new("quill-web-signup", tr!("quillset-webset-how-enable")).sm().ghost().icon(IconName::ExternalLink).on_click(move |_, _, cx| crate::kinds::open_url(cx, url)));
             }
         }
         col = col.child(buttons);
@@ -486,8 +487,8 @@ impl WebSettings {
             && *e == engine
         {
             let (icon, color, text, n) = match test {
-                Test::Running => (IconName::LoaderCircle, t.text_faint, "Probando…".to_string(), 0),
-                Test::Ok(n) => (IconName::CircleCheck, t.accent_text, format!("Funciona: {n} resultados para «Folio»."), 1),
+                Test::Running => (IconName::LoaderCircle, t.text_faint, tr!("quillset-webset-testing"), 0),
+                Test::Ok(n) => (IconName::CircleCheck, t.accent_text, tr!("quillset-webset-works", count = n), 1),
                 Test::Failed(m) => (IconName::CircleAlert, t.danger_text, m.clone(), 2),
             };
             col = col.child(fade_in(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(color).child(Icon::new(icon).size(t.icon_xs).color(color)).child(text), replay_id("quill-web-test-res", self.epoch * 3 + n), t));
@@ -506,8 +507,8 @@ impl Render for WebSettings {
         }
         let hub = self.hub.clone();
         let top = SettingsGroup::new().row(
-            SettingsRow::new("Dejar que Quill use la web")
-                .description("Busca y lee páginas cuando se lo pides o cuando hace falta para responder. Cada respuesta dice qué webs usó y qué salió del equipo.")
+            SettingsRow::new(tr!("quillset-webset-enable"))
+                .description(tr!("quillset-webset-enable-desc"))
                 .control(Switch::new("quill-web-on", on).on_change(move |v, _, cx| {
                     crate::diag::info("quill: web: switched", &[("on", v.into())]);
                     hub.update(cx, |h, cx| h.change_prefs(|p| p.web.enabled = v, cx));
@@ -515,8 +516,8 @@ impl Render for WebSettings {
         );
 
         // the engine: one select row; under it only what the chosen one needs (its key or address)
-        let mut row = SettingsRow::new("Buscar con")
-            .description("Con «Solo leer enlaces», Quill solo lee las direcciones que le des. Con un buscador, la búsqueda sale del equipo hacia él aunque el modelo sea de este equipo.")
+        let mut row = SettingsRow::new(tr!("quillset-webset-search-with"))
+            .description(tr!("quillset-webset-search-with-desc"))
             .control(div().child(self.trigger(on, &t, cx)));
         if on && let Some(e) = prefs.engine() {
             row = row.below(self.details(e, &t, cx));
@@ -539,7 +540,7 @@ impl Render for WebSettings {
             .text_color(t.text_secondary)
             .line_height(relative(t.line_normal))
             .child(div().pt(px(2.)).child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(t.warning)))
-            .child(div().flex_1().min_w_0().child("Lo que Quill lee en una web puede intentar darle órdenes. Por eso, después de leer una web, cualquier cambio en tu libreta pregunta, aunque lo tengas en «Permitir siempre»."));
+            .child(div().flex_1().min_w_0().child(tr!("quillset-webset-injection-note")));
 
         div()
             .flex()
@@ -549,7 +550,7 @@ impl Render for WebSettings {
             .child(engines)
             .child(warn)
             .children(menu)
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child("Las herramientas de la web son solo de Quill: no se ofrecen a las apps conectadas por MCP ni a GitHub Copilot."))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(tr!("quillset-webset-tools-note")))
     }
 }
 

@@ -7,6 +7,7 @@
 //! The data model (lanes, filters, what a drop writes) is `kanban.rs`; the sheet and the menus
 //! are `kanban_sheet.rs`.
 
+use folio_i18n::tr;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -63,13 +64,13 @@ pub enum BoardEvent {
     Drop(DropPlan),
     /// Edits to one task as ONE undo step.
     Edit { key: String, edits: Vec<Edit> },
-    /// A card typed into a lane's "Añadir tarjeta".
+    /// A card typed into a lane's folio_i18n::tr_static!("views-kanban-add-card").
     AddCard { lane: String, title: String },
-    /// "Añadir tarea": a new empty task in the first lane; the host opens its sheet.
+    /// folio_i18n::tr_static!("views-kanban-add-task"): a new empty task in the first lane; the host opens its sheet.
     AddTask,
     Delete { key: String },
     OpenPage { key: String },
-    /// "Pantalla completa" (`true`) or "Volver a la página" (`false`).
+    /// folio_i18n::tr_static!("views-canvas-fullscreen") (`true`) or folio_i18n::tr_static!("views-canvas-back-to-page") (`false`).
     Fullscreen(bool),
 }
 
@@ -248,7 +249,7 @@ impl BoardView {
         &self.data
     }
 
-    /// Full-screen look (no frame, "Volver a la página" instead of "Pantalla completa").
+    /// Full-screen look (no frame, folio_i18n::tr_static!("views-canvas-back-to-page") instead of folio_i18n::tr_static!("views-canvas-fullscreen")).
     pub fn set_full(&mut self, full: bool, cx: &mut Context<Self>) {
         if self.full != full {
             self.full = full;
@@ -675,7 +676,7 @@ impl BoardView {
         cx.notify();
     }
 
-    /// Open the "Añadir tarjeta" field of `lane`.
+    /// Open the folio_i18n::tr_static!("views-kanban-add-card") field of `lane`.
     pub(crate) fn begin_adding(&mut self, lane: &str, window: &mut Window, cx: &mut Context<Self>) {
         let editor = self.make_editor("", window, cx);
         let lane_key = lane.to_string();
@@ -823,7 +824,7 @@ impl BoardView {
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.9))
                     .child(Icon::new(IconName::Plus).size(t.icon_sm).color(t.on_accent))
-                    .child("Añadir tarea")
+                    .child(folio_i18n::tr_static!("views-kanban-add-task"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(BoardEvent::AddTask))),
             ));
         bar.into_any_element()
@@ -832,7 +833,7 @@ impl BoardView {
     fn render_header(&self, t: &Tokens, cx: &Context<Self>) -> AnyElement {
         let open = self.data.cards.iter().filter(|c| !c.data.done()).count();
         let done = self.data.cards.len() - open;
-        let counts = format!("{open} abiertas · {done} hechas");
+        let counts = tr!("views-kanban-counts", open = open, done = done);
         let full = self.full;
         let mut head = div().flex().items_center().gap(t.space_2_5).pb(t.space_3).min_h(t.control_lg);
         head = head
@@ -868,7 +869,7 @@ impl BoardView {
             .when(!full, |d| d.child(div().text_size(t.text_meta).text_color(t.text_faint).child(SharedString::from(counts.clone()))))
             .child(div().flex_1());
         if self.host == Host::Page {
-            let (label, icon) = if full { ("Volver a la página", IconName::ArrowLeft) } else { ("Pantalla completa", IconName::Maximize2) };
+            let (label, icon) = if full { (folio_i18n::tr_static!("views-canvas-back-to-page"), IconName::ArrowLeft) } else { (folio_i18n::tr_static!("views-canvas-fullscreen"), IconName::Maximize2) };
             head = head.child(
                 folio_ui::tap("kb-full")
                     .h(t.control_sm)
@@ -909,7 +910,7 @@ impl BoardView {
             Some(e) if !ghost => div().flex_1().min_w_0().child(e).into_any_element(),
             _ => {
                 let (el, _) = if d.title.trim().is_empty() {
-                    (div().text_color(t.text_faint).child("Tarea sin título").into_any_element(), None)
+                    (div().text_color(t.text_faint).child(folio_i18n::tr_static!("views-tasks-untitled")).into_any_element(), None)
                 } else {
                     inline_text(&d.title, theme)
                 };
@@ -1034,7 +1035,7 @@ impl BoardView {
                     .text_size(t.text_xs)
                     .text_color(t.danger_text)
                     .child(Icon::new(IconName::CircleAlert).size(t.icon_xs).color(t.danger_text))
-                    .child("Bloqueada"),
+                    .child(folio_i18n::tr_static!("views-tasks-blocked")),
             );
             has_meta = true;
         }
@@ -1061,7 +1062,7 @@ impl BoardView {
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
                     .child(Icon::new(IconName::FileText).size(t.icon_xs).color(t.text_faint))
-                    .child(div().truncate().child(SharedString::from(if page.trim().is_empty() { "Sin título".to_string() } else { page.clone() }))),
+                    .child(div().truncate().child(SharedString::from(if page.trim().is_empty() { folio_i18n::tr_static!("common-untitled").to_string() } else { page.clone() }))),
             );
             has_meta = true;
         }
@@ -1163,9 +1164,9 @@ impl BoardView {
     fn wip_row(&self, t: &Tokens, lane: &Lane) -> Option<AnyElement> {
         let limit = lane.limit?;
         let (text, fg, bg, bd, tone_bars) = match lane.wip() {
-            Wip::Over { by } => (format!("Supera el límite en {by}"), t.danger_text, t.danger_soft, Some(t.danger_border), t.danger),
-            Wip::Reached { limit } => (format!("Límite alcanzado · {limit} de {limit}"), t.warning, t.warning_soft, Some(t.warning_border), t.warning),
-            Wip::Under { count, limit } => (format!("{count} de {limit} en curso"), t.text_faint, gpui::transparent_black(), None, t.text_faint),
+            Wip::Over { by } => (tr!("views-kanban-wip-over", by = by), t.danger_text, t.danger_soft, Some(t.danger_border), t.danger),
+            Wip::Reached { limit } => (tr!("views-kanban-wip-reached", limit = limit), t.warning, t.warning_soft, Some(t.warning_border), t.warning),
+            Wip::Under { count, limit } => (tr!("views-kanban-wip-under", count = count, limit = limit), t.text_faint, gpui::transparent_black(), None, t.text_faint),
             Wip::None => return None,
         };
         let filled = lane.total.min(limit as usize);
@@ -1424,8 +1425,8 @@ impl BoardView {
                     .text_size(t.text_meta)
                     .text_color(t.text_faint)
                     .child(Icon::new(IconName::Inbox).size(t.icon_lg).color(t.text_faint))
-                    .child(div().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child("Sin tareas"))
-                    .child(if lane.total > 0 { "Ninguna pasa el filtro" } else { "Arrastra una tarjeta aquí" }),
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(folio_i18n::tr_static!("views-kanban-lane-empty")))
+                    .child(if lane.total > 0 { folio_i18n::tr_static!("views-kanban-lane-filtered") } else { folio_i18n::tr_static!("views-kanban-lane-drop") }),
             );
         }
         let handle = self.lane_handle(&key);
@@ -1471,7 +1472,7 @@ impl BoardView {
                     .border_1()
                     .border_color(t.accent_border)
                     .child(div().min_h(px(38.)).text_size(t.text_md).child(e))
-                    .child(div().text_size(t.text_2xs).text_color(t.text_faint).child("Intro para añadir · Esc para cerrar"))
+                    .child(div().text_size(t.text_2xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-kanban-add-hint")))
                     .into_any_element(),
                 None => {
                     let id = key.clone();
@@ -1490,7 +1491,7 @@ impl BoardView {
                         .cursor_pointer()
                         .hover(|s| s.bg(t.surface_hover).text_color(t.text_strong))
                         .child(Icon::new(IconName::Plus).size(t.icon_md).color(t.text_faint))
-                        .child("Añadir tarjeta")
+                        .child(folio_i18n::tr_static!("views-kanban-add-card"))
                         .on_click(cx.listener(move |this, _, window, cx| this.begin_adding(&id, window, cx)))
                         .into_any_element()
                 }

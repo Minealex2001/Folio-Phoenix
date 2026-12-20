@@ -114,8 +114,8 @@ impl Tuning {
     pub fn parse(spec: &str) -> Result<Tuning, String> {
         let mut t = Tuning::default();
         for kv in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            let (k, v) = kv.split_once('=').ok_or(format!("sin «=»: {kv}"))?;
-            let f: f64 = v.trim().parse().map_err(|_| format!("no es un número: {kv}"))?;
+            let (k, v) = kv.split_once('=').ok_or(format!("missing '=': {kv}"))?;
+            let f: f64 = v.trim().parse().map_err(|_| format!("not a number: {kv}"))?;
             match k.trim() {
                 "join" => t.join = f as f32,
                 "join_over" => t.join_over = f as f32,
@@ -643,12 +643,12 @@ pub fn label_named(lines: Vec<Line>, plans: &[Vec<Piece>], texts: &HashMap<(i64,
                     order.push(s);
                     order.len() - 1
                 });
-                l.speaker = Some(format!("Hablante {}", i + 1));
+                l.speaker = Some(crate::proto::speaker_label(i + 1));
             }
             l
         })
         .collect();
-    let names = order.iter().enumerate().map(|(i, &s)| (s, format!("Hablante {}", i + 1))).collect();
+    let names = order.iter().enumerate().map(|(i, &s)| (s, crate::proto::speaker_label(i + 1))).collect();
     (lines, names)
 }
 

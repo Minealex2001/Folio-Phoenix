@@ -370,6 +370,10 @@ fn main() {
     };
     // The log, the clean-exit marker and the panic hook belong to the one Folio of this data folder.
     if let (Some(dir), Some(_)) = (settings_dir.as_deref(), _instance_guard.as_ref()) {
+        // The language of folder and keychain-entry names, fixed per installation (before the log
+        // folder exists: an existing log is how an old installation is told apart).
+        let forced = std::env::var("FOLIO_LANG").ok();
+        folio_i18n::set_names_lang(prefs::names_language_at_start(dir, folio_i18n::resolve(forced.as_deref())));
         crash::init(dir);
         // Warnings of gpui, wgpu, reqwest… reach the log (scrubbed like the rest).
         diag::install_log_bridge();
@@ -403,6 +407,14 @@ fn main() {
     }
     // Where the public models live (Quill's engine, Whisper, «Origen de los modelos»), known from the start
     // and not only once the meetings engine has been found.
+    // The interface language, before any text is made (tray, menus, first window). `FOLIO_LANG=en|es`
+    // overrides the setting (tests and screenshots).
+    {
+        let stored = settings_dir.as_deref().map(prefs::Settings::load).and_then(|s| s.language);
+        let forced = std::env::var("FOLIO_LANG").ok();
+        folio_i18n::set_lang(folio_i18n::resolve(forced.as_deref().or(stored.as_deref())));
+        diag::info("startup: language", &[("lang", diag::text(folio_i18n::lang().code())), ("names", diag::text(folio_i18n::names_lang().code()))]);
+    }
     if let Some(dir) = settings_dir.as_deref() {
         meeting_models::init(dir);
     }

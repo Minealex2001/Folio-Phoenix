@@ -1,5 +1,6 @@
 //! The list and gallery views: rows as lines or cards; a click opens the row in the sheet.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 
 use folio_core::database::{PropType, resolve, value, view_rows};
@@ -33,7 +34,7 @@ impl DatabaseView {
             .justify_center()
             .text_size(t.text_sm)
             .text_color(t.text_faint)
-            .child(if filtered { "Ninguna fila cumple el filtro o la búsqueda." } else { "Todavía no hay filas. Pulsa «Nueva» para añadir una." })
+            .child(if filtered { tr!("editor-db-ui-no-rows-match-the-filter-or-search") } else { tr!("editor-db-ui-there-are-no-rows-yet-press-new-to-a") })
             .into_any_element()
     }
 
@@ -73,7 +74,7 @@ impl DatabaseView {
                 .hover(|s| s.bg(t.surface_hover))
                 .when(self.sheet.as_deref() == Some(row.id.as_str()), |d| d.bg(t.accent_faint))
                 .child(Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint))
-                .child(div().min_w_0().flex_1().truncate().text_size(t.text_sm).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { "Sin título".to_string() } else { title })))
+                .child(div().min_w_0().flex_1().truncate().text_size(t.text_sm).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { tr!("editor-db-ui-untitled") } else { title })))
                 .child(meta)
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -148,8 +149,8 @@ impl DatabaseView {
                             .child(img(image.clone()).w_full().h(px(120.)).object_fit(ObjectFit::Cover).with_animation(id, folio_ui::motion::anim(t, t.motion_base, t.ease_out), move |e, v| e.opacity(if still { 1. } else { v })))
                             .into_any_element()
                     }
-                    Some((_, ImgState::Loading)) => placeholder(Some(IconName::Image), Some("Cargando…")).into_any_element(),
-                    Some((_, ImgState::Broken(_))) => placeholder(Some(IconName::TriangleAlert), Some("No se pudo cargar")).into_any_element(),
+                    Some((_, ImgState::Loading)) => placeholder(Some(IconName::Image), Some(&tr!("editor-db-ui-loading"))).into_any_element(),
+                    Some((_, ImgState::Broken(_))) => placeholder(Some(IconName::TriangleAlert), Some(&tr!("editor-db-ui-couldnt-load"))).into_any_element(),
                     Some((addr, ImgState::RemoteOff)) => {
                         let url = addr.clone();
                         placeholder(Some(IconName::Image), None)
@@ -169,7 +170,7 @@ impl DatabaseView {
                                     .text_color(t.text)
                                     .cursor_pointer()
                                     .hover(|s| s.bg(t.surface_hover))
-                                    .child("Cargar imagen")
+                                    .child(tr!("editor-db-ui-load-image"))
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         this.allow_remote(&url, cx);
@@ -184,7 +185,7 @@ impl DatabaseView {
                     .flex()
                     .flex_col()
                     .gap(t.space_1_5)
-                    .child(div().truncate().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { "Sin título".to_string() } else { title.clone() })));
+                    .child(div().truncate().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { tr!("editor-db-ui-untitled") } else { title.clone() })));
                 for p in &props {
                     let v = resolve(db, row, p, self.ctx).unwrap_or(Value::Null);
                     if value::is_empty_value(&v) || (p.ty == PropType::Checkbox && v != Value::Bool(true)) {

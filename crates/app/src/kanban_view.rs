@@ -2,6 +2,7 @@
 //! cards are the page's `task` blocks, so the host reads them from the document, and writes every
 //! change the board asks for back into it as ONE undo step (see `kanban_board.rs`).
 
+use folio_i18n::tr;
 use gpui::{AnimationExt, AppContext, Context, Window};
 
 use crate::clock::Clock;
@@ -96,7 +97,7 @@ impl PageView {
             let existing = self.ext.k.boards.get(&uid).map(|(e, _)| e.clone());
             // The clock only changes when the day does (otherwise every frame would be new data).
             let clock = existing.as_ref().map(|e| e.read(cx).data().clock).filter(|c| c.today() == now.today()).unwrap_or(now);
-            let data = BoardData { config, cards: cards.clone(), clock, title: "Tablero".into(), subtitle: Some(title.clone()) };
+            let data = BoardData { config, cards: cards.clone(), clock, title: folio_i18n::tr!("views-kanban-board").into(), subtitle: Some(title.clone()) };
             match existing {
                 Some(e) => e.update(cx, |b, cx| b.set_data(data, cx)),
                 None => {

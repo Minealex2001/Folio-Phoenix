@@ -4,6 +4,7 @@
 //! What a kind looks like is in `block_cards.rs` (cards) and `task_view.rs` (tasks); what it
 //! stores is in `task_block.rs`, `bookmark.rs`, `file_block.rs` and `appearance.rs`.
 
+use folio_i18n::tr;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -419,7 +420,7 @@ impl PageView {
             self.attach_file(name, uid, PathBuf::from(p), window, cx);
             return;
         }
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Elegir archivo".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr!("editor-blocks-choose-file").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|v| v.into_iter().next()) else { return };
             this.update_in(cx, |p, window, cx| p.attach_file(name, uid, path, window, cx)).ok();
@@ -557,7 +558,7 @@ impl PageView {
     /// Ask for the address of bookmark / embed block `uid`.
     pub(crate) fn open_address_popover(&mut self, uid: u64, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.doc.index_of(uid) else { return };
-        let field = cx.new(|cx| crate::field::TextField::plain("card-url", "Dirección: https://…", cx));
+        let field = cx.new(|cx| crate::field::TextField::plain("card-url", &tr!("editor-blocks-url-placeholder"), cx));
         if let Some(u) = self.doc.blocks[ix].extra.get("url").and_then(|v| v.as_str()).filter(|u| !u.is_empty()) {
             field.update(cx, |f, cx| f.set_value(u, cx));
         }
@@ -616,7 +617,7 @@ impl PageView {
         let tk = tokens(cx).clone();
         let pop = Popover::new()
             .width(tk.menu_width + tk.space_8)
-            .child(folio_ui::primitives::SectionLabel::new("Dirección"))
+            .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-address")))
             .child(div().w_full().child(field));
         let weak = cx.entity().downgrade();
         let dismiss = move |_: &mut Window, cx: &mut App| {
@@ -663,7 +664,7 @@ impl PageView {
                 .when_some(glyph, |d, g| d.text_color(tk.text_secondary).child(g))
         };
         let mut texts = div().flex().gap(tk.space_1_5);
-        let no_color = swatch(("ap-t", 99), tk.chip, tk.border, cur.text.is_none(), "Por defecto", Some("A")).on_click(cx.listener({
+        let no_color = swatch(("ap-t", 99), tk.chip, tk.border, cur.text.is_none(), &tr!("editor-blocks-default"), Some("A")).on_click(cx.listener({
             let cur = cur.clone();
             move |this, _, _, cx| {
                 this.set_appearance(uid, &cur.clone().with_text(None), cx);
@@ -671,7 +672,7 @@ impl PageView {
             }
         }));
         texts = texts.child(no_color);
-        for (n, (role, label)) in appearance::TEXT_ROLES.into_iter().enumerate() {
+        for (n, (role, label)) in appearance::text_roles().into_iter().enumerate() {
             let c = appearance::text_color(theme, role).unwrap_or(tk.text);
             let selected = cur.text.as_deref() == Some(role);
             let cur = cur.clone();
@@ -686,7 +687,7 @@ impl PageView {
             );
         }
         let mut bgs = div().flex().gap(tk.space_1_5);
-        let none = swatch(("ap-b", 99), tk.bg_content, tk.border, cur.bg.is_none(), "Sin fondo", None).on_click(cx.listener({
+        let none = swatch(("ap-b", 99), tk.bg_content, tk.border, cur.bg.is_none(), &tr!("editor-blocks-no-background"), None).on_click(cx.listener({
             let cur = cur.clone();
             move |this, _, _, cx| {
                 this.set_appearance(uid, &cur.clone().with_bg(None), cx);
@@ -694,7 +695,7 @@ impl PageView {
             }
         }));
         bgs = bgs.child(none);
-        for (n, (role, label)) in appearance::BG_ROLES.into_iter().enumerate() {
+        for (n, (role, label)) in appearance::bg_roles().into_iter().enumerate() {
             let (fill, border) = appearance::bg_colors(theme, role).unwrap_or((tk.chip, tk.border));
             let selected = cur.bg.as_deref() == Some(role);
             let cur = cur.clone();
@@ -727,7 +728,7 @@ impl PageView {
                     })),
             );
         }
-        let reset = MenuItem::new("Restablecer").id(("ap-reset", 0usize)).icon(IconName::Undo2).disabled(cur.is_default()).on_click(cx.listener(
+        let reset = MenuItem::new(tr!("editor-blocks-reset")).id(("ap-reset", 0usize)).icon(IconName::Undo2).disabled(cur.is_default()).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.set_appearance(uid, &Appearance::default(), cx);
                 this.close_block_menu(cx);
@@ -735,11 +736,11 @@ impl PageView {
         ));
         let pop = Popover::new()
             .width(tk.menu_width + tk.space_6)
-            .child(folio_ui::primitives::SectionLabel::new("Color del texto"))
+            .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-text-color")))
             .child(div().px(tk.space_2).child(texts))
-            .child(folio_ui::primitives::SectionLabel::new("Fondo"))
+            .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-background")))
             .child(div().px(tk.space_2).child(bgs))
-            .child(folio_ui::primitives::SectionLabel::new("Tamaño"))
+            .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-size")))
             .child(div().px(tk.space_2).child(sizes))
             .child(Menu::new().width(tk.menu_width + tk.space_2).entry(MenuSeparator).entry(reset));
         let weak = cx.entity().downgrade();
@@ -784,7 +785,7 @@ impl PageView {
                     })),
             );
         }
-        let remove = MenuItem::new("Quitar resaltado").id(("hl-off", 0usize)).icon(IconName::X).disabled(here.is_none()).on_click(cx.listener(
+        let remove = MenuItem::new(tr!("editor-blocks-remove-highlight")).id(("hl-off", 0usize)).icon(IconName::X).disabled(here.is_none()).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.close_block_menu(cx);
                 this.format(crate::page::Format::Highlight(Some(HighlightOp::Remove)), window, cx);
@@ -792,7 +793,7 @@ impl PageView {
         ));
         let pop = Popover::new()
             .width(tk.menu_width)
-            .child(folio_ui::primitives::SectionLabel::new("Resaltado"))
+            .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-highlight")))
             .child(div().px(tk.space_2).child(row))
             .child(Menu::new().width(tk.menu_width - tk.space_4).entry(MenuSeparator).entry(remove));
         let weak = cx.entity().downgrade();
@@ -827,7 +828,7 @@ impl PageView {
         let Kind::Other(name) = &b.kind else { return None };
         let tk = tokens(cx).clone();
         let mut menu = Menu::new().width(tk.menu_width);
-        let item = |label: &'static str, icon: IconName, f: fn(&mut PageView, u64, &mut Context<PageView>), cx: &mut Context<Self>| {
+        let item = |label: &str, icon: IconName, f: fn(&mut PageView, u64, &mut Context<PageView>), cx: &mut Context<Self>| {
             MenuItem::new(label).icon(icon).on_click(cx.listener(move |this, _, _, cx| {
                 this.close_block_menu(cx);
                 f(this, uid, cx);
@@ -836,11 +837,11 @@ impl PageView {
         match &**name {
             "bookmark" | "embed" | "spotify" => {
                 menu = menu
-                    .entry(MenuLabel::new("Enlace"))
-                    .entry(item("Abrir en el navegador", IconName::ExternalLink, |p, u, cx| p.open_card_url(u, cx), cx))
-                    .entry(item("Copiar dirección", IconName::Copy, |p, u, cx| p.copy_card_url(u, cx), cx))
+                    .entry(MenuLabel::new(tr!("editor-blocks-link")))
+                    .entry(item(&tr!("editor-blocks-open-browser"), IconName::ExternalLink, |p, u, cx| p.open_card_url(u, cx), cx))
+                    .entry(item(&tr!("editor-blocks-copy-address"), IconName::Copy, |p, u, cx| p.copy_card_url(u, cx), cx))
                     .entry(
-                        MenuItem::new("Cambiar dirección…").icon(IconName::Link).on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                        MenuItem::new(tr!("editor-blocks-change-address")).icon(IconName::Link).on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                             let at = ev.position();
                             this.close_block_menu(cx);
                             this.open_address_popover(uid, at, window, cx);
@@ -849,9 +850,9 @@ impl PageView {
             }
             "file" | "audio" | "video" => {
                 menu = menu
-                    .entry(MenuLabel::new("Archivo"))
-                    .entry(item("Abrir", IconName::ExternalLink, |p, u, cx| p.open_file_block(u, cx), cx))
-                    .entry(item("Guardar como…", IconName::Download, |p, u, cx| p.save_file_block(u, cx), cx));
+                    .entry(MenuLabel::new(tr!("editor-blocks-file")))
+                    .entry(item(&tr!("editor-blocks-open"), IconName::ExternalLink, |p, u, cx| p.open_file_block(u, cx), cx))
+                    .entry(item(&tr!("editor-blocks-save-as"), IconName::Download, |p, u, cx| p.save_file_block(u, cx), cx));
             }
             _ => return None,
         }

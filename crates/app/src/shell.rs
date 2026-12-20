@@ -221,12 +221,12 @@ pub fn request_quit(cx: &mut App) {
     crate::diag::info("shutdown: quit requested with a meeting in progress, asking", &[("recording", recording.into())]);
     cx.global_mut::<Shell>().asking = true;
     let text = if recording {
-        "Hay una grabación de reunión en curso.\n\n¿Detenerla, guardar la reunión y salir de Folio?"
+        folio_i18n::tr!("shell-misc-quit-recording")
     } else {
-        "Folio está terminando de procesar una reunión.\n\n¿Salir cuando termine de guardarla?"
+        folio_i18n::tr!("shell-misc-quit-processing")
     };
     let hwnd = cx.global::<Shell>().hwnd;
-    let answer = tray::window::ask(text.into(), hwnd, main.into(), cx);
+    let answer = tray::window::ask(text, hwnd, main.into(), cx);
     cx.spawn(async move |cx| {
         let yes = answer.await.unwrap_or(false);
         cx.update(|cx| cx.global_mut::<Shell>().asking = false);

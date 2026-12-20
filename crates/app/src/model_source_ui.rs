@@ -68,7 +68,7 @@ impl ModelSourceView {
     fn new(compact: bool, cx: &mut Context<Self>) -> Self {
         let s = model_source::get();
         let field = cx.new(|cx| {
-            let mut f = TextField::plain(if compact { "ms-addr-c" } else { "ms-addr" }, "https://servidor/ruta-de-la-replica", cx).icon(IconName::Link).max_chars(400);
+            let mut f = TextField::plain(if compact { "ms-addr-c" } else { "ms-addr" }, folio_i18n::tr_static!("meet-models-addr-placeholder"), cx).icon(IconName::Link).max_chars(400);
             f.set_value(&s.mirror, cx);
             f
         });
@@ -131,7 +131,7 @@ impl ModelSourceView {
 
     fn pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let forced = crate::first_run::test_pick("FOLIO_TEST_PICK_MODEL");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Importar".into()) }));
+        let ask = forced.is_none().then(|| cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("meet-models-import-prompt").into()) }));
         cx.spawn_in(window, async move |this, cx| {
             let path: Option<PathBuf> = match (forced, ask) {
                 (Some(p), _) => Some(p),
@@ -179,7 +179,7 @@ impl ModelSourceView {
     fn import_control(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let _ = t;
         let running = matches!(model_import::view(), ImportView::Running { .. });
-        Button::new(self.id("ms-import"), "Importar desde un fichero…")
+        Button::new(self.id("ms-import"), folio_i18n::tr!("meet-models-import-button"))
             .sm()
             .outline()
             .icon(IconName::FolderOpen)
@@ -204,12 +204,12 @@ impl ModelSourceView {
                             .flex()
                             .items_center()
                             .gap(t.space_2)
-                            .child(div().flex_1().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(format!("Copiando y comprobando {name}: {} de {} · {} %", size(done), size(total), (f * 100.).round() as u32))))
-                            .child(Button::new(self.id("ms-import-cancel"), "Cancelar").sm().ghost().icon(IconName::X).on_click(|_, _, _| model_import::cancel())),
+                            .child(div().flex_1().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(folio_i18n::tr!("meet-models-importing", name = name.as_str(), done = size(done), total = size(total), percent = (f * 100.).round() as i64))))
+                            .child(Button::new(self.id("ms-import-cancel"), folio_i18n::tr!("common-cancel")).sm().ghost().icon(IconName::X).on_click(|_, _, _| model_import::cancel())),
                     )
                     .into_any_element()
             }
-            ImportView::Done(name) => result_line(t, IconName::CircleCheck, t.accent_text, format!("{name} importado: comprobado con su huella SHA-256 y listo para usar."), self.id("ms-import-x"), cx),
+            ImportView::Done(name) => result_line(t, IconName::CircleCheck, t.accent_text, folio_i18n::tr!("meet-models-imported", name = name.as_str()), self.id("ms-import-x"), cx),
             ImportView::Failed(e) => result_line(t, IconName::CircleAlert, t.danger_text, e, self.id("ms-import-x"), cx),
         };
         Some(fade_in(div().child(el), replay_id(self.id("ms-import-line"), self.epoch), t).into_any_element())
@@ -218,26 +218,26 @@ impl ModelSourceView {
     fn mirror_rows(&mut self, t: &folio_ui::Tokens, g: SettingsGroup, cx: &mut Context<Self>) -> SettingsGroup {
         let s = model_source::get();
         let ix = usize::from(s.use_mirror);
-        let seg = Segmented::new(self.id("ms-origin"), vec![("Hugging Face".into(), None), ("Réplica".into(), None)], ix).on_select({
+        let seg = Segmented::new(self.id("ms-origin"), vec![(SharedString::from(folio_i18n::tr!("meet-models-hf")), None), (SharedString::from(folio_i18n::tr!("meet-models-mirror")), None)], ix).on_select({
             let me = cx.entity();
             move |ix, _, app| me.update(app, |this, cx| this.set_use_mirror(ix == 1, cx))
         });
         let mut g = g.row(
-            SettingsRow::new("Descargar de")
-                .description("Si tu red no llega a Hugging Face, usa la réplica de tu organización (Artifactory, Nexus…). Folio comprueba siempre la huella SHA-256 de cada fichero.")
+            SettingsRow::new(folio_i18n::tr!("meet-models-download-from"))
+                .description(folio_i18n::tr!("meet-models-download-from-desc"))
                 .control(seg),
         );
         if s.use_mirror {
-            let probe_btn = Button::new(self.id("ms-probe"), "Probar").sm().outline().icon(IconName::RefreshCw).disabled(self.probe == Probe::Running).on_click(cx.listener(|this, _, _, cx| this.run_probe(cx)));
+            let probe_btn = Button::new(self.id("ms-probe"), folio_i18n::tr!("meet-models-probe")).sm().outline().icon(IconName::RefreshCw).disabled(self.probe == Probe::Running).on_click(cx.listener(|this, _, _, cx| this.run_probe(cx)));
             let line: Option<AnyElement> = match (&self.addr_error, &self.probe) {
                 (Some(e), _) => Some(status_line(t, IconName::CircleAlert, t.danger_text, (*e).to_string())),
-                (None, Probe::Running) => Some(status_line(t, IconName::LoaderCircle, t.text_muted, "Preguntando a la réplica…".into())),
-                (None, Probe::Ok) => Some(status_line(t, IconName::CircleCheck, t.accent_text, "La réplica responde y tiene los modelos.".into())),
+                (None, Probe::Running) => Some(status_line(t, IconName::LoaderCircle, t.text_muted, folio_i18n::tr!("meet-models-probing"))),
+                (None, Probe::Ok) => Some(status_line(t, IconName::CircleCheck, t.accent_text, folio_i18n::tr!("meet-models-probe-ok"))),
                 (None, Probe::Failed(e)) => Some(status_line(t, IconName::CircleAlert, t.danger_text, e.clone())),
                 (None, Probe::Idle) => None,
             };
-            let mut row = SettingsRow::new("Dirección de la réplica")
-                .description("La que use tu organización para Hugging Face, con sus mismas rutas. Folio no envía credenciales.")
+            let mut row = SettingsRow::new(folio_i18n::tr!("meet-models-addr"))
+                .description(folio_i18n::tr!("meet-models-addr-desc"))
                 .control(div().flex().items_center().gap(t.space_2).child(div().w(gpui::px(320.)).child(self.field.clone())).child(probe_btn));
             if let Some(l) = line {
                 row = row.below(fade_in(div().child(l), replay_id(self.id("ms-probe-line"), self.epoch), t));
@@ -268,7 +268,7 @@ fn result_line(t: &folio_ui::Tokens, icon: IconName, color: gpui::Hsla, text: St
         .items_center()
         .gap(t.space_2)
         .child(div().flex_1().min_w_0().child(status_line(t, icon, color, text)))
-        .child(Button::new(close_id, "").sm().ghost().icon(IconName::X).tooltip("Quitar este aviso").on_click(cx.listener(|_, _, _, cx| {
+        .child(Button::new(close_id, "").sm().ghost().icon(IconName::X).tooltip(folio_i18n::tr!("meet-models-dismiss")).on_click(cx.listener(|_, _, _, cx| {
             model_import::dismiss();
             cx.notify();
         })))
@@ -291,9 +291,9 @@ impl Render for ModelSourceView {
                     .flex_wrap()
                     .items_center()
                     .gap(t.space_2)
-                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child(if model_source::get().use_mirror { "Se descarga de la réplica de tu organización." } else { "¿Tu red no deja descargar de Hugging Face?" }))
+                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child(if model_source::get().use_mirror { folio_i18n::tr!("meet-models-compact-mirror") } else { folio_i18n::tr!("meet-models-compact-blocked") }))
                     .child(self.import_control(&t, cx))
-                    .child(Button::new("ms-more", "Usar una réplica…").sm().ghost().icon(IconName::ChevronDown).on_click(cx.listener(|this, _, _, cx| {
+                    .child(Button::new("ms-more", folio_i18n::tr!("meet-models-use-mirror")).sm().ghost().icon(IconName::ChevronDown).on_click(cx.listener(|this, _, _, cx| {
                         this.expanded = true;
                         cx.notify();
                     }))),
@@ -304,14 +304,14 @@ impl Render for ModelSourceView {
             return col.into_any_element();
         }
         let mut g = self.mirror_rows(&t, SettingsGroup::new(), cx);
-        let mut import = SettingsRow::new("Importar desde un fichero")
-            .description("El fichero oficial de un modelo (.gguf de Quill, .bin de Whisper…). Folio lo reconoce, comprueba su huella SHA-256 y lo copia; el original no se toca.")
+        let mut import = SettingsRow::new(folio_i18n::tr!("meet-models-import-row"))
+            .description(folio_i18n::tr!("meet-models-import-row-desc"))
             .control(self.import_control(&t, cx));
         if let Some(b) = self.import_below(&t, cx) {
             import = import.below(b);
         }
         g = g.row(import);
-        let section = SettingsSection::new("Origen de los modelos").child(g);
+        let section = SettingsSection::new(folio_i18n::tr!("meet-models-section")).child(g);
         if self.compact {
             return fade_in(div().w_full().child(section), replay_id("ms-expand", 1), &t).into_any_element();
         }

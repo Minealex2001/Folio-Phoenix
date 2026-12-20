@@ -3,6 +3,7 @@
 //! virtualised list. It only shows data; the app (`screens.rs`) loads it and
 //! performs the writes the view asks for through `TasksEvent`.
 
+use folio_i18n::tr;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -70,11 +71,11 @@ pub enum DateGroup {
 impl DateGroup {
     pub fn label(self) -> &'static str {
         match self {
-            DateGroup::Overdue => "Atrasadas",
-            DateGroup::Today => "Hoy",
-            DateGroup::Upcoming => "Próximas",
-            DateGroup::NoDate => "Sin fecha",
-            DateGroup::Done => "Hechas",
+            DateGroup::Overdue => folio_i18n::tr_static!("views-tasks-group-overdue"),
+            DateGroup::Today => folio_i18n::tr_static!("common-today"),
+            DateGroup::Upcoming => folio_i18n::tr_static!("views-tasks-group-upcoming"),
+            DateGroup::NoDate => folio_i18n::tr_static!("views-kanban-lane-no-date"),
+            DateGroup::Done => folio_i18n::tr_static!("views-kanban-preset-done"),
         }
     }
 }
@@ -168,7 +169,7 @@ pub fn build_rows(items: &[TaskItem], idx: &[usize], group: GroupBy, today: &str
             for p in order {
                 let members: Vec<usize> = idx.iter().copied().filter(|&i| items[i].page_id == p).collect();
                 let title = &items[members[0]].page_title;
-                let label = if title.trim().is_empty() { "Sin título".to_string() } else { title.clone() };
+                let label = if title.trim().is_empty() { folio_i18n::tr_static!("common-untitled").to_string() } else { title.clone() };
                 rows.push(Row::Header { label, count: members.len() });
                 rows.extend(members.into_iter().map(Row::Task));
             }
@@ -266,7 +267,9 @@ impl EventEmitter<TasksEvent> for TasksView {}
 const ROW_PREFIX: &str = "task-row";
 
 /// Hint of the filter field (drawn by its editor while empty).
-const SEARCH_PLACEHOLDER: &str = "Filtrar por texto, página o etiqueta…";
+fn search_placeholder() -> &'static str {
+    folio_i18n::tr_static!("views-tasks-search-ph")
+}
 
 impl TasksView {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -395,7 +398,7 @@ impl TasksView {
         }
         let editor = cx.new(|cx| {
             let mut e = TextEditor::new(window, cx);
-            e.set_placeholder(SEARCH_PLACEHOLDER);
+            e.set_placeholder(search_placeholder());
             e
         });
         editor.update(cx, |e, cx| e.load(String::new(), 0..0, window, cx));
@@ -423,7 +426,7 @@ impl TasksView {
         if self.capture.is_some() {
             return;
         }
-        let field = cx.new(|cx| CaptureField::new("tasks-capture", "Nueva tarea… prueba «mañana», «el viernes a las 17:00», p1, #etiqueta", window, cx));
+        let field = cx.new(|cx| CaptureField::new("tasks-capture", folio_i18n::tr!("views-tasks-capture-ph"), window, cx));
         let sub = cx.subscribe_in(&field, window, |this, _, ev: &CaptureEvent, window, cx| match ev {
             CaptureEvent::Submit(task) => cx.emit(TasksEvent::AddTask(task.clone())),
             CaptureEvent::Escape => window.focus(&this.focus, cx),
@@ -496,7 +499,7 @@ impl TasksView {
                     div().w_full().min_w_0().overflow_hidden().child(rich(&item.text).color(t.text).truncate()).into_any_element()
                 };
                 let page_title: SharedString =
-                    if item.page_title.trim().is_empty() { "Sin título".into() } else { item.page_title.clone().into() };
+                    if item.page_title.trim().is_empty() { folio_i18n::tr_static!("common-untitled").into() } else { item.page_title.clone().into() };
                 let (page_id, block_id) = (item.page_id.clone(), id.clone());
                 let page_link = div()
                     .id(SharedString::from(format!("{ROW_PREFIX}-page-{id}")))
@@ -588,11 +591,11 @@ impl Render for TasksView {
         let open = self.open_count();
         let done = self.items.len() - open;
         let subtitle = if !self.loaded {
-            "Buscando tareas…".to_string()
+            folio_i18n::tr!("views-tasks-searching").to_string()
         } else if self.items.is_empty() {
-            "Todavía no hay tareas en esta libreta".to_string()
+            folio_i18n::tr!("views-tasks-none-yet").to_string()
         } else {
-            format!("{open} {} · {done} {}", if open == 1 { "abierta" } else { "abiertas" }, if done == 1 { "hecha" } else { "hechas" })
+            tr!("views-tasks-subtitle", open = open, done = done)
         };
         let p = self.filters.preset;
         let chips = div()
@@ -600,44 +603,44 @@ impl Render for TasksView {
             .flex_wrap()
             .items_center()
             .gap(t.space_1_5)
-            .child(self.pill("f-all", "Todas", p == TaskFilter::All, cx, |v, cx| v.set_preset(TaskFilter::All, cx)))
-            .child(self.pill("f-open", "Activas", p == TaskFilter::Open, cx, |v, cx| v.set_preset(TaskFilter::Open, cx)))
-            .child(self.pill("f-done", "Hechas", p == TaskFilter::Done, cx, |v, cx| v.set_preset(TaskFilter::Done, cx)))
-            .child(self.pill("f-today", "Hoy", p == TaskFilter::DueToday, cx, |v, cx| v.set_preset(TaskFilter::DueToday, cx)))
-            .child(self.pill("f-7", "Próximos 7 días", p == TaskFilter::Next7Days, cx, |v, cx| v.set_preset(TaskFilter::Next7Days, cx)))
-            .child(self.pill("f-over", "Atrasadas", p == TaskFilter::Overdue, cx, |v, cx| v.set_preset(TaskFilter::Overdue, cx)))
-            .child(self.pill("f-none", "Sin fecha", p == TaskFilter::NoDate, cx, |v, cx| v.set_preset(TaskFilter::NoDate, cx)));
+            .child(self.pill("f-all", folio_i18n::tr_static!("views-kanban-preset-all"), p == TaskFilter::All, cx, |v, cx| v.set_preset(TaskFilter::All, cx)))
+            .child(self.pill("f-open", folio_i18n::tr_static!("views-tasks-filter-active"), p == TaskFilter::Open, cx, |v, cx| v.set_preset(TaskFilter::Open, cx)))
+            .child(self.pill("f-done", folio_i18n::tr_static!("views-kanban-preset-done"), p == TaskFilter::Done, cx, |v, cx| v.set_preset(TaskFilter::Done, cx)))
+            .child(self.pill("f-today", folio_i18n::tr_static!("common-today"), p == TaskFilter::DueToday, cx, |v, cx| v.set_preset(TaskFilter::DueToday, cx)))
+            .child(self.pill("f-7", folio_i18n::tr_static!("views-tasks-filter-next7"), p == TaskFilter::Next7Days, cx, |v, cx| v.set_preset(TaskFilter::Next7Days, cx)))
+            .child(self.pill("f-over", folio_i18n::tr_static!("views-tasks-group-overdue"), p == TaskFilter::Overdue, cx, |v, cx| v.set_preset(TaskFilter::Overdue, cx)))
+            .child(self.pill("f-none", folio_i18n::tr_static!("views-kanban-lane-no-date"), p == TaskFilter::NoDate, cx, |v, cx| v.set_preset(TaskFilter::NoDate, cx)));
         let group = self.group;
         let options = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(t.space_1_5)
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Agrupar:"))
-            .child(self.pill("g-date", "Por fecha", group == GroupBy::Date, cx, |v, cx| {
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-tasks-group-by")))
+            .child(self.pill("g-date", folio_i18n::tr_static!("views-tasks-by-date"), group == GroupBy::Date, cx, |v, cx| {
                 v.group = GroupBy::Date;
                 v.rebuild();
                 cx.notify();
             }))
-            .child(self.pill("g-page", "Por página", group == GroupBy::Page, cx, |v, cx| {
+            .child(self.pill("g-page", folio_i18n::tr_static!("views-tasks-by-page"), group == GroupBy::Page, cx, |v, cx| {
                 v.group = GroupBy::Page;
                 v.rebuild();
                 cx.notify();
             }));
         let search = InputShell::new("tasks-search")
             .icon(IconName::Search)
-            .placeholder(SEARCH_PLACEHOLDER)
+            .placeholder(search_placeholder())
             .content(self.search.clone().expect("created above"));
 
         let body: AnyElement = if !self.loaded {
             div().into_any_element()
         } else if self.items.is_empty() {
-            EmptyState::new(IconName::CircleCheck, "Aún no hay tareas")
-                .description("Escribe una arriba, o usa /tarea o un tablero en cualquier página. Las casillas de una lista no cuentan como tareas.")
+            EmptyState::new(IconName::CircleCheck, folio_i18n::tr_static!("views-tasks-empty-title"))
+                .description(folio_i18n::tr_static!("views-tasks-empty-desc"))
                 .into_any_element()
         } else if self.rows.is_empty() {
-            EmptyState::new(IconName::Search, "Nada que mostrar")
-                .description("Ninguna tarea cumple estos filtros.")
+            EmptyState::new(IconName::Search, folio_i18n::tr_static!("views-tasks-nothing"))
+                .description(folio_i18n::tr_static!("views-tasks-no-match"))
                 .into_any_element()
         } else {
             uniform_list(
@@ -660,8 +663,8 @@ impl Render for TasksView {
             .flex()
             .items_center()
             .gap(t.space_1_5)
-            .child(self.pill("m-list", "Lista", !board_mode, cx, |v, cx| v.set_mode(Mode::List, cx)))
-            .child(self.pill("m-board", "Tablero", board_mode, cx, |v, cx| v.set_mode(Mode::Board, cx)));
+            .child(self.pill("m-list", folio_i18n::tr_static!("views-tasks-mode-list"), !board_mode, cx, |v, cx| v.set_mode(Mode::List, cx)))
+            .child(self.pill("m-board", folio_i18n::tr_static!("views-kanban-board"), board_mode, cx, |v, cx| v.set_mode(Mode::Board, cx)));
         let list = div()
             .id("tasks-list-wrap")
             .key_context(TASKS_CONTEXT)
@@ -704,7 +707,7 @@ impl Render for TasksView {
                     .px(t.space_6)
                     .pt(t.space_8)
                     .pb(t.space_4)
-                    .child(PageHeader::new("Tareas").subtitle(subtitle))
+                    .child(PageHeader::new(folio_i18n::tr_static!("views-tasks-title")).subtitle(subtitle))
                     .children(self.capture.clone())
                     .child(modes)
                     .child(main),
@@ -763,7 +766,7 @@ impl TasksView {
                 Some(crate::kanban::Card { key: t.block_id.clone(), data, page: Some((t.page_id.clone(), t.page_title.clone())) })
             })
             .collect();
-        BoardData { config: crate::kanban::parse_config(&self.board_cfg), cards, clock: self.clock, title: "Tablero".into(), subtitle: None }
+        BoardData { config: crate::kanban::parse_config(&self.board_cfg), cards, clock: self.clock, title: folio_i18n::tr_static!("views-kanban-board").into(), subtitle: None }
     }
 
     fn sync_board(&mut self, cx: &mut Context<Self>) {
@@ -869,7 +872,7 @@ mod tests {
         let rows = build_rows(&items, &idx, GroupBy::Date, TODAY, &HashSet::new());
         let heads: Vec<String> = rows.iter().filter_map(|r| if let Row::Header { label, count } = r { Some(format!("{label}:{count}")) } else { None }).collect();
         assert_eq!(heads, ["Atrasadas:1", "Hoy:1", "Próximas:1", "Sin fecha:2", "Hechas:1"]);
-        // within "Sin fecha": by title, case-insensitive
+        // within folio_i18n::tr_static!("views-kanban-lane-no-date"): by title, case-insensitive
         let nodate: Vec<&str> = rows.iter().filter_map(|r| if let Row::Task(i) = r { Some(items[*i].text.as_str()) } else { None }).collect();
         assert_eq!(nodate, ["Pagar luz", "Reunión hoy", "Viaje", "alfa sin fecha", "zeta sin fecha", "ya hecha"]);
     }

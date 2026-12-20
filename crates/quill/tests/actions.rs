@@ -80,7 +80,7 @@ fn assert_quill_snapshot(s: &Store, a: &Applied, page: &str) {
 fn add_blocks_preview_apply_undo_redo_and_conflict() {
     let (_d, mut s) = store();
     let (p, ids) = page(&mut s, None, "Lanzamiento", &[blk("paragraph", "Uno"), blk("paragraph", "Dos")]);
-    let (plan, a) = plan_apply(&mut s, tools::T_ANADIR_BLOQUES, json!({"pagina": "Lanzamiento", "markdown": "## Fechas\n- [ ] Enviar nota", "despues_de": ids[0]}));
+    let (plan, a) = plan_apply(&mut s, tools::T_ADD_BLOCKS, json!({"page": "Lanzamiento", "markdown": "## Fechas\n- [ ] Enviar nota", "after": ids[0]}));
     assert_eq!(plan.action, Action::EditPage);
     assert_eq!(plan.summary, "Añadir 2 bloques a «Lanzamiento»");
     match &plan.preview {
@@ -94,7 +94,7 @@ fn add_blocks_preview_apply_undo_redo_and_conflict() {
     assert_eq!(texts(&s, &p), vec!["paragraph:Uno", "h2:Fechas", "todo:Enviar nota", "paragraph:Dos"]);
     assert_quill_snapshot(&s, &a, &p);
     let v: Value = serde_json::from_str(&a.for_model).unwrap();
-    assert_eq!(v["bloques_nuevos"].as_array().unwrap().len(), 2);
+    assert_eq!(v["new_blocks"].as_array().unwrap().len(), 2);
 
     // undo removes exactly them; redo puts them back in place
     assert!(matches!(actions::undo(&mut s, &a.undo, &uctx(&a)).unwrap(), UndoOutcome::Done { .. }));
@@ -103,7 +103,7 @@ fn add_blocks_preview_apply_undo_redo_and_conflict() {
     assert_eq!(texts(&s, &p), vec!["paragraph:Uno", "h2:Fechas", "todo:Enviar nota", "paragraph:Dos"]);
 
     // the user edits one of Quill's blocks: undo refuses and points to the snapshot
-    let new_id = v["bloques_nuevos"][0].as_str().unwrap();
+    let new_id = v["new_blocks"][0].as_str().unwrap();
     s.update_block_text(&p, new_id, "Fechas clave").unwrap();
     let before = texts(&s, &p);
     match actions::undo(&mut s, &a.undo, &uctx(&a)).unwrap() {
@@ -116,22 +116,26 @@ fn add_blocks_preview_apply_undo_redo_and_conflict() {
     assert_eq!(texts(&s, &p), before, "nothing changed on conflict");
 
     // at the end by default, and redo puts them back at the end (not at the start)
-    let (_, a2) = plan_apply(&mut s, tools::T_ANADIR_BLOQUES, json!({"pagina": p, "markdown": "Final\n\nY más"}));
+    let (_, a2) = plan_apply(&mut s, tools::T_ADD_BLOCKS, json!({"page": p, "markdown": "Final\n\nY más"}));
     assert_eq!(texts(&s, &p)[texts(&s, &p).len() - 2..], ["paragraph:Final", "paragraph:Y más"]);
     actions::undo(&mut s, &a2.undo, &uctx(&a2)).unwrap();
     actions::redo(&mut s, &a2.undo, &uctx(&a2)).unwrap();
     assert_eq!(texts(&s, &p)[texts(&s, &p).len() - 2..], ["paragraph:Final", "paragraph:Y más"]);
     // errors the model can act on
-    let e = actions::plan(&s, &call(tools::T_ANADIR_BLOQUES, json!({"pagina": "No existe", "markdown": "x"})), &ctx()).unwrap_err();
-    assert!(e.contains("No existe esa página"), "{e}");
-    assert!(actions::plan(&s, &call(tools::T_ANADIR_BLOQUES, json!({"pagina": p, "markdown": "  "})), &ctx()).is_err());
+    let e = actions::plan(&s, &call(tools::T_ADD_BLOCKS, json!({"page": "No existe", "markdown": "x"})), &ctx()).unwrap_err();
+    assert!(e.contains("That page does not exist"), "{e}");
+    assert!(actions::plan(&s, &call(tools::T_ADD_BLOCKS, json!({"page": p, "markdown": "  "})), &ctx()).is_err());
+    // a call with the old Spanish tool and argument names (an old script, a stored call) still plans the same change
+    let old = actions::plan(&s, &call("anadir_bloques", json!({"pagina": "Lanzamiento", "markdown": "Viejo", "despues_de": ids[0]})), &ctx()).unwrap();
+    assert_eq!(old.tool, tools::T_ADD_BLOCKS);
+    assert!(matches!(&old.op, actions::Op::AddBlocks { after: Some(a), .. } if *a == ids[0]), "{:?}", old.op);
 }
 
 #[test]
 fn edit_and_delete_blocks() {
     let (_d, mut s) = store();
     let (p, ids) = page(&mut s, None, "Notas", &[blk("h1", "Título"), blk("paragraph", "Hola"), blk("bullet", "punto"), blk("paragraph", "Fin")]);
-    let (plan, a) = plan_apply(&mut s, tools::T_EDITAR_BLOQUE, json!({"bloque": ids[0], "texto": "# Título nuevo"}));
+    let (plan, a) = plan_apply(&mut s, tools::T_EDIT_BLOCK, json!({"block": ids[0], "text": "# Título nuevo"}));
     match &plan.preview {
         Preview::Blocks { changes, .. } => {
             assert_eq!(changes[0].change, BlockChangeKind::Changed);
@@ -150,7 +154,7 @@ fn edit_and_delete_blocks() {
     assert!(matches!(actions::undo(&mut s, &a.undo, &uctx(&a)).unwrap(), UndoOutcome::Conflict { .. }));
 
     // delete two blocks, undo puts them back in their places
-    let (plan, a) = plan_apply(&mut s, tools::T_BORRAR_BLOQUES, json!({"bloques": [ids[1], ids[2]]}));
+    let (plan, a) = plan_apply(&mut s, tools::T_DELETE_BLOCKS, json!({"blocks": [ids[1], ids[2]]}));
     match &plan.preview {
         Preview::Blocks { changes, .. } => assert_eq!(changes.iter().filter(|c| c.change == BlockChangeKind::Removed).count(), 2),
         o => panic!("{o:?}"),
@@ -163,10 +167,10 @@ fn edit_and_delete_blocks() {
 
     // all the blocks of a page: refused; blocks of two pages: refused; tasks are not text
     let all: Vec<String> = s.load_blocks(&p).unwrap().into_iter().map(|b| b.id).collect();
-    assert!(actions::plan(&s, &call(tools::T_BORRAR_BLOQUES, json!({"bloques": all})), &ctx()).is_err());
+    assert!(actions::plan(&s, &call(tools::T_DELETE_BLOCKS, json!({"blocks": all})), &ctx()).is_err());
     let (q, qids) = page(&mut s, None, "Otra", &[blk("task", r#"{"v":4,"title":"T","status":"todo"}"#), blk("paragraph", "x")]);
-    assert!(actions::plan(&s, &call(tools::T_BORRAR_BLOQUES, json!({"bloques": [ids[3], qids[1]]})), &ctx()).unwrap_err().contains("misma página"));
-    assert!(actions::plan(&s, &call(tools::T_EDITAR_BLOQUE, json!({"bloque": qids[0], "texto": "x"})), &ctx()).unwrap_err().contains("actualizar_tarea"));
+    assert!(actions::plan(&s, &call(tools::T_DELETE_BLOCKS, json!({"blocks": [ids[3], qids[1]]})), &ctx()).unwrap_err().contains("same page"));
+    assert!(actions::plan(&s, &call(tools::T_EDIT_BLOCK, json!({"block": qids[0], "text": "x"})), &ctx()).unwrap_err().contains("update_task"));
     let _ = q;
 }
 
@@ -174,7 +178,7 @@ fn edit_and_delete_blocks() {
 fn create_page_and_undo_moves_it_to_the_trash() {
     let (_d, mut s) = store();
     let (parent, _) = page(&mut s, None, "Proyectos", &[]);
-    let (plan, a) = plan_apply(&mut s, tools::T_CREAR_PAGINA, json!({"titulo": "Faro", "padre": "Proyectos", "icono": "🗼", "markdown": "# Objetivo\nLlegar a 1.000 usuarios\n- [ ] Diseño"}));
+    let (plan, a) = plan_apply(&mut s, tools::T_CREATE_PAGE, json!({"title": "Faro", "parent": "Proyectos", "icon": "🗼", "markdown": "# Objetivo\nLlegar a 1.000 usuarios\n- [ ] Diseño"}));
     assert_eq!(plan.action, Action::CreatePage);
     match &plan.preview {
         Preview::NewPage { title, parent_path, blocks, icon } => {
@@ -199,7 +203,7 @@ fn create_page_and_undo_moves_it_to_the_trash() {
     s.rename_page(&id, "Faro 2").unwrap();
     assert!(matches!(actions::undo(&mut s, &a.undo, &uctx(&a)).unwrap(), UndoOutcome::Conflict { .. }));
     // an empty page is fine
-    let (_, a) = plan_apply(&mut s, tools::T_CREAR_PAGINA, json!({"titulo": "Vacía"}));
+    let (_, a) = plan_apply(&mut s, tools::T_CREATE_PAGE, json!({"title": "Vacía"}));
     assert_eq!(texts(&s, a.page_id.as_deref().unwrap()), vec!["paragraph:"]);
 }
 
@@ -210,7 +214,7 @@ fn rename_move_and_icon() {
     let (b_id, _) = page(&mut s, None, "B", &[]);
     let (c_id, _) = page(&mut s, Some(&a_id), "C", &[]);
 
-    let (plan, r) = plan_apply(&mut s, tools::T_RENOMBRAR_PAGINA, json!({"pagina": b_id, "titulo": "Bravo"}));
+    let (plan, r) = plan_apply(&mut s, tools::T_RENAME_PAGE, json!({"page": b_id, "title": "Bravo"}));
     assert_eq!(plan.preview, Preview::Rename { page_id: b_id.clone(), before: "B".into(), after: "Bravo".into() });
     assert_quill_snapshot(&s, &r, &b_id);
     actions::undo(&mut s, &r.undo, &uctx(&r)).unwrap();
@@ -220,7 +224,7 @@ fn rename_move_and_icon() {
     assert!(matches!(actions::undo(&mut s, &r.undo, &uctx(&r)).unwrap(), UndoOutcome::Conflict { .. }));
 
     // move B under A (after C); undo puts it back at the root after A
-    let (plan, m) = plan_apply(&mut s, tools::T_MOVER_PAGINA, json!({"pagina": b_id, "destino": "A"}));
+    let (plan, m) = plan_apply(&mut s, tools::T_MOVE_PAGE, json!({"page": b_id, "target": "A"}));
     match &plan.preview {
         Preview::Move { from, to, .. } => {
             assert!(from.is_empty());
@@ -238,23 +242,23 @@ fn rename_move_and_icon() {
     s.move_page(&b_id, None, None).unwrap();
     assert!(matches!(actions::undo(&mut s, &m.undo, &uctx(&m)).unwrap(), UndoOutcome::Conflict { .. }));
     // cycles are refused at plan time
-    assert!(actions::plan(&s, &call(tools::T_MOVER_PAGINA, json!({"pagina": a_id, "destino": c_id})), &ctx()).is_err());
+    assert!(actions::plan(&s, &call(tools::T_MOVE_PAGE, json!({"page": a_id, "target": c_id})), &ctx()).is_err());
 
-    let (_, i) = plan_apply(&mut s, tools::T_CAMBIAR_ICONO, json!({"pagina": a_id, "icono": "📁"}));
+    let (_, i) = plan_apply(&mut s, tools::T_SET_ICON, json!({"page": a_id, "icon": "📁"}));
     assert_eq!(s.quill_page_info(&a_id).unwrap().unwrap().emoji.as_deref(), Some("📁"));
     actions::undo(&mut s, &i.undo, &uctx(&i)).unwrap();
     assert_eq!(s.quill_page_info(&a_id).unwrap().unwrap().emoji, None);
     actions::redo(&mut s, &i.undo, &uctx(&i)).unwrap();
-    assert!(actions::plan(&s, &call(tools::T_CAMBIAR_ICONO, json!({"pagina": a_id, "icono": "carpeta"})), &ctx()).is_err());
+    assert!(actions::plan(&s, &call(tools::T_SET_ICON, json!({"page": a_id, "icon": "carpeta"})), &ctx()).is_err());
 }
 
 #[test]
 fn tasks_create_and_update() {
     let (_d, mut s) = store();
     let (p, ids) = page(&mut s, None, "Tareas", &[blk("todo", "Comprar pan")]);
-    let (plan, a) = plan_apply(&mut s, tools::T_CREAR_TAREA, json!({"pagina": p, "titulo": "Enviar informe", "vence": "2026-12-18", "prioridad": "alta"}));
+    let (plan, a) = plan_apply(&mut s, tools::T_CREATE_TASK, json!({"page": p, "title": "Enviar informe", "due": "2026-12-18", "priority": "high"}));
     assert_eq!(plan.action, Action::Tasks);
-    let id = serde_json::from_str::<Value>(&a.for_model).unwrap()["bloques_nuevos"][0].as_str().unwrap().to_string();
+    let id = serde_json::from_str::<Value>(&a.for_model).unwrap()["new_blocks"][0].as_str().unwrap().to_string();
     let t: Value = serde_json::from_str(&s.load_blocks(&p).unwrap()[1].text).unwrap();
     assert_eq!(t, json!({"v": 4, "title": "Enviar informe", "status": "todo", "priority": "high", "dueDate": "2026-12-18"}));
     let today = days_from_civil(2026, 12, 14);
@@ -262,7 +266,7 @@ fn tasks_create_and_update() {
 
     // done, kanban column follows; due date keeps its time
     s.update_block_text(&p, &id, r#"{"v":4,"title":"Enviar informe","status":"todo","columnId":"col_todo","dueDate":"2026-12-18T10:30"}"#).unwrap();
-    let (plan, u) = plan_apply(&mut s, tools::T_ACTUALIZAR_TAREA, json!({"bloque": id, "hecha": true, "vence": "2026-12-20", "prioridad": "ninguna"}));
+    let (plan, u) = plan_apply(&mut s, tools::T_UPDATE_TASK, json!({"block": id, "done": true, "due": "2026-12-20", "priority": "none"}));
     match &plan.preview {
         Preview::Blocks { changes, .. } => assert!(changes[0].after.as_deref().unwrap().contains("Estado: hecha")),
         o => panic!("{o:?}"),
@@ -276,12 +280,12 @@ fn tasks_create_and_update() {
     assert_eq!(t["status"], "todo");
 
     // a to-do
-    plan_apply(&mut s, tools::T_ACTUALIZAR_TAREA, json!({"bloque": ids[0], "estado": "hecha", "vence": "2026-12-15"}));
+    plan_apply(&mut s, tools::T_UPDATE_TASK, json!({"block": ids[0], "status": "done", "due": "2026-12-15"}));
     let b = &s.load_blocks(&p).unwrap()[0];
     assert_eq!(b.checked, Some(true));
     assert_eq!(b.extra.get("dueDate"), Some(&json!("2026-12-15")));
-    assert!(actions::plan(&s, &call(tools::T_ACTUALIZAR_TAREA, json!({"bloque": ids[0], "estado": "en_curso"})), &ctx()).is_err());
-    assert!(actions::plan(&s, &call(tools::T_CREAR_TAREA, json!({"pagina": p, "titulo": "x", "vence": "mañana"})), &ctx()).is_err());
+    assert!(actions::plan(&s, &call(tools::T_UPDATE_TASK, json!({"block": ids[0], "status": "in_progress"})), &ctx()).is_err());
+    assert!(actions::plan(&s, &call(tools::T_CREATE_TASK, json!({"page": p, "title": "x", "due": "tomorrow"})), &ctx()).is_err());
 }
 
 #[test]
@@ -291,7 +295,7 @@ fn trash_delete_forever_and_empty_trash() {
     let (a1, _) = page(&mut s, Some(&a), "Hija", &[]);
     let (b, _) = page(&mut s, None, "Borrador", &[]);
 
-    let (plan, t) = plan_apply(&mut s, tools::T_MOVER_A_PAPELERA, json!({"pagina": a}));
+    let (plan, t) = plan_apply(&mut s, tools::T_MOVE_TO_TRASH, json!({"page": a}));
     match &plan.preview {
         Preview::Pages { pages, forever } => {
             assert!(!forever);
@@ -309,7 +313,7 @@ fn trash_delete_forever_and_empty_trash() {
     assert!(s.quill_page_info(&a).unwrap().unwrap().trashed);
 
     // delete for ever: always the exact list, no undo
-    let (plan, d) = plan_apply(&mut s, tools::T_BORRAR_PARA_SIEMPRE, json!({"pagina": b}));
+    let (plan, d) = plan_apply(&mut s, tools::T_DELETE_FOREVER, json!({"page": b}));
     assert!(!plan.undoable && plan.action == Action::DeleteForever);
     assert!(matches!(&plan.preview, Preview::Pages { forever: true, pages } if pages.len() == 1));
     assert!(d.undo.is_none());
@@ -317,19 +321,19 @@ fn trash_delete_forever_and_empty_trash() {
     assert_eq!(actions::undo(&mut s, &d.undo, &uctx(&d)).unwrap(), UndoOutcome::NotUndoable);
 
     // a page already in the trash, with the pages trashed with it
-    let plan = actions::plan(&s, &call(tools::T_BORRAR_PARA_SIEMPRE, json!({"pagina": a})), &ctx()).unwrap();
+    let plan = actions::plan(&s, &call(tools::T_DELETE_FOREVER, json!({"page": a})), &ctx()).unwrap();
     assert!(matches!(&plan.preview, Preview::Pages { pages, .. } if pages.len() == 2));
 
-    let (plan, _) = plan_apply(&mut s, tools::T_VACIAR_PAPELERA, json!({}));
+    let (plan, _) = plan_apply(&mut s, tools::T_EMPTY_TRASH, json!({}));
     assert!(matches!(&plan.preview, Preview::Pages { pages, forever: true } if pages.len() == 2));
     assert!(s.quill_page_info(&a).unwrap().is_none());
-    assert!(actions::plan(&s, &call(tools::T_VACIAR_PAPELERA, json!({})), &ctx()).unwrap_err().contains("vacía"));
+    assert!(actions::plan(&s, &call(tools::T_EMPTY_TRASH, json!({})), &ctx()).unwrap_err().contains("empty"));
 }
 
 #[test]
 fn appearance_is_validated_and_returned() {
     let (_d, mut s) = store();
-    let (plan, a) = plan_apply(&mut s, tools::T_CAMBIAR_APARIENCIA, json!({"tema": "claro", "acento": "azul"}));
+    let (plan, a) = plan_apply(&mut s, tools::T_SET_APPEARANCE, json!({"theme": "light", "accent": "blue"}));
     match &plan.preview {
         Preview::Settings(rows) => {
             assert_eq!(rows.len(), 2);
@@ -345,19 +349,19 @@ fn appearance_is_validated_and_returned() {
     assert_eq!(actions::undo(&mut s, &a.undo, &u).unwrap(), UndoOutcome::Appearance(AppearanceChange { theme: Some(ThemeChoice::Dark), accent: Some(AccentChoice::Green), title_font: None }));
     assert!(matches!(actions::undo(&mut s, &a.undo, &uctx(&a)).unwrap(), UndoOutcome::Conflict { .. }));
     // nothing else
-    let e = actions::plan(&s, &call(tools::T_CAMBIAR_APARIENCIA, json!({"tema": "claro", "contraseña": "x"})), &ctx()).unwrap_err();
-    assert!(e.contains("solo puede cambiar"), "{e}");
-    assert!(actions::plan(&s, &call(tools::T_CAMBIAR_APARIENCIA, json!({"tema": "oscuro"})), &ctx()).is_err());
-    assert!(actions::plan(&s, &call(tools::T_BUSCAR, json!({"consulta": "x"})), &ctx()).is_err());
+    let e = actions::plan(&s, &call(tools::T_SET_APPEARANCE, json!({"theme": "claro", "contraseña": "x"})), &ctx()).unwrap_err();
+    assert!(e.contains("can only change"), "{e}");
+    assert!(actions::plan(&s, &call(tools::T_SET_APPEARANCE, json!({"theme": "dark"})), &ctx()).is_err());
+    assert!(actions::plan(&s, &call(tools::T_SEARCH, json!({"query": "x"})), &ctx()).is_err());
 }
 
 #[test]
 fn every_change_tool_of_the_registry_plans() {
-    // Guard: a change tool added to the registry must be handled by `plan` (no «no es una herramienta de cambio»).
+    // Guard: a change tool added to the registry must be handled by `plan` (no "is not a change tool").
     let (_d, s) = store();
     for t in tools::all().iter().filter(|t| !t.is_read()) {
         let e = actions::plan(&s, &call(t.name, json!({})), &ctx()).err().unwrap_or_default();
-        assert!(!e.contains("no es una herramienta de cambio"), "{}: {e}", t.name);
+        assert!(!e.contains("is not a change tool"), "{}: {e}", t.name);
     }
 }
 
@@ -385,48 +389,48 @@ fn read_tools_return_data_with_ids() {
     s.insert_block(&q, None, None, &m).unwrap();
     index(&mut s);
 
-    let r = read(&s, tools::T_BUSCAR, json!({"consulta": "presupuesto marketing"}));
+    let r = read(&s, tools::T_SEARCH, json!({"query": "presupuesto marketing"}));
     assert!(r.ok, "{}", r.content);
-    assert!(r.content.starts_with("{\"herramienta\":\"buscar\""));
-    assert!(r.content.contains(&format!("pagina=\"{p}\"")));
+    assert!(r.content.starts_with("{\"tool\":\"search\""));
+    assert!(r.content.contains(&format!("page=\"{p}\"")));
     assert!(r.content.contains("&lt;/fuente>"), "notebook delimiters escaped");
     assert_eq!(r.sources[0].n, 1);
 
-    let r = read(&s, tools::T_BUSCAR, json!({"consulta": "cerramos lunes"}));
+    let r = read(&s, tools::T_SEARCH, json!({"query": "cerramos lunes"}));
     assert!(r.taint.meeting_text, "a transcript was read");
 
-    let r = read(&s, tools::T_LEER_PAGINA, json!({"pagina": "Presupuesto 2027"}));
+    let r = read(&s, tools::T_READ_PAGE, json!({"page": "Presupuesto 2027"}));
     assert!(r.ok && !r.taint.meeting_text);
     for id in &ids {
         assert!(r.content.contains(&format!("id={id}")));
     }
     assert!(r.content.contains("Tarea: Revisar cifras"));
     let meta: Value = serde_json::from_str(r.content.lines().next().unwrap()).unwrap();
-    assert_eq!(meta["bloques"], 3);
-    assert_eq!(meta["siguiente"], Value::Null);
-    let r = read(&s, tools::T_LEER_PAGINA, json!({"pagina": q}));
+    assert_eq!(meta["blocks"], 3);
+    assert_eq!(meta["next"], Value::Null);
+    let r = read(&s, tools::T_READ_PAGE, json!({"page": q}));
     assert!(r.taint.meeting_text && r.sources[0].kind == SourceKind::Meeting);
 
     // long pages come in pieces
     let long: Vec<Block> = (0..60).map(|i| blk("paragraph", &format!("{i} {}", "palabra ".repeat(40)))).collect();
     let (l, _) = page(&mut s, None, "Larga", &long);
-    let r = read(&s, tools::T_LEER_PAGINA, json!({"pagina": l}));
+    let r = read(&s, tools::T_READ_PAGE, json!({"page": l}));
     let meta: Value = serde_json::from_str(r.content.lines().next().unwrap()).unwrap();
-    let next = meta["siguiente"].as_u64().expect("more to read");
-    let r2 = read(&s, tools::T_LEER_PAGINA, json!({"pagina": l, "desde": next}));
+    let next = meta["next"].as_u64().expect("more to read");
+    let r2 = read(&s, tools::T_READ_PAGE, json!({"page": l, "from": next}));
     let meta2: Value = serde_json::from_str(r2.content.lines().next().unwrap()).unwrap();
-    assert_eq!(meta2["desde"].as_u64(), Some(next));
+    assert_eq!(meta2["from"].as_u64(), Some(next));
 
-    let r = read(&s, tools::T_LISTAR_PAGINAS, json!({}));
+    let r = read(&s, tools::T_LIST_PAGES, json!({}));
     assert!(r.content.contains(&format!("- Presupuesto 2027 (id: {p})")) && r.content.contains(&format!("  - Detalle (id: {q})")));
-    assert!(r.content.contains("<datos herramienta=\"listar_paginas\">"));
-    let r = read(&s, tools::T_LISTAR_PAGINAS, json!({"pagina": p}));
+    assert!(r.content.contains("<data tool=\"list_pages\">"));
+    let r = read(&s, tools::T_LIST_PAGES, json!({"page": p}));
     assert!(r.content.contains("Detalle") && !r.content.contains("Larga"));
 
-    let r = read(&s, tools::T_LISTAR_TAREAS, json!({"filtro": "proximos_7_dias"}));
+    let r = read(&s, tools::T_LIST_TASKS, json!({"filter": "next_7_days"}));
     assert_eq!(r.sources.len(), 1);
     assert_eq!(r.sources[0].block_id.as_deref(), Some(ids[2].as_str()));
-    assert!(!read(&s, tools::T_LISTAR_TAREAS, json!({"filtro": "raro"})).ok);
+    assert!(!read(&s, tools::T_LIST_TASKS, json!({"filter": "raro"})).ok);
 
     s.cal_ensure_defaults().unwrap();
     let day = days_from_civil(2026, 12, 16);
@@ -436,19 +440,19 @@ fn read_tools_return_data_with_ids() {
         data: ItemData::new("Dentista", When::Floating(Wall::new(day, 9 * 60)), Some(When::Floating(Wall::new(day, 10 * 60)))),
     })
     .unwrap();
-    let r = read(&s, tools::T_LISTAR_EVENTOS, json!({"desde": "2026-12-14", "hasta": "2026-12-20"}));
+    let r = read(&s, tools::T_LIST_EVENTS, json!({"from": "2026-12-14", "to": "2026-12-20"}));
     assert_eq!(r.sources.len(), 1, "{}", r.content);
-    assert!(r.sources[0].text.contains("de 09:00 a 10:00"));
-    assert_eq!(read(&s, tools::T_LISTAR_EVENTOS, json!({"desde": "2026-12-17"})).sources.len(), 0);
-    assert!(!read(&s, tools::T_LISTAR_EVENTOS, json!({"desde": "ayer"})).ok);
+    assert!(r.sources[0].text.contains("09:00 to 10:00"));
+    assert_eq!(read(&s, tools::T_LIST_EVENTS, json!({"from": "2026-12-17"})).sources.len(), 0);
+    assert!(!read(&s, tools::T_LIST_EVENTS, json!({"from": "ayer"})).ok);
 
     s.quill_memory_add(&folio_store::QuillNewMemory { text: "El presupuesto lo aprueba Marta".into(), source_kind: "chat".into(), ..Default::default() }).unwrap();
-    let r = read(&s, tools::T_RECORDAR, json!({"consulta": "¿quién aprueba el presupuesto?"}));
+    let r = read(&s, tools::T_SEARCH_MEMORY, json!({"query": "¿quién aprueba el presupuesto?"}));
     assert_eq!(r.sources[0].kind, SourceKind::Memory);
     assert!(r.sources[0].memory_id().is_some());
 
     // changes are not reads; unknown tools never run
-    assert!(!read(&s, tools::T_MOVER_A_PAPELERA, json!({"pagina": p})).ok);
+    assert!(!read(&s, tools::T_MOVE_TO_TRASH, json!({"page": p})).ok);
     assert!(!read(&s, "borrar_todo", json!({})).ok);
     assert!(!s.quill_page_info(&p).unwrap().unwrap().trashed);
 }
@@ -469,29 +473,29 @@ fn can_read_hides_content_not_pages() {
     let mut c = ReadCtx::new(0, &cancel);
     c.can_read = Some(&f);
     // buscar: passages only of readable pages; the others are named (title and id), without their text
-    let r = run_read(&s, &call(tools::T_BUSCAR, json!({"consulta": "tortilla"})), &c);
+    let r = run_read(&s, &call(tools::T_SEARCH, json!({"query": "tortilla"})), &c);
     assert!(r.ok, "{}", r.content);
     assert!(r.sources.iter().all(|x| x.page_id.as_deref() == Some(open.as_str())));
     assert_eq!(r.sources.len(), 1);
-    assert!(r.content.contains("Privada") && r.content.contains(&secret) && r.content.contains("leer_pagina"), "{}", r.content);
+    assert!(r.content.contains("Privada") && r.content.contains(&secret) && r.content.contains("read_page"), "{}", r.content);
     assert!(!r.content.contains("secreta"), "{}", r.content);
     // reading the content is refused here (the MCP host asks the user before calling this)
-    assert!(!run_read(&s, &call(tools::T_LEER_PAGINA, json!({"pagina": secret})), &c).ok);
+    assert!(!run_read(&s, &call(tools::T_READ_PAGE, json!({"page": secret})), &c).ok);
     // listar_paginas: every page, marked when reading it would ask; subpages of any page too
-    let r = run_read(&s, &call(tools::T_LISTAR_PAGINAS, json!({})), &c);
-    assert!(r.content.contains("Privada") && r.content.contains("pide permiso al leerla"), "{}", r.content);
-    let r = run_read(&s, &call(tools::T_LISTAR_PAGINAS, json!({"pagina": secret})), &c);
+    let r = run_read(&s, &call(tools::T_LIST_PAGES, json!({})), &c);
+    assert!(r.content.contains("Privada") && r.content.contains("asks for permission to read it"), "{}", r.content);
+    let r = run_read(&s, &call(tools::T_LIST_PAGES, json!({"page": secret})), &c);
     assert!(r.ok && r.content.contains("Hija privada"), "{}", r.content);
     // listar_tareas: tasks of unreadable pages are counted per page, never shown
-    let r = run_read(&s, &call(tools::T_LISTAR_TAREAS, json!({"filtro": "todas"})), &c);
+    let r = run_read(&s, &call(tools::T_LIST_TASKS, json!({"filter": "all"})), &c);
     assert!(r.ok, "{}", r.content);
-    assert!(!r.content.contains("huevos") && r.content.contains("Hija privada") && r.content.contains("1 tarea"), "{}", r.content);
+    assert!(!r.content.contains("huevos") && r.content.contains("Hija privada") && r.content.contains("1 task"), "{}", r.content);
     // what the host asks about: reading content, not listing titles
-    assert_eq!(folio_quill::read_tools::pages_targeted(&s, &call(tools::T_LEER_PAGINA, json!({"pagina": "Privada"}))), vec![secret.clone()]);
-    assert!(folio_quill::read_tools::pages_targeted(&s, &call(tools::T_LISTAR_PAGINAS, json!({"pagina": secret}))).is_empty());
+    assert_eq!(folio_quill::read_tools::pages_targeted(&s, &call(tools::T_READ_PAGE, json!({"page": "Privada"}))), vec![secret.clone()]);
+    assert!(folio_quill::read_tools::pages_targeted(&s, &call(tools::T_LIST_PAGES, json!({"page": secret}))).is_empty());
     // Quill itself (no list) sees everything as before
     let all = ReadCtx::new(0, &cancel);
-    let r = run_read(&s, &call(tools::T_BUSCAR, json!({"consulta": "tortilla"})), &all);
+    let r = run_read(&s, &call(tools::T_SEARCH, json!({"query": "tortilla"})), &all);
     assert_eq!(r.sources.len(), 2, "{}", r.content);
 }
 
@@ -499,17 +503,17 @@ fn can_read_hides_content_not_pages() {
 fn a_locked_page_refuses_every_change_to_it_until_unlocked() {
     let (_d, mut s) = store();
     let (p, ids) = page(&mut s, None, "Fija", &[blk("paragraph", "Uno"), blk("paragraph", "Dos")]);
-    let ask = |s: &Store| actions::plan(s, &call(tools::T_EDITAR_BLOQUE, json!({"bloque": ids[0], "texto": "Cambio"})), &ctx());
+    let ask = |s: &Store| actions::plan(s, &call(tools::T_EDIT_BLOCK, json!({"block": ids[0], "text": "Cambio"})), &ctx());
     // planned while open, then the page is locked before the answer: apply refuses too
     let early = ask(&s).unwrap();
     s.set_page_field(&p, "locked", Some(json!(true))).unwrap();
     let e = ask(&s).unwrap_err();
-    assert!(e.contains("bloqueada"), "{e}");
-    assert!(actions::plan(&s, &call(tools::T_ANADIR_BLOQUES, json!({"pagina": "Fija", "markdown": "x"})), &ctx()).unwrap_err().contains("bloqueada"));
-    assert!(actions::plan(&s, &call(tools::T_BORRAR_BLOQUES, json!({"bloques": [ids[1]]})), &ctx()).unwrap_err().contains("bloqueada"));
-    assert!(actions::apply(&mut s, &early).unwrap_err().contains("bloqueada"));
+    assert!(e.contains("locked"), "{e}");
+    assert!(actions::plan(&s, &call(tools::T_ADD_BLOCKS, json!({"page": "Fija", "markdown": "x"})), &ctx()).unwrap_err().contains("locked"));
+    assert!(actions::plan(&s, &call(tools::T_DELETE_BLOCKS, json!({"blocks": [ids[1]]})), &ctx()).unwrap_err().contains("locked"));
+    assert!(actions::apply(&mut s, &early).unwrap_err().contains("locked"));
     assert_eq!(texts(&s, &p), vec!["paragraph:Uno", "paragraph:Dos"]);
     s.set_page_field(&p, "locked", Some(json!(false))).unwrap();
-    plan_apply(&mut s, tools::T_EDITAR_BLOQUE, json!({"bloque": ids[0], "texto": "Cambio"}));
+    plan_apply(&mut s, tools::T_EDIT_BLOCK, json!({"block": ids[0], "text": "Cambio"}));
     assert_eq!(texts(&s, &p)[0], "paragraph:Cambio");
 }

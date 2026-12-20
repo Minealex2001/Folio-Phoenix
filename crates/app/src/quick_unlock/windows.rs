@@ -27,7 +27,7 @@ pub fn store() -> &'static dyn SecureStore {
 }
 
 fn name(reference: &str) -> HSTRING {
-    HSTRING::from(format!("{}/desbloqueo-rapido/{reference}", namespace()))
+    HSTRING::from(folio_i18n::tr_name!("names-quick-unlock-win", ns = namespace(), reference = reference))
 }
 
 fn os_error(e: windows::core::Error) -> QuickError {
@@ -39,7 +39,7 @@ fn status_error(s: KeyCredentialStatus) -> QuickError {
         KeyCredentialStatus::UserCanceled | KeyCredentialStatus::UserPrefersPassword => QuickError::Cancelled,
         KeyCredentialStatus::NotFound => QuickError::Missing,
         KeyCredentialStatus::SecurityDeviceLocked => QuickError::Unavailable(crate::wording::quick_hello_locked().into()),
-        other => QuickError::Failed(format!("{} (estado {})", crate::wording::quick_hello_error(), other.0)),
+        other => QuickError::Failed(folio_i18n::tr!("data-security-quick-hello-status", error = crate::wording::quick_hello_error().as_str(), status = other.0 as i64)),
     }
 }
 

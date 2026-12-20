@@ -11,10 +11,11 @@
 
 use std::collections::HashMap;
 
+use folio_i18n::tr;
 use folio_llm::{CancelToken, ToolCall, ToolSpec};
 use folio_quill::agent::ToolOutcome;
 use folio_quill::tools::Taint;
-use folio_quill::web::{self as qweb, T_BUSCAR_WEB, T_LEER_WEB};
+use folio_quill::web::{self as qweb, T_WEB_SEARCH, T_READ_WEB};
 use folio_quill::{Source, prompt};
 use folio_web::engines::{Engine, Needs};
 use folio_web::search::{DEFAULT_COUNT, MAX_COUNT, SearchConfig};
@@ -79,7 +80,7 @@ pub fn key_entry(e: Engine) -> String {
 pub fn save_key(e: Engine, key: &str) -> Result<super::keys::KeyPlace, String> {
     let key = key.trim();
     if key.is_empty() {
-        return Err("La clave está vacía.".into());
+        return Err(tr!("quillset-webtool-empty-key"));
     }
     let r = super::keys::put_named(&key_entry(e), key);
     crate::diag::info("quill: web: engine key saved", &[("engine", e.id().into()), ("ok", r.is_ok().into())]);
@@ -151,10 +152,10 @@ impl WebTurn {
         if self.on { qweb::specs(self.search.is_some()) } else { Vec::new() }
     }
 
-    /// Run `buscar_web` or `leer_web`. `used` hears every search sent and page downloaded.
+    /// Run `web_search` or `read_web`. `used` hears every search sent and page downloaded.
     pub fn call(&mut self, call: &ToolCall, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
         if !self.on {
-            return ToolOutcome::error("La web está apagada en Ajustes › Quill › Web.");
+            return ToolOutcome::error("The web is turned off in Settings › Quill › Web.");
         }
         let args = match folio_quill::agent::object_args(call) {
             Ok(a) => a.clone(),
@@ -162,9 +163,9 @@ impl WebTurn {
         };
         let started = std::time::Instant::now();
         let out = match call.name.as_str() {
-            T_LEER_WEB => self.read(&args, cancel, used),
-            T_BUSCAR_WEB => self.search(&args, cancel, used),
-            _ => ToolOutcome::error(format!("No existe la herramienta «{}».", call.name)),
+            T_READ_WEB => self.read(&args, cancel, used),
+            T_WEB_SEARCH => self.search(&args, cancel, used),
+            _ => ToolOutcome::error(format!("There is no tool \"{}\".", call.name)),
         };
         crate::diag::info(
             "quill: web tool finished",
@@ -176,12 +177,12 @@ impl WebTurn {
     fn read(&mut self, args: &serde_json::Map<String, Value>, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
         let url = args.get("url").and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
         if url.is_empty() {
-            return ToolOutcome::error("Falta «url».");
+            return ToolOutcome::error("Missing \"url\".");
         }
-        let from = args.get("desde").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).unwrap_or(0) as usize;
+        let from = args.get("from").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).unwrap_or(0) as usize;
         if !self.pages.contains_key(&url) {
             if self.reads >= MAX_READS {
-                return ToolOutcome::error(format!("Ya has leído {MAX_READS} webs en esta pregunta, el máximo. Responde con lo que tienes."));
+                return ToolOutcome::error(format!("You have already read {MAX_READS} web pages for this question, the maximum. Answer with what you have."));
             }
             self.reads += 1;
             match folio_web::fetch::page(&url, &|| cancel.is_cancelled()) {
@@ -198,10 +199,10 @@ impl WebTurn {
         let a = &self.pages[&url];
         let (piece, next) = qweb::piece(&a.markdown, from, qweb::PAGE_PIECE_CHARS);
         if piece.trim().is_empty() && from > 0 {
-            return ToolOutcome::error("La página no tiene más texto.");
+            return ToolOutcome::error("The page has no more text.");
         }
         let title = if a.title.trim().is_empty() { a.site.clone() } else { a.title.clone() };
-        let meta = json!({"herramienta": T_LEER_WEB, "sitio": a.site, "palabras": a.words, "sigue_desde": next});
+        let meta = json!({"tool": T_READ_WEB, "site": a.site, "words": a.words, "next": next});
         let mut source = Source::web(&url, &title, &piece);
         source.n = 1;
         ToolOutcome { content: format!("{meta}\n{}", prompt::web_block(1, &url, &title, &piece)), ok: true, sources: vec![source], taint: Taint::web(), change: None }
@@ -209,17 +210,17 @@ impl WebTurn {
 
     fn search(&mut self, args: &serde_json::Map<String, Value>, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
         let Some(cfg) = self.search.clone() else {
-            return ToolOutcome::error("No hay buscador elegido: solo puedes leer las direcciones que te dé el usuario.");
+            return ToolOutcome::error("No search engine is chosen: you can only read the addresses the user gives you.");
         };
-        let q = args.get("consulta").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let q = args.get("query").and_then(Value::as_str).map(str::trim).unwrap_or("");
         if q.is_empty() {
-            return ToolOutcome::error("Falta «consulta».");
+            return ToolOutcome::error("Missing \"query\".");
         }
         if self.searches >= MAX_SEARCHES {
-            return ToolOutcome::error(format!("Ya has buscado {MAX_SEARCHES} veces en esta pregunta, el máximo. Responde con lo que tienes o lee alguna de las webs encontradas."));
+            return ToolOutcome::error(format!("You have already searched {MAX_SEARCHES} times for this question, the maximum. Answer with what you have or read one of the pages found."));
         }
         self.searches += 1;
-        let count = args.get("limite").and_then(Value::as_u64).map(|n| (n as usize).clamp(1, MAX_COUNT)).unwrap_or(DEFAULT_COUNT);
+        let count = args.get("limit").and_then(Value::as_u64).map(|n| (n as usize).clamp(1, MAX_COUNT)).unwrap_or(DEFAULT_COUNT);
         used(WebUse::Search(cfg.engine.name().to_string()));
         let hits = match folio_web::search::search(&cfg, q, count, &|| cancel.is_cancelled()) {
             Ok(h) => h,
@@ -241,9 +242,9 @@ impl WebTurn {
             s.n = n;
             sources.push(s);
         }
-        let meta = json!({"herramienta": T_BUSCAR_WEB, "buscador": cfg.engine.name(), "resultados": sources.len()});
+        let meta = json!({"tool": T_WEB_SEARCH, "engine": cfg.engine.name(), "results": sources.len()});
         if sources.is_empty() {
-            return ToolOutcome { content: format!("{meta}\n(el buscador no encontró nada)"), ok: true, sources, taint: Taint::web(), change: None };
+            return ToolOutcome { content: format!("{meta}\n(the search engine found nothing)"), ok: true, sources, taint: Taint::web(), change: None };
         }
         ToolOutcome { content: format!("{meta}\n{body}"), ok: true, sources, taint: Taint::web(), change: None }
     }
@@ -288,7 +289,7 @@ mod tests {
         assert!(WebTurn::resolve(&WebPrefs::default(), P).specs().is_empty());
         let t = WebTurn::resolve(&WebPrefs { enabled: true, ..Default::default() }, P);
         let names: Vec<String> = t.specs().into_iter().map(|s| s.name).collect();
-        assert_eq!(names, vec![T_LEER_WEB.to_string()]);
+        assert_eq!(names, vec![T_READ_WEB.to_string()]);
         // SearXNG without its address: no search
         let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some("searxng".into()), searxng_url: " ".into() }, P);
         assert!(t.search.is_none());
@@ -304,12 +305,12 @@ mod tests {
     fn the_limits_hold() {
         let mut t = WebTurn { on: true, ..Default::default() };
         t.reads = MAX_READS;
-        let call = ToolCall { id: "c".into(), name: T_LEER_WEB.into(), raw: String::new(), arguments: json!({"url": "https://example.org"}), valid_json: true };
+        let call = ToolCall { id: "c".into(), name: T_READ_WEB.into(), raw: String::new(), arguments: json!({"url": "https://example.org"}), valid_json: true };
         let out = t.call(&call, &CancelToken::new(), &mut |_| panic!("nothing downloaded"));
-        assert!(!out.ok && out.content.contains("máximo"));
-        let call = ToolCall { name: T_BUSCAR_WEB.into(), arguments: json!({"consulta": "x"}), ..call };
+        assert!(!out.ok && out.content.contains("the maximum"));
+        let call = ToolCall { name: T_WEB_SEARCH.into(), arguments: json!({"query": "x"}), ..call };
         let out = t.call(&call, &CancelToken::new(), &mut |_| panic!("nothing sent"));
-        assert!(!out.ok && out.content.contains("No hay buscador"));
+        assert!(!out.ok && out.content.contains("No search engine"));
         let mut off = WebTurn::default();
         assert!(!off.call(&call, &CancelToken::new(), &mut |_| {}).ok);
     }

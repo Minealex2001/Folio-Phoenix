@@ -13,6 +13,7 @@
 //! handler. Shortcuts follow the system: Ctrl on Windows and Linux, ⌘ on macOS, where ⌥ jumps words
 //! and ⌘+arrows go to the ends (Apple, «Mac keyboard shortcuts», text editing).
 
+use folio_i18n::tr;
 use std::ops::Range;
 
 use folio_ui::primitives::{IconButton, InputShell};
@@ -660,7 +661,7 @@ impl Render for TextField {
                 IconButton::new(gpui::ElementId::Name(format!("{}-eye", self.id).into()), IconName::Eye)
                     .sm()
                     .selected(self.revealed)
-                    .tooltip(if self.revealed { "Ocultar contraseña" } else { "Mostrar contraseña" })
+                    .tooltip(if self.revealed { tr!("editor-blocks-hide-password") } else { tr!("editor-blocks-show-password") })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.revealed = !this.revealed;
                         cx.notify();

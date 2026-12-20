@@ -210,7 +210,7 @@ impl crate::app::FolioApp {
 
 /// The mark of these rows in Ajustes.
 pub fn chip() -> Chip {
-    Chip::new("Solo esta libreta").icon(IconName::BookOpen)
+    Chip::new(folio_i18n::tr!("data-prefs-notebook-only")).icon(IconName::BookOpen)
 }
 
 /// [`chip`] next to a row's own badge.

@@ -10,17 +10,19 @@ pub fn store() -> &'static dyn SecureStore {
     &STORE
 }
 
-const WHY: &str = "Este sistema no tiene un almacén seguro que Folio sepa usar.";
+fn why() -> String {
+    folio_i18n::tr!("data-security-quick-none-why")
+}
 
 impl SecureStore for Nothing {
     fn availability(&self) -> Availability {
-        Availability::Unavailable(Method::Keyring, WHY.into())
+        Availability::Unavailable(Method::Keyring, why())
     }
     fn create(&self, _: &str, _: &str) -> Result<WrapKey, QuickError> {
-        Err(QuickError::Unavailable(WHY.into()))
+        Err(QuickError::Unavailable(why()))
     }
     fn release(&self, _: &str, _: &str) -> Result<WrapKey, QuickError> {
-        Err(QuickError::Unavailable(WHY.into()))
+        Err(QuickError::Unavailable(why()))
     }
     fn delete(&self, _: &str) -> Result<(), QuickError> {
         Ok(())

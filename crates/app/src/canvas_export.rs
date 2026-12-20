@@ -2,6 +2,7 @@
 //! HTML/PDF/Markdown exports carry, `folio_interop::canvas`). The pictures inside go embedded.
 //! Native "Guardar como…" dialog; in debug builds `FOLIO_DEBUG_SAVE_DIR` skips it (tests).
 
+use folio_i18n::tr;
 use std::path::PathBuf;
 
 use gpui::{AppContext, Context};
@@ -18,7 +19,7 @@ impl CanvasView {
     pub(crate) fn export(&mut self, svg: bool, cx: &mut Context<Self>) {
         self.popup = None;
         if self.doc.data.nodes.is_empty() && self.doc.data.strokes.is_empty() {
-            self.flash("El lienzo está vacío: no hay nada que exportar", cx);
+            self.flash(folio_i18n::tr_static!("views-canvas-export-empty"), cx);
             return;
         }
         let text = self.doc.data.encode();
@@ -39,7 +40,7 @@ impl CanvasView {
             let result = cx
                 .background_spawn(async move {
                     let mut find = |u: &str| images.iter().find(|(k, _)| k == u).map(|(_, b)| b.clone());
-                    let drawing = folio_interop::canvas::svg(&text, &Default::default(), &mut find).ok_or_else(|| "no se pudo leer el lienzo".to_string())?;
+                    let drawing = folio_interop::canvas::svg(&text, &Default::default(), &mut find).ok_or_else(|| folio_i18n::tr!("views-canvas-export-unreadable"))?;
                     let bytes = if svg { drawing.into_bytes() } else { folio_interop::canvas::png(&drawing, 4096).map_err(|e| format!("{e:#}"))? };
                     std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
                     Ok::<_, String>(dest)
@@ -48,9 +49,9 @@ impl CanvasView {
             this.update(cx, |v, cx| match result {
                 Ok(p) => {
                     let shown = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    v.flash(format!("Exportado: {shown}"), cx);
+                    v.flash(tr!("views-canvas-export-done", name = shown.as_str()), cx);
                 }
-                Err(_) => v.flash("No se pudo exportar el lienzo", cx),
+                Err(_) => v.flash(folio_i18n::tr_static!("views-canvas-export-failed"), cx),
             })
             .ok();
         })

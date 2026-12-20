@@ -6,6 +6,7 @@
 //! Plain lines become a to-do block as before; a line with something recognised becomes a
 //! `task` block holding the JSON the old app stores (`Parsed::task_json`).
 
+use folio_i18n::tr;
 use folio_ui::motion::{Edge, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::tokens;
@@ -176,19 +177,18 @@ impl CaptureField {
                 let hm = format!("{h:02}:{m:02}");
                 // A time with no date means today: say so.
                 let dated = self.parsed.parts.iter().any(|p| matches!(p.kind, PartKind::Date(_)));
-                (IconName::Clock, if dated { hm } else { format!("Hoy {hm}") })
+                (IconName::Clock, if dated { hm } else { tr!("cal-capture-today-at", time = hm.as_str()) })
             }
             PartKind::Priority(p) => (
                 IconName::Zap,
                 match p {
-                    TaskPriority::Highest => "Máxima",
-                    TaskPriority::High => "Alta",
-                    TaskPriority::Medium => "Media",
-                    TaskPriority::Low | TaskPriority::Lowest => "Baja",
-                }
-                .to_string(),
+                    TaskPriority::Highest => tr!("cal-capture-prio-highest"),
+                    TaskPriority::High => tr!("cal-capture-prio-high"),
+                    TaskPriority::Medium => tr!("cal-capture-prio-medium"),
+                    TaskPriority::Low | TaskPriority::Lowest => tr!("cal-capture-prio-low"),
+                },
             ),
-            PartKind::InProgress => (IconName::Play, "En progreso".to_string()),
+            PartKind::InProgress => (IconName::Play, tr!("cal-capture-in-progress")),
             PartKind::Tag(t) => (IconName::Hash, t.clone()),
         }
     }
@@ -215,7 +215,7 @@ impl CaptureField {
             .whitespace_nowrap()
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .tooltip(Tooltip::text("Quitar (las palabras vuelven al título)"))
+            .tooltip(Tooltip::text(tr!("cal-capture-remove")))
             .child(Icon::new(icon).size(t.icon_xs).color(t.text_secondary))
             .child(label)
             .child(Icon::new(IconName::X).size(t.icon_xs).color(t.text_faint))

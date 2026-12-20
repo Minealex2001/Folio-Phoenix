@@ -8,6 +8,7 @@
 //! becomes a note; a picture becomes an image node. In debug builds `FOLIO_TEST_NO_CLIPBOARD`
 //! keeps the system clipboard out of it (the clip stays inside Folio).
 
+use folio_i18n::tr;
 use folio_core::canvas::{self as cv, CanvasData, Node, NodeType, clip};
 use gpui::{App, ClipboardEntry, ClipboardItem, Context, Global, Window};
 
@@ -98,7 +99,7 @@ impl CanvasView {
         let n = c.nodes.len() + c.strokes.len();
         cx.set_global(LastClip { text, clip: c });
         self.paste_count = 0;
-        self.flash(if n == 1 { "Copiado".to_string() } else { format!("Copiados {n} elementos") }, cx);
+        self.flash(tr!("views-canvas-flash-copied", count = n), cx);
         true
     }
 
@@ -117,7 +118,7 @@ impl CanvasView {
             self.select(Vec::new(), cx);
             self.prune_selection();
             self.changed(cx);
-            self.flash(if locked { "Cortado (lo bloqueado se queda)" } else { "Cortado" }, cx);
+            self.flash(if locked { folio_i18n::tr_static!("views-canvas-flash-cut-locked") } else { folio_i18n::tr_static!("views-canvas-flash-cut") }, cx);
         }
     }
 
@@ -137,7 +138,7 @@ impl CanvasView {
                 let p = at.unwrap_or_else(|| self.view_center());
                 cx.emit(CanvasEvent::PasteImage { bytes: img.bytes().to_vec(), at: p });
             }
-            Incoming::Nothing => self.flash("No hay nada que pegar", cx),
+            Incoming::Nothing => self.flash(folio_i18n::tr_static!("views-canvas-flash-nothing-paste"), cx),
         }
     }
 
@@ -185,7 +186,7 @@ impl CanvasView {
             cx.emit(CanvasEvent::UsesImages(urls));
         }
         let n = nodes.len() + self.sel_strokes.len();
-        self.flash(if n == 1 { "Pegado".to_string() } else { format!("Pegados {n} elementos") }, cx);
+        self.flash(tr!("views-canvas-flash-pasted", count = n), cx);
         self.reveal_selection(cx);
     }
 
@@ -210,7 +211,7 @@ impl CanvasView {
         self.born.insert(id.clone(), std::time::Instant::now());
         self.select(vec![id], cx);
         self.changed(cx);
-        self.flash("Texto pegado como nota", cx);
+        self.flash(folio_i18n::tr_static!("views-canvas-flash-text-pasted"), cx);
         let _ = window;
         self.reveal_selection(cx);
     }

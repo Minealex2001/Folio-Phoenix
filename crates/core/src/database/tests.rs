@@ -488,7 +488,7 @@ fn board_columns_follow_options() {
     let rows: Vec<usize> = (0..db.rows.len()).collect();
     let cols = board_columns(&db, db.property("p_status").unwrap(), &rows);
     let names: Vec<(&str, usize)> = cols.iter().map(|c| (c.label.as_str(), c.rows.len())).collect();
-    assert_eq!(names, [("Pendiente", 1), ("En curso", 0), ("Hecho", 1), (NO_VALUE, 1), ("Raro", 1)]);
+    assert_eq!(names, [("Pendiente", 1), ("En curso", 0), ("Hecho", 1), (no_value().as_str(), 1), ("Raro", 1)]);
     assert_eq!(cols[3].key, "");
 }
 

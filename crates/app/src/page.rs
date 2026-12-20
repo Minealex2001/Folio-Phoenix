@@ -6,6 +6,7 @@
 //! through `structural`, which mirrors the change into the `ListState` with
 //! `splice` (never a reset) so the scroll position survives.
 
+use folio_i18n::tr;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -234,20 +235,20 @@ impl BlockChoice {
     /// The label the select shows for a block kind.
     pub fn label_of(kind: &Kind) -> &'static str {
         match kind {
-            Kind::H1 => "Título 1",
-            Kind::H2 => "Título 2",
-            Kind::H3 => "Título 3",
-            Kind::Bullet => "Lista",
-            Kind::Numbered(_) => "Lista numerada",
-            Kind::Todo => "Casilla",
-            Kind::Quote => "Cita",
-            Kind::Callout { .. } => "Aviso",
-            Kind::Toggle => "Desplegable",
-            Kind::Code { .. } => "Código",
-            Kind::Table => "Tabla",
-            Kind::Other(n) if &**n == "equation" => "Ecuación",
-            Kind::Other(n) if &**n == "mermaid" => "Diagrama Mermaid",
-            _ => "Texto",
+            Kind::H1 => folio_i18n::tr_static!("editor-blocks-label-h1"),
+            Kind::H2 => folio_i18n::tr_static!("editor-blocks-label-h2"),
+            Kind::H3 => folio_i18n::tr_static!("editor-blocks-label-h3"),
+            Kind::Bullet => folio_i18n::tr_static!("editor-blocks-label-bullet"),
+            Kind::Numbered(_) => folio_i18n::tr_static!("editor-blocks-label-numbered"),
+            Kind::Todo => folio_i18n::tr_static!("editor-blocks-label-todo"),
+            Kind::Quote => folio_i18n::tr_static!("editor-blocks-label-quote"),
+            Kind::Callout { .. } => folio_i18n::tr_static!("editor-blocks-label-callout"),
+            Kind::Toggle => folio_i18n::tr_static!("editor-blocks-label-toggle"),
+            Kind::Code { .. } => folio_i18n::tr_static!("editor-blocks-label-code"),
+            Kind::Table => folio_i18n::tr_static!("editor-blocks-label-table"),
+            Kind::Other(n) if &**n == "equation" => folio_i18n::tr_static!("editor-blocks-label-equation"),
+            Kind::Other(n) if &**n == "mermaid" => folio_i18n::tr_static!("editor-formula-mermaid-label"),
+            _ => folio_i18n::tr_static!("editor-blocks-comp-ph-text"),
         }
     }
 }
@@ -742,7 +743,7 @@ impl PageView {
                 self.mark_landed(&id, cx);
             } else {
                 // A link to a block that was deleted or moved to another page: the page opens at its top.
-                cx.emit(PageEvent::Notice { message: "Ese bloque ya no está en esta página.".into(), error: false, open: None });
+                cx.emit(PageEvent::Notice { message: tr!("editor-blocks-gone"), error: false, open: None });
             }
         } else if let Some((item_ix, off)) = self.restore_scroll.take() {
             let n = self.visible.len() + HEADER_ROWS + FOOTER_ROWS;
@@ -1973,7 +1974,7 @@ impl PageView {
             );
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
             let el = self.quill_row(block, el, weak, cx);
-            let el = if block.source == crate::page_ext::WEB_SAVING { web_saving(el, block.uid, tk) } else { el };
+            let el = if crate::page_ext::is_web_saving(&block.source) { web_saving(el, block.uid, tk) } else { el };
             match self.landed {
                 Some((uid, epoch)) if uid == block.uid => landed_glow(el, uid, epoch, tk),
                 _ => el,
@@ -1984,7 +1985,7 @@ impl PageView {
                 footer = footer
                     .pt(px(8.))
                     .text_color(theme.text_faint)
-                    .child("Haz clic en cualquier punto para empezar a escribir");
+                    .child(tr!("editor-blocks-click-to-write"));
             }
             footer.into_any_element()
         };
@@ -2199,7 +2200,7 @@ impl Render for PageView {
                     .into_any_element()
             }
             PageState::Empty(msg) => empty_state(msg.clone()),
-            PageState::Loading => center_msg("Cargando…".into(), theme.text_faint),
+            PageState::Loading => center_msg(tr!("common-loading").into(), theme.text_faint),
             PageState::Error(msg) => center_msg(msg.clone(), theme.error),
             PageState::Ready => {
                 let weak = cx.entity().downgrade();

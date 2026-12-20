@@ -228,49 +228,49 @@ pub fn menus(s: &State) -> Vec<Top> {
     };
     let mut view = vec![
         sub(
-            "Panel derecho",
+            folio_i18n::tr_static!("shell-menu-right-panel"),
             vec![
-                panel("Esquema", 0, Box::new(PanelOutline)),
-                panel("Historial", crate::side_screens::TAB_HISTORY, Box::new(PanelHistory)),
-                panel("Enlaces", crate::links_view::TAB_LINKS, Box::new(PanelLinks)),
-                panel("Grafo", crate::graph_panel::TAB_GRAPH, Box::new(PanelGraph)),
+                panel(folio_i18n::tr_static!("shell-menu-outline"), 0, Box::new(PanelOutline)),
+                panel(folio_i18n::tr_static!("shell-menu-history"), crate::side_screens::TAB_HISTORY, Box::new(PanelHistory)),
+                panel(folio_i18n::tr_static!("shell-menu-links"), crate::links_view::TAB_LINKS, Box::new(PanelLinks)),
+                panel(folio_i18n::tr_static!("shell-menu-graph"), crate::graph_panel::TAB_GRAPH, Box::new(PanelGraph)),
             ],
         ),
         Entry::Sep,
         sub(
-            "Tema",
+            folio_i18n::tr_static!("shell-menu-theme"),
             vec![
-                it("Como el sistema", ThemeSystem).checked(s.theme == AppearancePref::System),
-                it("Claro", ThemeLight).checked(s.theme == AppearancePref::Light),
-                it("Oscuro", ThemeDark).checked(s.theme == AppearancePref::Dark),
+                it(folio_i18n::tr_static!("shell-menu-like-the-system"), ThemeSystem).checked(s.theme == AppearancePref::System),
+                it(folio_i18n::tr_static!("shell-menu-light"), ThemeLight).checked(s.theme == AppearancePref::Light),
+                it(folio_i18n::tr_static!("shell-menu-dark"), ThemeDark).checked(s.theme == AppearancePref::Dark),
             ],
         ),
         Entry::Sep,
-        it("Modo zen", crate::app::ToggleZen).checked(s.zen).off(!s.page && !s.zen),
+        it(folio_i18n::tr_static!("shell-menu-zen-mode"), crate::app::ToggleZen).checked(s.zen).off(!s.page && !s.zen),
     ];
     if s.mac {
-        view.push(it("Pantalla completa", ToggleFullScreen));
+        view.push(it(folio_i18n::tr_static!("shell-menu-full-screen"), ToggleFullScreen));
     }
     let meeting = match &s.meeting {
         Some(m) => vec![
-            if m.paused { it("Reanudar grabación", ResumeMeeting) } else { it("Pausar grabación", PauseMeeting) },
-            it("Añadir marcador", crate::meetings_glue::AddMeetingBookmark),
+            if m.paused { it(folio_i18n::tr_static!("shell-menu-resume-recording"), ResumeMeeting) } else { it(folio_i18n::tr_static!("shell-menu-pause-recording"), PauseMeeting) },
+            it(folio_i18n::tr_static!("shell-menu-add-marker"), crate::meetings_glue::AddMeetingBookmark),
             match m.mic_muted {
-                Some(true) => it("Activar el micrófono", ToggleMicMute),
-                _ => it("Silenciar micrófono", ToggleMicMute).off(m.mic_muted.is_none()),
+                Some(true) => it(folio_i18n::tr_static!("shell-menu-unmute-microphone"), ToggleMicMute),
+                _ => it(folio_i18n::tr_static!("shell-menu-mute-microphone"), ToggleMicMute).off(m.mic_muted.is_none()),
             },
             Entry::Sep,
-            it("Mostrar la ventana flotante", ShowMeetingPopup).off(m.popup),
-            it("Ir a la página de la reunión", OpenMeetingPage),
+            it(folio_i18n::tr_static!("shell-menu-show-floating-window"), ShowMeetingPopup).off(m.popup),
+            it(folio_i18n::tr_static!("shell-menu-go-to-the-meeting-page"), OpenMeetingPage),
             Entry::Sep,
-            it("Detener", StopMeeting),
+            it(folio_i18n::tr_static!("shell-menu-stop"), StopMeeting),
         ],
         None => vec![
-            it("Grabar reunión", RecordMeeting).off(nb || s.meeting_busy),
+            it(folio_i18n::tr_static!("shell-menu-record-meeting"), RecordMeeting).off(nb || s.meeting_busy),
             Entry::Sep,
-            it("Pausar grabación", PauseMeeting).off(true),
-            it("Añadir marcador", crate::meetings_glue::AddMeetingBookmark).off(true),
-            it("Detener", StopMeeting).off(true),
+            it(folio_i18n::tr_static!("shell-menu-pause-recording"), PauseMeeting).off(true),
+            it(folio_i18n::tr_static!("shell-menu-add-marker"), crate::meetings_glue::AddMeetingBookmark).off(true),
+            it(folio_i18n::tr_static!("shell-menu-stop"), StopMeeting).off(true),
         ],
     };
     vec![
@@ -278,101 +278,101 @@ pub fn menus(s: &State) -> Vec<Top> {
             name: "Folio",
             mac_only: true,
             entries: vec![
-                it("Acerca de Folio", About),
-                it("Buscar actualizaciones…", CheckUpdates),
+                it(folio_i18n::tr_static!("shell-menu-about-folio"), About),
+                it(folio_i18n::tr_static!("shell-menu-check-for-updates"), CheckUpdates),
                 Entry::Sep,
-                it("Ajustes…", crate::lock::OpenSettings),
+                it(folio_i18n::tr_static!("shell-menu-settings"), crate::lock::OpenSettings),
                 Entry::Sep,
                 Entry::Services,
                 Entry::Sep,
-                it("Ocultar Folio", Hide),
-                it("Ocultar otras", HideOthers),
-                it("Mostrar todo", ShowAll),
+                it(folio_i18n::tr_static!("shell-menu-hide-folio"), Hide),
+                it(folio_i18n::tr_static!("shell-menu-hide-others"), HideOthers),
+                it(folio_i18n::tr_static!("shell-menu-show-all"), ShowAll),
                 Entry::Sep,
-                it("Salir de Folio", Quit),
+                it(folio_i18n::tr_static!("shell-menu-quit-folio"), Quit),
             ],
         },
         Top {
-            name: "Archivo",
+            name: folio_i18n::tr_static!("shell-menu-file"),
             mac_only: false,
             entries: vec![
-                it("Nueva página", crate::app::NewPage).off(nb),
-                it("Captura rápida", crate::capture::QuickTask).off(nb),
+                it(folio_i18n::tr_static!("shell-menu-new-page"), crate::app::NewPage).off(nb),
+                it(folio_i18n::tr_static!("shell-menu-quick-capture"), crate::capture::QuickTask).off(nb),
                 Entry::Sep,
-                it("Nueva libreta…", NewNotebook),
-                sub("Cambiar de libreta", notebooks),
+                it(folio_i18n::tr_static!("shell-menu-new-notebook"), NewNotebook),
+                sub(folio_i18n::tr_static!("shell-menu-switch-notebook"), notebooks),
                 Entry::Sep,
                 sub(
-                    "Importar",
+                    folio_i18n::tr_static!("shell-menu-import"),
                     vec![
-                        it("Páginas a esta libreta…", ImportPages).off(nb),
-                        it("Libreta nueva (Notion, OneNote, Obsidian…)…", ImportNotebook),
-                        it("Copia de seguridad (.foliobackup)…", RestoreBackup),
+                        it(folio_i18n::tr_static!("shell-menu-pages-into-this-notebook"), ImportPages).off(nb),
+                        it(folio_i18n::tr_static!("shell-menu-new-notebook-notion-onenote-obsidian"), ImportNotebook),
+                        it(folio_i18n::tr_static!("shell-menu-backup-foliobackup"), RestoreBackup),
                     ],
                 ),
-                it("Exportar página…", ExportPage).off(!s.page || nb),
-                it("Hacer copia de seguridad ahora", BackupNow).off(nb),
+                it(folio_i18n::tr_static!("shell-menu-export-page"), ExportPage).off(!s.page || nb),
+                it(folio_i18n::tr_static!("shell-menu-back-up-now"), BackupNow).off(nb),
                 Entry::Sep,
-                it("Cerrar pestaña", crate::app::CloseTab).off(!s.tab),
-                it("Bloquear libreta", crate::lock::LockNow).off(!s.can_lock),
+                it(folio_i18n::tr_static!("shell-menu-close-tab"), crate::app::CloseTab).off(!s.tab),
+                it(folio_i18n::tr_static!("shell-menu-lock-notebook"), crate::lock::LockNow).off(!s.can_lock),
             ],
         },
         Top {
-            name: "Edición",
+            name: folio_i18n::tr_static!("shell-menu-edit"),
             mac_only: false,
             entries: vec![
-                it("Deshacer", crate::page::Undo).os(OsAction::Undo),
-                it("Rehacer", crate::page::Redo).os(OsAction::Redo),
+                it(folio_i18n::tr_static!("shell-menu-undo"), crate::page::Undo).os(OsAction::Undo),
+                it(folio_i18n::tr_static!("shell-menu-redo"), crate::page::Redo).os(OsAction::Redo),
                 Entry::Sep,
-                it("Cortar", crate::editor::Cut).os(OsAction::Cut),
-                it("Copiar", crate::editor::Copy).os(OsAction::Copy),
-                it("Pegar", crate::editor::Paste).os(OsAction::Paste),
-                it("Seleccionar todo", crate::editor::SelectAll).os(OsAction::SelectAll),
+                it(folio_i18n::tr_static!("shell-menu-cut"), crate::editor::Cut).os(OsAction::Cut),
+                it(folio_i18n::tr_static!("shell-menu-copy"), crate::editor::Copy).os(OsAction::Copy),
+                it(folio_i18n::tr_static!("shell-menu-paste"), crate::editor::Paste).os(OsAction::Paste),
+                it(folio_i18n::tr_static!("shell-menu-select-all"), crate::editor::SelectAll).os(OsAction::SelectAll),
                 Entry::Sep,
-                it("Buscar en Folio", crate::app::OpenSearch).off(nb),
+                it(folio_i18n::tr_static!("shell-menu-search-folio"), crate::app::OpenSearch).off(nb),
             ],
         },
-        Top { name: "Ver", mac_only: false, entries: view },
+        Top { name: folio_i18n::tr_static!("shell-menu-view"), mac_only: false, entries: view },
         Top {
-            name: "Ir",
+            name: folio_i18n::tr_static!("shell-menu-go"),
             mac_only: false,
             entries: vec![
-                it("Atrás", crate::app::NavBack).off(!s.back),
-                it("Adelante", crate::app::NavForward).off(!s.forward),
+                it(folio_i18n::tr_static!("shell-menu-back"), crate::app::NavBack).off(!s.back),
+                it(folio_i18n::tr_static!("shell-menu-forward"), crate::app::NavForward).off(!s.forward),
                 Entry::Sep,
-                it("Inicio", GoHome).off(nb),
-                it("Tareas", GoTasks).off(nb),
-                it("Calendario", GoCalendar).off(nb),
-                it("Reuniones", GoMeetings).off(nb),
+                it(folio_i18n::tr_static!("shell-menu-home"), GoHome).off(nb),
+                it(folio_i18n::tr_static!("shell-menu-tasks"), GoTasks).off(nb),
+                it(folio_i18n::tr_static!("shell-menu-calendar"), GoCalendar).off(nb),
+                it(folio_i18n::tr_static!("shell-menu-meetings"), GoMeetings).off(nb),
                 Entry::Sep,
-                it("Pestaña siguiente", crate::app::NextTab).off(!s.tab),
-                it("Pestaña anterior", crate::app::PrevTab).off(!s.tab),
+                it(folio_i18n::tr_static!("shell-menu-next-tab"), crate::app::NextTab).off(!s.tab),
+                it(folio_i18n::tr_static!("shell-menu-previous-tab"), crate::app::PrevTab).off(!s.tab),
                 Entry::Sep,
-                it("Preguntar a Quill", crate::app::ToggleQuill).off(nb),
+                it(folio_i18n::tr_static!("shell-menu-ask-quill"), crate::app::ToggleQuill).off(nb),
             ],
         },
-        Top { name: "Reunión", mac_only: false, entries: meeting },
+        Top { name: folio_i18n::tr_static!("shell-menu-meeting"), mac_only: false, entries: meeting },
         Top {
-            name: "Ventana",
+            name: folio_i18n::tr_static!("shell-menu-window"),
             mac_only: true,
             entries: vec![
-                it("Minimizar", Minimize),
-                it("Zoom", Zoom),
+                it(folio_i18n::tr_static!("shell-menu-minimize"), Minimize),
+                it(folio_i18n::tr_static!("shell-menu-zoom"), Zoom),
                 Entry::Sep,
-                it("Ventana flotante de la reunión", ShowMeetingPopup).off(s.meeting.as_ref().is_none_or(|m| m.popup)),
+                it(folio_i18n::tr_static!("shell-menu-meeting-floating-window"), ShowMeetingPopup).off(s.meeting.as_ref().is_none_or(|m| m.popup)),
                 Entry::Sep,
-                it("Traer todo al frente", BringAllToFront),
+                it(folio_i18n::tr_static!("shell-menu-bring-all-to-front"), BringAllToFront),
             ],
         },
         Top {
-            name: "Ayuda",
+            name: folio_i18n::tr_static!("shell-menu-help"),
             mac_only: false,
             entries: vec![
-                it("Notas de las versiones", ReleaseNotes),
+                it(folio_i18n::tr_static!("shell-menu-release-notes"), ReleaseNotes),
                 Entry::Sep,
-                it("Informar de un fallo…", ReportBug),
-                it("Pedir una función…", RequestFeature),
-                it("Abrir la carpeta de registros", OpenLogs),
+                it(folio_i18n::tr_static!("shell-menu-report-a-bug"), ReportBug),
+                it(folio_i18n::tr_static!("shell-menu-request-a-feature"), RequestFeature),
+                it(folio_i18n::tr_static!("shell-menu-open-logs-folder"), OpenLogs),
             ],
         },
     ]
@@ -383,11 +383,11 @@ pub fn hamburger(s: &State) -> Vec<Entry> {
     let mut out: Vec<Entry> = menus(s).into_iter().filter(|t| !t.mac_only).map(|t| Entry::Sub(t.name.into(), t.entries)).collect();
     out.extend([
         Entry::Sep,
-        it("Ajustes…", crate::lock::OpenSettings),
-        it("Buscar actualizaciones…", CheckUpdates),
-        it("Acerca de Folio", About),
+        it(folio_i18n::tr_static!("shell-menu-settings"), crate::lock::OpenSettings),
+        it(folio_i18n::tr_static!("shell-menu-check-for-updates"), CheckUpdates),
+        it(folio_i18n::tr_static!("shell-menu-about-folio"), About),
         Entry::Sep,
-        it("Salir de Folio", Quit),
+        it(folio_i18n::tr_static!("shell-menu-quit-folio"), Quit),
     ]);
     out
 }
@@ -395,10 +395,10 @@ pub fn hamburger(s: &State) -> Vec<Entry> {
 /// The Dock menu of macOS.
 pub fn dock(s: &State) -> Vec<Entry> {
     vec![
-        it("Nueva página", crate::app::NewPage),
-        it("Captura rápida", crate::capture::QuickTask),
-        if s.meeting.is_some() { it("Detener la reunión", StopMeeting) } else { it("Grabar reunión", RecordMeeting) },
-        it("Preguntar a Quill", crate::app::ToggleQuill),
+        it(folio_i18n::tr_static!("shell-menu-new-page"), crate::app::NewPage),
+        it(folio_i18n::tr_static!("shell-menu-quick-capture"), crate::capture::QuickTask),
+        if s.meeting.is_some() { it(folio_i18n::tr_static!("shell-menu-stop-meeting"), StopMeeting) } else { it(folio_i18n::tr_static!("shell-menu-record-meeting"), RecordMeeting) },
+        it(folio_i18n::tr_static!("shell-menu-ask-quill"), crate::app::ToggleQuill),
     ]
 }
 
@@ -468,7 +468,7 @@ pub struct AppMenu {
     /// When a click outside closed it: the click on «≡» that closes it must not open it again.
     pub(crate) dismissed: Option<Instant>,
     /// macOS: the state the menu bar shows, and the notebook it listed the notebooks for.
-    shown: Option<State>,
+    pub(crate) shown: Option<State>,
     listed_for: Option<(Option<String>, SharedString)>,
 }
 
@@ -583,7 +583,7 @@ impl FolioApp {
 fn to_os(e: Entry) -> gpui::MenuItem {
     match e {
         Entry::Sep => gpui::MenuItem::separator(),
-        Entry::Services => gpui::MenuItem::os_submenu("Servicios", SystemMenuType::Services),
+        Entry::Services => gpui::MenuItem::os_submenu(folio_i18n::tr!("shell-menu-services"), SystemMenuType::Services),
         Entry::Sub(label, entries) => gpui::MenuItem::submenu(gpui::Menu::new(label).items(entries.into_iter().map(to_os))),
         Entry::Item(i) => gpui::MenuItem::Action { name: i.label, action: i.action, os_action: i.os, checked: i.checked, disabled: i.disabled },
     }
@@ -692,7 +692,7 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
                 let _ = std::fs::create_dir_all(&logs);
                 crate::kinds::open_path(cx, &logs);
             }
-            None => app.toast_info("Esta ejecución no tiene carpeta de datos, así que no lleva registro.", cx),
+            None => app.toast_info(folio_i18n::tr!("shell-menu-no-data-folder"), cx),
         }
     } else if on!(About) {
         app.open_update_settings(cx);

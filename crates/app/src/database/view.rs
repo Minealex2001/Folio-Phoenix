@@ -4,6 +4,7 @@
 //! encoded, and sent to the page as [`DbEvent::Write`], which writes the block (one undo step).
 //! The page sends the block's text back with [`DatabaseView::set_source`] (after an undo too).
 
+use folio_i18n::tr;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -27,7 +28,7 @@ use super::ui;
 pub enum DbEvent {
     /// The new text of the block (one undo step).
     Write(String),
-    /// "Pantalla completa" (`true`) or "Volver a la página" (`false`).
+    /// &tr!("editor-db-ui-full-screen") (`true`) or &tr!("editor-db-ui-back-to-the-page") (`false`).
     Fullscreen(bool),
     /// A link to a page in a cell (`folio://open/<id>`) was opened.
     OpenPage { page_id: String, block: Option<String>, new_tab: bool },
@@ -176,7 +177,7 @@ fn now_ctx() -> Ctx {
 impl DatabaseView {
     pub fn new(text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _ = window;
-        let search = cx.new(|cx| TextField::plain("db-search", "Buscar en la vista", cx).icon(IconName::Search).max_chars(200));
+        let search = cx.new(|cx| TextField::plain("db-search", &tr!("editor-db-ui-search-in-view"), cx).icon(IconName::Search).max_chars(200));
         let sub = cx.subscribe(&search, |this: &mut Self, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Changed => {
                 this.search_text = f.read(cx).value().to_string();
@@ -645,7 +646,7 @@ impl DatabaseView {
             }))
         });
         let full = self.full;
-        let (label, icon) = if full { ("Volver a la página", IconName::ArrowLeft) } else { ("Pantalla completa", IconName::Maximize2) };
+        let (label, icon) = if full { (tr!("editor-db-ui-back-to-the-page"), IconName::ArrowLeft) } else { (tr!("editor-db-ui-full-screen"), IconName::Maximize2) };
         div()
             .flex()
             .items_center()
@@ -676,7 +677,7 @@ impl DatabaseView {
             .when(locked, |d| d.opacity(0.5).cursor_default())
         };
         let rows = folio_core::database::view_rows(db, view, self.ctx, &self.search_text).len();
-        let count = if rows == db.rows.len() { format!("{rows} filas") } else { format!("{rows} de {} filas", db.rows.len()) };
+        let count = if rows == db.rows.len() { tr!("editor-db-ui-rows-count", count = rows as i64) } else { tr!("editor-db-ui-rows-of", shown = rows as i64, total = db.rows.len() as i64) };
         // A narrow page wraps the toolbar instead of cutting its last buttons.
         div()
             .flex()
@@ -685,14 +686,14 @@ impl DatabaseView {
             .gap(t.space_1)
             .pb(t.space_2)
             .child(div().w(px(200.)).flex_none().text_size(t.text_sm).child(self.search.clone()))
-            .child(pop_btn("db-filter", IconName::Filter, if n_filter > 0 { format!("Filtro ({n_filter})") } else { "Filtro".into() }, n_filter > 0, Pop::Filter))
-            .child(pop_btn("db-sort", IconName::ArrowDown, if n_sort > 0 { format!("Orden ({n_sort})") } else { "Ordenar".into() }, n_sort > 0, Pop::Sort))
-            .child(pop_btn("db-visible", IconName::Eye, if hidden > 0 { format!("Propiedades ({hidden} ocultas)") } else { "Propiedades".into() }, hidden > 0, Pop::Visible))
-            .child(pop_btn("db-view-opts", IconName::SlidersHorizontal, "Vista".into(), false, Pop::ViewMenu))
+            .child(pop_btn("db-filter", IconName::Filter, if n_filter > 0 { tr!("editor-db-ui-filter-n", n = n_filter as i64) } else { tr!("editor-db-ui-filter").into() }, n_filter > 0, Pop::Filter))
+            .child(pop_btn("db-sort", IconName::ArrowDown, if n_sort > 0 { tr!("editor-db-ui-sort-n", n = n_sort as i64) } else { tr!("editor-db-ui-sort").into() }, n_sort > 0, Pop::Sort))
+            .child(pop_btn("db-visible", IconName::Eye, if hidden > 0 { tr!("editor-db-ui-props-hidden", n = hidden as i64) } else { tr!("editor-db-ui-properties").into() }, hidden > 0, Pop::Visible))
+            .child(pop_btn("db-view-opts", IconName::SlidersHorizontal, tr!("editor-db-ui-view").into(), false, Pop::ViewMenu))
             .child(div().flex_1())
             .child(div().text_size(t.text_xs).text_color(t.text_faint).pr(t.space_1).child(SharedString::from(count)))
             .child(
-                ui::tool(t, "db-lock", if locked { IconName::Lock } else { IconName::Pencil }, Some(if locked { "Bloqueada" } else { "Editable" }.into()), locked).on_click(cx.listener(|this, _, _, cx| {
+                ui::tool(t, "db-lock", if locked { IconName::Lock } else { IconName::Pencil }, Some(if locked { tr!("editor-db-ui-locked") } else { tr!("editor-db-ui-editable") }.into()), locked).on_click(cx.listener(|this, _, _, cx| {
                     this.commit_edit(cx);
                     this.close_pop(cx);
                     this.change(cx, |db| {
@@ -720,7 +721,7 @@ impl DatabaseView {
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
                         .child(Icon::new(IconName::Plus).size(t.icon_sm).color(t.on_accent))
-                        .child("Nueva")
+                        .child(tr!("editor-db-ui-new"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             if let Some(id) = this.add_row(None, this.defaults_for_view(), cx) {
                                 this.after_add(&id, window, cx);
@@ -748,7 +749,7 @@ impl DatabaseView {
         out
     }
 
-    /// After "Nueva": the table edits the title; other views open the row.
+    /// After &tr!("editor-db-ui-new"): the table edits the title; other views open the row.
     pub(super) fn after_add(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let ty = self.active().ty;
         if ty == ViewType::Table {
@@ -781,7 +782,7 @@ impl DatabaseView {
             .font_family(t.mono.clone())
             .text_size(t.text_xs)
             .text_color(t.text_secondary)
-            .child(div().flex_none().child(SharedString::from(if shown.trim().is_empty() { "(vacío)".to_string() } else { shown })));
+            .child(div().flex_none().child(SharedString::from(if shown.trim().is_empty() { tr!("editor-db-ui-empty-value") } else { shown })));
         div()
             .id("db-unreadable")
             .w_full()
@@ -795,10 +796,10 @@ impl DatabaseView {
             .border_color(t.warning_border)
             .bg(t.warning_soft)
             .text_size(t.text_sm)
-            .child(div().flex().items_center().gap(t.space_2).text_color(t.text_strong).child(Icon::new(IconName::TriangleAlert).size(t.icon_md).color(t.warning)).child("No se pudo leer esta base de datos"))
-            .child(div().text_color(t.text_secondary).child(format!("Sus datos se conservan tal cual (abajo, el texto guardado en el bloque). Puedes empezar una base de datos nueva en su lugar ({} lo deshace).", crate::wording::shortcut("Mod+Z"))))
+            .child(div().flex().items_center().gap(t.space_2).text_color(t.text_strong).child(Icon::new(IconName::TriangleAlert).size(t.icon_md).color(t.warning)).child(tr!("editor-db-ui-couldnt-read-this-database")))
+            .child(div().text_color(t.text_secondary).child(tr!("editor-db-ui-unreadable-detail", shortcut = crate::wording::shortcut("Mod+Z"))))
             .child(source)
-            .child(div().flex().child(ui::tool(t, "db-reset", IconName::RefreshCw, Some("Empezar de nuevo".into()), true).on_click(cx.listener(|this, _, _, cx| {
+            .child(div().flex().child(ui::tool(t, "db-reset", IconName::RefreshCw, Some(tr!("editor-db-ui-start-over").into()), true).on_click(cx.listener(|this, _, _, cx| {
                 let text = Database::empty().encode();
                 this.source = text.clone();
                 this.db = Some(Database::empty());

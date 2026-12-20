@@ -290,9 +290,10 @@ fn approve(shared: &Shared, client: &ClientInfo) -> bool {
     ok
 }
 
+/// What the client (and its model) reads: in English, like every tool answer.
 fn denied_message(client: &ClientInfo) -> String {
-    let who = if client.name.is_empty() { "esta app".to_string() } else { format!("«{}»", client.name) };
-    format!("El usuario de Folio no ha permitido que {who} use esta libreta. Apruébalo en Folio y vuelve a intentarlo.")
+    let who = if client.name.is_empty() { "this app".to_string() } else { format!("\"{}\"", client.name) };
+    format!("The Folio user has not allowed {who} to use this notebook. Approve it in Folio and try again.")
 }
 
 fn tool_json(t: &ToolDescriptor, with_title: bool) -> Value {

@@ -388,7 +388,7 @@ impl CopilotAcp {
     }
 
     fn cli(&self) -> Result<PathBuf, LlmError> {
-        self.cli.clone().or_else(find_cli).ok_or_else(|| LlmError::new(ErrorKind::Engine, NOT_INSTALLED))
+        self.cli.clone().or_else(find_cli).ok_or_else(|| LlmError::new(ErrorKind::Engine, not_installed()))
     }
 
     fn start(&self) -> Result<Session, LlmError> {
@@ -430,9 +430,12 @@ pub const USER_FOLIO_SERVER: &str = "folio";
 /// What the model picker offers when Copilot lists none: Copilot's own choice (its default or «auto»).
 pub const DEFAULT_MODEL: &str = "default";
 
-const NOT_INSTALLED: &str =
-    "No encuentro GitHub Copilot CLI en este equipo. Instálalo y vuelve a intentarlo.";
-const NOT_SIGNED_IN: &str = "GitHub Copilot no tiene la sesión iniciada en este equipo. Inicia sesión en Ajustes › Quill.";
+fn not_installed() -> String {
+    folio_i18n::tr!("net-llm-copilot-not-installed")
+}
+fn not_signed_in() -> String {
+    folio_i18n::tr!("net-llm-copilot-not-signed-in")
+}
 
 impl ChatProvider for CopilotAcp {
     fn kind(&self) -> ProviderKind {
@@ -450,7 +453,7 @@ impl ChatProvider for CopilotAcp {
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
         if !req.tools.is_empty() {
             // Quill asks again without its tools (see the module docs).
-            return Err(LlmError::new(ErrorKind::ToolsUnsupported, "Copilot responde sin las herramientas de Quill."));
+            return Err(LlmError::new(ErrorKind::ToolsUnsupported, folio_i18n::tr!("net-llm-copilot-no-tools")));
         }
         if cancel.is_cancelled() {
             return Err(LlmError::cancelled());
@@ -484,7 +487,7 @@ impl ChatProvider for CopilotAcp {
         }
         match reason {
             "cancelled" => Err(LlmError::cancelled()),
-            "refusal" => Err(LlmError::new(ErrorKind::BadRequest, "GitHub Copilot no quiso responder a esta pregunta.").with_detail("stopReason refusal")),
+            "refusal" => Err(LlmError::new(ErrorKind::BadRequest, folio_i18n::tr!("net-llm-copilot-refused")).with_detail("stopReason refusal")),
             _ => Ok(ChatDone { ttft_ms: ttft, truncated: matches!(reason, "max_tokens" | "max_turn_requests"), ..Default::default() }),
         }
     }
@@ -682,21 +685,23 @@ pub fn flatten(messages: &[Message]) -> String {
         }
         match m.role {
             Role::System => sys.push(text.to_string()),
-            Role::User => turns.push(format!("Usuario:\n{text}")),
+            Role::User => turns.push(format!("{}:\n{text}", folio_i18n::tr!("net-llm-acp-user"))),
             Role::Assistant => turns.push(format!("Quill:\n{text}")),
-            Role::Tool => turns.push(format!("Resultado de una herramienta:\n{text}")),
+            Role::Tool => turns.push(format!("{}:\n{text}", folio_i18n::tr!("net-llm-acp-tool-result"))),
         }
     }
     let mut out = String::new();
     if !sys.is_empty() {
-        out.push_str("<instrucciones>\n");
+        let tag = folio_i18n::tr!("net-llm-acp-tag-instructions");
+        out.push_str(&format!("<{tag}>\n"));
         out.push_str(&sys.join("\n\n"));
-        out.push_str("\n</instrucciones>\n\nResponde como Quill, solo con lo que piden estas instrucciones y sin usar herramientas.\n\n");
+        out.push_str(&format!("\n</{tag}>\n\n{}\n\n", folio_i18n::tr!("net-llm-acp-answer-as-quill")));
     }
     if turns.len() > 1 {
-        out.push_str("<conversacion>\n");
+        let tag = folio_i18n::tr!("net-llm-acp-tag-conversation");
+        out.push_str(&format!("<{tag}>\n"));
         out.push_str(&turns[..turns.len() - 1].join("\n\n"));
-        out.push_str("\n</conversacion>\n\n");
+        out.push_str(&format!("\n</{tag}>\n\n"));
     }
     if let Some(last) = turns.last() {
         out.push_str(last);
@@ -736,7 +741,7 @@ fn spawn_retrying(cmd: &mut Command) -> std::io::Result<std::process::Child> {
 
 impl Session {
     fn start(cli: &Path, args: &[String], host: Option<&str>, timeout: Duration) -> Result<Self, LlmError> {
-        let cwd = tempfile::Builder::new().prefix("folio-copilot-").tempdir().map_err(|e| LlmError::new(ErrorKind::Engine, "No se pudo preparar una carpeta temporal para Copilot.").with_detail(format!("temp dir: {e}")))?;
+        let cwd = tempfile::Builder::new().prefix("folio-copilot-").tempdir().map_err(|e| LlmError::new(ErrorKind::Engine, folio_i18n::tr!("net-llm-copilot-tempdir")).with_detail(format!("temp dir: {e}")))?;
         let mut cmd = command(cli, args);
         if let Some(h) = host {
             // the user's GitHub Enterprise Cloud (data residency), for this process only
@@ -749,8 +754,8 @@ impl Session {
             .map_err(|e| {
                 folio_log::warn("llm: could not start GitHub Copilot CLI", &[("cli", cli.into()), ("error", folio_log::err(&e))]);
                 match e.kind() {
-                    std::io::ErrorKind::NotFound => LlmError::new(ErrorKind::Engine, NOT_INSTALLED).with_detail(format!("starting {}: {e}", cli.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
-                    _ => LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI.").with_detail(format!("starting the CLI: {e}")),
+                    std::io::ErrorKind::NotFound => LlmError::new(ErrorKind::Engine, not_installed()).with_detail(format!("starting {}: {e}", cli.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
+                    _ => LlmError::new(ErrorKind::Engine, folio_i18n::tr!("net-llm-copilot-cannot-open")).with_detail(format!("starting the CLI: {e}")),
                 }
             })?;
         folio_log::info(
@@ -787,7 +792,7 @@ impl Session {
                 }
             });
         }
-        let stdout = child.stdout.take().ok_or_else(|| LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI.").with_detail("process has no stdout"))?;
+        let stdout = child.stdout.take().ok_or_else(|| LlmError::new(ErrorKind::Engine, folio_i18n::tr!("net-llm-copilot-cannot-open")).with_detail("process has no stdout"))?;
         let stdin = child.stdin.take();
         let (tx, lines) = channel();
         std::thread::Builder::new()
@@ -800,7 +805,7 @@ impl Session {
                     }
                 }
             })
-            .map_err(|e| LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI.").with_detail(format!("could not create reader thread: {e}")))?;
+            .map_err(|e| LlmError::new(ErrorKind::Engine, folio_i18n::tr!("net-llm-copilot-cannot-open")).with_detail(format!("could not create reader thread: {e}")))?;
         let mut s = Self { child, stdin, lines, next_id: 0, timeout, cwd, tools: None, titles: HashMap::new(), stderr_tail };
         let cancel = CancelToken::new();
         let init = json!({
@@ -853,7 +858,7 @@ impl Session {
         line.push('\n');
         match stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush()) {
             Ok(()) => Ok(()),
-            Err(e) => Err(self.gone(&format!("escribir en el CLI: {e}"))),
+            Err(e) => Err(self.gone(&format!("writing to the CLI: {e}"))),
         }
     }
 
@@ -888,11 +893,11 @@ impl Session {
                     }
                     if idle.elapsed() > self.timeout {
                         folio_log::warn("llm: GitHub Copilot not responding", &[("pid", self.child.id().into()), ("method", folio_log::text(method)), ("wait_s", self.timeout.as_secs().into())]);
-                        return Err(LlmError::new(ErrorKind::Network, "GitHub Copilot tardó demasiado en responder.").with_detail(format!("no CLI messages in {} s waiting for the reply to {method}", self.timeout.as_secs())));
+                        return Err(LlmError::new(ErrorKind::Network, folio_i18n::tr!("net-llm-copilot-slow")).with_detail(format!("no CLI messages in {} s waiting for the reply to {method}", self.timeout.as_secs())));
                     }
                     continue;
                 }
-                Err(RecvTimeoutError::Disconnected) => return Err(self.gone(&format!("la salida del CLI se cerró esperando {method}"))),
+                Err(RecvTimeoutError::Disconnected) => return Err(self.gone(&format!("the CLI output closed while waiting for {method}"))),
             };
             idle = Instant::now();
             let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { continue };
@@ -911,7 +916,7 @@ impl Session {
                         let outcome = self.permission(msg.get("params").unwrap_or(&Value::Null), cancel);
                         json!({ "jsonrpc": "2.0", "id": rid, "result": { "outcome": outcome } })
                     } else {
-                        json!({ "jsonrpc": "2.0", "id": rid, "error": { "code": -32601, "message": "Folio no ofrece este método" } })
+                        json!({ "jsonrpc": "2.0", "id": rid, "error": { "code": -32601, "message": "Folio does not offer this method" } })
                     };
                     self.send(&reply)?;
                 }
@@ -1025,20 +1030,20 @@ impl Drop for Session {
 }
 
 /// What to tell the user when the CLI ended before answering, from its exit code and its last stderr lines.
-fn why_it_ended(code: Option<i32>, stderr_tail: &[String]) -> &'static str {
+fn why_it_ended(code: Option<i32>, stderr_tail: &[String]) -> String {
     let tail = stderr_tail.join("\n").to_ascii_lowercase();
     let node = tail.contains("node") && ["no such file", "not found", "require", "version", "unsupported"].iter().any(|k| tail.contains(k));
     if code == Some(127) || node {
-        return "GitHub Copilot CLI no pudo arrancar: no encuentra Node.js 22 o posterior. Instala Node.js o instala Copilot CLI con Homebrew («brew install --cask copilot-cli») y vuelve a intentarlo.";
+        return folio_i18n::tr!("net-llm-copilot-no-node");
     }
     if ["unknown option", "unknown argument", "unrecognized option", "unexpected argument"].iter().any(|k| tail.contains(k)) {
-        return "Tu Copilot CLI es demasiado antiguo para Folio. Actualízalo y vuelve a intentarlo.";
+        return folio_i18n::tr!("net-llm-copilot-too-old");
     }
-    "GitHub Copilot CLI se cerró sin responder."
+    folio_i18n::tr!("net-llm-copilot-closed")
 }
 
 fn garbled(why: &str) -> LlmError {
-    LlmError::new(ErrorKind::Server, "GitHub Copilot respondió algo que Folio no entiende.").with_detail(why)
+    LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-copilot-garbled")).with_detail(why)
 }
 
 /// Whether a line of the CLI's stderr may go to the log: `Some(true)` as a warning (it looks like an error),
@@ -1069,15 +1074,15 @@ fn rpc_error(e: &Value, method: &str) -> LlmError {
 
 fn rpc_kind(code: i64, msg: &str) -> LlmError {
     if code == -32000 || msg.contains("auth") || msg.contains("login") || msg.contains("sign in") {
-        return LlmError::new(ErrorKind::Auth, NOT_SIGNED_IN);
+        return LlmError::new(ErrorKind::Auth, not_signed_in());
     }
     if msg.contains("rate") || msg.contains("quota") || msg.contains("limit") {
-        return LlmError::new(ErrorKind::RateLimit, "GitHub Copilot pide esperar: se llegó al límite de uso de tu cuenta.");
+        return LlmError::new(ErrorKind::RateLimit, folio_i18n::tr!("net-llm-copilot-rate-limit"));
     }
     if msg.contains("model") {
-        return LlmError::new(ErrorKind::ModelNotFound, "GitHub Copilot no ofrece ese modelo a tu cuenta.");
+        return LlmError::new(ErrorKind::ModelNotFound, folio_i18n::tr!("net-llm-copilot-no-model"));
     }
-    LlmError::new(ErrorKind::Server, "GitHub Copilot devolvió un error.")
+    LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-copilot-error"))
 }
 
 #[cfg(test)]

@@ -29,6 +29,7 @@
 //! result in a `canvas` block of a page named after the file; the Markdown export (`export.rs`)
 //! writes each canvas block as a `.canvas` next to its page with [`to_json_canvas`].
 
+use folio_i18n::tr;
 use anyhow::{Context, Result, bail};
 use folio_core::canvas::{self as cv, CanvasData, ColorChoice, Edge, EdgeStyle, Node, NodeType, Rect, Side};
 use serde_json::{Map, Value, json};
@@ -86,8 +87,8 @@ const EDGE_KEYS: &[&str] = &["id", "fromNode", "toNode", "fromSide", "toSide", "
 
 /// Read a `.canvas` file. `resolve_file` answers for each `file` node's path.
 pub fn from_json_canvas(src: &str, resolve_file: &dyn Fn(&str) -> Resolved) -> Result<Imported> {
-    let v: Value = serde_json::from_str(src).context("el fichero .canvas no es JSON")?;
-    let Some(o) = v.as_object() else { bail!("el fichero .canvas no es un objeto JSON") };
+    let v: Value = serde_json::from_str(src).context(tr!("store-import-err-canvas-json"))?;
+    let Some(o) = v.as_object() else { bail!("{}", tr!("store-import-err-canvas-object")) };
     let list = |k: &str| o.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut d = CanvasData::default();
     let mut missing = Vec::new();
@@ -218,7 +219,7 @@ pub fn is_folio_export(src: &str) -> bool {
 /// Write a Folio canvas as JSON Canvas. `file_of` gives the vault path of a page card (its `.md`)
 /// or of an image or file node; `None` falls back to the page's title + `.md`, or the stored path.
 pub fn to_json_canvas(folio: &str, file_of: &dyn Fn(&Node) -> Option<String>) -> Result<Exported> {
-    let d = CanvasData::parse(folio).map_err(|e| anyhow::anyhow!("el lienzo no se puede leer: {e}"))?;
+    let d = CanvasData::parse(folio).map_err(|e| anyhow::anyhow!("{}", tr!("store-import-err-canvas-unreadable", error = e.to_string())))?;
     let mut nodes = Vec::new();
     let mut as_text = 0;
     let int = |v: f64| Value::from(v.round() as i64);
@@ -232,7 +233,7 @@ pub fn to_json_canvas(folio: &str, file_of: &dyn Fn(&Node) -> Option<String>) ->
             NodeType::Frame => ("group", if n.text.trim().is_empty() { vec![] } else { vec![("label", n.text.trim().into())] }),
             NodeType::Link => ("link", vec![("url", n.url().unwrap_or(&n.text).into())]),
             NodeType::Page => {
-                let path = file_of(n).or_else(|| n.ex("file").map(str::to_string)).unwrap_or_else(|| format!("{}.md", if n.text.trim().is_empty() { "Sin título" } else { n.text.trim() }));
+                let path = file_of(n).or_else(|| n.ex("file").map(str::to_string)).unwrap_or_else(|| format!("{}.md", if n.text.trim().is_empty() { tr!("common-untitled") } else { n.text.trim().to_string() }));
                 let mut v = vec![("file", path.into())];
                 if let Some(sp) = n.ex("subpath") {
                     v.push(("subpath", sp.into()));

@@ -215,8 +215,8 @@ pub fn search_events(store: &Store, query: &str, clock: &Clock, offset: &dyn Fn(
 /// «lun 14 dic · 10:00» (or «lun 14 dic» for an all-day event; the year when it is not this one).
 pub fn hit_when(h: &EventHit, this_year: i64) -> String {
     let (y, mo, d) = fc::date::civil_from_days(h.day);
-    let wd = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"][crate::clock::weekday(h.day)];
-    let mut s = format!("{wd} {d} {}", crate::clock::MONTHS_SHORT[mo as usize - 1]);
+    let wd = crate::clock::weekday_names_short()[crate::clock::weekday(h.day)];
+    let mut s = folio_i18n::tr!("cal-clock-day-short", weekday = wd, day = d, month = crate::clock::month_names_short()[mo as usize - 1]);
     if y != this_year {
         s.push_str(&format!(" {y}"));
     }

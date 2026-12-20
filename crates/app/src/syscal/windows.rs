@@ -103,17 +103,16 @@ fn has_identity() -> bool {
 
 /// The text shown when Windows refuses the store to a Folio without package identity.
 fn no_identity_text() -> String {
-    format!(
-        "{} solo deja leer su calendario a las aplicaciones instaladas como paquete, y esta instalación de Folio todavía no lo es",
-        crate::wording::system_name()
-    )
+    folio_i18n::tr!("cal-syscal-no-identity", system = crate::wording::system_name())
 }
 
 fn code_text(code: i32) -> String {
-    format!("El calendario del sistema dio un error (0x{:08X})", code as u32)
+    folio_i18n::tr!("cal-syscal-code", code = format!("{:08X}", code as u32))
 }
 
-const NOT_ANSWERING: &str = "El calendario del sistema no responde";
+fn not_answering() -> String {
+    folio_i18n::tr!("cal-syscal-not-answering")
+}
 
 fn sys_error(e: &windows::core::Error) -> SysError {
     match e.code().0 {
@@ -149,7 +148,7 @@ fn access_of(opened: Option<Opened>, identity: bool) -> Access {
         Some(Opened::Refused(_)) if identity => Access::Denied,
         Some(Opened::Refused(_)) => Access::Unavailable(no_identity_text()),
         Some(Opened::Failed(c)) => Access::Unavailable(code_text(c)),
-        None => Access::Unavailable(NOT_ANSWERING.into()),
+        None => Access::Unavailable(not_answering()),
     }
 }
 
@@ -164,7 +163,7 @@ fn capability_state() -> Option<Access> {
         S::UserPromptRequired => Some(Access::NotAsked),
         S::DeniedByUser => Some(Access::Denied),
         S::DeniedBySystem => Some(Access::Restricted),
-        S::NotDeclaredByApp => Some(Access::Unavailable("Esta instalación de Folio no declara el permiso del calendario".into())),
+        S::NotDeclaredByApp => Some(Access::Unavailable(folio_i18n::tr!("cal-syscal-no-declare"))),
         _ => None,
     }
 }
@@ -426,12 +425,12 @@ impl Backend for Sys {
     }
 
     fn calendars(&self) -> Result<Vec<SysCalendar>, SysError> {
-        run(QUICK_TIMEOUT, read_calendars).unwrap_or_else(|| Err(SysError::Failed(NOT_ANSWERING.into())))
+        run(QUICK_TIMEOUT, read_calendars).unwrap_or_else(|| Err(SysError::Failed(not_answering())))
     }
 
     fn events(&self, calendar_id: &str, from_ms: i64, to_ms: i64) -> Result<Vec<SysEvent>, SysError> {
         let id = calendar_id.to_string();
-        run(EVENTS_TIMEOUT, move || read_events(&id, from_ms, to_ms)).unwrap_or_else(|| Err(SysError::Failed(NOT_ANSWERING.into())))
+        run(EVENTS_TIMEOUT, move || read_events(&id, from_ms, to_ms)).unwrap_or_else(|| Err(SysError::Failed(not_answering())))
     }
 
     /// Settings › Privacy & security › Calendar.

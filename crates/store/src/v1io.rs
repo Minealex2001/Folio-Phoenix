@@ -434,13 +434,13 @@ impl Store {
     }
 }
 
-/// Labels of what an old vault can hold that the import does not carry over yet.
-pub const LEFT_COMMENTS: &str = "comentarios de página";
-pub const LEFT_TEMPLATES: &str = "plantillas de página";
-pub const LEFT_AI_CHATS: &str = "conversaciones con Quill";
-pub const LEFT_INTEGRATIONS: &str = "conexiones de integraciones (Jira, Slack…)";
-pub const LEFT_HISTORY: &str = "versiones anteriores del historial";
-pub const LEFT_PROFILES: &str = "perfiles locales";
+/// Labels of what an old vault can hold that the import does not carry over yet (current language).
+pub fn left_comments() -> &'static str { folio_i18n::tr_static!("store-left-comments") }
+pub fn left_templates() -> &'static str { folio_i18n::tr_static!("store-left-templates") }
+pub fn left_ai_chats() -> &'static str { folio_i18n::tr_static!("store-left-ai-chats") }
+pub fn left_integrations() -> &'static str { folio_i18n::tr_static!("store-left-integrations") }
+pub fn left_history() -> &'static str { folio_i18n::tr_static!("store-left-history") }
+pub fn left_profiles() -> &'static str { folio_i18n::tr_static!("store-left-profiles") }
 
 /// Counts of what `repo/` (and its vault folder) holds that is not imported.
 fn left_behind_in_repo(repo: &Path) -> Vec<(&'static str, usize)> {
@@ -460,12 +460,12 @@ fn left_behind_in_repo(repo: &Path) -> Vec<(&'static str, usize)> {
     let v = repo.join("vault");
     let history = repo.parent().map(|p| count_files_named(&p.join("versions"))).unwrap_or(0);
     [
-        (LEFT_COMMENTS, comments),
-        (LEFT_TEMPLATES, count_json(&v.join("templates"))),
-        (LEFT_AI_CHATS, count_json(&v.join("ai_chats"))),
-        (LEFT_INTEGRATIONS, count_json(&v.join("integrations"))),
-        (LEFT_PROFILES, count_json(&v.join("profiles"))),
-        (LEFT_HISTORY, history),
+        (left_comments(), comments),
+        (left_templates(), count_json(&v.join("templates"))),
+        (left_ai_chats(), count_json(&v.join("ai_chats"))),
+        (left_integrations(), count_json(&v.join("integrations"))),
+        (left_profiles(), count_json(&v.join("profiles"))),
+        (left_history(), history),
     ]
     .into_iter()
     .filter(|(_, n)| *n > 0)

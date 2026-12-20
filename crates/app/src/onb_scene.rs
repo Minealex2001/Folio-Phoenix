@@ -460,7 +460,7 @@ impl Scene {
 
     fn shown_name(&self) -> SharedString {
         let name = self.state.name.trim();
-        if name.is_empty() { "Mi libreta".into() } else { SharedString::from(name.to_string()) }
+        if name.is_empty() { crate::onboarding::default_name().into() } else { SharedString::from(name.to_string()) }
     }
 
     fn facts(&self) -> Facts {
@@ -474,8 +474,8 @@ impl Scene {
             icon: crate::onboarding::icon_for(s.icon),
             note: match part {
                 Part::Name | Part::Import => "",
-                _ if !s.encrypted => "Sin cifrar",
-                _ if made || s.password_ok => "Cerrada con llave",
+                _ if !s.encrypted => folio_i18n::tr_static!("onb-scene-unencrypted"),
+                _ if made || s.password_ok => folio_i18n::tr_static!("onb-scene-locked"),
                 _ => "",
             },
             strap,
@@ -790,7 +790,7 @@ impl Scene {
                     .shadow(card_shadow(t))
                     .text_size(p(12.5))
                     .text_color(t.text_secondary)
-                    .child("Tu equipo")
+                    .child(folio_i18n::tr_static!("onb-scene-your-computer"))
                     .child(icon)
                     .child("9:41"),
             )

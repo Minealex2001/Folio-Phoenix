@@ -4,6 +4,7 @@
 //! the links of the cells (web, mail, phone, page mentions), opened the way the rest of the app
 //! opens them (`kinds::open_url` / `open_path`, the page for `folio://open/…`).
 
+use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -34,7 +35,7 @@ pub struct DbHost {
 #[derive(Default)]
 pub struct Media {
     pub images: HashMap<String, ImgState>,
-    /// Remote pictures the user asked for in this session ("Cargar imagen").
+    /// Remote pictures the user asked for in this session (&tr!("editor-db-ui-load-image")).
     pub remote_allowed: HashSet<String>,
     /// Files being stored (the "Archivos" chooser shows it).
     pub busy: usize,
@@ -166,7 +167,7 @@ impl DatabaseView {
                     Ok(l) => ImgState::Ready { image: l.image, size: l.size },
                     Err(e) => {
                         crate::trace!("database picture: {e}");
-                        ImgState::Broken("No se pudo cargar la imagen".into())
+                        ImgState::Broken(folio_i18n::tr_static!("editor-db-ui-couldnt-load-the-image").into())
                     }
                 };
                 v.media.images.insert(key, st);
@@ -178,7 +179,7 @@ impl DatabaseView {
         Some(ImgState::Loading)
     }
 
-    /// "Cargar imagen": this remote picture loads (this session).
+    /// &tr!("editor-db-ui-load-image"): this remote picture loads (this session).
     pub(super) fn allow_remote(&mut self, url: &str, cx: &mut Context<Self>) {
         self.media.remote_allowed.insert(url.to_string());
         self.media.images.remove(url);
@@ -201,7 +202,7 @@ impl DatabaseView {
 
     // ------------------------------------------------------------------ files cells
 
-    /// "Elegir un archivo…": the native chooser (`FOLIO_DEBUG_PICK_FILE`: paths joined like
+    /// &tr!("editor-db-ui-choose-a-file"): the native chooser (`FOLIO_DEBUG_PICK_FILE`: paths joined like
     /// PATH, no dialog). The files are stored in the notebook.
     pub(super) fn pick_files(&mut self, row: &str, prop: &str, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let (row, prop) = (row.to_string(), prop.to_string());
@@ -210,7 +211,7 @@ impl DatabaseView {
             self.attach_paths(&row, &prop, paths, cx);
             return;
         }
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Añadir".into()) });
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("editor-db-ui-add").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(paths) = rx.await.ok().and_then(|r| r.ok()).flatten() else { return };
             this.update(cx, |v, cx| v.attach_paths(&row, &prop, paths, cx)).ok();
@@ -225,7 +226,7 @@ impl DatabaseView {
             return;
         }
         let Some(writer) = self.host.writer.clone() else {
-            self.media.note = Some("No hay ninguna libreta abierta para guardar los archivos".into());
+            self.media.note = Some(tr!("editor-db-ui-no-notebook-is-open-to-save-the-file").into());
             cx.notify();
             return;
         };
@@ -273,7 +274,7 @@ impl DatabaseView {
                 }
                 if let Some(e) = failed.first() {
                     crate::trace!("database: could not add a file");
-                    v.media.note = Some(format!("No se pudo añadir {e}"));
+                    v.media.note = Some(tr!("editor-db-ui-add-failed", detail = e.to_string()));
                 }
                 cx.notify();
             })
@@ -292,7 +293,7 @@ impl DatabaseView {
                 if Path::new(&p).is_absolute() {
                     crate::kinds::open_path(cx, Path::new(&p));
                 } else {
-                    self.media.note = Some("No se puede abrir una ruta relativa".into());
+                    self.media.note = Some(tr!("editor-db-ui-a-relative-path-cant-be-opened").into());
                     cx.notify();
                 }
             }
@@ -317,7 +318,7 @@ impl DatabaseView {
                         Ok(path) => crate::kinds::open_path(cx, &path),
                         Err(e) => {
                             crate::trace!("database: could not open a file: {e}");
-                            v.media.note = Some("No se pudo abrir el archivo: no está en la libreta".into());
+                            v.media.note = Some(tr!("editor-db-ui-couldnt-open-the-file-it-isnt-in-the").into());
                             cx.notify();
                         }
                     })

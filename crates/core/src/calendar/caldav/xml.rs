@@ -5,6 +5,7 @@
 //! `D:`, `ns0:`, a default namespace, `cal:`/`C:` for CalDAV, `CS:` for CalendarServer and `ICAL:`
 //! / `x1:` for Apple's namespace.
 
+use folio_i18n::tr;
 use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
 use quick_xml::reader::NsReader;
@@ -75,11 +76,11 @@ pub(crate) fn parse(xml: &str) -> Result<El, FetchError> {
         ..El::default()
     };
     loop {
-        let (res, ev) = r.read_resolved_event().map_err(|e| bad(format!("respuesta XML ilegible: {e}")))?;
+        let (res, ev) = r.read_resolved_event().map_err(|e| bad(tr!("cal-provider-caldav-xml-unreadable", detail = e.to_string())))?;
         match ev {
             Event::Start(s) => {
                 if stack.len() >= MAX_DEPTH {
-                    return Err(bad("respuesta XML demasiado anidada"));
+                    return Err(bad(tr!("cal-provider-caldav-xml-nested")));
                 }
                 stack.push(start(res, &s));
             }
@@ -91,7 +92,7 @@ pub(crate) fn parse(xml: &str) -> Result<El, FetchError> {
                 }
             }
             Event::End(_) => {
-                let Some(el) = stack.pop() else { return Err(bad("respuesta XML mal formada")) };
+                let Some(el) = stack.pop() else { return Err(bad(tr!("cal-provider-caldav-xml-malformed"))) };
                 match stack.last_mut() {
                     Some(p) => p.kids.push(el),
                     None => root = root.or(Some(el)),
@@ -130,7 +131,7 @@ pub(crate) fn parse(xml: &str) -> Result<El, FetchError> {
             _ => {}
         }
     }
-    root.ok_or_else(|| bad("respuesta XML vacía"))
+    root.ok_or_else(|| bad(tr!("cal-provider-caldav-xml-empty")))
 }
 
 /// One `DAV:response` of a multistatus.
@@ -176,7 +177,7 @@ pub(crate) struct Multistatus {
 pub(crate) fn multistatus(xml: &str, base: &Url) -> Result<Multistatus, FetchError> {
     let root = parse(xml)?;
     if !root.is(DAV, "multistatus") {
-        return Err(bad("el servidor no respondió con un multistatus de WebDAV"));
+        return Err(bad(tr!("cal-provider-caldav-xml-multistatus")));
     }
     let mut out = Multistatus { sync_token: root.child(DAV, "sync-token").map(|t| t.trimmed().to_string()).filter(|s| !s.is_empty()), ..Default::default() };
     for r in root.children(DAV, "response") {

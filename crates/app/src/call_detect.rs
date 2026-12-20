@@ -178,7 +178,7 @@ impl Service {
             Service::Vivaldi => "Vivaldi",
             Service::Arc => "Arc",
             Service::Safari => "Safari",
-            Service::Unknown => "otra aplicación",
+            Service::Unknown => folio_i18n::tr_static!("meet-call-unknown-app"),
         }
     }
 
@@ -399,11 +399,11 @@ impl FolioApp {
             _ => key.0.name().to_string(),
         };
         let body = match &event {
-            Some(e) => format!("Durante «{}». ¿Quieres grabarla?", e.title_text()),
-            None => "¿Quieres grabarla?".to_string(),
+            Some(e) => folio_i18n::tr!("meet-call-body-event", title = e.title_text()),
+            None => folio_i18n::tr!("meet-call-body"),
         };
         crate::diag::info("calls: call detected, offering to record it", &[("service", crate::diag::text(&service)), ("pid", key.1.into()), ("with_calendar_event", event.is_some().into())]);
-        crate::tray::notify_open(&format!("Folio detecta una llamada en {service}"), &body);
+        crate::tray::notify_open(&folio_i18n::tr!("meet-call-detected", service = service.as_str()), &body);
         let hold = tokens(cx).motion_base;
         let mut presence = Presence::new(false);
         presence.set(true, hold, cx);
@@ -431,10 +431,10 @@ impl FolioApp {
             return;
         }
         if self.meet.busy() {
-            self.toast_info("Ya hay una grabación en curso. Solo puede haber una a la vez.", cx);
+            self.toast_info(folio_i18n::tr!("meet-call-busy"), cx);
             return;
         }
-        let title = format!("Llamada de {service}");
+        let title = folio_i18n::tr!("meet-call-title", service = service.as_str());
         if self.meet_ready_now(cx) {
             let cfg = StartConfig {
                 title: title.clone(),
@@ -446,9 +446,9 @@ impl FolioApp {
             match self.meet_begin(cfg, Target::NewPage, None, false, cx) {
                 Ok(()) => {
                     self.toast(
-                        format!("Grabando «{title}»"),
+                        folio_i18n::tr!("meet-call-recording", title = title.as_str()),
                         folio_ui::overlays::ToastTone::Neutral,
-                        Some(("Ver", std::rc::Rc::new(|app: &mut FolioApp, cx: &mut Context<FolioApp>| app.meet_open_live(cx)))),
+                        Some((folio_i18n::tr_static!("meet-call-view"), std::rc::Rc::new(|app: &mut FolioApp, cx: &mut Context<FolioApp>| app.meet_open_live(cx)))),
                         cx,
                     );
                     return;
@@ -465,7 +465,7 @@ impl FolioApp {
     fn call_not_now(&mut self, cx: &mut Context<Self>) {
         crate::diag::debug("calls: detected call dismissed (not now)", &[]);
         self.call_close(cx);
-        self.toast_info("Vale. No se vuelve a preguntar por esta llamada.", cx);
+        self.toast_info(folio_i18n::tr!("meet-call-not-asked-again"), cx);
     }
 
     /// «No preguntar más por …»: that program, until it is taken off the list in Ajustes.
@@ -479,10 +479,10 @@ impl FolioApp {
             }
         });
         self.toast(
-            format!("No se volverá a preguntar por {}. Se cambia en Ajustes › Reuniones.", s.name()),
+            folio_i18n::tr!("meet-call-muted-toast", name = s.name()),
             folio_ui::overlays::ToastTone::Neutral,
             Some((
-                "Deshacer",
+                folio_i18n::tr_static!("meet-call-undo"),
                 std::rc::Rc::new(move |_: &mut FolioApp, cx: &mut Context<FolioApp>| crate::meeting_prefs::update(cx, |p| p.call_muted.retain(|m| m != s.id()))),
             )),
             cx,
@@ -494,8 +494,8 @@ impl FolioApp {
         let c = self.calls.card.as_ref()?;
         let id = c.id;
         let (sub, info, info_icon) = match &c.event {
-            Some(e) => (format!("Durante «{}»", e.title_text()), format!("La reunión tomará el nombre del evento: «{}».", e.title_text()), IconName::Calendar),
-            None => ("No hay ningún evento en curso en el calendario".to_string(), format!("Se guardará como «Llamada de {}».", c.service), IconName::Info),
+            Some(e) => (folio_i18n::tr!("meet-call-sub-event", title = e.title_text()), folio_i18n::tr!("meet-call-info-event", title = e.title_text()), IconName::Calendar),
+            None => (folio_i18n::tr!("meet-call-sub-none"), folio_i18n::tr!("meet-call-info-none", service = c.service.as_str()), IconName::Info),
         };
         let program = c.key.0;
         let busy = self.meet.busy();
@@ -509,18 +509,18 @@ impl FolioApp {
             .bg(t.accent_soft)
             .child(Icon::new(IconName::Phone).size(t.icon_md).color(t.accent));
         let mut buttons = div().flex().flex_wrap().items_center().gap(t.space_2).child(
-            Button::new(SharedString::from(format!("call-rec-{id}")), "Grabar")
+            Button::new(SharedString::from(format!("call-rec-{id}")), folio_i18n::tr!("meet-call-record"))
                 .sm()
                 .primary()
                 .icon(IconName::Mic)
                 .disabled(busy)
-                .when(busy, |b| b.tooltip("Ya hay una grabación en curso"))
+                .when(busy, |b| b.tooltip(folio_i18n::tr!("meet-call-busy-tooltip")))
                 .on_click(cx.listener(|this, _, _, cx| this.call_record(cx))),
         );
-        buttons = buttons.child(Button::new(SharedString::from(format!("call-no-{id}")), "Ahora no").sm().ghost().on_click(cx.listener(|this, _, _, cx| this.call_not_now(cx))));
+        buttons = buttons.child(Button::new(SharedString::from(format!("call-no-{id}")), folio_i18n::tr!("meet-call-not-now")).sm().ghost().on_click(cx.listener(|this, _, _, cx| this.call_not_now(cx))));
         if program != Service::Unknown {
             buttons = buttons.child(
-                Button::new(SharedString::from(format!("call-mute-{id}")), format!("No preguntar más por {}", program.name()))
+                Button::new(SharedString::from(format!("call-mute-{id}")), folio_i18n::tr!("meet-call-never", name = program.name()))
                     .sm()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| this.call_mute(cx))),
@@ -556,14 +556,14 @@ impl FolioApp {
                                     .text_size(t.text_md)
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(t.text_strong)
-                                    .child(SharedString::from(format!("Folio detecta una llamada en {}", c.service))),
+                                    .child(SharedString::from(folio_i18n::tr!("meet-call-detected", service = c.service.as_str()))),
                             )
                             .child(div().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(sub))),
                     )
                     .child(
                         IconButton::new(SharedString::from(format!("call-x-{id}")), IconName::X)
                             .sm()
-                            .tooltip("Ahora no")
+                            .tooltip(folio_i18n::tr!("meet-call-not-now"))
                             .on_click(cx.listener(|this, _, _, cx| this.call_not_now(cx))),
                     ),
             )

@@ -15,6 +15,7 @@
 //!
 //! The server is named [`folio_quill::prompt::AGENT_SERVER`] for Copilot (see `folio_llm::acp`'s module docs).
 
+use folio_i18n::tr;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -238,10 +239,12 @@ impl McpHost for BridgeHost {
         let matched = announced.is_some();
         let id = announced.unwrap_or_else(|| format!("{}-{}", folio_quill::prompt::AGENT_SERVER, st.fresh.fetch_add(1, Ordering::Relaxed)));
         crate::diag::debug("quill: copilot bridge: tool call", &[("tool", crate::diag::text(name)), ("matched_announced_call", matched.into())]);
-        let call = ToolCall { id, name: name.to_string(), raw: args.to_string(), valid_json: true, arguments: args };
+        let mut call = ToolCall { id, name: name.to_string(), raw: args.to_string(), valid_json: true, arguments: args };
+        // Old (Spanish) tool and argument names are still understood.
+        tools::normalize_call(&mut call);
         let mut g = lock(&st.host);
         let Some(host) = g.as_mut() else {
-            return ToolResult::error(json!({"error": "Folio no está atendiendo esta pregunta ahora. Vuelve a intentarlo."}).to_string());
+            return ToolResult::error(json!({"error": "Folio is not answering this question any more."}).to_string());
         };
         let mut out = host.call(&call, st.taint.get());
         drop(g);
@@ -266,10 +269,15 @@ impl McpHost for BridgeHost {
 }
 
 /// The line under a tool row when Folio's tool failed: the model's error text (`{"error": …}`) or the text itself.
+/// That text is written for the model (English), so it is shown only when the interface is English; otherwise a short
+/// line in the interface language (the model explains the failure in its answer).
 pub fn failure_line(text: &str) -> String {
+    if folio_i18n::lang() != folio_i18n::Lang::En {
+        return tr!("quillset-backend-failed");
+    }
     let t = serde_json::from_str::<Value>(text.trim()).ok().and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| text.to_string());
     let t: String = t.chars().take(120).collect::<String>().trim().to_string();
-    if t.is_empty() { "No se pudo hacer.".into() } else { t }
+    if t.is_empty() { tr!("quillset-backend-failed") } else { t }
 }
 
 #[cfg(test)]
@@ -282,21 +290,22 @@ mod tests {
     #[test]
     fn copilot_bridge_ids_go_to_their_tool_in_order() {
         let p = PendingCalls::default();
-        p.push("leer_pagina", "a".into());
-        p.push("anadir_bloques", "b".into());
-        p.push("leer_pagina", "c".into());
-        assert_eq!(p.pop("anadir_bloques").as_deref(), Some("b"));
-        assert_eq!(p.pop("anadir_bloques"), None);
-        assert_eq!(p.pop("leer_pagina").as_deref(), Some("a"));
-        assert_eq!(p.pop("leer_pagina").as_deref(), Some("c"));
-        assert_eq!(p.pop("leer_pagina"), None);
+        p.push("read_page", "a".into());
+        p.push("add_blocks", "b".into());
+        p.push("read_page", "c".into());
+        assert_eq!(p.pop("add_blocks").as_deref(), Some("b"));
+        assert_eq!(p.pop("add_blocks"), None);
+        assert_eq!(p.pop("read_page").as_deref(), Some("a"));
+        assert_eq!(p.pop("read_page").as_deref(), Some("c"));
+        assert_eq!(p.pop("read_page"), None);
         // named in `_meta`: taken out of the queue wherever it is
-        p.push("leer_pagina", "d".into());
-        p.push("leer_pagina", "e".into());
-        p.take("leer_pagina", "e");
-        assert_eq!(p.pop("leer_pagina").as_deref(), Some("d"));
-        assert_eq!(p.pop("leer_pagina"), None);
-        assert_eq!(failure_line("{\"error\":\"No existe esa página.\"}"), "No existe esa página.");
+        p.push("read_page", "d".into());
+        p.push("read_page", "e".into());
+        p.take("read_page", "e");
+        assert_eq!(p.pop("read_page").as_deref(), Some("d"));
+        assert_eq!(p.pop("read_page"), None);
+        // the tool's error is for the model (English): a Spanish interface shows its own short line
+        assert_eq!(failure_line("{\"error\":\"That page does not exist.\"}"), "No se pudo hacer.");
         assert_eq!(failure_line("  "), "No se pudo hacer.");
     }
 
@@ -304,10 +313,10 @@ mod tests {
     fn copilot_bridge_offers_all_of_quills_tools() {
         let d = descriptors();
         assert_eq!(d.len(), tools::all().len());
-        for name in [tools::T_RECORDAR, tools::T_GUARDAR_RECUERDO, tools::T_ANADIR_BLOQUES, tools::T_LEER_PAGINA] {
+        for name in [tools::T_SEARCH_MEMORY, tools::T_SAVE_MEMORY, tools::T_ADD_BLOCKS, tools::T_READ_PAGE] {
             assert!(d.iter().any(|t| t.name == name), "{name}");
         }
-        let read = d.iter().find(|t| t.name == tools::T_LEER_PAGINA).unwrap();
+        let read = d.iter().find(|t| t.name == tools::T_READ_PAGE).unwrap();
         assert_eq!(read.annotations.as_ref().unwrap()["readOnlyHint"], true);
     }
 
@@ -370,15 +379,15 @@ mod tests {
         let _ = post(Some(&sid), json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
         let (_, _, v) = post(Some(&sid), json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert!(names.contains(&"recordar") && names.contains(&"guardar_recuerdo") && names.contains(&"anadir_bloques"), "{names:?}");
+        assert!(names.contains(&"search_memory") && names.contains(&"save_memory") && names.contains(&"add_blocks"), "{names:?}");
         // Copilot announced the change (ACP `tool_call`) before its request arrives, and names it in `_meta` (CLI 1.0.127):
         // the id in `_meta` wins and leaves the queue
-        link.state.pending.push(tools::T_ANADIR_BLOQUES, "copilot-call-7".into());
-        let (_, _, v) = post(Some(&sid), json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"anadir_bloques","arguments":{"pagina": page, "markdown": "Desde Copilot"},"_meta":{COPILOT_CALL_ID: "copilot-call-7"}}}));
-        assert_eq!(link.state.pending.pop(tools::T_ANADIR_BLOQUES), None);
+        link.state.pending.push(tools::T_ADD_BLOCKS, "copilot-call-7".into());
+        let (_, _, v) = post(Some(&sid), json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_blocks","arguments":{"page": page, "markdown": "Desde Copilot"},"_meta":{COPILOT_CALL_ID: "copilot-call-7"}}}));
+        assert_eq!(link.state.pending.pop(tools::T_ADD_BLOCKS), None);
         assert_eq!(v["result"]["isError"], false, "{v}");
         // a read: no list of readable pages, no card
-        let (_, _, v) = post(Some(&sid), json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"leer_pagina","arguments":{"pagina": page}}}));
+        let (_, _, v) = post(Some(&sid), json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_page","arguments":{"page": page}}}));
         assert_eq!(v["result"]["isError"], false, "{v}");
         assert!(v["result"]["content"][0]["text"].as_str().unwrap().contains("Desde Copilot"), "{v}");
         assert!(!bridge.found().is_empty(), "the read is a source for the citations");
@@ -424,11 +433,11 @@ mod tests {
         let host = BridgeHost(link.state.clone());
         let c = ClientInfo { name: "github-copilot".into(), via: None, title: None, version: None, protocol_version: "2025-06-18".into() };
         // clean: «Siempre» applies without a card
-        let r = host.call_tool(&c, tools::T_ANADIR_BLOQUES, json!({"pagina": page, "markdown": "uno"}));
+        let r = host.call_tool(&c, tools::T_ADD_BLOCKS, json!({"page": page, "markdown": "uno"}));
         assert!(!r.is_error, "{}", r.text);
         // Copilot read another app's data
         link.state.taint.add(Taint::app());
-        let r = host.call_tool(&c, tools::T_ANADIR_BLOQUES, json!({"pagina": page, "markdown": "dos"}));
+        let r = host.call_tool(&c, tools::T_ADD_BLOCKS, json!({"page": page, "markdown": "dos"}));
         assert!(r.is_error, "refused with «No»");
         drop(host);
         drop(bridge.finish());

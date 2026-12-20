@@ -12,7 +12,7 @@ impl Sys {
 
 impl Backend for Sys {
     fn access(&self) -> Access {
-        Access::Unavailable("Este sistema no tiene un calendario que Folio sepa leer".into())
+        Access::Unavailable(folio_i18n::tr!("cal-syscal-no-reader"))
     }
     fn request(&self) -> Access {
         self.access()

@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use folio_i18n::{tr, tr_static};
 use folio_llm::hardware::{self, ContextModel, LevelFit, Machine};
 use folio_llm::{CancelToken, Egress, ErrorKind, LlmError, ProviderKind};
 use folio_quill::budget::{self, Breakdown, Need, Plan};
@@ -38,12 +39,14 @@ pub struct LevelText {
     pub speed: &'static str,
 }
 
-pub const LEVELS: [LevelText; 4] = [
-    LevelText { name: "Bajo", fits: "Una página corta y unas pocas preguntas.", speed: "La más rápida." },
-    LevelText { name: "Medio", fits: "Unas cuantas páginas o una conversación normal.", speed: "Rápida." },
-    LevelText { name: "Alto", fits: "Un documento largo o una conversación larga.", speed: "Algo más lenta al empezar a responder." },
-    LevelText { name: "Ultra", fits: "Varios documentos largos a la vez.", speed: "Más lenta; necesita mucha memoria." },
-];
+pub fn levels() -> [LevelText; 4] {
+    [
+        LevelText { name: tr_static!("quillui-ctx-lv-low"), fits: tr_static!("quillui-ctx-lv-low-fits"), speed: tr_static!("quillui-ctx-lv-low-speed") },
+        LevelText { name: tr_static!("quillui-ctx-lv-mid"), fits: tr_static!("quillui-ctx-lv-mid-fits"), speed: tr_static!("quillui-ctx-lv-mid-speed") },
+        LevelText { name: tr_static!("quillui-ctx-lv-high"), fits: tr_static!("quillui-ctx-lv-high-fits"), speed: tr_static!("quillui-ctx-lv-high-speed") },
+        LevelText { name: tr_static!("quillui-ctx-lv-ultra"), fits: tr_static!("quillui-ctx-lv-ultra-fits"), speed: tr_static!("quillui-ctx-lv-ultra-speed") },
+    ]
+}
 
 /// The cloud levels, Ahorro / Normal / Amplio / Máximo, are not fixed numbers (owner, 2026-12-15: «que sea dinámico,
 /// no hardcodeado»): they are 1/8, 1/4, 1/2 and all of what the model takes, as its provider says it
@@ -398,7 +401,7 @@ impl QuillHub {
         let instr = if with_tools + reserve + TOOLS_MIN_FREE <= context { with_tools } else { without };
         let instructions = instr + if self.chat.temporary { 0 } else { self.ctx.profile };
         let text = self.input(surface).read(cx).value().to_string();
-        let question = budget::tokens(&text) + budget::tokens("<fuentes>\n</fuentes>\n\nPregunta: ") + budget::MESSAGE_OVERHEAD;
+        let question = budget::tokens(&text) + budget::tokens(&format!("<sources>\n</sources>\n\n{}: ", folio_quill::prompt::QUESTION_LABEL)) + budget::MESSAGE_OVERHEAD;
         let images = self.compose.images.len();
         let attachments = images * budget::image_tokens(kind);
         let open = self.context_page(surface).map(|p| p.page_id);
@@ -447,7 +450,7 @@ impl QuillHub {
                 let task = cx.background_spawn(async move {
                     crate::opener::open_reader(&db)
                         .and_then(|s| folio_quill::memory::select(&s, None, "", 0))
-                        .map(|m| budget::tokens(&folio_quill::prompt::profile_block(&m.profile)) + budget::tokens(folio_quill::prompt::REMINDER))
+                        .map(|m| budget::tokens(&folio_quill::prompt::profile_block(&m.profile)) + budget::tokens(&folio_quill::prompt::reminder()))
                         .unwrap_or(0)
                 });
                 self.ctx.profile_task = Some(cx.spawn(async move |this, cx| {
@@ -566,7 +569,7 @@ impl QuillHub {
                 }
                 Err(e) => {
                     crate::diag::error("quill: could not save the chat summary in the notebook", &[("error", crate::diag::err(&e))]);
-                    cx.emit(super::service::QuillEvent::Toast { message: "No se pudo guardar el resumen de la conversación en la libreta.".into(), error: true });
+                    cx.emit(super::service::QuillEvent::Toast { message: tr!("quillui-ctx-toast-summary-not-saved"), error: true });
                 }
             })
             .ok();
@@ -583,7 +586,7 @@ impl QuillHub {
         let covers = summary.as_ref().map(|s| s.covers).unwrap_or(0);
         let left = history.len().saturating_sub(covers);
         if left == 0 {
-            cx.emit(super::service::QuillEvent::Toast { message: "No hay nada más que resumir en esta conversación.".into(), error: false });
+            cx.emit(super::service::QuillEvent::Toast { message: tr!("quillui-ctx-toast-nothing-to-summarize"), error: false });
             return;
         }
         let fold = if left > 1 { left - 1 } else { 1 };
@@ -591,7 +594,7 @@ impl QuillHub {
         let Some(setup) = ProviderSetup::for_task(&self.prefs, self.chat_task(surface)) else { return };
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(setup.kind) } else { setup.kind };
         if super::service::needs_consent(kind) && !self.prefs.has_consent(kind) {
-            cx.emit(super::service::QuillEvent::Toast { message: format!("Antes, Quill tiene que preguntarte si puede enviar la conversación a {}: haz una pregunta.", kind.label()), error: false });
+            cx.emit(super::service::QuillEvent::Toast { message: tr!("quillui-ctx-toast-consent-first", provider = kind.label()), error: false });
             return;
         }
         let to_fold: Vec<Turn> = titled[covers..covers + fold].to_vec();
@@ -616,7 +619,7 @@ impl QuillHub {
                 match res {
                     Ok((text, egress)) => this.summary_made(text, covers + fold, egress, cx),
                     Err(e) if e.kind == ErrorKind::Cancelled => {}
-                    Err(e) => cx.emit(super::service::QuillEvent::Toast { message: format!("No se pudo resumir la conversación: {}", e.message), error: true }),
+                    Err(e) => cx.emit(super::service::QuillEvent::Toast { message: tr!("quillui-ctx-toast-summary-failed", message = e.message.as_str()), error: true }),
                 }
                 cx.notify();
             })
@@ -665,7 +668,7 @@ impl QuillHub {
             .cursor_pointer()
             .hover(|st| st.border_color(t.border).text_color(t.text_secondary))
             .child(Icon::new(IconName::Layers).size(t.icon_xs).color(t.text_faint))
-            .child(format!("Quill resumió {n} mensajes anteriores para seguir"))
+            .child(tr!("quillui-ctx-summarized", n = n))
             .child(chev_icon)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.ctx.summary_open = !this.ctx.summary_open;
@@ -678,8 +681,8 @@ impl QuillHub {
             bullets = bullets.child(div().flex().gap(t.space_2).child(div().flex_none().text_color(t.text_faint).child("•")).child(div().flex_1().min_w_0().child(body)));
         }
         let went = match &s.egress {
-            Egress::Cloud { provider } => Some(format!("Para resumirlos, los mensajes se enviaron a {}.", provider.label())),
-            Egress::Network { host } => Some(format!("Para resumirlos, los mensajes fueron a un servidor de tu red ({host}).")),
+            Egress::Cloud { provider } => Some(tr!("quillui-ctx-summary-sent-cloud", provider = provider.label())),
+            Egress::Network { host } => Some(tr!("quillui-ctx-summary-sent-network", host = host.as_str())),
             Egress::Local => None,
         };
         let card = div()
@@ -693,7 +696,7 @@ impl QuillHub {
             .text_size(t.text_xs)
             .line_height(relative(t.line_relaxed))
             .text_color(t.text_secondary)
-            .child(div().child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Resumen de lo anterior")).child(div().text_color(t.text_muted).child("Lo que Quill sigue teniendo en cuenta. Los mensajes resumidos ya no se envían enteros al modelo.")))
+            .child(div().child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(tr!("quillui-ctx-summary-title"))).child(div().text_color(t.text_muted).child(tr!("quillui-ctx-summary-desc"))))
             .child(bullets)
             .children(went.map(|w| div().pt(t.space_1).text_color(t.text_faint).child(w)));
         // the box opens and closes by growing its height (a spring; instant with «Reducir movimiento»)
@@ -719,7 +722,7 @@ impl QuillHub {
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .child(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.accent_text).spin(true))
-                    .child(COMPACTING),
+                    .child(compacting()),
                 SharedString::from("quill-compacting"),
                 t,
             )
@@ -760,18 +763,18 @@ impl QuillHub {
             .flex()
             .flex_col()
             .gap(t.space_0_5)
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Contexto"))
-            .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Cuánto puede tener en cuenta a la vez: tus páginas, lo que adjuntes y la conversación."));
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(tr!("quillui-ctx-card-title")))
+            .child(div().text_size(t.text_xs).text_color(t.text_muted).child(tr!("quillui-ctx-card-desc-local")));
         let mut card = div().id(SharedString::from(format!("quill-ctx-card-{}", c.id))).flex().flex_col().gap(t.space_3).mt(t.space_1).p(t.space_3).rounded(t.radius_md).border_1().border_color(t.border_subtle).bg(t.surface_sunken).child(head);
         let shown = super::service::model_display(c.kind, model);
         if c.kind == ProviderKind::LmStudio {
             let line = match server_ctx(&setup) {
                 Some(ServerCtx { loaded: Some(n), max }) => {
-                    let max = max.map(|m| format!(" (el modelo admite hasta {})", hardware::tokens_label(m))).unwrap_or_default();
-                    format!("LM Studio tiene cargado {shown} con {} de contexto{max}. Se cambia en LM Studio, al cargar el modelo.", hardware::tokens_label(n))
+                    let max = max.map(|m| format!(" {}", tr!("quillui-ctx-lms-max", max = hardware::tokens_label(m).as_str()))).unwrap_or_default();
+                    tr!("quillui-ctx-lms-loaded", model = shown.as_str(), ctx = hardware::tokens_label(n).as_str(), max = max.as_str())
                 }
-                Some(_) => format!("LM Studio no dice con cuánto contexto tiene cargado {shown}: Quill supone {}. Se elige en LM Studio, al cargar el modelo.", hardware::tokens_label(SERVER_DEFAULT as u32)),
-                None => "Preguntando a LM Studio…".to_string(),
+                Some(_) => tr!("quillui-ctx-lms-unknown", model = shown.as_str(), ctx = hardware::tokens_label(SERVER_DEFAULT as u32).as_str()),
+                None => tr!("quillui-ctx-lms-asking"),
             };
             card = card.child(div().text_size(t.text_sm).text_color(t.text_secondary).child(line));
             return Some(card.into_any_element());
@@ -787,7 +790,7 @@ impl QuillHub {
         let fill = tween(div().absolute().left_0().top_0().bottom_0().rounded(px(2.)).bg(t.accent), SharedString::from(format!("quill-ctx-fill-{}", c.id)), t, frac, t.motion_base, 0., |d, v: f32| d.w(relative(v.clamp(0., 1.))));
         let track = div().absolute().top(px(7.)).left(relative(0.125)).right(relative(0.125)).h(px(4.)).rounded(px(2.)).bg(t.border_strong).child(fill);
         let mut stops = div().flex().w_full();
-        for (i, (lv, fit)) in LEVELS.iter().zip(fits.iter()).enumerate() {
+        for (i, (lv, fit)) in levels().iter().zip(fits.iter()).enumerate() {
             let on = i == cur_i;
             let past = i < cur_i;
             let blocked = fit.blocked.clone();
@@ -807,7 +810,7 @@ impl QuillHub {
                 .text_color(if on { t.text_strong } else { t.text_secondary })
                 .child(div().h(px(19.)).flex().items_center().child(dot))
                 .child(lv.name)
-                .children((rec == Some(tokens)).then(|| div().px(t.space_1_5).rounded_full().border_1().border_color(t.accent_soft).text_size(t.text_2xs).text_color(t.accent_text).child("Recomendado")));
+                .children((rec == Some(tokens)).then(|| div().px(t.space_1_5).rounded_full().border_1().border_color(t.accent_soft).text_size(t.text_2xs).text_color(t.accent_text).child(tr!("quillui-ctx-recommended"))));
             if let Some(why) = blocked {
                 col = col.opacity(0.4).cursor_not_allowed().tooltip(Tooltip::text(why));
             } else if !on {
@@ -817,27 +820,28 @@ impl QuillHub {
             stops = stops.child(col);
         }
         let slider = div().relative().w_full().pt(px(2.)).child(track).child(stops);
-        let lv = &LEVELS[cur_i];
+        let lvs = levels();
+        let lv = &lvs[cur_i];
         let fit = &fits[cur_i];
         let gb = |mib: u64| {
             let g = mib as f64 / 1024.;
-            if g < 10. { format!("{g:.1} GB").replace('.', ",") } else { format!("{g:.0} GB") }
+            if g < 10. { format!("{} GB", folio_i18n::decimal(g, 1)) } else { format!("{g:.0} GB") }
         };
         let mem = {
-            let mut s = format!("+{} sobre el modelo", gb(fit.extra_mib));
+            let mut s = tr!("quillui-ctx-mem-extra", gb = gb(fit.extra_mib).as_str());
             if let Some(m) = &mach {
                 let vram = hardware::usable_vram_mib(m);
-                s.push_str(&format!(" · tu equipo tiene {}", gb(m.ram_mib)));
+                s.push_str(&format!(" · {}", tr!("quillui-ctx-mem-machine", ram = gb(m.ram_mib).as_str())));
                 if vram > 0 {
-                    s.push_str(&format!(", la gráfica {} libres", gb(vram)));
+                    s.push_str(&format!(", {}", tr!("quillui-ctx-mem-gpu", vram = gb(vram).as_str())));
                 }
             }
             if cm.kv_bytes_per_token == 0 {
-                s.push_str(" (estimado para un modelo de 7-8B)");
+                s.push_str(&format!(" {}", tr!("quillui-ctx-mem-estimated")));
             }
             s
         };
-        let detail = if cm.max_ctx > 0 { format!("{} tokens · {} admite hasta {}", hardware::tokens_label(current), cm.name, hardware::tokens_label(cm.max_ctx)) } else { format!("{} tokens", hardware::tokens_label(current)) };
+        let detail = if cm.max_ctx > 0 { tr!("quillui-ctx-detail-max", tokens = hardware::tokens_label(current).as_str(), model = cm.name.as_str(), max = hardware::tokens_label(cm.max_ctx).as_str()) } else { tr!("quillui-ctx-detail-tokens", tokens = hardware::tokens_label(current).as_str()) };
         let info_row = |k: &'static str, v: String, faint: bool| {
             div().flex().gap(t.space_3).child(div().w(px(76.)).flex_none().text_color(t.text_faint).child(k)).child(div().flex_1().min_w_0().text_color(if faint { t.text_faint } else { t.text_secondary }).child(v))
         };
@@ -849,38 +853,40 @@ impl QuillHub {
             .border_t_1()
             .border_color(t.border_subtle)
             .text_size(t.text_xs)
-            .child(info_row("Le cabe", lv.fits.into(), false))
-            .child(info_row("Velocidad", lv.speed.into(), false))
-            .child(info_row("Memoria", mem, false))
-            .child(info_row("Detalle", detail, true));
+            .child(info_row(tr_static!("quillui-ctx-row-fits"), lv.fits.into(), false))
+            .child(info_row(tr_static!("quillui-ctx-row-speed"), lv.speed.into(), false))
+            .child(info_row(tr_static!("quillui-ctx-row-memory"), mem, false))
+            .child(info_row(tr_static!("quillui-ctx-row-detail"), detail, true));
         let info = fade_in(info, replay_id(format!("quill-ctx-info-{}", c.id), cur_i), t);
         card = card.child(slider).child(info);
         let reserve = folio_quill::ask::AskOptions::for_context(current as usize).max_tokens as usize;
         if instructions_tokens(true, current as usize) + reserve + TOOLS_MIN_FREE > current as usize {
-            card = card.child(div().text_size(t.text_xs).text_color(t.warning).child("En este nivel Quill solo responde: sus herramientas no caben, así que no puede cambiar nada de la libreta."));
+            card = card.child(div().text_size(t.text_xs).text_color(t.warning).child(tr!("quillui-ctx-no-tools")));
         } else if (current as usize) < folio_quill::tools::FULL_TOOLS_MIN_CONTEXT {
-            card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child("En este nivel Quill usa solo sus herramientas más comunes; el historial, los enlaces, sacar páginas de la papelera o cambiar eventos piden un nivel más alto."));
+            card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillui-ctx-few-tools")));
         }
         if c.kind == ProviderKind::Ollama {
-            card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Ollama carga el modelo con este contexto en la primera pregunta (options.num_ctx)."));
+            card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillui-ctx-ollama-note")));
         }
         Some(card.into_any_element())
     }
 }
 
 /// What each cloud level means (mockup `consumo.html`, last frame).
-pub const CLOUD_LEVEL_TEXT: [LevelText; 4] = [
-    LevelText { name: "Ahorro", fits: "Unas cuantas páginas y una conversación normal.", speed: "" },
-    LevelText { name: "Normal", fits: "Un documento largo o una conversación larga.", speed: "" },
-    LevelText { name: "Amplio", fits: "Varios documentos largos a la vez.", speed: "" },
-    LevelText { name: "Máximo", fits: "Todo lo que admite el modelo.", speed: "" },
-];
+pub fn cloud_level_text() -> [LevelText; 4] {
+    [
+        LevelText { name: tr_static!("quillui-ctx-cl-saver"), fits: tr_static!("quillui-ctx-cl-saver-fits"), speed: "" },
+        LevelText { name: tr_static!("quillui-ctx-cl-normal"), fits: tr_static!("quillui-ctx-cl-normal-fits"), speed: "" },
+        LevelText { name: tr_static!("quillui-ctx-cl-wide"), fits: tr_static!("quillui-ctx-cl-wide-fits"), speed: "" },
+        LevelText { name: tr_static!("quillui-ctx-cl-max"), fits: tr_static!("quillui-ctx-cl-max-fits"), speed: "" },
+    ]
+}
 
 /// A token count as people read it: 32K, 200K, 1M.
 pub fn cloud_tokens_label(t: u32) -> String {
     if t >= 1_000_000 {
         let m = format!("{:.1}", t as f64 / 1_000_000.);
-        format!("{}M", m.trim_end_matches(".0").replace('.', ","))
+        format!("{}M", folio_i18n::pick(m.trim_end_matches(".0").replace('.', ","), m.trim_end_matches(".0").to_string()))
     } else if t >= 1024 && t % 1024 == 0 {
         format!("{}K", t / 1024)
     } else if t >= 1000 {
@@ -913,18 +919,18 @@ impl QuillHub {
             .flex()
             .flex_col()
             .gap(t.space_0_5)
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Contexto"))
-            .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Cuánto envía Quill en cada pregunta: tus páginas, lo que adjuntes y la conversación. Más contexto, más gasto por pregunta."));
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(tr!("quillui-ctx-card-title")))
+            .child(div().text_size(t.text_xs).text_color(t.text_muted).child(tr!("quillui-ctx-card-desc-cloud")));
         let mut card = div().id(SharedString::from(format!("quill-ctx-card-{}", c.id))).flex().flex_col().gap(t.space_3).mt(t.space_1).p(t.space_3).rounded(t.radius_md).border_1().border_color(t.border_subtle).bg(t.surface_sunken).child(head);
         let frac = cur_i as f32 / 3.;
         let fill = tween(div().absolute().left_0().top_0().bottom_0().rounded(px(2.)).bg(t.accent), SharedString::from(format!("quill-ctx-fill-{}", c.id)), t, frac, t.motion_base, 0., |d, v: f32| d.w(relative(v.clamp(0., 1.))));
         let track = div().absolute().top(px(7.)).left(relative(0.125)).right(relative(0.125)).h(px(4.)).rounded(px(2.)).bg(t.border_strong).child(fill);
         let mut stops = div().flex().w_full();
-        for (i, (lv, tokens)) in CLOUD_LEVEL_TEXT.iter().zip(levels).enumerate() {
+        for (i, (lv, tokens)) in cloud_level_text().iter().zip(levels).enumerate() {
             let on = i == cur_i;
             let past = i < cur_i;
             // a small model: a level that comes out the same as the next one gives nothing more
-            let blocked = (!on && i < 3 && tokens == levels[i + 1]).then(|| format!("Con {shown} este nivel es igual que el siguiente."));
+            let blocked = (!on && i < 3 && tokens == levels[i + 1]).then(|| tr!("quillui-ctx-same-level", model = shown.as_str()));
             let id_value = CLOUD_LEVEL_IDS[i];
             let dot = div().size(px(16.)).rounded_full().border_2().border_color(if on || past { t.accent } else { t.border_strong }).bg(if on { t.accent } else { t.surface_sunken });
             let dot = tween_bool(dot, SharedString::from(format!("quill-ctx-dot-{}-{i}", c.id)), t, on, t.motion_base, 0.3, |d, p| {
@@ -942,7 +948,7 @@ impl QuillHub {
                 .text_color(if on { t.text_strong } else { t.text_secondary })
                 .child(div().h(px(19.)).flex().items_center().child(dot))
                 .child(label)
-                .children((CLOUD_LEVEL_IDS[i] == CLOUD_DEFAULT_LEVEL).then(|| div().px(t.space_1_5).rounded_full().border_1().border_color(t.accent_soft).text_size(t.text_2xs).text_color(t.accent_text).child("Recomendado")));
+                .children((CLOUD_LEVEL_IDS[i] == CLOUD_DEFAULT_LEVEL).then(|| div().px(t.space_1_5).rounded_full().border_1().border_color(t.accent_soft).text_size(t.text_2xs).text_color(t.accent_text).child(tr!("quillui-ctx-recommended"))));
             if let Some(why) = blocked {
                 col = col.opacity(0.4).cursor_not_allowed().tooltip(Tooltip::text(why));
             } else if !on {
@@ -952,15 +958,15 @@ impl QuillHub {
             stops = stops.child(col);
         }
         let slider = div().relative().w_full().pt(px(2.)).child(track).child(stops);
-        let cost = format!("Cada pregunta envía como mucho unos {} tokens.", cloud_tokens_label(current));
+        let cost = tr!("quillui-ctx-cost", tokens = cloud_tokens_label(current).as_str());
         let unknown = cloud_tokens_label(CLOUD_UNKNOWN_MAX);
         let detail = match (max, c.kind) {
-            (Some(m), ProviderKind::Copilot) => format!("GitHub Copilot dijo que el modelo admite hasta {}.", cloud_tokens_label(m)),
-            (Some(m), k) => format!("{shown} admite hasta {} (lo dice {}).", cloud_tokens_label(m), k.label()),
-            (None, ProviderKind::Copilot) if server_ctx(&setup).is_none() => "Preguntando a GitHub Copilot cuánto admite el modelo con su orden /context (no usa el modelo ni gasta créditos)…".to_string(),
-            (None, ProviderKind::Copilot) => format!("GitHub Copilot no dijo cuánto admite el modelo: los niveles se calculan sobre {unknown} y se ajustarán cuando lo diga al responder."),
-            (None, k) if asks_server(k) && server_ctx(&setup).is_none() => format!("Preguntando a {} cuánto admite el modelo…", k.label()),
-            (None, k) => format!("{} no dice cuánto admite este modelo: los niveles se calculan sobre {unknown}.", k.label()),
+            (Some(m), ProviderKind::Copilot) => tr!("quillui-ctx-cloud-copilot-said", max = cloud_tokens_label(m).as_str()),
+            (Some(m), k) => tr!("quillui-ctx-cloud-max", model = shown.as_str(), max = cloud_tokens_label(m).as_str(), provider = k.label()),
+            (None, ProviderKind::Copilot) if server_ctx(&setup).is_none() => tr!("quillui-ctx-cloud-copilot-asking"),
+            (None, ProviderKind::Copilot) => tr!("quillui-ctx-cloud-copilot-unknown", unknown = unknown.as_str()),
+            (None, k) if asks_server(k) && server_ctx(&setup).is_none() => tr!("quillui-ctx-cloud-asking", provider = k.label()),
+            (None, k) => tr!("quillui-ctx-cloud-unknown", provider = k.label(), unknown = unknown.as_str()),
         };
         let info_row = |k: &'static str, v: String, faint: bool| {
             div().flex().gap(t.space_3).child(div().w(px(76.)).flex_none().text_color(t.text_faint).child(k)).child(div().flex_1().min_w_0().text_color(if faint { t.text_faint } else { t.text_secondary }).child(v))
@@ -973,11 +979,11 @@ impl QuillHub {
             .border_t_1()
             .border_color(t.border_subtle)
             .text_size(t.text_xs)
-            .child(info_row("Le cabe", CLOUD_LEVEL_TEXT[cur_i].fits.into(), false))
-            .child(info_row("Coste", cost, false))
-            .child(info_row("Detalle", detail, true));
+            .child(info_row(tr_static!("quillui-ctx-row-fits"), cloud_level_text()[cur_i].fits.into(), false))
+            .child(info_row(tr_static!("quillui-ctx-row-cost"), cost, false))
+            .child(info_row(tr_static!("quillui-ctx-row-detail"), detail, true));
         let info = fade_in(info, replay_id(format!("quill-ctx-info-{}", c.id), cur_i), t);
-        let note = div().text_size(t.text_xs).text_color(t.text_faint).child("Los proveedores no publican niveles recomendados: Folio los calcula sobre el máximo de cada modelo (1/8, 1/4, 1/2 y todo).");
+        let note = div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillui-ctx-cloud-note"));
         card = card.child(slider).child(info).child(note);
         Some(card.into_any_element())
     }
@@ -989,9 +995,9 @@ impl QuillHub {
 pub fn need_for(context: usize, question: &str, sources: &[folio_quill::Source], images: usize, kind: ProviderKind, profile: &[folio_quill::memory::ProfileFact], summary: Option<&str>, history: &[Turn], tools: bool) -> Need {
     let mut fixed = instructions_tokens(tools, context);
     if !profile.is_empty() {
-        fixed += budget::tokens(&folio_quill::prompt::profile_block(profile)) + budget::tokens(folio_quill::prompt::REMINDER);
+        fixed += budget::tokens(&folio_quill::prompt::profile_block(profile)) + budget::tokens(&folio_quill::prompt::reminder());
     }
-    fixed += budget::tokens(question) + budget::tokens("<fuentes>\n</fuentes>\n\nPregunta: ") + budget::MESSAGE_OVERHEAD;
+    fixed += budget::tokens(question) + budget::tokens(&format!("<sources>\n</sources>\n\n{}: ", folio_quill::prompt::QUESTION_LABEL)) + budget::MESSAGE_OVERHEAD;
     let kind = if kind == ProviderKind::Fake { backend::fake_as().unwrap_or(kind) } else { kind };
     fixed += images * budget::image_tokens(kind);
     Need {
@@ -1026,15 +1032,20 @@ pub fn tools_fit(need: &Need) -> bool {
 
 /// A provider's «context too long» said like the meter says it (the provider's own words are technical).
 pub fn too_long_message(message: &str, _question: &str) -> String {
-    if message.starts_with("No cabe en ") {
+    if message.starts_with("No cabe en ") || message.starts_with("It does not fit in ") {
         message.to_string()
     } else {
-        "No cabe en el contexto de este modelo: quita algún adjunto o página, acorta la pregunta, pulsa «Compactar ahora» o elige un modelo con más contexto.".into()
+        tr!("quillui-ctx-too-long")
     }
 }
 
 /// What Quill says while it summarises.
 pub const COMPACTING: &str = "Resumiendo la conversación para que quepa…";
+
+/// The same, in the interface language (use this one for anything the user reads).
+pub fn compacting() -> String {
+    tr!("quillui-ctx-compacting")
+}
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -1120,7 +1131,7 @@ pub fn thousands(n: usize) -> String {
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push('.');
+            out.push(folio_i18n::pick('.', ','));
         }
         out.push(c);
     }
@@ -1128,12 +1139,12 @@ pub fn thousands(n: usize) -> String {
 }
 
 /// The sentence at the foot of the card.
-pub fn status_line(m: &Meter) -> &'static str {
+pub fn status_line(m: &Meter) -> String {
     match m.plan {
-        Plan::TooBig { .. } => "No cabe ni resumiendo lo anterior.",
-        Plan::Compact { .. } => "Al enviar, resumirá lo más antiguo.",
-        Plan::Fits { .. } if m.breakdown.fraction() >= 0.7 => "Pronto resumirá lo más antiguo.",
-        Plan::Fits { .. } => "Cabe de sobra.",
+        Plan::TooBig { .. } => tr!("quillui-ctx-status-toobig"),
+        Plan::Compact { .. } => tr!("quillui-ctx-status-compact"),
+        Plan::Fits { .. } if m.breakdown.fraction() >= 0.7 => tr!("quillui-ctx-status-soon"),
+        Plan::Fits { .. } => tr!("quillui-ctx-status-fits"),
     }
 }
 
@@ -1145,10 +1156,10 @@ impl Render for CtxTip {
         let t = tokens(cx).clone();
         let b = self.meter.breakdown;
         let parts: [(&str, usize, Hsla); 4] = [
-            ("Instrucciones y tu perfil", b.instructions + b.question, gpui::hsla(220. / 360., 0.25, 0.60, 1.)),
-            (if self.meter.sources_estimated { "Fuentes de la libreta (estimado)" } else { "Fuentes de la libreta" }, b.sources, t.accent),
-            ("Conversación", b.conversation, gpui::hsla(38. / 360., 0.45, 0.60, 1.)),
-            ("Adjuntos", b.attachments, gpui::hsla(292. / 360., 0.30, 0.65, 1.)),
+            (tr_static!("quillui-ctx-brk-instructions"), b.instructions + b.question, gpui::hsla(220. / 360., 0.25, 0.60, 1.)),
+            (if self.meter.sources_estimated { tr_static!("quillui-ctx-brk-sources-est") } else { tr_static!("quillui-ctx-brk-sources") }, b.sources, t.accent),
+            (tr_static!("quillui-ctx-brk-conversation"), b.conversation, gpui::hsla(38. / 360., 0.45, 0.60, 1.)),
+            (tr_static!("quillui-ctx-brk-attachments"), b.attachments, gpui::hsla(292. / 360., 0.30, 0.65, 1.)),
         ];
         let total = b.context.max(1) as f32;
         let mut stack = div().flex().w_full().h(px(8.)).rounded(px(4.)).overflow_hidden().bg(t.border_subtle);
@@ -1174,19 +1185,19 @@ impl Render for CtxTip {
                 .items_center()
                 .gap(t.space_2)
                 .child(div().size(px(8.)))
-                .child(div().flex_1().text_color(t.text_faint).child("Libre para la respuesta"))
+                .child(div().flex_1().text_color(t.text_faint).child(tr!("quillui-ctx-brk-free")))
                 .child(div().text_color(t.text_faint).child(thousands(b.free()))),
         );
         let who = format!("{} · {}", self.meter.model, self.meter.provider.label());
         let hub = self.hub.clone();
-        let compact = Button::new("quill-ctx-compact", "Compactar ahora").sm().disabled(self.busy || !self.history).on_click(move |_, _, cx| {
+        let compact = Button::new("quill-ctx-compact", tr_static!("quillui-ctx-compact-now")).sm().disabled(self.busy || !self.history).on_click(move |_, _, cx| {
             if let Some(h) = hub.upgrade() {
                 h.update(cx, |h, cx| h.compact_now(cx));
             }
         });
         let hub2 = self.hub.clone();
         let settings = self.local.then(|| {
-            Button::new("quill-ctx-settings", "Ajustar contexto…").sm().ghost().on_click(move |_, _, cx| {
+            Button::new("quill-ctx-settings", tr_static!("quillui-ctx-adjust")).sm().ghost().on_click(move |_, _, cx| {
                 if let Some(h) = hub2.upgrade() {
                     h.update(cx, |_, cx| cx.emit(super::service::QuillEvent::OpenSettingsPage(super::SettingsPage::Model)));
                 }
@@ -1240,7 +1251,7 @@ impl Render for CtxTip {
             .text_size(t.text_xs)
             .line_height(relative(t.line_normal))
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_sm).text_color(t.text_strong).child(format!("Contexto: {} de {}", thousands(b.used()), thousands(b.context))))
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_sm).text_color(t.text_strong).child(tr!("quillui-ctx-tip-title", used = thousands(b.used()).as_str(), total = thousands(b.context).as_str())))
             .child(div().text_color(t.text_faint).child(who))
             .child(div().pt(t.space_1).child(stack))
             .child(legend)

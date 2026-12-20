@@ -216,7 +216,14 @@ impl Runner {
     }
 
     fn fail(&mut self, what: &str, e: impl std::fmt::Display) {
-        let msg = format!("{what}: {e}");
+        // `what` is the English key of the task (the log); the status bar shows the translated one.
+        let ui = match what {
+            "could not save a version" => folio_i18n::tr!("data-notebooks-maint-snapshot"),
+            "could not prune old versions" => folio_i18n::tr!("data-notebooks-maint-prune"),
+            "could not empty the old trash" => folio_i18n::tr!("data-notebooks-maint-trash"),
+            _ => folio_i18n::tr!("data-notebooks-maint-gc"),
+        };
+        let msg = format!("{ui}: {e}");
         crate::diag::warn("maintenance: a notebook task failed", &[("task", crate::diag::text(what)), ("error", crate::diag::text(e.to_string()))]);
         self.last_error = Some(msg);
     }

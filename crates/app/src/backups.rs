@@ -27,7 +27,17 @@ pub const DEFAULT_EVERY: u32 = 1440;
 pub const DEFAULT_KEEP: u32 = 10;
 pub const MAX_KEEP: u32 = 99;
 /// Units of the interval field: label and minutes.
+/// The units of the interval field: (Spanish name, kept for old callers; use [`unit_label`], minutes in one).
 pub const UNITS: [(&str, u32); 3] = [("minutos", 1), ("horas", 60), ("días", 1440)];
+
+/// The name of unit `i` of [`UNITS`] in the interface language.
+pub fn unit_label(i: usize) -> &'static str {
+    match i {
+        0 => folio_i18n::tr_static!("data-backup-unit-minutes"),
+        1 => folio_i18n::tr_static!("data-backup-unit-hours"),
+        _ => folio_i18n::tr_static!("data-backup-unit-days"),
+    }
+}
 /// How often the app checks whether an automatic backup is due.
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 
@@ -125,7 +135,7 @@ impl BackupPrefs {
     }
 }
 
-/// `Documents/Folio/Copias de seguridad` (`Documents/Folio Nightly/…` for Folio Nightly, which keeps
+/// `Documents/Folio/Copias de seguridad` or `…/Backups`, by the installation's [`folio_i18n::names_lang`] (`Documents/Folio Nightly/…` for Folio Nightly, which keeps
 /// everything apart from Folio) in the real Documents folder of the system, or `FOLIO_BACKUP_DIR`
 /// (tests: never the owner's Documents).
 pub fn default_folder() -> Option<PathBuf> {
@@ -136,7 +146,7 @@ pub fn default_folder() -> Option<PathBuf> {
     // `~/Documents` is what xdg-user-dirs itself would create (its `user-dirs.defaults`).
     dirs::document_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
-        .map(|d| d.join(crate::theme::app_name()).join("Copias de seguridad"))
+        .map(|d| d.join(crate::theme::app_name()).join(folio_i18n::tr_name!("names-backups")))
 }
 
 /// An automatic backup is due: on, and either none yet, or the interval has passed AND something changed.
@@ -161,10 +171,10 @@ pub fn split_every(minutes: u32) -> (u32, usize) {
 
 /// Minutes for what the person typed, or the sentence that says what is allowed.
 pub fn parse_every(text: &str, unit: usize) -> Result<u32, &'static str> {
-    let n: u64 = text.trim().parse().map_err(|_| "Escribe un número entero.")?;
+    let n: u64 = text.trim().parse().map_err(|_| folio_i18n::tr_static!("data-backup-every-integer"))?;
     let m = n.saturating_mul(UNITS[unit.min(2)].1 as u64);
     if m < MIN_EVERY as u64 || m > MAX_EVERY as u64 {
-        return Err("Entre 5 minutos y 30 días.");
+        return Err(folio_i18n::tr_static!("data-backup-every-range"));
     }
     Ok(m as u32)
 }
@@ -172,19 +182,18 @@ pub fn parse_every(text: &str, unit: usize) -> Result<u32, &'static str> {
 /// «cada día», «cada 6 horas», «cada 30 minutos».
 pub fn every_label(minutes: u32) -> String {
     let (n, u) = split_every(minutes);
-    let unit = match (u, n == 1) {
-        (0, true) => "minuto",
-        (1, true) => "hora",
-        (2, true) => "día",
-        (i, _) => UNITS[i].0,
-    };
-    if n == 1 { format!("cada {unit}") } else { format!("cada {n} {unit}") }
+    let count = n as i64;
+    match u {
+        0 => folio_i18n::tr!("data-backup-every-minutes", count = count),
+        1 => folio_i18n::tr!("data-backup-every-hours", count = count),
+        _ => folio_i18n::tr!("data-backup-every-days", count = count),
+    }
 }
 
 /// Folder of the copies made before a notebook changes format: `Antes del formato <to>` in the backups
 /// folder, or inside the notebook's own folder when there is no Documents folder.
 fn migration_backup_dir(db: &Path, to: i64) -> PathBuf {
-    let name = format!("Antes del formato {to}");
+    let name = folio_i18n::tr_name!("names-before-format", version = to);
     match default_folder() {
         Some(root) => root.join(name),
         None => db.parent().unwrap_or(Path::new(".")).join(name),
@@ -197,7 +206,7 @@ pub fn backup_before_migration(db: &Path, dek: Option<&Dek>, _from: i64, to: i64
     let dir = migration_backup_dir(db, to);
     std::fs::create_dir_all(&dir)?;
     let nb_dir = db.parent().unwrap_or(Path::new("."));
-    let id = nb_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "libreta".into());
+    let id = nb_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "notebook".into());
     let name = std::fs::read(nb_dir.join("notebook.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
@@ -219,24 +228,25 @@ pub fn file_stamp(ms: i64, offset_ms: i64) -> String {
 
 /// «10 dic 2026, 14:30» in local time.
 pub fn date_time_label(ms: i64, offset_ms: i64) -> String {
-    const M: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
     let local = ms + offset_ms;
     let (y, m, d) = folio_store::queries::civil_from_days(local.div_euclid(86_400_000));
     let s = local.rem_euclid(86_400_000) / 1000;
-    format!("{d} {} {y}, {:02}:{:02}", M[(m as usize).clamp(1, 12) - 1], s / 3600, s / 60 % 60)
+    let month = folio_i18n::tr(&format!("common-month-short-{}", (m as usize).clamp(1, 12)));
+    let time = format!("{:02}:{:02}", s / 3600, s / 60 % 60);
+    folio_i18n::tr!("data-backup-datetime", day = d, month = month.as_str(), year = y, time = time.as_str())
 }
 
 /// «12,4 MB».
 pub fn size_label(bytes: u64) -> String {
     let b = bytes as f64;
     let (v, u) = if b >= 1e9 { (b / 1e9, "GB") } else if b >= 1e6 { (b / 1e6, "MB") } else if b >= 1e3 { (b / 1e3, "kB") } else { (b, "bytes") };
-    if u == "bytes" { format!("{bytes} bytes") } else { format!("{v:.1} {u}").replace('.', ",") }
+    if u == "bytes" { folio_i18n::tr!("data-backup-size-bytes", count = bytes as i64) } else { format!("{} {u}", folio_i18n::decimal(v, 1)) }
 }
 
 /// The name of a restored notebook: «<nombre> (restaurada <fecha de la copia>)». The backup's date, not
 /// today's: two copies restored the same day keep different names, and the name says which one it is.
 pub fn restored_name(m: &Manifest, offset_ms: i64) -> String {
-    format!("{} (restaurada {})", m.notebook_name, date_time_label(m.created_ms, offset_ms))
+    folio_i18n::tr!("data-backup-restored-name", name = m.notebook_name.as_str(), date = date_time_label(m.created_ms, offset_ms).as_str())
 }
 
 /// A sentence for the person.
@@ -398,8 +408,8 @@ pub struct BackupPane {
 fn progress_label(p: &Prog, what: &str) -> String {
     let pct = (p.fraction() * 100.).round() as u32;
     match p.phase() {
-        Phase::Verifying => format!("Comprobando {what}… {pct} %"),
-        _ => format!("Copiando {what}… {pct} %"),
+        Phase::Verifying => folio_i18n::tr!("data-backup-progress-verifying", what = what, pct = pct),
+        _ => folio_i18n::tr!("data-backup-progress-copying", what = what, pct = pct),
     }
 }
 
@@ -476,7 +486,7 @@ impl FolioApp {
     /// What the settings pane shows now.
     pub(crate) fn backup_pane(&self, cx: &Context<Self>) -> BackupPane {
         let prefs = self.bk.prefs.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
-        let running = self.bk.job.as_ref().filter(|j| Some(&j.notebook_id) == self.notebook_id.as_ref()).map(|j| (progress_label(&j.prog, "la libreta"), j.prog.fraction()));
+        let running = self.bk.job.as_ref().filter(|j| Some(&j.notebook_id) == self.notebook_id.as_ref()).map(|j| (progress_label(&j.prog, &folio_i18n::tr!("data-backup-what-notebook")), j.prog.fraction()));
         let _ = cx;
         BackupPane {
             has_notebook: self.bk.prefs.is_some(),
@@ -563,22 +573,22 @@ impl FolioApp {
         }
         if self.meet.busy() {
             if !auto {
-                self.toast_info("La copia se hará cuando termine la reunión.", cx);
+                self.toast_info(folio_i18n::tr!("data-backup-after-meeting"), cx);
             }
             return;
         }
         let prefs = BackupPrefs::load(&t.dir);
         let Some(folder) = prefs.folder_in_use() else {
-            self.backup_failed(&t.dir, "No se encuentra la carpeta Documentos de este equipo. Elige una carpeta para las copias.".into(), auto, cx);
+            self.backup_failed(&t.dir, folio_i18n::tr!("data-backup-no-documents-choose"), auto, cx);
             return;
         };
         if prefs.folder.is_none() {
             if let Err(e) = std::fs::create_dir_all(&folder) {
-                self.backup_failed(&t.dir, format!("No se pudo crear la carpeta {}: {e}", folder.display()), auto, cx);
+                self.backup_failed(&t.dir, folio_i18n::tr!("data-backup-folder-create-failed", folder = folder.display().to_string().as_str(), error = e.to_string().as_str()), auto, cx);
                 return;
             }
         } else if !folder.is_dir() {
-            self.backup_failed(&t.dir, format!("La carpeta {} no está disponible (¿un disco desconectado?).", folder.display()), auto, cx);
+            self.backup_failed(&t.dir, folio_i18n::tr!("data-backup-folder-unavailable", folder = folder.display().to_string().as_str()), auto, cx);
             return;
         }
         crate::diag::info("backups: backup started", &[("kind", if auto { "auto" } else { "manual" }.into()), ("encrypted", t.dek.is_some().into()), ("dir", folder.as_path().into()), ("keep", prefs.keep.into())]);
@@ -617,12 +627,12 @@ impl FolioApp {
                             p.last_error = None;
                         }, cx);
                         if !auto {
-                            this.toast_info(format!("Copia creada: {}", size_label(done.size)), cx);
+                            this.toast_info(folio_i18n::tr!("data-backup-created", size = size_label(done.size).as_str()), cx);
                         }
                     }
                     Err(e) if matches!(e.downcast_ref::<BackupError>(), Some(BackupError::Cancelled)) => {
                         crate::diag::info("backups: backup cancelled by the user", &[("kind", if auto { "auto" } else { "manual" }.into()), ("ms", crate::diag::since(t0))]);
-                        this.toast_info("Copia cancelada. No se ha guardado nada.", cx);
+                        this.toast_info(folio_i18n::tr!("data-backup-cancelled"), cx);
                     }
                     Err(e) => {
                         crate::diag::error("backups: backup failed", &[("kind", if auto { "auto" } else { "manual" }.into()), ("cause", crate::diag::err(&e)), ("ms", crate::diag::since(t0))]);
@@ -641,11 +651,11 @@ impl FolioApp {
     }
 
     fn backup_failed(&mut self, dir: &Path, message: String, auto: bool, cx: &mut Context<Self>) {
-        crate::diag::warn("backups: failed-backup notice recorded in the notebook", &[("automatic", auto.into()), ("message", crate::diag::text(&message))]);
+        crate::diag::warn("backups: failed-backup notice recorded in the notebook", &[("automatic", auto.into()), ("chars", message.chars().count().into())]);
         let now = crate::keys::now_ms();
         self.record_backup(dir, |p| p.last_error = Some((now, message.clone(), auto)), cx);
         if !auto {
-            self.toast_error(format!("No se pudo crear la copia. {message}"), cx);
+            self.toast_error(folio_i18n::tr!("data-backup-failed", message = message.as_str()), cx);
         }
         cx.notify();
     }
@@ -671,7 +681,7 @@ impl FolioApp {
             BackupAction::ChangeFolder => {
                 let forced = test_pick("FOLIO_TEST_PICK_FOLDER");
                 let ask = forced.is_none().then(|| {
-                    cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Usar esta carpeta".into()) })
+                    cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("data-backup-use-folder").into()) })
                 });
                 cx.spawn(async move |this, cx| {
                     let picked = match (forced, ask) {
@@ -696,7 +706,7 @@ impl FolioApp {
                 if folder.is_dir() {
                     crate::kinds::open_path(cx, &folder);
                 } else {
-                    self.toast_error("La carpeta no está disponible.", cx);
+                    self.toast_error(folio_i18n::tr!("data-backup-folder-na"), cx);
                 }
             }
             BackupAction::CreateNow => {
@@ -720,7 +730,7 @@ impl FolioApp {
     pub(crate) fn pick_backup_file(&mut self, cx: &mut Context<Self>) {
         let forced = test_pick("FOLIO_TEST_PICK_BACKUP");
         let ask = forced.is_none().then(|| {
-            cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Restaurar".into()) })
+            cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("data-backup-restore-prompt").into()) })
         });
         cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {
@@ -740,7 +750,7 @@ impl FolioApp {
     /// Check a backup file and show what it is; nothing is created until the person confirms.
     pub(crate) fn start_restore(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if matches!(self.bk.restore.as_ref().map(|r| &r.step), Some(RestoreStep::Checking | RestoreStep::Restoring { .. })) {
-            self.toast_info("Ya se está restaurando una copia.", cx);
+            self.toast_info(folio_i18n::tr!("data-backup-already-restoring"), cx);
             return;
         }
         let prog = Arc::new(Prog::default());
@@ -866,7 +876,7 @@ impl FolioApp {
         match notebooks::restore_from_trash(&data, id) {
             Ok(()) => {
                 self.bk.trash = notebooks::list_trash(&data);
-                self.toast_info(format!("«{name}» vuelve a estar entre tus libretas."), cx);
+                self.toast_info(folio_i18n::tr!("data-backup-nb-restored", name = name.as_str()), cx);
                 // With nothing open (the create screen), open it straight away.
                 if self.notebook_id.is_none() && !self.is_locked() {
                     self.close_notebook_trash(cx);
@@ -874,7 +884,7 @@ impl FolioApp {
                     self.switch_notebook(id, cx);
                 }
             }
-            Err(e) => self.toast_error(format!("No se pudo restaurar «{name}»: {e}"), cx),
+            Err(e) => self.toast_error(folio_i18n::tr!("data-backup-nb-restore-failed", name = name.as_str(), error = e.to_string().as_str()), cx),
         }
         cx.notify();
     }
@@ -894,8 +904,8 @@ impl FolioApp {
         self.cancel_purge(cx);
         let (Some(t), Some(data)) = (self.bk.purge_target.clone(), self.data_dir_for_menu()) else { return };
         match notebooks::purge(&data, &t.id) {
-            Ok(()) => self.toast_info(format!("«{}» se ha eliminado definitivamente.", t.name), cx),
-            Err(e) => self.toast_error(format!("No se pudo eliminar «{}»: {e}", t.name), cx),
+            Ok(()) => self.toast_info(folio_i18n::tr!("data-backup-nb-purged", name = t.name.as_str()), cx),
+            Err(e) => self.toast_error(folio_i18n::tr!("data-backup-nb-purge-failed", name = t.name.as_str(), error = e.to_string().as_str()), cx),
         }
         self.bk.trash = notebooks::list_trash(&data);
         cx.notify();
@@ -905,7 +915,7 @@ impl FolioApp {
     pub(crate) fn ask_delete_notebook(&mut self, cx: &mut Context<Self>) {
         let (Some(id), false) = (self.notebook_id.clone(), self.in_memory) else { return };
         if self.meet.busy() {
-            self.toast_info("Hay una reunión en curso en esta libreta. Espera a que termine.", cx);
+            self.toast_info(folio_i18n::tr!("data-backup-meeting-running"), cx);
             return;
         }
         self.bk.delete_target = Some((id, self.notebook_name.to_string()));
@@ -939,8 +949,8 @@ impl FolioApp {
             cx.background_spawn(async move { crate::quick_unlock::delete_entries(quick) }).detach();
         }
         match notebooks::move_to_trash(&data, &id, notebooks::now_ms()) {
-            Ok(()) => self.toast_info(format!("«{name}» está en la papelera de libretas durante {} días.", notebooks::TRASH_DAYS), cx),
-            Err(e) => self.toast_error(format!("No se pudo mover «{name}» a la papelera: {e}"), cx),
+            Ok(()) => self.toast_info(folio_i18n::tr!("data-backup-nb-trashed", name = name.as_str(), days = notebooks::TRASH_DAYS as i64), cx),
+            Err(e) => self.toast_error(folio_i18n::tr!("data-backup-nb-trash-failed", name = name.as_str(), error = e.to_string().as_str()), cx),
         }
         self.notebook_name = "".into();
         let startup = crate::opener::Startup { source: crate::opener::Source::MostRecent, open_largest: false, data_dir: self.data_dir.clone() };

@@ -9,6 +9,7 @@
 //! The link graph is read once per visit of the tab (off the UI thread), refreshed after saves, and
 //! every neighbourhood is computed from it in memory.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -354,7 +355,7 @@ impl GraphPanel {
     fn list_row(&self, k: usize, m: &GraphModel, l: &Local, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let n = &m.nodes[l.nodes[k] as usize];
         let hop = l.hop[k];
-        let dist = if hop <= 1 { "directa".to_string() } else { format!("{hop} saltos") };
+        let dist = tr!("views-graph-dist", hop = hop);
         let colour = section_colour(t, m.sections[n.section].colour);
         let on = self.list_hover == Some(k);
         let (hv, canvas) = (t.surface_hover, self.canvas.clone());
@@ -405,7 +406,7 @@ impl GraphPanel {
         let _ = t;
         IconButton::new(("gl-open", k), IconName::ArrowUpRight)
             .sm()
-            .tooltip("Abrir la página")
+            .tooltip(folio_i18n::tr_static!("views-graph-open-page"))
             .on_click(cx.listener(move |this, _, _, cx| this.open_node(k, false, cx)))
             .into_any_element()
     }
@@ -431,13 +432,13 @@ impl Render for GraphPanel {
         let col = div().w_full().flex().flex_col().gap(t.space_3);
         if self.page_id.is_none() {
             return col
-                .child(div().text_size(t.text_sm).text_color(t.text_faint).child("Abre una página para ver su grafo."))
+                .child(div().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("views-graph-open-hint")))
                 .into_any_element();
         }
         if let Some(e) = &self.error {
             return col
-                .child(div().text_size(t.text_sm).text_color(t.danger_text).child(format!("No se pudo leer el grafo: {e}")))
-                .child(Button::new("gl-retry", "Reintentar").outline().sm().on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
+                .child(div().text_size(t.text_sm).text_color(t.danger_text).child(tr!("views-graph-err-read", error = e.to_string())))
+                .child(Button::new("gl-retry", folio_i18n::tr_static!("common-retry")).outline().sm().on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
                 .into_any_element();
         }
         let Some(m) = self.model.clone() else {
@@ -450,7 +451,7 @@ impl Render for GraphPanel {
                         .text_size(t.text_sm)
                         .text_color(t.text_faint)
                         .child(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.text_faint).spin(true))
-                        .child("Leyendo el grafo…"),
+                        .child(folio_i18n::tr_static!("views-graph-reading")),
                 )
                 .into_any_element();
         };
@@ -459,7 +460,7 @@ impl Render for GraphPanel {
             .as_ref()
             .and_then(|id| m.index_of(id))
             .map(|i| SharedString::from(m.nodes[i as usize].display_title().to_string()))
-            .unwrap_or_else(|| "Esta página".into());
+            .unwrap_or_else(|| folio_i18n::tr!("views-graph-this-page").into());
         let me = cx.entity();
         let me2 = cx.entity();
         let header = div()
@@ -471,7 +472,7 @@ impl Render for GraphPanel {
                     .flex()
                     .items_center()
                     .gap(t.space_2)
-                    .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child("Alrededor de"))
+                    .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-graph-around")))
                     .child(
                         div()
                             .flex_1()
@@ -489,7 +490,7 @@ impl Render for GraphPanel {
                         d.child(
                             IconButton::new("gl-back", IconName::ArrowLeft)
                                 .sm()
-                                .tooltip("Volver a la página anterior")
+                                .tooltip(folio_i18n::tr_static!("views-graph-back-prev"))
                                 .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
                         )
                     }),
@@ -499,7 +500,7 @@ impl Render for GraphPanel {
                     .flex()
                     .items_center()
                     .gap(t.space_3)
-                    .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child("Profundidad"))
+                    .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-graph-depth")))
                     .child(
                         div().flex_1().child(Slider::new("gl-depth", 1, 3, self.depth as u32).on_change(move |v, _, cx| {
                             me.update(cx, |this, cx| this.set_depth(v as u8, cx));
@@ -513,7 +514,7 @@ impl Render for GraphPanel {
                             .justify_end()
                             .text_size(t.text_xs)
                             .text_color(t.text_secondary)
-                            .child(if self.depth == 1 { "1 salto".to_string() } else { format!("{} saltos", self.depth) }),
+                            .child(tr!("views-graph-hops", count = self.depth)),
                     ),
             )
             .child(
@@ -523,7 +524,7 @@ impl Render for GraphPanel {
                     .justify_between()
                     .text_size(t.text_xs)
                     .text_color(t.text_secondary)
-                    .child("Mostrar jerarquía de carpetas")
+                    .child(folio_i18n::tr_static!("views-graph-show-hier"))
                     .child(Switch::new("gl-hier", self.hier).on_change(move |on, _, cx| {
                         me2.update(cx, |this, cx| this.set_hier(on, cx));
                     })),
@@ -531,7 +532,7 @@ impl Render for GraphPanel {
 
         let shown = self.local.as_ref().map_or(0, |l| l.nodes.len());
         let total = self.local.as_ref().map_or(0, |l| l.total);
-        let note = if total > shown { format!("Mostrando {shown} de {total}") } else if shown == 1 { "1 página".to_string() } else { format!("{shown} páginas") };
+        let note = if total > shown { tr!("views-graph-showing", shown = shown, total = total) } else { tr!("views-graph-n-pages", count = shown) };
         let (c1, c2, c3) = (self.canvas.clone(), self.canvas.clone(), self.canvas.clone());
         let wrap = div()
             .relative()
@@ -572,9 +573,9 @@ impl Render for GraphPanel {
                     .border_1()
                     .border_color(t.border)
                     .overflow_hidden()
-                    .child(IconButton::new("gl-zin", IconName::Plus).sm().tooltip("Acercar").on_click(move |_, _, cx| c1.update(cx, |c, cx| c.zoom_by(1.4, cx))))
-                    .child(IconButton::new("gl-zout", IconName::Minus).sm().tooltip("Alejar").on_click(move |_, _, cx| c2.update(cx, |c, cx| c.zoom_by(1. / 1.4, cx))))
-                    .child(IconButton::new("gl-zfit", IconName::Maximize2).sm().tooltip("Ajustar").on_click(move |_, _, cx| c3.update(cx, |c, cx| c.fit(cx)))),
+                    .child(IconButton::new("gl-zin", IconName::Plus).sm().tooltip(folio_i18n::tr_static!("views-canvas-zoom-in")).on_click(move |_, _, cx| c1.update(cx, |c, cx| c.zoom_by(1.4, cx))))
+                    .child(IconButton::new("gl-zout", IconName::Minus).sm().tooltip(folio_i18n::tr_static!("views-canvas-zoom-out")).on_click(move |_, _, cx| c2.update(cx, |c, cx| c.zoom_by(1. / 1.4, cx))))
+                    .child(IconButton::new("gl-zfit", IconName::Maximize2).sm().tooltip(folio_i18n::tr_static!("views-graph-fit")).on_click(move |_, _, cx| c3.update(cx, |c, cx| c.fit(cx)))),
             );
 
         let mut out = col.child(header).child(wrap);
@@ -596,20 +597,20 @@ impl Render for GraphPanel {
                             .px(t.space_2)
                             .text_size(t.text_caption)
                             .text_color(t.text_faint)
-                            .child(SharedString::from(format!("CONECTADAS · {}", l.nodes.len() - 1))),
+                            .child(SharedString::from(tr!("views-graph-connected", count = l.nodes.len() - 1))),
                     )
                     .child(list);
             }
             Some(_) => {
                 out = out.child(
-                    EmptyState::new(IconName::Link, "Sin conexiones")
-                        .description("Esta página no enlaza con otras ni nadie la enlaza. Escribe @ en un bloque para mencionar una página."),
+                    EmptyState::new(IconName::Link, folio_i18n::tr_static!("views-graph-no-connections"))
+                        .description(folio_i18n::tr_static!("views-graph-no-connections-desc")),
                 );
             }
             None if self.loading => {}
             None => {
                 out = out.child(
-                    div().text_size(t.text_sm).text_color(t.text_faint).child("Esta página todavía no está en el grafo."),
+                    div().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("views-graph-not-in-graph")),
                 );
             }
         }

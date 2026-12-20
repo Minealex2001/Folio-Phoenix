@@ -232,7 +232,7 @@ impl Backend for Sys {
         let store = new_store();
         let full_access_api = store.respondsToSelector(sel!(requestFullAccessToEventsWithCompletion:));
         if !has_usage_description(full_access_api) {
-            return Access::Unavailable("Para dar permiso al calendario del sistema, abre Folio desde Folio.app".into());
+            return Access::Unavailable(folio_i18n::tr!("cal-syscal-need-app"));
         }
         let (tx, rx) = mpsc::channel::<bool>();
         // The completion runs on an arbitrary queue, never necessarily this thread: waiting on the channel

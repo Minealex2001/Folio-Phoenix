@@ -7,6 +7,7 @@
 //! Service answers «no» in milliseconds; a locked keyring may prompt, see `folio-secrets`). The
 //! entry names carry the notebook id, so two notebooks never share an account's secret.
 
+use folio_i18n::{tr, tr_static};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -82,7 +83,7 @@ const WAIT: Duration = Duration::from_secs(10);
 
 fn store_err(e: impl std::fmt::Display) -> SecretError {
     // The store's messages never carry values (see folio-store::secrets).
-    SecretError::new(SecretErrorKind::Other, format!("la libreta no pudo guardar el acceso: {e}"))
+    SecretError::new(SecretErrorKind::Other, tr!("cal-secrets-store-error", detail = e.to_string()))
 }
 
 impl SecretStore for NotebookSecrets {
@@ -98,7 +99,7 @@ impl SecretStore for NotebookSecrets {
         self.writer
             .run_job_now("secret", move |s| s.secret_put(&key, &value))
             .recv_timeout(WAIT)
-            .map_err(|_| store_err("sin respuesta"))?
+            .map_err(|_| store_err(tr!("cal-secrets-no-answer")))?
             .map_err(store_err)
     }
     fn delete(&self, key: &str) -> Result<(), SecretError> {
@@ -106,7 +107,7 @@ impl SecretStore for NotebookSecrets {
         self.writer
             .run_job_now("secret", move |s| s.secret_delete(&key))
             .recv_timeout(WAIT)
-            .map_err(|_| store_err("sin respuesta"))?
+            .map_err(|_| store_err(tr!("cal-secrets-no-answer")))?
             .map_err(store_err)
     }
 }
@@ -151,16 +152,16 @@ pub fn place_of(key: &str) -> Place {
 pub fn place_text(p: Place) -> (&'static str, &'static str) {
     match p {
         Place::Keyring => (
-            "En el llavero del sistema",
-            "El acceso se guarda en el llavero de este equipo, fuera de la libreta. Si abres la libreta en otro equipo, tendrás que iniciar sesión allí.",
+            tr_static!("cal-secrets-keyring"),
+            tr_static!("cal-secrets-keyring-note"),
         ),
         Place::Notebook => (
-            "Cifrado en esta libreta",
-            "Este equipo no tiene llavero, así que el acceso va cifrado dentro de la libreta y viaja con sus copias de seguridad.",
+            tr_static!("cal-secrets-notebook"),
+            tr_static!("cal-secrets-notebook-note"),
         ),
         Place::Session => (
-            "Solo en esta sesión",
-            "Este equipo no tiene llavero y la libreta no está cifrada, así que Folio no guarda el acceso: tendrás que iniciar sesión cada vez que abras Folio.",
+            tr_static!("cal-secrets-session"),
+            tr_static!("cal-secrets-session-note"),
         ),
     }
 }

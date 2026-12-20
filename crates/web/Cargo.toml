@@ -7,6 +7,7 @@ publish = false
 description = "The web for Quill: safe page download (no local network), article extraction to Markdown, search"
 
 [dependencies]
+folio-i18n.workspace = true
 folio-log.workspace = true
 serde_json.workspace = true
 # HTTPS client with rustls, the same ureq the rest of Folio uses. Blocking: callers run it on a background thread.

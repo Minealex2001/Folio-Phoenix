@@ -37,6 +37,8 @@
 //! Page state (title, trashed, missing) is never copied into the index: queries join `pages`,
 //! so renames, trash and restore need no index update.
 
+use folio_i18n::tr;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use anyhow::Result;
@@ -488,7 +490,7 @@ pub fn extract_links(kind: &str, text: &str, extra_json: Option<&str>) -> Extrac
             .filter(|id| !id.is_empty());
         if let Some(id) = id {
             seen.insert(id.clone());
-            out.pages.push(PageLink { target: id, kind: LinkKind::Link, snippet: "Página incrustada".into() });
+            out.pages.push(PageLink { target: id, kind: LinkKind::Link, snippet: tr!("store-link-embedded-page") });
         }
     } else if text.contains("://") {
         let s = scan(text);
@@ -1195,7 +1197,7 @@ mod tests {
     #[test]
     fn page_embed_block_links_to_its_page() {
         let l = extract_links("pageEmbed", &format!(r#"{{"pageId":"{ID}","heading":"Plan"}}"#), None);
-        assert_eq!(l.pages, vec![PageLink { target: ID.into(), kind: LinkKind::Link, snippet: "Página incrustada".into() }]);
+        assert_eq!(l.pages, vec![PageLink { target: ID.into(), kind: LinkKind::Link, snippet: tr!("store-link-embedded-page") }]);
         assert!(extract_links("pageEmbed", r#"{"missing":"Nota"}"#, None).pages.is_empty());
         assert!(extract_links("pageEmbed", "", None).pages.is_empty());
     }

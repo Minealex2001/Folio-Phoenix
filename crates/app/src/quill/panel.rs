@@ -65,7 +65,7 @@ impl QuillHub {
         if ready {
             top = top
                 .child(
-                    IconButton::new("quill-p-history", IconName::History).sm().selected(self.panel_history).tooltip("Conversaciones").on_click(cx.listener(|this, _, _, cx| {
+                    IconButton::new("quill-p-history", IconName::History).sm().selected(self.panel_history).tooltip(folio_i18n::tr_static!("quillui-misc-tip-convs")).on_click(cx.listener(|this, _, _, cx| {
                         this.panel_history = !this.panel_history;
                         if this.panel_history {
                             this.load_convs(cx);
@@ -73,19 +73,19 @@ impl QuillHub {
                         cx.notify();
                     })),
                 )
-                .child(IconButton::new("quill-p-new", IconName::Plus).sm().tooltip("Conversación nueva").on_click(cx.listener(|this, _, _, cx| {
+                .child(IconButton::new("quill-p-new", IconName::Plus).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-new")).on_click(cx.listener(|this, _, _, cx| {
                     this.panel_history = false;
                     this.new_chat(cx)
                 })))
                 .child(div().w(px(1.)).h(t.icon_md).mx(t.space_1).bg(t.border));
         }
         let top = top
-            .child(IconButton::new("quill-p-corner", IconName::Minimize2).sm().tooltip("Encoger").on_click(cx.listener(|this, _, _, cx| this.go_corner(cx))))
-            .child(IconButton::new("quill-p-full", IconName::Maximize2).sm().tooltip("Pantalla completa").on_click(cx.listener(|this, _, _, cx| {
+            .child(IconButton::new("quill-p-corner", IconName::Minimize2).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-shrink")).on_click(cx.listener(|this, _, _, cx| this.go_corner(cx))))
+            .child(IconButton::new("quill-p-full", IconName::Maximize2).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-full")).on_click(cx.listener(|this, _, _, cx| {
                 this.panel_history = false;
                 this.go_full(cx)
             })))
-            .child(IconButton::new("quill-p-close", IconName::X).sm().tooltip("Cerrar").on_click(cx.listener(|this, _, _, cx| this.leave_all(cx))));
+            .child(IconButton::new("quill-p-close", IconName::X).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-close")).on_click(cx.listener(|this, _, _, cx| this.leave_all(cx))));
         let mut line = div().flex_none().flex().items_center().gap(t.space_0_5).h(px(36.)).pb(t.space_1_5).px(t.space_2_5).child(chip).children(total).child(div().flex_1());
         if ready && !self.panel_history {
             if let Some(temp) = self.render_temp_toggle("quill-p-temp", t, cx) {
@@ -94,7 +94,7 @@ impl QuillHub {
         }
         // memory: the brain opens Quill › Memoria
         if self.nb.is_some() && !self.locked {
-            line = line.child(IconButton::new("quill-p-mem", IconName::Brain).sm().tooltip("Memoria de Quill").on_click(cx.listener(|this, _, _, cx| this.open_memory(None, cx))));
+            line = line.child(IconButton::new("quill-p-mem", IconName::Brain).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-mem")).on_click(cx.listener(|this, _, _, cx| this.open_memory(None, cx))));
         }
         div().flex_none().flex().flex_col().border_b_1().border_color(t.border_subtle).child(top).child(line).into_any_element()
     }
@@ -106,11 +106,11 @@ impl QuillHub {
         let clock = crate::clock::Clock::now();
         let mut rows = div().flex().flex_col().flex_none().gap(t.space_0_5).px(t.space_2).py(t.space_2);
         if !self.convs_loaded {
-            rows = rows.child(super::setup::busy_line(&t, "Cargando…").px(t.space_2));
+            rows = rows.child(super::setup::busy_line(&t, folio_i18n::tr_static!("quillui-misc-conv-loading")).px(t.space_2));
         } else if self.convs.is_empty() {
-            rows = rows.child(div().px(t.space_2).py(t.space_3).text_size(t.text_sm).text_color(t.text_faint).child("Aún no hay conversaciones guardadas."));
+            rows = rows.child(div().px(t.space_2).py(t.space_3).text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr!("quillui-misc-conv-none")));
         } else if list.is_empty() {
-            rows = rows.child(div().px(t.space_2).py(t.space_3).text_size(t.text_sm).text_color(t.text_faint).child("Ninguna conversación se llama así."));
+            rows = rows.child(div().px(t.space_2).py(t.space_3).text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr!("quillui-misc-conv-no-match")));
         }
         for (i, c) in list.into_iter().enumerate() {
             let on = self.chat.conv_id.as_deref() == Some(c.id.as_str());
@@ -122,7 +122,7 @@ impl QuillHub {
                         .items_center()
                         .gap(t.space_1)
                         .child(div().flex_1().min_w_0().child(self.rename_field.clone()))
-                        .child(IconButton::new(("quill-ren-ok", i), IconName::Check).sm().tooltip("Guardar").on_click(cx.listener(move |this, _, _, cx| {
+                        .child(IconButton::new(("quill-ren-ok", i), IconName::Check).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-save")).on_click(cx.listener(move |this, _, _, cx| {
                             let _ = &id;
                             this.finish_rename_now(cx)
                         }))),
@@ -131,8 +131,8 @@ impl QuillHub {
             }
             let (id1, id2, id3) = (c.id.clone(), c.id.clone(), c.id.clone());
             let answering = self.answering_conv() == Some(c.id.as_str());
-            let when = if answering { "Contestando…".to_string() } else { crate::clock::relative(&clock, c.updated_at) };
-            let title = if c.title.trim().is_empty() { "Sin título".to_string() } else { c.title.clone() };
+            let when = if answering { folio_i18n::tr!("quillui-misc-conv-answering") } else { crate::clock::relative(&clock, c.updated_at) };
+            let title = if c.title.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { c.title.clone() };
             let group: SharedString = format!("quill-conv-{i}").into();
             rows = rows.child(
                 div()
@@ -164,11 +164,11 @@ impl QuillHub {
                             .flex_none()
                             .invisible()
                             .group_hover(group, |s| s.visible())
-                            .child(IconButton::new(("quill-conv-ren", i), IconName::Pencil).sm().tooltip("Renombrar").on_click(cx.listener(move |this, _, window, cx| {
+                            .child(IconButton::new(("quill-conv-ren", i), IconName::Pencil).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-rename")).on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.start_rename(id2.clone(), window, cx)
                             })))
-                            .child(IconButton::new(("quill-conv-del", i), IconName::Trash2).sm().tooltip("Borrar").on_click(cx.listener(move |this, _, _, cx| {
+                            .child(IconButton::new(("quill-conv-del", i), IconName::Trash2).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-delete")).on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.ask_delete(id3.clone(), cx)
                             }))),
@@ -193,7 +193,7 @@ impl QuillHub {
             .text_size(t.text_xs)
             .text_color(t.text_faint)
             .child(div().pt(px(1.)).child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)))
-            .child(div().flex_1().min_w_0().child(format!("Se guardan dentro de «{name}» y viajan con ella. Los chats temporales, no.")));
+            .child(div().flex_1().min_w_0().child(folio_i18n::tr!("quillui-misc-conv-saved-in", name = name.as_str())));
         div()
             .size_full()
             .min_h_0()

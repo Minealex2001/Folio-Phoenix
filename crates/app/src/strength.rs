@@ -23,11 +23,11 @@ impl Strength {
     /// Caption under the meter.
     pub fn label(self) -> &'static str {
         match self {
-            Strength::Empty => "Elige una contraseña",
-            Strength::VeryWeak => "Muy débil. Añade longitud, mayúsculas o símbolos.",
-            Strength::Weak => "Débil. Añade longitud, mayúsculas o símbolos.",
-            Strength::Good => "Buena",
-            Strength::Strong => "Fuerte",
+            Strength::Empty => folio_i18n::tr_static!("data-security-strength-empty"),
+            Strength::VeryWeak => folio_i18n::tr_static!("data-security-strength-very-weak"),
+            Strength::Weak => folio_i18n::tr_static!("data-security-strength-weak"),
+            Strength::Good => folio_i18n::tr_static!("data-security-strength-good"),
+            Strength::Strong => folio_i18n::tr_static!("data-security-strength-strong"),
         }
     }
 }

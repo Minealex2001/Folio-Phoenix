@@ -10,6 +10,7 @@ description = "Meetings engine without Whisper: worker protocol, capture, sessio
 # workspace) uses this crate by path too.
 
 [dependencies]
+folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 serde = { version = "1", features = ["derive"] }

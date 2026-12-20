@@ -32,22 +32,22 @@ impl QuillHub {
                         .child(self.look.mark.clone())
                         .child(div().font_family(t.title_family()).text_size(t.text_xl).text_color(t.text_strong).child("Quill")),
                 )
-                .child(nav_button("quill-f-new", IconName::Plus, "Conversación nueva", !self.mem.shown && self.chat.conv_id.is_none() && self.chat.turns.is_empty(), ready, cx.listener(|this, _, _, cx| {
+                .child(nav_button("quill-f-new", IconName::Plus, folio_i18n::tr_static!("quillui-misc-nav-new"), !self.mem.shown && self.chat.conv_id.is_none() && self.chat.turns.is_empty(), ready, cx.listener(|this, _, _, cx| {
                     this.new_chat(cx);
                     this.chat.temporary = false;
                 })))
                 // memory: Quill › Memoria
-                .child(nav_button("quill-f-mem", IconName::Brain, "Memoria", self.mem.shown, self.nb.is_some() && !self.locked, cx.listener(|this, _, _, cx| this.open_memory(None, cx)))),
+                .child(nav_button("quill-f-mem", IconName::Brain, folio_i18n::tr_static!("quillui-misc-nav-mem"), self.mem.shown, self.nb.is_some() && !self.locked, cx.listener(|this, _, _, cx| this.open_memory(None, cx)))),
         );
         if self.nb.is_some() {
             left = left.child(div().flex_1().min_h_0().flex().flex_col().child(self.render_conv_list(false, window, cx)));
         }
         let title = if self.chat.temporary {
-            "Chat temporal".to_string()
+            folio_i18n::tr!("quillui-misc-title-temporary")
         } else if !self.chat.title.is_empty() {
             self.chat.title.clone()
         } else {
-            "Conversación nueva".to_string()
+            folio_i18n::tr!("quillui-misc-title-new")
         };
         let header = div()
             .flex_none()
@@ -63,9 +63,9 @@ impl QuillHub {
             .child(self.render_model_chip(Surface::Full, cx))
             // «Consumo»: the conversation's total, next to the model (settings_usage.rs)
             .children(if self.mem.shown { None } else { self.render_conv_total(Surface::Full, &t, cx) })
-            .child(IconButton::new("quill-f-corner", IconName::Minimize2).sm().tooltip("Encoger").on_click(cx.listener(|this, _, _, cx| this.go_corner(cx))))
-            .child(IconButton::new("quill-f-panel", IconName::PanelRight).sm().tooltip("Poner al lado").on_click(cx.listener(|this, _, _, cx| this.go_panel(cx))))
-            .child(IconButton::new("quill-f-close", IconName::X).sm().tooltip("Cerrar").on_click(cx.listener(|this, _, _, cx| this.leave_all(cx))));
+            .child(IconButton::new("quill-f-corner", IconName::Minimize2).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-shrink")).on_click(cx.listener(|this, _, _, cx| this.go_corner(cx))))
+            .child(IconButton::new("quill-f-panel", IconName::PanelRight).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-side")).on_click(cx.listener(|this, _, _, cx| this.go_panel(cx))))
+            .child(IconButton::new("quill-f-close", IconName::X).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-close")).on_click(cx.listener(|this, _, _, cx| this.leave_all(cx))));
         // memory: Quill › Memoria takes the place of the conversation
         if self.mem.shown && self.nb.is_some() && !self.locked {
             let mem = fade_in(div().flex_1().min_w_0().h_full().flex().flex_col().child(self.render_memory(window, cx)), replay_id("quill-full-mem", self.mem.epoch), &t);

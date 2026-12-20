@@ -26,21 +26,17 @@ use crate::meeting_page::MeetingEvent;
 
 /// The texts that ask for or explain consent, in one place so the owner can review them (biometric data).
 pub mod text {
-    /// The card's box and the rename menu's box (the same option).
-    pub const REMEMBER_CARD: &str = "Recordar las voces que nombre";
-    pub const REMEMBER_CARD_SUB: &str = "Solo en esta libreta, cifradas";
-    pub const REMEMBER_POP: &str = "Recordar esta voz";
-    pub const REMEMBER_POP_SUB: &str = "Para reconocerla en otras reuniones. Solo en esta libreta, cifrada; no sale del equipo.";
-    /// Ajustes › Reuniones › Voces conocidas.
-    pub const SECTION: &str = "Pone el nombre de las personas que ya nombraste en otras reuniones de esta libreta. Cada libreta tiene sus voces.";
-    pub const PRIVACY_TITLE: &str = "Qué se guarda y dónde.";
-    pub const PRIVACY_BODY: &str = "De cada voz, una huella: una lista de números que sirve para compararla y no permite volver a oírla. Vive dentro de la libreta, cifrada con ella, y va en sus copias de seguridad; no sale del equipo, no va en las exportaciones ni se usa entre libretas.";
-    pub const PRIVACY_BIOMETRIC: &str = "Una huella de voz es un dato biométrico: recuerda solo a personas que estén de acuerdo.";
-    pub const PRIVACY_LISTEN: &str = "«Escuchar» usa el audio de su última reunión mientras se conserve; no se guarda audio aparte.";
-    /// The processing view.
-    pub const PROCESSING: &str = "Las voces se comparan en este equipo. Ni el audio ni las huellas salen de aquí.";
-    /// The floating window while recording.
-    pub const LIVE: &str = "Los nombres de quién habla llegan al detener: entonces se separan las voces y se reconocen las conocidas.";
+    pub fn remember_card() -> &'static str { folio_i18n::tr_static!("meet-voices-remember-card") }
+    pub fn remember_card_sub() -> &'static str { folio_i18n::tr_static!("meet-voices-remember-card-sub") }
+    pub fn remember_pop() -> &'static str { folio_i18n::tr_static!("meet-voices-remember-pop") }
+    pub fn remember_pop_sub() -> &'static str { folio_i18n::tr_static!("meet-voices-remember-pop-sub") }
+    pub fn section() -> &'static str { folio_i18n::tr_static!("meet-voices-section") }
+    pub fn privacy_title() -> &'static str { folio_i18n::tr_static!("meet-voices-privacy-title") }
+    pub fn privacy_body() -> &'static str { folio_i18n::tr_static!("meet-voices-privacy-body") }
+    pub fn privacy_biometric() -> &'static str { folio_i18n::tr_static!("meet-voices-privacy-biometric") }
+    pub fn privacy_listen() -> &'static str { folio_i18n::tr_static!("meet-voices-privacy-listen") }
+    pub fn processing() -> &'static str { folio_i18n::tr_static!("meet-voices-processing") }
+    pub fn live() -> &'static str { folio_i18n::tr_static!("meet-voices-live") }
 }
 
 /// How long «Reconocer voces conocidas» stays on screen, done, before the meeting is shown.
@@ -67,17 +63,17 @@ pub fn outcome_line(a: &[Assignment]) -> String {
     if !known.is_empty() {
         let names = match known.len() {
             1 => known[0].to_string(),
-            n => format!("{} y {}", known[..n - 1].join(", "), known[n - 1]),
+            n => folio_i18n::tr!("meet-voices-names-and", rest = known[..n - 1].join(", "), last = known[n - 1]),
         };
-        parts.push(format!("{names} {}", if known.len() == 1 { "reconocido por la voz" } else { "reconocidos" }));
+        parts.push(if known.len() == 1 { folio_i18n::tr!("meet-voices-known-one", names = names.as_str()) } else { folio_i18n::tr!("meet-voices-known-many", names = names.as_str()) });
     }
     if proposed > 0 {
-        parts.push(format!("{proposed} por confirmar"));
+        parts.push(folio_i18n::tr!("meet-voices-to-confirm", count = proposed as i64));
     }
     if new > 0 {
-        parts.push(if new == 1 { "1 voz nueva".to_string() } else { format!("{new} voces nuevas") });
+        parts.push(folio_i18n::tr!("meet-voices-new", count = new as i64));
     }
-    if parts.is_empty() { "Ninguna voz que comparar".into() } else { parts.join(" · ") }
+    if parts.is_empty() { folio_i18n::tr!("meet-voices-none-to-compare") } else { parts.join(" · ") }
 }
 
 /// Compare a meeting's prints with the notebook's saved voices and keep the outcome per speaker. Runs on the writer.
@@ -270,7 +266,7 @@ impl FolioApp {
         let op = match ev {
             MeetingEvent::VoicesTurnOn => {
                 crate::meeting_prefs::update(cx, |p| p.voices_recognise = true);
-                self.toast_info("Reconocer voces conocidas está encendido: se usará en las próximas reuniones.", cx);
+                self.toast_info(folio_i18n::tr!("meet-voices-turned-on"), cx);
                 return;
             }
             MeetingEvent::VoiceNamed { speaker, name, remember } => Op::Named(speaker.clone(), NameAs::Name { name: name.clone(), remember: *remember }),
@@ -306,17 +302,17 @@ impl FolioApp {
                 match r {
                     Ok(Done::Named { speaker, label, remembered, created }) => {
                         crate::diag::info("voices: speaker named", &[("remembered", remembered.into()), ("new_voice", created.into())]);
-                        let msg = if remembered { format!("Ahora es «{label}» en toda la reunión. Su voz queda recordada en esta libreta.") } else { format!("Ahora es «{label}» en toda la reunión.") };
+                        let msg = if remembered { folio_i18n::tr!("meet-voices-named-remembered", label = label.as_str()) } else { folio_i18n::tr!("meet-voices-named", label = label.as_str()) };
                         this.voices_undo_toast(msg, page_id.clone(), meeting.clone(), speaker, cx);
                     }
                     Ok(Done::Rejected { speaker, label }) => {
                         crate::diag::info("voices: proposal turned down", &[]);
-                        this.voices_undo_toast(format!("Vuelve a ser «{label}». Su voz guardada no cambia."), page_id.clone(), meeting.clone(), speaker, cx);
+                        this.voices_undo_toast(folio_i18n::tr!("meet-voices-rejected", label = label.as_str()), page_id.clone(), meeting.clone(), speaker, cx);
                     }
                     Ok(Done::Nothing) => {}
                     Err(e) => {
                         crate::diag::warn("voices: change failed", &[("error", crate::diag::err(&e))]);
-                        this.toast_error("No se pudo guardar el cambio de la voz.", cx);
+                        this.toast_error(folio_i18n::tr!("meet-voices-save-failed"), cx);
                     }
                 }
                 this.voices_reload_page(false, cx);
@@ -329,7 +325,7 @@ impl FolioApp {
 
     fn voices_undo_toast(&mut self, msg: String, page_id: String, meeting: String, speaker: String, cx: &mut Context<Self>) {
         let undo: crate::toasts::ToastFn = Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.voices_undo(page_id.clone(), meeting.clone(), speaker.clone(), cx));
-        self.toast(msg, folio_ui::overlays::ToastTone::Neutral, Some(("Deshacer", undo)), cx);
+        self.toast(msg, folio_ui::overlays::ToastTone::Neutral, Some((folio_i18n::tr_static!("common-undo"), undo)), cx);
     }
 
     /// «Deshacer» of a naming, «Sí» or «No»: the store puts the voices back and the lines take their label back.

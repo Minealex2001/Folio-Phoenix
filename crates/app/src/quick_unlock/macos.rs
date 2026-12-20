@@ -41,7 +41,7 @@ const LA_CANCELS: [isize; 3] = [-2, -4, -9];
 const LA_NO_PASSCODE: isize = -5;
 
 fn service() -> String {
-    format!("{} desbloqueo rápido", namespace())
+    folio_i18n::tr_name!("names-quick-unlock-mac", ns = namespace())
 }
 
 fn method(ctx: &LAContext) -> Method {
@@ -67,13 +67,13 @@ fn ask(reason: &str) -> Result<(), QuickError> {
     let reason = NSString::from_str(reason);
     unsafe { ctx.evaluatePolicy_localizedReason_reply(LAPolicy::DeviceOwnerAuthentication, &reason, &block) };
     // The context must live until the reply comes (Apple: "keep a strong reference to the context").
-    let r = rx.recv().unwrap_or(Err((0, "sin respuesta".into())));
+    let r = rx.recv().unwrap_or(Err((0, "no answer".into())));
     drop(ctx);
     match r {
         Ok(()) => Ok(()),
         Err((code, _)) if LA_CANCELS.contains(&code) => Err(QuickError::Cancelled),
         Err((code, _)) if code == LA_NO_PASSCODE => Err(QuickError::Unavailable(crate::wording::quick_mac_no_password().into())),
-        Err((_, text)) => Err(QuickError::Failed(format!("macOS no pudo comprobar que eres tú: {text}"))),
+        Err((_, text)) => Err(QuickError::Failed(folio_i18n::tr!("data-security-quick-mac-verify-failed", text = text.as_str()))),
     }
 }
 
@@ -81,7 +81,7 @@ fn keychain_error(e: security_framework::base::Error) -> QuickError {
     match e.code() {
         NOT_FOUND => QuickError::Missing,
         USER_CANCELED => QuickError::Cancelled,
-        _ => QuickError::Failed(format!("El llavero de macOS respondió con un error: {e}")),
+        _ => QuickError::Failed(folio_i18n::tr!("data-security-quick-mac-keychain-error", error = e.to_string().as_str())),
     }
 }
 

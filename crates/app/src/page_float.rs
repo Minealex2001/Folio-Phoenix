@@ -3,6 +3,7 @@
 //! (`crates/ui/mockup/quill/editor.html`, frame 1). The fixed toolbar at the top stays as it was.
 //! Over a selection of whole blocks it shows only Quill (on all of them).
 
+use folio_i18n::tr;
 use folio_ui::motion::{pop_in, replay_id};
 use folio_ui::navigation::{ToolbarButton, ToolbarSeparator};
 use folio_ui::{Icon, IconName, tokens};
@@ -32,9 +33,9 @@ impl PageView {
             .text_color(t.accent_text)
             .cursor_pointer()
             .hover(|d| d.bg(t.surface_hover))
-            .tooltip(folio_ui::primitives::Tooltip::text(format!("Pregúntale a Quill ({})", crate::wording::shortcut("Mod+J"))))
+            .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::wording::shortcut("Mod+J"))))
             .child(Icon::new(IconName::Quill).size(t.icon_md).color(t.accent_text))
-            .child(if n == 1 { "Quill".to_string() } else { format!("Quill · {n} bloques") })
+            .child(if n == 1 { "Quill".to_string() } else { tr!("editor-blocks-quill-blocks", n = n as i64) })
             .on_click(cx.listener(|this, _, window, cx| this.quill_invoke(window, cx)));
         let bar = div()
             .flex()
@@ -85,7 +86,7 @@ impl PageView {
                 .text_color(t.accent_text)
                 .cursor_pointer()
                 .hover(|d| d.bg(t.surface_hover))
-                .tooltip(folio_ui::primitives::Tooltip::text(format!("Pregúntale a Quill ({})", crate::wording::shortcut("Mod+J"))))
+                .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::wording::shortcut("Mod+J"))))
                 .child(Icon::new(IconName::Quill).size(t.icon_md).color(t.accent_text))
                 .child("Quill")
                 .on_click(cx.listener(|this, _, window, cx| this.quill_invoke(window, cx)))
@@ -107,9 +108,9 @@ impl PageView {
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .children(quill)
             .when(has_quill, |d| d.child(ToolbarSeparator))
-            .child(ToolbarButton::new("ff-bold", IconName::Bold).tooltip("Negrita").on_click(fmt(Format::Bold)))
-            .child(ToolbarButton::new("ff-italic", IconName::Italic).tooltip("Cursiva").on_click(fmt(Format::Italic)))
-            .child(ToolbarButton::new("ff-code", IconName::Code).tooltip("Código en línea").on_click(fmt(Format::Code)))
+            .child(ToolbarButton::new("ff-bold", IconName::Bold).tooltip(tr!("editor-blocks-bold")).on_click(fmt(Format::Bold)))
+            .child(ToolbarButton::new("ff-italic", IconName::Italic).tooltip(tr!("editor-blocks-italic")).on_click(fmt(Format::Italic)))
+            .child(ToolbarButton::new("ff-code", IconName::Code).tooltip(tr!("editor-blocks-inline-code")).on_click(fmt(Format::Code)))
             .child(crate::kinds::highlight_button(
                 "ff-mark",
                 false,
@@ -117,10 +118,10 @@ impl PageView {
                 cx.listener(|this, ev: &gpui::ClickEvent, _, cx| this.open_highlight_menu(ev.position(), cx)),
                 cx,
             ))
-            .child(ToolbarButton::new("ff-link", IconName::Link).tooltip("Enlace").on_click(fmt(Format::Link)))
-            .child(ToolbarButton::new("ff-math", IconName::Sigma).tooltip("Ecuación en línea").on_click(fmt(Format::Math)))
+            .child(ToolbarButton::new("ff-link", IconName::Link).tooltip(tr!("editor-blocks-link")).on_click(fmt(Format::Link)))
+            .child(ToolbarButton::new("ff-math", IconName::Sigma).tooltip(tr!("editor-blocks-inline-equation")).on_click(fmt(Format::Math)))
             .child(ToolbarSeparator)
-            .child(ToolbarButton::new("ff-kind", IconName::Type).tooltip("Convertir en").on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+            .child(ToolbarButton::new("ff-kind", IconName::Type).tooltip(tr!("editor-blocks-convert-to")).on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
                 if let Some((uid, _)) = this.editing_block() {
                     this.open_block_menu(uid, crate::page_ext::MenuKind::Convert, ev.position(), cx);
                 }

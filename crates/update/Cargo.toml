@@ -6,6 +6,7 @@ publish = false
 description = "Folio's updater without UI: signed release index, channel rules, verified download, applying."
 
 [dependencies]
+folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 serde.workspace = true

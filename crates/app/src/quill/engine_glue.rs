@@ -27,9 +27,9 @@ fn idle_secs() -> u64 {
 /// «5 minutos» (or the debug idle time), for Ajustes.
 pub fn idle_label() -> String {
     match idle_secs() {
-        s if s % 60 == 0 && s >= 120 => format!("{} minutos", s / 60),
-        60 => "1 minuto".into(),
-        s => format!("{s} segundos"),
+        s if s % 60 == 0 && s >= 120 => folio_i18n::tr!("quillui-misc-idle-minutes", n = s / 60),
+        60 => folio_i18n::tr!("quillui-misc-idle-minute"),
+        s => folio_i18n::tr!("quillui-misc-idle-seconds", n = s),
     }
 }
 
@@ -116,18 +116,18 @@ impl EngineHandle {
         if engine.endpoint(Slot::Chat).is_none() || reload {
             // A meeting records: its transcription comes first. Load only if the GPU still has room for both.
             if held {
-                step("Mirando si cabe junto a la grabación…");
+                step(&folio_i18n::tr!("quillui-misc-step-fit"));
                 let room = engine.status(Duration::from_secs(15)).ok().map(|s| folio_llm::hardware::usable_vram_mib(&folio_llm::hardware::Machine::from_status(&s)));
                 let need = super::engine_impl::model_path(model).map(|(m, _)| m.bytes).unwrap_or(u64::MAX);
                 let fits = room.is_some_and(|r| fits_while_recording(r, need));
                 crate::diag::info("quill: recording, does the model fit?", &[("free_mib", room.unwrap_or(0).into()), ("fits", fits.into())]);
                 if !fits {
                     crate::diag::info("quill: model not loaded while recording", &[("model", crate::diag::text(model)), ("need_bytes", need.into()), ("free_mib", room.into())]);
-                    return Err(engine_error("Se está grabando una reunión y la tarjeta gráfica no tiene memoria libre para la transcripción y el modelo a la vez. Quill podrá responder al terminar la grabación."));
+                    return Err(engine_error(&folio_i18n::tr!("quillui-misc-err-recording-gpu")));
                 }
             }
             let first = !super::engine_impl::warmed(model);
-            step(if first { "Preparando el modelo por primera vez…" } else if reload { "Cargando el modelo con el contexto nuevo…" } else { "Cargando el modelo…" });
+            step(&if first { folio_i18n::tr!("quillui-misc-step-first") } else if reload { folio_i18n::tr!("quillui-misc-step-reload") } else { folio_i18n::tr!("quillui-misc-step-load") });
             self.lock().status = EngineStatus::Loading { model: model.to_string(), first };
             let t0 = std::time::Instant::now();
             match chat.warm_up(cancel) {

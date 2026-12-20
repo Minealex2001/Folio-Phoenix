@@ -73,7 +73,7 @@ pub fn filter(all: &[Candidate], q: &str) -> Vec<usize> {
 
 impl MoveDialog {
     pub fn new(page_title: SharedString, all: Vec<Candidate>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::plain("move-search", "Buscar una página o carpeta", cx).icon(IconName::Search).max_chars(80));
+        let field = cx.new(|cx| TextField::plain("move-search", &folio_i18n::tr!("data-notebooks-move-search"), cx).icon(IconName::Search).max_chars(80));
         let sub = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, _, cx| match ev {
             FieldEvent::Changed => this.refilter(cx),
             FieldEvent::Submit => this.pick_selected(cx),
@@ -166,9 +166,9 @@ impl Render for MoveDialog {
                 _ => IconName::FileText,
             };
             let label: SharedString = if c.id.is_none() {
-                "Raíz de la libreta".into()
+                folio_i18n::tr!("data-notebooks-move-root").into()
             } else if c.title.trim().is_empty() {
-                "Sin título".into()
+                folio_i18n::tr!("common-untitled").into()
             } else {
                 c.title.clone()
             };
@@ -191,7 +191,7 @@ impl Render for MoveDialog {
                 row = row.secondary(c.path.clone());
             }
             if c.current {
-                row = row.trailing(div().text_size(t.text_xs).text_color(t.text_faint).child("Ubicación actual"));
+                row = row.trailing(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("data-notebooks-move-current")));
             }
             // Under the root's row one level in; with sections (no root row) the sections start at the edge.
             let base = if self.all.first().is_some_and(|c| c.id.is_none()) { 1. } else { 0. };
@@ -217,14 +217,14 @@ impl Render for MoveDialog {
                         .p(t.space_3)
                         .text_size(t.text_sm)
                         .text_color(t.text_faint)
-                        .child("Ninguna página ni carpeta se llama así."),
+                        .child(folio_i18n::tr!("data-notebooks-move-none")),
                 )
             });
-        let cancel = DialogButton::new("Cancelar").on_click(cx.listener(|this, _, _, cx| this.close(cx)));
+        let cancel = DialogButton::new(folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.close(cx)));
         let go =
-            DialogButton::new("Mover aquí").kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.pick_selected(cx)));
-        Dialog::new(format!("Mover «{}»", self.page_title))
-            .subtitle("Elige dónde ponerla: irá al final de esa página o carpeta.")
+            DialogButton::new(folio_i18n::tr!("data-notebooks-move-here")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.pick_selected(cx)));
+        Dialog::new(folio_i18n::tr!("data-notebooks-move-title", title = self.page_title.as_str()))
+            .subtitle(folio_i18n::tr!("data-notebooks-move-sub"))
             .width(px(480.))
             .layer(true)
             .leaving(!self.presence.is_open())

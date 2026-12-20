@@ -5,6 +5,7 @@
 //! and the new data comes back, so the sheet is always live. Text fields commit on Enter, and also
 //! when the next press lands anywhere in the sheet or the sheet closes (a field has no blur event).
 
+use folio_i18n::tr;
 use std::collections::HashSet;
 
 use folio_ui::motion::{Edge, Presence, anim, present, replay_id, slide_in};
@@ -245,7 +246,7 @@ impl BoardView {
                 let _ = &k;
             }
         }));
-        let when_field = cx.new(|cx| TextField::plain("kb-when-typed", "O escríbela: mañana 9:30", cx).max_chars(40));
+        let when_field = cx.new(|cx| TextField::plain("kb-when-typed", &folio_i18n::tr!("views-tasks-date-type"), cx).max_chars(40));
         subs.push(cx.subscribe_in(&when_field, window, move |this, f, ev: &FieldEvent, window, cx| match ev {
             FieldEvent::Submit => {
                 let typed = f.read(cx).value().to_string();
@@ -264,7 +265,7 @@ impl BoardView {
             FieldEvent::Escape => this.close_when(window, cx),
             FieldEvent::Changed => {}
         }));
-        let assignee_field = cx.new(|cx| TextField::plain("kb-sheet-assignee", "Sin asignar", cx).max_chars(40));
+        let assignee_field = cx.new(|cx| TextField::plain("kb-sheet-assignee", &folio_i18n::tr!("views-kanban-lane-unassigned"), cx).max_chars(40));
         assignee_field.update(cx, |f, cx| f.set_value(&assignee, cx));
         let k = key.clone();
         subs.push(cx.subscribe(&assignee_field, move |this, f, ev: &FieldEvent, cx| match ev {
@@ -275,7 +276,7 @@ impl BoardView {
             FieldEvent::Escape => this.close_sheet(cx),
             FieldEvent::Changed => {}
         }));
-        let tag = cx.new(|cx| TextField::plain("kb-sheet-tag", "Añadir…", cx).max_chars(24));
+        let tag = cx.new(|cx| TextField::plain("kb-sheet-tag", &folio_i18n::tr!("views-kanban-tag-ph"), cx).max_chars(24));
         let k = key.clone();
         subs.push(cx.subscribe(&tag, move |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => {
@@ -291,14 +292,14 @@ impl BoardView {
         // The fields that show a stored value.
         let mut fields = Vec::new();
         for (kind, id, hint, max) in [
-            (FieldKind::Reason, "kb-sheet-reason", "¿Qué la bloquea?", 200),
-            (FieldKind::Spent, "kb-sheet-spent", "Ej. 1h 30m", 12),
-            (FieldKind::Estimate, "kb-sheet-est", "Ej. 2h", 12),
-            (FieldKind::Points, "kb-sheet-pts", "Ej. 3", 6),
-            (FieldKind::Rule, "kb-sheet-rule", "Ej. FREQ=WEEKLY;BYDAY=MO", 120),
+            (FieldKind::Reason, "kb-sheet-reason", folio_i18n::tr!("views-kanban-reason-ph"), 200),
+            (FieldKind::Spent, "kb-sheet-spent", folio_i18n::tr!("views-kanban-spent-ph"), 12),
+            (FieldKind::Estimate, "kb-sheet-est", folio_i18n::tr!("views-kanban-est-ph"), 12),
+            (FieldKind::Points, "kb-sheet-pts", folio_i18n::tr!("views-kanban-pts-ph"), 6),
+            (FieldKind::Rule, "kb-sheet-rule", folio_i18n::tr!("views-kanban-rule-ph"), 120),
         ] {
             let shown = field_text(kind, &data, None);
-            let entity = self.make_field(id, hint, max, &shown, kind, &mut subs, cx);
+            let entity = self.make_field(id, &hint, max, &shown, kind, &mut subs, cx);
             fields.push(FieldSlot { kind, entity, shown });
         }
         let description = cx.new(|cx| CompositeView::new(Mode::Document, composite_view::document_source(data.description_doc()), window, cx));
@@ -312,7 +313,7 @@ impl BoardView {
             CompositeEvent::Resized | CompositeEvent::Focused => cx.notify(),
             CompositeEvent::Insert(_) | CompositeEvent::Leave { .. } | CompositeEvent::ReadOnly => {}
         }));
-        let sub_new = cx.new(|cx| TextArea::new("kb-sheet-subnew", "Añadir subtarea…", cx).max_chars(200));
+        let sub_new = cx.new(|cx| TextArea::new("kb-sheet-subnew", &folio_i18n::tr!("views-kanban-subtask-ph"), cx).max_chars(200));
         subs.push(cx.subscribe(&sub_new, move |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => {
                 let v = f.read(cx).value().trim().to_string();
@@ -531,7 +532,7 @@ impl BoardView {
         let (day, time) = task_block::split_stamp(self.stamp_of(kind).as_deref());
         let year = folio_store::queries::civil_from_days(self.data.clock.today()).0;
         let text = day.as_deref().and_then(parse_iso).map(|n| {
-            let week = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"][crate::clock::weekday(n)];
+            let week = folio_i18n::tr(&format!("common-weekday-short-{}", crate::clock::weekday(n) + 1));
             let date = format!("{week}, {}", compact_date(n, year));
             match &time {
                 Some(tm) => format!("{date} · {tm}"),
@@ -567,7 +568,7 @@ impl BoardView {
                     .hover(move |s| s.bg(hover))
                     .child(Icon::new(IconName::Calendar).size(t.icon_sm).color(if overdue { t.danger } else { t.text_faint }))
                     .child(SharedString::from(text.unwrap_or_else(|| empty.to_string())))
-                    .when(overdue, |d| d.child("· Vencida"))
+                    .when(overdue, |d| d.child(folio_i18n::tr_static!("views-kanban-overdue-mark")))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.open_when(kind, ev.position(), cx))),
             )
             .when(set, |d| {
@@ -744,10 +745,10 @@ impl BoardView {
         let mut subs = Vec::new();
         let mut fields = Vec::new();
         for (kind, id, hint, max) in [
-            (FieldKind::SubTime, "kb-sub-time", "Ej. 30m", 12),
+            (FieldKind::SubTime, "kb-sub-time", folio_i18n::tr!("views-kanban-subtime-ph"), 12),
         ] {
             let shown = field_text(kind, &d, Some(&sub));
-            let entity = self.make_field(id, hint, max, &shown, kind, &mut subs, cx);
+            let entity = self.make_field(id, &hint, max, &shown, kind, &mut subs, cx);
             fields.push(FieldSlot { kind, entity, shown });
         }
         let desc = self.quiet_editor(&sub.description, window, cx);
@@ -872,7 +873,7 @@ impl BoardView {
         let palette = [t.info, t.success, t.warning, t.violet, t.danger, t.text_faint];
         let color = to_argb(palette[n % palette.len()]);
         let micros = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
-        self.config_edit(ConfigEdit::AddColumn { id: kanban::new_column_id(micros), title: "Nueva columna".into(), color }, cx);
+        self.config_edit(ConfigEdit::AddColumn { id: kanban::new_column_id(micros), title: folio_i18n::tr!("views-kanban-new-column").into(), color }, cx);
     }
 
     // ------------------------------------------------------------------ the sheet
@@ -915,7 +916,7 @@ impl BoardView {
             .pr(t.space_2_5)
             .border_b_1()
             .border_color(t.border_subtle)
-            .child(div().flex_1().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_muted).child("Detalle de la tarea"))
+            .child(div().flex_1().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_muted).child(folio_i18n::tr_static!("views-kanban-sheet-title")))
             .when(!narrow, |d| {
                 d.child(icon_btn("kb-sheet-max", IconName::Maximize2).on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(s) = this.sheet.as_mut() {
@@ -965,14 +966,14 @@ impl BoardView {
         // Prioridad.
         let mut prio = div().flex().flex_wrap().gap(t.space_1);
         let cur = d.priority.map(kanban::priority_key);
-        prio = prio.child(qd("kb-sp-none".into(), "Ninguna", cur.is_none()).on_click(edit(&key, vec![Edit::Priority(None)])));
-        for (stored, text) in task_block::PRIORITY_CHOICES {
+        prio = prio.child(qd("kb-sp-none".into(), folio_i18n::tr_static!("common-none"), cur.is_none()).on_click(edit(&key, vec![Edit::Priority(None)])));
+        for (stored, text) in task_block::PRIORITY_CHOICES.map(|(k, l)| (k, folio_i18n::tr_static(l))) {
             prio = prio.child(qd(format!("kb-sp-{stored}").into(), text, cur == Some(stored)).on_click(edit(&key, vec![Edit::Priority(Some(stored))])));
         }
         // Fecha límite e inicio: each a button that opens the day and time picker.
         let overdue = !d.done() && d.due_date().is_some_and(|x| x.as_str() < today_iso.as_str());
-        let due_ctl = self.when_button(t, WhenKind::Due, "Elegir fecha y hora", overdue, cx);
-        let start_ctl = self.when_button(t, WhenKind::Start, "Elegir fecha y hora", false, cx);
+        let due_ctl = self.when_button(t, WhenKind::Due, folio_i18n::tr_static!("views-kanban-pick-when"), overdue, cx);
+        let start_ctl = self.when_button(t, WhenKind::Start, folio_i18n::tr_static!("views-kanban-pick-when"), false, cx);
         // Asignado.
         let assignee = div()
             .flex()
@@ -1016,7 +1017,7 @@ impl BoardView {
         // Repetición: the four presets and the custom rule.
         let mut rep = div().flex().flex_wrap().gap(t.space_1);
         let cur_rep = d.recurrence.as_deref();
-        for (i, (stored, text)) in [("", "Sin repetición"), ("daily", "Diaria"), ("weekly", "Semanal"), ("monthly", "Mensual"), ("yearly", "Anual")].into_iter().enumerate() {
+        for (i, (stored, text)) in [("", "views-kanban-rec-none"), ("daily", "views-tasks-rec-daily"), ("weekly", "views-tasks-rec-weekly"), ("monthly", "views-tasks-rec-monthly"), ("yearly", "views-tasks-rec-yearly")].into_iter().enumerate() {
             let on = if stored.is_empty() { cur_rep.is_none() } else { cur_rep == Some(stored) };
             let v: Option<&'static str> = match stored {
                 "daily" => Some("daily"),
@@ -1027,7 +1028,7 @@ impl BoardView {
             };
             rep = rep.child(qd(format!("kb-sr-{i}").into(), text, on).on_click(edit(&key, vec![Edit::Recurrence(v)])));
         }
-        let rep = div().flex().flex_col().gap(t.space_1_5).child(rep).child(caption("Regla personalizada (RRULE)")).child(field(FieldKind::Rule));
+        let rep = div().flex().flex_col().gap(t.space_1_5).child(rep).child(caption(folio_i18n::tr_static!("views-kanban-rrule"))).child(field(FieldKind::Rule));
         let toggle = |id: &'static str, on: bool, text: &'static str, mk: fn(bool) -> Edit| {
             let (w, k) = (weak.clone(), key.clone());
             Switch::new(id, on).label(text).on_change(move |v, _, cx| {
@@ -1039,7 +1040,7 @@ impl BoardView {
             .flex()
             .flex_col()
             .gap(t.space_1_5)
-            .child(toggle("kb-sheet-blk", d.blocked, "No se puede avanzar", Edit::Blocked))
+            .child(toggle("kb-sheet-blk", d.blocked, folio_i18n::tr_static!("views-kanban-blocked-toggle"), Edit::Blocked))
             .when(d.blocked, |c| {
                 c.child(slide_in(div().w_full().child(field(FieldKind::Reason)), "kb-sheet-reason-in", t, Edge::Top, px(6.), t.motion_base))
             });
@@ -1070,22 +1071,22 @@ impl BoardView {
                             .child(Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint))
                             .child(SharedString::from(c))
                             .child("/")
-                            .child("Tarea")
+                            .child(folio_i18n::tr_static!("views-kanban-task"))
                     }))
                     .child(div().min_h(px(34.)).font_family(t.serif.clone()).text_size(t.text_h2).child(sheet.title.clone()))
                     .child(desc)
-                    .child(row(t, label(t, IconName::CircleCheck, "Estado"), status_ctl.into_any_element()))
-                    .child(row(t, label(t, IconName::Target, "Prioridad"), prio.into_any_element()))
-                    .child(row(t, label(t, IconName::Calendar, "Fecha límite"), due_ctl))
-                    .child(row(t, label(t, IconName::Calendar, "Inicio"), start_ctl))
-                    .child(row(t, label(t, IconName::User, "Asignado"), assignee.into_any_element()))
-                    .child(row(t, label(t, IconName::Tag, "Etiquetas"), tags.into_any_element()))
-                    .child(row(t, label(t, IconName::RefreshCw, "Repetición"), rep.into_any_element()))
-                    .child(row(t, label(t, IconName::Bell, "Recordatorio"), toggle("kb-sheet-rem", d.reminder, "Recordarme en la fecha límite", Edit::Reminder).into_any_element()))
-                    .child(row(t, label(t, IconName::Lock, "Bloqueada"), blocked.into_any_element()))
-                    .child(row(t, label(t, IconName::Clock, "Estimación"), field(FieldKind::Estimate)))
-                    .child(row(t, label(t, IconName::Clock, "Dedicado"), field(FieldKind::Spent)))
-                    .child(row(t, label(t, IconName::Layers, "Puntos"), field(FieldKind::Points)))
+                    .child(row(t, label(t, IconName::CircleCheck, folio_i18n::tr_static!("views-kanban-sheet-status")), status_ctl.into_any_element()))
+                    .child(row(t, label(t, IconName::Target, folio_i18n::tr_static!("views-kanban-sheet-priority")), prio.into_any_element()))
+                    .child(row(t, label(t, IconName::Calendar, folio_i18n::tr_static!("views-kanban-sheet-due")), due_ctl))
+                    .child(row(t, label(t, IconName::Calendar, folio_i18n::tr_static!("views-kanban-sheet-start")), start_ctl))
+                    .child(row(t, label(t, IconName::User, folio_i18n::tr_static!("views-kanban-sheet-assignee")), assignee.into_any_element()))
+                    .child(row(t, label(t, IconName::Tag, folio_i18n::tr_static!("views-kanban-sheet-tags")), tags.into_any_element()))
+                    .child(row(t, label(t, IconName::RefreshCw, folio_i18n::tr_static!("views-kanban-sheet-repeat")), rep.into_any_element()))
+                    .child(row(t, label(t, IconName::Bell, folio_i18n::tr_static!("views-kanban-sheet-reminder")), toggle("kb-sheet-rem", d.reminder, folio_i18n::tr_static!("views-kanban-remind-due"), Edit::Reminder).into_any_element()))
+                    .child(row(t, label(t, IconName::Lock, folio_i18n::tr_static!("views-kanban-sheet-blocked")), blocked.into_any_element()))
+                    .child(row(t, label(t, IconName::Clock, folio_i18n::tr_static!("views-kanban-sheet-estimate")), field(FieldKind::Estimate)))
+                    .child(row(t, label(t, IconName::Clock, folio_i18n::tr_static!("views-kanban-sheet-spent")), field(FieldKind::Spent)))
+                    .child(row(t, label(t, IconName::Layers, folio_i18n::tr_static!("views-kanban-sheet-points")), field(FieldKind::Points)))
                     .child(self.render_subtasks(t, sheet, d, &key, cx)),
             );
         let foot = {
@@ -1119,13 +1120,13 @@ impl BoardView {
                 .border_color(t.border_subtle)
                 // On a page with a board its tasks are hidden from the page: there is nothing to open.
                 .when(self.host != Host::Page, |d| {
-                    d.child(btn("kb-sheet-open", IconName::ArrowUpRight, "Abrir en la página", false).on_click(move |_, _, cx| {
+                    d.child(btn("kb-sheet-open", IconName::ArrowUpRight, folio_i18n::tr_static!("views-kanban-open-in-page"), false).on_click(move |_, _, cx| {
                         w1.update(cx, |_, cx| cx.emit(BoardEvent::OpenPage { key: k1.clone() })).ok();
                     }))
                 })
                 .child(div().flex_1())
                 .when(self.host == Host::Page, |d| {
-                    d.child(btn("kb-sheet-del", IconName::Trash2, "Borrar tarea", true).on_click(move |_, _, cx| {
+                    d.child(btn("kb-sheet-del", IconName::Trash2, folio_i18n::tr_static!("views-kanban-delete-task"), true).on_click(move |_, _, cx| {
                         w2.update(cx, |_, cx| cx.emit(BoardEvent::Delete { key: k2.clone() })).ok();
                     }))
                 })
@@ -1189,7 +1190,7 @@ impl BoardView {
                 .text_size(t.text_meta)
                 .text_color(t.text_faint)
                 .child(Icon::new(IconName::ListChecks).size(t.icon_sm).color(t.text_faint))
-                .child(SharedString::from(if total == 0 { "Subtareas".to_string() } else { format!("Subtareas {n}/{total}") }))
+                .child(SharedString::from(if total == 0 { tr!("views-kanban-subtasks") } else { tr!("views-kanban-subtasks-n", n = n, total = total) }))
                 .when(total > 0, |c| {
                     c.child(
                         div()
@@ -1298,7 +1299,7 @@ impl BoardView {
         let key = self.sheet.as_ref().map(|x| x.key.clone()).unwrap_or_default();
         let cur = s.priority.map(kanban::priority_key);
         let mut prio = div().flex().flex_wrap().gap(t.space_1);
-        for (j, (stored, text)) in std::iter::once((None, "Ninguna")).chain(task_block::PRIORITY_CHOICES.map(|(k, l)| (Some(k), l))).enumerate() {
+        for (j, (stored, text)) in std::iter::once((None, folio_i18n::tr_static!("common-none"))).chain(task_block::PRIORITY_CHOICES.map(|(k, l)| (Some(k), folio_i18n::tr_static(l)))).enumerate() {
             let k = key.clone();
             prio = prio.child(chip(t, format!("kb-ssp-{j}").into(), text, cur == stored).on_click(cx.listener(move |this, _, _, cx| this.edit_card(&k, vec![Edit::SubPriority(i, stored)], cx))));
         }
@@ -1316,7 +1317,7 @@ impl BoardView {
             .text_size(t.text_sm)
             .on_mouse_down(MouseButton::Left, focus_on_press(det.desc.clone(), cx))
             .child(det.desc.clone())
-            .when(empty, |c| c.child(div().absolute().top(t.space_1_5).left(t.space_2_5).text_color(t.text_faint).child("Descripción de la subtarea…")));
+            .when(empty, |c| c.child(div().absolute().top(t.space_1_5).left(t.space_2_5).text_color(t.text_faint).child(folio_i18n::tr_static!("views-kanban-subdesc-ph"))));
         let panel = div()
             .flex()
             .flex_col()
@@ -1326,10 +1327,10 @@ impl BoardView {
             .pl(t.space_3)
             .border_l_2()
             .border_color(t.border_subtle)
-            .child(kv("Prioridad", prio.into_any_element()))
-            .child(kv("Inicio", self.when_button(t, WhenKind::SubStart, "Elegir fecha y hora", false, cx)))
-            .child(kv("Vence", self.when_button(t, WhenKind::SubDue, "Elegir fecha y hora", false, cx)))
-            .child(kv("Dedicado", field(FieldKind::SubTime)))
+            .child(kv(folio_i18n::tr_static!("views-kanban-sheet-priority"), prio.into_any_element()))
+            .child(kv(folio_i18n::tr_static!("views-kanban-sheet-start"), self.when_button(t, WhenKind::SubStart, folio_i18n::tr_static!("views-kanban-pick-when"), false, cx)))
+            .child(kv(folio_i18n::tr_static!("views-kanban-sub-due"), self.when_button(t, WhenKind::SubDue, folio_i18n::tr_static!("views-kanban-pick-when"), false, cx)))
+            .child(kv(folio_i18n::tr_static!("views-kanban-sheet-spent"), field(FieldKind::SubTime)))
             .child(desc);
         slide_in(panel, replay_id(format!("kb-sub-det-{}", det.key), 0), t, Edge::Top, px(6.), t.motion_base).into_any_element()
     }
@@ -1394,42 +1395,42 @@ impl BoardView {
         match state {
             MenuState::Group => {
                 let choices: &[Group] = if self.host == Host::Hub { &Group::HUB } else { &Group::BLOCK };
-                rows.push(label("Agrupar por"));
+                rows.push(label(folio_i18n::tr_static!("views-kanban-menu-group-by")));
                 for g in choices {
                     let g = *g;
                     rows.push(item(format!("kb-mg-{}", g.stored()).into(), None, g.label().into(), cfg.group == g, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::Group(g), cx))));
                 }
             }
             MenuState::Sort => {
-                rows.push(label("Ordenar por"));
+                rows.push(label(folio_i18n::tr_static!("views-kanban-menu-sort-by")));
                 for s in Sort::ALL {
                     rows.push(item(format!("kb-ms-{}", s.stored()).into(), None, s.label().into(), cfg.sort == s, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::Sort(s), cx))));
                 }
             }
             MenuState::Filter => {
-                rows.push(label("Mostrar"));
+                rows.push(label(folio_i18n::tr_static!("views-kanban-menu-show")));
                 for p in Preset::ALL {
                     rows.push(item(format!("kb-mf-{}", p as usize).into(), None, p.label().into(), self.preset == p, false, Box::new(move |b, _, cx| b.set_preset(p, cx))));
                 }
             }
             MenuState::Options | MenuState::Hidden => {
                 let on = cfg.show_done;
-                rows.push(item("kb-mo-done".into(), Some(IconName::Eye), "Mostrar tareas hechas".into(), on, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::ShowDone(!on), cx))));
-                rows.push(item("kb-mo-col".into(), Some(IconName::Plus), "Añadir columna".into(), false, false, Box::new(|b, _, cx| b.add_column(cx))));
+                rows.push(item("kb-mo-done".into(), Some(IconName::Eye), folio_i18n::tr_static!("views-kanban-menu-show-done").into(), on, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::ShowDone(!on), cx))));
+                rows.push(item("kb-mo-col".into(), Some(IconName::Plus), folio_i18n::tr_static!("views-kanban-menu-add-col").into(), false, false, Box::new(|b, _, cx| b.add_column(cx))));
                 let hidden: Vec<_> = cfg.columns.iter().filter(|c| c.hidden).collect();
                 if !hidden.is_empty() {
                     rows.push(sep());
-                    rows.push(label("Columnas ocultas"));
+                    rows.push(label(folio_i18n::tr_static!("views-kanban-menu-hidden")));
                     for c in hidden {
                         let id = c.id.clone();
-                        rows.push(item(format!("kb-mh-{id}").into(), Some(IconName::Eye), format!("Mostrar «{}»", c.label()), false, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::Hide(id.clone(), false), cx))));
+                        rows.push(item(format!("kb-mh-{id}").into(), Some(IconName::Eye), tr!("views-kanban-menu-show-col", name = c.label()), false, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::Hide(id.clone(), false), cx))));
                     }
                 }
             }
             MenuState::SheetStatus => {
                 let key = self.sheet.as_ref().map(|s| s.key.clone()).unwrap_or_default();
                 let cur = self.card(&key).map(|c| kanban::column_of(c, &cfg.columns));
-                rows.push(label("Estado"));
+                rows.push(label(folio_i18n::tr_static!("views-kanban-sheet-status")));
                 for (i, c) in cfg.columns.iter().enumerate() {
                     let (id, k) = (c.id.clone(), key.clone());
                     rows.push(item(format!("kb-mst-{i}").into(), None, c.label(), cur == Some(i), false, Box::new(move |b, _, cx| {
@@ -1441,7 +1442,7 @@ impl BoardView {
                 let Some((i, col)) = cfg.columns.iter().enumerate().find(|(_, c)| c.id == lane) else { return None };
                 let n = cfg.columns.len();
                 let id = lane.clone();
-                rows.push(item("kb-ml-rename".into(), Some(IconName::Pencil), "Renombrar".into(), false, false, {
+                rows.push(item("kb-ml-rename".into(), Some(IconName::Pencil), folio_i18n::tr_static!("common-rename").into(), false, false, {
                     let id = id.clone();
                     Box::new(move |b, window, cx| b.begin_rename(&id, window, cx))
                 }));
@@ -1474,7 +1475,7 @@ impl BoardView {
                             }),
                     );
                 }
-                rows.push(label("Color"));
+                rows.push(label(folio_i18n::tr_static!("views-kanban-menu-color")));
                 rows.push(sw.into_any_element());
                 // Work-in-progress limit stepper.
                 let limit = col.limit;
@@ -1502,7 +1503,7 @@ impl BoardView {
                         .h(t.tree_row)
                         .text_size(t.text_sm)
                         .child(Icon::new(IconName::Layers).size(t.icon_md).color(t.text_secondary))
-                        .child(div().flex_1().child("Límite de tareas"))
+                        .child(div().flex_1().child(folio_i18n::tr_static!("views-kanban-menu-wip")))
                         .child(
                             div()
                                 .flex()
@@ -1519,26 +1520,26 @@ impl BoardView {
                 );
                 rows.push(sep());
                 let collapsed = col.collapsed;
-                rows.push(item("kb-ml-collapse".into(), Some(IconName::PanelLeftClose), if collapsed { "Expandir".into() } else { "Contraer".into() }, false, false, {
+                rows.push(item("kb-ml-collapse".into(), Some(IconName::PanelLeftClose), if collapsed { folio_i18n::tr_static!("views-kanban-menu-expand").into() } else { folio_i18n::tr_static!("views-kanban-menu-collapse").into() }, false, false, {
                     let id = id.clone();
                     Box::new(move |b, _, cx| b.config_edit(ConfigEdit::Collapse(id.clone(), !collapsed), cx))
                 }));
-                rows.push(item("kb-ml-hide".into(), Some(IconName::Eye), "Ocultar".into(), false, false, {
+                rows.push(item("kb-ml-hide".into(), Some(IconName::Eye), folio_i18n::tr_static!("views-kanban-menu-hide").into(), false, false, {
                     let id = id.clone();
                     Box::new(move |b, _, cx| b.config_edit(ConfigEdit::Hide(id.clone(), true), cx))
                 }));
                 if i > 0 {
                     let id = id.clone();
-                    rows.push(item("kb-ml-left".into(), Some(IconName::ArrowLeft), "Mover a la izquierda".into(), false, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::Shift(id.clone(), -1), cx))));
+                    rows.push(item("kb-ml-left".into(), Some(IconName::ArrowLeft), folio_i18n::tr_static!("views-kanban-menu-left").into(), false, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::Shift(id.clone(), -1), cx))));
                 }
                 if i + 1 < n {
                     let id = id.clone();
-                    rows.push(item("kb-ml-right".into(), Some(IconName::ArrowRight), "Mover a la derecha".into(), false, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::Shift(id.clone(), 1), cx))));
+                    rows.push(item("kb-ml-right".into(), Some(IconName::ArrowRight), folio_i18n::tr_static!("views-kanban-menu-right").into(), false, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::Shift(id.clone(), 1), cx))));
                 }
                 if n > 1 {
                     rows.push(sep());
                     let id = id.clone();
-                    rows.push(item("kb-ml-del".into(), Some(IconName::Trash2), "Eliminar columna".into(), false, true, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::RemoveColumn(id.clone()), cx))));
+                    rows.push(item("kb-ml-del".into(), Some(IconName::Trash2), folio_i18n::tr_static!("views-kanban-menu-delete-col").into(), false, true, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::RemoveColumn(id.clone()), cx))));
                 }
             }
         }

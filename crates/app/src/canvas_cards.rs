@@ -9,6 +9,7 @@
 //!
 //! The page picker and the address field are popovers of the editor (drawn in `canvas_ui.rs`).
 
+use folio_i18n::tr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -66,15 +67,15 @@ pub const FILE_SIZE: (f64, f64) = (240., 150.);
 /// Readable size of a file.
 pub fn size_label(bytes: u64) -> String {
     match bytes {
-        b if b < 1024 => format!("{b} B"),
-        b if b < 1024 * 1024 => format!("{:.0} KB", b as f64 / 1024.),
-        b => format!("{:.1} MB", b as f64 / 1024. / 1024.).replace('.', ","),
+        b if b < 1024 => tr!("common-size-bytes", n = b),
+        b if b < 1024 * 1024 => tr!("common-size-kb", n = format!("{:.0}", b as f64 / 1024.)),
+        b => tr!("common-size-mb", n = folio_i18n::decimal(b as f64 / 1024. / 1024., 1)),
     }
 }
 
 /// "PDF", "MP3"… of a file name.
 pub fn ext_label(name: &str) -> String {
-    name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).filter(|e| e.len() <= 5).unwrap_or_else(|| "ARCHIVO".into())
+    name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).filter(|e| e.len() <= 5).unwrap_or_else(|| folio_i18n::tr!("views-canvas-ext-default").into())
 }
 
 /// Host part of an address, without `www.`.
@@ -230,7 +231,7 @@ impl CanvasView {
     pub(crate) fn page_title(&self, n: &Node) -> (String, Option<String>) {
         match n.page_id().and_then(|id| self.dir.as_ref()?.get(id)) {
             Some(e) => (e.display_title().to_string(), e.emoji.clone()),
-            None if n.text.trim().is_empty() => ("Sin título".into(), None),
+            None if n.text.trim().is_empty() => (folio_i18n::tr!("common-untitled").into(), None),
             None => (n.text.trim().to_string(), None),
         }
     }
@@ -300,7 +301,7 @@ impl CanvasView {
             let reply = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
             this.update(cx, |v, cx| match reply {
                 Ok(Ok(meta)) => cx.emit(CanvasEvent::PageCreated(meta.id)),
-                _ => v.flash("No se pudo crear la página", cx),
+                _ => v.flash(folio_i18n::tr_static!("views-canvas-err-create-page"), cx),
             })
             .ok();
         })
@@ -404,7 +405,7 @@ impl CanvasView {
             this.update(cx, |v, cx| {
                 v.link_loading.remove(&id);
                 let Some(p) = p else {
-                    v.flash("No se pudo cargar la vista previa", cx);
+                    v.flash(folio_i18n::tr_static!("views-canvas-err-preview"), cx);
                     cx.notify();
                     return;
                 };
@@ -448,7 +449,7 @@ impl CanvasView {
             NodeType::Page => {
                 match n.page_id() {
                     Some(p) if self.dir.as_ref().is_none_or(|d| d.get(p).is_some()) => cx.emit(CanvasEvent::OpenPage(p.to_string())),
-                    _ => self.flash("Esa página no está en la libreta", cx),
+                    _ => self.flash(folio_i18n::tr_static!("views-canvas-err-page-missing"), cx),
                 }
                 true
             }
@@ -535,7 +536,7 @@ impl CanvasView {
                         self.close_ask(window, cx);
                         self.add_link_card(u, at, cx);
                     }
-                    None => self.flash("Escribe una dirección web, como ejemplo.org", cx),
+                    None => self.flash(folio_i18n::tr_static!("views-canvas-err-url"), cx),
                 }
             }
             _ => {}
@@ -553,7 +554,7 @@ mod tests {
         assert_eq!(size_label(12 * 1024), "12 KB");
         assert_eq!(size_label(3 * 1024 * 1024 + 300_000), "3,3 MB");
         assert_eq!(ext_label("Guía de estilo.pdf"), "PDF");
-        assert_eq!(ext_label("sin"), "ARCHIVO");
+        assert_eq!(ext_label("sin"), folio_i18n::tr!("views-canvas-ext-default"));
         assert_eq!(normalise_url(" jsoncanvas.org ").as_deref(), Some("https://jsoncanvas.org"));
         assert_eq!(normalise_url("http://a.b/c").as_deref(), Some("http://a.b/c"));
         assert_eq!(normalise_url("hola mundo"), None);

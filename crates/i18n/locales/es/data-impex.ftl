@@ -1,0 +1,180 @@
+# Importar y exportar: diálogos, progreso y resúmenes.
+
+data-impex-n-pages = { $count ->
+        [one] { $count } página
+       *[other] { $count } páginas
+    }
+data-impex-n-blocks = { $count ->
+        [one] { $count } bloque
+       *[other] { $count } bloques
+    }
+data-impex-n-attachments = { $count ->
+        [one] { $count } adjunto
+       *[other] { $count } adjuntos
+    }
+data-impex-n-databases = { $count ->
+        [one] { $count } base de datos
+       *[other] { $count } bases de datos
+    }
+data-impex-n-canvases = { $count ->
+        [one] { $count } lienzo (.canvas), cada uno en su página.
+       *[other] { $count } lienzos (.canvas), cada uno en su página.
+    }
+data-impex-n-onenote = { $count ->
+        [one] Leído de OneNote: { $count } página.
+       *[other] Leído de OneNote: { $count } páginas.
+    }
+data-impex-n-sections = { $count ->
+        [one] { $count } sección nueva.
+       *[other] { $count } secciones nuevas.
+    }
+data-impex-n-pages-bare = { $count ->
+        [one] { $count } página
+       *[other] { $count } páginas
+    }
+data-impex-spoken-list = { $rest } o { $last }
+data-impex-under-tenth = menos de 0,1 s
+data-impex-old-pw-placeholder = Contraseña del Folio anterior
+data-impex-export-here = Exportar aquí
+data-impex-export-failed = No se pudo exportar
+data-impex-size-in-time = { $size } en { $time }
+data-impex-export-approx = Lo que se exportó de forma aproximada:
+data-impex-export-cancelled = Exportación cancelada
+data-impex-saved-to = Guardado en { $path }
+data-impex-export-skipped = Lo que no se pudo exportar:
+data-impex-export-done = Exportación terminada
+data-impex-no-half-file = No se ha dejado ningún archivo a medias.
+data-impex-what-you-chose = Lo que has elegido
+data-impex-is-notebook = { $name } es una libreta entera (o la trae dentro). Las libretas se importan como una libreta nueva; esta no se toca.
+data-impex-only-loose = Aquí solo se añaden páginas sueltas: archivos Markdown (.md), de texto (.txt) o tablas (.csv).
+data-impex-default-name = archivos
+data-impex-wrapper-title = Importado · { $name }
+data-impex-writer-stopped = el proceso de escritura se ha detenido
+data-impex-no-notebook-made = No se ha creado ninguna libreta.
+data-impex-is-notion = Reconocido como exportación de Notion (Markdown y CSV).
+data-impex-is-obsidian = Reconocido como bóveda de Obsidian.
+data-impex-import-approx = Lo que se importó de forma aproximada:
+data-impex-per-teamspace = En libretas nuevas, una por teamspace («{ $name }»), sin cifrar: puedes cifrarlas en Ajustes.
+data-impex-new-notebook-plain = En la libreta nueva «{ $name }», sin cifrar: puedes cifrarla en Ajustes.
+data-impex-import-done = Importación terminada
+data-impex-import-cancelled = Importación cancelada
+data-impex-no-page-made = No se ha creado ninguna página.
+data-impex-import-skipped = Lo que no se importó:
+data-impex-import-failed = No se pudo importar
+data-impex-search-here = Buscar aquí
+data-impex-stage-checking-pw = Comprobando la contraseña
+data-impex-stage-prep-encrypt = Preparando el cifrado de la libreta nueva
+data-impex-stage-reading = Descifrando y leyendo la libreta
+data-impex-stage-pages = Copiando páginas
+data-impex-stage-attachments = Copiando adjuntos
+data-impex-old-wrong-pw = La contraseña no es correcta. Es la que usabas para abrir esta libreta en el Folio anterior.
+data-impex-old-kept = La libreta del Folio anterior sigue donde estaba, sin cambios.
+data-impex-old-new-encrypted = En la libreta nueva «{ $name }», cifrada con la misma contraseña.
+data-impex-old-dup-ids = { $count ->
+        [one] { $count } bloque con identificador vacío o repetido recibió uno nuevo
+       *[other] { $count } bloques con identificador vacío o repetido recibieron uno nuevo
+    }
+data-impex-old-tree-unreadable = el orden de las páginas no se pudo leer: van por orden de creación
+data-impex-old-pages-failed = { $count ->
+        [one] { $count } página dañada llegó vacía
+       *[other] { $count } páginas dañadas llegaron vacías
+    }
+data-impex-old-att-missing = { $count ->
+        [one] { $count } adjunto citado en bloques que no estaba en la carpeta
+       *[other] { $count } adjuntos citados en bloques que no estaban en la carpeta
+    }
+data-impex-old-att-failed = { $count ->
+        [one] { $count } adjunto que no se pudo leer
+       *[other] { $count } adjuntos que no se pudieron leer
+    }
+data-impex-old-left-behind = Lo que no se ha traído (aún no existe en esta versión, o faltaba):
+data-impex-old-done = Libreta importada
+data-impex-stage-preparing = Preparando
+data-impex-old-brought = Se ha traído: páginas y subpáginas con su orden, bloques, tareas, la papelera y los adjuntos.
+data-impex-old-no-folder = No se ha encontrado la carpeta del Folio anterior en este equipo. Si la tienes en otro sitio, elígela con «Otra carpeta…».
+data-impex-old-none = No hay libretas del Folio anterior en esta carpeta.
+data-impex-old-encrypted = Cifrada
+data-impex-old-changed = cambiada el { $day }/{ $month }/{ $year }
+data-impex-old-format = formato antiguo
+data-impex-searched-in = Buscado en { $path }
+data-impex-old-type-pw = Escribe la contraseña con la que abrías esta libreta en el Folio anterior.
+data-impex-old-checking = Comprobando la contraseña… (puede tardar unos segundos)
+data-impex-old-encrypt-new = Cifrar la libreta nueva con esta misma contraseña
+data-impex-old-not-encrypted = Esta libreta no estaba cifrada: no hace falta contraseña. La libreta nueva quedará sin cifrar (puedes cifrarla después en Ajustes).
+data-impex-old-will-bring = Se trae: páginas y subpáginas con su orden, bloques, tareas, la papelera y los adjuntos.
+data-impex-old-wont-bring = Todavía no se trae: comentarios, plantillas, conversaciones con Quill, conexiones de integraciones ni el historial de versiones.
+data-impex-old-untouched = La libreta del Folio anterior no se modifica: sigue donde está.
+data-impex-scope-page = Esta página
+data-impex-scope-tree = Esta página y sus subpáginas
+data-impex-scope-all = Toda la libreta
+data-impex-what-export = Qué exportar
+data-impex-format = Formato
+data-impex-old-plain = Sin cifrar
+data-impex-old-encrypt-new-detail = Recomendado. Si lo quitas, la libreta nueva quedará sin cifrar en este equipo.
+data-impex-scope-page-detail = «{ $title }», sin sus subpáginas.
+data-impex-scope-tree-detail = Una carpeta que reproduce el árbol de páginas.
+data-impex-scope-all-detail = Todas las páginas de «{ $name }».
+data-impex-zip = Comprimir en un archivo ZIP
+data-impex-warn-encrypted = Esta libreta está cifrada, pero lo exportado NO lo estará: cualquiera que tenga los archivos podrá leerlos.
+data-impex-warn-plain = Lo exportado no está cifrado: cualquiera que tenga los archivos podrá leerlos.
+data-impex-prev-folio = Folio anterior
+data-impex-loose-pages = Páginas sueltas
+data-impex-note-new = Se creará una libreta nueva con lo importado, sin cifrar (puedes cifrarla después en Ajustes). Nada se descarga de internet.
+data-impex-note-pages = Para traer una libreta entera (OneNote, Notion, Obsidian, el Folio anterior…) se crea una libreta nueva: usa «Importar una libreta». No se sobrescribe nada. Nada se descarga de internet.
+data-impex-cancelling = Cancelando…
+data-impex-preparing = Preparando…
+data-impex-progress-of = { $done } de { $total }
+data-impex-prev-folio-detail = Tus libretas de la versión anterior de Folio, también las cifradas. Se copian a una libreta nueva; las originales no se tocan.
+data-impex-guided = Migración guiada
+data-impex-loose-pages-detail = Archivos Markdown (.md), de texto (.txt) o tablas (.csv). Cada archivo pasa a ser una página de esta libreta.
+data-impex-cancel-note-old = Puedes cancelar: no quedará nada a medias. La libreta del Folio anterior no se modifica.
+data-impex-cancel-note = Puedes cancelar: no quedará nada a medias.
+data-impex-ts-sections-new = Cada teamspace como una sección de la libreta nueva
+data-impex-ts-own = Cada teamspace en su propia libreta
+data-impex-section-new = Se creará una libreta nueva, «{ $title }», con las páginas de esta sección y todo lo que tienen dentro: bloques, adjuntos y propiedades.
+data-impex-section-warn-enc = La libreta nueva se crea sin cifrar: puedes cifrarla después en Ajustes. Si algo falla o cancelas, esta libreta se queda como estaba.
+data-impex-section-warn-plain = La libreta nueva se crea sin cifrar (puedes cifrarla en Ajustes). Si algo falla o cancelas, esta libreta se queda como estaba.
+data-impex-process-stopped = el proceso se ha detenido
+data-impex-section-kept = Esta libreta se queda como estaba; no se ha creado ninguna libreta.
+data-impex-section-trashed = La sección está en la papelera de esta libreta (30 días).
+data-impex-section-trash-failed = La libreta nueva está hecha, pero la sección no se pudo mandar a la papelera y sigue aquí: { $error }
+data-impex-copy-approx = Lo que se copió de forma aproximada:
+data-impex-section-done = Sección pasada a una libreta nueva
+data-impex-cancelled = Cancelado
+data-impex-exporting = Exportando…
+data-impex-pick-notebook = Elige la libreta que quieres traer.
+data-impex-unlock-title = Desbloquear «{ $name }»
+data-impex-notion-title = Importar de Notion
+data-impex-moving = Pasando a una libreta nueva…
+data-impex-export-title = Exportar
+data-impex-is-nb-title = Esto es una libreta
+data-impex-pages-title = Importar páginas
+data-impex-import-title-plain = Importar
+data-impex-export-btn = Exportar…
+data-impex-create-notebook = Crear una libreta nueva
+data-impex-import-notebook = Importar una libreta…
+data-impex-pick-files = Elegir archivos…
+data-impex-pick-folder = Elegir carpeta…
+data-impex-other-folder = Otra carpeta…
+data-impex-checking = Comprobando…
+data-impex-open-notebook = Abrir libreta
+data-impex-importing = Importando…
+data-impex-old-to-new = Del Folio anterior a una libreta nueva.
+data-impex-import-title = Importar «{ $name }»
+data-impex-notion-sub = { $count ->
+        [one] La exportación trae { $count } teamspace. Elige cuál importar y dónde.
+       *[other] La exportación trae { $count } teamspaces. Elige cuáles importar y dónde.
+    }
+data-impex-move = Pasar a una libreta nueva
+data-impex-export-sub = { $formats }, en tu equipo.
+data-impex-pages-sub = Añade páginas sueltas a «{ $name }».
+data-impex-bring-notes = Trae tus notas a Folio.
+data-impex-ts-sections-detail = Lo normal: todo junto, Quill lo ve todo.
+data-impex-ts-sections-here = Cada teamspace como una sección de esta libreta
+data-impex-ts-own-detail = Separadas: contraseña, bloqueo y memoria de Quill propios. Se crean sin cifrar.
+data-impex-section-trash = Cuando esté lista, la sección pasará a la papelera de esta libreta, donde se puede recuperar durante 30 días.
+data-impex-copy-skipped = Lo que no se copió:
+data-impex-section-failed = No se pudo pasar la sección
+data-impex-section-default = Sección
+data-impex-zip-detail = Un solo archivo, cómodo para guardar o enviar.
+data-impex-old-readonly = Folio solo lee estas libretas: se quedan donde están, sin cambios. Lo que elijas se copia a una libreta nueva.

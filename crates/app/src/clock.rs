@@ -6,10 +6,38 @@ use folio_store::queries::{civil_from_days, days_from_civil, iso_date};
 
 pub const DAY_MS: i64 = 86_400_000;
 
-const MONTHS: [&str; 12] =
-    ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
-pub(crate) const MONTHS_SHORT: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-const WEEKDAYS: [&str; 7] = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+use folio_i18n::{tr, tr_static};
+
+/// Month names (lowercase in Spanish, capitalised in English), January first.
+pub fn month_names() -> [&'static str; 12] {
+    [tr_static!("common-month-1"), tr_static!("common-month-2"), tr_static!("common-month-3"), tr_static!("common-month-4"), tr_static!("common-month-5"), tr_static!("common-month-6"), tr_static!("common-month-7"), tr_static!("common-month-8"), tr_static!("common-month-9"), tr_static!("common-month-10"), tr_static!("common-month-11"), tr_static!("common-month-12")]
+}
+
+/// Short month names, January first.
+pub fn month_names_short() -> [&'static str; 12] {
+    [tr_static!("cal-clock-month-short-1"), tr_static!("cal-clock-month-short-2"), tr_static!("cal-clock-month-short-3"), tr_static!("cal-clock-month-short-4"), tr_static!("cal-clock-month-short-5"), tr_static!("cal-clock-month-short-6"), tr_static!("cal-clock-month-short-7"), tr_static!("cal-clock-month-short-8"), tr_static!("cal-clock-month-short-9"), tr_static!("cal-clock-month-short-10"), tr_static!("cal-clock-month-short-11"), tr_static!("cal-clock-month-short-12")]
+}
+
+/// Weekday names as written in the interface language, Monday first.
+pub fn weekday_names() -> [&'static str; 7] {
+    [tr_static!("common-weekday-1"), tr_static!("common-weekday-2"), tr_static!("common-weekday-3"), tr_static!("common-weekday-4"), tr_static!("common-weekday-5"), tr_static!("common-weekday-6"), tr_static!("common-weekday-7")]
+}
+
+/// Short weekday names, Monday first.
+pub fn weekday_names_short() -> [&'static str; 7] {
+    [tr_static!("common-weekday-short-1"), tr_static!("common-weekday-short-2"), tr_static!("common-weekday-short-3"), tr_static!("common-weekday-short-4"), tr_static!("common-weekday-short-5"), tr_static!("common-weekday-short-6"), tr_static!("common-weekday-short-7")]
+}
+
+/// A name with its first letter in capitals.
+pub fn cap(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// «14 de enero» / «January 14»: a day and month without the year.
+pub fn day_month(day: u32, month: u32) -> String {
+    tr!("common-date-day-month", day = day, month = month_names()[month as usize - 1])
+}
 
 /// "Now" in the user's local time zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,9 +125,9 @@ pub fn unix_offset_ms(utc_ms: i64) -> i64 {
 /// Greeting for a local hour: morning 5-11, afternoon 12-19, night otherwise.
 pub fn greeting(hour: u32) -> &'static str {
     match hour {
-        5..=11 => "Buenos días",
-        12..=19 => "Buenas tardes",
-        _ => "Buenas noches",
+        5..=11 => tr_static!("cal-clock-greeting-morning"),
+        12..=19 => tr_static!("cal-clock-greeting-afternoon"),
+        _ => tr_static!("cal-clock-greeting-night"),
     }
 }
 
@@ -111,19 +139,24 @@ pub fn weekday(day: i64) -> usize {
 /// "Martes, 14 de enero".
 pub fn long_date(day: i64) -> String {
     let (_, m, d) = civil_from_days(day);
-    format!("{}, {} de {}", WEEKDAYS[weekday(day)], d, MONTHS[m as usize - 1])
+    tr!("cal-clock-long-date", weekday = cap(weekday_names()[weekday(day)]), date = day_month(d as u32, m as u32))
 }
 
 /// "14 de enero" (with the year when it is not `this_year`).
 pub fn short_date(day: i64, this_year: i64) -> String {
     let (y, m, d) = civil_from_days(day);
-    if y == this_year { format!("{d} de {}", MONTHS[m as usize - 1]) } else { format!("{d} de {} de {y}", MONTHS[m as usize - 1]) }
+    if y == this_year {
+        day_month(d as u32, m as u32)
+    } else {
+        tr!("common-date-day-month-year", day = d, month = month_names()[m as usize - 1], year = y)
+    }
 }
 
 /// "14 ene" (with the year when it is not `this_year`): short enough for a card title.
 pub fn compact_date(day: i64, this_year: i64) -> String {
     let (y, m, d) = civil_from_days(day);
-    if y == this_year { format!("{d} {}", MONTHS_SHORT[m as usize - 1]) } else { format!("{d} {} {y}", MONTHS_SHORT[m as usize - 1]) }
+    let month = month_names_short()[m as usize - 1];
+    if y == this_year { tr!("cal-clock-compact", day = d, month = month) } else { tr!("cal-clock-compact-year", day = d, month = month, year = y) }
 }
 
 /// Days in a month (1-12).
@@ -144,16 +177,16 @@ pub fn relative(clock: &Clock, then_ms: i64) -> String {
     let diff = clock.now_ms - then_ms;
     let mins = diff / 60_000;
     if diff < 60_000 {
-        return "Ahora mismo".into();
+        return tr!("cal-clock-just-now");
     }
     if mins < 60 {
-        return format!("Hace {mins} min");
+        return tr!("cal-clock-ago-min", n = mins);
     }
     let day_diff = clock.today() - (then_ms + clock.offset_ms).div_euclid(DAY_MS);
     match day_diff {
-        0 => format!("Hace {} h", mins / 60),
-        1 => "Ayer".into(),
-        2..=6 => format!("Hace {day_diff} días"),
+        0 => tr!("cal-clock-ago-hours", n = mins / 60),
+        1 => tr!("common-yesterday"),
+        2..=6 => tr!("cal-clock-ago-days", n = day_diff),
         _ => short_date((then_ms + clock.offset_ms).div_euclid(DAY_MS), civil_from_days(clock.today()).0),
     }
 }
@@ -162,14 +195,13 @@ pub fn relative(clock: &Clock, then_ms: i64) -> String {
 pub fn due_label(due: &str, today: i64) -> String {
     let Some(day) = parse_iso(due) else { return due.to_string() };
     match day - today {
-        0 => "Hoy".into(),
-        1 => "Mañana".into(),
-        -1 => "Ayer".into(),
-        d if (-6..0).contains(&d) => format!("Hace {} d", -d),
-        d if (2..=6).contains(&d) => format!("En {d} d"),
+        0 => tr!("common-today"),
+        1 => tr!("common-tomorrow"),
+        -1 => tr!("common-yesterday"),
+        d if (-6..0).contains(&d) => tr!("cal-clock-ago-d", n = -d),
+        d if (2..=6).contains(&d) => tr!("cal-clock-in-d", n = d),
         _ => {
-            let (y, m, dd) = civil_from_days(day);
-            if y == civil_from_days(today).0 { format!("{dd} {}", MONTHS_SHORT[m as usize - 1]) } else { format!("{dd} {} {y}", MONTHS_SHORT[m as usize - 1]) }
+            compact_date(day, civil_from_days(today).0)
         }
     }
 }

@@ -25,6 +25,7 @@ fn lines(language: &str) -> [&'static str; 3] {
         "de" => ["Dann zeigen wir es am Donnerstag.", "Gut, ich bereite die Demo vor.", "Perfekt."],
         "it" => ["Allora lo mostriamo giovedì.", "Va bene, preparo io la demo.", "Perfetto."],
         "pt" => ["Então mostramos na quinta-feira.", "Está bem, eu preparo a demo.", "Perfeito."],
+        _ if folio_i18n::lang() == folio_i18n::Lang::En => ["So we show it on Thursday.", "OK, I’ll get the demo ready.", "Perfect."],
         _ => ["Entonces lo enseñamos el jueves.", "Vale, yo preparo la demo.", "Perfecto."],
     }
 }
@@ -151,24 +152,24 @@ fn meeting(s: &SceneState, tab: usize, time: Option<f32>, t: &Tokens) -> Vec<(Di
     let mut out = Vec::new();
     if tab == 2 {
         let call = card(t)
-            .child(head(IconName::Video, "Parece que estás en una llamada", t))
-            .child("¿Quieres que la grabe y tome notas?")
-            .child(div().flex().gap(px(8.)).mt(px(10.)).child(button("Grabar", None, true, false, t)).child(button("No", None, false, false, t)));
+            .child(head(IconName::Video, folio_i18n::tr_static!("onb-scene-call-title"), t))
+            .child(folio_i18n::tr_static!("onb-scene-call-ask"))
+            .child(div().flex().gap(px(8.)).mt(px(10.)).child(button(folio_i18n::tr_static!("onb-scene-call-record"), None, true, false, t)).child(button(folio_i18n::tr_static!("onb-scene-call-no"), None, false, false, t)));
         out.push((if s.meeting_detect { call } else { call.opacity(0.35) }, 0.));
     }
     let [a, b, c] = lines(&s.meeting_language);
-    let (one, two) = if s.meeting_speakers { ("Marta", "Hablante 2") } else { ("Otros", "Otros") };
+    let (one, two) = if s.meeting_speakers { ("Marta", folio_i18n::tr_static!("onb-scene-speaker-2")) } else { (folio_i18n::tr_static!("onb-scene-others"), folio_i18n::tr_static!("onb-scene-others")) };
     let note = if tab == 1 {
         foot(IconName::History, s.meeting_keep.clone(), false, t)
     } else {
-        foot(IconName::Lock, format!("Escrita en este equipo con {}", s.meeting_model).into(), false, t)
+        foot(IconName::Lock, folio_i18n::tr!("onb-scene-written-locally", model = s.meeting_model.as_str()).into(), false, t)
     };
     let main = card(t)
-        .child(head(IconName::Mic, "Reunión de equipo", t).child(div().flex_1()).child(clock(t)))
+        .child(head(IconName::Mic, folio_i18n::tr_static!("onb-scene-meeting-title"), t).child(div().flex_1()).child(clock(t)))
         .child(div().mb(px(8.)).child(wave(34, 30., time, t)))
         .child(said(one, a, t))
         .child(said(two, b, t))
-        .child(said("Tú", c, t))
+        .child(said(folio_i18n::tr_static!("onb-scene-you"), c, t))
         .child(note);
     out.push((main, if tab == 2 { 34. } else { 0. }));
     if tab == 2 && s.meeting_float {
@@ -212,22 +213,22 @@ fn conversation(s: &SceneState, tab: usize, quill: &Entity<Mascot>, t: &Tokens) 
     };
     match tab {
         0 => card(t)
-            .child(asked("¿Qué quedó pendiente del viaje?"))
+            .child(asked(folio_i18n::tr_static!("onb-scene-q-pending")))
             .child(answer(
                 div()
-                    .child("Falta reservar el tren de vuelta y elegir hotel: Marta propuso Alfama.")
-                    .child(div().flex().flex_wrap().gap(px(5.)).mt(px(7.)).child(quote(IconName::FileText, "Viaje a Lisboa")).child(quote(IconName::Mic, "Llamada con Marta"))),
+                    .child(folio_i18n::tr_static!("onb-scene-a-pending"))
+                    .child(div().flex().flex_wrap().gap(px(5.)).mt(px(7.)).child(quote(IconName::FileText, folio_i18n::tr_static!("onb-scene-page-trip"))).child(quote(IconName::Mic, folio_i18n::tr_static!("onb-scene-call-with")))),
             ))
             .child(foot(if s.brain_cloud { IconName::Upload } else { IconName::Lock }, s.brain_label.clone(), s.brain_cloud, t)),
         1 => {
             let facts = [
-                (s.learn_notes, IconName::FileText, "El viaje a Lisboa es del 9 al 12 de abril", "de una nota"),
-                (s.learn_meetings, IconName::Mic, "Marta se encarga del hotel", "de una reunión"),
-                (s.learn_chats, IconName::MessageSquare, "Prefieres los trenes de mañana", "de un chat"),
+                (s.learn_notes, IconName::FileText, folio_i18n::tr_static!("onb-scene-fact-trip"), folio_i18n::tr_static!("onb-scene-from-note")),
+                (s.learn_meetings, IconName::Mic, folio_i18n::tr_static!("onb-scene-fact-hotel"), folio_i18n::tr_static!("onb-scene-from-meeting")),
+                (s.learn_chats, IconName::MessageSquare, folio_i18n::tr_static!("onb-scene-fact-trains"), folio_i18n::tr_static!("onb-scene-from-chat")),
             ];
             let none = facts.iter().all(|f| !f.0);
             card(t)
-                .child(head(IconName::Brain, "Lo que recuerdo", t))
+                .child(head(IconName::Brain, folio_i18n::tr_static!("onb-scene-remember"), t))
                 .children(facts.into_iter().filter(|f| f.0).map(|(_, icon, text, from)| {
                     div()
                         .flex()
@@ -239,14 +240,14 @@ fn conversation(s: &SceneState, tab: usize, quill: &Entity<Mascot>, t: &Tokens) 
                         .child(div().flex_1().min_w_0().child(text).child(div().text_size(t.text_xs).text_color(t.text_muted).child(from)))
                         .child(div().mt(px(2.)).child(Icon::new(IconName::Pencil).size(px(15.)).color(t.text_faint)))
                 }))
-                .children(none.then(|| div().text_size(t.text_sm).text_color(t.text_secondary).child("Nada. Solo contestaré con lo que lea en el momento.")))
+                .children(none.then(|| div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr_static!("onb-scene-remember-none"))))
         }
         _ => {
             let (ask, wants, what) = match s.act {
-                Act::Create => ("Hazme una lista de maletas", "Quill quiere crear una página", "«Maletas para Lisboa»"),
-                Act::Edit => ("Añade el hotel al viaje", "Quill quiere editar una página", "«Viaje a Lisboa»"),
-                Act::Tasks => ("Recuérdame el tren de vuelta", "Quill quiere añadir una tarea", "«Reservar el tren de vuelta»"),
-                Act::Organise => ("Mete «Lecturas» en «Personal»", "Quill quiere mover una página", "«Lecturas», dentro de «Personal»"),
+                Act::Create => (folio_i18n::tr_static!("onb-scene-act-create-ask"), folio_i18n::tr_static!("onb-scene-act-create-wants"), folio_i18n::tr_static!("onb-scene-act-create-what")),
+                Act::Edit => (folio_i18n::tr_static!("onb-scene-act-edit-ask"), folio_i18n::tr_static!("onb-scene-act-edit-wants"), folio_i18n::tr_static!("onb-scene-act-edit-what")),
+                Act::Tasks => (folio_i18n::tr_static!("onb-scene-act-task-ask"), folio_i18n::tr_static!("onb-scene-act-task-wants"), folio_i18n::tr_static!("onb-scene-act-task-what")),
+                Act::Organise => (folio_i18n::tr_static!("onb-scene-act-move-ask"), folio_i18n::tr_static!("onb-scene-act-move-wants"), folio_i18n::tr_static!("onb-scene-act-move-what")),
             };
             let frame = || div().px(px(14.)).py(px(13.)).rounded(t.radius_lg).border_1().border_color(t.border_strong).bg(t.bg_content);
             let title = || div().flex().items_center().gap(px(7.)).font_weight(FontWeight::BOLD).text_color(t.text_strong);
@@ -257,16 +258,16 @@ fn conversation(s: &SceneState, tab: usize, quill: &Entity<Mascot>, t: &Tokens) 
                     frame()
                         .child(title().child(wants))
                         .child(what)
-                        .child(row().child(button("Permitir una vez", None, true, false, t)).child(button("Siempre", None, false, false, t)).child(button("Nunca", None, false, true, t))),
+                        .child(row().child(button(folio_i18n::tr_static!("onb-scene-allow-once"), None, true, false, t)).child(button(folio_i18n::tr_static!("onb-scene-allow-always"), None, false, false, t)).child(button(folio_i18n::tr_static!("onb-scene-allow-never"), None, false, true, t))),
                 ),
                 Rule::Always => c.child(
                     frame()
                         .border_color(t.accent)
-                        .child(title().child(Icon::new(IconName::Check).size(t.icon_md).color(t.accent)).child("Hecho"))
+                        .child(title().child(Icon::new(IconName::Check).size(t.icon_md).color(t.accent)).child(folio_i18n::tr_static!("onb-scene-done")))
                         .child(what)
-                        .child(row().child(button("Deshacer", Some(IconName::Undo2), false, false, t))),
+                        .child(row().child(button(folio_i18n::tr_static!("onb-scene-undo"), Some(IconName::Undo2), false, false, t))),
                 ),
-                Rule::Never => c.child(answer(div().child("No tengo permiso para eso. Te digo cómo hacerlo tú, si quieres."))),
+                Rule::Never => c.child(answer(div().child(folio_i18n::tr_static!("onb-scene-no-permission")))),
             }
         }
     }

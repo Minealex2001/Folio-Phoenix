@@ -176,7 +176,7 @@ impl Core {
         let audio = match write_final_audio(&self.dir, segs, &self.emit) {
             Ok(p) => Some(p),
             Err(e) => {
-                (self.emit)(Event::Problem { kind: ProblemKind::Unexpected, message: format!("No se pudo escribir el audio: {e}"), free_mb: None });
+                (self.emit)(Event::Problem { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-write-audio", error = e.to_string()), free_mb: None });
                 None
             }
         };
@@ -226,7 +226,7 @@ impl Core {
         (self.emit)(Event::Log { message: format!("speakers: {}", sep.stats) });
         let turns = sep.turns.clone();
         if turns.is_empty() {
-            return Err("no se encontraron voces en la pista del sistema".into());
+            return Err(folio_i18n::tr!("meet-lib-no-voices"));
         }
         let plans: Vec<Vec<speakers::Piece>> = lines.iter().map(|l| if l.lane == Lane::System { speakers::plan_line(l.start_ms, l.end_ms, &turns) } else { Vec::new() }).collect();
         let mut asked = 0usize;
@@ -248,7 +248,7 @@ impl Core {
                     step(80 + (got * 20 / asked) as u32);
                 }
                 Ok(_) => {}
-                Err(_) => return Err("la transcripción se detuvo".into()),
+                Err(_) => return Err(folio_i18n::tr!("meet-lib-transcription-stopped")),
             }
         }
         step(100);
@@ -373,7 +373,7 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
     let journal = match Journal::open(&cfg.dir) {
         Ok(j) => j,
         Err(e) => {
-            emit(Event::Failed { kind: ProblemKind::Unexpected, message: format!("No se puede escribir en {}: {e}", cfg.dir.display()) });
+            emit(Event::Failed { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-write-dir", dir = cfg.dir.display().to_string(), error = e.to_string()) });
             return;
         }
     };
@@ -427,7 +427,7 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
                 let _ = core.journal.add(&Rec::Seg { n, t0_ms: t0, frames: frames as u32 }, true);
                 segs.push((n, t0, frames as u32));
             }
-            Err(e) => (core.emit)(Event::Problem { kind: ProblemKind::Unexpected, message: format!("No se pudo guardar el audio: {e}"), free_mb: None }),
+            Err(e) => (core.emit)(Event::Problem { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-save-audio", error = e.to_string()), free_mb: None }),
         }
         m.clear();
         s.clear();
@@ -546,11 +546,11 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
             next_disk = Instant::now() + Duration::from_secs(15);
             if let Some(free) = crate::sys::disk_free(&cfg.dir) {
                 if free < DISK_STOP {
-                    emit(Event::Problem { kind: ProblemKind::DiskLow, message: "El disco está casi lleno: la grabación se ha detenido para no perder lo grabado.".into(), free_mb: Some(free / 1_048_576) });
+                    emit(Event::Problem { kind: ProblemKind::DiskLow, message: folio_i18n::tr!("meet-lib-disk-full"), free_mb: Some(free / 1_048_576) });
                     stop = true;
                 } else if free < DISK_WARN && warned_disk.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
                     warned_disk = Some(Instant::now());
-                    emit(Event::Problem { kind: ProblemKind::DiskLow, message: format!("Quedan unos {} minutos de grabación en el disco.", free / BYTES_PER_MINUTE), free_mb: Some(free / 1_048_576) });
+                    emit(Event::Problem { kind: ProblemKind::DiskLow, message: folio_i18n::tr!("meet-lib-disk-minutes", minutes = free / BYTES_PER_MINUTE), free_mb: Some(free / 1_048_576) });
                 }
             }
         }
@@ -595,11 +595,11 @@ pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name:
     let st = match journal::read(dir) {
         Ok(s) if s.started => s,
         Ok(_) => {
-            emit(Event::Failed { kind: ProblemKind::Unexpected, message: "La grabación no llegó a empezar.".into() });
+            emit(Event::Failed { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-not-started") });
             return;
         }
         Err(e) => {
-            emit(Event::Failed { kind: ProblemKind::Unexpected, message: format!("No se puede leer la grabación: {e}") });
+            emit(Event::Failed { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-read-recording", error = e.to_string()) });
             return;
         }
     };

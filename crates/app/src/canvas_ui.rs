@@ -1,7 +1,8 @@
 //! What the canvas looks like around the drawing: the block card in the page (preview and
-//! "Pantalla completa") and, full screen, the top bar, the tool palette, the bar for the
+//! folio_i18n::tr_static!("views-canvas-fullscreen")) and, full screen, the top bar, the tool palette, the bar for the
 //! selection, zoom, undo, search, popovers and the text editor placed over a node.
 
+use folio_i18n::tr;
 use folio_core::canvas::{self as cv, ColorChoice, EdgeStyle, NodeType, ShapeType, Template};
 use folio_ui::motion::{Edge, anim, pop_in, replay_id, slide_in};
 use folio_ui::primitives::{IconButton, Tooltip};
@@ -189,35 +190,35 @@ fn text_button(t: &Tokens, id: impl Into<ElementId>, icon: Option<IconName>, lab
 /// Fill colours offered: the theme's own (stored as their colour now) and the old app's pastels.
 pub fn fill_swatches(t: &Tokens) -> Vec<(Option<String>, &'static str)> {
     vec![
-        (None, "Automático (tema)"),
-        (Some(paint::to_hex(t.accent)), "Acento"),
-        (Some(paint::to_hex(t.info)), "Azul"),
-        (Some(paint::to_hex(t.success)), "Verde"),
-        (Some(paint::to_hex(t.warning)), "Ámbar"),
-        (Some(paint::to_hex(t.danger)), "Rojo"),
-        (Some(paint::to_hex(t.violet)), "Violeta"),
-        (Some("#FFF9C4".into()), "Amarillo claro"),
-        (Some("#C8E6C9".into()), "Verde claro"),
-        (Some("#BBDEFB".into()), "Azul claro"),
-        (Some("#E1BEE7".into()), "Lila"),
-        (Some("#FFCCBC".into()), "Melocotón"),
-        (Some("#FFFFFF".into()), "Blanco"),
+        (None, folio_i18n::tr_static!("views-canvas-sw-auto")),
+        (Some(paint::to_hex(t.accent)), folio_i18n::tr_static!("views-canvas-sw-accent")),
+        (Some(paint::to_hex(t.info)), folio_i18n::tr_static!("views-canvas-sw-blue")),
+        (Some(paint::to_hex(t.success)), folio_i18n::tr_static!("views-canvas-sw-green")),
+        (Some(paint::to_hex(t.warning)), folio_i18n::tr_static!("views-canvas-sw-amber")),
+        (Some(paint::to_hex(t.danger)), folio_i18n::tr_static!("views-canvas-sw-red")),
+        (Some(paint::to_hex(t.violet)), folio_i18n::tr_static!("views-canvas-sw-violet")),
+        (Some("#FFF9C4".into()), folio_i18n::tr_static!("views-canvas-sw-light-yellow")),
+        (Some("#C8E6C9".into()), folio_i18n::tr_static!("views-canvas-sw-light-green")),
+        (Some("#BBDEFB".into()), folio_i18n::tr_static!("views-canvas-sw-light-blue")),
+        (Some("#E1BEE7".into()), folio_i18n::tr_static!("views-canvas-sw-lilac")),
+        (Some("#FFCCBC".into()), folio_i18n::tr_static!("views-canvas-sw-peach")),
+        (Some("#FFFFFF".into()), folio_i18n::tr_static!("views-canvas-sw-white")),
     ]
 }
 
 /// Ink colours for the pen and the highlighter.
 pub fn ink_swatches(t: &Tokens, marker: bool) -> Vec<(String, &'static str)> {
     if marker {
-        vec![("#FFEB3B".into(), "Amarillo"), ("#A5D6A7".into(), "Verde"), ("#90CAF9".into(), "Azul"), ("#F48FB1".into(), "Rosa"), ("#FFCC80".into(), "Naranja")]
+        vec![("#FFEB3B".into(), folio_i18n::tr_static!("views-canvas-sw-yellow")), ("#A5D6A7".into(), folio_i18n::tr_static!("views-canvas-sw-green")), ("#90CAF9".into(), folio_i18n::tr_static!("views-canvas-sw-blue")), ("#F48FB1".into(), folio_i18n::tr_static!("views-canvas-sw-pink")), ("#FFCC80".into(), folio_i18n::tr_static!("views-canvas-sw-orange"))]
     } else {
         vec![
-            ("#000000".into(), "Tinta (se adapta al tema)"),
-            (paint::to_hex(t.accent), "Acento"),
-            (paint::to_hex(t.danger), "Rojo"),
-            (paint::to_hex(t.info), "Azul"),
-            (paint::to_hex(t.success), "Verde"),
-            (paint::to_hex(t.warning), "Ámbar"),
-            (paint::to_hex(t.violet), "Violeta"),
+            ("#000000".into(), folio_i18n::tr_static!("views-canvas-sw-ink")),
+            (paint::to_hex(t.accent), folio_i18n::tr_static!("views-canvas-sw-accent")),
+            (paint::to_hex(t.danger), folio_i18n::tr_static!("views-canvas-sw-red")),
+            (paint::to_hex(t.info), folio_i18n::tr_static!("views-canvas-sw-blue")),
+            (paint::to_hex(t.success), folio_i18n::tr_static!("views-canvas-sw-green")),
+            (paint::to_hex(t.warning), folio_i18n::tr_static!("views-canvas-sw-amber")),
+            (paint::to_hex(t.violet), folio_i18n::tr_static!("views-canvas-sw-violet")),
         ]
     }
 }
@@ -280,7 +281,7 @@ impl CanvasView {
     fn color_row(&self, t: &Tokens, pal: &Pal, cur: (Option<String>, Option<String>), cx: &mut Context<Self>) -> gpui::Div {
         let (hex, preset) = cur;
         let mut row = div().flex().items_center().gap(px(2.)).px(px(2.));
-        row = row.child(color_dot(t, "cv-c-none", None, "Sin color", hex.is_none() && preset.is_none()).on_click(cx.listener(|v, _, _, cx| v.set_color_choice(ColorChoice::None, cx))));
+        row = row.child(color_dot(t, "cv-c-none", None, folio_i18n::tr_static!("views-canvas-dot-none"), hex.is_none() && preset.is_none()).on_click(cx.listener(|v, _, _, cx| v.set_color_choice(ColorChoice::None, cx))));
         for p in cv::PRESETS.iter() {
             let on = preset.as_deref() == Some(p.id);
             row = row.child(color_dot(t, SharedString::from(format!("cv-c-{}", p.id)), Some(paint::preset_color(p, pal)), p.name, on).on_click(cx.listener(move |v, _, _, cx| v.set_color_choice(ColorChoice::Preset(p.id), cx))));
@@ -288,7 +289,7 @@ impl CanvasView {
         let custom = preset.is_none() && hex.is_some();
         let cc = hex.as_deref().and_then(paint::hex);
         row.child(
-            color_dot(t, "cv-c-custom", cc.or(Some(t.surface_hover)), "Otro color…", custom)
+            color_dot(t, "cv-c-custom", cc.or(Some(t.surface_hover)), folio_i18n::tr_static!("views-canvas-dot-custom"), custom)
                 .child(div().absolute().child(Icon::new(IconName::Plus).size(px(11.)).color(if cc.is_some() { t.text_strong } else { t.text_secondary })))
                 .relative()
                 .on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Fill, cx))),
@@ -297,7 +298,7 @@ impl CanvasView {
 
     fn render_block(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let d = &self.doc.data;
-        let summary = if self.error.is_some() { "No se puede leer".to_string() } else { d.summary() };
+        let summary = if self.error.is_some() { folio_i18n::tr_static!("views-canvas-cannot-read").to_string() } else { d.summary() };
         let empty = d.is_empty() && self.error.is_none();
         let root = self.root.clone();
         let mut body = div().relative().flex_1().min_h_0().overflow_hidden().bg(t.bg_content);
@@ -314,7 +315,7 @@ impl CanvasView {
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .child(Icon::new(IconName::TriangleAlert).size(t.icon_lg).color(t.warning))
-                    .child("Este lienzo no se puede leer. Se deja tal cual, sin tocarlo.")
+                    .child(folio_i18n::tr_static!("views-canvas-unreadable-block"))
                     .child(div().text_color(t.text_faint).text_size(t.text_xs).child(SharedString::from(e.clone()))),
             );
         } else {
@@ -332,7 +333,7 @@ impl CanvasView {
                         .text_color(t.text_faint)
                         .text_size(t.text_sm)
                         .child(Icon::new(IconName::Pencil).size(t.icon_xl).color(t.text_faint))
-                        .child("Lienzo vacío: ábrelo para dibujar, escribir y unir ideas"),
+                        .child(folio_i18n::tr_static!("views-canvas-empty-block")),
                 );
             }
         }
@@ -361,10 +362,10 @@ impl CanvasView {
                     .border_b_1()
                     .border_color(t.border_subtle)
                     .child(glyph(Glyph::Shape(2), t.text_faint, 16.))
-                    .child(div().text_size(t.text_lg).text_color(t.text_strong).child("Lienzo"))
+                    .child(div().text_size(t.text_lg).text_color(t.text_strong).child(folio_i18n::tr_static!("views-canvas-title")))
                     .child(div().flex_1().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(summary)))
                     .child(
-                        text_button(t, "cv-open", Some(IconName::Maximize2), "Pantalla completa", false)
+                        text_button(t, "cv-open", Some(IconName::Maximize2), folio_i18n::tr_static!("views-canvas-fullscreen"), false)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(CanvasEvent::Fullscreen(true)))),
                     ),
             )
@@ -387,26 +388,26 @@ impl CanvasView {
             .border_color(t.border_subtle)
             .bg(t.bg_content)
             .child(
-                text_button(t, "cv-back", Some(IconName::ArrowLeft), "Volver a la página", false)
-                    .tooltip(Tooltip::with_kbd("Volver a la página", "Esc"))
+                text_button(t, "cv-back", Some(IconName::ArrowLeft), folio_i18n::tr_static!("views-canvas-back-to-page"), false)
+                    .tooltip(Tooltip::with_kbd(folio_i18n::tr_static!("views-canvas-back-to-page"), "Esc"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(CanvasEvent::Fullscreen(false)))),
             )
             .child(sep(t))
-            .child(div().text_size(t.text_lg).text_color(t.text_strong).child("Lienzo"))
-            .child(div().flex_1().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if self.error.is_some() { "Solo lectura: no se puede leer".to_string() } else { d.summary() })))
+            .child(div().text_size(t.text_lg).text_color(t.text_strong).child(folio_i18n::tr_static!("views-canvas-title")))
+            .child(div().flex_1().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if self.error.is_some() { folio_i18n::tr!("views-canvas-readonly-cannot-read") } else { d.summary() })))
             .when(!self.read_only(), |row| {
                 row.child(
-                    text_button(t, "cv-tpl", Some(IconName::Sparkles), "Plantillas", self.popup == Some(Popup::Templates))
+                    text_button(t, "cv-tpl", Some(IconName::Sparkles), folio_i18n::tr_static!("views-canvas-templates"), self.popup == Some(Popup::Templates))
                         .on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Templates, cx))),
                 )
             })
             .child(
-                text_button(t, "cv-search", Some(IconName::Search), "Buscar", searching)
-                    .tooltip(Tooltip::with_kbd("Buscar texto en el lienzo", crate::wording::shortcut("Mod+F")))
+                text_button(t, "cv-search", Some(IconName::Search), folio_i18n::tr_static!("common-search"), searching)
+                    .tooltip(Tooltip::with_kbd(folio_i18n::tr_static!("views-canvas-search-tip"), crate::wording::shortcut("Mod+F")))
                     .on_click(cx.listener(|v, _, window, cx| if v.search.is_some() { v.close_search(window, cx) } else { v.open_search(window, cx) })),
             )
             .child(
-                text_button(t, "cv-export", Some(IconName::Download), "Exportar", self.popup == Some(Popup::Export))
+                text_button(t, "cv-export", Some(IconName::Download), folio_i18n::tr_static!("views-canvas-export"), self.popup == Some(Popup::Export))
                     .on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Export, cx))),
             )
             .into_any_element()
@@ -477,7 +478,7 @@ impl CanvasView {
             }
             if !marker {
                 row = row.child(sep(t));
-                for (i, (w, label)) in PEN_WIDTHS.iter().zip(["Fino", "Medio", "Grueso"]).enumerate() {
+                for (i, (w, label)) in PEN_WIDTHS.iter().zip([folio_i18n::tr_static!("views-canvas-pen-thin"), folio_i18n::tr_static!("views-canvas-pen-medium"), folio_i18n::tr_static!("views-canvas-pen-thick")]).enumerate() {
                     let w = *w;
                     row = row.child(text_button(t, ("cv-w", i), None, label, (self.pen_width - w).abs() < 1e-6).on_click(cx.listener(move |v, _, _, cx| {
                         v.pen_width = w;
@@ -491,8 +492,8 @@ impl CanvasView {
             let style = e.map(|e| e.style.clone()).unwrap_or_default();
             let cur = e.map(|e| (e.color.clone(), e.preset().map(|p| p.id.to_string()))).unwrap_or_default();
             let ends = e.map(|e| e.arrows()).unwrap_or((false, true));
-            row = row.child(self.color_row(t, pal, cur, cx)).child(sep(t)).child(div().px(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child("Punta"));
-            for (i, (label, tip, a)) in [("—", "Sin punta", (false, false)), ("→", "Al final", (false, true)), ("↔", "En los dos lados", (true, true))].into_iter().enumerate() {
+            row = row.child(self.color_row(t, pal, cur, cx)).child(sep(t)).child(div().px(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-canvas-arrowhead")));
+            for (i, (label, tip, a)) in [("—", folio_i18n::tr_static!("views-canvas-head-none"), (false, false)), ("→", folio_i18n::tr_static!("views-canvas-head-end"), (false, true)), ("↔", folio_i18n::tr_static!("views-canvas-head-both"), (true, true))].into_iter().enumerate() {
                 row = row.child(text_button(t, ("cv-end", i), None, label, ends == a).tooltip(Tooltip::text(tip)).on_click(cx.listener(move |v, _, _, cx| v.set_ends(a, cx))));
             }
             row = row.child(sep(t));
@@ -503,9 +504,9 @@ impl CanvasView {
             }
             row = row
                 .child(sep(t))
-                .child(text_button(t, "cv-elabel", Some(IconName::Type), "Etiqueta", false).on_click(cx.listener(move |v, _, window, cx| v.start_edit(&eid, true, false, window, cx))))
+                .child(text_button(t, "cv-elabel", Some(IconName::Type), folio_i18n::tr_static!("views-canvas-edge-label"), false).on_click(cx.listener(move |v, _, window, cx| v.start_edit(&eid, true, false, window, cx))))
                 .child(sep(t))
-                .child(IconButton::new("cv-edel", IconName::Trash2).tooltip("Eliminar conector (Supr)").on_click(cx.listener(|v, _, _, cx| v.delete_selection(cx))));
+                .child(IconButton::new("cv-edel", IconName::Trash2).tooltip(folio_i18n::tr_static!("views-canvas-edge-delete")).on_click(cx.listener(|v, _, _, cx| v.delete_selection(cx))));
         } else if !self.sel.is_empty() || !self.sel_strokes.is_empty() {
             key = "sel";
             let d = &self.doc.data;
@@ -516,23 +517,23 @@ impl CanvasView {
             let cur = nodes.first().and_then(|n| n.color.clone());
             let ns = self.sel_strokes.len();
             row = row.child(div().px(px(6.)).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if nodes.is_empty() {
-                if ns == 1 { "Trazo".to_string() } else { format!("{ns} trazos") }
+                folio_i18n::tr!("views-canvas-sel-strokes", count = ns)
             } else if ns > 0 {
-                format!("{} elementos", nodes.len() + ns)
+                folio_i18n::tr!("views-canvas-sel-items", count = nodes.len() + ns)
             } else if nodes.len() == 1 {
                 match nodes[0].ty {
                     NodeType::Shape => nodes[0].shape.label().to_string(),
-                    NodeType::Text => "Nota".into(),
-                    NodeType::Image => "Imagen".into(),
-                    NodeType::Frame => "Grupo".into(),
-                    NodeType::Page => "Página".into(),
-                    NodeType::Link => "Enlace".into(),
-                    NodeType::File => "Archivo".into(),
-                    NodeType::FolioBlock => "Bloque".into(),
-                    NodeType::Other(_) => "Elemento".into(),
+                    NodeType::Text => folio_i18n::tr_static!("views-canvas-kind-note").into(),
+                    NodeType::Image => folio_i18n::tr_static!("views-canvas-kind-image").into(),
+                    NodeType::Frame => folio_i18n::tr_static!("views-canvas-kind-group").into(),
+                    NodeType::Page => folio_i18n::tr_static!("views-canvas-kind-page").into(),
+                    NodeType::Link => folio_i18n::tr_static!("views-canvas-kind-link").into(),
+                    NodeType::File => folio_i18n::tr_static!("views-canvas-kind-file").into(),
+                    NodeType::FolioBlock => folio_i18n::tr_static!("views-canvas-kind-block").into(),
+                    NodeType::Other(_) => folio_i18n::tr_static!("views-canvas-kind-item").into(),
                 }
             } else {
-                format!("{} elementos", nodes.len())
+                folio_i18n::tr!("views-canvas-sel-items", count = nodes.len())
             })));
             if !locked && !nodes.is_empty() {
                 // Pictures have no fill.
@@ -545,53 +546,53 @@ impl CanvasView {
                     let id = nodes[0].id.clone();
                     match nodes[0].ty {
                         NodeType::Page | NodeType::File => {
-                            row = row.child(text_button(t, "cv-open-card", Some(IconName::ExternalLink), "Abrir", false).on_click(cx.listener(move |v, _, _, cx| {
+                            row = row.child(text_button(t, "cv-open-card", Some(IconName::ExternalLink), folio_i18n::tr_static!("common-open"), false).on_click(cx.listener(move |v, _, _, cx| {
                                 v.open_card(&id, cx);
                             })));
                         }
                         NodeType::Link => {
                             let id2 = id.clone();
                             row = row
-                                .child(text_button(t, "cv-open-card", Some(IconName::ExternalLink), "Abrir en el navegador", false).on_click(cx.listener(move |v, _, _, cx| {
+                                .child(text_button(t, "cv-open-card", Some(IconName::ExternalLink), folio_i18n::tr_static!("views-canvas-open-browser"), false).on_click(cx.listener(move |v, _, _, cx| {
                                     v.open_card(&id, cx);
                                 })))
-                                .child(IconButton::new("cv-relink", IconName::Download).tooltip("Actualizar vista previa").on_click(cx.listener(move |v, _, _, cx| v.fetch_link(&id2, cx))));
+                                .child(IconButton::new("cv-relink", IconName::Download).tooltip(folio_i18n::tr_static!("views-canvas-refresh-preview")).on_click(cx.listener(move |v, _, _, cx| v.fetch_link(&id2, cx))));
                         }
                         _ => {}
                     }
                 }
                 if shapes {
                     let s = nodes.iter().find(|n| n.ty == NodeType::Shape).map(|n| n.shape.clone()).unwrap_or_default();
-                    row = row.child(tool_button(t, "cv-shape", Err(shape_glyph(&s)), "Cambiar forma", self.popup == Some(Popup::Shapes), 0).on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Shapes, cx))));
+                    row = row.child(tool_button(t, "cv-shape", Err(shape_glyph(&s)), folio_i18n::tr_static!("views-canvas-change-shape"), self.popup == Some(Popup::Shapes), 0).on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Shapes, cx))));
                 }
                 if nodes.len() == 1 && !matches!(nodes[0].ty, NodeType::Image | NodeType::Page | NodeType::Link | NodeType::File) {
                     let id = nodes[0].id.clone();
                     let tip = match nodes[0].ty {
-                        NodeType::Frame => "Nombre del grupo (Intro)",
-                        NodeType::Text => "Editar el Markdown (Intro o doble clic)",
-                        _ => "Escribir (Intro o doble clic)",
+                        NodeType::Frame => folio_i18n::tr_static!("views-canvas-edit-group"),
+                        NodeType::Text => folio_i18n::tr_static!("views-canvas-edit-md"),
+                        _ => folio_i18n::tr_static!("views-canvas-edit-text"),
                     };
                     row = row.child(IconButton::new("cv-edit", IconName::Type).tooltip(tip).on_click(cx.listener(move |v, _, window, cx| v.start_edit(&id, false, false, window, cx))));
                 }
                 row = row
-                    .child(IconButton::new("cv-rot", IconName::RefreshCw).tooltip("Girar 15°").on_click(cx.listener(|v, _, _, cx| v.rotate_selection(cx))))
+                    .child(IconButton::new("cv-rot", IconName::RefreshCw).tooltip(folio_i18n::tr_static!("views-canvas-rotate")).on_click(cx.listener(|v, _, _, cx| v.rotate_selection(cx))))
                     .child(sep(t))
-                    .child(IconButton::new("cv-front", IconName::ArrowUp).tooltip("Traer al frente").on_click(cx.listener(|v, _, _, cx| v.reorder_selection(true, cx))))
-                    .child(IconButton::new("cv-back2", IconName::ArrowDown).tooltip("Enviar al fondo").on_click(cx.listener(|v, _, _, cx| v.reorder_selection(false, cx))));
+                    .child(IconButton::new("cv-front", IconName::ArrowUp).tooltip(folio_i18n::tr_static!("views-canvas-to-front")).on_click(cx.listener(|v, _, _, cx| v.reorder_selection(true, cx))))
+                    .child(IconButton::new("cv-back2", IconName::ArrowDown).tooltip(folio_i18n::tr_static!("views-canvas-to-back")).on_click(cx.listener(|v, _, _, cx| v.reorder_selection(false, cx))));
             }
             if nodes.len() > 1 || grouped {
-                row = row.child(IconButton::new("cv-group", IconName::Layers).selected(grouped).tooltip(if grouped { "Desagrupar" } else { "Agrupar" }).on_click(cx.listener(|v, _, _, cx| v.toggle_group(cx))));
+                row = row.child(IconButton::new("cv-group", IconName::Layers).selected(grouped).tooltip(if grouped { folio_i18n::tr_static!("views-canvas-ungroup") } else { folio_i18n::tr_static!("views-canvas-group") }).on_click(cx.listener(|v, _, _, cx| v.toggle_group(cx))));
             }
             if !nodes.is_empty() {
-                row = row.child(IconButton::new("cv-lock", IconName::Lock).selected(locked).tooltip(if locked { "Desbloquear" } else { "Bloquear" }).on_click(cx.listener(|v, _, _, cx| v.toggle_lock(cx)))).child(sep(t));
+                row = row.child(IconButton::new("cv-lock", IconName::Lock).selected(locked).tooltip(if locked { folio_i18n::tr_static!("views-canvas-unlock") } else { folio_i18n::tr_static!("views-canvas-lock") }).on_click(cx.listener(|v, _, _, cx| v.toggle_lock(cx)))).child(sep(t));
             }
             row = row
-                .child(text_button(t, "cv-cut", None, "Cortar", false).tooltip(Tooltip::with_kbd("Cortar", crate::wording::shortcut("Mod+X"))).on_click(cx.listener(|v, _, _, cx| v.cut_selection(cx))))
-                .child(text_button(t, "cv-copy", None, "Copiar", false).tooltip(Tooltip::with_kbd("Copiar", crate::wording::shortcut("Mod+C"))).on_click(cx.listener(|v, _, _, cx| {
+                .child(text_button(t, "cv-cut", None, folio_i18n::tr_static!("common-cut"), false).tooltip(Tooltip::with_kbd(folio_i18n::tr_static!("common-cut"), crate::wording::shortcut("Mod+X"))).on_click(cx.listener(|v, _, _, cx| v.cut_selection(cx))))
+                .child(text_button(t, "cv-copy", None, folio_i18n::tr_static!("common-copy"), false).tooltip(Tooltip::with_kbd(folio_i18n::tr_static!("common-copy"), crate::wording::shortcut("Mod+C"))).on_click(cx.listener(|v, _, _, cx| {
                     v.copy_selection(cx);
                 })))
-                .child(IconButton::new("cv-dup", IconName::Copy).tooltip("Duplicar").on_click(cx.listener(|v, _, _, cx| v.duplicate_selection(cx))))
-                .when(!locked, |r| r.child(IconButton::new("cv-del", IconName::Trash2).tooltip("Eliminar (Supr)").on_click(cx.listener(|v, _, _, cx| v.delete_selection(cx)))));
+                .child(IconButton::new("cv-dup", IconName::Copy).tooltip(folio_i18n::tr_static!("common-duplicate")).on_click(cx.listener(|v, _, _, cx| v.duplicate_selection(cx))))
+                .when(!locked, |r| r.child(IconButton::new("cv-del", IconName::Trash2).tooltip(folio_i18n::tr_static!("views-canvas-delete")).on_click(cx.listener(|v, _, _, cx| v.delete_selection(cx)))));
         } else {
             return None;
         }
@@ -615,7 +616,7 @@ impl CanvasView {
                 let mut grid = div().flex().flex_wrap().gap(px(6.));
                 let edge = self.sel_edge.is_some();
                 let list: Vec<(Option<String>, &'static str)> = if edge {
-                    std::iter::once((None, "Automático (tema)")).chain(ink_swatches(t, false).into_iter().skip(1).map(|(c, n)| (Some(c), n))).collect()
+                    std::iter::once((None, folio_i18n::tr_static!("views-canvas-sw-auto"))).chain(ink_swatches(t, false).into_iter().skip(1).map(|(c, n)| (Some(c), n))).collect()
                 } else {
                     fill_swatches(t)
                 };
@@ -628,7 +629,7 @@ impl CanvasView {
                     let c2 = c.clone();
                     grid = grid.child(swatch(t, pal, ("cv-sw", i), c.as_deref(), tip, on, edge).on_click(cx.listener(move |v, _, _, cx| v.set_fill(c2.clone(), cx))));
                 }
-                (card(200.).child(div().pb(px(6.)).text_size(t.text_xs).text_color(t.text_faint).child(if self.sel_edge.is_some() { "Otro color del conector" } else { "Otro color" })).child(grid).into_any_element(), 62., false)
+                (card(200.).child(div().pb(px(6.)).text_size(t.text_xs).text_color(t.text_faint).child(if self.sel_edge.is_some() { folio_i18n::tr_static!("views-canvas-other-edge-color") } else { folio_i18n::tr_static!("views-canvas-other-color") })).child(grid).into_any_element(), 62., false)
             }
             Popup::Shapes => {
                 let mut col = card(180.).flex().flex_col().gap(px(2.));
@@ -682,7 +683,7 @@ impl CanvasView {
             }
             Popup::Templates => {
                 let mut col = card(240.).flex().flex_col().gap(px(2.));
-                col = col.child(div().px(px(6.)).pb(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child("Se añaden en el centro de la vista"));
+                col = col.child(div().px(px(6.)).pb(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-canvas-tpl-note")));
                 for (i, tpl) in Template::ALL.into_iter().enumerate() {
                     col = col.child(
                         folio_ui::tap(("cv-tp", i))
@@ -705,7 +706,7 @@ impl CanvasView {
             }
             Popup::Export => {
                 let mut col = card(240.).flex().flex_col().gap(px(2.));
-                for (i, (label, svg)) in [("Imagen PNG", false), ("Dibujo SVG", true)].into_iter().enumerate() {
+                for (i, (label, svg)) in [(folio_i18n::tr_static!("views-canvas-export-png"), false), (folio_i18n::tr_static!("views-canvas-export-svg"), true)].into_iter().enumerate() {
                     col = col.child(
                         folio_ui::tap(("cv-ex", i))
                             .h(px(34.))
@@ -726,7 +727,7 @@ impl CanvasView {
                             })),
                     );
                 }
-                col = col.child(div().px(px(8.)).pt(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child("Fondo blanco, recortado al contenido"));
+                col = col.child(div().px(px(8.)).pt(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-canvas-export-note")));
                 (col.into_any_element(), 4., true)
             }
             Popup::Menu | Popup::PagePick | Popup::LinkUrl => return None,
@@ -754,7 +755,7 @@ impl CanvasView {
             .occlude()
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().px(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child(if pick { "Página de la libreta" } else { "Enlace web: escribe o pega la dirección" }))
+            .child(div().px(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child(if pick { folio_i18n::tr_static!("views-canvas-ask-page") } else { folio_i18n::tr_static!("views-canvas-ask-link") }))
             .child(
                 div()
                     .h(px(32.))
@@ -771,11 +772,11 @@ impl CanvasView {
             );
         if pick {
             if a.hits.is_empty() {
-                col = col.child(div().px(px(8.)).py(px(6.)).text_size(t.text_sm).text_color(t.text_faint).child(if self.dir.is_none() { "Cargando las páginas…" } else { "Ninguna página se llama así" }));
+                col = col.child(div().px(px(8.)).py(px(6.)).text_size(t.text_sm).text_color(t.text_faint).child(if self.dir.is_none() { folio_i18n::tr_static!("views-canvas-loading-pages") } else { folio_i18n::tr_static!("views-canvas-no-page-named") }));
             }
             for (i, h) in a.hits.iter().enumerate() {
                 let id = h.id.clone();
-                let title = if h.title.trim().is_empty() { "Sin título".to_string() } else { h.title.trim().to_string() };
+                let title = if h.title.trim().is_empty() { folio_i18n::tr_static!("common-untitled").to_string() } else { h.title.trim().to_string() };
                 col = col.child(
                     folio_ui::tap(("cv-pick", i))
                         .h(px(32.))
@@ -797,9 +798,9 @@ impl CanvasView {
                         .on_click(cx.listener(move |v, _, window, cx| v.answer(Some(id.clone()), window, cx))),
                 );
             }
-            col = col.child(div().px(px(8.)).pt(px(2.)).text_size(t.text_xs).text_color(t.text_faint).child("Intro elige la primera · Esc cierra"));
+            col = col.child(div().px(px(8.)).pt(px(2.)).text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-canvas-pick-hint")));
         } else {
-            col = col.child(div().px(px(8.)).pt(px(2.)).text_size(t.text_xs).text_color(t.text_faint).child("Intro añade la tarjeta; la vista previa se descarga sin cookies"));
+            col = col.child(div().px(px(8.)).pt(px(2.)).text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-canvas-link-hint")));
         }
         let wrap = div().absolute().top(px(14.)).left_0().right_0().flex().justify_center();
         Some(wrap.child(pop_in(col, replay_id("cv-ask", self.popup_epoch), t)).into_any_element())
@@ -808,7 +809,7 @@ impl CanvasView {
     fn render_corner(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let pct = format!("{:.0} %", self.cam.scale * 100.);
         let zoom = bar(t)
-            .child(IconButton::new("cv-zout", IconName::Minus).tooltip("Alejar").on_click(cx.listener(|v, _, _, cx| v.zoom_by(0.8, cx))))
+            .child(IconButton::new("cv-zout", IconName::Minus).tooltip(folio_i18n::tr_static!("views-canvas-zoom-out")).on_click(cx.listener(|v, _, _, cx| v.zoom_by(0.8, cx))))
             .child(
                 folio_ui::tap("cv-zpct")
                     .w(px(56.))
@@ -821,21 +822,21 @@ impl CanvasView {
                     .text_size(t.text_xs)
                     .text_color(t.text_secondary)
                     .hover(|s| s.bg(t.surface_hover))
-                    .tooltip(Tooltip::text("Zoom al 100 %"))
+                    .tooltip(Tooltip::text(folio_i18n::tr_static!("views-canvas-zoom-100")))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(SharedString::from(pct))
                     .on_click(cx.listener(|v, _, _, cx| v.zoom_reset(cx))),
             )
-            .child(IconButton::new("cv-zin", IconName::Plus).tooltip("Acercar").on_click(cx.listener(|v, _, _, cx| v.zoom_by(1.25, cx))))
+            .child(IconButton::new("cv-zin", IconName::Plus).tooltip(folio_i18n::tr_static!("views-canvas-zoom-in")).on_click(cx.listener(|v, _, _, cx| v.zoom_by(1.25, cx))))
             .child(sep(t))
-            .child(IconButton::new("cv-fit", IconName::Maximize2).tooltip("Ajustar a la vista (Mayús+1)").on_click(cx.listener(|v, _, _, cx| v.fit(cx))))
-            .child(IconButton::new("cv-grid", IconName::LayoutGrid).selected(self.grid).tooltip("Cuadrícula").on_click(cx.listener(|v, _, _, cx| {
+            .child(IconButton::new("cv-fit", IconName::Maximize2).tooltip(folio_i18n::tr_static!("views-canvas-fit")).on_click(cx.listener(|v, _, _, cx| v.fit(cx))))
+            .child(IconButton::new("cv-grid", IconName::LayoutGrid).selected(self.grid).tooltip(folio_i18n::tr_static!("views-canvas-grid")).on_click(cx.listener(|v, _, _, cx| {
                 v.grid = !v.grid;
                 cx.notify();
             })));
         let history = bar(t)
-            .child(IconButton::new("cv-undo", IconName::Undo2).disabled(!self.doc.can_undo() || self.read_only()).tooltip("Deshacer").on_click(cx.listener(|v, _, _, cx| v.undo(cx))))
-            .child(IconButton::new("cv-redo", IconName::Redo2).disabled(!self.doc.can_redo() || self.read_only()).tooltip("Rehacer").on_click(cx.listener(|v, _, _, cx| v.redo(cx))));
+            .child(IconButton::new("cv-undo", IconName::Undo2).disabled(!self.doc.can_undo() || self.read_only()).tooltip(folio_i18n::tr_static!("common-undo")).on_click(cx.listener(|v, _, _, cx| v.undo(cx))))
+            .child(IconButton::new("cv-redo", IconName::Redo2).disabled(!self.doc.can_redo() || self.read_only()).tooltip(folio_i18n::tr_static!("common-redo")).on_click(cx.listener(|v, _, _, cx| v.redo(cx))));
         // Quill's button floats over this corner: the bar stays at its left.
         let quill = crate::quill::inline_view::hub(cx).map_or(0., |h| h.read(cx).look.button_width());
         div()
@@ -856,9 +857,9 @@ impl CanvasView {
         let count = if s.editor.read(cx).text().trim().is_empty() {
             String::new()
         } else if s.hits.is_empty() {
-            "Sin resultados".into()
+            folio_i18n::tr_static!("views-canvas-no-results").into()
         } else {
-            format!("{} de {}", s.ix + 1, s.hits.len())
+            folio_i18n::tr!("views-canvas-search-count", n = s.ix + 1, total = s.hits.len())
         };
         let el = bar(t)
             .w(px(320.))
@@ -867,8 +868,8 @@ impl CanvasView {
             .child(Icon::new(IconName::Search).size(t.icon_sm).color(t.text_faint))
             .child(div().flex_1().min_w_0().text_size(t.text_sm).child(s.editor.clone()))
             .child(div().text_size(t.text_xs).text_color(t.text_faint).whitespace_nowrap().child(SharedString::from(count)))
-            .child(IconButton::new("cv-snext", IconName::ChevronDown).tooltip("Siguiente (Intro)").on_click(cx.listener(|v, _, _, cx| v.next_hit(cx))))
-            .child(IconButton::new("cv-sclose", IconName::X).tooltip("Cerrar (Esc)").on_click(cx.listener(|v, _, window, cx| v.close_search(window, cx))));
+            .child(IconButton::new("cv-snext", IconName::ChevronDown).tooltip(folio_i18n::tr_static!("views-canvas-next-hit")).on_click(cx.listener(|v, _, _, cx| v.next_hit(cx))))
+            .child(IconButton::new("cv-sclose", IconName::X).tooltip(folio_i18n::tr_static!("views-canvas-close-esc")).on_click(cx.listener(|v, _, window, cx| v.close_search(window, cx))));
         Some(div().absolute().top(px(14.)).right(px(14.)).child(pop_in(el, "cv-search-in", t)).into_any_element())
     }
 
@@ -906,7 +907,7 @@ impl CanvasView {
             .when(shape, |d| d.flex().flex_col().justify_center())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(e.editor.clone())
-            .child(div().pt(px(4.)).text_size(px(10.5)).text_color(paint::alpha(text_c, 0.55)).child("Intro: listo · Mayús+Intro: nueva línea"));
+            .child(div().pt(px(4.)).text_size(px(10.5)).text_color(paint::alpha(text_c, 0.55)).child(folio_i18n::tr_static!("views-canvas-editor-hint")));
         Some(el.into_any_element())
     }
 
@@ -961,9 +962,9 @@ impl CanvasView {
             .gap(px(8.))
             .text_size(t.text_sm)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().text_color(t.text_muted).child(SharedString::from(format!("No hay ninguna página «{title}»"))))
-            .child(folio_ui::primitives::Button::new("cv-mk-page", "Crear página").primary().sm().on_click(cx.listener(|v, _, _, cx| v.create_linked_page(cx))))
-            .child(IconButton::new("cv-mk-x", IconName::X).tooltip("Cerrar").on_click(cx.listener(|v, _, _, cx| {
+            .child(div().text_color(t.text_muted).child(SharedString::from(folio_i18n::tr!("views-canvas-no-page-titled", title = title.as_str()))))
+            .child(folio_ui::primitives::Button::new("cv-mk-page", folio_i18n::tr_static!("views-canvas-create-page")).primary().sm().on_click(cx.listener(|v, _, _, cx| v.create_linked_page(cx))))
+            .child(IconButton::new("cv-mk-x", IconName::X).tooltip(folio_i18n::tr_static!("common-close")).on_click(cx.listener(|v, _, _, cx| {
                 v.missing_link = None;
                 cx.notify();
             })));
@@ -991,10 +992,7 @@ impl CanvasView {
         if self.read_only() {
             body = body.child(
                 div().absolute().top(px(14.)).left_0().right_0().flex().justify_center().child(
-                    bar(t).px(px(12.)).gap(px(8.)).text_size(t.text_sm).text_color(t.text_muted).child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(t.warning)).child(SharedString::from(format!(
-                        "Este lienzo no se puede leer ({}). Se deja tal cual.",
-                        self.error.clone().unwrap_or_default()
-                    ))),
+                    bar(t).px(px(12.)).gap(px(8.)).text_size(t.text_sm).text_color(t.text_muted).child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(t.warning)).child(SharedString::from(folio_i18n::tr!("views-canvas-unreadable-overlay", error = self.error.clone().unwrap_or_default()))),
                 ),
             );
         } else {
@@ -1014,8 +1012,8 @@ impl CanvasView {
                         .gap(px(6.))
                         .text_color(t.text_faint)
                         .text_size(t.text_sm)
-                        .child("Doble clic para escribir una nota, o elige una herramienta a la izquierda")
-                        .child(div().text_size(t.text_xs).child(SharedString::from(format!("Espacio + arrastrar o la rueda del ratón mueven el lienzo; {} + rueda acerca y aleja", crate::wording::shortcut("Mod"))))),
+                        .child(folio_i18n::tr_static!("views-canvas-empty-hint"))
+                        .child(div().text_size(t.text_xs).child(SharedString::from(folio_i18n::tr!("views-canvas-pan-hint", key = crate::wording::shortcut("Mod"))))),
                 );
             }
         }

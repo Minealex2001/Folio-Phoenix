@@ -352,12 +352,12 @@ impl QuillHub {
                         },
                         cx,
                     );
-                    cx.emit(QuillEvent::Toast { message: "Quill no aparecerá en la esquina de esta página. Puedes volver a mostrarlo en Ajustes › Quill.".into(), error: false });
+                    cx.emit(QuillEvent::Toast { message: folio_i18n::tr!("quillui-misc-corner-off-page"), error: false });
                 }
             }
             MenuItem::HideAlways => {
                 self.change_prefs(|q| q.corner.shown = false, cx);
-                cx.emit(QuillEvent::Toast { message: "Quill ya no aparece en la esquina. Puedes volver a mostrarlo en Ajustes › Quill.".into(), error: false });
+                cx.emit(QuillEvent::Toast { message: folio_i18n::tr!("quillui-misc-corner-off"), error: false });
             }
             // «General», where «Quill en la esquina» is
             MenuItem::Settings => cx.emit(QuillEvent::OpenSettingsPage(super::SettingsPage::General)),
@@ -386,8 +386,8 @@ impl QuillHub {
         root = root.child(self.render_corner_button(&t, cx));
         if self.look.tip && !chat && !self.look.menu.mounted() {
             let what = match &self.open_page {
-                Some(p) => format!("Pregúntame sobre «{}»", p.title),
-                None => "Pregúntame lo que quieras".to_string(),
+                Some(p) => folio_i18n::tr!("quillui-misc-corner-ask-page", title = p.title.as_str()),
+                None => folio_i18n::tr!("quillui-misc-corner-ask"),
             };
             let tip = div()
                 .whitespace_nowrap()
@@ -401,7 +401,7 @@ impl QuillHub {
                 .text_size(t.text_sm)
                 .text_color(t.text)
                 .child(what)
-                .child(div().text_color(t.text_faint).child(" · clic"))
+                .child(div().text_color(t.text_faint).child(format!(" · {}", folio_i18n::tr!("quillui-misc-corner-click"))))
                 .flex();
             // (the slide positions its element relatively: the absolute placement goes on a wrapper)
             root = root.child(div().absolute().right(px(btn + 12.)).bottom(px((btn - 32.) / 2.)).child(slide_in(tip, "quill-corner-tip", &t, Edge::Right, px(8.), t.motion_slow)));
@@ -502,18 +502,18 @@ impl QuillHub {
                 let hold = tokens(cx).motion_base;
                 this.look.menu.set(false, hold, cx);
             }));
-        let rail = if self.prefs.corner.in_rail { "Dejarlo flotando" } else { "Dejarlo en la barra derecha" };
+        let rail = if self.prefs.corner.in_rail { folio_i18n::tr_static!("quillui-misc-corner-float") } else { folio_i18n::tr_static!("quillui-misc-corner-rail") };
         let rows: [(MenuItem, IconName, &str, bool); 4] = [
-            (MenuItem::Panel, IconName::PanelRight, "Abrir al lado", true),
+            (MenuItem::Panel, IconName::PanelRight, folio_i18n::tr_static!("quillui-misc-corner-open-side"), true),
             (MenuItem::Rail, IconName::ArrowRight, rail, has_page),
-            (MenuItem::HidePage, IconName::EyeOff, "Ocultar en esta página", has_page),
-            (MenuItem::HideAlways, IconName::EyeOff, "Ocultar siempre", true),
+            (MenuItem::HidePage, IconName::EyeOff, folio_i18n::tr_static!("quillui-misc-corner-hide-page"), has_page),
+            (MenuItem::HideAlways, IconName::EyeOff, folio_i18n::tr_static!("quillui-misc-corner-hide-always"), true),
         ];
         for (i, (item, icon, label, on)) in rows.into_iter().enumerate() {
             col = col.child(menu_row(("quill-corner-mi", i), icon, label, on, t).when(on, |d| d.on_click(cx.listener(move |this, _, _, cx| this.corner_menu_action(item, cx)))));
         }
         col = col.child(div().my(px(4.)).mx(px(2.)).h(px(1.)).bg(t.border_subtle));
-        col = col.child(menu_row(("quill-corner-mi", 9usize), IconName::Settings, "Ajustes de Quill…", true, t).on_click(cx.listener(|this, _, _, cx| this.corner_menu_action(MenuItem::Settings, cx))));
+        col = col.child(menu_row(("quill-corner-mi", 9usize), IconName::Settings, folio_i18n::tr_static!("quillui-misc-menu-settings"), true, t).on_click(cx.listener(|this, _, _, cx| this.corner_menu_action(MenuItem::Settings, cx))));
         let menu = present(&self.look.menu, col, "quill-corner-menu-p", t, Edge::Right, px(8.), cx)?;
         Some(div().absolute().right(px(if self.look.docked { DOCK_BTN } else { BTN } + 12.)).bottom(px(2.)).child(menu).into_any_element())
     }
@@ -534,15 +534,15 @@ impl QuillHub {
             .child(head)
             .child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_md).text_color(t.text_strong).child("Quill"))
             .child(div().flex_1())
-            .child(IconButton::new("quill-c-panel", IconName::PanelRight).sm().tooltip("Poner al lado").on_click(cx.listener(|this, _, _, cx| {
+            .child(IconButton::new("quill-c-panel", IconName::PanelRight).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-side")).on_click(cx.listener(|this, _, _, cx| {
                 this.close_corner_now();
                 this.go_panel(cx);
             })))
-            .child(IconButton::new("quill-c-full", IconName::Maximize2).sm().tooltip("Pantalla completa").on_click(cx.listener(|this, _, _, cx| {
+            .child(IconButton::new("quill-c-full", IconName::Maximize2).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-full")).on_click(cx.listener(|this, _, _, cx| {
                 this.close_corner_now();
                 this.go_full(cx);
             })))
-            .child(IconButton::new("quill-c-close", IconName::X).sm().tooltip("Cerrar").on_click(cx.listener(|this, _, _, cx| this.close_corner(cx))));
+            .child(IconButton::new("quill-c-close", IconName::X).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-close")).on_click(cx.listener(|this, _, _, cx| this.close_corner(cx))));
         self.look.in_corner = true;
         let body = self.render_conversation(Surface::Panel, window, cx);
         self.look.in_corner = false;
@@ -583,8 +583,8 @@ impl QuillHub {
         let face = self.mascot_face(hi, "quill-corner-hi", cx);
         let page = self.context_page(Surface::Panel);
         let line = match &page {
-            Some(p) => format!("¿Qué hacemos con «{}»?", p.title),
-            None => "¿En qué te ayudo?".to_string(),
+            Some(p) => folio_i18n::tr!("quillui-misc-greet-page", title = p.title.as_str()),
+            None => folio_i18n::tr!("quillui-misc-greet"),
         };
         // the panel's live suggestions (suggest.rs): the same conversation, the same page
         let sugg_ctx = match (&self.nb, self.locked) {

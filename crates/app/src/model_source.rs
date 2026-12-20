@@ -65,12 +65,12 @@ pub fn set(s: Source) {
 pub fn normalize(raw: &str) -> Result<String, &'static str> {
     let s = raw.trim().trim_end_matches('/');
     if s.is_empty() {
-        return Err("Escribe la dirección de la réplica.");
+        return Err(folio_i18n::tr_static!("meet-models-addr-empty"));
     }
-    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).ok_or("La dirección empieza por https:// (o http://).")?;
+    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).ok_or_else(|| folio_i18n::tr_static!("meet-models-addr-scheme"))?;
     let host = rest.split('/').next().unwrap_or_default();
     if host.is_empty() || s.chars().any(char::is_whitespace) || s.contains(['?', '#']) {
-        return Err("No parece una dirección: https://servidor/ruta.");
+        return Err(folio_i18n::tr_static!("meet-models-addr-invalid"));
     }
     Ok(s.to_string())
 }
@@ -84,21 +84,22 @@ pub fn endpoint() -> Result<String, String> {
     }
     normalize(&s.mirror).map_err(|why| {
         crate::diag::warn("models: chosen mirror has no valid address", &[("reason", crate::diag::text(why))]);
-        "Falta una dirección válida para la réplica de modelos (en «Origen de los modelos»).".to_string()
+        folio_i18n::tr!("meet-models-addr-missing")
     })
 }
 
 /// A download's error with, when it looks like the network (and not the disk or the checksum), where to go next.
 pub fn explain_failure(e: String) -> String {
     crate::diag::debug("models: download error shown to user", &[("error", crate::diag::text(&e))]);
-    let network = ["conexión", "servidor", "cortó"].iter().any(|w| e.contains(w));
+    // (the download errors come from `folio_meeting::models` / `folio_llm` in whichever language is on)
+    let network = ["conexión", "servidor", "cortó", "reach", "server", "interrupted"].iter().any(|w| e.contains(w));
     if !network {
         return e;
     }
     let hint = if get().use_mirror {
-        "Comprueba la dirección de la réplica en «Origen de los modelos», o importa el fichero."
+        folio_i18n::tr!("meet-models-hint-mirror")
     } else {
-        "Si tu red no deja llegar a Hugging Face, usa «Origen de los modelos»: importar desde un fichero o una réplica de tu organización."
+        folio_i18n::tr!("meet-models-hint-hf")
     };
     format!("{} {hint}", e.trim_end_matches('.').to_string() + ".")
 }
@@ -126,12 +127,12 @@ fn probe_inner(endpoint: &str) -> Result<(), String> {
             .http_status_as_error(false)
             .build(),
     );
-    let resp = agent.get(&url).header("Range", "bytes=0-0").call().map_err(|e| format!("No hay conexión con la réplica ({}).", short_err(&e.to_string())))?;
+    let resp = agent.get(&url).header("Range", "bytes=0-0").call().map_err(|e| folio_i18n::tr!("meet-models-probe-offline", error = short_err(&e.to_string())))?;
     match resp.status().as_u16() {
         200 | 206 => Ok(()),
-        401 | 403 => Err(format!("La réplica pide permiso ({}): Folio no envía credenciales a réplicas.", resp.status().as_u16())),
-        404 => Err("La réplica responde, pero no tiene los modelos en esa ruta (404). Debe tener las mismas rutas que huggingface.co.".into()),
-        s => Err(format!("La réplica respondió {s}.")),
+        401 | 403 => Err(folio_i18n::tr!("meet-models-probe-auth", status = resp.status().as_u16() as i64)),
+        404 => Err(folio_i18n::tr!("meet-models-probe-404")),
+        s => Err(folio_i18n::tr!("meet-models-probe-status", status = s as i64)),
     }
 }
 

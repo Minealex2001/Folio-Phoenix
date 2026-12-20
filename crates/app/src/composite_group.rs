@@ -4,6 +4,7 @@
 //! The planning is pure ([`group_plan`], [`ungroup_blocks`]); [`PageView`] applies it as one undo
 //! step and leaves the result selected.
 
+use folio_i18n::tr;
 use folio_core::Block;
 use folio_interop::composite::{self, Column, Columns};
 use folio_ui::IconName;
@@ -130,14 +131,14 @@ impl PageView {
             for n in [2usize, 3] {
                 let ok = self.can_group(n);
                 menu = menu.entry(
-                    MenuItem::new(format!("Agrupar en {n} columnas")).icon(IconName::PanelLeft).disabled(!ok).on_click(cx.listener(move |this, _, window, cx| {
+                    MenuItem::new(tr!("editor-blocks-group-columns", n = n as i64)).icon(IconName::PanelLeft).disabled(!ok).on_click(cx.listener(move |this, _, window, cx| {
                         this.close_block_menu(cx);
                         this.group_into_columns(n, window, cx);
                     })),
                 );
             }
         } else if !group && is_columns {
-            menu = menu.entry(MenuSeparator).entry(MenuItem::new("Desagrupar columnas").icon(IconName::List).on_click(cx.listener(move |this, _, window, cx| {
+            menu = menu.entry(MenuSeparator).entry(MenuItem::new(tr!("editor-blocks-ungroup-columns")).icon(IconName::List).on_click(cx.listener(move |this, _, window, cx| {
                 this.close_block_menu(cx);
                 this.ungroup_columns(uid, window, cx);
             })));

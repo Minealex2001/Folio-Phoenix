@@ -20,6 +20,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use folio_core::Block;
+use folio_i18n::tr;
 use folio_llm::{CancelToken, ErrorKind, ProviderKind};
 use folio_ui::motion::{Edge, Presence, leave, pop_in, replay_id, slide_in};
 use folio_ui::primitives::{Button, Kbd};
@@ -48,7 +49,9 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// The hint of an empty text block while Quill is on.
-pub const HINT: &str = "Escribe, «/» para bloques o espacio para Quill";
+pub fn hint() -> String {
+    folio_i18n::tr!("quillui-inline-hint")
+}
 
 /// The fields of a block Quill wrote (the first one is the old app's).
 pub const MARK: &str = "aiGenerated";
@@ -176,13 +179,16 @@ impl Default for InlineState {
 }
 
 /// Quick actions of the menu, in order (the first is highlighted: Enter runs it).
-const QUICK: &[(IconName, &str)] = &[
-    (IconName::Wand, "Mejorar redacción"),
-    (IconName::AlignLeft, "Más corto"),
-    (IconName::Languages, "Traducir a…"),
-    (IconName::ListChecks, "Convertir en tareas"),
-    (IconName::Info, "Explicar"),
-];
+fn quick() -> [(IconName, String); 5] {
+    use folio_i18n::tr;
+    [
+        (IconName::Wand, tr!("quillui-inline-improve")),
+        (IconName::AlignLeft, tr!("quillui-inline-shorter")),
+        (IconName::Languages, tr!("quillui-inline-translate")),
+        (IconName::ListChecks, tr!("quillui-inline-tasks")),
+        (IconName::Info, tr!("quillui-inline-explain")),
+    ]
+}
 
 fn quick_action(i: usize) -> Option<Action> {
     Some(match i {
@@ -198,15 +204,14 @@ fn wall_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-/// «hace un momento», «hace 5 min», «hace 2 h», «hace 3 días».
+/// «hace un momento», «hace 5 min», «hace 2 h», «hace 3 días» (or “just now”, “5 min ago”…).
 pub fn ago(then_ms: i64, now_ms: i64) -> String {
     let s = (now_ms - then_ms).max(0) / 1000;
     match s {
-        0..=59 => "hace un momento".into(),
-        60..=3599 => format!("hace {} min", s / 60),
-        3600..=86_399 => format!("hace {} h", s / 3600),
-        _ if s / 86_400 == 1 => "hace 1 día".into(),
-        _ => format!("hace {} días", s / 86_400),
+        0..=59 => folio_i18n::tr!("quillui-inline-ago-now"),
+        60..=3599 => folio_i18n::tr!("quillui-inline-ago-min", n = s / 60),
+        3600..=86_399 => folio_i18n::tr!("quillui-inline-ago-hour", n = s / 3600),
+        _ => folio_i18n::tr!("quillui-inline-ago-day", count = s / 86_400),
     }
 }
 
@@ -231,7 +236,7 @@ fn block_line(b: &DocBlock) -> Option<String> {
     Some(line)
 }
 
-/// The page as text (at most `budget` characters, around block `around`), with `<aqui/>` at block `here`.
+/// The page as text (at most `budget` characters, around block `around`), with `<here/>` at block `here`.
 fn page_text(blocks: &[DocBlock], around: Option<usize>, here: Option<usize>, budget: usize) -> String {
     let lines: Vec<(usize, String)> = blocks
         .iter()
@@ -272,28 +277,32 @@ pub fn chips(blocks: &[DocBlock], title: &str) -> Vec<String> {
     let words = text.split_whitespace().count();
     let f = crate::slash::fold(&format!("{title} {text}"));
     let mut out = Vec::new();
-    let actiony = ["pendiente", "hay que", "revisar", "tarea", "quedo", "falta", "hacer", "enviar", "llamar", "preparar"].iter().any(|w| f.contains(w));
+    let actiony = [
+        "pendiente", "hay que", "revisar", "tarea", "quedo", "falta", "hacer", "enviar", "llamar", "preparar", "todo", "to do", "need to", "review", "task", "send", "call", "prepare", "follow up",
+    ]
+    .iter()
+    .any(|w| f.contains(w));
     if words >= 8 && actiony {
-        out.push("Saca las tareas de esta nota".to_string());
+        out.push(tr!("quillui-inline-chip-tasks"));
     }
     if words >= 3 {
-        out.push("Continúa escribiendo".into());
+        out.push(tr!("quillui-inline-chip-continue"));
     }
     if words >= 40 {
-        out.push("Resume la página".into());
+        out.push(tr!("quillui-inline-chip-summarize"));
     }
     if f.contains("reunion") || f.contains("meeting") {
-        out.push("Prepara el orden del día".into());
+        out.push(tr!("quillui-inline-chip-agenda"));
     }
     if words < 3 {
         let t = title.trim();
         if !t.is_empty() {
-            out.push(format!("Escribe un borrador sobre «{}»", inline::short(t, 40)));
+            out.push(tr!("quillui-inline-chip-draft", title = inline::short(t, 40)));
         }
-        out.push("Haz un esquema para empezar".into());
+        out.push(tr!("quillui-inline-chip-outline"));
     }
     if words >= 8 && !actiony {
-        out.push("Saca las tareas de esta nota".into());
+        out.push(tr!("quillui-inline-chip-tasks"));
     }
     out.truncate(4);
     out
@@ -355,7 +364,7 @@ impl PageView {
         let on = self.quill_refresh_on(cx).on();
         let para = self.doc.blocks.get(ix).is_some_and(|b| matches!(b.kind, Kind::Paragraph));
         if let Some((e, _)) = &self.editor {
-            e.update(cx, |e, _| e.set_hint(if on && para { Some(HINT.into()) } else { None }, on && para));
+            e.update(cx, |e, _| e.set_hint(if on && para { Some(hint().into()) } else { None }, on && para));
         }
     }
 
@@ -447,7 +456,7 @@ impl PageView {
         self.quill.menu = Some(QMenu { target, pos, hl: 0, langs: page, page });
         let hold = tokens(cx).motion_fast;
         self.quill.menu_presence.set(true, hold, cx);
-        let field = self.quill_field("quill-inline-menu", if page { "Otro idioma…" } else { "Pide algo sobre la selección…" }, window, cx);
+        let field = self.quill_field("quill-inline-menu", &if page { tr!("quillui-inline-ph-lang") } else { tr!("quillui-inline-ph-selection") }, window, cx);
         field.update(cx, |f, cx| f.focus(window, cx));
         cx.notify();
     }
@@ -494,7 +503,7 @@ impl PageView {
         self.quill.menu = None;
         self.quill.bar = Some(uid);
         self.quill.bar_epoch += 1;
-        let field = self.quill_field("quill-inline-bar", "Pide a Quill que escriba… (Esc para cerrar)", window, cx);
+        let field = self.quill_field("quill-inline-bar", &tr!("quillui-inline-ph-write"), window, cx);
         // the empty line stays as it is: the bar takes the focus
         if self.editing.is_some() {
             self.end_editing(None, cx);
@@ -700,7 +709,7 @@ impl PageView {
             action,
             req,
             text: String::new(),
-            state: PState::Working("Quill está escribiendo…".into()),
+            state: PState::Working(tr!("quillui-inline-writing")),
             cancel: None,
             _task: None,
             fin: None,
@@ -722,7 +731,7 @@ impl PageView {
         let Some(p) = self.quill.prop.as_mut() else { return };
         p.text.clear();
         p.fin = None;
-        p.state = PState::Working(if matches!(p.target, Target::Page) { "Traduciendo la página…".into() } else { "Quill está escribiendo…".into() });
+        p.state = PState::Working(if matches!(p.target, Target::Page) { tr!("quillui-inline-translating") } else { tr!("quillui-inline-writing") });
         let req = p.req.clone();
         self.quill.consent = None;
         match iv::start(req, cx) {
@@ -797,7 +806,7 @@ impl PageView {
             }
             Msg::Failed(e) => {
                 crate::diag::debug("quill: editor: showing the failure on the page", &[("kind", crate::quill::service::error_word(e.kind).into())]);
-                p.state = PState::Failed(if e.message.trim().is_empty() { "Quill no pudo escribirlo.".into() } else { e.message.clone() });
+                p.state = PState::Failed(if e.message.trim().is_empty() { tr!("quillui-inline-failed") } else { e.message.clone() });
                 true
             }
         };
@@ -881,7 +890,7 @@ impl PageView {
             return;
         }
         p.adjusting = true;
-        let field = self.quill_field("quill-inline-adjust", "Más corto, en inglés, en lista…", window, cx);
+        let field = self.quill_field("quill-inline-adjust", &tr!("quillui-inline-ph-adjust"), window, cx);
         field.update(cx, |f, cx| f.focus(window, cx));
         cx.notify();
     }
@@ -1109,7 +1118,7 @@ impl PageView {
             // its text changed meanwhile: nothing is applied, and it says so in place
             crate::diag::info("quill: editor: proposal not applied because the text changed while Quill was writing", &[]);
             let mut p = p;
-            p.state = PState::Failed("El texto cambió mientras Quill escribía: no se aplicó. Vuelve a pedirlo.".into());
+            p.state = PState::Failed(tr!("quillui-inline-changed"));
             self.quill.prop = Some(p);
         }
         cx.notify();
@@ -1136,7 +1145,7 @@ impl PageView {
         if block.extra.get(MARK) == Some(&Value::Bool(true)) && self.quill.on {
             let model = block.extra.get(MARK_MODEL).and_then(Value::as_str).unwrap_or("").to_string();
             let when = block.extra.get(MARK_AT).and_then(Value::as_i64).map(|at| ago(at, wall_ms()));
-            let mut tip = String::from("Escrito por Quill");
+            let mut tip = tr!("quillui-inline-written-by");
             if !model.is_empty() {
                 tip.push_str(&format!(" · {model}"));
             }
@@ -1369,8 +1378,8 @@ impl PageView {
                         .text_size(t.text_sm)
                         .text_color(t.text_muted)
                         .child(Icon::new(IconName::Cloud).size(t.icon_sm).color(t.warning))
-                        .child(format!("Antes de enviar nada a {}, revisa el aviso.", kind.label()))
-                        .child(Button::new("quill-consent-again", "Ver el aviso").sm().ghost().on_click(move |_, window, cx| {
+                        .child(tr!("quillui-inline-consent", provider = kind.label()))
+                        .child(Button::new("quill-consent-again", tr!("quillui-inline-consent-see")).sm().ghost().on_click(move |_, window, cx| {
                             weak.update(cx, |p, cx| p.quill_start(window, cx)).ok();
                         }))
                         .into_any_element(),
@@ -1396,23 +1405,23 @@ impl PageView {
                 .text_color(t.text_faint)
         };
         let w = weak.clone();
-        let discard = move |label: &'static str| {
+        let discard = move |label: String| {
             let w = w.clone();
             Button::new("quill-discard", label).sm().icon(IconName::X).on_click(move |_, _, cx| {
                 w.update(cx, |p, cx| p.quill_discard(cx)).ok();
             })
         };
         match &p.state {
-            PState::Working(_) | PState::Streaming => Some(row().child(discard("Detener")).child(Kbd::new("Esc")).into_any_element()),
-            PState::Consent(_) => Some(row().child(discard("Descartar")).into_any_element()),
+            PState::Working(_) | PState::Streaming => Some(row().child(discard(tr!("quillui-inline-stop"))).child(Kbd::new("Esc")).into_any_element()),
+            PState::Consent(_) => Some(row().child(discard(tr!("quillui-inline-discard"))).into_any_element()),
             PState::Failed(_) => {
                 let w = weak.clone();
                 Some(
                     row()
-                        .child(Button::new("quill-retry", "Reintentar").sm().icon(IconName::RefreshCw).on_click(move |_, window, cx| {
+                        .child(Button::new("quill-retry", tr!("quillui-inline-retry")).sm().icon(IconName::RefreshCw).on_click(move |_, window, cx| {
                             w.update(cx, |p, cx| p.quill_retry(window, cx)).ok();
                         }))
-                        .child(discard("Descartar"))
+                        .child(discard(tr!("quillui-inline-discard")))
                         .into_any_element(),
                 )
             }
@@ -1422,7 +1431,7 @@ impl PageView {
                 Some(
                     row()
                         .children(field.map(|f| div().w(px(260.)).child(f)))
-                        .child(Button::new("quill-adjust-go", "Rehacer").sm().primary().icon(IconName::ArrowUp).on_click(move |_, window, cx| {
+                        .child(Button::new("quill-adjust-go", tr!("quillui-inline-redo")).sm().primary().icon(IconName::ArrowUp).on_click(move |_, window, cx| {
                             w1.update(cx, |p, cx| {
                                 let v = p.quill.field.as_ref().map(|(f, _)| f.read(cx).value().trim().to_string()).unwrap_or_default();
                                 if !v.is_empty() {
@@ -1431,7 +1440,7 @@ impl PageView {
                             })
                             .ok();
                         }))
-                        .child(Button::new("quill-adjust-cancel", "Cancelar").sm().ghost().on_click(move |_, window, cx| {
+                        .child(Button::new("quill-adjust-cancel", tr!("common-cancel")).sm().ghost().on_click(move |_, window, cx| {
                             w2.update(cx, |p, cx| {
                                 if let Some(pr) = p.quill.prop.as_mut() {
                                     pr.adjusting = false;
@@ -1448,15 +1457,14 @@ impl PageView {
             PState::Done => {
                 let mode = p.action.mode();
                 let accept_label = match (mode, &p.target) {
-                    (Mode::Replace, _) => "Reemplazar".to_string(),
-                    (Mode::Bilingual, _) => "Insertar traducciones".to_string(),
+                    (Mode::Replace, _) => tr!("quillui-inline-replace"),
+                    (Mode::Bilingual, _) => tr!("quillui-inline-insert-translations"),
                     _ => {
                         let n = answer_blocks(&inline::clean(&p.text, mode)).len();
                         let tasks = answer_blocks(&inline::clean(&p.text, mode)).iter().all(|b| b.kind == "todo");
                         match (n, tasks) {
-                            (1, true) => "Insertar 1 tarea".into(),
-                            (n, true) if n > 1 => format!("Insertar {n} tareas"),
-                            _ => "Aceptar".into(),
+                            (n, true) if n >= 1 => tr!("quillui-inline-insert-tasks", count = n),
+                            _ => tr!("quillui-inline-accept"),
                         }
                     }
                 };
@@ -1468,21 +1476,21 @@ impl PageView {
                 );
                 r = r.child(Kbd::new("Enter"));
                 if mode == Mode::Replace {
-                    r = r.child(Button::new("quill-below", "Insertar debajo").sm().ghost().on_click(move |_, window, cx| {
+                    r = r.child(Button::new("quill-below", tr!("quillui-inline-insert-below")).sm().ghost().on_click(move |_, window, cx| {
                         w4.update(cx, |p, cx| p.quill_accept(true, window, cx)).ok();
                     }));
                 }
                 r = r
-                    .child(discard("Descartar"))
-                    .child(Button::new("quill-retry", "Reintentar").sm().ghost().icon(IconName::RefreshCw).on_click(move |_, window, cx| {
+                    .child(discard(tr!("quillui-inline-discard")))
+                    .child(Button::new("quill-retry", tr!("quillui-inline-retry")).sm().ghost().icon(IconName::RefreshCw).on_click(move |_, window, cx| {
                         w2.update(cx, |p, cx| p.quill_retry(window, cx)).ok();
                     }))
-                    .child(Button::new("quill-adjust", "Ajustar…").sm().ghost().icon(IconName::SlidersHorizontal).on_click(move |_, window, cx| {
+                    .child(Button::new("quill-adjust", tr!("quillui-inline-adjust")).sm().ghost().icon(IconName::SlidersHorizontal).on_click(move |_, window, cx| {
                         w3.update(cx, |p, cx| p.quill_open_adjust(window, cx)).ok();
                     }))
                     .child(div().flex_1());
                 if p.fin.as_ref().is_some_and(|f| f.truncated) {
-                    r = r.child(div().child("Se cortó: puede faltar el final."));
+                    r = r.child(div().child(tr!("quillui-inline-cut")));
                 }
                 if let Some(fin) = &p.fin {
                     r = r.child(iv::egress_icon(format!("quill-inline-egress-{}", p.epoch), fin, &p.place, &p.sent, cx));
@@ -1522,7 +1530,7 @@ impl PageView {
                     w.update(cx, |p, cx| p.quill_menu_pick(i, window, cx)).ok();
                 })
         };
-        let group = |label: &'static str| div().px(t.space_3).pt(t.space_1_5).pb(px(2.)).text_size(t.text_2xs).text_color(t.text_faint).child(label.to_uppercase());
+        let group = |label: &str| div().px(t.space_3).pt(t.space_1_5).pb(px(2.)).text_size(t.text_2xs).text_color(t.text_faint).child(label.to_uppercase());
         let mut body = div().flex().flex_col().py(t.space_1_5);
         if m.langs {
             let w = weak.clone();
@@ -1539,7 +1547,7 @@ impl PageView {
                         .cursor_pointer()
                         .hover(|s| s.text_color(t.text))
                         .child(Icon::new(IconName::ChevronLeft).size(t.icon_xs))
-                        .child("Traducir a…")
+                        .child(tr!("quillui-inline-translate"))
                         .on_click(move |_, _, cx| {
                             w.update(cx, |p, cx| {
                                 if let Some(m) = p.quill.menu.as_mut() {
@@ -1552,20 +1560,20 @@ impl PageView {
                         }),
                 );
             } else {
-                body = body.child(group("Traducir la página a"));
+                body = body.child(group(&tr!("quillui-inline-translate-page-to")));
             }
-            for (i, (_, name)) in inline::LANGS.iter().enumerate() {
-                let mut label = name.to_string();
+            for (i, (id, _)) in inline::LANGS.iter().enumerate() {
+                let mut label = inline::lang_name(id);
                 if let Some(first) = label.get_mut(0..1) {
                     first.make_ascii_uppercase();
                 }
                 body = body.child(item(i, IconName::Languages, label, i == m.hl, None));
             }
         } else {
-            body = body.child(group("Cambiar el texto"));
-            for (i, (icon, label)) in QUICK.iter().enumerate() {
+            body = body.child(group(&tr!("quillui-inline-group-change")));
+            for (i, (icon, label)) in quick().iter().enumerate() {
                 if i == 3 {
-                    body = body.child(group("Añadir debajo"));
+                    body = body.child(group(&tr!("quillui-inline-group-add")));
                 }
                 let trailing = match i {
                     0 => Some("Enter"),
@@ -1576,7 +1584,7 @@ impl PageView {
             }
         }
         let foot = match &status {
-            Status::Ready { model, local } => format!("{model} · {}", if *local { "en este equipo" } else { "fuera del equipo" }),
+            Status::Ready { model, local } => if *local { tr!("quillui-inline-foot-local", model = model.as_str()) } else { tr!("quillui-inline-foot-remote", model = model.as_str()) },
             _ => String::new(),
         };
         let field = self.quill.field.as_ref().map(|(f, _)| f.clone());
@@ -1628,7 +1636,7 @@ impl PageView {
                     let up = key == "up";
                     w.update(cx, |p, cx| {
                         if let Some(m) = p.quill.menu.as_mut() {
-                            let n = if m.langs { inline::LANGS.len() } else { QUICK.len() };
+                            let n = if m.langs { inline::LANGS.len() } else { 5 };
                             m.hl = if up { (m.hl + n - 1) % n } else { (m.hl + 1) % n };
                             cx.notify();
                         }
@@ -1671,7 +1679,10 @@ fn lang_from(s: &str) -> String {
     let f = crate::slash::fold(s.trim());
     inline::LANGS
         .iter()
-        .find(|(id, name)| *id == f || crate::slash::fold(name) == f || crate::slash::fold(name).starts_with(&f))
+        .find(|(id, name)| {
+            let en = folio_i18n::tr_in(folio_i18n::Lang::En, &format!("quillui-inline-lang-{id}"), None);
+            *id == f || [*name, en.as_str()].iter().any(|n| crate::slash::fold(n) == f || crate::slash::fold(n).starts_with(&f))
+        })
         .map(|(id, _)| id.to_string())
         .unwrap_or_else(|| s.trim().to_string())
 }

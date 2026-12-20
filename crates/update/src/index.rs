@@ -11,6 +11,7 @@
 //! app. Carrying the index as base64 means nothing is re-serialised before checking: the bytes
 //! signed are the bytes verified. Only after the signature holds is the JSON parsed and checked.
 
+use folio_i18n::tr;
 use std::collections::BTreeMap;
 
 use base64::Engine as _;
@@ -76,27 +77,27 @@ pub struct ReleaseIndex {
 
 impl ReleaseIndex {
     pub fn parsed_version(&self) -> Result<Version> {
-        Version::parse(&self.version).ok_or_else(|| UpdateError::BadIndex(format!("versión «{}»", self.version)))
+        Version::parse(&self.version).ok_or_else(|| UpdateError::BadIndex(tr!("store-update-index-version", version = self.version.as_str())))
     }
 
     /// Checks everything that does not need the network: format, version, hashes, sizes, URLs.
     pub fn validate(&self) -> Result<()> {
         if self.format != INDEX_FORMAT {
-            return Err(UpdateError::BadIndex("no es una lista de versiones de Folio".into()));
+            return Err(UpdateError::BadIndex(tr!("store-update-index-not-list")));
         }
         if self.format_version > INDEX_FORMAT_VERSION {
-            return Err(UpdateError::BadIndex("formato más nuevo que esta versión de Folio".into()));
+            return Err(UpdateError::BadIndex(tr!("store-update-index-newer-format")));
         }
         self.parsed_version()?;
         if self.assets.is_empty() {
-            return Err(UpdateError::BadIndex("sin archivos".into()));
+            return Err(UpdateError::BadIndex(tr!("store-update-index-no-files")));
         }
         for (platform, a) in &self.assets {
             if !is_sha256_hex(&a.sha256) {
-                return Err(UpdateError::BadIndex(format!("SHA-256 de {platform}")));
+                return Err(UpdateError::BadIndex(tr!("store-update-index-sha", platform = platform.to_string())));
             }
             if a.size == 0 {
-                return Err(UpdateError::BadIndex(format!("tamaño de {platform}")));
+                return Err(UpdateError::BadIndex(tr!("store-update-index-size", platform = platform.to_string())));
             }
             // Tests (and the debug-only test hook of the app) serve files from 127.0.0.1 over plain HTTP; a release
             // build only ever accepts HTTPS. Debug builds never update themselves (`UpdateError::DevBuild`).
@@ -229,17 +230,17 @@ pub fn sign(index_json: &[u8], secret: &SecretKey) -> Result<Vec<u8>> {
 /// Check a signed index and return what it says. Nothing in it is used before the signature holds.
 pub fn verify(signed: &[u8], keys: &TrustedKeys) -> Result<ReleaseIndex> {
     if signed.len() > MAX_SIGNED_LEN {
-        return Err(UpdateError::BadIndex("demasiado grande".into()));
+        return Err(UpdateError::BadIndex(tr!("store-update-index-too-big")));
     }
-    let env: Envelope = serde_json::from_slice(signed).map_err(|_| UpdateError::BadIndex("cortada o ilegible".into()))?;
+    let env: Envelope = serde_json::from_slice(signed).map_err(|_| UpdateError::BadIndex(tr!("store-update-index-unreadable")))?;
     if env.format != SIGNED_FORMAT {
-        return Err(UpdateError::BadIndex("no es una lista firmada de Folio".into()));
+        return Err(UpdateError::BadIndex(tr!("store-update-index-not-signed")));
     }
     let key = keys.0.iter().find(|k| k.id == env.key).ok_or_else(|| UpdateError::UnknownKey(env.key.clone()))?;
     let sig_bytes = B64.decode(env.signature.trim()).map_err(|_| UpdateError::BadSignature)?;
     let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| UpdateError::BadSignature)?;
     let sig = Signature::from_bytes(&sig_arr);
-    let index_bytes = B64.decode(env.index.trim()).map_err(|_| UpdateError::BadIndex("cortada o ilegible".into()))?;
+    let index_bytes = B64.decode(env.index.trim()).map_err(|_| UpdateError::BadIndex(tr!("store-update-index-unreadable")))?;
     let mut msg = SIGNING_CONTEXT.to_vec();
     msg.extend_from_slice(&index_bytes);
     key.key.verify_strict(&msg, &sig).map_err(|_| UpdateError::BadSignature)?;

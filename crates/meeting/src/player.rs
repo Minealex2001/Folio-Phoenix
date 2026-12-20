@@ -68,7 +68,7 @@ impl Player {
             Ok(l) if l.tag == 1 && l.bits == 16 => l,
             Ok(l) => {
                 remove(&cleanup);
-                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("formato de audio no compatible ({} / {} bits)", l.tag, l.bits)));
+                return Err(io::Error::new(io::ErrorKind::InvalidData, folio_i18n::tr!("meet-lib-audio-format", tag = l.tag, bits = l.bits)));
             }
             Err(e) => {
                 remove(&cleanup);
@@ -198,7 +198,7 @@ fn read_loop(sh: Arc<Shared>, mut src: Box<dyn Source>, l: crate::wav::Layout) {
         let r = src.seek(SeekFrom::Start(l.data_start + from * fb)).and_then(|_| src.read_exact(&mut raw));
         if let Err(e) = r {
             if let Ok(mut er) = sh.error.lock() {
-                *er = Some(format!("no se puede leer el audio ({e})"));
+                *er = Some(folio_i18n::tr!("meet-lib-audio-read", error = e.to_string()));
             }
             sh.playing.store(false, Ordering::Relaxed);
             return;
@@ -279,7 +279,7 @@ fn run(sh: Arc<Shared>) {
         sh.playing.store(false, Ordering::Relaxed);
     };
     let host = cpal::default_host();
-    let Some(dev) = host.default_output_device() else { return fail("No hay ninguna salida de audio".into()) };
+    let Some(dev) = host.default_output_device() else { return fail(folio_i18n::tr!("meet-lib-no-audio-output")) };
     let cfg = match dev.default_output_config() {
         Ok(c) => c,
         Err(e) => return fail(e.to_string()),
@@ -306,7 +306,7 @@ fn run(sh: Arc<Shared>) {
                 None,
             )
         }
-        other => return fail(format!("Formato de salida {other:?} no compatible")),
+        other => return fail(folio_i18n::tr!("meet-lib-output-format", format = format!("{other:?}"))),
     };
     let stream = match stream {
         Ok(s) => s,

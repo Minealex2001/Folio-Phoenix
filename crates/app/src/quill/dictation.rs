@@ -67,11 +67,11 @@ impl Dictation {
 /// Why the microphone button cannot dictate now (its tooltip), if it cannot.
 pub fn unavailable(hub: &QuillHub) -> Option<String> {
     if hub.recording {
-        return Some("No se puede dictar mientras se graba una reunión".into());
+        return Some(folio_i18n::tr!("quillui-misc-dict-recording"));
     }
     static PROBED: std::sync::Once = std::sync::Once::new();
     let Some(exe) = crate::engine_worker::worker_exe() else {
-        return Some("El dictado necesita el motor de reuniones, que no está en esta instalación".into());
+        return Some(folio_i18n::tr!("quillui-misc-dict-no-engine"));
     };
     // what the computer has (GPU or not) is asked once, so the first dictation already uses the GPU
     PROBED.call_once(|| crate::engine_worker::probe_status(exe));
@@ -114,7 +114,7 @@ impl QuillHub {
         choice.speakers = false;
         engine.set_choice(choice);
         let language = Some(crate::meeting_prefs::get(cx).language).filter(|l| !l.is_empty() && l != "auto");
-        let cfg = StartConfig { title: "Dictado".into(), language, mic: true, system: false, live_transcript: false, expected_speakers: None };
+        let cfg = StartConfig { title: folio_i18n::tr!("quillui-misc-dict-title"), language, mic: true, system: false, live_transcript: false, expected_speakers: None };
         match engine.start(&cfg) {
             Ok(()) => crate::diag::info("dictation: listening", &[("language", cfg.language.clone().map(crate::diag::text).into()), ("max_s", MAX_SECS.into())]),
             Err(EngineError::ModelMissing { name, size_mb }) => {
@@ -122,11 +122,11 @@ impl QuillHub {
                 let (m, st) = engine.model_state();
                 self.compose.notice = Some(match st {
                     crate::meeting_models::ModelState::Downloading(..) | crate::meeting_models::ModelState::Verifying => {
-                        format!("Se está descargando el modelo de transcripción ({name}). Podrás dictar cuando termine.")
+                        folio_i18n::tr!("quillui-misc-dict-downloading", name = name.as_str())
                     }
                     _ => {
                         self.dictation_model = Some(m);
-                        format!("Para dictar hace falta un modelo de transcripción en tu equipo: {name} ({size_mb} MB).")
+                        folio_i18n::tr!("quillui-misc-dict-needs-model", name = name.as_str(), mb = size_mb)
                     }
                 });
                 cx.notify();
@@ -164,7 +164,7 @@ impl QuillHub {
     pub(crate) fn dictation_download(&mut self, cx: &mut Context<Self>) {
         if let Some(m) = self.dictation_model.take() {
             crate::meeting_models::download(m);
-            self.compose.notice = Some(format!("Descargando {} ({} MB). Podrás dictar cuando termine.", m.name, m.size_mb()));
+            self.compose.notice = Some(folio_i18n::tr!("quillui-misc-dict-download-started", name = m.name, mb = m.size_mb()));
             cx.notify();
         }
     }
@@ -242,7 +242,7 @@ impl QuillHub {
         self.dictation.state = DictState::Idle;
         self.dictation.run += 1;
         match res {
-            Ok(text) if text.is_empty() => self.compose.notice = Some("No se ha oído ninguna voz.".into()),
+            Ok(text) if text.is_empty() => self.compose.notice = Some(folio_i18n::tr!("quillui-misc-dict-silent")),
             Ok(text) => {
                 let surface = self.dictation.surface;
                 self.input(surface).update(cx, |a, cx| {
@@ -261,11 +261,11 @@ impl QuillHub {
 
 fn dictation_error(e: &EngineError) -> String {
     match e {
-        EngineError::NoMic => "No hay ningún micrófono. Elige uno en Ajustes › Reuniones.".into(),
-        EngineError::MicPermission => "El sistema no deja a Folio usar el micrófono. Dale permiso en los ajustes de privacidad del sistema.".into(),
-        EngineError::DeviceLost { .. } => "El micrófono ha dejado de responder.".into(),
-        EngineError::NotInstalled => "El dictado necesita el motor de reuniones, que no está en esta instalación.".into(),
-        EngineError::Other(m) => format!("No se pudo dictar: {m}"),
-        _ => "No se pudo dictar.".into(),
+        EngineError::NoMic => folio_i18n::tr!("quillui-misc-dict-no-mic"),
+        EngineError::MicPermission => folio_i18n::tr!("quillui-misc-dict-mic-permission"),
+        EngineError::DeviceLost { .. } => folio_i18n::tr!("quillui-misc-dict-mic-lost"),
+        EngineError::NotInstalled => folio_i18n::tr!("quillui-misc-dict-not-installed"),
+        EngineError::Other(m) => folio_i18n::tr!("quillui-misc-dict-error", message = m.as_str()),
+        _ => folio_i18n::tr!("quillui-misc-dict-failed"),
     }
 }

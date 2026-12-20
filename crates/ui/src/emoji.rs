@@ -35,62 +35,69 @@ pub const QUICK: &[&str] = &[
 /// A tab of the picker: «Recientes» or a Unicode group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Category {
-    /// Spanish label (tooltip and section heading).
-    pub label: &'static str,
+    /// Message id of the label (tooltip and section heading); read it with [`Category::label`].
+    label_id: &'static str,
     /// The emoji drawn on the tab (the picker shows no icons, only emojis).
     pub glyph: &'static str,
     group: Option<emojis::Group>,
 }
 
+impl Category {
+    /// Label in the current language (tooltip and section heading).
+    pub fn label(&self) -> &'static str {
+        folio_i18n::tr_static(self.label_id)
+    }
+}
+
 /// The tabs, in order: recent first, then the Unicode groups.
 pub const CATEGORIES: [Category; 10] = [
     Category {
-        label: "Recientes",
+        label_id: "ui-emoji-recent",
         glyph: "🕘",
         group: None,
     },
     Category {
-        label: "Caras y emociones",
+        label_id: "ui-emoji-cat-smileys",
         glyph: "😀",
         group: Some(emojis::Group::SmileysAndEmotion),
     },
     Category {
-        label: "Personas",
+        label_id: "ui-emoji-cat-people",
         glyph: "👋",
         group: Some(emojis::Group::PeopleAndBody),
     },
     Category {
-        label: "Animales y naturaleza",
+        label_id: "ui-emoji-cat-animals",
         glyph: "🐶",
         group: Some(emojis::Group::AnimalsAndNature),
     },
     Category {
-        label: "Comida y bebida",
+        label_id: "ui-emoji-cat-food",
         glyph: "🍎",
         group: Some(emojis::Group::FoodAndDrink),
     },
     Category {
-        label: "Viajes y lugares",
+        label_id: "ui-emoji-cat-travel",
         glyph: "✈️",
         group: Some(emojis::Group::TravelAndPlaces),
     },
     Category {
-        label: "Actividades",
+        label_id: "ui-emoji-cat-activities",
         glyph: "⚽",
         group: Some(emojis::Group::Activities),
     },
     Category {
-        label: "Objetos",
+        label_id: "ui-emoji-cat-objects",
         glyph: "💡",
         group: Some(emojis::Group::Objects),
     },
     Category {
-        label: "Símbolos",
+        label_id: "ui-emoji-cat-symbols",
         glyph: "🔣",
         group: Some(emojis::Group::Symbols),
     },
     Category {
-        label: "Banderas",
+        label_id: "ui-emoji-cat-flags",
         glyph: "🏁",
         group: Some(emojis::Group::Flags),
     },
@@ -656,9 +663,9 @@ pub fn cells(query: &str, tab: usize, recent: &[String]) -> Cells {
     if !query.trim().is_empty() {
         let found = search(query, 300);
         let label = if found.is_empty() {
-            "Sin resultados"
+            folio_i18n::tr!("ui-emoji-no-results")
         } else {
-            "Resultados"
+            folio_i18n::tr!("ui-emoji-results")
         };
         return Cells {
             sections: vec![(
@@ -671,7 +678,7 @@ pub fn cells(query: &str, tab: usize, recent: &[String]) -> Cells {
         let mut sections = Vec::new();
         if !recent.is_empty() {
             sections.push((
-                "Recientes".into(),
+                folio_i18n::tr!("ui-emoji-recent").into(),
                 recent
                     .iter()
                     .map(|s| SharedString::from(s.clone()))
@@ -683,10 +690,10 @@ pub fn cells(query: &str, tab: usize, recent: &[String]) -> Cells {
             .filter(|q| !recent.iter().any(|r| r == *q))
             .map(|q| SharedString::from(*q))
             .collect();
-        sections.push(("Frecuentes".into(), quick));
+        sections.push((folio_i18n::tr!("ui-emoji-frequent").into(), quick));
         return Cells { sections };
     }
-    let label = CATEGORIES.get(tab).map(|c| c.label).unwrap_or("");
+    let label = CATEGORIES.get(tab).map(|c| c.label()).unwrap_or("");
     Cells {
         sections: vec![(
             label.into(),
@@ -793,7 +800,7 @@ impl RenderOnce for EmojiPicker {
             .gap(t.space_2)
             .children(self.search.map(|s| div().flex_1().min_w_0().child(s)))
             .children(self.on_remove.clone().map(|h| {
-                Button::new(("emoji-remove", 0usize), "Quitar")
+                Button::new(("emoji-remove", 0usize), folio_i18n::tr!("common-remove"))
                     .ghost()
                     .sm()
                     .on_click(move |e, w, cx| h(e, w, cx))
@@ -817,7 +824,7 @@ impl RenderOnce for EmojiPicker {
                     // (the hover fill comes from `interactive`, which owns the hover style).
                     .opacity(if active { 1. } else { 0.6 })
                     .child(c.glyph)
-                    .tooltip(crate::primitives::Tooltip::text(c.label));
+                    .tooltip(crate::primitives::Tooltip::text(c.label()));
                 let h = on_tab.map(|f| handler(move |_, w, cx| f(&i, w, cx)));
                 interactive(el, &t, false, h, Feel::bg(t.surface_raised_hover, t.chip))
             }),
@@ -889,7 +896,7 @@ impl RenderOnce for EmojiPicker {
                     .py(t.space_4)
                     .text_size(t.text_sm)
                     .text_color(t.text_faint)
-                    .child("Prueba con otra palabra"),
+                    .child(folio_i18n::tr!("ui-emoji-try-another")),
             );
         }
         let current = self.selected.and_then(|i| self.cells.get(i)).cloned();
@@ -1037,7 +1044,7 @@ mod tests {
         for (i, c) in CATEGORIES.iter().enumerate() {
             assert!(is_emoji(c.glyph), "{} is not an emoji", c.glyph);
             if i > 0 {
-                assert!(group_emojis(i).contains(&c.glyph), "{} is not in «{}»", c.glyph, c.label);
+                assert!(group_emojis(i).contains(&c.glyph), "{} is not in «{}»", c.glyph, c.label());
             }
         }
     }
