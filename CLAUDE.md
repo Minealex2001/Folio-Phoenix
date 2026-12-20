@@ -130,6 +130,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
   en curso (tira de pestañas), presencia y compartir, cuenta, sincronización y avisos (barra de estado),
   integraciones (pestaña Apps).
+- **Web y móvil** (2026-12-20, sin aprobar): maquetas en `crates/ui/mockup/web/` y `crates/ui/mockup/movil/` (iOS y Android a
+  la vez), plan y preguntas abiertas en `docs/PLAN_WEB_MOVIL.md`. La sincronización va antes que ninguna de las dos.
 - Imágenes de referencia iniciales: los PNG «Folio 2.0…» y «Panel Folio 2.0…» en `E:\Repositories\Folio\`.
 - La razón de la reescritura es que la app Flutter «no tenía alma»: el aspecto y el tacto importan.
 
