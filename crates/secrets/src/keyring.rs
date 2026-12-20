@@ -16,12 +16,12 @@ const OP_TIMEOUT: Duration = Duration::from_secs(60);
 fn system_detail(e: &KrError) -> folio_log::Value {
     match e {
         KrError::NoStorageAccess(inner) | KrError::PlatformFailure(inner) => folio_log::err_chain(inner.as_ref()),
-        KrError::NoEntry => "sin entrada".into(),
-        KrError::NoDefaultStore => "sin almacén".into(),
-        KrError::NotSupportedByStore(_) => "no soportado por el almacén".into(),
-        KrError::TooLong(..) => "nombre demasiado largo".into(),
-        KrError::Invalid(..) => "nombre rechazado".into(),
-        _ => "otro".into(),
+        KrError::NoEntry => "no entry".into(),
+        KrError::NoDefaultStore => "no store".into(),
+        KrError::NotSupportedByStore(_) => "not supported by the store".into(),
+        KrError::TooLong(..) => "name too long".into(),
+        KrError::Invalid(..) => "name rejected".into(),
+        _ => "other".into(),
     }
 }
 

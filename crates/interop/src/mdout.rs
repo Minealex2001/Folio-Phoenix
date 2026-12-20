@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use folio_core::Block;
+use folio_i18n::tr;
 use serde_json::{Map, Value};
 
 use crate::inline::rewrite_links;
@@ -192,21 +193,18 @@ fn task_md(b: &Block) -> String {
     let status = s(&m, "status");
     let mut meta = Vec::new();
     if !s(&m, "dueDate").is_empty() {
-        meta.push(format!("vence {}", &s(&m, "dueDate")[..s(&m, "dueDate").len().min(16)]));
+        meta.push(tr!("store-export-task-due", date = &s(&m, "dueDate")[..s(&m, "dueDate").len().min(16)]));
     }
     match s(&m, "priority") {
         "" => {}
-        "low" => meta.push("prioridad baja".into()),
-        "medium" => meta.push("prioridad media".into()),
-        "high" => meta.push("prioridad alta".into()),
-        "urgent" => meta.push("prioridad urgente".into()),
-        p => meta.push(format!("prioridad {p}")),
+        p => meta.push(tr!("store-export-task-priority", level = p, other = p)),
     }
     if status == "in_progress" {
-        meta.push("en curso".into());
+        meta.push(tr!("store-export-task-in-progress"));
     }
     let title = s(&m, "title");
-    let title = if title.trim().is_empty() { "Tarea sin título" } else { title };
+    let untitled = tr!("store-export-task-untitled");
+    let title = if title.trim().is_empty() { untitled.as_str() } else { title };
     let suffix = if meta.is_empty() { String::new() } else { format!(" — {}", meta.join(" · ")) };
     format!("- [{}] {}{suffix}", if status == "done" { 'x' } else { ' ' }, text_md(&title.replace('\n', " "), "  "))
 }
@@ -214,7 +212,7 @@ fn task_md(b: &Block) -> String {
 fn meeting_md(b: &Block) -> String {
     let mut o = Vec::new();
     let title = s(&b.extra, "meetingNoteTitle");
-    o.push(format!("**Reunión{}**", if title.is_empty() { String::new() } else { format!(": {}", text_md(title, "")) }));
+    o.push(format!("**{}**", if title.is_empty() { tr!("store-export-meeting") } else { tr!("store-export-meeting-titled", title = text_md(title, "")) }));
     if let Some(n) = b.extra.get("meetingNoteSummary").and_then(|v| v.get("narrative")).and_then(Value::as_str).filter(|n| !n.trim().is_empty()) {
         o.push(text_md(n, ""));
     }
@@ -275,9 +273,9 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
         "task" => (task_md(b), Some(2)),
         "database" => match crate::table::database_rows(&b.text) {
             Some(rows) => (table_md(&rows, rw), None),
-            None => ("*Base de datos*".into(), None),
+            None => (format!("*{}*", tr!("store-export-database")), None),
         },
-        "kanban" => ("*Tablero Kanban: las tarjetas son las tareas de esta página.*".into(), None),
+        "kanban" => (format!("*{}*", tr!("store-export-kanban-md")), None),
         "drive" => (drive_md(&b.text, rw), None),
         "column_list" | "template_button" => (composite_md(b, rw), None),
         "canvas" => match rw.links.canvas(&b.text) {
@@ -286,11 +284,11 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
         },
         "meeting_note" => (meeting_md(b), None),
         "pageEmbed" => (page_embed_md(b, rw), None),
-        "toc" => ("*Índice de la página*".into(), None),
-        "breadcrumb" => ("*Ruta de la página*".into(), None),
+        "toc" => (format!("*{}*", tr!("store-export-toc")), None),
+        "breadcrumb" => (format!("*{}*", tr!("store-export-breadcrumb")), None),
         other => {
             if b.text.trim().is_empty() {
-                (format!("*Bloque «{other}»*"), None)
+                (format!("*{}*", tr!("store-export-block", kind = other)), None)
             } else {
                 (fence(&b.text, other), None)
             }
@@ -302,8 +300,8 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
 fn page_embed_md(b: &Block, rw: &mut Rewrites) -> String {
     let (page, heading, block, missing) = crate::obsidian::embed_fields(&b.text);
     let clean = |n: &str| n.replace(['[', ']', '|', '#', '^'], " ").trim().to_string();
-    let Some(id) = page else { return format!("*Página incrustada que no existe: {}*", clean(&missing.unwrap_or_default())) };
-    let Some(path) = rw.links.page(&id) else { return "*Página incrustada que no está en esta exportación*".into() };
+    let Some(id) = page else { return format!("*{}*", tr!("store-export-embed-missing", name = clean(&missing.unwrap_or_default()))) };
+    let Some(path) = rw.links.page(&id) else { return format!("*{}*", tr!("store-export-embed-outside")) };
     let file = path.rsplit('/').next().unwrap_or(&path);
     let name = clean(file.strip_suffix(".md").unwrap_or(file));
     match (heading, block) {
@@ -337,9 +335,9 @@ fn drive_md(text: &str, rw: &mut Rewrites) -> String {
     }
     let Some(nodes) = tree(text) else { return fence(text, "drive") };
     if nodes.is_empty() {
-        return "*Archivos de Drive: vacío*".into();
+        return format!("*{}*", tr!("store-export-drive-empty"));
     }
-    let mut lines = vec!["**Archivos de Drive**".to_string(), String::new()];
+    let mut lines = vec![format!("**{}**", tr!("store-export-drive-title")), String::new()];
     walk(&nodes, 0, rw, &mut lines);
     lines.join("\n")
 }
@@ -375,13 +373,13 @@ fn composite_md(b: &Block, rw: &mut Rewrites) -> String {
     if b.kind == composite::COLUMNS {
         let c = Columns::load(&b.text, &mut String::new);
         let n = c.columns.len();
-        let parts: Vec<String> = c.columns.iter().enumerate().map(|(i, col)| format!("*Columna {} de {n}*\n\n{}", i + 1, list(&col.blocks, rw))).collect();
+        let parts: Vec<String> = c.columns.iter().enumerate().map(|(i, col)| format!("*{}*\n\n{}", tr!("store-export-column", index = i + 1, total = n), list(&col.blocks, rw))).collect();
         return parts.join("\n\n");
     }
     let t = Template::load(&b.text);
     let inner = list(&t.blocks, rw);
     let quoted: Vec<String> = inner.split('\n').map(|l| if l.is_empty() { ">".to_string() } else { format!("> {l}") }).collect();
-    format!("**[{}]** *(botón de plantilla)*\n\n{}", t.shown_label().replace('[', "\\[").replace(']', "\\]"), quoted.join("\n"))
+    format!("**[{}]** *({})*\n\n{}", t.shown_label().replace('[', "\\[").replace(']', "\\]"), tr!("store-export-template-button"), quoted.join("\n"))
 }
 
 fn same_table(a: &Block, b: &Block) -> bool {

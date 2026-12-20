@@ -2,6 +2,7 @@
 //! table cells, pictures, the `/` menu, block dragging and the menus that
 //! belong to them. State lives in [`PageExt`] (one field of the page).
 
+use folio_i18n::tr;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -74,7 +75,14 @@ pub struct BlockMenu {
 }
 
 /// What the block says while «Guardar como página» downloads.
-pub(crate) const WEB_SAVING: &str = "Guardando la web…";
+pub(crate) fn web_saving() -> String {
+    tr!("editor-blocks-web-saving")
+}
+
+/// Whether `text` is the progress line (written in either language).
+pub(crate) fn is_web_saving(text: &str) -> bool {
+    text == folio_i18n::tr_in(folio_i18n::Lang::Es, "editor-blocks-web-saving", None) || text == folio_i18n::tr_in(folio_i18n::Lang::En, "editor-blocks-web-saving", None)
+}
 
 /// What the menu under the caret is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -532,27 +540,27 @@ impl PageView {
                     ))
                 };
                 menu = menu
-                    .entry(MenuLabel::new("Tabla"))
-                    .entry(item("Insertar fila arriba", IconName::ArrowUp, TableOp::InsertRow(row), true, false, cx))
-                    .entry(item("Insertar fila abajo", IconName::ArrowDown, TableOp::InsertRow(row + 1), true, false, cx))
-                    .entry(item("Insertar columna a la izquierda", IconName::ArrowLeft, TableOp::InsertCol(col), true, false, cx))
-                    .entry(item("Insertar columna a la derecha", IconName::ArrowRight, TableOp::InsertCol(col + 1), true, false, cx))
+                    .entry(MenuLabel::new(tr!("editor-blocks-menu-table")))
+                    .entry(item(folio_i18n::tr_static!("editor-blocks-menu-row-above"), IconName::ArrowUp, TableOp::InsertRow(row), true, false, cx))
+                    .entry(item(folio_i18n::tr_static!("editor-blocks-menu-row-below"), IconName::ArrowDown, TableOp::InsertRow(row + 1), true, false, cx))
+                    .entry(item(folio_i18n::tr_static!("editor-blocks-menu-col-left"), IconName::ArrowLeft, TableOp::InsertCol(col), true, false, cx))
+                    .entry(item(folio_i18n::tr_static!("editor-blocks-menu-col-right"), IconName::ArrowRight, TableOp::InsertCol(col + 1), true, false, cx))
                     .entry(MenuSeparator)
-                    .entry(item("Eliminar fila", IconName::Minus, TableOp::RemoveRow(row), tb.row_count() > 1, false, cx))
-                    .entry(item("Eliminar columna", IconName::Minus, TableOp::RemoveCol(col), tb.cols > 1, false, cx))
+                    .entry(item(folio_i18n::tr_static!("editor-blocks-menu-del-row"), IconName::Minus, TableOp::RemoveRow(row), tb.row_count() > 1, false, cx))
+                    .entry(item(folio_i18n::tr_static!("editor-blocks-menu-del-col"), IconName::Minus, TableOp::RemoveCol(col), tb.cols > 1, false, cx))
                     .entry(MenuSeparator)
-                    .entry(item("Eliminar tabla", IconName::Trash2, TableOp::Delete, true, true, cx));
+                    .entry(item(folio_i18n::tr_static!("editor-blocks-menu-del-table"), IconName::Trash2, TableOp::Delete, true, true, cx));
             }
             MenuKind::Block => {
                 // On a selected block the menu acts on the whole selection.
                 let group = self.uid_in_selection(uid);
                 let n = if group { self.sel_block_count() } else { 1 };
                 let (dup, del) = if n > 1 {
-                    (format!("Duplicar {n} bloques"), format!("Eliminar {n} bloques"))
+                    (tr!("editor-blocks-menu-dup-n", n = n as i64), tr!("editor-blocks-menu-del-n", n = n as i64))
                 } else {
-                    ("Duplicar".to_string(), "Eliminar".to_string())
+                    (tr!("editor-blocks-menu-dup"), tr!("editor-blocks-menu-del"))
                 };
-                menu = menu.entry(MenuLabel::new("Bloque")).entry(
+                menu = menu.entry(MenuLabel::new(tr!("editor-blocks-menu-block"))).entry(
                     folio_ui::overlays::MenuItem::new(dup).icon(IconName::Copy).shortcut(crate::wording::shortcut("Mod+D")).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.close_block_menu(cx);
@@ -567,7 +575,7 @@ impl PageView {
                     )),
                 );
                 if n == 1 && !self.doc.blocks[ix].id.is_empty() {
-                    menu = menu.entry(folio_ui::overlays::MenuItem::new("Copiar enlace al bloque").icon(IconName::Link).on_click(cx.listener(
+                    menu = menu.entry(folio_ui::overlays::MenuItem::new(tr!("editor-blocks-menu-copy-block-link")).icon(IconName::Link).on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.close_block_menu(cx);
                             this.copy_block_link(uid, cx);
@@ -578,7 +586,7 @@ impl PageView {
                 let quill_ok = if group { self.quill_sel_blocks().is_some() } else { self.doc.blocks[ix].kind.is_text() };
                 if crate::quill::inline_view::status(cx).on() {
                     menu = menu.entry(
-                        folio_ui::overlays::MenuItem::new(if n > 1 { format!("Quill sobre {n} bloques") } else { "Quill".to_string() })
+                        folio_ui::overlays::MenuItem::new(if n > 1 { tr!("editor-blocks-menu-quill-n", n = n as i64) } else { "Quill".to_string() })
                             .icon(IconName::Quill)
                             .shortcut(crate::wording::shortcut("Mod+J"))
                             .disabled(!quill_ok)
@@ -592,7 +600,7 @@ impl PageView {
                     );
                 }
                 if n == 1 && crate::formula_view::is_source_kind(&self.doc.blocks[ix].kind) {
-                    menu = menu.entry(folio_ui::overlays::MenuItem::new("Copiar como imagen").icon(IconName::Image).on_click(
+                    menu = menu.entry(folio_ui::overlays::MenuItem::new(tr!("editor-blocks-menu-copy-as-image")).icon(IconName::Image).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.close_block_menu(cx);
                             this.copy_formula_image(uid, cx);
@@ -601,7 +609,7 @@ impl PageView {
                 }
                 if self.doc.blocks[ix].kind.is_text() {
                     menu = menu.entry(
-                        folio_ui::overlays::MenuItem::new("Apariencia").icon(IconName::Type).on_click(cx.listener(move |this, _, _, cx| {
+                        folio_ui::overlays::MenuItem::new(tr!("editor-blocks-menu-appearance")).icon(IconName::Type).on_click(cx.listener(move |this, _, _, cx| {
                             this.open_appearance_menu(uid, pos, cx);
                         })),
                     );
@@ -609,14 +617,14 @@ impl PageView {
                 // "Convertir en": the text blocks of the selection, or this block if its content is text.
                 if group || self.doc.blocks[ix].kind.is_convertible() {
                     menu = menu.entry(
-                        folio_ui::overlays::MenuItem::new("Convertir en").icon(IconName::RefreshCw).on_click(cx.listener(
+                        folio_ui::overlays::MenuItem::new(tr!("editor-blocks-convert-to")).icon(IconName::RefreshCw).on_click(cx.listener(
                             move |this, _, _, cx| this.open_block_menu(uid, MenuKind::Convert, pos, cx),
                         )),
                     );
                 }
                 if n == 1 && crate::full_page::can(&self.doc.blocks[ix]) {
                     menu = menu.entry(
-                        folio_ui::overlays::MenuItem::new("Ocupar toda la página")
+                        folio_ui::overlays::MenuItem::new(tr!("editor-blocks-menu-full-page"))
                             .icon(IconName::Maximize2)
                             .checked(crate::full_page::is_on(&self.doc.blocks[ix]))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -644,7 +652,7 @@ impl PageView {
                 // a single block can also become code, a table, an equation or a diagram.
                 let group = self.uid_in_selection(uid);
                 let cur = self.doc.blocks[ix].kind.clone();
-                menu = menu.entry(MenuLabel::new("Convertir en"));
+                menu = menu.entry(MenuLabel::new(tr!("editor-blocks-convert-to")));
                 for choice in crate::page::BlockChoice::ALL {
                     let kind = choice.kind();
                     if group && !kind.is_text() {
@@ -667,11 +675,11 @@ impl PageView {
             }
             MenuKind::CodeLanguage => {
                 let cur = self.doc.blocks[ix].code_language().to_string();
-                let mut list = Menu::new().width(t.menu_width).entry(MenuLabel::new("Lenguaje"));
-                for (id, label) in crate::code::LANGUAGES {
+                let mut list = Menu::new().width(t.menu_width).entry(MenuLabel::new(tr!("editor-blocks-menu-language")));
+                for (id, _) in crate::code::LANGUAGES {
                     let id: &'static str = id;
                     list = list.entry(
-                        folio_ui::overlays::MenuItem::new(*label)
+                        folio_ui::overlays::MenuItem::new(crate::code::language_label(id))
                             .checked(cur == id)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.close_block_menu(cx);
@@ -696,9 +704,9 @@ impl PageView {
                     }))
                 };
                 menu = menu
-                    .entry(MenuLabel::new("Imagen"))
-                    .entry(item("Más pequeña", IconName::Minus, cur - 0.1, cx))
-                    .entry(item("Más grande", IconName::Plus, cur + 0.1, cx))
+                    .entry(MenuLabel::new(tr!("editor-blocks-menu-image")))
+                    .entry(item(folio_i18n::tr_static!("editor-blocks-menu-smaller"), IconName::Minus, cur - 0.1, cx))
+                    .entry(item(folio_i18n::tr_static!("editor-blocks-menu-bigger"), IconName::Plus, cur + 0.1, cx))
                     .entry(MenuSeparator)
                     .entry(item("50 %", IconName::Image, 0.5, cx))
                     .entry(item("75 %", IconName::Image, 0.75, cx))
@@ -771,7 +779,7 @@ impl PageView {
             Ok(l) => ImgState::Ready { image: l.image, size: l.size },
             Err(e) => {
                 crate::trace!("image {key}: {e}");
-                ImgState::Broken("No se pudo cargar la imagen".into())
+                ImgState::Broken(folio_i18n::tr_static!("editor-blocks-image-failed").into())
             }
         };
         self.ext.images.borrow_mut().insert(key.clone(), state);
@@ -932,7 +940,7 @@ impl PageView {
         let label = mention::block_label(&self.title, &text);
         cx.set_global(LastBlockLink { uri: uri.clone(), label });
         crate::selection::port(cx).write(gpui::ClipboardItem::new_string(uri), cx);
-        cx.emit(PageEvent::Notice { message: "Enlace al bloque copiado.".into(), error: false, open: None });
+        cx.emit(PageEvent::Notice { message: tr!("editor-blocks-menu-link-copied"), error: false, open: None });
     }
 
     /// A link to a page, or to one of its blocks (the page opens there and the block glows).
@@ -1151,7 +1159,7 @@ impl PageView {
                     .hits
                     .iter()
                     .map(|h| {
-                        let t = if h.title.trim().is_empty() { "Sin título" } else { h.title.trim() };
+                        let t = if h.title.trim().is_empty() { tr!("common-untitled") } else { h.title.trim().to_string() };
                         let label = match &h.emoji {
                             Some(e) => format!("{e} {t}"),
                             None => t.to_string(),
@@ -1161,21 +1169,21 @@ impl PageView {
                     .collect();
                 let q = s.query.trim();
                 if !q.is_empty() && self.writer.is_some() {
-                    v.push(PopItem { label: format!("Crear página «{q}»"), icon: IconName::Plus, act: PopAct::CreatePage(q.to_string()) });
+                    v.push(PopItem { label: tr!("editor-blocks-menu-create-page", name = q), icon: IconName::Plus, act: PopAct::CreatePage(q.to_string()) });
                 }
                 v
             }
             PopMode::Url(url) => paste::choices(url)
                 .into_iter()
                 .map(|c| match c {
-                    paste::Choice::Link => PopItem { label: "Enlace".into(), icon: IconName::Link, act: PopAct::Url(c) },
-                    paste::Choice::Image => PopItem { label: "Imagen".into(), icon: IconName::Image, act: PopAct::Url(c) },
-                    paste::Choice::Bookmark => PopItem { label: "Marcador".into(), icon: IconName::Link, act: PopAct::Url(c) },
-                    paste::Choice::Embed => PopItem { label: "Insertar con vista previa".into(), icon: IconName::Play, act: PopAct::Url(c) },
-                    paste::Choice::Page => PopItem { label: "Guardar como página".into(), icon: IconName::FileText, act: PopAct::Url(c) },
-                    paste::Choice::Text => PopItem { label: "Solo la dirección".into(), icon: IconName::Type, act: PopAct::Url(c) },
-                    paste::Choice::PageEmbed => PopItem { label: "Página incrustada".into(), icon: IconName::BookOpen, act: PopAct::Url(c) },
-                    paste::Choice::Mention => PopItem { label: "Mención".into(), icon: IconName::AtSign, act: PopAct::Url(c) },
+                    paste::Choice::Link => PopItem { label: tr!("editor-blocks-menu-paste-link"), icon: IconName::Link, act: PopAct::Url(c) },
+                    paste::Choice::Image => PopItem { label: tr!("editor-blocks-menu-paste-image"), icon: IconName::Image, act: PopAct::Url(c) },
+                    paste::Choice::Bookmark => PopItem { label: tr!("editor-blocks-menu-paste-bookmark"), icon: IconName::Link, act: PopAct::Url(c) },
+                    paste::Choice::Embed => PopItem { label: tr!("editor-blocks-menu-paste-embed"), icon: IconName::Play, act: PopAct::Url(c) },
+                    paste::Choice::Page => PopItem { label: tr!("editor-blocks-menu-paste-page"), icon: IconName::FileText, act: PopAct::Url(c) },
+                    paste::Choice::Text => PopItem { label: tr!("editor-blocks-menu-paste-text"), icon: IconName::Type, act: PopAct::Url(c) },
+                    paste::Choice::PageEmbed => PopItem { label: tr!("editor-blocks-menu-paste-page-embed"), icon: IconName::BookOpen, act: PopAct::Url(c) },
+                    paste::Choice::Mention => PopItem { label: tr!("editor-blocks-menu-paste-mention"), icon: IconName::AtSign, act: PopAct::Url(c) },
                 })
                 .collect(),
         }
@@ -1223,8 +1231,8 @@ impl PageView {
                         paste::Choice::PageEmbed => self.link_to_embed(id, window, cx),
                         paste::Choice::Mention => self.replace_trigger_text(mention::markdown(&title, &id), window, cx),
                         _ => {
-                            let label = if title.trim().is_empty() { "Sin título" } else { title.trim() };
-                            self.replace_trigger_text(paste::link_markdown(label, &folio_store::links::folio_page_uri(&id)), window, cx)
+                            let label = if title.trim().is_empty() { tr!("common-untitled") } else { title.trim().to_string() };
+                            self.replace_trigger_text(paste::link_markdown(&label, &folio_store::links::folio_page_uri(&id)), window, cx)
                         }
                     }
                     return;
@@ -1266,7 +1274,7 @@ impl PageView {
             return;
         };
         let parent = self.page_id.clone();
-        self.replace_trigger_text(WEB_SAVING.into(), window, cx);
+        self.replace_trigger_text(web_saving(), window, cx);
         let u = url.clone();
         cx.spawn_in(window, async move |this, cx| {
             let r = cx.background_spawn(async move { crate::web_save::save_web_page(&writer, parent.as_deref(), &u, &|| false) }).await;
@@ -1280,14 +1288,14 @@ impl PageView {
         let (md, notice) = match &r {
             Ok(s) => {
                 cx.emit(PageEvent::PageCreated);
-                (mention::markdown(&s.title, &s.id).trim_end().to_string(), PageEvent::Notice { message: "Guardada como página".into(), error: false, open: Some(s.id.clone()) })
+                (mention::markdown(&s.title, &s.id).trim_end().to_string(), PageEvent::Notice { message: tr!("editor-blocks-saved-as-page"), error: false, open: Some(s.id.clone()) })
             }
             Err(m) => (paste::text_for(paste::Choice::Link, &url).unwrap_or(url), PageEvent::Notice { message: m.clone(), error: true, open: None }),
         };
         if let Some(ix) = self.doc.index_of(uid)
-            && self.doc.blocks[ix].source == WEB_SAVING
+            && is_web_saving(&self.doc.blocks[ix].source)
         {
-            let end = WEB_SAVING.len();
+            let end = self.doc.blocks[self.doc.index_of(uid).unwrap_or(ix)].source.len();
             let pos = md.len();
             let edit = move |doc: &mut Doc, now: u64| {
                 let ix = doc.index_of(uid)?;
@@ -1430,7 +1438,7 @@ impl PageView {
                     SlashAction::Divider => (Kind::Divider, String::new()),
                     SlashAction::Code => (Kind::Code { language: None }, String::new()),
                     SlashAction::Equation => (Kind::Other("equation".into()), crate::formula_view::EQUATION_SEED.to_string()),
-                    SlashAction::Mermaid => (Kind::Other("mermaid".into()), crate::formula_view::MERMAID_SEED.to_string()),
+                    SlashAction::Mermaid => (Kind::Other("mermaid".into()), crate::formula_view::mermaid_seed()),
                     SlashAction::Table => (Kind::Table, Table::empty(2, 2).encode()),
                     _ => (Kind::Image, String::new()),
                 };
@@ -1469,8 +1477,8 @@ impl PageView {
         let mut menu = Menu::new().width(t.menu_width + t.space_8);
         if items.is_empty() {
             menu = menu.entry(MenuLabel::new(match s.mode {
-                PopMode::Mention => "Escribe el nombre de una página",
-                _ => "Sin resultados",
+                PopMode::Mention => tr!("editor-blocks-menu-type-page-name"),
+                _ => tr!("editor-blocks-no-results"),
             }));
         } else {
             let range = slash::window(items.len(), s.selected, 9);

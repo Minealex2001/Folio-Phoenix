@@ -63,11 +63,22 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             // Written when it happens, before anyone knows whether Folio survives it.
-            Kind::Panic => "Error interno de Folio",
-            Kind::Unclean => "Folio no se cerró bien la última vez",
-            Kind::Worker => "El motor de reuniones se cerró solo",
-            Kind::Error => "Folio tuvo un error y siguió abierto",
+            Kind::Panic => folio_i18n::tr_static!("data-crash-kind-panic"),
+            Kind::Unclean => folio_i18n::tr_static!("data-crash-kind-unclean"),
+            Kind::Worker => folio_i18n::tr_static!("data-crash-kind-worker"),
+            Kind::Error => folio_i18n::tr_static!("data-crash-kind-error"),
         }
+    }
+
+    /// [`Kind::label`] in Spanish: the text of a report is Spanish whatever the interface language.
+    pub fn label_es(self) -> String {
+        let id = match self {
+            Kind::Panic => "data-crash-kind-panic",
+            Kind::Unclean => "data-crash-kind-unclean",
+            Kind::Worker => "data-crash-kind-worker",
+            Kind::Error => "data-crash-kind-error",
+        };
+        folio_i18n::tr_in(folio_i18n::Lang::Es, id, None)
     }
 }
 
@@ -103,7 +114,7 @@ impl Facts {
         Self {
             version: env!("CARGO_PKG_VERSION").to_string(),
             edition: id.display_name,
-            channel: id.default_channel.label(),
+            channel: id.default_channel.id(),
             system: system_description(),
         }
     }
@@ -383,7 +394,7 @@ fn trim_backtrace(bt: &str) -> String {
 pub fn compose(f: &Facts, gpu: &str, kind: Kind, at_ms: i64, extra: Option<&str>, tail: &[String]) -> String {
     let mut s = String::new();
     s.push_str("Informe de fallo de Folio\n");
-    s.push_str(&format!("Qué pasó: {}\n", kind.label()));
+    s.push_str(&format!("Qué pasó: {}\n", kind.label_es()));
     s.push_str(&format!("Fecha (UTC): {}\n", diag::utc_stamp(at_ms)));
     s.push_str(&format!("Versión: {} ({})\n", f.version, f.edition));
     s.push_str(&format!("Canal: {}\n", f.channel));

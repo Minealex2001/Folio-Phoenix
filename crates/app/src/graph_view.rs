@@ -4,6 +4,7 @@
 //! The data is read and laid out off the UI thread (`graph_model::load`, `graph_layout::Runner`);
 //! the drawing itself lives in `graph_canvas`.
 
+use folio_i18n::tr;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -103,9 +104,6 @@ pub fn full_scene(m: &GraphModel, hier_on: bool, on: Vec<bool>) -> Scene {
     }
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
-}
 
 impl GraphScreen {
     pub fn new(db: PathBuf, cx: &mut Context<Self>) -> Self {
@@ -115,7 +113,7 @@ impl GraphScreen {
             c.set_inset([64., 40., 40., 250.]);
             c
         });
-        let search = cx.new(|cx| TextField::plain("graph-search", "Buscar una página en el grafo…", cx).icon(IconName::Search));
+        let search = cx.new(|cx| TextField::plain("graph-search", &folio_i18n::tr!("views-graph-search-ph"), cx).icon(IconName::Search));
         let subs = vec![
             cx.subscribe(&canvas, |this, _, ev: &CanvasEvent, cx| this.on_canvas(ev, cx)),
             cx.subscribe(&search, |this, _, ev: &FieldEvent, cx| match ev {
@@ -375,7 +373,7 @@ impl GraphScreen {
                     .pb(t.space_1)
                     .text_size(t.text_caption)
                     .text_color(t.text_faint)
-                    .child("SECCIONES"),
+                    .child(folio_i18n::tr_static!("views-graph-legend-sections")),
             );
         for (si, s) in m.sections.iter().enumerate() {
             let off = self.section_off.get(si).copied().unwrap_or(false);
@@ -428,7 +426,7 @@ impl GraphScreen {
                         .items_center()
                         .gap(t.space_1_5)
                         .child(div().w(t.space_4).h(px(1.)).bg(t.text_faint))
-                        .child("Enlace"),
+                        .child(folio_i18n::tr_static!("views-graph-legend-link")),
                 )
                 .child(
                     div()
@@ -436,7 +434,7 @@ impl GraphScreen {
                         .items_center()
                         .gap(t.space_1_5)
                         .child(div().w(t.space_4).h(px(2.5)).rounded(px(1.)).bg(t.text_muted))
-                        .child("Carpeta"),
+                        .child(folio_i18n::tr_static!("views-graph-legend-folder")),
                 ),
         );
         col.into_any_element()
@@ -459,11 +457,11 @@ impl GraphScreen {
             .border_color(t.border)
             .shadow_sm()
             .overflow_hidden()
-            .child(IconButton::new("gz-in", IconName::Plus).tooltip("Acercar").on_click(move |_, _, cx| c1.update(cx, |c, cx| c.zoom_by(1.4, cx))))
+            .child(IconButton::new("gz-in", IconName::Plus).tooltip(folio_i18n::tr_static!("views-canvas-zoom-in")).on_click(move |_, _, cx| c1.update(cx, |c, cx| c.zoom_by(1.4, cx))))
             .child(div().h(px(1.)).bg(t.border_subtle))
-            .child(IconButton::new("gz-out", IconName::Minus).tooltip("Alejar").on_click(move |_, _, cx| c2.update(cx, |c, cx| c.zoom_by(1. / 1.4, cx))))
+            .child(IconButton::new("gz-out", IconName::Minus).tooltip(folio_i18n::tr_static!("views-canvas-zoom-out")).on_click(move |_, _, cx| c2.update(cx, |c, cx| c.zoom_by(1. / 1.4, cx))))
             .child(div().h(px(1.)).bg(t.border_subtle))
-            .child(IconButton::new("gz-fit", IconName::Maximize2).tooltip("Ajustar a la vista").on_click(move |_, _, cx| c3.update(cx, |c, cx| c.fit(cx))))
+            .child(IconButton::new("gz-fit", IconName::Maximize2).tooltip(folio_i18n::tr_static!("views-graph-fit-view")).on_click(move |_, _, cx| c3.update(cx, |c, cx| c.fit(cx))))
             .into_any_element()
     }
 
@@ -479,9 +477,9 @@ impl GraphScreen {
                 .child(SharedString::from(label.to_string()))
         };
         let hint = if n.orphan() {
-            "Sin enlaces con otras páginas · clic para ver la página".to_string()
+            folio_i18n::tr!("views-graph-hint-orphan").to_string()
         } else {
-            "Clic para ver · doble clic para abrir".to_string()
+            folio_i18n::tr!("views-graph-hint-node").to_string()
         };
         let card = div()
             .absolute()
@@ -526,9 +524,9 @@ impl GraphScreen {
                     .gap(t.space_3_5)
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
-                    .child(stat(n.degree(), if n.degree() == 1 { "enlace" } else { "enlaces" }))
-                    .child(stat(n.in_links, "entrantes"))
-                    .child(stat(n.out_links, "salientes")),
+                    .child(stat(n.degree(), if n.degree() == 1 { folio_i18n::tr_static!("views-graph-stat-link") } else { folio_i18n::tr_static!("views-graph-stat-links") }))
+                    .child(stat(n.in_links, folio_i18n::tr_static!("views-graph-stat-in")))
+                    .child(stat(n.out_links, folio_i18n::tr_static!("views-graph-stat-out"))),
             )
             .child(
                 div()
@@ -541,7 +539,7 @@ impl GraphScreen {
                     .child(SharedString::from(hint)),
             )
             .when(pinned, |d| {
-                d.child(div().text_size(t.text_caption).text_color(t.text_faint).child("Fijado: clic derecho para soltarlo"))
+                d.child(div().text_size(t.text_caption).text_color(t.text_faint).child(folio_i18n::tr_static!("views-graph-pinned")))
             });
         pop_in(card, replay_id("graph-card", i), t).into_any_element()
     }
@@ -590,10 +588,10 @@ impl Render for GraphScreen {
         let right = if preview_open { pw + t.space_4 } else { t.space_4 };
 
         let mut counts = div().flex().items_center().gap(t.space_1_5).text_size(t.text_meta).text_color(t.text_faint).child(SharedString::from(
-            format!("{} · {}", plural(pages, "página", "páginas"), plural(links, "enlace", "enlaces")),
+            format!("{} · {}", tr!("views-graph-n-pages", count = pages), tr!("views-graph-n-links", count = links)),
         ));
         if matches!(self.load, Load::Ready) && ready && !settled {
-            counts = counts.child(Icon::new(IconName::LoaderCircle).size(t.icon_xs).color(t.text_faint).spin(true)).child("colocando");
+            counts = counts.child(Icon::new(IconName::LoaderCircle).size(t.icon_xs).color(t.text_faint).spin(true)).child(folio_i18n::tr_static!("views-graph-laying-out"));
         }
         let header = div()
             .flex_none()
@@ -611,12 +609,12 @@ impl Render for GraphScreen {
                     .text_size(t.text_xl + px(1.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_strong)
-                    .child("Vista de grafo"),
+                    .child(folio_i18n::tr_static!("views-graph-title")),
             )
             .when(matches!(self.load, Load::Ready), |d| d.child(counts))
             .child(div().flex_1())
             .child(
-                Button::new("graph-close", "Cerrar vista")
+                Button::new("graph-close", folio_i18n::tr_static!("views-graph-close"))
                     .ghost()
                     .sm()
                     .icon(IconName::X)
@@ -627,14 +625,14 @@ impl Render for GraphScreen {
         stage = stage.child(div().absolute().size_full().child(self.canvas.clone()));
 
         match &self.load {
-            Load::Loading => stage = stage.child(self.skeleton(&t, "Leyendo los enlaces de la libreta…")),
+            Load::Loading => stage = stage.child(self.skeleton(&t, folio_i18n::tr_static!("views-graph-reading-links"))),
             Load::Failed(e) => {
                 stage = stage.child(
                     div().absolute().size_full().flex().items_center().justify_center().child(
-                        EmptyState::new(IconName::CircleAlert, "No se pudo leer el grafo")
+                        EmptyState::new(IconName::CircleAlert, folio_i18n::tr_static!("views-graph-err-title"))
                             .description(SharedString::from(e.clone()))
                             .action(
-                                Button::new("graph-retry", "Reintentar")
+                                Button::new("graph-retry", folio_i18n::tr_static!("common-retry"))
                                     .outline()
                                     .sm()
                                     .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
@@ -647,21 +645,21 @@ impl Render for GraphScreen {
                 if m.nodes.is_empty() {
                     stage = stage.child(
                         div().absolute().size_full().flex().items_center().justify_center().child(
-                            EmptyState::new(IconName::GitBranch, "Todavía no hay nada que mostrar")
-                                .description("Crea páginas y enlázalas con @ para ver cómo se conectan."),
+                            EmptyState::new(IconName::GitBranch, folio_i18n::tr_static!("views-graph-empty-title"))
+                                .description(folio_i18n::tr_static!("views-graph-empty-desc")),
                         ),
                     );
                 } else {
                     if !ready {
-                        stage = stage.child(self.skeleton(&t, "Colocando las páginas…"));
+                        stage = stage.child(self.skeleton(&t, folio_i18n::tr_static!("views-graph-laying-out")));
                     } else if pages == 0 {
                         stage = stage.child(
                             div().absolute().size_full().flex().items_center().justify_center().child(
                                 div().occlude().child(
-                                    EmptyState::new(IconName::Link, "Ninguna página tiene enlaces")
-                                        .description("Activa «Incluir páginas sin enlaces» para ver todas las páginas.")
+                                    EmptyState::new(IconName::Link, folio_i18n::tr_static!("views-graph-no-links-title"))
+                                        .description(folio_i18n::tr_static!("views-graph-no-links-desc"))
                                         .action(
-                                            Button::new("graph-orph-on", "Incluir páginas sin enlaces")
+                                            Button::new("graph-orph-on", folio_i18n::tr_static!("views-graph-include-orphans"))
                                                 .outline()
                                                 .sm()
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -675,7 +673,7 @@ impl Render for GraphScreen {
                     }
                     let q_active = !self.search.read(cx).is_empty();
                     let count_label = if q_active {
-                        Some(if self.match_count == 1 { "1 coincidencia".to_string() } else { format!("{} coincidencias", self.match_count) })
+                        Some(tr!("views-graph-matches", count = self.match_count))
                     } else {
                         None
                     };
@@ -706,11 +704,11 @@ impl Render for GraphScreen {
                         .gap(t.space_2)
                         .child(field)
                         .child(div().flex_1())
-                        .child(self.chip("gc-orph", "Incluir páginas sin enlaces", self.orphans_on, &t, cx, |this, cx| {
+                        .child(self.chip("gc-orph", folio_i18n::tr_static!("views-graph-include-orphans"), self.orphans_on, &t, cx, |this, cx| {
                             this.orphans_on = !this.orphans_on;
                             this.apply_filter(cx);
                         }))
-                        .child(self.chip("gc-hier", "Jerarquía de carpetas", self.hier_on, &t, cx, |this, cx| {
+                        .child(self.chip("gc-hier", folio_i18n::tr_static!("views-graph-folder-hier"), self.hier_on, &t, cx, |this, cx| {
                             this.hier_on = !this.hier_on;
                             this.apply_filter(cx);
                         }));
@@ -731,7 +729,7 @@ impl Render for GraphScreen {
                                     .text_size(t.text_xs)
                                     .text_color(t.text_faint)
                                     .whitespace_nowrap()
-                                    .child("Rueda: zoom · Arrastra el fondo: mover · Arrastra un nodo: recolocar · Clic: vista previa · Doble clic: abrir"),
+                                    .child(folio_i18n::tr_static!("views-graph-help")),
                             ),
                         );
                     }

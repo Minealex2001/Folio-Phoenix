@@ -3,6 +3,7 @@
 //! migrations. Every object keeps the keys it does not know in `extra`, and unknown enum
 //! values (a property type from a newer version) are written back as they came.
 
+use folio_i18n::tr;
 use serde_json::{Map, Value};
 
 /// Version written to `v` and `schemaVersion`.
@@ -61,20 +62,20 @@ impl PropType {
     /// Spanish name shown in menus.
     pub fn label(self) -> &'static str {
         match self {
-            PropType::Text => "Texto",
-            PropType::Number => "Número",
-            PropType::Select => "Selección",
-            PropType::MultiSelect => "Selección múltiple",
-            PropType::Date => "Fecha",
-            PropType::Checkbox => "Casilla",
-            PropType::Url => "URL",
-            PropType::Email => "Correo",
-            PropType::Phone => "Teléfono",
-            PropType::Files => "Archivos",
-            PropType::Relation => "Relación",
-            PropType::Rollup => "Resumen (rollup)",
-            PropType::Formula => "Fórmula",
-            PropType::AiGenerated => "Texto de IA",
+            PropType::Text => folio_i18n::tr_static!("editor-db-type-text"),
+            PropType::Number => folio_i18n::tr_static!("editor-db-type-number"),
+            PropType::Select => folio_i18n::tr_static!("editor-db-type-select"),
+            PropType::MultiSelect => folio_i18n::tr_static!("editor-db-type-multiselect"),
+            PropType::Date => folio_i18n::tr_static!("editor-db-type-date"),
+            PropType::Checkbox => folio_i18n::tr_static!("editor-db-type-checkbox"),
+            PropType::Url => folio_i18n::tr_static!("editor-db-type-url"),
+            PropType::Email => folio_i18n::tr_static!("editor-db-type-email"),
+            PropType::Phone => folio_i18n::tr_static!("editor-db-type-phone"),
+            PropType::Files => folio_i18n::tr_static!("editor-db-type-files"),
+            PropType::Relation => folio_i18n::tr_static!("editor-db-type-relation"),
+            PropType::Rollup => folio_i18n::tr_static!("editor-db-type-rollup"),
+            PropType::Formula => folio_i18n::tr_static!("editor-db-type-formula"),
+            PropType::AiGenerated => folio_i18n::tr_static!("editor-db-type-ai"),
         }
     }
 
@@ -104,12 +105,12 @@ names!(ViewType { Table = "table", List = "list", Board = "board", Calendar = "c
 impl ViewType {
     pub fn label(self) -> &'static str {
         match self {
-            ViewType::Table => "Tabla",
-            ViewType::List => "Lista",
-            ViewType::Board => "Tablero",
-            ViewType::Calendar => "Calendario",
-            ViewType::Gallery => "Galería",
-            ViewType::Timeline => "Línea de tiempo",
+            ViewType::Table => folio_i18n::tr_static!("editor-db-view-table"),
+            ViewType::List => folio_i18n::tr_static!("editor-db-view-list"),
+            ViewType::Board => folio_i18n::tr_static!("editor-db-view-board"),
+            ViewType::Calendar => folio_i18n::tr_static!("editor-db-view-calendar"),
+            ViewType::Gallery => folio_i18n::tr_static!("editor-db-view-gallery"),
+            ViewType::Timeline => folio_i18n::tr_static!("editor-db-view-timeline"),
         }
     }
 }
@@ -126,9 +127,9 @@ names!(Zoom { Day = "day", Week = "week", Month = "month" });
 impl Zoom {
     pub fn label(self) -> &'static str {
         match self {
-            Zoom::Day => "Día",
-            Zoom::Week => "Semana",
-            Zoom::Month => "Mes",
+            Zoom::Day => folio_i18n::tr_static!("editor-db-zoom-day"),
+            Zoom::Week => folio_i18n::tr_static!("editor-db-zoom-week"),
+            Zoom::Month => folio_i18n::tr_static!("editor-db-zoom-month"),
         }
     }
 }
@@ -161,15 +162,15 @@ names!(FilterOp {
 impl FilterOp {
     pub fn label(self) -> &'static str {
         match self {
-            FilterOp::Equals => "es",
-            FilterOp::NotEquals => "no es",
-            FilterOp::Contains => "contiene",
-            FilterOp::NotContains => "no contiene",
-            FilterOp::GreaterThan => "mayor que",
-            FilterOp::LessThan => "menor que",
-            FilterOp::IsEmpty => "está vacío",
-            FilterOp::IsNotEmpty => "no está vacío",
-            FilterOp::InList => "es uno de",
+            FilterOp::Equals => folio_i18n::tr_static!("editor-db-op-equals"),
+            FilterOp::NotEquals => folio_i18n::tr_static!("editor-db-op-notequals"),
+            FilterOp::Contains => folio_i18n::tr_static!("editor-db-op-contains"),
+            FilterOp::NotContains => folio_i18n::tr_static!("editor-db-op-notcontains"),
+            FilterOp::GreaterThan => folio_i18n::tr_static!("editor-db-op-gt"),
+            FilterOp::LessThan => folio_i18n::tr_static!("editor-db-op-lt"),
+            FilterOp::IsEmpty => folio_i18n::tr_static!("editor-db-op-empty"),
+            FilterOp::IsNotEmpty => folio_i18n::tr_static!("editor-db-op-notempty"),
+            FilterOp::InList => folio_i18n::tr_static!("editor-db-op-inlist"),
         }
     }
 
@@ -506,7 +507,7 @@ impl Property {
         let ty = PropType::from_stored(raw);
         Some(Self {
             id,
-            name: s_opt(m, "name").unwrap_or_else(|| "Propiedad".into()),
+            name: s_opt(m, "name").unwrap_or_else(|| tr!("editor-db-default-property")),
             ty: ty.unwrap_or(PropType::Text),
             raw_type: if ty.is_none() { Some(raw.to_string()) } else { None },
             options: strings(m, "options"),
@@ -616,7 +617,7 @@ impl View {
             .unwrap_or_default();
         Some(Self {
             id,
-            name: s_opt(m, "name").unwrap_or_else(|| "Vista".into()),
+            name: s_opt(m, "name").unwrap_or_else(|| tr!("editor-db-default-view")),
             ty: ty.unwrap_or(ViewType::Table),
             raw_type: if ty.is_none() { Some(raw.to_string()) } else { None },
             group_by: s_opt(m, "groupByPropertyId"),
@@ -691,19 +692,19 @@ impl Database {
     /// A new database: Nombre, Estado (Pendiente / En curso / Hecho) and Fecha, and the views
     /// Tabla, Lista, Tablero and Calendario (the old app's `FolioDatabaseData.empty`).
     pub fn empty() -> Self {
-        let mut board = View::new("v_board", "Tablero", ViewType::Board);
+        let mut board = View::new("v_board", &tr!("editor-db-view-board"), ViewType::Board);
         board.group_by = Some("p_status".into());
-        let mut cal = View::new("v_calendar", "Calendario", ViewType::Calendar);
+        let mut cal = View::new("v_calendar", &tr!("editor-db-view-calendar"), ViewType::Calendar);
         cal.calendar_date = Some("p_date".into());
         Self {
             schema_version: CURRENT_VERSION,
             properties: vec![
-                Property::new("p_title", "Nombre", PropType::Text),
-                Property::new("p_status", "Estado", PropType::Select).with_options(&["Pendiente", "En curso", "Hecho"]),
-                Property::new("p_date", "Fecha", PropType::Date),
+                Property::new("p_title", &tr!("editor-db-default-name"), PropType::Text),
+                Property::new("p_status", &tr!("editor-db-default-status"), PropType::Select).with_options(&[&tr!("editor-db-default-todo"), &tr!("editor-db-default-doing"), &tr!("editor-db-default-done")]),
+                Property::new("p_date", &tr!("editor-db-type-date"), PropType::Date),
             ],
             rows: Vec::new(),
-            views: vec![View::new("v_table", "Tabla", ViewType::Table), View::new("v_list", "Lista", ViewType::List), board, cal],
+            views: vec![View::new("v_table", &tr!("editor-db-view-table"), ViewType::Table), View::new("v_list", &tr!("editor-db-view-list"), ViewType::List), board, cal],
             active_view_id: Some("v_table".into()),
             extra: Map::new(),
         }
@@ -714,7 +715,7 @@ impl Database {
     pub fn from_table(cells: &[Vec<String>], row_id_prefix: &str) -> Self {
         let mut db = Self::empty();
         let cols = cells.iter().map(Vec::len).max().unwrap_or(1).max(1);
-        db.properties = (0..cols).map(|i| Property::new(&if i == 0 { "p_title".to_string() } else { format!("p_c{i}") }, &format!("Columna {}", i + 1), PropType::Text)).collect();
+        db.properties = (0..cols).map(|i| Property::new(&if i == 0 { "p_title".to_string() } else { format!("p_c{i}") }, &tr!("editor-db-default-column", n = i as i64 + 1), PropType::Text)).collect();
         db.rows.clear();
         for (r, cells) in cells.iter().enumerate() {
             let mut row = Row::new(&format!("{row_id_prefix}_{r}"));
@@ -791,7 +792,7 @@ impl Database {
         if self.schema_version < 4 {
             if !self.views.iter().any(|v| v.ty == ViewType::List) {
                 let at = 1.min(self.views.len());
-                self.views.insert(at, View::new("v_list", "Lista", ViewType::List));
+                self.views.insert(at, View::new("v_list", &tr!("editor-db-view-list"), ViewType::List));
             }
             self.schema_version = 4;
         }

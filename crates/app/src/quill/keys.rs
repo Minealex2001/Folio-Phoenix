@@ -90,7 +90,7 @@ fn put(name: &str, key: &str) -> Result<KeyPlace, String> {
                 crate::diag::warn("keyring: could not save key, kept in session only", &[("entry", crate::diag::text(name_kind(name))), ("error", crate::diag::err(&e))]);
                 s.session.put(name, key.as_bytes()).map_err(|e| {
                     crate::diag::warn("keyring: could not save in session either", &[("error", crate::diag::err(&e))]);
-                    "No se pudo guardar la clave.".to_string()
+                    folio_i18n::tr!("quillui-misc-key-save-failed")
                 })?;
                 KeyPlace::Session
             }
@@ -99,7 +99,7 @@ fn put(name: &str, key: &str) -> Result<KeyPlace, String> {
         crate::diag::debug("keyring: no system keyring, key kept in session only", &[("entry", crate::diag::text(name_kind(name)))]);
         s.session.put(name, key.as_bytes()).map_err(|e| {
             crate::diag::warn("keyring: could not save key in session", &[("error", crate::diag::err(&e))]);
-            "No se pudo guardar la clave.".to_string()
+            folio_i18n::tr!("quillui-misc-key-save-failed")
         })?;
         KeyPlace::Session
     };
@@ -165,7 +165,7 @@ pub fn erase_named(name: &str) {
 pub fn save(r: &KeyRef, key: &str) -> Result<KeyPlace, String> {
     let key = key.trim();
     if key.is_empty() {
-        return Err("La clave está vacía.".into());
+        return Err(folio_i18n::tr!("quillui-misc-key-empty"));
     }
     let name = if r.id.is_empty() { legacy_entry(r.kind) } else { entry(&r.id) };
     let place = put(&name, key)?;
@@ -235,8 +235,8 @@ pub fn refresh_all(refs: Vec<KeyRef>) {
 /// «Solo en esta sesión» or the keyring's name, for Ajustes.
 pub fn place_text(p: KeyPlace) -> String {
     match p {
-        KeyPlace::Keyring => format!("Guardada en {}. Folio no la vuelve a mostrar ni la copia a la libreta.", crate::wording::key_store()),
-        KeyPlace::Session => "Solo en esta sesión: este equipo no tiene llavero, así que la clave se olvida al cerrar Folio.".into(),
+        KeyPlace::Keyring => folio_i18n::tr!("quillui-misc-key-keyring", store = crate::wording::key_store().to_string().as_str()),
+        KeyPlace::Session => folio_i18n::tr!("quillui-misc-key-session"),
     }
 }
 

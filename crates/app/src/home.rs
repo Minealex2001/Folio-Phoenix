@@ -169,7 +169,7 @@ fn seed(id: &str) -> u64 {
 impl EventEmitter<HomeEvent> for HomeView {}
 
 fn title_or_untitled(t: &str) -> SharedString {
-    if t.trim().is_empty() { "Sin título".into() } else { t.to_string().into() }
+    if t.trim().is_empty() { folio_i18n::tr!("common-untitled").into() } else { t.to_string().into() }
 }
 
 impl HomeView {
@@ -299,7 +299,7 @@ impl HomeView {
         self.adding_event = true;
         self.adding = false;
         if self.quick_event.is_none() {
-            let field = cx.new(|cx| CaptureField::for_events("home-quick-event", "Nuevo evento… prueba «cena mañana 21:00»", window, cx));
+            let field = cx.new(|cx| CaptureField::for_events("home-quick-event", folio_i18n::tr!("shell-home-new-event-placeholder"), window, cx));
             let sub = cx.subscribe_in(&field, window, |this, _, ev: &CaptureEvent, _, cx| match ev {
                 CaptureEvent::Event(draft) => {
                     this.adding_event = false;
@@ -328,7 +328,7 @@ impl HomeView {
         self.adding = true;
         self.adding_event = false;
         if self.quick.is_none() {
-            let field = cx.new(|cx| CaptureField::new("home-quick-task", "Nueva tarea… prueba «mañana», p1, #etiqueta", window, cx));
+            let field = cx.new(|cx| CaptureField::new("home-quick-task", folio_i18n::tr!("shell-home-new-task-placeholder"), window, cx));
             let sub = cx.subscribe_in(&field, window, |this, _, ev: &CaptureEvent, _, cx| match ev {
                 CaptureEvent::Submit(task) => cx.emit(HomeEvent::AddTask(task.clone())),
                 CaptureEvent::Escape => {
@@ -401,9 +401,13 @@ impl HomeView {
     fn day_heading(&self, day: i64) -> String {
         let today = self.clock.today();
         if day - today == 1 {
-            return "Mañana".into();
+             return folio_i18n::tr!("common-tomorrow");
         }
-        let wd = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"][crate::clock::weekday(day)];
+        let wd = {
+            let short = folio_i18n::tr_in(folio_i18n::lang(), &format!("common-weekday-short-{}", crate::clock::weekday(day) + 1), None);
+            let mut c = short.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+        };
         format!("{wd} {}", compact_date(day, folio_store::queries::civil_from_days(today).0))
     }
 
@@ -467,11 +471,11 @@ impl HomeView {
         let (day, key) = (r.day, r.key.clone());
         let mut notes: Vec<String> = Vec::new();
         if r.task {
-            notes.push("Tarea".into());
+            notes.push(folio_i18n::tr!("shell-home-task-note"));
         } else if r.start_min.is_none() {
-            notes.push("Todo el día".into());
+            notes.push(folio_i18n::tr!("shell-home-all-day"));
         } else if let Some(e) = r.end_min {
-            notes.push(format!("Hasta las {}", hm(e)));
+            notes.push(folio_i18n::tr!("shell-home-until", time = hm(e)));
         }
         if !r.place.is_empty() {
             notes.push(r.place.clone());
@@ -489,11 +493,11 @@ impl HomeView {
             );
         if let Some(j) = r.join.clone().filter(|_| !r.past) {
             body = body.child(
-                Button::new(SharedString::from(format!("home-join-{}", r.key)), "Unirse")
+                Button::new(SharedString::from(format!("home-join-{}", r.key)), folio_i18n::tr!("shell-home-join"))
                     .sm()
                     .brand(join_color(j.kind))
                     .icon(join_icon(j.kind))
-                    .tooltip(format!("Unirse a {}", j.kind.name()))
+                    .tooltip(folio_i18n::tr!("shell-home-join-to", name = j.kind.name()))
                     .on_click(move |_, _, cx| {
                         // Only the link opens: the click must not also open the event.
                         cx.stop_propagation();
@@ -549,11 +553,11 @@ impl HomeView {
             }))
             .children(item.priority.map(|p| {
                 let (c, name) = match p {
-                    TaskPriority::Highest => (t.warning, "Prioridad muy alta"),
-                    TaskPriority::High => (t.warning, "Prioridad alta"),
-                    TaskPriority::Medium => (t.info, "Prioridad media"),
-                    TaskPriority::Low => (t.text_faint, "Prioridad baja"),
-                    TaskPriority::Lowest => (t.text_faint, "Prioridad muy baja"),
+                    TaskPriority::Highest => (t.warning, folio_i18n::tr!("shell-home-prio-highest")),
+                    TaskPriority::High => (t.warning, folio_i18n::tr!("shell-home-prio-high")),
+                    TaskPriority::Medium => (t.info, folio_i18n::tr!("shell-home-prio-medium")),
+                    TaskPriority::Low => (t.text_faint, folio_i18n::tr!("shell-home-prio-low")),
+                    TaskPriority::Lowest => (t.text_faint, folio_i18n::tr!("shell-home-prio-lowest")),
                 };
                 div()
                     .id(SharedString::from(format!("home-prio-{id}")))
@@ -586,10 +590,10 @@ impl HomeView {
             return None;
         }
         let (field, name, hint) = if self.adding {
-            let hint = format!("Enter la añade a «Bandeja de entrada» · Esc cierra · {} abre Tareas", crate::wording::shortcut("Mod+Mayús+T"));
+            let hint = folio_i18n::tr!("shell-home-task-hint", inbox = crate::screens::inbox_title(), shortcut = crate::wording::shortcut("Mod+Mayús+T"));
             (self.quick.clone()?, "home-line-task", hint)
         } else if self.adding_event {
-            (self.quick_event.clone()?, "home-line-event", "Enter lo crea en tu primer calendario (con hora, o de todo el día) · Esc cierra".to_string())
+            (self.quick_event.clone()?, "home-line-event", folio_i18n::tr!("shell-home-event-hint"))
         } else {
             return None;
         };
@@ -605,32 +609,32 @@ impl HomeView {
 
     fn today_block(&self, plan: Option<&Plan>, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let mut col = div().flex().flex_col().child(
-            self.heading("Hoy", t)
+            self.heading(folio_i18n::tr!("common-today"), t)
                 .child(div().flex_1())
-                .child(IconButton::new("home-add-task", IconName::Plus).tooltip("Añadir tarea").on_click(cx.listener(|this, _, window, cx| {
+                .child(IconButton::new("home-add-task", IconName::Plus).tooltip(folio_i18n::tr!("shell-home-add-task")).on_click(cx.listener(|this, _, window, cx| {
                     this.slot = Slot::Today;
                     this.begin_add(window, cx)
                 })))
                 .child(
                     IconButton::new("home-open-calendar", IconName::ArrowRight)
-                        .tooltip("Abrir el calendario")
+                        .tooltip(folio_i18n::tr!("shell-home-open-calendar"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::ShowCalendar))),
                 ),
         );
         col = col.children(self.quick_line(Slot::Today, t));
         let Some(plan) = plan else {
             // Reading takes a few milliseconds: this only shows up when it does not.
-            let wait = div().py(t.space_3).text_size(t.text_sm).text_color(t.text_faint).child("Cargando tu día…");
+            let wait = div().py(t.space_3).text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr!("shell-home-loading"));
             return col.child(stagger(wait, "home-loading", t, 8, t.motion_fast, t.motion_slow)).into_any_element();
         };
         if plan.today.is_empty() {
-            let add_task = Button::new("home-empty-task", "Añadir tarea").outline().sm().icon(IconName::Plus).on_click(cx.listener(
+            let add_task = Button::new("home-empty-task", folio_i18n::tr!("shell-home-add-task")).outline().sm().icon(IconName::Plus).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.slot = Slot::Today;
                     this.begin_add(window, cx)
                 },
             ));
-            let add_event = Button::new("home-empty-event", "Crear un evento").outline().sm().icon(IconName::Calendar).on_click(cx.listener(
+            let add_event = Button::new("home-empty-event", folio_i18n::tr!("shell-home-create-event")).outline().sm().icon(IconName::Calendar).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.slot = Slot::Today;
                     this.begin_add_event(window, cx)
@@ -642,7 +646,7 @@ impl HomeView {
                     .flex()
                     .flex_col()
                     .gap(t.space_3)
-                    .child(div().text_color(t.text_muted).child("No hay tareas ni eventos para hoy."))
+                    .child(div().text_color(t.text_muted).child(folio_i18n::tr!("shell-home-nothing-today-block")))
                     .child(div().flex().gap(t.space_2).child(add_task).child(add_event)),
             );
         } else {
@@ -653,10 +657,10 @@ impl HomeView {
             for it in &plan.loose {
                 list = list.child(self.task_body(it, true, t, cx));
             }
-            col = col.child(self.heading("Tareas pendientes", t).mt(t.space_5)).child(list);
+            col = col.child(self.heading(folio_i18n::tr!("shell-home-open-tasks"), t).mt(t.space_5)).child(list);
         }
         if self.open_tasks > 0 {
-            let label = if self.open_tasks == 1 { "Ver la tarea pendiente".to_string() } else { format!("Ver las {} tareas pendientes", self.open_tasks) };
+            let label = folio_i18n::tr!("shell-home-view-open-tasks", count = self.open_tasks);
             col = col.child(
                 div().flex().pt(t.space_2).child(
                     Button::new("home-all-tasks", label)
@@ -668,7 +672,7 @@ impl HomeView {
             );
         }
         if !plan.next.is_empty() {
-            col = col.child(self.heading("Próximos días", t).mt(t.space_5));
+            col = col.child(self.heading(folio_i18n::tr!("shell-home-next-days"), t).mt(t.space_5));
             for (day, entries) in &plan.next {
                 col = col
                     .child(div().pt(t.space_2).pb(t.space_0_5).text_size(t.text_meta).text_color(t.text_muted).child(self.day_heading(*day)))
@@ -718,12 +722,12 @@ impl HomeView {
     fn notes_block(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let year = folio_store::queries::civil_from_days(self.clock.today()).0;
         let (title, filtered) = match self.selected_day {
-            Some(day) => (format!("Notas del {}", compact_date(day, year)), true),
-            None => ("Seguir escribiendo".to_string(), false),
+            Some(day) => (folio_i18n::tr!("shell-home-notes-of", date = compact_date(day, year)), true),
+            None => (folio_i18n::tr!("shell-home-keep-writing"), false),
         };
         let mut head = self.heading(title, t);
         if filtered {
-            head = head.child(div().flex_1()).child(Button::new("home-clear-day", "Ver recientes").ghost().sm().on_click(cx.listener(
+            head = head.child(div().flex_1()).child(Button::new("home-clear-day", folio_i18n::tr!("shell-home-view-recent")).ghost().sm().on_click(cx.listener(
                 |this, _, _, cx| {
                     this.selected_day = None;
                     cx.emit(HomeEvent::Refresh);
@@ -735,7 +739,7 @@ impl HomeView {
         if let Some(d) = &self.data {
             let pages = if filtered { &d.day_pages } else { &d.recent };
             if pages.is_empty() {
-                let msg = if filtered { "No se editó ninguna nota ese día." } else { "Aún no has editado ninguna nota." };
+                let msg = if filtered { folio_i18n::tr!("shell-home-no-notes-that-day") } else { folio_i18n::tr!("shell-home-no-notes-yet") };
                 col = col.child(div().text_color(t.text_muted).child(msg));
             } else {
                 let look = HomeHeaderPrefs::current(cx).cover_look(&self.clock);
@@ -779,17 +783,17 @@ impl HomeView {
             .pt(t.space_1_5)
             .text_size(t.text_xs)
             .text_color(t.text_faint)
-            .child(mark(t.accent, "Eventos"))
-            .child(mark(t.text_faint, "Notas editadas"));
-        let note = Button::new("home-capture-note", "Nota")
+            .child(mark(t.accent, folio_i18n::tr_static!("shell-home-legend-events")))
+            .child(mark(t.text_faint, folio_i18n::tr_static!("shell-home-legend-notes")));
+        let note = Button::new("home-capture-note", folio_i18n::tr!("shell-home-capture-note"))
             .outline()
             .icon(IconName::FileText)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::NewNote)));
-        let task = Button::new("home-capture-task", "Tarea").outline().icon(IconName::CircleCheck).on_click(cx.listener(|this, _, window, cx| {
+        let task = Button::new("home-capture-task", folio_i18n::tr!("shell-home-task-note")).outline().icon(IconName::CircleCheck).on_click(cx.listener(|this, _, window, cx| {
             this.slot = Slot::Capture;
             this.begin_add(window, cx)
         }));
-        let event = Button::new("home-capture-event", "Evento").outline().icon(IconName::Calendar).on_click(cx.listener(|this, _, window, cx| {
+        let event = Button::new("home-capture-event", folio_i18n::tr!("shell-home-capture-event")).outline().icon(IconName::Calendar).on_click(cx.listener(|this, _, window, cx| {
             this.slot = Slot::Capture;
             this.begin_add_event(window, cx)
         }));
@@ -797,7 +801,7 @@ impl HomeView {
             .flex()
             .flex_col()
             .gap(t.space_2)
-            .child(self.heading("Captura rápida", t))
+            .child(self.heading(folio_i18n::tr!("shell-home-quick-capture"), t))
             .child(div().flex().flex_wrap().gap(t.space_1_5).child(note).child(task).child(event))
             .children(self.quick_line(Slot::Capture, t));
         let width = t.sidebar_width + t.space_5;
@@ -826,10 +830,10 @@ impl Render for HomeView {
         self.header.update(cx, |h, _| h.set(clock, counts, epoch));
 
         let day = if empty_notebook {
-            EmptyState::new(IconName::FileText, "Tu libreta está vacía")
-                .description("Crea tu primera nota o añade una tarea con la captura rápida.")
+            EmptyState::new(IconName::FileText, folio_i18n::tr!("shell-home-empty-title"))
+                .description(folio_i18n::tr!("shell-home-empty-detail"))
                 .action(
-                    Button::new("home-first-note", "Crear una nota")
+                    Button::new("home-first-note", folio_i18n::tr!("shell-home-create-note"))
                         .primary()
                         .icon(IconName::Plus)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::NewNote))),

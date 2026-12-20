@@ -2,6 +2,7 @@
 //! added, changed and removed here, picked from the chat's chip), the permission given to each cloud provider,
 //! the notebook's index, local meaning search, the engine and its models on disk.
 
+use folio_i18n::tr;
 use folio_llm::ProviderKind;
 use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection};
 use folio_ui::motion::{fade_in, replay_id};
@@ -44,23 +45,23 @@ impl QuillHub {
         let fake = super::service::fake_mode();
         SettingsGroup::new()
             .row(
-                SettingsRow::new("Activar Quill")
-                    .description("Pregunta lo que quieras sobre la libreta abierta. Con Quill apagado no se carga ningún modelo ni se indexa nada.")
+                SettingsRow::new(tr!("quillset-set-enable"))
+                    .description(tr!("quillset-set-enable-desc"))
                     .control(Switch::new("quill-set-on", p.enabled).disabled(fake).on_change(move |on, _, cx| hub.update(cx, |this, cx| this.change_prefs(|p| p.enabled = on, cx)))),
             )
             // «Quill en la esquina» (corner.rs): «Ocultar siempre» and «Ocultar en esta página» are undone here
             .row({
                 let h = cx.entity();
-                SettingsRow::new("Quill en la esquina")
-                    .description("Un botón abajo a la derecha para preguntar desde cualquier pantalla, con la página abierta como contexto.")
+                SettingsRow::new(tr!("quillset-set-corner"))
+                    .description(tr!("quillset-set-corner-desc"))
                     .control(Switch::new("quill-set-corner", p.corner.shown).on_change(move |on, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.shown = on, cx))))
             })
             .when(p.corner.shown, |g| {
                 let h = cx.entity();
                 g.row(
-                    SettingsRow::new("Dónde se queda en las páginas")
-                        .description("Flotando sobre la página, o al pie de la barra de iconos de la derecha. En las demás pantallas siempre flota.")
-                        .control(Segmented::new("quill-set-rail", vec![("Flotando".into(), None), ("En la barra".into(), None)], p.corner.in_rail as usize).on_select(move |i, _, cx| {
+                    SettingsRow::new(tr!("quillset-set-corner-where"))
+                        .description(tr!("quillset-set-corner-where-desc"))
+                        .control(Segmented::new("quill-set-rail", vec![(tr!("quillset-set-floating").into(), None), (tr!("quillset-set-in-bar").into(), None)], p.corner.in_rail as usize).on_select(move |i, _, cx| {
                             h.update(cx, |this, cx| this.change_prefs(|p| p.corner.in_rail = i == 1, cx))
                         })),
                 )
@@ -69,9 +70,9 @@ impl QuillHub {
                 let h = cx.entity();
                 let n = p.corner.hidden_pages.len();
                 g.row(
-                    SettingsRow::new(if n == 1 { "Oculto en 1 página".to_string() } else { format!("Oculto en {n} páginas") })
-                        .description("Las páginas donde elegiste «Ocultar en esta página».")
-                        .control(Button::new("quill-set-corner-pages", "Mostrar en todas").sm().outline().on_click(move |_, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.hidden_pages.clear(), cx)))),
+                    SettingsRow::new(tr!("quillset-set-hidden-in", count = n))
+                        .description(tr!("quillset-set-hidden-desc"))
+                        .control(Button::new("quill-set-corner-pages", tr!("quillset-set-show-all")).sm().outline().on_click(move |_, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.hidden_pages.clear(), cx)))),
                 )
             })
             .into_any_element()
@@ -84,24 +85,24 @@ impl QuillHub {
         let t = tokens(cx).clone();
         let p = self.prefs.clone();
         let describe = |a: Action| match a {
-            Action::EditPage => "Añadir, cambiar o quitar texto en una página que ya existe.",
-            Action::CreatePage => "Páginas nuevas, como una agenda o un resumen.",
-            Action::OrganizePages => "Renombrar, mover o cambiar el icono de una página.",
-            Action::Tasks => "Crear tareas, completarlas, cambiar su fecha o su prioridad.",
-            Action::Calendar => "Crear, cambiar o borrar eventos de los calendarios propios de la libreta. Los de cuentas, no.",
-            Action::Trash => "Mover páginas a la papelera o sacarlas de ella. Se pueden recuperar.",
-            Action::DeleteForever => "Vaciar la papelera o borrar una página sin papelera. No se puede deshacer.",
-            Action::Appearance => "Solo el tema, el color de acento y la letra de los títulos.",
+            Action::EditPage => folio_i18n::tr_static!("quillset-set-action-edit"),
+            Action::CreatePage => folio_i18n::tr_static!("quillset-set-action-create"),
+            Action::OrganizePages => folio_i18n::tr_static!("quillset-set-action-organize"),
+            Action::Tasks => folio_i18n::tr_static!("quillset-set-action-tasks"),
+            Action::Calendar => folio_i18n::tr_static!("quillset-set-action-calendar"),
+            Action::Trash => folio_i18n::tr_static!("quillset-set-action-trash"),
+            Action::DeleteForever => folio_i18n::tr_static!("quillset-set-action-delete"),
+            Action::Appearance => folio_i18n::tr_static!("quillset-set-action-appearance"),
         };
         let mut group = SettingsGroup::new().row(
-            SettingsRow::new("Leer la libreta")
-                .description("Páginas, tareas, reuniones, eventos y memoria.")
-                .control(fixed(&t, IconName::Eye, "Nunca pregunta")),
+            SettingsRow::new(tr!("quillset-set-read"))
+                .description(tr!("quillset-set-read-desc"))
+                .control(fixed(&t, IconName::Eye, tr!("quillset-set-never-asks"))),
         );
         for a in Action::ALL {
             let row = SettingsRow::new(a.label()).description(describe(a));
             let row = if !a.can_always() {
-                row.control(fixed(&t, IconName::Lock, "Pregunta siempre"))
+                row.control(fixed(&t, IconName::Lock, tr!("quillset-set-always-asks")))
             } else {
                 let rules = [Rule::Ask, Rule::Always, Rule::Never];
                 let sel = rules.iter().position(|r| *r == p.rule(a)).unwrap_or(0);
@@ -119,21 +120,21 @@ impl QuillHub {
             group = group.row(row);
         }
         group = group.row(
-            SettingsRow::new("Seguridad y ajustes de Quill")
-                .description("Bloqueo y cifrado de la libreta, contraseñas, claves, cuentas, y los ajustes de Quill (modelo, permisos, memoria y apps conectadas). Quill nunca los cambia: solo tú.")
-                .control(fixed(&t, IconName::Lock, "Solo tú")),
+            SettingsRow::new(tr!("quillset-set-security"))
+                .description(tr!("quillset-set-security-desc"))
+                .control(fixed(&t, IconName::Lock, tr!("quillset-set-only-you"))),
         );
         let changed = !p.rules.is_empty();
-        let reset = Button::new("quill-perm-reset", "Restablecer").sm().ghost().icon(IconName::Undo2).disabled(!changed).on_click(cx.listener(|this, _, _, cx| {
+        let reset = Button::new("quill-perm-reset", tr!("quillset-set-reset")).sm().ghost().icon(IconName::Undo2).disabled(!changed).on_click(cx.listener(|this, _, _, cx| {
             this.change_prefs(|p| p.rules.clear(), cx);
-            cx.emit(super::service::QuillEvent::Toast { message: "Permisos restablecidos: Quill preguntará antes de cada cambio.".into(), error: false });
+            cx.emit(super::service::QuillEvent::Toast { message: tr!("quillset-set-perm-reset"), error: false });
         }));
         div()
             .flex()
             .flex_col()
             .gap(t.space_4)
             .w_full()
-            .child(div().text_size(t.text_sm).text_color(t.text_muted).child("Leer nunca pregunta. Para cambiar algo, Quill te pregunta salvo que hayas dicho «Permitir siempre» a ese tipo de acción."))
+            .child(div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-set-perm-hint")))
             .child(group)
             .child(
                 div()
@@ -149,7 +150,7 @@ impl QuillHub {
                             .text_size(t.text_xs)
                             .text_color(t.text_faint)
                             .child(Icon::new(IconName::TriangleAlert).size(t.icon_xs).color(t.text_faint))
-                            .child("Lo que se pide después de que Quill lea una reunión se pregunta siempre, aunque diga «Siempre»."),
+                            .child(tr!("quillset-set-perm-meeting")),
                     )
                     .child(reset),
             )
@@ -185,7 +186,7 @@ impl QuillHub {
         }
         list = list.child(
             div().flex().pt(t.space_1).child(
-                Button::new("quill-set-add-conn", "Añadir conexión").sm().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.open_add_connection(cx))),
+                Button::new("quill-set-add-conn", tr!("quillset-set-add-conn")).sm().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.open_add_connection(cx))),
             ),
         );
         col = col.child(
@@ -193,7 +194,7 @@ impl QuillHub {
                 .flex()
                 .flex_col()
                 .gap(t.space_3)
-                .child(div().text_size(t.text_sm).text_color(t.text_muted).child("Cada conexión es un proveedor con su clave, su región o su dirección, y los modelos que quieras tener a mano. Cambias de modelo desde el chat; las preguntas que ya se están respondiendo siguen con el suyo."))
+                .child(div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-set-conns-desc")))
                 .child(list),
         );
 
@@ -203,18 +204,18 @@ impl QuillHub {
         if p.provider == Some(ProviderKind::Embedded) {
             let status = self.engine.status();
             let (s, loaded) = match &status {
-                EngineStatus::Off => ("Descargado de la memoria. Se carga con la primera pregunta.".to_string(), false),
-                EngineStatus::Loading { first: true, .. } => ("Preparando el modelo por primera vez…".to_string(), true),
-                EngineStatus::Loading { .. } => ("Cargando el modelo…".to_string(), true),
-                EngineStatus::Ready { .. } => (format!("En memoria. Se descarga solo tras {} sin preguntas.", super::engine_glue::idle_label()), true),
-                EngineStatus::Yielded => ("Descargado mientras se graba una reunión.".to_string(), false),
-                EngineStatus::Failed(e) => (format!("No arrancó: {e}"), false),
+                EngineStatus::Off => (tr!("quillset-set-engine-off"), false),
+                EngineStatus::Loading { first: true, .. } => (tr!("quillset-set-engine-first"), true),
+                EngineStatus::Loading { .. } => (tr!("quillset-set-engine-loading"), true),
+                EngineStatus::Ready { .. } => (tr!("quillset-set-engine-ready", idle = super::engine_glue::idle_label()), true),
+                EngineStatus::Yielded => (tr!("quillset-set-engine-yielded"), false),
+                EngineStatus::Failed(e) => (tr!("quillset-set-engine-failed", error = e.as_str()), false),
             };
             col = col.child(
                 SettingsGroup::new().row(
-                    SettingsRow::new("Motor de Folio en memoria")
+                    SettingsRow::new(tr!("quillset-set-engine-title"))
                         .description(s)
-                        .control(Button::new("quill-set-unload", "Descargar de la memoria").sm().ghost().disabled(!loaded).on_click(cx.listener(|this, _, _, cx| {
+                        .control(Button::new("quill-set-unload", tr!("quillset-set-unload")).sm().ghost().disabled(!loaded).on_click(cx.listener(|this, _, _, cx| {
                             this.engine.unload();
                             cx.notify();
                         }))),
@@ -226,17 +227,17 @@ impl QuillHub {
         let mut privacy = SettingsGroup::new();
         let consented: Vec<ProviderKind> = p.consent.iter().filter_map(|id| ProviderKind::from_id(id)).filter(|k| needs_consent(*k)).collect();
         if consented.is_empty() {
-            privacy = privacy.row(SettingsRow::new("Ningún proveedor en la nube tiene permiso").badge(crate::notebook_prefs::chip()).description("Antes de la primera pregunta a Mistral, OpenAI, Anthropic, Google, Meta o DeepSeek, Quill te dice qué enviará y te pide permiso."));
+            privacy = privacy.row(SettingsRow::new(tr!("quillset-set-no-consent")).badge(crate::notebook_prefs::chip()).description(tr!("quillset-set-no-consent-desc")));
         }
         for (i, k) in consented.into_iter().enumerate() {
             privacy = privacy.row(
-                SettingsRow::new(format!("{} puede recibir fragmentos de la libreta", k.label()))
+                SettingsRow::new(tr!("quillset-set-can-receive", name = k.label()))
                     .badge(crate::notebook_prefs::chip())
-                    .description("Tu pregunta, los fragmentos que Quill encuentre y parte de la página abierta. Si lo retiras, te lo preguntará otra vez.")
-                    .control(Button::new(("quill-set-revoke", i), "Retirar").sm().ghost().on_click(cx.listener(move |this, _, _, cx| this.revoke_consent(k, cx)))),
+                    .description(tr!("quillset-set-can-receive-desc"))
+                    .control(Button::new(("quill-set-revoke", i), tr!("quillset-set-withdraw")).sm().ghost().on_click(cx.listener(move |this, _, _, cx| this.revoke_consent(k, cx)))),
             );
         }
-        col = col.child(SettingsSection::new("Privacidad").child(privacy));
+        col = col.child(SettingsSection::new(tr!("quillset-set-privacy")).child(privacy));
         col.into_any_element()
     }
 
@@ -254,19 +255,19 @@ impl QuillHub {
         };
         let shown: Vec<String> = models.iter().map(|m| super::service::model_display(c.kind, m)).collect();
         let models_line = match (shown.len(), is_engine) {
-            (0, true) => "Ningún modelo descargado.".to_string(),
-            (0, false) => "Sin modelos.".to_string(),
+            (0, true) => tr!("quillset-set-no-model-downloaded"),
+            (0, false) => tr!("quillset-set-no-models"),
             (_, _) => shown.join(" · "),
         };
         let where_ = c.where_();
         let mut facts: Vec<String> = vec![c.kind.label().to_string()];
         match &where_ {
-            super::prefs::Where::Local => facts.push("en este equipo, nada sale de él".into()),
-            super::prefs::Where::Own(h) => facts.push(format!("va a {h}, una dirección tuya")),
+            super::prefs::Where::Local => facts.push(tr!("quillset-set-fact-local")),
+            super::prefs::Where::Own(h) => facts.push(tr!("quillset-set-fact-own", host = h.as_str())),
             w => {
                 let region = c.region_for().filter(|_| !c.kind.regions().is_empty());
                 facts.push(match region {
-                    Some(r) => format!("región {}", r.label()),
+                    Some(r) => tr!("quillset-set-fact-region", region = r.label()),
                     None => w.label().to_string(),
                 });
             }
@@ -274,21 +275,21 @@ impl QuillHub {
         if c.kind == ProviderKind::Copilot {
             facts.push(c.custom_url().map(|u| u.trim_start_matches("https://").to_string()).unwrap_or_else(|| "github.com".into()));
             // Ajustes › Quill › Herramientas externas › «Dejar que GitHub Copilot use herramientas»
-            facts.push(if self.prefs.copilot_tools { "con las herramientas de Quill (los cambios, con tus permisos)".into() } else { "solo preguntar, sin herramientas".into() });
+            facts.push(if self.prefs.copilot_tools { tr!("quillset-set-fact-tools") } else { tr!("quillset-set-fact-no-tools") });
         }
         if c.kind.needs_key() {
             facts.push(match keys::known(&c.id) {
-                Some(KeyPlace::Keyring) => "clave guardada".into(),
-                Some(KeyPlace::Session) => "clave solo en esta sesión".into(),
-                None => "sin clave".into(),
+                Some(KeyPlace::Keyring) => tr!("quillset-set-fact-key-saved"),
+                Some(KeyPlace::Session) => tr!("quillset-set-fact-key-session"),
+                None => tr!("quillset-set-fact-no-key"),
             });
         }
         let (cu, ce, cd) = (c.id.clone(), c.id.clone(), c.id.clone());
         let mut buttons = div().flex().flex_none().items_center().gap(t.space_1_5);
         if active.is_none() {
-            buttons = buttons.child(Button::new(SharedString::from(format!("quill-conn-use-{}", c.id)), "Usar").sm().on_click(cx.listener(move |this, _, _, cx| this.use_connection(&cu, cx))));
+            buttons = buttons.child(Button::new(SharedString::from(format!("quill-conn-use-{}", c.id)), tr!("quillset-set-use")).sm().on_click(cx.listener(move |this, _, _, cx| this.use_connection(&cu, cx))));
         }
-        buttons = buttons.child(Button::new(SharedString::from(format!("quill-conn-edit-{}", c.id)), "Cambiar…").sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
+        buttons = buttons.child(Button::new(SharedString::from(format!("quill-conn-edit-{}", c.id)), tr!("quillset-set-change")).sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
             if ce == ENGINE_ID {
                 this.setup = super::setup::Setup::start(Some(SetupPath::Engine), &this.prefs, None);
                 this.show_setup(cx);
@@ -298,7 +299,7 @@ impl QuillHub {
         })));
         if !is_engine {
             buttons = buttons.child(
-                IconButton::new(SharedString::from(format!("quill-conn-del-{}", c.id)), IconName::Trash2).sm().tooltip("Eliminar").on_click(cx.listener(move |this, _, _, cx| this.ask_delete_connection(&cd, cx))),
+                IconButton::new(SharedString::from(format!("quill-conn-del-{}", c.id)), IconName::Trash2).sm().tooltip(tr!("common-remove")).on_click(cx.listener(move |this, _, _, cx| this.ask_delete_connection(&cd, cx))),
             );
         }
         let on = active.is_some();
@@ -320,12 +321,12 @@ impl QuillHub {
                             .items_center()
                             .gap(t.space_2)
                             .child(div().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(c.display_name()))
-                            .children(on.then(|| fade_in(div().flex_none().child(StatusChip::new("En uso").tone(Tone::Accent).icon(IconName::Check)), replay_id(format!("quill-conn-on-{}", c.id), self.conns.active_epoch), t))),
+                            .children(on.then(|| fade_in(div().flex_none().child(StatusChip::new(tr!("quillset-set-in-use")).tone(Tone::Accent).icon(IconName::Check)), replay_id(format!("quill-conn-on-{}", c.id), self.conns.active_epoch), t))),
                     )
                     .child(div().text_size(t.text_xs).text_color(t.text_muted).child(facts.join(" · ")))
                     .child(div().text_size(t.text_xs).text_color(t.text_faint).child(match active {
-                        Some(a) if !a.model.is_empty() => format!("Modelos: {models_line} · en uso: {}", super::service::model_display(c.kind, &a.model)),
-                        _ => format!("Modelos: {models_line}"),
+                        Some(a) if !a.model.is_empty() => tr!("quillset-set-models-in-use", models = models_line.as_str(), model = super::service::model_display(c.kind, &a.model)),
+                        _ => tr!("quillset-set-models", models = models_line.as_str()),
                     })),
             )
             .child(buttons);
@@ -347,7 +348,7 @@ impl QuillHub {
                 card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child(n));
             }
         } else if c.kind.needs_key() {
-            card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Con una dirección propia, Folio no sabe dónde se procesa."));
+            card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-set-own-address")));
         }
         // context.rs: «Contexto», the level of a local model (mockup `contexto.html`, frame 3)
         let ctx_model = active.map(|a| a.model.clone()).filter(|m| !m.is_empty()).or_else(|| models.first().cloned()).unwrap_or_default();
@@ -385,21 +386,21 @@ impl QuillHub {
         // -- the index
         let ix = &self.index;
         let ix_desc = if self.nb.is_none() {
-            "Abre una libreta para ver su índice.".to_string()
+            tr!("quillset-set-index-no-nb")
         } else if !p.enabled {
-            "Con Quill apagado no se indexa.".to_string()
+            tr!("quillset-set-index-off")
         } else if let Some(e) = &ix.error {
             e.clone()
         } else if ix.paused {
-            format!("{} fragmentos. En pausa mientras se graba una reunión.", ix.chunks)
+            tr!("quillset-set-index-paused", count = ix.chunks)
         } else if ix.pending > 0 {
-            format!("{} fragmentos · faltan {} elementos por leer.", ix.chunks, ix.pending)
+            tr!("quillset-set-index-pending", count = ix.chunks, pending = ix.pending)
         } else {
-            format!("{} fragmentos, al día. Se hace en este equipo y se guarda dentro de la libreta.", ix.chunks)
+            tr!("quillset-set-index-done", count = ix.chunks)
         };
-        let badge = if ix.running && !ix.paused { Some(StatusChip::new("Indexando").tone(Tone::Accent).icon(IconName::LoaderCircle)) } else { None };
-        let mut ix_row = SettingsRow::new("Índice de la libreta").description(ix_desc).control(
-            Button::new("quill-set-rebuild", "Reconstruir")
+        let badge = if ix.running && !ix.paused { Some(StatusChip::new(tr!("quillset-set-indexing")).tone(Tone::Accent).icon(IconName::LoaderCircle)) } else { None };
+        let mut ix_row = SettingsRow::new(tr!("quillset-set-index")).description(ix_desc).control(
+            Button::new("quill-set-rebuild", tr!("quillset-set-rebuild"))
                 .sm()
                 .ghost()
                 .icon(IconName::RefreshCw)
@@ -412,15 +413,15 @@ impl QuillHub {
         let h = hub.clone();
         let emb_desc = if p.local_embeddings {
             if ix.vectors > 0 {
-                format!("Encuentra notas por lo que dicen, no solo por las palabras exactas. {} fragmentos ya se pueden buscar así.", ix.vectors)
+                tr!("quillset-set-semantic-ready", count = ix.vectors)
             } else {
-                "Encuentra notas por lo que dicen, no solo por las palabras exactas. Necesita el modelo de búsqueda descargado y un equipo que pueda; si no, Quill busca por palabras.".to_string()
+                tr!("quillset-set-semantic-needs")
             }
         } else {
-            "Apagada: Quill busca solo por palabras.".to_string()
+            tr!("quillset-set-semantic-off")
         };
         let mut ix_group = SettingsGroup::new().row(ix_row).row(
-            SettingsRow::new("Búsqueda por significado en este equipo")
+            SettingsRow::new(tr!("quillset-set-semantic"))
                 .description(emb_desc)
                 .control(Switch::new("quill-set-emb", p.local_embeddings).on_change(move |on, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.local_embeddings = on, cx)))),
         );
@@ -431,10 +432,10 @@ impl QuillHub {
         {
             let id = e.id.clone();
             ix_group = ix_group.row(
-                SettingsRow::new(format!("Falta el modelo de búsqueda ({})", e.name))
-                    .description(format!("{} · se descarga una vez y vale para todas las libretas. Sin él, Quill busca por palabras.", crate::meeting_models::size_label(e.bytes)))
+                SettingsRow::new(tr!("quillset-set-emb-missing", name = e.name.as_str()))
+                    .description(tr!("quillset-set-emb-missing-desc", size = crate::meeting_models::size_label(e.bytes)))
                     .control(
-                        Button::new("quill-set-emb-dl", format!("Descargar ({})", crate::meeting_models::size_label(e.bytes)))
+                        Button::new("quill-set-emb-dl", tr!("quillset-set-download", size = crate::meeting_models::size_label(e.bytes)))
                             .sm()
                             .primary()
                             .icon(IconName::Download)
@@ -457,29 +458,29 @@ impl QuillHub {
             let size = crate::meeting_models::size_label(m.bytes);
             let desc = match &st {
                 DlView::Ready => format!("{size} · {}", m.note),
-                DlView::Downloading(a, b) => format!("Descargando: {} de {}", crate::meeting_models::size_label(*a), crate::meeting_models::size_label(*b)),
-                DlView::Verifying => "Comprobando el archivo…".into(),
-                DlView::Paused(a, b) => format!("Descarga en pausa: {} de {}", crate::meeting_models::size_label(*a), crate::meeting_models::size_label(*b)),
-                DlView::DiskLow { need_mb, free_mb } => format!("No hay espacio: hacen falta {need_mb} MB y quedan {free_mb} MB."),
-                DlView::Failed(e) => format!("La descarga falló: {e}"),
+                DlView::Downloading(a, b) => tr!("quillset-set-downloading", done = crate::meeting_models::size_label(*a), total = crate::meeting_models::size_label(*b)),
+                DlView::Verifying => tr!("quillset-set-verifying"),
+                DlView::Paused(a, b) => tr!("quillset-set-download-paused", done = crate::meeting_models::size_label(*a), total = crate::meeting_models::size_label(*b)),
+                DlView::DiskLow { need_mb, free_mb } => tr!("quillset-set-disk-low", need = *need_mb, free = *free_mb),
+                DlView::Failed(e) => tr!("quillset-set-download-failed", error = e.as_str()),
                 DlView::Missing => String::new(),
             };
             let id = m.id.clone();
             let id2 = m.id.clone();
             let mut ctl = div().flex().gap(t.space_2);
             if matches!(st, DlView::Paused(..) | DlView::Failed(_)) {
-                ctl = ctl.child(Button::new(("quill-set-resume", i), "Reanudar").sm().on_click(cx.listener(move |this, _, _, cx| this.setup_download(id2.clone(), cx))));
+                ctl = ctl.child(Button::new(("quill-set-resume", i), tr!("quillset-set-resume")).sm().on_click(cx.listener(move |this, _, _, cx| this.setup_download(id2.clone(), cx))));
             }
             if matches!(st, DlView::Downloading(..)) {
-                ctl = ctl.child(Button::new(("quill-set-pause", i), "Pausar").sm().ghost().on_click(cx.listener(|this, _, _, cx| this.setup_pause(cx))));
+                ctl = ctl.child(Button::new(("quill-set-pause", i), tr!("quillset-set-pause")).sm().ghost().on_click(cx.listener(|this, _, _, cx| this.setup_pause(cx))));
             }
-            ctl = ctl.child(Button::new(("quill-set-del", i), "Borrar").sm().ghost().icon(IconName::Trash2).on_click(cx.listener(move |this, _, _, cx| {
+            ctl = ctl.child(Button::new(("quill-set-del", i), tr!("common-delete")).sm().ghost().icon(IconName::Trash2).on_click(cx.listener(move |this, _, _, cx| {
                 let id = id.clone();
                 if this.prefs.model_for(ProviderKind::Embedded) == id {
                     this.engine.unload();
                 }
                 match engine_impl::delete(&id) {
-                    Ok(()) => cx.emit(super::service::QuillEvent::Toast { message: "Modelo borrado del equipo.".into(), error: false }),
+                    Ok(()) => cx.emit(super::service::QuillEvent::Toast { message: tr!("quillset-set-model-deleted"), error: false }),
                     Err(e) => cx.emit(super::service::QuillEvent::Toast { message: e, error: true }),
                 }
                 cx.notify();
@@ -490,14 +491,14 @@ impl QuillHub {
                 row = row.below(ProgressBar::new(f).animated(("quill-set-prog", i)));
             }
             if m.embedding {
-                row = row.badge(StatusChip::new("Búsqueda").tone(Tone::Neutral));
+                row = row.badge(StatusChip::new(tr!("quillset-set-search-badge")).tone(Tone::Neutral));
             }
             models = models.row(row);
         }
         if !any {
-            models = models.row(SettingsRow::new("Ningún modelo descargado").description("Los modelos del motor de Folio se guardan fuera de las libretas y valen para todas."));
+            models = models.row(SettingsRow::new(tr!("quillset-set-none-downloaded")).description(tr!("quillset-set-none-downloaded-desc")));
         }
-        col = col.child(SettingsSection::new("Modelos en este equipo").child(models));
+        col = col.child(SettingsSection::new(tr!("quillset-set-models-section")).child(models));
         // Hugging Face or the organisation's mirror, and «Importar desde un fichero» (shared with Reuniones)
         if super::engine_glue::models_dir().is_some() {
             col = col.child(crate::model_source_ui::section(cx));
@@ -507,7 +508,7 @@ impl QuillHub {
 }
 
 /// A fixed value instead of a control («Nunca pregunta», «Pregunta siempre», «Solo tú»).
-fn fixed(t: &folio_ui::Tokens, icon: IconName, label: &'static str) -> AnyElement {
+fn fixed(t: &folio_ui::Tokens, icon: IconName, label: String) -> AnyElement {
     div()
         .flex()
         .items_center()

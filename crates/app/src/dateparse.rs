@@ -1060,6 +1060,14 @@ mod tests {
     }
 
     #[test]
+    fn english_friday_at_time_and_tomorrow() {
+        let r = p("Send report Friday at 17:00");
+        assert_eq!(r.title, "Send report");
+        assert_eq!(r.due().as_deref(), Some("2026-12-11T17:00"));
+        assert_eq!(p("Call Ana tomorrow").due_day, p("Llamar a Ana mañana").due_day);
+    }
+
+    #[test]
     fn everything_at_once() {
         let r = p("Entregar informe el viernes a las 17:00 p1 #trabajo en progreso");
         assert_eq!(r.title, "Entregar informe");

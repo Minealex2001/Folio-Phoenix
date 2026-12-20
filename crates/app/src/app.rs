@@ -135,7 +135,7 @@ pub struct SidebarRow {
 
 impl SidebarRow {
     pub fn display_title(&self) -> SharedString {
-        if self.title.trim().is_empty() { "Sin título".into() } else { self.title.clone() }
+        if self.title.trim().is_empty() { folio_i18n::tr!("common-untitled").into() } else { self.title.clone() }
     }
 }
 
@@ -414,7 +414,7 @@ impl FolioApp {
                 let tone = if *error { folio_ui::overlays::ToastTone::Danger } else { folio_ui::overlays::ToastTone::Neutral };
                 let action = open.clone().map(|id| {
                     let f: crate::toasts::ToastFn = std::rc::Rc::new(move |this: &mut FolioApp, cx: &mut Context<FolioApp>| this.go_to(&id, Dest::Current, None, false, cx));
-                    ("Abrir", f)
+                    (folio_i18n::tr_static!("common-open"), f)
                 });
                 this.toast(message.clone(), tone, action, cx);
             }
@@ -423,7 +423,7 @@ impl FolioApp {
                 let unlock: crate::toasts::ToastFn = Rc::new(|this: &mut FolioApp, cx: &mut Context<FolioApp>| {
                     this.page.update(cx, |p, cx| p.set_locked(false, cx));
                 });
-                this.toast("Página bloqueada", folio_ui::overlays::ToastTone::Neutral, Some(("Desbloquear", unlock)), cx);
+                this.toast(folio_i18n::tr!("shell-app-page-locked"), folio_ui::overlays::ToastTone::Neutral, Some((folio_i18n::tr_static!("shell-app-unlock"), unlock)), cx);
             }
             PageEvent::BenchFrame => {
                 // Round 1 is the cold open (fonts, glyphs); later rounds reopen
@@ -443,7 +443,8 @@ impl FolioApp {
                     this.meet_page_retitled(page_id, &old, title, cx);
                 }
                 this.push_directory(cx);
-                let shown = if title.trim().is_empty() { "Sin título" } else { title.as_str() };
+                let untitled = folio_i18n::tr!("common-untitled");
+                let shown = if title.trim().is_empty() { untitled.as_str() } else { title.as_str() };
                 this.tabs.rename(page_id, shown);
                 cx.notify();
             }
@@ -598,15 +599,11 @@ impl FolioApp {
             return;
         }
         crate::diag::info("crash: error report offered", &[("count", live.len().into()), ("report", crate::diag::text(&last.id))]);
-        let message = if live.len() == 1 {
-            "Folio ha tenido un error, pero sigue abierto.".to_string()
-        } else {
-            format!("Folio ha tenido {} errores, pero sigue abierto.", live.len())
-        };
+        let message = folio_i18n::tr!("shell-app-errors-notice", count = live.len());
         let open: crate::toasts::ToastFn = std::rc::Rc::new(move |this: &mut FolioApp, cx: &mut Context<FolioApp>| {
             this.show_crash_report(last.clone(), true, cx);
         });
-        self.toast(message, folio_ui::overlays::ToastTone::Danger, Some(("Ver informe", open)), cx);
+        self.toast(message, folio_ui::overlays::ToastTone::Danger, Some((folio_i18n::tr_static!("shell-app-view-report"), open)), cx);
     }
 
     /// The report dialog (`live`: Folio is still running, as opposed to the start after a crash).
@@ -706,8 +703,8 @@ impl FolioApp {
     pub(crate) fn start_notebook(&mut self, startup: Startup, cx: &mut Context<Self>) {
         // Opening a notebook (unlocking this one, or another) ends the locked calendar's snapshot.
         self.drop_snapshot(cx);
-        self.sidebar_message = Some(("Abriendo la libreta…".into(), false));
-        self.page.update(cx, |p, cx| p.set_empty("Abriendo la libreta…", cx));
+        self.sidebar_message = Some((folio_i18n::tr!("shell-app-opening").into(), false));
+        self.page.update(cx, |p, cx| p.set_empty(folio_i18n::tr!("shell-app-opening"), cx));
         self._startup_task = Some(cx.spawn(async move |this, cx| {
             // An encrypted notebook comes back as a "needs password" outcome (the unlock screen), never as a failure.
             let opened = cx.background_spawn(async move { crate::lock::open_guarded(&startup) }).await;
@@ -741,7 +738,7 @@ impl FolioApp {
                 self.rows_changed();
                 self.push_directory(cx);
                 self.sidebar_message =
-                    if self.rows.is_empty() { Some((format!("Aún no hay páginas. Pulsa {}", crate::wording::shortcut("Mod+N")).into(), false)) } else { None };
+                    if self.rows.is_empty() { Some((folio_i18n::tr!("shell-app-no-pages", shortcut = crate::wording::shortcut("Mod+N")).into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
                 self.notebook_prefs_opened(&n.info.db, n.notebook_prefs.as_deref(), cx);
                 self.backup_notebook_opened(cx);
@@ -759,14 +756,14 @@ impl FolioApp {
                 if let Some(open) = n.panel_open {
                     self.panel = Presence::new(open);
                 }
-                self.page.update(cx, |p, cx| p.set_empty("Selecciona una página", cx));
+                self.page.update(cx, |p, cx| p.set_empty(folio_i18n::tr!("shell-app-select-page"), cx));
                 if self.open_largest {
                     match n.largest_page.and_then(|id| self.rows.iter().position(|r| r.id == id)) {
                         Some(ix) => {
                             let id = self.rows[ix].id.clone();
                             self.go_to(&id, Dest::Current, None, false, cx);
                         }
-                        None => self.page.update(cx, |p, cx| p.set_empty("Ninguna página tiene bloques", cx)),
+                        None => self.page.update(cx, |p, cx| p.set_empty(folio_i18n::tr!("shell-app-no-blocks"), cx)),
                     }
                 } else if let Some(first) = self.rows.iter().find(|r| !r.folder) {
                     let id = first.id.clone();
@@ -1103,7 +1100,7 @@ impl FolioApp {
         self.load_task = None;
         self.page.update(cx, |p, cx| {
             p.set_loading("".into(), None, None, cx);
-            p.set_empty("Selecciona una página", cx);
+            p.set_empty(folio_i18n::tr!("shell-app-select-page"), cx);
         });
         cx.notify();
     }
@@ -1156,7 +1153,7 @@ impl FolioApp {
             let elapsed = t0.elapsed();
             page.update(cx, |p, cx| match result {
                 Ok(blocks) => p.set_blocks(blocks, elapsed, cx),
-                Err(e) => p.set_error(format!("No se pudo cargar esta página: {e}"), cx),
+                Err(e) => p.set_error(folio_i18n::tr!("shell-app-page-load-failed", error = e.to_string()), cx),
             });
         }));
         self.nav_note(cx);
@@ -1198,7 +1195,7 @@ impl FolioApp {
                         }
                         this.screens_dirty(cx);
                         this.sidebar_message = if this.rows.is_empty() {
-                            Some((format!("Aún no hay páginas. Pulsa {}", crate::wording::shortcut("Mod+N")).into(), false))
+                            Some((folio_i18n::tr!("shell-app-no-pages", shortcut = crate::wording::shortcut("Mod+N")).into(), false))
                         } else {
                             None
                         };
@@ -1212,7 +1209,7 @@ impl FolioApp {
                         }
                         this.refresh_trash_count(cx);
                     }
-                    Err(e) => this.sidebar_message = Some((format!("No se pudo leer la lista de páginas: {e}").into(), true)),
+                    Err(e) => this.sidebar_message = Some((folio_i18n::tr!("shell-app-tree-failed", error = e.to_string()).into(), true)),
                 }
                 cx.notify();
             })
@@ -1234,8 +1231,8 @@ impl FolioApp {
                     }
                     this.reload_tree(Some(OpenAfter { id: meta.id, dest, block: None, edit_title: true }), cx)
                 }
-                Ok(Err(e)) => this.sidebar_message = Some((format!("No se pudo crear la página: {e}").into(), true)),
-                Err(_) => this.sidebar_message = Some(("No se pudo crear la página: tiempo agotado".into(), true)),
+                Ok(Err(e)) => this.sidebar_message = Some((folio_i18n::tr!("shell-app-page-create-failed", error = e.to_string()).into(), true)),
+                Err(_) => this.sidebar_message = Some((folio_i18n::tr!("shell-app-page-create-timeout").into(), true)),
             })
             .ok();
         }));
@@ -1295,8 +1292,8 @@ impl FolioApp {
                     }
                     this.reload_tree(None, cx);
                 }
-                Ok(Err(e)) => this.sidebar_message = Some((format!("No se pudo mover a la papelera: {e}").into(), true)),
-                Err(_) => this.sidebar_message = Some(("No se pudo mover a la papelera: tiempo agotado".into(), true)),
+                Ok(Err(e)) => this.sidebar_message = Some((folio_i18n::tr!("shell-app-trash-failed", error = e.to_string()).into(), true)),
+                Err(_) => this.sidebar_message = Some((folio_i18n::tr!("shell-app-trash-timeout").into(), true)),
             })
             .ok();
         }));

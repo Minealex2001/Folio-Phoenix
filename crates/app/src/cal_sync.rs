@@ -7,6 +7,7 @@
 //! there, which are sent at once. One sync per calendar at a time (a second one waits in
 //! `cal_accounts`).
 
+use folio_i18n::tr;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -196,13 +197,13 @@ impl CalSync {
                     if list.is_empty() {
                         this.batch = None;
                         let message = if matches!(which, Which::One(_)) {
-                            "Ese calendario ya no existe"
+                            tr!("cal-sync-gone")
                         } else {
-                            "No hay cuentas ni suscripciones que sincronizar"
+                            tr!("cal-sync-nothing")
                         };
                         cx.emit(CalSyncEvent::Report {
                             ok: false,
-                            message: message.into(),
+                            message: message,
                         });
                         cx.notify();
                         return;
@@ -279,26 +280,26 @@ fn report(b: &Batch) -> CalSyncEvent {
     match (&b.single, b.failed.first()) {
         (Some(name), None) => CalSyncEvent::Report {
             ok: true,
-            message: format!("«{name}» actualizado"),
+            message: tr!("cal-sync-updated", name = name.as_str()),
         },
         (_, Some((name, why))) if b.single.is_some() => CalSyncEvent::Report {
             ok: false,
-            message: format!("«{name}»: {why}"),
+            message: tr!("cal-sync-one-failed", name = name.as_str(), why = why.as_str()),
         },
         (None, None) => CalSyncEvent::Report {
             ok: true,
-            message: "Calendarios al día".into(),
+            message: tr!("cal-sync-up-to-date"),
         },
         (_, Some((name, why))) => {
             let more = b.failed.len() - 1;
             let tail = match more {
                 0 => String::new(),
-                1 => " (y otro más)".into(),
-                n => format!(" (y {n} más)"),
+                1 => format!(" {}", tr!("cal-sync-and-one")),
+                n => format!(" {}", tr!("cal-sync-and-more", n = n)),
             };
             CalSyncEvent::Report {
                 ok: false,
-                message: format!("No se pudo sincronizar «{name}»: {why}{tail}"),
+                message: tr!("cal-sync-failed", name = name.as_str(), why = why.as_str(), tail = tail.as_str()),
             }
         }
     }
@@ -348,7 +349,7 @@ mod tests {
                 failed: vec![],
                 single: None
             }),
-            (true, "Calendarios al día".into())
+            (true, tr!("cal-sync-up-to-date"))
         );
         assert_eq!(
             msg(Batch {

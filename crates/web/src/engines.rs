@@ -22,17 +22,17 @@ impl Group {
 
     pub fn label(self) -> &'static str {
         match self {
-            Group::Europe => "Europeos",
-            Group::Private => "Privados",
-            Group::General => "Generales",
+            Group::Europe => folio_i18n::tr_static!("net-web-group-label-europe"),
+            Group::Private => folio_i18n::tr_static!("net-web-group-label-private"),
+            Group::General => folio_i18n::tr_static!("net-web-group-label-general"),
         }
     }
 
     pub fn hint(self) -> &'static str {
         match self {
-            Group::Europe => "Con sede y servidores en Europa.",
-            Group::Private => "No guardan quién busca qué, o van en tu propio servidor.",
-            Group::General => "Pensados para asistentes: devuelven más texto de cada página.",
+            Group::Europe => folio_i18n::tr_static!("net-web-group-hint-europe"),
+            Group::Private => folio_i18n::tr_static!("net-web-group-hint-private"),
+            Group::General => folio_i18n::tr_static!("net-web-group-hint-general"),
         }
     }
 }
@@ -98,7 +98,7 @@ impl Engine {
     /// Name shown in Ajustes and in «Buscó en la web con …».
     pub fn name(self) -> &'static str {
         match self {
-            Engine::Staan => "Qwant y Ecosia (Staan)",
+            Engine::Staan => folio_i18n::tr_static!("net-web-name-staan"),
             Engine::Mojeek => "Mojeek",
             Engine::Linkup => "Linkup",
             Engine::Brave => "Brave Search",
@@ -122,12 +122,12 @@ impl Engine {
     /// Where it is run from, for the line under its name (empty: not confirmed, say nothing).
     pub fn country(self) -> &'static str {
         match self {
-            Engine::Staan => "Francia y Alemania",
-            Engine::Mojeek => "Reino Unido",
+            Engine::Staan => folio_i18n::tr_static!("net-web-country-france-germany"),
+            Engine::Mojeek => folio_i18n::tr_static!("net-web-country-uk"),
             // Its legal pages could not be read to confirm where it is run from.
             Engine::Linkup => "",
-            Engine::Searxng => "Tu servidor",
-            Engine::Brave | Engine::Kagi | Engine::Tavily | Engine::Exa | Engine::Perplexity | Engine::You => "Estados Unidos",
+            Engine::Searxng => folio_i18n::tr_static!("net-web-country-yours"),
+            Engine::Brave | Engine::Kagi | Engine::Tavily | Engine::Exa | Engine::Perplexity | Engine::You => folio_i18n::tr_static!("net-web-country-us"),
         }
     }
 
@@ -143,16 +143,16 @@ impl Engine {
     /// One short line on what it is (Spanish).
     pub fn blurb(self) -> &'static str {
         match self {
-            Engine::Staan => "El índice europeo de Qwant y Ecosia. Por ahora, mejor en francés, inglés y alemán.",
-            Engine::Mojeek => "Índice propio, sin rastreo.",
-            Engine::Linkup => "Búsqueda para asistentes.",
-            Engine::Brave => "Índice propio, sin rastreo.",
-            Engine::Kagi => "De pago, sin anuncios ni rastreo.",
-            Engine::Searxng => "Metabuscador en tu propio servidor. Necesita el formato JSON activado.",
-            Engine::Tavily => "Búsqueda pensada para asistentes.",
-            Engine::Exa => "Búsqueda por significado.",
-            Engine::Perplexity => "La búsqueda de Perplexity, sin su respuesta.",
-            Engine::You => "Búsqueda con fragmentos largos.",
+            Engine::Staan => folio_i18n::tr_static!("net-web-blurb-staan"),
+            Engine::Mojeek => folio_i18n::tr_static!("net-web-blurb-own-index"),
+            Engine::Linkup => folio_i18n::tr_static!("net-web-blurb-linkup"),
+            Engine::Brave => folio_i18n::tr_static!("net-web-blurb-own-index"),
+            Engine::Kagi => folio_i18n::tr_static!("net-web-blurb-kagi"),
+            Engine::Searxng => folio_i18n::tr_static!("net-web-blurb-searxng"),
+            Engine::Tavily => folio_i18n::tr_static!("net-web-blurb-tavily"),
+            Engine::Exa => folio_i18n::tr_static!("net-web-blurb-exa"),
+            Engine::Perplexity => folio_i18n::tr_static!("net-web-blurb-perplexity"),
+            Engine::You => folio_i18n::tr_static!("net-web-blurb-you"),
         }
     }
 
@@ -216,11 +216,11 @@ impl BrowserSection {
 
     pub fn label(self) -> &'static str {
         match self {
-            BrowserSection::Recommended => "Recomendados",
-            BrowserSection::Privacy => "Privacidad",
-            BrowserSection::Europe => "Europa",
-            BrowserSection::Regional => "Regionales",
-            BrowserSection::Ai => "Con IA",
+            BrowserSection::Recommended => folio_i18n::tr_static!("net-web-section-recommended"),
+            BrowserSection::Privacy => folio_i18n::tr_static!("net-web-section-privacy"),
+            BrowserSection::Europe => folio_i18n::tr_static!("net-web-section-europe"),
+            BrowserSection::Regional => folio_i18n::tr_static!("net-web-section-regional"),
+            BrowserSection::Ai => folio_i18n::tr_static!("net-web-section-ai"),
         }
     }
 
@@ -260,16 +260,16 @@ pub enum Tag {
 impl Tag {
     pub fn label(self) -> &'static str {
         match self {
-            Tag::OwnIndex => "Índice propio",
-            Tag::UsesBing => "Usa Bing",
-            Tag::UsesGoogle => "Usa Google",
-            Tag::UsesBrave => "Usa Brave",
-            Tag::Meta => "Metabuscador",
-            Tag::Europe => "Europeo",
-            Tag::Private => "Privado",
-            Tag::Paid => "De pago",
-            Tag::Regional => "Regional",
-            Tag::Ai => "Responde con IA",
+            Tag::OwnIndex => folio_i18n::tr_static!("net-web-tag-own-index"),
+            Tag::UsesBing => folio_i18n::tr_static!("net-web-tag-uses-bing"),
+            Tag::UsesGoogle => folio_i18n::tr_static!("net-web-tag-uses-google"),
+            Tag::UsesBrave => folio_i18n::tr_static!("net-web-tag-uses-brave"),
+            Tag::Meta => folio_i18n::tr_static!("net-web-tag-meta"),
+            Tag::Europe => folio_i18n::tr_static!("net-web-tag-europe"),
+            Tag::Private => folio_i18n::tr_static!("net-web-tag-private"),
+            Tag::Paid => folio_i18n::tr_static!("net-web-tag-paid"),
+            Tag::Regional => folio_i18n::tr_static!("net-web-tag-regional"),
+            Tag::Ai => folio_i18n::tr_static!("net-web-tag-ai"),
         }
     }
 }
@@ -411,32 +411,32 @@ impl BrowserEngine {
     /// Country and one short line, for the small text under the name.
     pub fn note(self) -> &'static str {
         match self {
-            BrowserEngine::Qwant => "Francia · Sin perfiles de usuario.",
-            BrowserEngine::Mojeek => "Reino Unido · El más independiente: no depende de Google ni de Bing.",
-            BrowserEngine::Brave => "Estados Unidos · Índice propio, sin perfiles.",
-            BrowserEngine::DuckDuckGo => "Estados Unidos · Sin historial; la mayoría de resultados, de Bing.",
-            BrowserEngine::Startpage => "Países Bajos · Resultados de Google sin enviarle quién eres.",
-            BrowserEngine::Ecosia => "Alemania · Planta árboles; muchas búsquedas pasan por Bing o Google.",
-            BrowserEngine::Google => "Estados Unidos · Índice propio, con perfil publicitario.",
-            BrowserEngine::Bing => "Estados Unidos · Índice propio de Microsoft, con perfil.",
-            BrowserEngine::Good => "Alemania · Sin perfiles; usa el índice de Brave.",
-            BrowserEngine::MetaGer => "Alemania · Metabuscador privado.",
-            BrowserEngine::Swisscows => "Suiza · Privado y familiar; fuera del alemán, sobre todo Bing.",
-            BrowserEngine::Kagi => "Estados Unidos · Sin publicidad.",
-            BrowserEngine::Marginalia => "Suecia · Índice propio de la web pequeña e independiente.",
-            BrowserEngine::Searxng => "Tu servidor · Metabuscador que alojas tú.",
-            BrowserEngine::Lilo => "Francia · Metabuscador solidario, sobre Qwant.",
-            BrowserEngine::Seznam => "Chequia · Índice propio, sobre todo en checo.",
-            BrowserEngine::Yandex => "Rusia · Índice propio; no es una opción privada.",
-            BrowserEngine::Baidu => "China · Índice propio; no es una opción privada.",
-            BrowserEngine::Naver => "Corea del Sur · Índice propio, en coreano.",
-            BrowserEngine::CocCoc => "Vietnam · Índice propio, en vietnamita.",
-            BrowserEngine::Yahoo => "Estados Unidos · Resultados de Bing.",
-            BrowserEngine::PerplexityAi => "Estados Unidos · Responde con IA y cita fuentes.",
-            BrowserEngine::ChatGpt => "Estados Unidos · La búsqueda de ChatGPT, de OpenAI.",
-            BrowserEngine::YouAi => "Estados Unidos · Respuestas con IA y enlaces.",
-            BrowserEngine::Phind => "Estados Unidos · Respuestas con IA para programar.",
-            BrowserEngine::CopilotSearch => "Estados Unidos · Respuestas con IA sobre Bing.",
+            BrowserEngine::Qwant => folio_i18n::tr_static!("net-web-note-qwant"),
+            BrowserEngine::Mojeek => folio_i18n::tr_static!("net-web-note-mojeek"),
+            BrowserEngine::Brave => folio_i18n::tr_static!("net-web-note-brave"),
+            BrowserEngine::DuckDuckGo => folio_i18n::tr_static!("net-web-note-duck-duck-go"),
+            BrowserEngine::Startpage => folio_i18n::tr_static!("net-web-note-startpage"),
+            BrowserEngine::Ecosia => folio_i18n::tr_static!("net-web-note-ecosia"),
+            BrowserEngine::Google => folio_i18n::tr_static!("net-web-note-google"),
+            BrowserEngine::Bing => folio_i18n::tr_static!("net-web-note-bing"),
+            BrowserEngine::Good => folio_i18n::tr_static!("net-web-note-good"),
+            BrowserEngine::MetaGer => folio_i18n::tr_static!("net-web-note-meta-ger"),
+            BrowserEngine::Swisscows => folio_i18n::tr_static!("net-web-note-swisscows"),
+            BrowserEngine::Kagi => folio_i18n::tr_static!("net-web-note-kagi"),
+            BrowserEngine::Marginalia => folio_i18n::tr_static!("net-web-note-marginalia"),
+            BrowserEngine::Searxng => folio_i18n::tr_static!("net-web-note-searxng"),
+            BrowserEngine::Lilo => folio_i18n::tr_static!("net-web-note-lilo"),
+            BrowserEngine::Seznam => folio_i18n::tr_static!("net-web-note-seznam"),
+            BrowserEngine::Yandex => folio_i18n::tr_static!("net-web-note-yandex"),
+            BrowserEngine::Baidu => folio_i18n::tr_static!("net-web-note-baidu"),
+            BrowserEngine::Naver => folio_i18n::tr_static!("net-web-note-naver"),
+            BrowserEngine::CocCoc => folio_i18n::tr_static!("net-web-note-coc-coc"),
+            BrowserEngine::Yahoo => folio_i18n::tr_static!("net-web-note-yahoo"),
+            BrowserEngine::PerplexityAi => folio_i18n::tr_static!("net-web-note-perplexity-ai"),
+            BrowserEngine::ChatGpt => folio_i18n::tr_static!("net-web-note-chat-gpt"),
+            BrowserEngine::YouAi => folio_i18n::tr_static!("net-web-note-you-ai"),
+            BrowserEngine::Phind => folio_i18n::tr_static!("net-web-note-phind"),
+            BrowserEngine::CopilotSearch => folio_i18n::tr_static!("net-web-note-copilot-search"),
         }
     }
 
@@ -525,6 +525,11 @@ impl BrowserEngine {
         u.query_pairs_mut().append_pair(param, query.trim());
         Some(u.into())
     }
+}
+
+/// The same line in the interface language (use this one on screen; the constant is the Spanish reference).
+pub fn not_offered() -> &'static str {
+    folio_i18n::tr_static!("net-web-not-offered")
 }
 
 /// Engines people may look for and can't have, with the reason (one line in Ajustes).

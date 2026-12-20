@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 
+use folio_i18n::tr;
 use folio_llm::{CancelToken, ToolCall, ToolSpec};
 use folio_quill::agent::ToolOutcome;
 use folio_quill::tools::Taint;
@@ -79,7 +80,7 @@ pub fn key_entry(e: Engine) -> String {
 pub fn save_key(e: Engine, key: &str) -> Result<super::keys::KeyPlace, String> {
     let key = key.trim();
     if key.is_empty() {
-        return Err("La clave está vacía.".into());
+        return Err(tr!("quillset-webtool-empty-key"));
     }
     let r = super::keys::put_named(&key_entry(e), key);
     crate::diag::info("quill: web: engine key saved", &[("engine", e.id().into()), ("ok", r.is_ok().into())]);
@@ -154,7 +155,7 @@ impl WebTurn {
     /// Run `buscar_web` or `leer_web`. `used` hears every search sent and page downloaded.
     pub fn call(&mut self, call: &ToolCall, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
         if !self.on {
-            return ToolOutcome::error("La web está apagada en Ajustes › Quill › Web.");
+            return ToolOutcome::error(tr!("quillset-webtool-off"));
         }
         let args = match folio_quill::agent::object_args(call) {
             Ok(a) => a.clone(),
@@ -164,7 +165,7 @@ impl WebTurn {
         let out = match call.name.as_str() {
             T_LEER_WEB => self.read(&args, cancel, used),
             T_BUSCAR_WEB => self.search(&args, cancel, used),
-            _ => ToolOutcome::error(format!("No existe la herramienta «{}».", call.name)),
+            _ => ToolOutcome::error(tr!("quillset-webtool-no-tool", name = call.name.as_str())),
         };
         crate::diag::info(
             "quill: web tool finished",
@@ -176,12 +177,12 @@ impl WebTurn {
     fn read(&mut self, args: &serde_json::Map<String, Value>, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
         let url = args.get("url").and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
         if url.is_empty() {
-            return ToolOutcome::error("Falta «url».");
+            return ToolOutcome::error(tr!("quillset-webtool-need-url"));
         }
         let from = args.get("desde").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).unwrap_or(0) as usize;
         if !self.pages.contains_key(&url) {
             if self.reads >= MAX_READS {
-                return ToolOutcome::error(format!("Ya has leído {MAX_READS} webs en esta pregunta, el máximo. Responde con lo que tienes."));
+                return ToolOutcome::error(tr!("quillset-webtool-max-reads", max = MAX_READS));
             }
             self.reads += 1;
             match folio_web::fetch::page(&url, &|| cancel.is_cancelled()) {
@@ -198,7 +199,7 @@ impl WebTurn {
         let a = &self.pages[&url];
         let (piece, next) = qweb::piece(&a.markdown, from, qweb::PAGE_PIECE_CHARS);
         if piece.trim().is_empty() && from > 0 {
-            return ToolOutcome::error("La página no tiene más texto.");
+            return ToolOutcome::error(tr!("quillset-webtool-no-more-text"));
         }
         let title = if a.title.trim().is_empty() { a.site.clone() } else { a.title.clone() };
         let meta = json!({"herramienta": T_LEER_WEB, "sitio": a.site, "palabras": a.words, "sigue_desde": next});
@@ -209,14 +210,14 @@ impl WebTurn {
 
     fn search(&mut self, args: &serde_json::Map<String, Value>, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
         let Some(cfg) = self.search.clone() else {
-            return ToolOutcome::error("No hay buscador elegido: solo puedes leer las direcciones que te dé el usuario.");
+            return ToolOutcome::error(tr!("quillset-webtool-no-engine"));
         };
         let q = args.get("consulta").and_then(Value::as_str).map(str::trim).unwrap_or("");
         if q.is_empty() {
-            return ToolOutcome::error("Falta «consulta».");
+            return ToolOutcome::error(tr!("quillset-webtool-need-query"));
         }
         if self.searches >= MAX_SEARCHES {
-            return ToolOutcome::error(format!("Ya has buscado {MAX_SEARCHES} veces en esta pregunta, el máximo. Responde con lo que tienes o lee alguna de las webs encontradas."));
+            return ToolOutcome::error(tr!("quillset-webtool-max-searches", max = MAX_SEARCHES));
         }
         self.searches += 1;
         let count = args.get("limite").and_then(Value::as_u64).map(|n| (n as usize).clamp(1, MAX_COUNT)).unwrap_or(DEFAULT_COUNT);
@@ -243,7 +244,7 @@ impl WebTurn {
         }
         let meta = json!({"herramienta": T_BUSCAR_WEB, "buscador": cfg.engine.name(), "resultados": sources.len()});
         if sources.is_empty() {
-            return ToolOutcome { content: format!("{meta}\n(el buscador no encontró nada)"), ok: true, sources, taint: Taint::web(), change: None };
+            return ToolOutcome { content: format!("{meta}\n({})", tr!("quillset-webtool-nothing-found")), ok: true, sources, taint: Taint::web(), change: None };
         }
         ToolOutcome { content: format!("{meta}\n{body}"), ok: true, sources, taint: Taint::web(), change: None }
     }

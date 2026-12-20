@@ -3,6 +3,7 @@
 //! field) and shows what it understood as chips. Enter creates; Escape closes. The same card
 //! edits an own event.
 
+use folio_i18n::tr;
 use folio_core::calendar::date::iso;
 use folio_core::calendar::{Calendar, Wall, When};
 use folio_ui::motion::{Edge, slide_in};
@@ -10,7 +11,7 @@ use folio_ui::prelude::*;
 use folio_ui::{mix, tokens};
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window, div,
-    prelude::*, px,
+    prelude::*,
 };
 
 use crate::cal_model::{day_short, hm};
@@ -202,7 +203,7 @@ impl Composer {
                 (IconName::Clock, if self.mode == Mode::Event { format!("{} – {}", hm(start), hm(end)) } else { hm(start) })
             }
             PartKind::Priority(_) => (IconName::Zap, part.text.clone()),
-            PartKind::InProgress => (IconName::Play, "En progreso".to_string()),
+            PartKind::InProgress => (IconName::Play, tr!("cal-composer-in-progress")),
             PartKind::Tag(tag) => (IconName::Hash, tag.clone()),
         };
         let key = part.key();
@@ -224,7 +225,7 @@ impl Composer {
             .whitespace_nowrap()
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .tooltip(Tooltip::text("Quitar (las palabras vuelven al título)"))
+            .tooltip(Tooltip::text(tr!("cal-composer-remove")))
             .child(Icon::new(icon).size(t.icon_xs).color(t.accent_text))
             .child(label)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.dismiss(key.clone(), cx)));
@@ -243,7 +244,7 @@ impl Render for Composer {
         let mode = self.mode;
         let text = self.field.read(cx).value().to_string();
         let ready = !text.trim().is_empty();
-        let tab = |id: &'static str, label: &'static str, icon: IconName, m: Mode, cx: &mut Context<Self>| {
+        let tab = |id: &'static str, label: String, icon: IconName, m: Mode, cx: &mut Context<Self>| {
             let on = mode == m;
             let hover = t.surface_hover;
             folio_ui::tap(id)
@@ -267,17 +268,17 @@ impl Render for Composer {
             .items_center()
             .gap(t.space_1)
             .child(if editing {
-                div().text_size(t.text_sm).text_color(t.text_strong).child("Editar evento").into_any_element()
+                div().text_size(t.text_sm).text_color(t.text_strong).child(tr!("cal-composer-edit-event")).into_any_element()
             } else {
                 div()
                     .flex()
                     .gap(t.space_1)
-                    .child(tab("cc-tab-event", "Evento", IconName::Calendar, Mode::Event, cx))
-                    .child(tab("cc-tab-task", "Tarea", IconName::CircleCheck, Mode::Task, cx))
+                    .child(tab("cc-tab-event", tr!("cal-composer-tab-event"), IconName::Calendar, Mode::Event, cx))
+                    .child(tab("cc-tab-task", tr!("cal-composer-tab-task"), IconName::CircleCheck, Mode::Task, cx))
                     .into_any_element()
             })
             .child(div().flex_1())
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Día {}", day_short(self.day))));
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("cal-composer-day", day = day_short(self.day))));
 
         let parts: Vec<Part> = self
             .parsed
@@ -318,9 +319,9 @@ impl Render for Composer {
         });
 
         let go_label = match (mode, editing) {
-            (_, true) => "Guardar",
-            (Mode::Event, _) => "Crear evento",
-            (Mode::Task, _) => "Crear tarea",
+            (_, true) => tr!("cal-composer-save"),
+            (Mode::Event, _) => tr!("cal-composer-create-event"),
+            (Mode::Task, _) => tr!("cal-composer-create-task"),
         };
         let footer = div()
             .flex()
@@ -328,13 +329,13 @@ impl Render for Composer {
             .gap(t.space_2)
             .text_size(t.text_xs)
             .text_color(t.text_faint)
-            .child(Kbd::new("Intro"))
-            .child("crear")
+            .child(Kbd::new(tr!("cal-composer-key-enter")))
+            .child(tr!("cal-composer-create-hint"))
             .child(Kbd::new("Esc"))
-            .child("cerrar")
+            .child(tr!("cal-composer-close-hint"))
             .child(div().flex_1())
             .when(mode == Mode::Event && !editing, |d| {
-                d.child(Button::new("cc-more", "Más opciones").ghost().sm().on_click(cx.listener(|this, _, _, cx| this.more(cx))))
+                d.child(Button::new("cc-more", tr!("cal-composer-more")).ghost().sm().on_click(cx.listener(|this, _, _, cx| this.more(cx))))
             })
             .child(Button::new("cc-go", go_label).primary().sm().disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.submit(cx))));
 

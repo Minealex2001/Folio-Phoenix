@@ -36,9 +36,9 @@ impl FormatBar {
 
     pub fn label(self) -> &'static str {
         match self {
-            FormatBar::Top => "Arriba",
-            FormatBar::Float => "Flotante",
-            FormatBar::Both => "Las dos",
+            FormatBar::Top => folio_i18n::tr_static!("data-prefs-bar-top"),
+            FormatBar::Float => folio_i18n::tr_static!("data-prefs-bar-float"),
+            FormatBar::Both => folio_i18n::tr_static!("data-prefs-bar-both"),
         }
     }
 
@@ -67,6 +67,14 @@ impl FormatBar {
 /// The two layouts of the sidebar's navigation, as offered in Ajustes and in the first use.
 pub const NAV_LAYOUTS: [(NavLayout, &str, &str); 2] = [(NavLayout::Row, "row", "Iconos"), (NavLayout::List, "list", "Lista")];
 
+/// The name of a navigation layout in the interface language (the third text of [`NAV_LAYOUTS`] is Spanish only).
+pub fn nav_layout_label(layout: NavLayout) -> &'static str {
+    match layout {
+        NavLayout::Row => folio_i18n::tr_static!("data-prefs-nav-row"),
+        NavLayout::List => folio_i18n::tr_static!("data-prefs-nav-list"),
+    }
+}
+
 /// The layout in force (from the app's settings).
 pub fn nav_layout(cx: &App) -> NavLayout {
     cx.try_global::<PrefsGlobal>().map(|g| g.0.nav).unwrap_or_default()
@@ -86,10 +94,10 @@ impl Accent {
 
     pub fn label(self) -> &'static str {
         match self {
-            Accent::Green => "Lima",
-            Accent::Amber => "Ámbar",
-            Accent::Blue => "Azul",
-            Accent::Violet => "Violeta",
+            Accent::Green => folio_i18n::tr_static!("data-prefs-accent-green"),
+            Accent::Amber => folio_i18n::tr_static!("data-prefs-accent-amber"),
+            Accent::Blue => folio_i18n::tr_static!("data-prefs-accent-blue"),
+            Accent::Violet => folio_i18n::tr_static!("data-prefs-accent-violet"),
         }
     }
 
@@ -169,8 +177,18 @@ pub struct Settings {
     pub language: Option<String>,
 }
 
-/// The week starts the user can pick, as weekday numbers (Monday = 0).
+/// The week starts the user can pick, as weekday numbers (Monday = 0). The third text is Spanish and kept only for
+/// old callers: use [`week_start_label`] for what the user reads.
 pub const WEEK_STARTS: [(u32, &str); 3] = [(0, "Lunes"), (5, "Sábado"), (6, "Domingo")];
+
+/// The name of a week start in the interface language (`0` Monday, `5` Saturday, `6` Sunday).
+pub fn week_start_label(day: u32) -> &'static str {
+    match day {
+        5 => folio_i18n::tr_static!("data-prefs-week-sat"),
+        6 => folio_i18n::tr_static!("data-prefs-week-sun"),
+        _ => folio_i18n::tr_static!("data-prefs-week-mon"),
+    }
+}
 
 /// Where the first use of this installation got to (see `first_run.rs`). Never holds a password.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]

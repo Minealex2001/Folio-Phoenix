@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use folio_i18n::tr;
+
 #[derive(Debug)]
 pub enum UpdateError {
     /// The real release public key is still the placeholder: this build cannot update itself.
@@ -49,28 +51,28 @@ impl fmt::Display for UpdateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use UpdateError::*;
         match self {
-            NoReleaseKey => write!(f, "Esta versión de Folio todavía no se actualiza sola. Descarga la última desde la página de versiones."),
-            DevBuild => write!(f, "Las compilaciones de desarrollo no se actualizan solas."),
-            BadIndex(why) => write!(f, "La lista de versiones no es válida ({why})."),
-            BadSignature => write!(f, "La firma de la lista de versiones no es válida: no se instala nada."),
-            UnknownKey(id) => write!(f, "La lista de versiones está firmada con una clave desconocida ({id}): no se instala nada."),
-            StaleIndex => write!(f, "La lista de versiones recibida es más antigua que una ya vista: se ignora."),
-            WrongChannel { asked, got } => write!(f, "Se pidió la lista del canal {asked} y llegó la de {got}: se ignora."),
-            NoAssetForPlatform(p) => write!(f, "Esta versión no tiene instalador para este sistema ({p})."),
-            ForbiddenUrl(u) => write!(f, "Folio no descarga de esta dirección: {u}"),
-            TooManyRedirects => write!(f, "La descarga redirige demasiadas veces."),
-            Http(code) => write!(f, "El servidor respondió con un error ({code})."),
-            Network(e) => write!(f, "No se pudo conectar: {e}"),
-            WrongSize { expected, got } => write!(f, "La descarga no tiene el tamaño esperado ({got} bytes en lugar de {expected}): se descarta."),
-            HashMismatch => write!(f, "La descarga no coincide con la firmada (SHA-256 distinto): se descarta."),
-            Cancelled => write!(f, "Cancelado."),
-            Busy(what) => write!(f, "No se puede actualizar ahora: {what}."),
+            NoReleaseKey => f.write_str(&tr!("store-update-err-no-release-key")),
+            DevBuild => f.write_str(&tr!("store-update-err-dev-build")),
+            BadIndex(why) => f.write_str(&tr!("store-update-err-bad-index", why = why.as_str())),
+            BadSignature => f.write_str(&tr!("store-update-err-bad-signature")),
+            UnknownKey(id) => f.write_str(&tr!("store-update-err-unknown-key", id = id.as_str())),
+            StaleIndex => f.write_str(&tr!("store-update-err-stale-index")),
+            WrongChannel { asked, got } => f.write_str(&tr!("store-update-err-wrong-channel", asked = asked.to_string(), got = got.to_string())),
+            NoAssetForPlatform(p) => f.write_str(&tr!("store-update-err-no-asset", platform = p.to_string())),
+            ForbiddenUrl(u) => f.write_str(&tr!("store-update-err-forbidden-url", url = u.to_string())),
+            TooManyRedirects => f.write_str(&tr!("store-update-err-redirects")),
+            Http(code) => f.write_str(&tr!("store-update-err-http", code = code.to_string())),
+            Network(e) => f.write_str(&tr!("store-update-err-network", error = e.to_string())),
+            WrongSize { expected, got } => f.write_str(&tr!("store-update-err-wrong-size", got = got.to_string(), expected = expected.to_string())),
+            HashMismatch => f.write_str(&tr!("store-update-err-hash")),
+            Cancelled => f.write_str(&tr!("store-update-err-cancelled")),
+            Busy(what) => f.write_str(&tr!("store-update-err-busy", what = what.to_string())),
             BackupFailed { notebook, reason } => {
-                write!(f, "No se pudo hacer la copia de seguridad de «{notebook}» antes de actualizar ({reason}). No se ha instalado nada.")
+                f.write_str(&tr!("store-update-err-backup-failed", notebook = notebook.to_string(), reason = reason.to_string()))
             }
-            NotInstalled(why) => write!(f, "Esta copia de Folio no puede actualizarse sola: {why}"),
-            Apply(e) => write!(f, "No se pudo aplicar la actualización: {e}"),
-            Io(e) => write!(f, "Error de disco: {e}"),
+            NotInstalled(why) => f.write_str(&tr!("store-update-err-not-installed", why = why.to_string())),
+            Apply(e) => f.write_str(&tr!("store-update-err-apply", error = e.to_string())),
+            Io(e) => f.write_str(&tr!("store-update-err-io", error = e.to_string())),
         }
     }
 }

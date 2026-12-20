@@ -1,0 +1,10 @@
+shell-search-graph-view = Graph view
+shell-search-failed = Search failed: { $error }
+shell-search-placeholder = Search pages and blocks…
+shell-search-footer = ↑ ↓ to move · Enter to open · Esc to close
+shell-search-type-to-search = Type to search pages and blocks
+shell-search-command = Command
+shell-search-section = Section
+shell-search-folder = Folder
+shell-search-ask-quill = Ask Quill
+shell-search-ask-quill-typed = Ask Quill: “{ $text }”

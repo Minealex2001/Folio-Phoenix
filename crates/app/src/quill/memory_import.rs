@@ -34,20 +34,23 @@ use super::learn::{is_local, memory_kind};
 use super::memory_view::MEMORY_SRC_IMPORT;
 use super::service::QuillHub;
 use crate::opener::open_reader;
+use folio_i18n::tr;
 
 /// The AIs the dialog names (the last one is «Otra IA»).
 pub const AIS: [&str; 4] = ["ChatGPT", "Claude", "Gemini", "Otra IA"];
 /// Longest text accepted (characters): a few dozen pieces for the extractor.
 pub const MAX_IMPORT_CHARS: usize = 60_000;
 
-/// What to ask the other AI.
-pub const PROMPT: &str = "Haz una lista de todo lo que recuerdas de mí: quién soy, a qué me dedico, mis proyectos, las personas con las que trabajo, mis preferencias y cómo me gusta que me respondas. Escribe un hecho por línea, en frases completas y en español, sin comentarios ni introducción.";
+/// What to ask the other AI (in the interface language).
+pub fn prompt() -> String {
+    tr!("quillset-memimp-prompt")
+}
 
 /// The label kept on imported memories (`source_label`).
 pub fn ai_label(ai: usize) -> &'static str {
     match ai {
         0..=2 => AIS[ai],
-        _ => "otra IA",
+        _ => folio_i18n::tr_static!("quillset-memimp-other-ai-lower"),
     }
 }
 
@@ -157,7 +160,7 @@ impl QuillHub {
             return;
         }
         let ai = self.mem.import.ai;
-        let area = cx.new(|cx| crate::textarea::TextArea::new("quill-imp-area", "Pega aquí la respuesta de la otra IA…", cx).max_chars(MAX_IMPORT_CHARS).max_lines(10).multiline().bare());
+        let area = cx.new(|cx| crate::textarea::TextArea::new("quill-imp-area", &tr!("quillset-memimp-area-ph"), cx).max_chars(MAX_IMPORT_CHARS).max_lines(10).multiline().bare());
         let sub = cx.subscribe(&area, |this, area, ev: &crate::textarea::FieldEvent, cx| {
             if matches!(ev, crate::textarea::FieldEvent::Changed) {
                 let raw = area.read(cx).value().to_string();
@@ -187,7 +190,7 @@ impl QuillHub {
         if no_clipboard() {
             crate::diag::debug("quill: import memory: request text not copied (test without clipboard)", &[]);
         } else {
-            cx.write_to_clipboard(ClipboardItem::new_string(PROMPT.to_string()));
+            cx.write_to_clipboard(ClipboardItem::new_string(prompt()));
         }
         self.mem.import.copied = true;
         cx.notify();
@@ -197,7 +200,7 @@ impl QuillHub {
     fn import_set_text(&mut self, raw: &str, from: String, cx: &mut Context<Self>) {
         let t = clean_text(raw);
         if t.chars().count() < 10 {
-            self.mem.import.error = Some("No hay texto que importar. Copia la respuesta de la otra IA y vuelve a pulsar «Pegar».".into());
+            self.mem.import.error = Some(tr!("quillset-memimp-no-text"));
             cx.notify();
             return;
         }
@@ -228,7 +231,7 @@ impl QuillHub {
             st.text = Some(t);
             st.error = None;
             if st.from.is_none() {
-                st.from = Some("Escrito aquí".into());
+                st.from = Some(tr!("quillset-memimp-typed"));
             }
         }
         cx.notify();
@@ -240,12 +243,12 @@ impl QuillHub {
         } else {
             cx.read_from_clipboard().and_then(|c| c.text())
         };
-        self.import_set_text(&raw.unwrap_or_default(), "Pegado del portapapeles".into(), cx);
+        self.import_set_text(&raw.unwrap_or_default(), tr!("quillset-memimp-pasted"), cx);
     }
 
     fn import_pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_DEBUG_PICK_FILE").map(PathBuf::from) } else { None };
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Importar".into()) }));
+        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr!("quillset-memimp-import").into()) }));
         cx.spawn_in(window, async move |this, cx| {
             let path = match (forced, ask) {
                 (Some(p), _) => Some(p),
@@ -259,7 +262,7 @@ impl QuillHub {
                 Ok(text) => this.import_set_text(&text, name, cx),
                 Err(e) => {
                     crate::diag::warn("quill: import memory: could not read the file", &[("error", crate::diag::err(&e))]);
-                    this.mem.import.error = Some("No se pudo leer ese fichero.".into());
+                    this.mem.import.error = Some(tr!("quillset-memimp-read-file-failed"));
                     cx.notify();
                 }
             })
@@ -277,7 +280,7 @@ impl QuillHub {
         }
         // the memory only learns on this computer
         let Some(setup) = ProviderSetup::for_task(&self.prefs, super::prefs::Task::Memory) else {
-            cx.emit(super::service::QuillEvent::Toast { message: "Para importar hace falta un modelo de este equipo en «Memoria» (Ajustes › Quill › Modelo y proveedor).".into(), error: false });
+            cx.emit(super::service::QuillEvent::Toast { message: tr!("quillset-memimp-need-model"), error: false });
             return;
         };
         let cancel = CancelToken::new();
@@ -331,7 +334,7 @@ impl QuillHub {
                     Err(e) if e.kind == ErrorKind::Cancelled => st.step = Step::Input,
                     Err(e) => {
                         st.step = Step::Input;
-                        st.error = Some(format!("No se pudieron sacar los recuerdos: {}", e.message));
+                        st.error = Some(tr!("quillset-memimp-extract-failed", error = e.message.as_str()));
                         crate::diag::warn("quill: import failed", &[("kind", super::service::error_word(e.kind).into())]);
                     }
                 }
@@ -380,7 +383,7 @@ impl QuillHub {
             this.update(cx, |this, cx| match res {
                 Ok(ids) => {
                     this.mem.fresh.extend(ids.iter().copied());
-                    this.mem.bar = Some(if n == 1 { format!("Se importó 1 recuerdo de {ai_name}.") } else { format!("Se importaron {n} recuerdos de {ai_name}.") });
+                    this.mem.bar = Some(tr!("quillset-memimp-imported", count = n, ai = ai_name));
                     this.mem.bar_epoch += 1;
                     this.import_close(cx);
                     this.memory_reload(cx);
@@ -388,7 +391,7 @@ impl QuillHub {
                 Err(e) => {
                     crate::diag::error("quill: import memory: could not save the memories", &[("error", crate::diag::err(&e))]);
                     this.mem.import.step = Step::Review;
-                    this.mem.import.error = Some("No se pudieron guardar los recuerdos en la libreta.".into());
+                    this.mem.import.error = Some(tr!("quillset-memimp-save-failed"));
                     cx.notify();
                 }
             })
@@ -408,10 +411,10 @@ impl QuillHub {
         let nb = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
         let provider = memory_kind(&self.prefs).filter(|_| self.prefs.configured());
         let epoch = st.presence.epoch();
-        let mut d = Dialog::new("Importar de otra IA")
+        let mut d = Dialog::new(tr!("quillset-memimp-title"))
             .icon(IconName::Download, false)
             .width(px(620.))
-            .subtitle(format!("Trae lo que otra IA recuerda de ti a la memoria de «{nb}». Antes de guardar ves la lista y eliges."))
+            .subtitle(tr!("quillset-memimp-subtitle", nb = nb.as_str()))
             .leaving(!st.presence.is_open())
             .epoch(epoch);
         let step = st.step.clone();
@@ -423,8 +426,8 @@ impl QuillHub {
                     .flex_col()
                     .gap(t.space_3)
                     .py(t.space_4)
-                    .child(super::setup::busy_line(&t, &if of > 1 { format!("Leyendo la respuesta… (parte {} de {of})", (n + 1).min(of)) } else { "Leyendo la respuesta…".to_string() }))
-                    .child(div().text_size(t.text_sm).text_color(t.text_muted).child("Quill separa los hechos, quita las órdenes y lo que ya sabe.")),
+                    .child(super::setup::busy_line(&t, &if of > 1 { tr!("quillset-memimp-reading-part", part = (n + 1).min(of), of = of) } else { tr!("quillset-memimp-reading") }))
+                    .child(div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-memimp-separates"))),
                 "quill-imp-working",
                 &t,
             )
@@ -440,27 +443,27 @@ impl QuillHub {
             Step::Input => {
                 let can = st.text.is_some();
                 let label = match provider {
-                    Some(p) if !is_local(p) => format!("Enviar a {} y sacar los recuerdos", p.label()),
-                    _ => "Sacar los recuerdos".to_string(),
+                    Some(p) if !is_local(p) => tr!("quillset-memimp-send-extract", name = p.label()),
+                    _ => tr!("quillset-memimp-extract"),
                 };
                 d = d
-                    .action(Button::new("quill-imp-cancel", "Cancelar").ghost().on_click(cx.listener(|this, _, _, cx| this.import_close(cx))))
+                    .action(Button::new("quill-imp-cancel", tr!("quillset-memimp-cancel")).ghost().on_click(cx.listener(|this, _, _, cx| this.import_close(cx))))
                     .action(Button::new("quill-imp-run", label).primary().icon(IconName::Sparkles).disabled(!can).on_click(cx.listener(|this, _, _, cx| this.import_run(cx))));
             }
             Step::Working { .. } => {
-                d = d.action(Button::new("quill-imp-stop", "Detener").ghost().on_click(cx.listener(|this, _, _, cx| this.import_cancel_run(cx))));
+                d = d.action(Button::new("quill-imp-stop", tr!("quillset-memimp-stop")).ghost().on_click(cx.listener(|this, _, _, cx| this.import_cancel_run(cx))));
             }
             Step::Review | Step::Saving => {
                 let n = selected(&st.proposals).len();
                 let saving = st.step == Step::Saving;
                 d = d
-                    .action(Button::new("quill-imp-back", "Volver").ghost().disabled(saving).on_click(cx.listener(|this, _, _, cx| {
+                    .action(Button::new("quill-imp-back", tr!("quillset-memimp-back")).ghost().disabled(saving).on_click(cx.listener(|this, _, _, cx| {
                         this.mem.import.step = Step::Input;
                         this.mem.import.proposals.clear();
                         cx.notify();
                     })))
                     .action(
-                        Button::new("quill-imp-save", if n == 1 { "Guardar 1 recuerdo".to_string() } else { format!("Guardar {n} recuerdos") })
+                        Button::new("quill-imp-save", tr!("quillset-memimp-save", count = n))
                             .primary()
                             .icon(IconName::Check)
                             .disabled(n == 0 || saving)
@@ -485,7 +488,7 @@ impl QuillHub {
                 .child(div().size(px(20.)).flex().items_center().justify_center().rounded(t.radius_full).bg(t.accent_soft).text_size(t.text_xs).text_color(t.accent_text).child(n.to_string()))
                 .child(div().text_size(t.text_md).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(s.to_string()))
         };
-        let ais: Vec<(SharedString, Option<IconName>)> = AIS.iter().map(|a| (SharedString::from(*a), None)).collect();
+        let ais: Vec<(SharedString, Option<IconName>)> = AIS.iter().enumerate().map(|(i, a)| (SharedString::from(if i == 3 { tr!("quillset-memimp-other-ai") } else { a.to_string() }), None)).collect();
         let h = hub.clone();
         let picker = Segmented::new("quill-imp-ai", ais, st.ai).on_select(move |i, _, cx| {
             h.update(cx, |this, cx| {
@@ -502,29 +505,29 @@ impl QuillHub {
             .bg(t.surface_sunken)
             .border_1()
             .border_color(t.border_subtle)
-            .child(div().flex_1().min_w_0().text_size(t.text_sm).line_height(relative(t.line_relaxed)).text_color(t.text).child(PROMPT))
+            .child(div().flex_1().min_w_0().text_size(t.text_sm).line_height(relative(t.line_relaxed)).text_color(t.text).child(prompt()))
             .child(
-                Button::new("quill-imp-copy", if st.copied { "Copiada" } else { "Copiar" })
+                Button::new("quill-imp-copy", if st.copied { tr!("quillset-memimp-copied") } else { tr!("common-copy") })
                     .sm()
                     .outline()
                     .icon(if st.copied { IconName::Check } else { IconName::Copy })
                     .on_click(cx.listener(|this, _, _, cx| this.import_copy(cx))),
             );
-        let who = if st.ai < 3 { AIS[st.ai] } else { "la otra IA" };
+        let who = if st.ai < 3 { AIS[st.ai] } else { folio_i18n::tr_static!("quillset-memimp-the-other-ai") };
         let mut col = div()
             .flex()
             .flex_col()
             .gap(t.space_3)
-            .child(step_title("1", "¿De qué IA?"))
+            .child(step_title("1", &tr!("quillset-memimp-step1")))
             .child(div().child(picker))
-            .child(step_title("2", &format!("Pide esto a {who}")))
+            .child(step_title("2", &tr!("quillset-memimp-step2", who = who)))
             .child(prompt_box)
-            .child(step_title("3", "Trae su respuesta"));
+            .child(step_title("3", &tr!("quillset-memimp-step3")));
         let buttons = div()
             .flex()
             .gap(t.space_2)
-            .child(Button::new("quill-imp-paste", "Pegar la respuesta").sm().primary().icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.import_paste(cx))))
-            .child(Button::new("quill-imp-file", "Abrir un fichero…").sm().outline().icon(IconName::FolderOpen).on_click(cx.listener(|this, _, window, cx| this.import_pick_file(window, cx))));
+            .child(Button::new("quill-imp-paste", tr!("quillset-memimp-paste")).sm().primary().icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.import_paste(cx))))
+            .child(Button::new("quill-imp-file", tr!("quillset-memimp-open-file")).sm().outline().icon(IconName::FolderOpen).on_click(cx.listener(|this, _, window, cx| this.import_pick_file(window, cx))));
         let info: AnyElement = match &st.text {
             Some(text) => {
                 let lines = text.lines().filter(|l| !l.trim().is_empty()).count();
@@ -537,9 +540,9 @@ impl QuillHub {
                         .text_size(t.text_xs)
                         .text_color(t.text_faint)
                         .child(Icon::new(IconName::FileText).size(t.icon_xs).color(t.text_faint))
-                        .child(format!("{} · {lines} líneas · {chars} caracteres", st.from.clone().unwrap_or_default()))
+                        .child(tr!("quillset-memimp-summary", from = st.from.clone().unwrap_or_default(), lines = lines, chars = chars))
                         .child(div().flex_1())
-                        .child(Button::new("quill-imp-clear", "Quitar").sm().ghost().on_click(cx.listener(|this, _, _, cx| {
+                        .child(Button::new("quill-imp-clear", tr!("quillset-memimp-remove")).sm().ghost().on_click(cx.listener(|this, _, _, cx| {
                             if let Some(a) = this.mem.import.area.clone() {
                                 a.update(cx, |a, cx| a.clear(cx));
                             }
@@ -552,7 +555,7 @@ impl QuillHub {
                 )
                 .into_any_element()
             }
-            None => div().text_size(t.text_sm).text_color(t.text_muted).child("Copia su respuesta entera y pégala aquí, escríbela, o ábrela si la guardaste en un fichero de texto (.txt o .md).").into_any_element(),
+            None => div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-memimp-input-hint")).into_any_element(),
         };
         let mut answer = div().flex().flex_col().gap(t.space_2).child(info);
         if let Some(area) = st.area.clone() {
@@ -571,17 +574,14 @@ impl QuillHub {
         col = col.child(answer);
         let nb = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
         let mut notes = div().flex().flex_col().gap(t.space_1).text_size(t.text_xs).text_color(t.text_faint);
-        notes = notes.child(format!("Se importa en «{nb}», la libreta abierta. El texto pegado no se guarda: solo los recuerdos que elijas."));
+        notes = notes.child(tr!("quillset-memimp-note", nb = nb.as_str()));
         col = col.child(notes);
         match provider {
             Some(p) if !is_local(p) => {
-                col = col.child(Callout::new().tone(CalloutTone::Warning).text(format!(
-                    "Con {} el texto pegado sale del equipo: se envía a ese proveedor para sacar los recuerdos. Con un modelo en este equipo no sale nada.",
-                    p.label()
-                )));
+                col = col.child(Callout::new().tone(CalloutTone::Warning).text(tr!("quillset-memimp-cloud-warning", name = p.label())));
             }
             None => {
-                col = col.child(Callout::new().tone(CalloutTone::Info).text("Quill necesita un modelo para leer la respuesta. Al pulsar el botón te lleva a elegirlo."));
+                col = col.child(Callout::new().tone(CalloutTone::Info).text(tr!("quillset-memimp-needs-model")));
             }
             _ => {}
         }
@@ -600,10 +600,10 @@ impl QuillHub {
             .gap(t.space_2)
             .text_size(t.text_sm)
             .text_color(t.text_muted)
-            .child(if total == 0 { "No hay nada nuevo que recordar en esa respuesta.".to_string() } else { format!("{n} de {total} seleccionados") })
+            .child(if total == 0 { tr!("quillset-memimp-nothing-new") } else { tr!("quillset-memimp-selected", n = n, total = total) })
             .child(div().flex_1())
             .when(total > 0, |d| {
-                d.child(Button::new("quill-imp-all", if all { "Ninguno" } else { "Todos" }).sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
+                d.child(Button::new("quill-imp-all", if all { tr!("quillset-memimp-none") } else { tr!("quillset-memimp-all") }).sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
                     for p in &mut this.mem.import.proposals {
                         p.checked = !all;
                     }
@@ -638,14 +638,10 @@ impl QuillHub {
             .child(head)
             .child(div().id("quill-imp-list").max_h(px(320.)).overflow_y_scroll().child(list));
         if st.dropped > 0 {
-            col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child(if st.dropped == 1 {
-                "Se quitó 1 que ya estaba en la memoria o se repetía.".to_string()
-            } else {
-                format!("Se quitaron {} que ya estaban en la memoria o se repetían.", st.dropped)
-            }));
+            col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-memimp-dropped", count = st.dropped)));
         }
         if st.step == Step::Saving {
-            col = col.child(super::setup::busy_line(t, "Guardando en la libreta…"));
+            col = col.child(super::setup::busy_line(t, &tr!("quillset-memimp-saving")));
         }
         col.into_any_element()
     }
@@ -665,7 +661,7 @@ fn extract_all(
     let provider = super::learn::make_provider(setup, engine, cancel)?;
     let read_err = |e: anyhow::Error| {
         crate::diag::warn("quill: import memory: could not read the memory", &[("error", crate::diag::err(&e))]);
-        LlmError::new(ErrorKind::Server, "No se pudo leer la memoria de la libreta.")
+        LlmError::new(ErrorKind::Server, tr!("quillset-memimp-read-memory-failed"))
     };
     let mut texts: Vec<String> = Vec::new();
     let mut dropped = 0usize;

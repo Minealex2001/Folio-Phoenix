@@ -12,6 +12,7 @@ use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use folio_i18n::tr;
 use folio_llm::{ErrorKind, ProviderKind};
 use folio_ui::forms::Segmented;
 use folio_ui::motion::{fade_in, replay_id};
@@ -140,7 +141,7 @@ impl QuillHub {
                     st.host.clear();
                 }
                 None => {
-                    st.host_error = Some("Escribe solo el dominio, por ejemplo «empresa.ghe.com».".into());
+                    st.host_error = Some(tr!("quillset-copilot-domain-only"));
                     st.stop_login();
                     st.step = Step::NeedHost;
                     cx.notify();
@@ -221,7 +222,7 @@ impl QuillHub {
             Ok(c) => c,
             Err(e) => {
                 crate::diag::warn("quill: could not open Copilot login", &[("error", crate::diag::err(&e))]);
-                self.setup.copilot.note = Some("No se pudo abrir el inicio de sesión de Copilot.".into());
+                self.setup.copilot.note = Some(tr!("quillset-copilot-signin-failed"));
                 cx.notify();
                 return;
             }
@@ -290,7 +291,7 @@ impl QuillHub {
                                 } else {
                                     this.setup.copilot.step = Step::SignedOut;
                                     this.setup.copilot.note =
-                                        Some("No se completó el inicio de sesión. Si sigue fallando, inicia sesión desde un terminal con «copilot login».".into());
+                                        Some(tr!("quillset-copilot-signin-incomplete"));
                                 }
                                 true
                             }
@@ -326,35 +327,31 @@ impl QuillHub {
             )
         };
         col = col.child(self.setup_copilot_account(t, cx));
-        let again = |id: &'static str, cx: &mut Context<Self>| Button::new(id, "Buscar de nuevo").sm().ghost().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.setup_copilot_check(cx)));
+        let again = |id: &'static str, cx: &mut Context<Self>| Button::new(id, tr!("quillset-copilot-again")).sm().ghost().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.setup_copilot_check(cx)));
         match self.setup.copilot.step.clone() {
             Step::NeedHost => {}
-            Step::Checking => col = col.child(busy_line(t, "Buscando GitHub Copilot CLI en este equipo…")),
+            Step::Checking => col = col.child(busy_line(t, &tr!("quillset-copilot-searching"))),
             Step::Missing => {
                 col = col.child(callout(
                     CalloutTone::Warning,
                     IconName::TriangleAlert,
-                    "No encuentro GitHub Copilot CLI",
-                    "Quill usa el Copilot CLI de este equipo, con tu cuenta y tu licencia. Instálalo (por ejemplo, «npm install -g @github/copilot») y pulsa «Buscar de nuevo».".into(),
+                    &tr!("quillset-copilot-missing"),
+                    tr!("quillset-copilot-missing-desc"),
                 ));
                 col = col.child(
                     div()
                         .flex()
                         .gap(t.space_2)
                         .child(again("quill-copilot-rescan", cx))
-                        .child(Button::new("quill-copilot-docs", "Cómo instalarlo").sm().ghost().icon(IconName::ExternalLink).on_click(|_, _, cx| cx.open_url(INSTALL_DOCS))),
+                        .child(Button::new("quill-copilot-docs", tr!("quillset-copilot-how-install")).sm().ghost().icon(IconName::ExternalLink).on_click(|_, _, cx| cx.open_url(INSTALL_DOCS))),
                 );
             }
             Step::SignedOut => {
                 col = col.child(callout(
                     CalloutTone::Accent,
                     IconName::LogIn,
-                    "Copilot está instalado, pero sin sesión iniciada",
-                    format!(
-                        "Inicia sesión con tu cuenta de {}. Se abre el navegador; la sesión la guarda Copilot en {}, no Folio.",
-                        self.setup_copilot_where(),
-                        crate::wording::key_store()
-                    ),
+                    &tr!("quillset-copilot-signed-out"),
+                    tr!("quillset-copilot-signed-out-desc", account = self.setup_copilot_where(), store = crate::wording::key_store()),
                 ));
                 if let Some(n) = self.setup.copilot.note.clone() {
                     col = col.child(line(t, IconName::CircleAlert, t.danger, n));
@@ -363,28 +360,28 @@ impl QuillHub {
                     div()
                         .flex()
                         .gap(t.space_2)
-                        .child(Button::new("quill-copilot-login", "Iniciar sesión").sm().primary().icon(IconName::LogIn).on_click(cx.listener(|this, _, _, cx| this.setup_copilot_login(cx))))
+                        .child(Button::new("quill-copilot-login", tr!("quillset-copilot-signin")).sm().primary().icon(IconName::LogIn).on_click(cx.listener(|this, _, _, cx| this.setup_copilot_login(cx))))
                         .child(again("quill-copilot-recheck", cx)),
                 );
             }
             Step::SigningIn => {
-                col = col.child(busy_line(t, "Termina de iniciar sesión en el navegador. Quill espera aquí…"));
+                col = col.child(busy_line(t, &tr!("quillset-copilot-finish")));
                 let mut row = div().flex().gap(t.space_2);
                 if let Some(link) = self.setup.copilot.link.clone() {
-                    row = row.child(Button::new("quill-copilot-link", "Abrir el enlace").sm().icon(IconName::ExternalLink).on_click(move |_, _, cx| cx.open_url(&link)));
+                    row = row.child(Button::new("quill-copilot-link", tr!("quillset-copilot-open-link")).sm().icon(IconName::ExternalLink).on_click(move |_, _, cx| cx.open_url(&link)));
                 }
-                row = row.child(Button::new("quill-copilot-cancel", "Cancelar").sm().ghost().on_click(cx.listener(|this, _, _, cx| this.setup_copilot_cancel_login(cx))));
+                row = row.child(Button::new("quill-copilot-cancel", tr!("quillset-copilot-cancel")).sm().ghost().on_click(cx.listener(|this, _, _, cx| this.setup_copilot_cancel_login(cx))));
                 col = col.child(row);
                 if self.setup.copilot.link.is_some() {
-                    col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Si el navegador no se ha abierto, «Abrir el enlace» lleva a la página de GitHub."));
+                    col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-copilot-link-hint")));
                 }
             }
             Step::Failed(why) => {
-                col = col.child(callout(CalloutTone::Warning, IconName::TriangleAlert, "GitHub Copilot no responde", why));
+                col = col.child(callout(CalloutTone::Warning, IconName::TriangleAlert, &tr!("quillset-copilot-not-responding"), why));
                 col = col.child(div().flex().child(again("quill-copilot-retry", cx)));
             }
             Step::Ready => {
-                col = col.child(line(t, IconName::CircleCheck, t.success, format!("Sesión iniciada en GitHub Copilot ({}).", self.setup_copilot_where())));
+                col = col.child(line(t, IconName::CircleCheck, t.success, tr!("quillset-copilot-signed-in", where_ = self.setup_copilot_where())));
                 col = col.child(self.setup_models_list(t, cx));
                 if let Some(n) = super::service::provider_note(ProviderKind::Copilot, None) {
                     col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child(n));
@@ -407,8 +404,8 @@ impl QuillHub {
         let ent = self.setup.copilot.enterprise;
         let hub = cx.entity();
         let mut col = div().flex().flex_col().gap(t.space_1_5).child(
-            div().flex().items_center().gap(t.space_3).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Cuenta de GitHub")).child(
-                Segmented::new("quill-copilot-account", vec![("github.com".into(), None), ("Empresa".into(), None)], usize::from(ent))
+            div().flex().items_center().gap(t.space_3).child(div().text_size(t.text_sm).text_color(t.text_secondary).child(tr!("quillset-copilot-account"))).child(
+                Segmented::new("quill-copilot-account", vec![("github.com".into(), None), (tr!("quillset-copilot-company").into(), None)], usize::from(ent))
                     .on_select(move |i, _, cx| hub.update(cx, |this, cx| this.setup_copilot_enterprise(i == 1, cx))),
             ),
         );
@@ -418,17 +415,17 @@ impl QuillHub {
                 .flex()
                 .flex_col()
                 .gap(t.space_1)
-                .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Dominio de GitHub Enterprise de tu empresa"))
+                .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(tr!("quillset-copilot-enterprise-domain")))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(t.space_2)
                         .child(div().flex_1().child(self.ghe_field.clone()))
-                        .child(Button::new("quill-copilot-host-ok", "Comprobar").sm().on_click(cx.listener(|this, _, _, cx| this.setup_copilot_host_edited(true, cx)))),
+                        .child(Button::new("quill-copilot-host-ok", tr!("quillset-copilot-check")).sm().on_click(cx.listener(|this, _, _, cx| this.setup_copilot_host_edited(true, cx)))),
                 )
                 .child(div().text_size(t.text_xs).text_color(if err.is_some() { t.danger } else { t.text_faint }).child(err.unwrap_or_else(|| {
-                    "El de GitHub Enterprise con residencia de datos, el que ves en la barra del navegador al entrar en GitHub (por ejemplo, empresa.ghe.com). Pulsa Intro para comprobarlo.".into()
+                    tr!("quillset-copilot-domain-hint")
                 })));
             col = col.child(fade_in(body, replay_id("quill-copilot-host", 0), t));
         }

@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use folio_i18n::tr;
 use folio_llm::ProviderKind;
 use folio_ui::motion::{Presence, fade_in, replay_id};
 use folio_ui::overlays::{ConfirmDialog, Popover, floating_presence};
@@ -53,7 +54,7 @@ impl ConnUi {
             delete: None,
             delete_presence: Presence::new(false),
             leaving: None,
-            name_field: cx.new(|cx| TextField::plain("quill-conn-name", "Nombre", cx).max_chars(60)),
+            name_field: cx.new(|cx| TextField::plain("quill-conn-name", &tr!("quillset-conn-name"), cx).max_chars(60)),
             task_menu: Presence::new(false),
             task_menu_pos: point(px(0.), px(0.)),
             task_menu_for: super::prefs::Task::Chat,
@@ -85,7 +86,7 @@ pub fn chip_groups(p: &QuillPrefs, engine_models: &[String], servers: &HashMap<S
         } else if c.is_local_server() {
             match servers.get(&c.id) {
                 Some(Ok(list)) if !list.is_empty() => (list.clone(), None),
-                Some(Err(_)) => (c.models.clone(), Some("No responde".to_string())),
+                Some(Err(_)) => (c.models.clone(), Some(tr!("quillset-conn-no-response"))),
                 _ => (c.models.clone(), None),
             }
         } else {
@@ -100,7 +101,7 @@ pub fn chip_groups(p: &QuillPrefs, engine_models: &[String], servers: &HashMap<S
             continue;
         }
         let title = match (c.kind, super::backend::fake_as()) {
-            (ProviderKind::Fake, Some(k)) => format!("{} · prueba", k.label()),
+            (ProviderKind::Fake, Some(k)) => tr!("quillset-conn-test-name", name = k.label()),
             _ => c.display_name(),
         };
         out.push(ChipGroup { connection: c.id.clone(), title, kind: c.kind, hint: c.where_(), models, note });
@@ -116,13 +117,13 @@ pub fn engine_models() -> Vec<String> {
 /// What the chip says: «modelo · conexión».
 pub fn chip_label(p: &QuillPrefs) -> String {
     let (true, Some(k)) = (p.configured(), p.provider) else {
-        return if !p.enabled { "Apagado".into() } else { "Sin modelo".into() };
+        return if !p.enabled { tr!("quillset-conn-off") } else { tr!("quillset-conn-no-model") };
     };
     let m = p.model_for(k);
     match (k, super::backend::fake_as()) {
-        (ProviderKind::Fake, Some(pk)) => format!("{} · {} · prueba", short_model(&m), pk.label()),
-        (ProviderKind::Fake, None) => format!("{} · prueba", short_model(&m)),
-        (ProviderKind::Embedded, _) => format!("{} · en este equipo", short_model(&super::service::model_display(k, &m))),
+        (ProviderKind::Fake, Some(pk)) => tr!("quillset-conn-chip-test-as", model = short_model(&m), name = pk.label()),
+        (ProviderKind::Fake, None) => tr!("quillset-conn-chip-test", model = short_model(&m)),
+        (ProviderKind::Embedded, _) => tr!("quillset-conn-chip-local", model = short_model(&super::service::model_display(k, &m))),
         _ => {
             let name = p.active_connection().map(|c| c.display_name()).unwrap_or_else(|| k.label().to_string());
             format!("{} · {name}", short_model(&m))
@@ -191,7 +192,7 @@ impl QuillHub {
             self.conns.active_epoch += 1;
             let name = self.prefs.active_connection().map(|c| c.display_name()).unwrap_or_default();
             crate::diag::info("quill: model changed", &[("provider", self.prefs.provider.map(|k| k.id()).unwrap_or("none").into())]);
-            cx.emit(QuillEvent::Toast { message: format!("Las próximas preguntas usan {} · {name}.", super::service::model_display(self.prefs.provider.unwrap_or(ProviderKind::Fake), model)), error: false });
+            cx.emit(QuillEvent::Toast { message: tr!("quillset-conn-now-using", model = super::service::model_display(self.prefs.provider.unwrap_or(ProviderKind::Fake), model), name = name.as_str()), error: false });
         }
         cx.notify();
     }
@@ -267,9 +268,9 @@ impl QuillHub {
             self.conns.active_epoch += 1;
         }
         let msg = match (was_active, self.prefs.active_connection()) {
-            (true, Some(a)) => format!("«{name}» eliminada. Ahora Quill usa {}.", a.display_name()),
-            (true, None) => format!("«{name}» eliminada. Elige otro modelo para seguir preguntando."),
-            _ => format!("«{name}» eliminada."),
+            (true, Some(a)) => tr!("quillset-conn-removed-now", name = name.as_str(), other = a.display_name()),
+            (true, None) => tr!("quillset-conn-removed-pick", name = name.as_str()),
+            _ => tr!("quillset-conn-removed", name = name.as_str()),
         };
         cx.emit(QuillEvent::Toast { message: msg, error: false });
         cx.notify();
@@ -281,10 +282,10 @@ impl QuillHub {
             return None;
         }
         let c = self.conns.delete.clone().or_else(|| self.conns.leaving.as_ref().map(|l| l.0.clone()))?;
-        let key = if c.kind.needs_key() { format!(" Su clave se borra de {}.", crate::wording::key_store()) } else { String::new() };
+        let key = if c.kind.needs_key() { tr!("quillset-conn-delete-key", store = crate::wording::key_store()) } else { String::new() };
         Some(
-            ConfirmDialog::new(format!("¿Eliminar «{}»?", c.display_name()), format!("Quill deja de ofrecer sus modelos.{key} Las conversaciones guardadas no cambian."))
-                .confirm_label("Eliminar")
+            ConfirmDialog::new(tr!("quillset-conn-delete-title", name = c.display_name()), tr!("quillset-conn-delete-body", key = key.as_str()))
+                .confirm_label(tr!("common-remove"))
                 .danger(true)
                 .layer(true)
                 .leaving(!self.conns.delete_presence.is_open())
@@ -323,7 +324,7 @@ impl QuillHub {
             .child(fade_in(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label), replay_id("quill-chip-label", self.conns.active_epoch), &t))
             .child(Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(t.icon_xs).color(t.text_faint))
             // (no tooltip over its own open menu)
-            .when(!open, |d| d.tooltip(Tooltip::text("Cambiar de modelo")))
+            .when(!open, |d| d.tooltip(Tooltip::text(tr!("quillset-conn-switch-model"))))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.toggle_chip_menu(ev, surface, cx)));
         let menu = (self.conns.menu_surface == surface).then(|| self.render_chip_menu(&t, cx)).flatten();
         div().min_w_0().flex().child(chip).children(menu).into_any_element()
@@ -336,7 +337,7 @@ impl QuillHub {
         let groups = chip_groups(&self.prefs, &engine_models(), &self.conns.servers);
         let mut list = div().id("quill-chip-list").flex().flex_col().max_h(px(360.)).overflow_y_scroll();
         if groups.is_empty() {
-            list = list.child(div().px(t.space_2).py(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child("Aún no hay ningún modelo. Añade una conexión para empezar."));
+            list = list.child(div().px(t.space_2).py(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-conn-none")));
         }
         for (gi, g) in groups.into_iter().enumerate() {
             let hint_color = match g.hint {
@@ -389,7 +390,7 @@ impl QuillHub {
                 );
             }
         }
-        let action = |id: &'static str, icon: IconName, label: &'static str| {
+        let action = |id: &'static str, icon: IconName, label: String| {
             folio_ui::tap(id)
                 .flex()
                 .flex_none()
@@ -410,8 +411,8 @@ impl QuillHub {
             .padding(t.space_1)
             .child(list)
             .child(div().h_px().mx(t.space_1).my(t.space_1).bg(t.border_subtle))
-            .child(action("quill-chip-add", IconName::Plus, "Añadir conexión…").on_click(cx.listener(|this, _, _, cx| this.open_add_connection(cx))))
-            .child(action("quill-chip-manage", IconName::Settings, "Gestionar en Ajustes…").on_click(cx.listener(|this, _, _, cx| {
+            .child(action("quill-chip-add", IconName::Plus, tr!("quillset-conn-add")).on_click(cx.listener(|this, _, _, cx| this.open_add_connection(cx))))
+            .child(action("quill-chip-manage", IconName::Settings, tr!("quillset-conn-manage")).on_click(cx.listener(|this, _, _, cx| {
                 this.close_chip_menu(cx);
                 cx.emit(QuillEvent::OpenSettingsPage(super::SettingsPage::Model));
             })));

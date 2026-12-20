@@ -3,6 +3,7 @@ name = "folio-i18n"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "Folio's interface languages: Fluent files per language and the tr! macro."
 
 [dependencies]

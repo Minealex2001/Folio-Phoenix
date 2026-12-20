@@ -31,6 +31,8 @@
 //!   the main file fails, as the old app does. Password change rewraps the same DEK; there is no
 //!   recovery key for local notebooks.
 
+use folio_i18n::tr;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,8 +47,8 @@ use zeroize::Zeroizing;
 
 use crate::store::Store;
 use crate::v1io::{
-    Cancelled, ImportReport, LEFT_AI_CHATS, LEFT_COMMENTS, LEFT_HISTORY, LEFT_INTEGRATIONS, LEFT_PROFILES,
-    LEFT_TEMPLATES, V1Source,
+    Cancelled, ImportReport, V1Source, left_ai_chats, left_comments, left_history, left_integrations, left_profiles,
+    left_templates,
 };
 
 const SALT: usize = 16;
@@ -85,7 +87,7 @@ impl OldVault {
     pub fn label(&self) -> String {
         match &self.name {
             Some(n) if !n.trim().is_empty() => n.trim().to_string(),
-            _ => format!("Libreta {}", self.id.chars().take(8).collect::<String>()),
+            _ => tr!("store-oldvault-label", id = self.id.chars().take(8).collect::<String>()),
         }
     }
 }
@@ -102,8 +104,8 @@ pub enum OldVaultError {
 impl std::fmt::Display for OldVaultError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::WrongPassword => f.write_str("La contraseña no es correcta."),
-            Self::Damaged(s) => write!(f, "La libreta antigua está dañada o incompleta: {s}"),
+            Self::WrongPassword => f.write_str(&tr!("store-oldvault-wrong-password")),
+            Self::Damaged(s) => f.write_str(&tr!("store-oldvault-damaged", detail = s.as_str())),
         }
     }
 }
@@ -231,7 +233,7 @@ fn registry_plist(support: &Path) -> Option<String> {
 /// Look at one old notebook folder without its password.
 pub fn probe_old_vault(dir: &Path) -> Result<OldVault, OldVaultError> {
     if !is_vault_dir(dir) {
-        return Err(OldVaultError::Damaged("no es una carpeta de libreta de Folio".into()));
+        return Err(OldVaultError::Damaged(tr!("store-oldvault-d-not-folder")));
     }
     let mode = fs::read_to_string(dir.join("vault.mode")).unwrap_or_default();
     let encrypted = mode.trim().to_lowercase() != "plain";
@@ -244,7 +246,7 @@ pub fn probe_old_vault(dir: &Path) -> Result<OldVault, OldVaultError> {
         None => OldFormat::Monolithic,
     };
     let kdf = if encrypted {
-        let keys = read_first(dir, "vault.keys").ok_or_else(|| OldVaultError::Damaged("falta vault.keys".into()))?;
+        let keys = read_first(dir, "vault.keys").ok_or_else(|| OldVaultError::Damaged(tr!("store-oldvault-d-no-keys")))?;
         Some(wrap_version(&keys)?)
     } else {
         None
@@ -290,7 +292,7 @@ fn wrap_version(w: &[u8]) -> Result<u8, OldVaultError> {
     match w.len() {
         LEGACY_WRAP => Ok(0),
         n if n == LEGACY_WRAP + 1 && (1..=2).contains(&w[0]) => Ok(w[0]),
-        _ => Err(OldVaultError::Damaged("vault.keys tiene un tamaño o una versión desconocidos".into())),
+        _ => Err(OldVaultError::Damaged(tr!("store-oldvault-d-keys"))),
     }
 }
 
@@ -324,7 +326,7 @@ fn unwrap_dek(wrapped: &[u8], password: &str) -> Result<OldKey, OldVaultError> {
     let mut kek = Zeroizing::new([0u8; 32]);
     a.hash_password_into(password.as_bytes(), &body[..SALT], &mut *kek).map_err(|e| OldVaultError::Damaged(e.to_string()))?;
     let dek = open_aes_gcm(&kek, &body[SALT..SALT + NONCE], &body[SALT + NONCE..]).ok_or(OldVaultError::WrongPassword)?;
-    let key: [u8; 32] = dek.as_slice().try_into().map_err(|_| OldVaultError::Damaged("clave de datos de tamaño inválido".into()))?;
+    let key: [u8; 32] = dek.as_slice().try_into().map_err(|_| OldVaultError::Damaged(tr!("store-oldvault-d-key-size")))?;
     Ok(OldKey(Zeroizing::new(key)))
 }
 
@@ -334,7 +336,7 @@ pub fn unlock_old_vault(v: &OldVault, password: &str) -> Result<OldKey, OldVault
     let main = fs::read(v.dir.join("vault.keys")).ok();
     let bak = fs::read(v.dir.join("vault.keys.bak")).ok();
     let Some(first) = main.as_ref().or(bak.as_ref()) else {
-        return Err(OldVaultError::Damaged("falta vault.keys".into()));
+        return Err(OldVaultError::Damaged(tr!("store-oldvault-d-no-keys")));
     };
     match unwrap_dek(first, password) {
         Ok(k) => Ok(k),
@@ -396,7 +398,7 @@ fn count(v: Option<&Value>) -> usize {
 fn payload_source(json: &[u8]) -> Result<PayloadSource> {
     let mut root: Map<String, Value> = match serde_json::from_slice(json)? {
         Value::Object(m) => m,
-        _ => return Err(anyhow!("vault.bin no contiene un objeto JSON")),
+        _ => return Err(anyhow!("{}", tr!("store-oldvault-d-not-object"))),
     };
     let version = root.get("version").and_then(Value::as_i64).unwrap_or(1);
     let pages = match root.remove("pages") {
@@ -510,12 +512,12 @@ fn payload_source(json: &[u8]) -> Result<PayloadSource> {
         _ => 0,
     };
     let left_behind = [
-        (LEFT_COMMENTS, count(root.get("comments"))),
-        (LEFT_TEMPLATES, count(root.get("pageTemplates"))),
-        (LEFT_AI_CHATS, count(root.get("aiChatThreads"))),
-        (LEFT_INTEGRATIONS, integrations),
-        (LEFT_PROFILES, count(root.get("localProfiles"))),
-        (LEFT_HISTORY, revisions),
+        (left_comments(), count(root.get("comments"))),
+        (left_templates(), count(root.get("pageTemplates"))),
+        (left_ai_chats(), count(root.get("aiChatThreads"))),
+        (left_integrations(), integrations),
+        (left_profiles(), count(root.get("localProfiles"))),
+        (left_history(), revisions),
     ]
     .into_iter()
     .filter(|(_, n)| *n > 0)
@@ -551,7 +553,7 @@ impl Store {
         let mut rep = match v.format {
             OldFormat::Tree => {
                 if !repo.join("tree.json").is_file() {
-                    return Err(OldVaultError::Damaged("falta repo/tree.json".into()).into());
+                    return Err(OldVaultError::Damaged(tr!("store-oldvault-d-no-tree")).into());
                 }
                 self.import_v1_with(&repo, &mut |d, n| progress(OldStage::Pages, d, n))?
             }
@@ -588,7 +590,7 @@ fn read_monolithic(v: &OldVault, key: Option<&OldKey>) -> Result<PayloadSource> 
             Some(k) => match decrypt_payload(&blob, k) {
                 Some(c) => c,
                 None => {
-                    last = Some(OldVaultError::Damaged(format!("{name} no se puede descifrar (archivo dañado o de otra libreta)")).into());
+                    last = Some(OldVaultError::Damaged(tr!("store-oldvault-d-decrypt", name = name.to_string())).into());
                     continue;
                 }
             },
@@ -596,8 +598,8 @@ fn read_monolithic(v: &OldVault, key: Option<&OldKey>) -> Result<PayloadSource> 
         };
         match payload_source(&clear) {
             Ok(s) => return Ok(s),
-            Err(e) => last = Some(OldVaultError::Damaged(format!("{name} no es legible: {e}")).into()),
+            Err(e) => last = Some(OldVaultError::Damaged(tr!("store-oldvault-d-unreadable", name = name.to_string(), error = e.to_string())).into()),
         }
     }
-    Err(last.unwrap_or_else(|| OldVaultError::Damaged("falta vault.bin".into()).into()))
+    Err(last.unwrap_or_else(|| OldVaultError::Damaged(tr!("store-oldvault-d-no-bin")).into()))
 }

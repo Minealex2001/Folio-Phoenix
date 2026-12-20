@@ -11,6 +11,7 @@
 //! `Found` until «Listo» stores it; both are dropped as soon as they are not needed. It is never
 //! logged, never shown and never put in an event.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,7 +46,10 @@ use crate::writer::WriterHandle;
 // ------------------------------------------------------------------------------ pure logic
 
 /// «Sincronizar cada»: minutes and label.
-pub const EVERY: [(u32, &str); 4] = [(5, "5 min"), (15, "15 min"), (30, "30 min"), (60, "1 hora")];
+pub fn every_options() -> [(u32, &'static str); 4] {
+    use folio_i18n::tr_static;
+    [(5, tr_static!("cal-acct-every-5")), (15, tr_static!("cal-acct-every-15")), (30, tr_static!("cal-acct-every-30")), (60, tr_static!("cal-acct-every-60"))]
+}
 /// How long «Deshacer» is offered after «Desconectar cuenta».
 pub const UNDO_DISCONNECT: Duration = Duration::from_secs(8);
 
@@ -56,9 +60,9 @@ pub fn provider_name(p: &str) -> &'static str {
         "caldav" => "CalDAV",
         "microsoft" => "Microsoft",
         "google" => "Google",
-        "ics" => "Suscripciones ICS",
+        "ics" => folio_i18n::tr_static!("cal-acct-name-ics"),
         crate::syscal::PROVIDER => crate::wording::system_calendar_name(),
-        _ => "Calendario",
+        _ => folio_i18n::tr_static!("cal-acct-name-default"),
     }
 }
 
@@ -68,8 +72,8 @@ pub fn provider_where(p: &str) -> &'static str {
         "icloud" => "iCloud",
         "microsoft" => "Microsoft",
         "google" => "Google",
-        crate::syscal::PROVIDER => "el calendario del sistema",
-        _ => "el servidor",
+        crate::syscal::PROVIDER => folio_i18n::tr_static!("cal-acct-where-system"),
+        _ => folio_i18n::tr_static!("cal-acct-where-server"),
     }
 }
 
@@ -101,9 +105,9 @@ pub fn provider_tint(t: &Tokens, p: &str) -> Hsla {
 /// «Se guarda …»: where a new account's access will be kept.
 pub fn place_phrase(p: Place) -> &'static str {
     match p {
-        Place::Keyring => "en el llavero del sistema",
-        Place::Notebook => "cifrada en esta libreta",
-        Place::Session => "solo mientras Folio esté abierto",
+        Place::Keyring => folio_i18n::tr_static!("cal-acct-place-keyring"),
+        Place::Notebook => folio_i18n::tr_static!("cal-acct-place-notebook"),
+        Place::Session => folio_i18n::tr_static!("cal-acct-place-session"),
     }
 }
 
@@ -131,30 +135,33 @@ pub enum FormField {
 pub fn validate_form(provider: &str, server: &str, user: &str, password_empty: bool) -> Result<(), (FormField, &'static str)> {
     if provider == "icloud" {
         if user.trim().is_empty() {
-            return Err((FormField::User, "Escribe tu Apple ID."));
+            return Err((FormField::User, folio_i18n::tr_static!("cal-acct-err-apple-id")));
         }
         if !looks_like_email(user) {
-            return Err((FormField::User, "Eso no parece un correo."));
+            return Err((FormField::User, folio_i18n::tr_static!("cal-acct-err-not-email")));
         }
         if password_empty {
-            return Err((FormField::Password, "Escribe la contraseña de app."));
+            return Err((FormField::Password, folio_i18n::tr_static!("cal-acct-err-app-password")));
         }
         return Ok(());
     }
     if server.trim().is_empty() {
-        return Err((FormField::Server, "Escribe la dirección del servidor."));
+        return Err((FormField::Server, folio_i18n::tr_static!("cal-acct-err-server")));
     }
     if user.trim().is_empty() {
-        return Err((FormField::User, "Escribe tu usuario."));
+        return Err((FormField::User, folio_i18n::tr_static!("cal-acct-err-user")));
     }
     if password_empty {
-        return Err((FormField::Password, "Escribe la contraseña."));
+        return Err((FormField::Password, folio_i18n::tr_static!("cal-acct-err-password")));
     }
     Ok(())
 }
 
 /// The steps of the check that a CalDAV sign-in shows, and which one an error belongs to.
-pub const CHECK_STEPS: [&str; 3] = ["Comprobando la dirección", "Iniciando sesión", "Buscando calendarios"];
+pub fn check_steps() -> [&'static str; 3] {
+    use folio_i18n::tr_static;
+    [tr_static!("cal-acct-step-address"), tr_static!("cal-acct-step-sign-in"), tr_static!("cal-acct-step-calendars")]
+}
 
 pub fn failed_step(kind: FetchErrorKind) -> usize {
     match kind {
@@ -173,12 +180,12 @@ pub fn default_pick(cals: &[(bool, bool, bool)]) -> Option<usize> {
 
 /// "1 calendario" / "N calendarios".
 pub fn calendars_text(n: usize) -> String {
-    if n == 1 { "1 calendario".into() } else { format!("{n} calendarios") }
+    tr!("cal-acct-calendars", n = n)
 }
 
-/// Index in [`EVERY`] of a stored interval (the nearest one).
+/// Index in [`every_options`] of a stored interval (the nearest one).
 pub fn every_index(min: u32) -> usize {
-    EVERY.iter().enumerate().min_by_key(|(_, (m, _))| (i64::from(*m) - i64::from(min)).abs()).map(|(i, _)| i).unwrap_or(1)
+    every_options().iter().enumerate().min_by_key(|(_, (m, _))| (i64::from(*m) - i64::from(min)).abs()).map(|(i, _)| i).unwrap_or(1)
 }
 
 /// An account with its calendars, as the screens show it.
@@ -215,7 +222,9 @@ pub enum AcctHealth {
 }
 
 /// The title of a system calendar that cannot be read for lack of permission.
-pub const NO_ACCESS_TITLE: &str = "Sin permiso para leer el calendario";
+pub fn no_access_title() -> &'static str {
+    folio_i18n::tr_static!("cal-acct-no-access-title")
+}
 
 /// The permission error of a system calendar, as its account shows it: the text under the status
 /// line. `None`: it is not a system calendar or it has the permission.
@@ -227,19 +236,19 @@ pub fn no_access_detail(row: &AccountRow) -> Option<String> {
     if kind != "auth" {
         return None;
     }
-    Some(if msg == crate::syscal::NO_ACCESS { crate::wording::system_calendar_where_to_allow().to_string() } else { format!("{msg}.") })
+    Some(if crate::syscal::is_no_access(msg) { crate::wording::system_calendar_where_to_allow().to_string() } else { format!("{msg}.") })
 }
 
 /// The status line of an account: its state, the line, and the error (for «No se pudo sincronizar»).
 pub fn account_health(row: &AccountRow, syncing: bool, now: i64) -> (AcctHealth, String, Option<String>) {
     if syncing {
-        return (AcctHealth::Syncing, "Sincronizando…".into(), None);
+        return (AcctHealth::Syncing, tr!("cal-acct-syncing"), None);
     }
     if row.stored.status == AccountStatus::Reauth {
-        return (AcctHealth::Reauth, "Hay que volver a iniciar sesión".into(), None);
+        return (AcctHealth::Reauth, tr!("cal-acct-reauth"), None);
     }
     if let Some(d) = no_access_detail(row) {
-        return (AcctHealth::NoAccess, NO_ACCESS_TITLE.into(), Some(d));
+        return (AcctHealth::NoAccess, no_access_title().into(), Some(d));
     }
     let last_ok = row.sources.iter().filter_map(|s| s.last_ok_ms).max();
     let err = row
@@ -251,11 +260,11 @@ pub fn account_health(row: &AccountRow, syncing: bool, now: i64) -> (AcctHealth,
         .or_else(|| (row.stored.status == AccountStatus::Error).then(|| row.stored.last_error.clone().unwrap_or_default()));
     if let Some(e) = err {
         let when = row.sources.iter().filter_map(|s| s.last_attempt_ms).max().map(|a| format!(" · {}", age_text(now - a))).unwrap_or_default();
-        return (AcctHealth::Error, format!("No se pudo sincronizar{when}"), Some(e).filter(|e| !e.is_empty()));
+        return (AcctHealth::Error, tr!("cal-acct-sync-failed", when = when.as_str()), Some(e).filter(|e| !e.is_empty()));
     }
     match last_ok {
-        Some(ok) => (AcctHealth::Ok, format!("Al día · {}", age_text(now - ok)), None),
-        None => (AcctHealth::Never, "Sin sincronizar todavía".into(), None),
+        Some(ok) => (AcctHealth::Ok, tr!("cal-acct-up-to-date", age = age_text(now - ok)), None),
+        None => (AcctHealth::Never, tr!("cal-acct-never"), None),
     }
 }
 
@@ -289,7 +298,7 @@ pub enum SysProblem {
 /// What a failed connection of the system calendar means for the dialog. `None`: an ordinary error.
 pub fn sys_problem(e: &FetchError) -> Option<SysProblem> {
     match e.kind {
-        FetchErrorKind::Auth | FetchErrorKind::AuthExpired if e.message == crate::syscal::NO_ACCESS => Some(SysProblem::Denied),
+        FetchErrorKind::Auth | FetchErrorKind::AuthExpired if crate::syscal::is_no_access(&e.message) => Some(SysProblem::Denied),
         FetchErrorKind::Auth | FetchErrorKind::AuthExpired => Some(SysProblem::Restricted(e.message.clone())),
         FetchErrorKind::Config => Some(SysProblem::Unavailable(e.message.clone())),
         _ => None,
@@ -355,7 +364,7 @@ pub fn sync_account(reg: &Registry, writer: &WriterHandle, db: &Path, account_id
 }
 
 fn write_job(writer: &WriterHandle, f: impl FnOnce(&mut folio_store::Store) -> anyhow::Result<()> + Send + 'static) -> Result<(), String> {
-    writer.run_job_now("account", f).recv_timeout(Duration::from_secs(20)).map_err(|_| "la libreta no respondió".to_string())?
+    writer.run_job_now("account", f).recv_timeout(Duration::from_secs(20)).map_err(|_| tr!("cal-acct-no-answer"))?
 }
 
 // ------------------------------------------------------------------------------ state
@@ -478,9 +487,9 @@ impl Focusable for CalAccountDialog {
 impl CalAccountDialog {
     fn base(ctx: AccountCtx, provider: &str, purpose: Purpose, step: Step, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let icloud = provider == "icloud";
-        let server = cx.new(|cx| TextField::plain("acct-server", "nextcloud.ejemplo.com", cx).icon(IconName::Link).max_chars(400));
-        let user = cx.new(|cx| TextField::plain("acct-user", if icloud { "tu@icloud.com" } else { "ana" }, cx).max_chars(200));
-        let password = cx.new(|cx| TextField::secret("acct-password", if icloud { "xxxx-xxxx-xxxx-xxxx" } else { "Contraseña" }, cx));
+        let server = cx.new(|cx| TextField::plain("acct-server", folio_i18n::tr_static!("cal-acct-server-placeholder"), cx).icon(IconName::Link).max_chars(400));
+        let user = cx.new(|cx| TextField::plain("acct-user", if icloud { "you@icloud.com" } else { "ana" }, cx).max_chars(200));
+        let password = cx.new(|cx| TextField::secret("acct-password", &if icloud { "xxxx-xxxx-xxxx-xxxx".to_string() } else { tr!("cal-acct-password-placeholder") }, cx));
         let mut subs = Vec::new();
         for f in [&server, &user, &password] {
             subs.push(cx.subscribe_in(f, window, |this, _, ev: &FieldEvent, window, cx| match ev {
@@ -602,7 +611,7 @@ impl CalAccountDialog {
         // One name field per calendar, made once; a field being edited keeps what is typed.
         for s in &row.sources {
             if !self.names.iter().any(|(id, _)| id == &s.id) {
-                let field = cx.new(|cx| TextField::plain(&format!("acct-name-{}", s.id), "Nombre", cx).max_chars(60));
+                let field = cx.new(|cx| TextField::plain(&format!("acct-name-{}", s.id), folio_i18n::tr_static!("cal-acct-name"), cx).max_chars(60));
                 field.update(cx, |f, cx| f.set_value(&s.name, cx));
                 let sid = s.id.clone();
                 self.row_subs.push(cx.subscribe(&field, move |this, field, ev: &FieldEvent, cx| match ev {
@@ -708,7 +717,7 @@ impl CalAccountDialog {
             Ok(lb) => lb,
             Err(e) => {
                 crate::diag::error("accounts: could not open the local port for sign-in", &[("error", crate::diag::err(&e))]);
-                self.error = Some(format!("No se pudo preparar el inicio de sesión: {e}"));
+                self.error = Some(tr!("cal-acct-err-prepare", err = e.to_string()));
                 self.error_epoch += 1;
                 cx.notify();
                 return;
@@ -767,7 +776,7 @@ impl CalAccountDialog {
                     Ok(Some((found, _, existing))) if already_connected(&existing, &found.account) => {
                         crate::ms_oauth::forget_access(&found.account.id);
                         drop(found);
-                        this.error = Some("Esta cuenta ya está conectada en esta libreta. Para cambiar sus calendarios, usa «Configurar».".into());
+                        this.error = Some(tr!("cal-acct-err-already"));
                         this.error_epoch += 1;
                         this.go(Step::Form, true, cx);
                     }
@@ -832,7 +841,7 @@ impl CalAccountDialog {
                 match res {
                     Ok((found, _)) if found.calendars.is_empty() => {
                         this.sys_problem = None;
-                        this.error = Some("El sistema no tiene ningún calendario todavía. Añade allí una cuenta y vuelve a intentarlo.".into());
+                        this.error = Some(tr!("cal-acct-err-no-sys-cal"));
                         this.error_epoch += 1;
                         this.go(Step::Form, true, cx);
                     }
@@ -842,7 +851,7 @@ impl CalAccountDialog {
                     }
                     Err(None) => {
                         this.sys_problem = None;
-                        this.error = Some("El calendario del sistema ya está conectado en esta libreta. Para cambiar sus calendarios, usa «Configurar».".into());
+                        this.error = Some(tr!("cal-acct-err-sys-already"));
                         this.error_epoch += 1;
                         this.go(Step::Form, true, cx);
                     }
@@ -927,7 +936,7 @@ impl CalAccountDialog {
                     Ok((found, _, existing)) if matches!(this.purpose, Purpose::Connect) && already_connected(&existing, &found.account) => {
                         drop(found);
                         this.password.update(cx, |f, cx| f.clear(cx));
-                        this.error = Some("Esta cuenta ya está conectada en esta libreta. Para cambiar sus calendarios, usa «Configurar».".into());
+                        this.error = Some(tr!("cal-acct-err-already"));
                         this.error_epoch += 1;
                         this.failed_at = None;
                         this.go(Step::Form, true, cx);
@@ -963,7 +972,7 @@ impl CalAccountDialog {
                     match res {
                         Ok(()) => this.reauth_done(cx),
                         Err(e) => {
-                            this.error = Some(format!("No se pudo guardar el acceso: {e}"));
+                            this.error = Some(tr!("cal-acct-err-save-access", err = e.to_string()));
                             this.error_epoch += 1;
                             this.go(Step::Form, true, cx);
                         }
@@ -979,7 +988,7 @@ impl CalAccountDialog {
         self.rows.clear();
         self.row_subs.clear();
         for (i, (c, color)) in found.calendars.iter().zip(colors).enumerate() {
-            let name = cx.new(|cx| TextField::plain(&format!("acct-pick-{i}"), "Nombre", cx).max_chars(60));
+            let name = cx.new(|cx| TextField::plain(&format!("acct-pick-{i}"), folio_i18n::tr_static!("cal-acct-name"), cx).max_chars(60));
             name.update(cx, |f, cx| f.set_value(&c.name, cx));
             self.row_subs.push(cx.subscribe(&name, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Submit => this.save(cx),
@@ -1002,7 +1011,7 @@ impl CalAccountDialog {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
-                cx.emit(AccountDialogEvent::SignedIn { account_id: id, message: format!("{display} vuelve a estar al día") });
+                cx.emit(AccountDialogEvent::SignedIn { account_id: id, message: tr!("cal-acct-signed-in-again", name = display.as_str()) });
                 this.close(cx);
             })
             .ok();
@@ -1059,13 +1068,13 @@ impl CalAccountDialog {
                 }
                 match res {
                     Ok(id) => {
-                        let message = format!("{} conectado: {} en Folio", provider_name(&provider), calendars_text(shown));
+                        let message = tr!("cal-acct-connected", provider = provider_name(&provider), calendars = calendars_text(shown));
                         cx.emit(AccountDialogEvent::Connected { account_id: id, message });
                         this.close(cx);
                     }
                     Err(e) => {
                         // The sign-in was used up: ask for it again.
-                        this.error = Some(format!("No se pudo guardar la cuenta: {e}"));
+                        this.error = Some(tr!("cal-acct-err-save-account", err = e.to_string()));
                         this.error_epoch += 1;
                         this.go(Step::Form, true, cx);
                     }
@@ -1093,7 +1102,7 @@ impl CalAccountDialog {
             let res = cx.background_spawn(async move { write_job(&writer, f) }).await;
             this.update(cx, |this, cx| {
                 if let Err(e) = res {
-                    this.save_error = Some(format!("No se pudo guardar: {e}"));
+                    this.save_error = Some(tr!("cal-acct-err-save", err = e.to_string()));
                 }
                 cx.emit(AccountDialogEvent::Changed);
                 cx.notify();
@@ -1162,7 +1171,7 @@ impl CalAccountDialog {
     }
 
     fn set_every(&mut self, i: usize, cx: &mut Context<Self>) {
-        let min = EVERY[i.min(EVERY.len() - 1)].0;
+        let min = every_options()[i.min(every_options().len() - 1)].0;
         let Some(row) = self.account.as_mut() else { return };
         for s in &mut row.sources {
             s.interval_min = min;
@@ -1264,28 +1273,28 @@ impl CalAccountDialog {
         let n = provider_name(&self.provider);
         match (&self.purpose, self.step) {
             (Purpose::Configure, _) => self.account.as_ref().map(|a| a.display().to_string()).unwrap_or_else(|| n.into()),
-            (Purpose::Reauth(_), _) => format!("Volver a iniciar sesión en {n}"),
-            (_, Step::Pick | Step::Saving) => "Elige qué calendarios ver".into(),
-            _ => format!("Conectar {n}"),
+            (Purpose::Reauth(_), _) => tr!("cal-acct-title-reauth", name = n),
+            (_, Step::Pick | Step::Saving) => tr!("cal-acct-title-pick"),
+            _ => tr!("cal-acct-title-connect", name = n),
         }
     }
 
     fn subtitle(&self) -> String {
         match (&self.purpose, self.step) {
-            (Purpose::Configure, _) if self.is_system() => "Solo lectura · en este equipo".into(),
+            (Purpose::Configure, _) if self.is_system() => tr!("cal-acct-sub-system-config"),
             (Purpose::Configure, _) => provider_name(&self.provider).into(),
-            (_, Step::Pick | Step::Saving) if self.is_system() => format!("{} · solo lectura", provider_name(&self.provider)),
-            (Purpose::Reauth(_), _) if self.provider == "icloud" => "Apple ha cerrado la sesión de esta cuenta".into(),
+            (_, Step::Pick | Step::Saving) if self.is_system() => tr!("cal-acct-sub-system-pick", provider = provider_name(&self.provider)),
+            (Purpose::Reauth(_), _) if self.provider == "icloud" => tr!("cal-acct-sub-icloud-reauth"),
             (Purpose::Reauth(s), _) if self.provider == "microsoft" => s.account.display.clone(),
-            (Purpose::Reauth(_), _) => "El servidor ha rechazado la sesión".into(),
+            (Purpose::Reauth(_), _) => tr!("cal-acct-sub-server-reauth"),
             (_, Step::Pick | Step::Saving) => {
                 let who = self.found.as_ref().map(|f| f.account.display.clone()).unwrap_or_default();
-                format!("{who} · {}", provider_name(&self.provider))
+                tr!("cal-acct-sub-who", who = who.as_str(), provider = provider_name(&self.provider))
             }
-            _ if self.provider == "icloud" => "Calendario de Apple".into(),
-            _ if self.provider == "microsoft" => "Outlook.com, Microsoft 365 y Exchange Online".into(),
-            _ if self.is_system() => "Solo lectura".into(),
-            _ => "Nextcloud, Fastmail, Radicale y servidores propios".into(),
+            _ if self.provider == "icloud" => tr!("cal-acct-sub-icloud"),
+            _ if self.provider == "microsoft" => tr!("cal-acct-sub-microsoft"),
+            _ if self.is_system() => tr!("cal-acct-readonly"),
+            _ => tr!("cal-acct-sub-caldav"),
         }
     }
 
@@ -1301,21 +1310,21 @@ impl CalAccountDialog {
         let mut col = div().flex().flex_col().gap(t.space_3);
         if reauth {
             col = col.child(Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).text(
-                "Microsoft cerró la sesión de esta cuenta (por ejemplo, porque cambiaste la contraseña o retiraste el permiso). Tus eventos siguen aquí y no tendrás que elegir los calendarios otra vez.",
+                folio_i18n::tr_static!("cal-acct-ms-reauth"),
             ));
         }
         col = col.child(
             div()
                 .text_size(t.text_sm)
                 .text_color(t.text_secondary)
-                .child("Inicia sesión con tu cuenta de Microsoft. Se abre una página de Microsoft en el navegador: Folio nunca ve tu contraseña."),
+                .child(folio_i18n::tr_static!("cal-acct-ms-intro")),
         );
         let perms = [
-            "Leer tus calendarios y sus eventos.",
-            "Crear y cambiar eventos solo cuando tú lo pidas desde Folio.",
+            tr!("cal-acct-ms-perm-read"),
+            tr!("cal-acct-ms-perm-write"),
         ];
         let mut ul = div().flex().flex_col().gap(t.space_1_5);
-        let keep = format!("Mantener la sesión iniciada. Se guarda {}.", place_phrase(self.place));
+        let keep = tr!("cal-acct-ms-perm-keep", place = place_phrase(self.place));
         for (i, text) in perms.iter().map(|s| s.to_string()).chain(std::iter::once(keep)).enumerate() {
             let li = div()
                 .flex()
@@ -1327,7 +1336,7 @@ impl CalAccountDialog {
                 .child(div().min_w_0().child(text));
             ul = ul.child(stagger(li, replay_id(format!("acct-perm-{i}"), self.step_epoch), t, i, Duration::from_millis(60), t.motion_base));
         }
-        let go = Button::new("acct-ms-go", if reauth { "Volver a iniciar sesión con Microsoft" } else { "Iniciar sesión con Microsoft" })
+        let go = Button::new("acct-ms-go", if reauth { folio_i18n::tr_static!("cal-acct-ms-go-reauth") } else { folio_i18n::tr_static!("cal-acct-ms-go") })
             .primary()
             .icon(IconName::BrandMicrosoft)
             .on_click(cx.listener(|this, _, window, cx| this.ms_go(window, cx)));
@@ -1339,9 +1348,9 @@ impl CalAccountDialog {
     fn render_sys_start(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         if let Some(p) = &self.sys_problem {
             let (icon, tint, title, text): (IconName, Hsla, &str, String) = match p {
-                SysProblem::Denied => (IconName::Lock, t.warning, NO_ACCESS_TITLE, format!("El sistema no deja a Folio leer tus calendarios. {}", crate::wording::system_calendar_where_to_allow())),
-                SysProblem::Restricted(m) => (IconName::ShieldCheck, t.warning, "No se puede dar acceso en este equipo", format!("{m}. Pregunta a quien administra este equipo.")),
-                SysProblem::Unavailable(m) => (IconName::CircleAlert, t.text_muted, "No se puede leer el calendario del sistema", format!("{m}.")),
+                SysProblem::Denied => (IconName::Lock, t.warning, no_access_title(), tr!("cal-acct-sys-denied", r#where = crate::wording::system_calendar_where_to_allow())),
+                SysProblem::Restricted(m) => (IconName::ShieldCheck, t.warning, folio_i18n::tr_static!("cal-acct-sys-restricted-title"), tr!("cal-acct-sys-restricted", msg = m.as_str())),
+                SysProblem::Unavailable(m) => (IconName::CircleAlert, t.text_muted, folio_i18n::tr_static!("cal-acct-sys-unavailable-title"), tr!("cal-acct-sys-unavailable", msg = m.as_str())),
             };
             let ring = div().size(px(52.)).rounded(t.radius_full).bg(tint.opacity(0.14)).flex().items_center().justify_center().child(Icon::new(icon).size(px(24.)).color(tint));
             let col = div()
@@ -1355,7 +1364,7 @@ impl CalAccountDialog {
                 .child(div().text_size(t.text_sm).text_color(t.text_muted).max_w(px(400.)).text_center().child(text))
                 .children((*p == SysProblem::Denied && privacy_page_offered()).then(|| {
                     div().pt(t.space_2).child(
-                        Button::new("acct-sys-privacy", "Abrir ajustes de privacidad").outline().icon(IconName::ExternalLink).on_click(cx.listener(|this, _, _, cx| this.open_privacy(cx))),
+                        Button::new("acct-sys-privacy", folio_i18n::tr_static!("cal-acct-open-privacy")).outline().icon(IconName::ExternalLink).on_click(cx.listener(|this, _, _, cx| this.open_privacy(cx))),
                     )
                 }));
             // Replays at every new answer («Volver a comprobar» that is still refused shakes it in again).
@@ -1368,12 +1377,12 @@ impl CalAccountDialog {
                 .into_any_element();
         }
         let mut col = div().flex().flex_col().gap(t.space_3).child(div().text_size(t.text_sm).text_color(t.text_secondary).child(
-            "Folio leerá los calendarios que ya tienes en este equipo, con todas sus cuentas (también las del trabajo). Tú eliges cuáles ver.",
+            folio_i18n::tr_static!("cal-acct-sys-intro"),
         ));
         let points = [
-            (IconName::Eye, "Solo lectura: Folio no crea, cambia ni borra nada en ellos."),
-            (IconName::Lock, "Nada sale de este equipo: se leen aquí, sin pasar por ningún servidor."),
-            (IconName::RefreshCw, "Se ponen al día solos cada pocos minutos mientras Folio está abierto."),
+            (IconName::Eye, folio_i18n::tr_static!("cal-acct-sys-pt-readonly")),
+            (IconName::Lock, folio_i18n::tr_static!("cal-acct-sys-pt-local")),
+            (IconName::RefreshCw, folio_i18n::tr_static!("cal-acct-sys-pt-auto")),
         ];
         let mut ul = div().flex().flex_col().gap(t.space_1_5);
         for (i, (icon, text)) in points.into_iter().enumerate() {
@@ -1405,7 +1414,7 @@ impl CalAccountDialog {
             .items_center()
             .justify_center()
             .child(Icon::new(IconName::ShieldCheck).size(px(24.)).color(t.warning));
-        let copy = Button::new("acct-ms-copy", if self.copied { "Enlace copiado" } else { "Copiar enlace para tu administrador" })
+        let copy = Button::new("acct-ms-copy", if self.copied { folio_i18n::tr_static!("cal-acct-admin-copied") } else { folio_i18n::tr_static!("cal-acct-admin-copy") })
             .variant(if self.copied { ButtonVariant::Primary } else { ButtonVariant::Outline })
             .icon(if self.copied { IconName::Check } else { IconName::Copy })
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1414,9 +1423,9 @@ impl CalAccountDialog {
                 cx.notify();
             }));
         let note = if self.copied {
-            "Cuando tu administrador lo haya aprobado, pulsa «Probar otra vez»."
+            folio_i18n::tr_static!("cal-acct-admin-note-copied")
         } else {
-            "El enlace solo pide la aprobación de Folio; no incluye tus datos."
+            folio_i18n::tr_static!("cal-acct-admin-note")
         };
         div()
             .flex()
@@ -1425,9 +1434,9 @@ impl CalAccountDialog {
             .gap(t.space_2)
             .py(t.space_3)
             .child(ring)
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Tu organización tiene que aprobar Folio"))
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-acct-admin-title")))
             .child(div().text_size(t.text_sm).text_color(t.text_muted).max_w(px(400.)).text_center().child(
-                "Microsoft dice que tu organización no permite conectar aplicaciones nuevas sin permiso. Un administrador tiene que aprobar Folio una sola vez para toda la organización; después podrás iniciar sesión con normalidad.",
+                folio_i18n::tr_static!("cal-acct-admin-text"),
             ))
             .child(div().pt(t.space_2).flex().justify_center().child(copy))
             .child(fade_in(div().text_size(t.text_xs).text_color(t.text_faint).text_center().child(note), replay_id("acct-ms-note", self.copied as usize), t))
@@ -1445,18 +1454,18 @@ impl CalAccountDialog {
         let mut col = div().flex().flex_col().gap(t.space_3);
         if reauth {
             let text = if self.provider == "icloud" {
-                "La sesión caducó, por ejemplo porque cambiaste la contraseña de tu Apple ID. Tus eventos siguen aquí; escribe una contraseña de app nueva."
+                folio_i18n::tr_static!("cal-acct-reauth-icloud")
             } else {
-                "El servidor ya no acepta la sesión guardada. Tus eventos siguen aquí; escribe la contraseña de nuevo y no tendrás que elegir los calendarios otra vez."
+                folio_i18n::tr_static!("cal-acct-reauth-server")
             };
             col = col.child(Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).text(text));
         }
         if self.provider == "icloud" {
-            let mut user = div().child(label(t, "Apple ID (correo)")).child(self.user.clone());
+            let mut user = div().child(label(t, folio_i18n::tr_static!("cal-acct-apple-id"))).child(self.user.clone());
             if reauth {
-                user = user.child(hint(t, "No se cambia: es la cuenta que ya tienes conectada."));
+                user = user.child(hint(t, folio_i18n::tr_static!("cal-acct-apple-id-fixed")));
             }
-            col = col.child(user).child(div().child(label(t, "Contraseña de app")).child(self.password.clone()));
+            col = col.child(user).child(div().child(label(t, folio_i18n::tr_static!("cal-acct-app-password"))).child(self.password.clone()));
             let link = folio_ui::tap("acct-apple-link")
                 .flex()
                 .items_center()
@@ -1464,7 +1473,7 @@ impl CalAccountDialog {
                 .text_color(t.accent_text)
                 .cursor_pointer()
                 .hover(|d| d.underline())
-                .child("Crear una contraseña de app")
+                .child(folio_i18n::tr_static!("cal-acct-create-app-password"))
                 .child(Icon::new(IconName::ExternalLink).size(t.icon_xs).color(t.accent_text))
                 .on_click(|_, _, cx| cx.open_url("https://account.apple.com/account/manage"));
             col = col.child(
@@ -1474,23 +1483,23 @@ impl CalAccountDialog {
                         .flex_col()
                         .gap(t.space_1)
                         .text_size(t.text_sm)
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Apple no deja usar tu contraseña normal."))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-acct-apple-no-normal")))
                         .child(div().text_color(t.text_secondary).child(
-                            "Hace falta una contraseña específica para apps, que se crea en tu cuenta de Apple y se puede revocar cuando quieras.",
+                            folio_i18n::tr_static!("cal-acct-apple-specific"),
                         ))
                         .child(link)
-                        .child(div().text_xs().text_color(t.text_faint).child("account.apple.com › Inicio de sesión y seguridad › Contraseñas específicas de app")),
+                        .child(div().text_xs().text_color(t.text_faint).child(folio_i18n::tr_static!("cal-acct-apple-path"))),
                 ),
             );
         } else {
             col = col
-                .child(div().child(label(t, "Dirección del servidor")).child(self.server.clone()).child(hint(t, "nextcloud.ejemplo.com o la dirección completa del calendario.")))
-                .child(div().child(label(t, "Usuario")).child(self.user.clone()))
+                .child(div().child(label(t, folio_i18n::tr_static!("cal-acct-server-address"))).child(self.server.clone()).child(hint(t, folio_i18n::tr_static!("cal-acct-server-hint"))))
+                .child(div().child(label(t, folio_i18n::tr_static!("cal-acct-username"))).child(self.user.clone()))
                 .child(
                     div()
-                        .child(label(t, "Contraseña"))
+                        .child(label(t, folio_i18n::tr_static!("cal-acct-password")))
                         .child(self.password.clone())
-                        .child(hint(t, "Si tu servidor usa verificación en dos pasos, crea una contraseña de aplicación y úsala aquí.")),
+                        .child(hint(t, folio_i18n::tr_static!("cal-acct-two-step"))),
                 );
             if let Some(at) = self.failed_at {
                 col = col.child(self.render_steps(t, Some(at)));
@@ -1503,7 +1512,7 @@ impl CalAccountDialog {
     /// The steps of the check: all waiting while it runs, or done up to the one that failed.
     fn render_steps(&self, t: &Tokens, failed: Option<usize>) -> AnyElement {
         let mut ul = div().flex().flex_col().gap(t.space_1_5);
-        for (i, s) in CHECK_STEPS.iter().enumerate() {
+        for (i, s) in check_steps().iter().enumerate() {
             let state = match failed {
                 Some(f) if i < f => 1,
                 Some(f) if i == f => 2,
@@ -1539,29 +1548,29 @@ impl CalAccountDialog {
                     Purpose::Reauth(s) => s.account.display.clone(),
                     _ => String::new(),
                 };
-                (IconName::Check, t.accent_text, "Sesión iniciada de nuevo".into(), format!("{who} vuelve a estar al día. Tus calendarios se quedan como estaban."))
+                (IconName::Check, t.accent_text, tr!("cal-acct-done-title"), tr!("cal-acct-done-text", who = who.as_str()))
             }
-            Step::Saving => (IconName::RefreshCw, t.info, "Guardando…".into(), format!("El acceso se guarda {}.", place_phrase(self.place))),
+            Step::Saving => (IconName::RefreshCw, t.info, tr!("cal-acct-saving"), tr!("cal-acct-saving-text", place = place_phrase(self.place))),
             Step::Browser => (
                 IconName::RefreshCw,
                 t.info,
-                "Continúa en el navegador".into(),
-                "Hemos abierto la página de Microsoft. Vuelve aquí cuando termines.".into(),
+                tr!("cal-acct-browser-title"),
+                tr!("cal-acct-browser-text"),
             ),
             _ if self.is_system() && !crate::wording::system_calendar_prompt().is_empty() => (
                 IconName::RefreshCw,
                 t.info,
-                "Esperando el permiso del sistema…".into(),
-                "Si el sistema te pregunta, responde en su ventana. Folio solo leerá tus calendarios.".into(),
+                tr!("cal-acct-perm-title"),
+                tr!("cal-acct-perm-text"),
             ),
-            _ if self.is_system() => (IconName::RefreshCw, t.info, "Buscando calendarios…".into(), "Folio los lee en este equipo, sin pasar por ningún servidor.".into()),
+            _ if self.is_system() => (IconName::RefreshCw, t.info, tr!("cal-acct-find-title"), tr!("cal-acct-find-text")),
             _ if self.provider == "icloud" => (
                 IconName::RefreshCw,
                 t.info,
-                "Comprobando con iCloud…".into(),
-                format!("Folio habla directamente con Apple. La contraseña de app se guarda {}.", place_phrase(self.place)),
+                tr!("cal-acct-icloud-title"),
+                tr!("cal-acct-icloud-text", place = place_phrase(self.place)),
             ),
-            _ => (IconName::RefreshCw, t.info, "Buscando calendarios en el servidor…".into(), "Folio habla directamente con tu servidor, sin pasar por ningún otro sitio.".into()),
+            _ => (IconName::RefreshCw, t.info, tr!("cal-acct-server-title"), tr!("cal-acct-server-text")),
         };
         let spin = icon == IconName::RefreshCw;
         let ring = div()
@@ -1661,7 +1670,7 @@ impl CalAccountDialog {
                         .child(check)
                         .child(sw)
                         .child(div().flex_1().min_w_0().when(!r.on, |d| d.opacity(0.55)).child(r.name.clone()))
-                        .children((!r.remote.writable).then(|| Chip::new("Solo lectura").icon(IconName::Lock))),
+                        .children((!r.remote.writable).then(|| Chip::new(folio_i18n::tr_static!("cal-acct-readonly")).icon(IconName::Lock))),
                 );
             if self.palette == Some(i) {
                 let mut sws = div().flex().flex_wrap().items_center().gap(t.space_2);
@@ -1675,7 +1684,7 @@ impl CalAccountDialog {
                     })));
                 }
                 row = row.child(fade_in(
-                    div().flex().items_center().gap(t.space_3).pl(px(36.)).child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Color: {}", color_name(r.color)))).child(sws),
+                    div().flex().items_center().gap(t.space_3).pl(px(36.)).child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("cal-acct-color", name = color_name(r.color)))).child(sws),
                     replay_id(format!("acct-pick-pal-{i}"), 0),
                     t,
                 ));
@@ -1690,7 +1699,7 @@ impl CalAccountDialog {
             .filter(|(_, r)| r.on && r.remote.writable)
             .map(|(i, r)| (i.to_string(), r.name.read(cx).value().to_string(), self.default_row == Some(i)))
             .collect();
-        let current = self.default_row.and_then(|i| self.rows.get(i)).map(|r| r.name.read(cx).value().to_string()).unwrap_or_else(|| "Ninguno".into());
+        let current = self.default_row.and_then(|i| self.rows.get(i)).map(|r| r.name.read(cx).value().to_string()).unwrap_or_else(|| tr!("cal-acct-none"));
         let select = self.render_select(t, "acct-pick-default", current, self.choosing, shown, cx, |this, key, cx| {
             this.default_row = key.parse().ok();
             this.choosing = false;
@@ -1710,8 +1719,8 @@ impl CalAccountDialog {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child("Calendario para eventos nuevos"))
-                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Donde se guardan los eventos que crees en Folio.")),
+                    .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-acct-new-events")))
+                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(folio_i18n::tr_static!("cal-acct-new-events-desc"))),
             )
             .child(select);
         let any_writable = self.rows.iter().any(|r| r.remote.writable);
@@ -1719,7 +1728,7 @@ impl CalAccountDialog {
             .flex()
             .flex_col()
             .gap(t.space_3)
-            .child(div().text_size(t.text_sm).child(format!("Hemos encontrado {}. Elige cuáles ver en Folio; podrás cambiarlo cuando quieras.", calendars_text(n))))
+            .child(div().text_size(t.text_sm).child(tr!("cal-acct-found", calendars = calendars_text(n))))
             .child(list)
             // Read-only calendars only (the system's): new events cannot go to any of them.
             .when(any_writable, |d| d.child(default))
@@ -1731,7 +1740,7 @@ impl CalAccountDialog {
         let Some(row) = &self.account else { return div().into_any_element() };
         let now = Clock::now().now_ms;
         let (health, text, detail) = account_health(row, self.syncing, now);
-        let sync = Button::new("acct-sync", "Sincronizar ahora")
+        let sync = Button::new("acct-sync", folio_i18n::tr_static!("cal-acct-sync-now"))
             .outline()
             .sm()
             .icon(IconName::RefreshCw)
@@ -1759,7 +1768,7 @@ impl CalAccountDialog {
             )
             .child(if health == AcctHealth::NoAccess {
                 // The permission comes back from the system's settings; then check again here.
-                let again = Button::new("acct-cfg-recheck", "Volver a comprobar").sm().icon(IconName::RefreshCw).disabled(self.syncing).on_click(cx.listener(|this, _, _, cx| {
+                let again = Button::new("acct-cfg-recheck", folio_i18n::tr_static!("cal-acct-recheck")).sm().icon(IconName::RefreshCw).disabled(self.syncing).on_click(cx.listener(|this, _, _, cx| {
                     if let Some(id) = this.account.as_ref().map(|a| a.id().to_string()) {
                         this.syncing = true;
                         cx.emit(AccountDialogEvent::SyncNow(id));
@@ -1771,13 +1780,13 @@ impl CalAccountDialog {
                     .items_center()
                     .gap(t.space_2)
                     .children(privacy_page_offered().then(|| {
-                        Button::new("acct-cfg-privacy", "Abrir ajustes de privacidad").outline().sm().icon(IconName::ExternalLink).on_click(cx.listener(|this, _, _, cx| this.open_privacy(cx)))
+                        Button::new("acct-cfg-privacy", folio_i18n::tr_static!("cal-acct-open-privacy")).outline().sm().icon(IconName::ExternalLink).on_click(cx.listener(|this, _, _, cx| this.open_privacy(cx)))
                     }))
                     .child(again)
                     .into_any_element()
             } else if health == AcctHealth::Reauth {
                 // The account needs a new password: offer it right here, in place of syncing.
-                Button::new("acct-cfg-signin", "Volver a iniciar sesión")
+                Button::new("acct-cfg-signin", folio_i18n::tr_static!("cal-acct-sign-in-again"))
                     .sm()
                     .icon(IconName::LogIn)
                     .on_click(cx.listener(|this, _, window, cx| this.sign_in_again(window, cx)))
@@ -1831,7 +1840,7 @@ impl CalAccountDialog {
                         .child(vis)
                         .child(sw)
                         .child(div().flex_1().min_w_0().when(!s.visible, |d| d.opacity(0.55)).children(name))
-                        .children((!cal_accounts::writable(s)).then(|| Chip::new("Solo lectura").icon(IconName::Lock)))
+                        .children((!cal_accounts::writable(s)).then(|| Chip::new(folio_i18n::tr_static!("cal-acct-readonly")).icon(IconName::Lock)))
                         .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child(crate::cal_connect::events_text(count))),
                 );
             if self.cfg_palette.as_deref() == Some(s.id.as_str()) {
@@ -1844,7 +1853,7 @@ impl CalAccountDialog {
                     })));
                 }
                 r = r.child(fade_in(
-                    div().flex().items_center().gap(t.space_3).pl(px(48.)).child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Color: {}", color_name(&s.color)))).child(sws),
+                    div().flex().items_center().gap(t.space_3).pl(px(48.)).child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("cal-acct-color", name = color_name(&s.color)))).child(sws),
                     replay_id(format!("acct-pal-{i}"), 0),
                     t,
                 ));
@@ -1855,10 +1864,10 @@ impl CalAccountDialog {
 
         let default_id = cal_accounts::default_source(&row.stored.account);
         let options: Vec<(String, String, bool)> = row.sources.iter().map(|s| (s.id.clone(), s.name.clone(), default_id.as_deref() == Some(s.id.as_str()))).collect();
-        let current = default_id.as_ref().and_then(|d| row.sources.iter().find(|s| &s.id == d)).map(|s| s.name.clone()).unwrap_or_else(|| "Ninguno".into());
+        let current = default_id.as_ref().and_then(|d| row.sources.iter().find(|s| &s.id == d)).map(|s| s.name.clone()).unwrap_or_else(|| tr!("cal-acct-none"));
         let select = self.render_select(t, "acct-default", current, self.choosing, options, cx, |this, key, cx| this.set_default(&key, cx));
         let every = row.sources.first().map(|s| s.interval_min).unwrap_or(15);
-        let seg = Segmented::new("acct-every", EVERY.iter().map(|(_, l)| (SharedString::from(*l), None)).collect(), every_index(every)).on_select({
+        let seg = Segmented::new("acct-every", every_options().iter().map(|(_, l)| (SharedString::from(*l), None)).collect(), every_index(every)).on_select({
             let me = cx.entity();
             move |i, _, cx| me.update(cx, |this, cx| this.set_every(i, cx))
         });
@@ -1880,7 +1889,7 @@ impl CalAccountDialog {
                 .child(control)
         };
         let any_writable = row.sources.iter().any(cal_accounts::writable);
-        let every_desc = if self.is_system() { "Con Folio abierto. Se lee en este equipo, sin conexión." } else { "Con Folio abierto. Los cambios que hagas tú se envían al momento." };
+        let every_desc = if self.is_system() { folio_i18n::tr_static!("cal-acct-every-system") } else { folio_i18n::tr_static!("cal-acct-every-remote") };
         let settings = div()
             .flex()
             .flex_col()
@@ -1888,22 +1897,22 @@ impl CalAccountDialog {
             .border_1()
             .border_color(t.border)
             // Read-only calendars only (the system's): new events cannot go to any of them.
-            .when(any_writable, |d| d.child(setting("Calendario para eventos nuevos", "Donde se guardan los eventos que crees en Folio.", select)).child(div().h(px(1.)).bg(t.border_subtle)))
-            .child(setting("Sincronizar cada", every_desc, seg.into_any_element()))
+            .when(any_writable, |d| d.child(setting(folio_i18n::tr_static!("cal-acct-new-events"), folio_i18n::tr_static!("cal-acct-new-events-desc"), select)).child(div().h(px(1.)).bg(t.border_subtle)))
+            .child(setting(folio_i18n::tr_static!("cal-acct-sync-every"), every_desc, seg.into_any_element()))
             .when(self.provider == "microsoft", |d| {
                 let on = teams_on(&row.stored.account);
                 let me = cx.entity();
                 let check = Checkbox::new("acct-teams", on).on_change(move |v, _, cx| me.update(cx, |this, cx| this.set_teams(v, cx)));
                 d.child(div().h(px(1.)).bg(t.border_subtle)).child(setting(
-                    "Crear reunión de Teams en los eventos nuevos",
-                    "Desactivado por defecto. Añade un enlace de Teams a cada evento que crees en Folio (si tu cuenta tiene Teams).",
+                    folio_i18n::tr_static!("cal-acct-teams"),
+                    folio_i18n::tr_static!("cal-acct-teams-desc"),
                     check.into_any_element(),
                 ))
             });
 
         let place = cal_accounts::account_place(&row.stored.account);
         let (ptitle, ptext) = if self.is_system() {
-            ("Sin contraseña".to_string(), "Folio lee el calendario con el permiso del sistema y no guarda ninguna clave. Nada sale de este equipo.".to_string())
+            (tr!("cal-acct-no-password"), tr!("cal-acct-no-password-text"))
         } else {
             let (a, b) = acct_secrets::place_text(place);
             (a.to_string(), b.to_string())
@@ -1938,10 +1947,10 @@ impl CalAccountDialog {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child("Desconectar cuenta"))
-                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(format!("Folio olvida esta cuenta en esta libreta. No se borra nada en {where_}."))),
+                    .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-acct-disconnect")))
+                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(tr!("cal-acct-disconnect-desc", r#where = where_))),
             )
-            .child(Button::new("acct-disconnect", "Desconectar cuenta").danger().sm().icon(IconName::Unlink).on_click(cx.listener(|this, _, _, cx| {
+            .child(Button::new("acct-disconnect", folio_i18n::tr_static!("cal-acct-disconnect")).danger().sm().icon(IconName::Unlink).on_click(cx.listener(|this, _, _, cx| {
                 let hold = tokens(cx).motion_base;
                 this.confirm.set(true, hold, cx);
             })));
@@ -1953,12 +1962,12 @@ impl CalAccountDialog {
             .child(head)
             .child(section(SharedString::from("CALENDARIOS"), Some(Counter::new(row.sources.len()).into_any_element())))
             .child(list)
-            .child(hint(t, format!("El nombre y el color solo cambian en Folio; en {where_} no se toca nada.")))
-            .child(section("AJUSTES DE LA CUENTA".into(), None))
+            .child(hint(t, tr!("cal-acct-local-only", r#where = where_)))
+            .child(section(tr!("cal-acct-sec-settings").into(), None))
             .child(settings)
-            .child(section(if self.is_system() { "ACCESO".into() } else { "DÓNDE SE GUARDA EL ACCESO".into() }, None))
+            .child(section(if self.is_system() { tr!("cal-acct-sec-access").into() } else { tr!("cal-acct-sec-access-where").into() }, None))
             .child(store)
-            .child(section("ZONA DE PELIGRO".into(), None))
+            .child(section(tr!("cal-acct-sec-danger").into(), None))
             .child(danger)
             .children(self.save_error.clone().map(|e| div().text_size(t.text_xs).text_color(t.danger_text).child(e)))
             .into_any_element()
@@ -1971,7 +1980,7 @@ impl CalAccountDialog {
         let row = self.account.as_ref()?;
         let n = provider_name(row.provider());
         let where_ = provider_where(row.provider());
-        let d = Dialog::new(format!("¿Desconectar {n}?"))
+        let d = Dialog::new(folio_i18n::tr!("cal-accounts-disconnect-title", name = n.to_string()))
             .subtitle(row.display().to_string())
             .icon(IconName::Unlink, true)
             .layer(true)
@@ -1982,14 +1991,12 @@ impl CalAccountDialog {
                 let hold = tokens(cx).motion_base;
                 this.confirm.set(false, hold, cx);
             }))
-            .child(div().text_size(t.text_sm).child(format!(
-                "Los eventos de esta cuenta dejarán de verse en Folio. No se borra nada en {where_}. Podrás deshacerlo durante unos segundos."
-            )))
-            .action(Button::new("acct-disc-no", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| {
+            .child(div().text_size(t.text_sm).child(tr!("cal-acct-disc-text", r#where = where_)))
+            .action(Button::new("acct-disc-no", folio_i18n::tr_static!("cal-acct-cancel")).outline().on_click(cx.listener(|this, _, _, cx| {
                 let hold = tokens(cx).motion_base;
                 this.confirm.set(false, hold, cx);
             })))
-            .action(Button::new("acct-disc-yes", "Desconectar").danger().on_click(cx.listener(|this, _, _, cx| this.confirm_disconnect(cx))));
+            .action(Button::new("acct-disc-yes", folio_i18n::tr_static!("cal-acct-disc-yes")).danger().on_click(cx.listener(|this, _, _, cx| this.confirm_disconnect(cx))));
         Some(d.into_any_element())
     }
 
@@ -2002,7 +2009,7 @@ impl CalAccountDialog {
             .text_size(t.text_xs)
             .text_color(t.text_faint)
             .child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint))
-            .child(format!("Se guarda {}", place_phrase(self.place)))
+            .child(tr!("cal-acct-stored", place = place_phrase(self.place)))
             .into_any_element()
     }
 }
@@ -2045,47 +2052,47 @@ impl Render for CalAccountDialog {
             Step::Form if system => match &self.sys_problem {
                 None => dlg
                     .action(div().flex_1())
-                    .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .action(Button::new("acct-cancel", folio_i18n::tr_static!("cal-acct-cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
                     .action(Button::new("acct-sys-go", crate::wording::system_calendar_go()).primary().on_click(cx.listener(|this, _, window, cx| this.sys_go(window, cx)))),
-                Some(SysProblem::Unavailable(_)) => dlg.action(div().flex_1()).action(Button::new("acct-cancel", "Cerrar").primary().on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
+                Some(SysProblem::Unavailable(_)) => dlg.action(div().flex_1()).action(Button::new("acct-cancel", folio_i18n::tr_static!("cal-acct-close")).primary().on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
                 Some(p) => {
                     let _ = p;
                     dlg.action(div().flex_1())
-                    .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
-                    .action(Button::new("acct-sys-again", "Volver a comprobar").primary().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, window, cx| this.sys_go(window, cx))))
+                    .action(Button::new("acct-cancel", folio_i18n::tr_static!("cal-acct-cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .action(Button::new("acct-sys-again", folio_i18n::tr_static!("cal-acct-recheck")).primary().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, window, cx| this.sys_go(window, cx))))
                 }
             },
             Step::Form if oauth => dlg
                 .action(div().flex_1())
-                .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
+                .action(Button::new("acct-cancel", folio_i18n::tr_static!("cal-acct-cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
             Step::Browser => dlg
                 .action(
-                    Button::new("acct-ms-again", "Abrir de nuevo").outline().icon(IconName::ExternalLink).on_click(cx.listener(|this, _, _, cx| {
+                    Button::new("acct-ms-again", folio_i18n::tr_static!("cal-acct-open-again")).outline().icon(IconName::ExternalLink).on_click(cx.listener(|this, _, _, cx| {
                         if let Some(url) = this.ms_url.clone() {
                             crate::kinds::open_url(cx, &url);
                         }
                     })),
                 )
                 .action(div().flex_1())
-                .action(Button::new("acct-stop", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.cancel_check(cx)))),
+                .action(Button::new("acct-stop", folio_i18n::tr_static!("cal-acct-cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.cancel_check(cx)))),
             Step::Admin => dlg
                 .action(div().flex_1())
-                .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
-                .action(Button::new("acct-ms-retry", "Probar otra vez").primary().on_click(cx.listener(|this, _, window, cx| this.ms_go(window, cx)))),
+                .action(Button::new("acct-cancel", folio_i18n::tr_static!("cal-acct-cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                .action(Button::new("acct-ms-retry", folio_i18n::tr_static!("cal-acct-try-again")).primary().on_click(cx.listener(|this, _, window, cx| this.ms_go(window, cx)))),
             Step::Form => dlg
                 .action(self.footer_note(&t))
-                .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
-                .action(Button::new("acct-go", if reauth { "Iniciar sesión" } else { "Conectar" }).primary().on_click(cx.listener(|this, _, window, cx| this.check(window, cx)))),
-            Step::Checking => dlg.action(div().flex_1()).action(Button::new("acct-stop", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.cancel_check(cx)))),
+                .action(Button::new("acct-cancel", folio_i18n::tr_static!("cal-acct-cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                .action(Button::new("acct-go", if reauth { folio_i18n::tr_static!("cal-acct-sign-in") } else { folio_i18n::tr_static!("cal-acct-connect") }).primary().on_click(cx.listener(|this, _, window, cx| this.check(window, cx)))),
+            Step::Checking => dlg.action(div().flex_1()).action(Button::new("acct-stop", folio_i18n::tr_static!("cal-acct-cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.cancel_check(cx)))),
             Step::Pick | Step::Saving if !reauth => {
                 let n = self.rows.iter().filter(|r| r.on).count();
-                let count = if n == 0 { "Elige al menos un calendario".to_string() } else { format!("{n} de {}", calendars_text(self.rows.len())) };
+                let count = if n == 0 { tr!("cal-acct-pick-none") } else { tr!("cal-acct-pick-count", n = n, total = calendars_text(self.rows.len())) };
                 let saving = self.step == Step::Saving;
                 dlg.action(div().flex_1().flex().items_center().text_size(t.text_xs).text_color(if n == 0 { t.warning } else { t.text_faint }).child(count))
-                    .action(Button::new("acct-cancel", "Cancelar").outline().disabled(saving).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
-                    .action(Button::new("acct-ok", if saving { "Guardando…" } else { "Listo" }).primary().disabled(n == 0 || saving).on_click(cx.listener(|this, _, _, cx| this.save(cx))))
+                    .action(Button::new("acct-cancel", folio_i18n::tr_static!("cal-acct-cancel")).outline().disabled(saving).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .action(Button::new("acct-ok", if saving { folio_i18n::tr_static!("cal-acct-saving") } else { folio_i18n::tr_static!("cal-acct-ok") }).primary().disabled(n == 0 || saving).on_click(cx.listener(|this, _, _, cx| this.save(cx))))
             }
-            Step::Configure => dlg.action(div().flex_1()).action(Button::new("acct-done", "Hecho").primary().on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
+            Step::Configure => dlg.action(div().flex_1()).action(Button::new("acct-done", folio_i18n::tr_static!("cal-acct-done")).primary().on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
             _ => dlg,
         };
         let icon = provider_icon(&self.provider);
@@ -2162,9 +2169,9 @@ mod tests {
 
     #[test]
     fn integ_forms_say_which_field_is_missing() {
-        assert_eq!(validate_form("icloud", "", "", false), Err((FormField::User, "Escribe tu Apple ID.")));
-        assert_eq!(validate_form("icloud", "", "ana", false), Err((FormField::User, "Eso no parece un correo.")));
-        assert_eq!(validate_form("icloud", "", "ana@icloud.com", true), Err((FormField::Password, "Escribe la contraseña de app.")));
+        assert_eq!(validate_form("icloud", "", "", false), Err((FormField::User, folio_i18n::tr_static!("cal-acct-err-apple-id"))));
+        assert_eq!(validate_form("icloud", "", "ana", false), Err((FormField::User, folio_i18n::tr_static!("cal-acct-err-not-email"))));
+        assert_eq!(validate_form("icloud", "", "ana@icloud.com", true), Err((FormField::Password, folio_i18n::tr_static!("cal-acct-err-app-password"))));
         assert_eq!(validate_form("icloud", "", " ana@icloud.com ", false), Ok(()));
         assert_eq!(validate_form("caldav", " ", "ana", false).unwrap_err().0, FormField::Server);
         assert_eq!(validate_form("caldav", "dav.example.org", "", false).unwrap_err().0, FormField::User);
@@ -2238,11 +2245,11 @@ mod tests {
     fn integ_a_system_calendar_without_permission_says_so_and_never_asks_to_sign_in() {
         let now = 10_000_000;
         let mut s = crate::cal_data::new_source(crate::syscal::PROVIDER, "Trabajo", serde_json::json!({"writable": false}), "info", 5, 0);
-        s.last_error = Some(crate::cal_model::pack_error(FetchErrorKind::Auth, crate::syscal::NO_ACCESS));
+        s.last_error = Some(crate::cal_model::pack_error(FetchErrorKind::Auth, crate::syscal::no_access().as_str()));
         s.last_attempt_ms = Some(now - 60_000);
         let (h, text, detail) = account_health(&system_row(vec![s.clone()]), false, now);
         assert_eq!(h, AcctHealth::NoAccess);
-        assert_eq!(text, NO_ACCESS_TITLE);
+        assert_eq!(text, no_access_title());
         assert_eq!(detail.as_deref(), Some(crate::wording::system_calendar_where_to_allow()));
         // A policy: its own words.
         s.last_error = Some(crate::cal_model::pack_error(FetchErrorKind::Auth, "Una directiva de este equipo no deja dar acceso al calendario"));
@@ -2252,7 +2259,7 @@ mod tests {
         assert_eq!(account_health(&system_row(vec![s.clone()]), false, now).0, AcctHealth::Error);
         // A permission error of another kind of account is not this.
         let mut c = s.clone();
-        c.last_error = Some(crate::cal_model::pack_error(FetchErrorKind::Auth, crate::syscal::NO_ACCESS));
+        c.last_error = Some(crate::cal_model::pack_error(FetchErrorKind::Auth, crate::syscal::no_access().as_str()));
         assert_eq!(account_health(&row(AccountStatus::Ok, vec![c]), false, now).0, AcctHealth::Error);
         // Back to normal after a good sync.
         s.last_error = None;
@@ -2275,7 +2282,7 @@ mod tests {
     #[test]
     fn integ_system_errors_map_to_what_the_dialog_offers() {
         use folio_core::calendar::FetchError as E;
-        assert_eq!(sys_problem(&E::new(FetchErrorKind::Auth, crate::syscal::NO_ACCESS)), Some(SysProblem::Denied));
+        assert_eq!(sys_problem(&E::new(FetchErrorKind::Auth, crate::syscal::no_access().as_str())), Some(SysProblem::Denied));
         assert_eq!(sys_problem(&E::new(FetchErrorKind::Auth, "directiva")), Some(SysProblem::Restricted("directiva".into())));
         assert_eq!(sys_problem(&E::new(FetchErrorKind::Config, "nada")), Some(SysProblem::Unavailable("nada".into())));
         assert_eq!(sys_problem(&E::new(FetchErrorKind::Other, "x")), None);

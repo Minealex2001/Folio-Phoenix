@@ -3,6 +3,7 @@
 //! undo step (the writer then coalesces it to disk). Full screen grows out of the block like the
 //! Kanban board and shrinks back into it.
 
+use folio_i18n::tr;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -238,7 +239,7 @@ impl PageView {
     /// node, anything else (PDF, audio, video…) as a file card.
     fn pick_canvas_image(&mut self, uid: u64, at: (f64, f64), window: &mut Window, cx: &mut Context<Self>) {
         let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_DEBUG_PICK_FILE").map(PathBuf::from) } else { None };
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Elegir archivo".into()) }));
+        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("views-canvas-pick-file").into()) }));
         cx.spawn_in(window, async move |this, cx| {
             let path = match (forced, ask) {
                 (Some(p), _) => Some(p),
@@ -290,7 +291,7 @@ impl PageView {
                     }
                     Err(e) => {
                         crate::diag::warn("canvas: could not add a file", &[("error", crate::diag::text(&e))]);
-                        v.update(cx, |v, cx| v.flash("No se pudo añadir el archivo", cx));
+                        v.update(cx, |v, cx| v.flash(folio_i18n::tr_static!("views-canvas-err-add-file"), cx));
                     }
                 }
             })
@@ -331,7 +332,7 @@ impl PageView {
                     }
                     Err(e) => {
                         crate::trace!("canvas image: {e}");
-                        flash(p, "No se pudo añadir la imagen", cx);
+                        flash(p, folio_i18n::tr_static!("views-canvas-err-add-image"), cx);
                     }
                 }
             })

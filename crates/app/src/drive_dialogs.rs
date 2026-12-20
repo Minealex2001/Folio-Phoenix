@@ -2,6 +2,7 @@
 //! libreta» (add files that are already in the notebook, as the old app's «Importar de la
 //! libreta») and the properties of a file or folder (the old app's «Detalles» panel).
 
+use folio_i18n::tr;
 use std::collections::HashSet;
 
 use folio_ui::motion::{self, Edge, Presence};
@@ -73,18 +74,18 @@ impl DriveView {
         let folders = ids.iter().filter(|i| d.folder(i).is_some()).count();
         let title = if ids.len() == 1 {
             let name = d.entry(&ids[0]).map(|e| e.name.clone()).unwrap_or_default();
-            format!("¿Eliminar «{name}»?")
+            tr!("views-drive-del-title-one", name = name.as_str())
         } else {
-            format!("¿Eliminar {} elementos?", ids.len())
+            tr!("views-drive-del-title-many", count = ids.len())
         };
-        let mut msg = if files == 1 { "El archivo se quita de este bloque.".to_string() } else { format!("Los {files} archivos se quitan de este bloque.") };
+        let mut msg = tr!("views-drive-del-msg", count = files);
         if folders > 0 {
-            msg.push_str(" Lo que hay en las carpetas pasa a «Todos los archivos».");
+            msg.push_str(&format!(" {}", tr!("views-drive-del-folders-note")));
         }
-        msg.push_str(" Podrás deshacerlo justo después.");
+        msg.push_str(&format!(" {}", tr!("views-drive-del-undo-note")));
         let dialog = ConfirmDialog::new(title, msg)
-            .confirm_label("Eliminar")
-            .cancel_label("Cancelar")
+            .confirm_label(folio_i18n::tr_static!("common-delete"))
+            .cancel_label(folio_i18n::tr_static!("common-cancel"))
             .danger(true)
             .leaving(!self.confirm_presence.is_open())
             .epoch(self.confirm_presence.epoch())
@@ -113,7 +114,7 @@ impl DriveView {
 
     pub(crate) fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(writer) = self.host.writer.clone() else {
-            self.say("No hay ninguna libreta abierta", None, cx);
+            self.say(folio_i18n::tr_static!("views-drive-no-notebook"), None, cx);
             return;
         };
         let Some(data) = self.data.clone() else { return };
@@ -155,7 +156,7 @@ impl DriveView {
                         Ok(items) => dlg.items = items,
                         Err(e) => {
                             crate::diag::warn("drive: could not list the notebook files", &[("error", crate::diag::text(&e))]);
-                            dlg.error = Some("No se pudieron leer los archivos de la libreta.".into());
+                            dlg.error = Some(folio_i18n::tr!("views-drive-err-read-files").into());
                         }
                     }
                     cx.notify();
@@ -249,7 +250,7 @@ impl DriveView {
                             attach::record_ref(&writer, h, page.clone(), block.clone());
                         }
                     }
-                    t.say(if n == 1 { "Archivo añadido desde la libreta".to_string() } else { format!("{n} archivos añadidos desde la libreta") }, None, cx);
+                    t.say(tr!("views-drive-imp-added", count = n), None, cx);
                 }
                 cx.notify();
             })
@@ -275,7 +276,7 @@ impl DriveView {
                     .justify_center()
                     .gap(t.space_2)
                     .child(Icon::new(IconName::LoaderCircle).size(t.icon_md).color(t.accent).spin(true))
-                    .child("Buscando archivos en la libreta…")
+                    .child(folio_i18n::tr_static!("views-drive-imp-searching"))
                     .into_any_element(),
             );
         } else if let Some(e) = &dlg.error {
@@ -290,8 +291,8 @@ impl DriveView {
                     .justify_center()
                     .gap(t.space_1)
                     .child(Icon::new(IconName::Inbox).size(t.icon_lg).color(t.text_faint))
-                    .child("No hay más archivos en la libreta")
-                    .child(div().text_size(t.text_sm).text_color(t.text_faint).child("Los bloques de archivo, imagen, audio y vídeo de tus páginas aparecen aquí."))
+                    .child(folio_i18n::tr_static!("views-drive-imp-none"))
+                    .child(div().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("views-drive-imp-none-hint")))
                     .into_any_element(),
             );
         } else {
@@ -301,7 +302,7 @@ impl DriveView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(Checkbox::new("dv-imp-all", all).label(if all { "Quitar todos" } else { "Seleccionar todos" }).on_change({
+                    .child(Checkbox::new("dv-imp-all", all).label(if all { folio_i18n::tr_static!("views-drive-imp-unselect-all") } else { folio_i18n::tr_static!("views-drive-imp-select-all") }).on_change({
                         let w = cx.entity().downgrade();
                         move |v, _, cx| {
                             w.update(cx, |this, cx| {
@@ -313,7 +314,7 @@ impl DriveView {
                             .ok();
                         }
                     }))
-                    .child(div().text_size(t.text_sm).text_color(t.text_faint).child(SharedString::from(format!("{total} {}", if total == 1 { "archivo" } else { "archivos" }))))
+                    .child(div().text_size(t.text_sm).text_color(t.text_faint).child(SharedString::from(tr!("views-drive-imp-total", count = total))))
                     .into_any_element(),
             );
             let mut list = div().flex().flex_col().flex_none();
@@ -337,10 +338,10 @@ impl DriveView {
                 let on = dlg.picked.contains(&i);
                 let icon = if c.kind == "image" { IconName::Image } else { file_block::icon_for(&c.name) };
                 let kind = match c.kind.as_str() {
-                    "image" => "Imagen",
-                    "video" => "Vídeo",
-                    "audio" => "Audio",
-                    _ => "Archivo",
+                    "image" => folio_i18n::tr_static!("views-drive-type-image"),
+                    "video" => folio_i18n::tr_static!("views-drive-type-video"),
+                    "audio" => folio_i18n::tr_static!("views-drive-type-audio"),
+                    _ => folio_i18n::tr_static!("views-drive-type-file"),
                 };
                 let hover = t.surface_hover;
                 list = list.child(
@@ -371,22 +372,22 @@ impl DriveView {
             }
             body.push(div().id("dv-imp-list").max_h(px(340.)).overflow_y_scroll().flex().flex_col().child(list).into_any_element());
         }
-        let place = self.data.as_ref().map(|d| d.path_label(self.cwd.as_deref())).filter(|p| !p.is_empty()).unwrap_or_else(|| "Todos los archivos".into());
+        let place = self.data.as_ref().map(|d| d.path_label(self.cwd.as_deref())).filter(|p| !p.is_empty()).unwrap_or_else(|| folio_i18n::tr!("views-drive-all-files").into());
         // Nothing picked: an outlined button that does nothing (the dialogs have no disabled state).
-        let add_label = if n_picked == 0 { "Elige archivos".to_string() } else { format!("Añadir {n_picked}") };
+        let add_label = if n_picked == 0 { folio_i18n::tr!("views-drive-imp-pick").to_string() } else { tr!("views-drive-imp-add-n", count = n_picked) };
         let mut add = DialogButton::new(add_label).kind(if n_picked == 0 { DialogButtonKind::Secondary } else { DialogButtonKind::Primary });
         if n_picked > 0 {
             add = add.on_click(cx.listener(|this, _, window, cx| this.finish_import(window, cx)));
         }
-        let dialog = Dialog::new("Añadir desde la libreta")
+        let dialog = Dialog::new(folio_i18n::tr_static!("views-drive-imp-title"))
             .icon(IconName::Link, false)
-            .subtitle(format!("Los archivos que ya están en tus páginas, sin copiarlos otra vez. Se añaden a «{place}»."))
+            .subtitle(tr!("views-drive-imp-subtitle", place = place.as_str()))
             .width(px(540.))
             .leaving(!dlg.presence.is_open())
             .epoch(dlg.presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, window, cx| this.close_import(window, cx)))
             .children(body)
-            .action(DialogButton::new("Cancelar").on_click(cx.listener(|this, _, window, cx| this.close_import(window, cx))))
+            .action(DialogButton::new(folio_i18n::tr_static!("common-cancel")).on_click(cx.listener(|this, _, window, cx| this.close_import(window, cx))))
             .action(add);
         let layer = div()
             .id("dv-import")
@@ -447,32 +448,32 @@ impl DriveView {
         };
         let mut rows: Vec<AnyElement> = Vec::new();
         let (title, icon, color) = if let Some(e) = d.entry(&id) {
-            rows.push(row("Tipo", format!("{} · {}", e.file_type.label(), file_block::extension(&e.name).to_uppercase()).trim_end_matches(" · ").to_string()).into_any_element());
-            rows.push(row("Tamaño", e.size.map(file_block::human_size).unwrap_or_else(|| "Desconocido".into())).into_any_element());
-            rows.push(row("Añadido", e.added_ms.map(date).unwrap_or_else(|| "Sin fecha".into())).into_any_element());
+            rows.push(row(&tr!("views-drive-prop-type"), format!("{} · {}", e.file_type.label(), file_block::extension(&e.name).to_uppercase()).trim_end_matches(" · ").to_string()).into_any_element());
+            rows.push(row(&tr!("views-drive-prop-size"), e.size.map(file_block::human_size).unwrap_or_else(|| folio_i18n::tr!("views-drive-unknown").into())).into_any_element());
+            rows.push(row(&tr!("views-drive-prop-added"), e.added_ms.map(date).unwrap_or_else(|| folio_i18n::tr!("views-drive-no-date").into())).into_any_element());
             let place = d.path_label(d.entry_folder(e));
-            rows.push(row("Carpeta", if place.is_empty() { "Todos los archivos".into() } else { place }).into_any_element());
-            rows.push(row("Origen", if e.source_page.is_some() { "Añadido desde la libreta".into() } else { "Subido".into() }).into_any_element());
+            rows.push(row(&tr!("views-drive-prop-folder"), if place.is_empty() { folio_i18n::tr!("views-drive-all-files").into() } else { place }).into_any_element());
+            rows.push(row(&tr!("views-drive-prop-origin"), if e.source_page.is_some() { folio_i18n::tr!("views-drive-origin-notebook").into() } else { folio_i18n::tr!("views-drive-origin-uploaded").into() }).into_any_element());
             let where_ = match image::classify(&e.url) {
-                Source::Remote(u) => format!("Dirección web: {u}"),
-                Source::File(p) => format!("Archivo del equipo: {p}"),
+                Source::Remote(u) => tr!("views-drive-loc-url", url = u.as_str()),
+                Source::File(p) => tr!("views-drive-loc-file", path = p.as_str()),
                 _ => match self.present.get(&e.url) {
-                    Some(false) => "Falta: ya no está en la libreta".into(),
-                    Some(true) => "Guardado en la libreta".into(),
-                    None => "Comprobando…".into(),
+                    Some(false) => folio_i18n::tr!("views-drive-loc-missing").into(),
+                    Some(true) => folio_i18n::tr!("views-drive-loc-saved").into(),
+                    None => folio_i18n::tr!("views-drive-loc-checking").into(),
                 },
             };
-            rows.push(row("Ubicación", where_).into_any_element());
+            rows.push(row(&tr!("views-drive-prop-location"), where_).into_any_element());
             let icon = if e.file_type == FileType::Image { IconName::Image } else { file_block::icon_for(&e.name) };
             (e.name.clone(), icon, t.text_muted)
         } else if let Some(f) = d.folder(&id) {
             let (files, folders) = d.counts(Some(&f.id));
-            rows.push(row("Tipo", "Carpeta".into()).into_any_element());
-            rows.push(row("Contiene", format!("{files} {} · {folders} {}", if files == 1 { "archivo" } else { "archivos" }, if folders == 1 { "carpeta" } else { "carpetas" })).into_any_element());
+            rows.push(row(&tr!("views-drive-prop-type"), tr!("views-drive-kind-folder")).into_any_element());
+            rows.push(row(&tr!("views-drive-prop-contains"), tr!("views-drive-contains", files = files, folders = folders)).into_any_element());
             let place = d.path_label(d.valid_folder(f.parent.as_deref()));
-            rows.push(row("Dentro de", if place.is_empty() { "Todos los archivos".into() } else { place }).into_any_element());
+            rows.push(row(&tr!("views-drive-prop-inside"), if place.is_empty() { folio_i18n::tr!("views-drive-all-files").into() } else { place }).into_any_element());
             let color = f.color.map(|c| gpui::rgb((c & 0x00FF_FFFF) as u32).into()).unwrap_or(t.accent);
-            (if f.name.is_empty() { "Sin nombre".into() } else { f.name.clone() }, IconName::Folder, color)
+            (if f.name.is_empty() { folio_i18n::tr!("views-drive-no-name").into() } else { f.name.clone() }, IconName::Folder, color)
         } else {
             return None;
         };
@@ -530,12 +531,12 @@ impl DriveView {
                     .flex()
                     .flex_col()
                     .when(is_entry && !missing, |d| {
-                        d.child(action("dv-props-open", IconName::ExternalLink, "Abrir").on_click(cx.listener(move |this, _, window, cx| this.activate(&i1, window, cx))))
-                            .child(action("dv-props-save", IconName::Download, "Guardar una copia…").on_click(cx.listener(move |this, _, _, cx| this.save_entry(&i2, cx))))
+                        d.child(action("dv-props-open", IconName::ExternalLink, folio_i18n::tr_static!("common-open")).on_click(cx.listener(move |this, _, window, cx| this.activate(&i1, window, cx))))
+                            .child(action("dv-props-save", IconName::Download, folio_i18n::tr_static!("views-drive-save-copy")).on_click(cx.listener(move |this, _, _, cx| this.save_entry(&i2, cx))))
                     })
                     .when(!is_entry, |d| {
                         let i = id.clone();
-                        d.child(action("dv-props-open", IconName::FolderOpen, "Abrir carpeta").on_click(cx.listener(move |this, _, _, cx| {
+                        d.child(action("dv-props-open", IconName::FolderOpen, folio_i18n::tr_static!("views-drive-open-folder")).on_click(cx.listener(move |this, _, _, cx| {
                             this.clear_search(cx);
                             this.navigate(Some(i.clone()), cx);
                         })))
@@ -551,11 +552,11 @@ impl DriveView {
 pub fn delete_originals_section(on: bool, change: impl Fn(bool, &mut Window, &mut gpui::App) + 'static) -> AnyElement {
     use folio_ui::forms::{SettingsGroup, SettingsRow, SettingsSection};
     use folio_ui::primitives::Switch;
-    SettingsSection::new("Archivos (bloque Drive)")
+    SettingsSection::new(folio_i18n::tr_static!("views-drive-set-title"))
         .child(SettingsGroup::new().row(
-            SettingsRow::new("Eliminar los originales al subir")
+            SettingsRow::new(folio_i18n::tr_static!("views-drive-set-delete-originals"))
                 .description(
-                    "Cuando añades archivos de tu equipo a un bloque de archivos (con el botón, arrastrándolos o pegándolos), se borran del disco una vez guardados en la libreta. No pasan por la papelera del sistema.",
+                    folio_i18n::tr_static!("views-drive-set-delete-originals-desc"),
                 )
                 .control(Switch::new("set-drive-originals", on).on_change(change)),
         ))

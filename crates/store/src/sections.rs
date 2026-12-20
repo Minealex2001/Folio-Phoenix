@@ -22,6 +22,11 @@ use crate::store::Store;
 /// The name of the section that takes the pages already at the top when the first section is made.
 pub const FIRST_SECTION: &str = "Páginas";
 
+/// [`FIRST_SECTION`] in the current language (what a new section is created with).
+pub fn first_section_name() -> String {
+    folio_i18n::tr!("store-first-section")
+}
+
 /// Live pages at the top level (the same notion of root as `move_page`).
 const ROOT: &str = "trashed_at IS NULL AND (parent_id IS NULL OR parent_id = '' OR parent_id = id
     OR NOT EXISTS (SELECT 1 FROM pages q WHERE q.id = pages.parent_id AND q.trashed_at IS NULL))";
@@ -88,7 +93,7 @@ impl Store {
 
     /// A new section, last. The pages already at the top go first into «Páginas» (`ensure_sections`).
     pub fn create_section(&mut self, title: &str) -> Result<PageMeta> {
-        self.ensure_sections(FIRST_SECTION)?;
+        self.ensure_sections(&first_section_name())?;
         self.new_section(title)
     }
 

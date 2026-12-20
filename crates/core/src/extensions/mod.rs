@@ -106,7 +106,7 @@ pub struct BlockTypeDesc {
     pub type_name: String,
     /// Older spellings of the same type that notebooks may contain (`heading1` for `h1`).
     pub aliases: Vec<String>,
-    /// Name shown to the user (Spanish).
+    /// Name shown to the user (in the interface language).
     pub label: String,
     pub description: String,
     pub keywords: Vec<String>,
@@ -298,8 +298,13 @@ impl Registry {
 
     /// Folio's own contributions, registered through the same checks an extension goes through.
     pub fn with_builtins() -> Self {
+        Self::with_builtins_in(folio_i18n::lang())
+    }
+
+    /// [`Registry::with_builtins`] with the names and descriptions written in `lang`.
+    pub fn with_builtins_in(lang: folio_i18n::Lang) -> Self {
         let mut r = Self::empty();
-        r.add(Origin::Builtin, builtin::contributions()).expect("Folio's own contributions are consistent");
+        r.add(Origin::Builtin, builtin::contributions(lang)).expect("Folio's own contributions are consistent");
         r
     }
 
@@ -470,11 +475,14 @@ impl BlockTypeDesc {
     }
 }
 
-/// Folio's own contributions, built once. (When extensions can be installed, the app will keep
-/// its own [`Registry`] that starts from [`Registry::with_builtins`].)
+/// Folio's own contributions, built once per interface language (the names and descriptions are written
+/// in the language in force when it is asked: it follows a language change). (When extensions can be
+/// installed, the app will keep its own [`Registry`] that starts from [`Registry::with_builtins`].)
 pub fn builtin() -> &'static Registry {
-    static REG: OnceLock<Registry> = OnceLock::new();
-    REG.get_or_init(Registry::with_builtins)
+    static REGS: [OnceLock<Registry>; 2] = [OnceLock::new(), OnceLock::new()];
+    let lang = folio_i18n::lang();
+    let slot = if lang == folio_i18n::Lang::En { 1 } else { 0 };
+    REGS[slot].get_or_init(|| Registry::with_builtins_in(lang))
 }
 
 /// Ids of Folio's own contributions the app refers to by name.

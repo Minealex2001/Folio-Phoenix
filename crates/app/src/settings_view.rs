@@ -40,13 +40,13 @@ pub struct NotebookSecurity {
 pub enum SettingsEvent {
     /// Preferences changed (new value, system appearance to resolve "Sistema" against).
     Changed(Settings, Appearance),
-    /// "Bloquear ahora".
+    /// folio_i18n::tr_static!("shell-tray-lock-now").
     LockNow,
     /// «Desbloqueo rápido» switched off (turning it on opens `DialogKind::QuickUnlock`).
     QuickOff,
     /// Open a password dialog.
     Dialog(DialogKind),
-    /// The "Panel lateral" switch.
+    /// The folio_i18n::tr_static!("shell-settings-side-panel") switch.
     PanelOpen(bool),
     /// «Abrir Folio al iniciar Windows» (the app writes the registry and answers with `set_autostart`).
     Autostart(bool),
@@ -76,28 +76,76 @@ enum Cat {
     About,
 }
 
-const CATS: [(Cat, IconName, &str, &str); 10] = [
-    (Cat::General, IconName::SlidersHorizontal, "General", crate::wording::general_search_words()),
-    (Cat::Appearance, IconName::Sun, "Apariencia", "tema oscuro claro acento fuente animaciones movimiento"),
-    (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura barra de formato flotante negrita"),
-    (Cat::Security, IconName::ShieldCheck, "Libreta y seguridad", "contraseña cifrado bloqueo clave recuperación privacidad imágenes"),
-    (Cat::Backups, IconName::Cloud, "Copias de seguridad", "copia respaldo restaurar papelera eliminar libreta nube sincronización"),
-    (Cat::Quill, IconName::Quill, "Quill e IA", "asistente inteligencia artificial"),
-    (Cat::Meetings, IconName::Video, "Reuniones", "grabación transcripción"),
-    (Cat::Integrations, IconName::Link, "Integraciones", "cuentas calendario icloud caldav microsoft outlook google conectar sistema mac evolution"),
-    (Cat::Shortcuts, IconName::Hash, "Atajos", "teclado"),
-    (Cat::About, IconName::Info, "Acerca de", "versión licencia licencias terceros código abierto avisos actualizaciones actualizar canal nightly beta estable novedades"),
+const CATS: [(Cat, IconName); 10] = [
+    (Cat::General, IconName::SlidersHorizontal),
+    (Cat::Appearance, IconName::Sun),
+    (Cat::Editor, IconName::Type),
+    (Cat::Security, IconName::ShieldCheck),
+    (Cat::Backups, IconName::Cloud),
+    (Cat::Quill, IconName::Quill),
+    (Cat::Meetings, IconName::Video),
+    (Cat::Integrations, IconName::Link),
+    (Cat::Shortcuts, IconName::Hash),
+    (Cat::About, IconName::Info),
 ];
+
+impl Cat {
+    fn key(self) -> &'static str {
+        match self {
+            Cat::General => "general",
+            Cat::Appearance => "appearance",
+            Cat::Editor => "editor",
+            Cat::Security => "security",
+            Cat::Backups => "backups",
+            Cat::Quill => "quill",
+            Cat::Meetings => "meetings",
+            Cat::Integrations => "integrations",
+            Cat::Shortcuts => "shortcuts",
+            Cat::About => "about",
+        }
+    }
+
+    /// The category's name in the interface language.
+    fn label(self) -> &'static str {
+        match self {
+            Cat::General => folio_i18n::tr_static!("shell-settings-cat-general"),
+            Cat::Appearance => folio_i18n::tr_static!("shell-settings-cat-appearance"),
+            Cat::Editor => folio_i18n::tr_static!("shell-settings-cat-editor"),
+            Cat::Security => folio_i18n::tr_static!("shell-settings-cat-security"),
+            Cat::Backups => folio_i18n::tr_static!("shell-settings-cat-backups"),
+            Cat::Quill => folio_i18n::tr_static!("shell-settings-cat-quill"),
+            Cat::Meetings => folio_i18n::tr_static!("shell-settings-cat-meetings"),
+            Cat::Integrations => folio_i18n::tr_static!("shell-settings-cat-integrations"),
+            Cat::Shortcuts => folio_i18n::tr_static!("shell-settings-cat-shortcuts"),
+            Cat::About => folio_i18n::tr_static!("shell-settings-cat-about"),
+        }
+    }
+
+    /// What the search matches for this category: its name and keywords in every language Folio ships
+    /// (searching «password» finds «Contraseña» in a Spanish interface and the other way round).
+    fn search_text(self) -> String {
+        let mut out = String::new();
+        for lang in folio_i18n::Lang::ALL {
+            out.push(' ');
+            out.push_str(&folio_i18n::tr_in(lang, &format!("shell-settings-cat-{}", self.key()), None));
+            out.push(' ');
+            out.push_str(&match self {
+                Cat::General => crate::wording::general_search_words_in(lang).to_string(),
+                _ => folio_i18n::tr_in(lang, &format!("shell-settings-words-{}", self.key()), None),
+            });
+        }
+        out
+    }
+}
 
 /// Which categories match a search text (label or keywords, accents and case ignored).
 pub fn filter_categories(query: &str) -> Vec<usize> {
     let q = fold(query);
     CATS.iter()
         .enumerate()
-        .filter(|(_, (c, _, label, kw))| {
+        .filter(|(_, (c, _))| {
             q.is_empty()
-                || fold(label).contains(&q)
-                || fold(kw).contains(&q)
+                || fold(&c.search_text()).contains(&q)
                 || (*c == Cat::Quill && crate::quill::SettingsPage::offered().iter().any(|p| fold(p.label()).contains(&q) || fold(p.keywords()).contains(&q)))
                 || (*c == Cat::Meetings && crate::meeting_settings::MeetingsPage::offered().iter().any(|p| fold(p.label()).contains(&q) || fold(p.keywords()).contains(&q)))
         })
@@ -147,7 +195,7 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 impl SettingsView {
     /// Ajustes with the current preferences, opened on General, the first category.
     pub fn new(settings: Settings, nb: NotebookSecurity, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| TextField::plain("set-search", "Buscar en Ajustes", cx));
+        let query = cx.new(|cx| TextField::plain("set-search", folio_i18n::tr_static!("shell-settings-search"), cx));
         let sub = cx.subscribe(&query, |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Escape => this.close(cx),
             FieldEvent::Changed => {
@@ -376,7 +424,7 @@ impl SettingsView {
         };
         let theme = Segmented::new(
             "set-theme",
-            vec![("Sistema".into(), Some(IconName::Monitor)), ("Oscuro".into(), Some(IconName::Moon)), ("Claro".into(), Some(IconName::Sun))],
+            vec![(folio_i18n::tr_static!("shell-settings-theme-system").into(), Some(IconName::Monitor)), (folio_i18n::tr_static!("shell-settings-theme-dark").into(), Some(IconName::Moon)), (folio_i18n::tr_static!("shell-settings-theme-light").into(), Some(IconName::Sun))],
             mode,
         )
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
@@ -411,7 +459,7 @@ impl SettingsView {
         }));
         let nav = Segmented::new(
             "set-nav",
-            crate::prefs::NAV_LAYOUTS.iter().map(|(_, _, label)| ((*label).into(), None)).collect(),
+            crate::prefs::NAV_LAYOUTS.iter().map(|(l, ..)| (crate::prefs::nav_layout_label(*l).into(), None)).collect(),
             crate::prefs::NAV_LAYOUTS.iter().position(|(l, ..)| *l == s.nav).unwrap_or(0),
         )
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.nav = crate::prefs::NAV_LAYOUTS[i.min(1)].0, cx)));
@@ -426,26 +474,26 @@ impl SettingsView {
         }));
         let motion = Switch::new("set-motion", s.reduce_motion)
             .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.reduce_motion = v, cx)));
-        let home = Button::new("set-home-header", "Personalizar…").outline().sm().disabled(!self.nb.has_notebook).on_click(cx.listener(|this, _, _, cx| {
+        let home = Button::new("set-home-header", folio_i18n::tr_static!("shell-settings-customise")).outline().sm().disabled(!self.nb.has_notebook).on_click(cx.listener(|this, _, _, cx| {
             cx.emit(SettingsEvent::CustomiseHome);
             this.close(cx);
         }));
-        SettingsSection::new("Apariencia")
+        SettingsSection::new(folio_i18n::tr_static!("shell-settings-appearance"))
             .child(
                 SettingsGroup::new()
                     .row(SettingsRow::new(folio_i18n::tr!("language-title")).description(folio_i18n::tr!("language-detail")).control(language))
-                    .row(SettingsRow::new("Tema").description(crate::wording::theme_setting_note()).control(theme))
-                    .row(SettingsRow::new("Color de acento").description("Resalta la selección, los enlaces y los botones principales.").control(swatches))
-                    .row(SettingsRow::new("Fuente de los títulos").description("Con serifa se parece a un libro; sin ella, a una app.").control(font))
+                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-theme")).description(crate::wording::theme_setting_note()).control(theme))
+                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-accent")).description(folio_i18n::tr_static!("shell-settings-accent-detail")).control(swatches))
+                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-title-font")).description(folio_i18n::tr_static!("shell-settings-title-font-detail")).control(font))
                     .row(
-                        SettingsRow::new("Navegación de la barra lateral")
-                            .description("Inicio, Tareas, Calendario y Reuniones: en una fila de iconos que enseña el nombre del que está abierto, o uno debajo de otro con su nombre.")
+                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-nav"))
+                            .description(folio_i18n::tr_static!("shell-settings-nav-detail"))
                             .control(nav),
                     )
-                    .row(SettingsRow::new("Cabecera de Inicio").description("El paisaje, sus colores y su movimiento, o una imagen tuya.").control(home))
+                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-home-header")).description(folio_i18n::tr_static!("shell-settings-home-header-detail")).control(home))
                     .row(
-                        SettingsRow::new("Reducir movimiento")
-                            .description("Quita los deslizamientos y las animaciones; los cambios son inmediatos.")
+                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-reduce-motion"))
+                            .description(folio_i18n::tr_static!("shell-settings-reduce-motion-detail"))
                             .control(motion),
                     ),
             )
@@ -463,7 +511,7 @@ impl SettingsView {
             cx.emit(SettingsEvent::Autostart(v));
             cx.notify();
         }));
-        let bg = SettingsSection::new("Segundo plano")
+        let bg = SettingsSection::new(folio_i18n::tr_static!("shell-settings-background"))
             .child(
                 div()
                     .text_size(t.text_sm)
@@ -482,21 +530,21 @@ impl SettingsView {
                     .row(SettingsRow::new(crate::wording::autostart_title()).description(crate::wording::autostart_detail()).control(auto)),
             );
         let replay = Self::bind(cx, |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::ReplayWelcome));
-        let welcome = SettingsSection::new("Bienvenida").child(SettingsGroup::new().row(
-            SettingsRow::new("Volver a ver la bienvenida")
-                .description("Repasa el aspecto, las copias, el segundo plano y los extras, como el primer día.")
-                .control(Button::new("set-replay", "Ver").outline().sm().on_click(move |_, w, cx| replay((), w, cx))),
+        let welcome = SettingsSection::new(folio_i18n::tr_static!("shell-settings-welcome")).child(SettingsGroup::new().row(
+            SettingsRow::new(folio_i18n::tr_static!("shell-settings-welcome-replay"))
+                .description(folio_i18n::tr_static!("shell-settings-welcome-detail"))
+                .control(Button::new("set-replay", folio_i18n::tr_static!("shell-settings-view")).outline().sm().on_click(move |_, w, cx| replay((), w, cx))),
         ));
         let week = Segmented::new(
             "set-week-start",
-            crate::prefs::WEEK_STARTS.iter().map(|(_, label)| ((*label).into(), None)).collect(),
+            crate::prefs::WEEK_STARTS.iter().map(|(w, _)| (crate::prefs::week_start_label(*w).into(), None)).collect(),
             crate::prefs::WEEK_STARTS.iter().position(|(w, _)| *w == s.week_start).unwrap_or(0),
         )
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
             this.change(|s| s.week_start = crate::prefs::WEEK_STARTS[i.min(2)].0, cx)
         }));
-        let calendar = SettingsSection::new("Calendario").child(SettingsGroup::new().row(
-            SettingsRow::new("La semana empieza en").description("Vale para el mes, la semana y los minicalendarios.").control(week),
+        let calendar = SettingsSection::new(folio_i18n::tr_static!("shell-menu-calendar")).child(SettingsGroup::new().row(
+            SettingsRow::new(folio_i18n::tr_static!("shell-settings-week-start")).description(folio_i18n::tr_static!("shell-settings-week-start-detail")).control(week),
         ));
         let browser = crate::settings_browser_search::section(s.browser_search_server.clone(), cx);
         div().flex().flex_col().gap(t.space_6).child(bg).child(calendar).child(browser).child(self.crash_section(t, cx)).child(welcome).into_any_element()
@@ -517,24 +565,24 @@ impl SettingsView {
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
             this.change(|s| s.format_bar = crate::prefs::FormatBar::ALL[i.min(2)], cx)
         }));
-        let embeds = Segmented::new("set-page-embeds", vec![("Dentro de la página".into(), None), ("Como enlace".into(), None)], usize::from(self.settings.page_embeds_as_link))
+        let embeds = Segmented::new("set-page-embeds", vec![(folio_i18n::tr_static!("shell-settings-embed-inside").into(), None), (folio_i18n::tr_static!("shell-settings-embed-link").into(), None)], usize::from(self.settings.page_embeds_as_link))
             .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.page_embeds_as_link = i == 1, cx)));
         let drive = crate::drive_dialogs::delete_originals_section(self.settings.drive_delete_originals, Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.drive_delete_originals = v, cx)));
         div()
             .flex()
             .flex_col()
             .gap(t.space_6)
-            .child(SettingsSection::new("Editor").child(
+            .child(SettingsSection::new(folio_i18n::tr_static!("shell-settings-editor")).child(
                 SettingsGroup::new()
-                    .row(SettingsRow::new("Panel lateral").description("Enlaces, esquema e historial de la página, a la derecha del texto.").control(sw))
+                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-side-panel")).description(folio_i18n::tr_static!("shell-settings-side-panel-detail")).control(sw))
                     .row(
-                        SettingsRow::new("Barra de formato")
-                            .description("Quill, negrita, cursiva, código y enlace: flotando sobre el texto seleccionado, en una barra fija arriba o en los dos sitios. Sin barra fija, la página enseña solo su ruta.")
+                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-format-bar"))
+                            .description(folio_i18n::tr_static!("shell-settings-format-bar-detail"))
                             .control(bar),
                     )
                     .row(
-                        SettingsRow::new("Páginas incrustadas")
-                            .description("Cómo se ven las páginas metidas en otra: la página dentro, en vivo y editable, o una tarjeta que lleva a ella. Cada bloque se puede cambiar suelto desde su menú.")
+                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-embeds"))
+                            .description(folio_i18n::tr_static!("shell-settings-embeds-detail"))
                             .control(embeds),
                     ),
             ))
@@ -546,12 +594,12 @@ impl SettingsView {
     fn quick_row(nb: &NotebookSecurity, cx: &mut Context<Self>) -> SettingsRow {
         use crate::quick_unlock::Availability;
         let Some(q) = nb.quick.clone() else {
-            return SettingsRow::new("Desbloqueo rápido")
-                .description("Comprobando qué ofrece este equipo…")
+            return SettingsRow::new(folio_i18n::tr_static!("shell-settings-quick-unlock"))
+                .description(folio_i18n::tr_static!("shell-settings-quick-checking"))
                 .control(Switch::new("set-quick", false).disabled(true));
         };
         let m = q.availability.method();
-        let title = format!("Desbloqueo rápido · {}", crate::wording::quick_title(m));
+        let title = folio_i18n::tr!("shell-settings-quick-title", method = crate::wording::quick_title(m));
         let (desc, usable): (String, bool) = match &q.availability {
             Availability::Ready(_) => (crate::wording::quick_detail(m).to_string(), true),
             // When it is on but the system cannot answer now, it can still be switched off.
@@ -571,8 +619,8 @@ impl SettingsView {
         let nb = self.nb.clone();
         let s = self.settings.clone();
         if !nb.has_notebook {
-            return EmptyState::new(IconName::ShieldCheck, "No hay una libreta abierta")
-                .description("Abre una libreta para ver su protección.")
+            return EmptyState::new(IconName::ShieldCheck, folio_i18n::tr_static!("shell-settings-no-notebook"))
+                .description(folio_i18n::tr_static!("shell-settings-no-notebook-detail"))
                 .into_any_element();
         }
         let quick = Self::quick_row(&nb, cx);
@@ -588,35 +636,35 @@ impl SettingsView {
 
         // Status card.
         let (tone, icon, title, text) = if nb.encrypted {
-            (CalloutTone::Accent, IconName::ShieldCheck, "Libreta cifrada", "Las páginas y los adjuntos se guardan ilegibles en el disco.")
+            (CalloutTone::Accent, IconName::ShieldCheck, folio_i18n::tr_static!("shell-settings-encrypted"), folio_i18n::tr_static!("shell-settings-encrypted-detail"))
         } else {
-            (CalloutTone::Warning, IconName::TriangleAlert, "Libreta sin cifrar", "Su contenido es legible para quien tenga acceso a tu carpeta de datos.")
+            (CalloutTone::Warning, IconName::TriangleAlert, folio_i18n::tr_static!("shell-settings-unencrypted"), folio_i18n::tr_static!("shell-settings-unencrypted-detail"))
         };
         col = col.child(
             Callout::new().tone(tone).icon(icon).child(
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(format!("{title}: {}", nb.name)))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr!("shell-settings-notebook-status", title = title, name = nb.name.as_str())))
                     .child(div().text_color(t.text_muted).child(text)),
             ),
         );
 
         if !nb.encrypted {
             col = col.child(
-                SettingsSection::new("Protección").child(
+                SettingsSection::new(folio_i18n::tr_static!("shell-settings-protection")).child(
                     SettingsGroup::new().row(
-                        SettingsRow::new("Cifrar esta libreta")
-                            .description("Elige una contraseña; se cifran la base de datos y los adjuntos. Puede tardar en libretas grandes.")
-                            .control(open(DialogKind::Encrypt, "set-encrypt", "Cifrar…", false).primary()),
+                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-encrypt"))
+                            .description(folio_i18n::tr_static!("shell-settings-encrypt-detail"))
+                            .control(open(DialogKind::Encrypt, "set-encrypt", folio_i18n::tr_static!("shell-settings-encrypt-button"), false).primary()),
                     ),
                 ),
             );
         } else {
             let minutes = s.auto_lock_minutes;
             let slider = Slider::new("set-lock-min", 1, 60, minutes.unwrap_or(DEFAULT_AUTO_LOCK_MINUTES))
-                .scale([(1, "1 min"), (15, "15"), (30, "30"), (60, "60 min")])
-                .value_label(|v| format!("{v} min").into())
+                .scale([(1, folio_i18n::tr_static!("shell-settings-min-1")), (15, "15"), (30, "30"), (60, folio_i18n::tr_static!("shell-settings-min-60"))])
+                .value_label(|v| folio_i18n::tr!("shell-settings-minutes", count = v).into())
                 .disabled(minutes.is_none())
                 .on_change(Self::bind(cx, |this: &mut Self, v: u32, cx| this.change(|s| s.auto_lock_minutes = Some(v), cx)));
             let never = Switch::new("set-lock-never", minutes.is_some()).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
@@ -626,56 +674,56 @@ impl SettingsView {
                 .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.lock_on_minimize = v, cx)));
             let lock_now = {
                 let f = Self::bind(cx, |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::LockNow));
-                Button::new("set-lock-now", "Bloquear ahora").icon(IconName::Lock).on_click(move |_, w, cx| f((), w, cx))
+                Button::new("set-lock-now", folio_i18n::tr_static!("shell-tray-lock-now")).icon(IconName::Lock).on_click(move |_, w, cx| f((), w, cx))
             };
             col = col.child(
-                SettingsSection::new("Contraseña y bloqueo").child(
+                SettingsSection::new(folio_i18n::tr_static!("shell-settings-password-lock")).child(
                     SettingsGroup::new()
-                        .row(SettingsRow::new("Cambiar contraseña").description("Es inmediato; no se vuelve a cifrar nada. Apaga el desbloqueo rápido: vuelve a activarlo después si quieres.").control(open(DialogKind::ChangePassword, "set-change", "Cambiar…", false)))
+                        .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-change-password")).description(folio_i18n::tr_static!("shell-settings-change-password-detail")).control(open(DialogKind::ChangePassword, "set-change", folio_i18n::tr_static!("shell-settings-change-button"), false)))
                         .row(quick)
                         .row(
-                            SettingsRow::new("Bloquear tras inactividad")
+                            SettingsRow::new(folio_i18n::tr_static!("shell-settings-lock-idle"))
                                 .badge(crate::notebook_prefs::chip())
                                 .description(match minutes {
-                                    Some(m) => format!("Se bloquea tras {m} min sin usar Folio."),
-                                    None => "No se bloquea por inactividad.".to_string(),
+                                    Some(m) => folio_i18n::tr!("shell-settings-lock-idle-after", count = m),
+                                    None => folio_i18n::tr_static!("shell-settings-lock-idle-never").to_string(),
                                 })
                                 .control(never)
                                 .below(div().w_full().pt(t.space_2).child(slider)),
                         )
-                        .row(SettingsRow::new("Bloquear al minimizar").badge(crate::notebook_prefs::chip()).description("Pide la contraseña al volver a la ventana.").control(min_sw))
-                        .row(SettingsRow::new("Bloquear ahora").description(format!("Atajo {}", crate::wording::shortcut("Mod+L"))).control(lock_now)),
+                        .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-lock-minimize")).badge(crate::notebook_prefs::chip()).description(folio_i18n::tr_static!("shell-settings-lock-minimize-detail")).control(min_sw))
+                        .row(SettingsRow::new(folio_i18n::tr_static!("shell-tray-lock-now")).description(folio_i18n::tr!("shell-settings-shortcut", shortcut = crate::wording::shortcut("Mod+L"))).control(lock_now)),
                 ),
             );
             let rec = match nb.recovery_ms {
-                Some(ms) => SettingsRow::new("Clave de recuperación")
-                    .description(format!("Creada el {}. Si generas otra, esta deja de valer.", spanish_date(ms)))
-                    .control(open(DialogKind::NewRecoveryKey, "set-newkey", "Generar una nueva…", false)),
-                None => SettingsRow::new("Clave de recuperación")
-                    .description("No tienes una. Sin ella, olvidar la contraseña significa perder la libreta.")
-                    .control(open(DialogKind::NewRecoveryKey, "set-newkey", "Crear clave…", false).primary()),
+                Some(ms) => SettingsRow::new(folio_i18n::tr_static!("shell-settings-recovery-key"))
+                    .description(folio_i18n::tr!("shell-settings-recovery-created", date = spanish_date(ms)))
+                    .control(open(DialogKind::NewRecoveryKey, "set-newkey", folio_i18n::tr_static!("shell-settings-recovery-new"), false)),
+                None => SettingsRow::new(folio_i18n::tr_static!("shell-settings-recovery-key"))
+                    .description(folio_i18n::tr_static!("shell-settings-recovery-none"))
+                    .control(open(DialogKind::NewRecoveryKey, "set-newkey", folio_i18n::tr_static!("shell-settings-recovery-create"), false).primary()),
             };
-            col = col.child(SettingsSection::new("Recuperación").child(SettingsGroup::new().row(rec)));
+            col = col.child(SettingsSection::new(folio_i18n::tr_static!("shell-settings-recovery")).child(SettingsGroup::new().row(rec)));
         }
 
         let remote = Switch::new("set-remote", s.remote_images)
             .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.remote_images = v, cx)));
         col = col.child(
-            SettingsSection::new("Privacidad").child(SettingsGroup::new().row(
-                SettingsRow::new("Cargar imágenes remotas automáticamente")
-                    .description("Apagado por defecto: una imagen de internet puede avisar al sitio de que abriste la página.")
+            SettingsSection::new(folio_i18n::tr_static!("shell-settings-privacy")).child(SettingsGroup::new().row(
+                SettingsRow::new(folio_i18n::tr_static!("shell-settings-remote-images"))
+                    .description(folio_i18n::tr_static!("shell-settings-remote-images-detail"))
                     .control(remote),
             )),
         );
 
         if nb.encrypted {
             col = col.child(
-                SettingsSection::new("Zona de peligro").child(
+                SettingsSection::new(folio_i18n::tr_static!("shell-settings-danger")).child(
                     SettingsGroup::new().danger(true).row(
-                        SettingsRow::new("Quitar contraseña")
+                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-remove-password"))
                             .danger(true)
-                            .description("Descifra la libreta en el disco. Cualquiera con acceso a la carpeta podrá leerla.")
-                            .control(open(DialogKind::RemovePassword, "set-remove", "Quitar contraseña…", true)),
+                            .description(folio_i18n::tr_static!("shell-settings-remove-password-detail"))
+                            .control(open(DialogKind::RemovePassword, "set-remove", folio_i18n::tr_static!("shell-settings-remove-password-button"), true)),
                     ),
                 ),
             );
@@ -704,13 +752,13 @@ impl SettingsView {
             }
             Cat::Integrations => match &self.integ {
                 Some(i) => i.clone().into_any_element(),
-                None => EmptyState::new(IconName::Link, "No hay una libreta abierta")
-                    .description("Las cuentas son de cada libreta: abre una para conectar las suyas.")
+                None => EmptyState::new(IconName::Link, folio_i18n::tr_static!("shell-settings-no-notebook"))
+                    .description(folio_i18n::tr_static!("shell-settings-accounts-per-notebook"))
                     .into_any_element(),
             },
             other => {
-                let (_, icon, label, _) = CATS.iter().find(|c| c.0 == other).copied().unwrap();
-                EmptyState::new(icon, label).description("Próximamente. Todavía no hay nada que ajustar aquí.").into_any_element()
+                let (_, icon) = CATS.iter().find(|c| c.0 == other).copied().unwrap();
+                EmptyState::new(icon, other.label()).description(folio_i18n::tr!("shell-settings-coming-soon")).into_any_element()
             }
         }
     }
@@ -732,7 +780,8 @@ impl Render for SettingsView {
         let hits = filter_categories(self.query.read(cx).value());
         let mut list = div().flex().flex_col().gap(t.space_0_5);
         for &i in &hits {
-            let (c, icon, label, _) = CATS[i];
+            let (c, icon) = CATS[i];
+            let label = c.label();
             let on = c == self.cat;
             list = list.child(
                 div()
@@ -761,7 +810,7 @@ impl Render for SettingsView {
             }
         }
         if hits.is_empty() {
-            list = list.child(div().px(t.space_2_5).py(t.space_2).text_size(t.text_sm).text_color(t.text_faint).child("Sin resultados"));
+            list = list.child(div().px(t.space_2_5).py(t.space_2).text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("shell-settings-no-results")));
         }
         let side = div()
             .flex()
@@ -775,7 +824,7 @@ impl Render for SettingsView {
             .bg(t.bg_chrome)
             .border_r_1()
             .border_color(t.border_subtle)
-            .child(div().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Ajustes"))
+            .child(div().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("shell-settings-title")))
             .child(self.query.clone())
             // the list scrolls when the window is short (a column, its child keeping its height)
             .child(div().id("set-side-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().child(list.flex_none()));
@@ -792,7 +841,7 @@ impl Render for SettingsView {
             .h_full()
             .child(
                 div().flex().items_center().justify_end().h(px(48.)).px(t.space_4).child(
-                    IconButton::new("set-close", IconName::X).tooltip("Cerrar (Esc)").on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    IconButton::new("set-close", IconName::X).tooltip(folio_i18n::tr_static!("shell-settings-close")).on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 ),
             )
             .child(

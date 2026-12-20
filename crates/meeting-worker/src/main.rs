@@ -221,20 +221,20 @@ fn loader(model: PathBuf, want_gpu: bool) -> Loader {
                     ctx = Some(c);
                     backend = GPU_BACKEND.unwrap().into();
                 }
-                Err(e) => fallback = Some(format!("La tarjeta gráfica no se pudo usar ({e}); se usa el procesador.")),
+                Err(e) => fallback = Some(folio_meeting::folio_i18n::tr!("meet-lib-worker-gpu-failed", error = e.to_string())),
             }
         } else if want_gpu {
-            fallback = Some("Este motor no tiene aceleración por tarjeta gráfica; se usa el procesador.".into());
+            fallback = Some(folio_meeting::folio_i18n::tr!("meet-lib-worker-no-gpu-engine"));
         }
         let ctx = match ctx {
             Some(c) => c,
             None => {
                 let mut p = WhisperContextParameters::default();
                 p.use_gpu(false);
-                WhisperContext::new_with_params(&model, p).map_err(|e| format!("No se pudo cargar el modelo {name}: {e}"))?
+                WhisperContext::new_with_params(&model, p).map_err(|e| folio_meeting::folio_i18n::tr!("meet-lib-worker-model-load", name = name.to_string(), error = e.to_string()))?
             }
         };
-        let mut state = ctx.create_state().map_err(|e| format!("No se pudo preparar el modelo: {e}"))?;
+        let mut state = ctx.create_state().map_err(|e| folio_meeting::folio_i18n::tr!("meet-lib-worker-model-prepare", error = e.to_string()))?;
         // warm-up: compiles GPU pipelines and touches the weights outside the first real utterance
         {
             let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
@@ -255,7 +255,7 @@ fn loader(model: PathBuf, want_gpu: bool) -> Loader {
                 Some(d) => device = Some(d),
                 None => {
                     backend = "cpu".into();
-                    fallback = Some("No se encontró una tarjeta gráfica compatible; se usa el procesador.".into());
+                    fallback = Some(folio_meeting::folio_i18n::tr!("meet-lib-worker-no-gpu-found"));
                 }
             }
         }
@@ -335,7 +335,7 @@ mod diar {
 
     fn sherpa(m: &SpeakerModels, threads: i32, note: Option<String>) -> Result<Box<dyn Diarizer>, String> {
         if !sherpa_ready() {
-            return Err("faltan las bibliotecas de separación de hablantes junto al motor".into());
+            return Err(folio_meeting::folio_i18n::tr!("meet-lib-worker-sherpa-libs"));
         }
         let emb = Some(m.embedding.to_string_lossy().into_owned());
         let mut cfg = OfflineSpeakerDiarizationConfig::default();
@@ -347,14 +347,14 @@ mod diar {
         cfg.embedding.provider = Some("cpu".into());
         // calibration knob for tests: `FOLIO_DIAR_THRESHOLD`
         cfg.clustering.threshold = std::env::var("FOLIO_DIAR_THRESHOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(THRESHOLD);
-        let sd = OfflineSpeakerDiarization::create(&cfg).ok_or("no se pudieron cargar los modelos de hablantes")?;
-        let ex = SpeakerEmbeddingExtractor::create(&SpeakerEmbeddingExtractorConfig { model: emb, num_threads: threads, provider: Some("cpu".into()), ..Default::default() }).ok_or("no se pudo cargar el modelo de voz")?;
+        let sd = OfflineSpeakerDiarization::create(&cfg).ok_or_else(|| folio_meeting::folio_i18n::tr!("meet-lib-worker-speaker-models"))?;
+        let ex = SpeakerEmbeddingExtractor::create(&SpeakerEmbeddingExtractorConfig { model: emb, num_threads: threads, provider: Some("cpu".into()), ..Default::default() }).ok_or_else(|| folio_meeting::folio_i18n::tr!("meet-lib-worker-voice-model"))?;
         Ok(Box::new(Sherpa { sd, ex, note }))
     }
 
     impl Diarizer for Sherpa {
         fn turns(&mut self, x: &[f32], progress: &mut dyn FnMut(f32)) -> Result<Vec<(f32, f32, usize)>, String> {
-            let r = self.sd.process_with_callback(x, |a, b| progress(a as f32 / b.max(1) as f32)).ok_or("la separación de hablantes falló")?;
+            let r = self.sd.process_with_callback(x, |a, b| progress(a as f32 / b.max(1) as f32)).ok_or_else(|| folio_meeting::folio_i18n::tr!("meet-lib-worker-diar-failed"))?;
             Ok(r.sort_by_start_time().iter().map(|s| (s.start, s.end, s.speaker.max(0) as usize)).collect())
         }
 
@@ -395,6 +395,7 @@ fn main() {
     }
     // Lower priority than Folio: transcription must never make the app stutter.
     lower_priority();
+    folio_meeting::set_lang_from_env();
     let backend = Backend {
         version: env!("CARGO_PKG_VERSION").into(),
         gpu_backend: GPU_BACKEND.map(str::to_string),

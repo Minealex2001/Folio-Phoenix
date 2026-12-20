@@ -74,6 +74,9 @@ pub fn effective_language(stored: Option<&str>) -> &str {
 
 /// Label of a language id (unknown ids show as themselves).
 pub fn language_label(id: &str) -> &str {
+    if id == "plaintext" {
+        return folio_i18n::tr_static!("editor-blocks-lang-plaintext");
+    }
     LANGUAGES.iter().find(|(i, _)| *i == id).map_or(id, |(_, l)| l)
 }
 

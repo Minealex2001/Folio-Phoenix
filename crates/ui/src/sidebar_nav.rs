@@ -244,9 +244,9 @@ impl RenderOnce for SidebarFooter {
         let bin = Icon::new(IconName::Trash2).size(t.icon_sm).color(if self.in_trash { t.accent } else { t.text_muted });
         let trash = trash
             .child(lively(bin, IconName::Trash2, live))
-            .child("Papelera")
+            .child(folio_i18n::tr!("ui-sidebar-trash"))
             .when(self.trash > 0, |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(self.trash.to_string())));
-        let gear = div().id("settings").size(t.control_snug).flex().flex_none().items_center().justify_center().rounded(t.radius_sm).tooltip(Tooltip::text("Ajustes"));
+        let gear = div().id("settings").size(t.control_snug).flex().flex_none().items_center().justify_center().rounded(t.radius_sm).tooltip(Tooltip::text(folio_i18n::tr!("common-settings")));
         let (gear, live) = alive(gear, t, false, self.on_settings, feel, window, cx);
         let gear = gear.child(lively(Icon::new(IconName::Settings).size(t.icon_md).color(t.text_muted), IconName::Settings, live));
         div().w_full().flex().items_center().justify_between().child(trash).child(gear)

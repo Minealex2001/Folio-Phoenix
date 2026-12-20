@@ -10,6 +10,7 @@
 //! (Mermaid typed in the editor waits [`DEBOUNCE`] first) and, when one ends, re-measures the rows
 //! of these blocks. Mermaid also has a full-screen view with zoom and panning ([`FullState`]).
 
+use folio_i18n::tr;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -44,7 +45,10 @@ const HEADER_H: f32 = 32.;
 const EQ_PAD: f32 = 10.;
 /// Seed of a new block (the old app's for the equation).
 pub const EQUATION_SEED: &str = "E = mc^2";
-pub const MERMAID_SEED: &str = "flowchart TD\n    A[Inicio] --> B{¿Funciona?}\n    B -->|Sí| C[Listo]\n    B -->|No| D[Revisar]\n    D --> B";
+/// The starting diagram of a new Mermaid block (its labels are content, in the current language).
+pub fn mermaid_seed() -> String {
+    tr!("editor-blocks-mermaid-seed")
+}
 
 // ------------------------------------------------------------------------------------------ kinds
 
@@ -79,8 +83,8 @@ impl FKind {
 
     fn label(self) -> &'static str {
         match self {
-            FKind::Equation => "Ecuación · LaTeX",
-            FKind::Mermaid => "Diagrama Mermaid",
+            FKind::Equation => folio_i18n::tr_static!("editor-formula-equation-label"),
+            FKind::Mermaid => folio_i18n::tr_static!("editor-formula-mermaid-label"),
         }
     }
 }
@@ -398,8 +402,8 @@ fn start(job: Job, notify: impl Fn(&mut App) + 'static, cx: &mut App) {
             .spawn(async move {
                 let dark = job.pal.dark;
                 folio_formula::render(lang, &job.src, job.em, &job.pal, Some(job.scale)).and_then(|(r, b)| {
-                    let b = b.ok_or_else(|| Problem::new(ProblemKind::Crashed, "Sin imagen"))?;
-                    let image = to_render_image(&b, dark).ok_or_else(|| Problem::new(ProblemKind::Crashed, "Sin imagen"))?;
+                    let b = b.ok_or_else(|| Problem::new(ProblemKind::Crashed, tr!("editor-blocks-no-image")))?;
+                    let image = to_render_image(&b, dark).ok_or_else(|| Problem::new(ProblemKind::Crashed, tr!("editor-blocks-no-image")))?;
                     // Logical size: the SVG size (the bitmap may have been drawn at a lower scale).
                     Ok(Drawn { image, w: r.width, h: r.height, bytes: (b.width * b.height * 4) as usize })
                 })
@@ -720,7 +724,7 @@ fn equation_view(v: &View<'_>, epoch: usize) -> AnyElement {
     match (&v.drawn, &v.problem) {
         (_, Some(p)) if !matches!(p.kind, ProblemKind::Empty) || v.drawn.is_none() => {
             frame = frame.justify_start().bg(t.code_bg).border_1().border_color(t.border).child(if p.kind == ProblemKind::Empty {
-                div().text_size(t.small_size).text_color(t.text_faint).child("Ecuación vacía: haz clic para escribir LaTeX").into_any_element()
+                div().text_size(t.small_size).text_color(t.text_faint).child(tr!("editor-formula-equation-empty")).into_any_element()
             } else {
                 source_with_problem(v, p, true)
             });
@@ -730,7 +734,7 @@ fn equation_view(v: &View<'_>, epoch: usize) -> AnyElement {
         }
         (None, _) => {
             // First frame of a new source: the drawing takes milliseconds; keep the room it needs.
-            frame = frame.child(div().h(px(em_for(t) * 1.6)).text_size(t.small_size).text_color(t.text_faint).child(if v.pending { "Dibujando…" } else { "" }));
+            frame = frame.child(div().h(px(em_for(t) * 1.6)).text_size(t.small_size).text_color(t.text_faint).child(if v.pending { tr!("editor-formula-drawing") } else { String::new() }));
         }
     }
     frame.into_any_element()
@@ -781,10 +785,10 @@ fn mermaid_header(v: &View<'_>, editing: bool) -> gpui::Div {
         .child(Icon::new(IconName::GitBranch).size(t.icon_size * 0.85).color(t.accent))
         .child(div().flex_1().text_size(t.small_size).text_color(t.text_muted).child(v.kind.label()));
     if v.pending && editing {
-        row = row.child(div().text_size(t.small_size).text_color(t.text_faint).child("Actualizando…"));
+        row = row.child(div().text_size(t.small_size).text_color(t.text_faint).child(tr!("editor-formula-updating")));
     }
     if !editing {
-        row = row.child(header_button(("mm-edit", ix), IconName::Pencil, "Editar", t).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        row = row.child(header_button(("mm-edit", ix), IconName::Pencil, folio_i18n::tr_static!("editor-formula-edit"), t).on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             page.update(cx, |p, cx| p.start_editing_from_click(uid, None, window, cx)).ok();
         }));
@@ -794,7 +798,7 @@ fn mermaid_header(v: &View<'_>, editing: bool) -> gpui::Div {
         window.prevent_default();
         page2.update(cx, |p, cx| p.copy_formula_image(uid, cx)).ok();
     }))
-    .child(header_button(("mm-full", ix), IconName::Maximize2, "Pantalla completa", t).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+    .child(header_button(("mm-full", ix), IconName::Maximize2, folio_i18n::tr_static!("editor-formula-fullscreen"), t).on_mouse_down(MouseButton::Left, move |_, window, cx| {
         cx.stop_propagation();
         page3.update(cx, |p, cx| p.open_diagram_full(uid, window, cx)).ok();
     }))
@@ -829,7 +833,7 @@ fn mermaid_view(v: &View<'_>, epoch: usize) -> AnyElement {
     body = match (&v.drawn, &v.problem) {
         (_, Some(p)) if v.drawn.is_none() || p.kind != ProblemKind::Empty => body.justify_start().child(source_with_problem(v, p, true)),
         (Some(d), _) => body.child(appear(picture(d, Some(avail.max(80.))), ("mm-in", uid as usize), epoch, v)),
-        (None, _) => body.h(px(200.)).items_center().text_size(t.small_size).text_color(t.text_faint).child("Dibujando el diagrama…"),
+        (None, _) => body.h(px(200.)).items_center().text_size(t.small_size).text_color(t.text_faint).child(tr!("editor-formula-drawing-diagram")),
     };
     let page = v.rc.page.clone();
     div()
@@ -888,14 +892,14 @@ fn editing_view(v: &View<'_>, editor: AnyElement, epoch: usize) -> AnyElement {
         }
         match &v.problem {
             Some(prob) => p = p.child(div().w_full().child(source_problem_line(v, prob))),
-            None if v.drawn.is_none() => p = p.child(div().h(px(28.)).text_size(t.small_size).text_color(t.text_faint).child("Dibujando…")),
+            None if v.drawn.is_none() => p = p.child(div().h(px(28.)).text_size(t.small_size).text_color(t.text_faint).child(tr!("editor-formula-drawing"))),
             None => {}
         }
         p
     };
     let hint = match v.kind {
-        FKind::Equation => "LaTeX · Esc para terminar",
-        FKind::Mermaid => "Mermaid · Esc para terminar",
+        FKind::Equation => folio_i18n::tr_static!("editor-formula-hint-latex"),
+        FKind::Mermaid => folio_i18n::tr_static!("editor-formula-hint-mermaid"),
     };
     let header = match v.kind {
         FKind::Mermaid => mermaid_header(v, true),
@@ -962,7 +966,7 @@ impl PageView {
         let task = cx.background_spawn(async move {
             let pal = Palette::light_default();
             let (_, bmp) = folio_formula::render(kind.lang(), &src, em, &pal, Some(2.))?;
-            let bmp = bmp.ok_or_else(|| Problem::new(ProblemKind::Crashed, "Sin imagen"))?;
+            let bmp = bmp.ok_or_else(|| Problem::new(ProblemKind::Crashed, tr!("editor-blocks-no-image")))?;
             Ok::<_, Problem>(bmp.flatten(pal.background))
         });
         cx.spawn(async move |this, cx| {
@@ -1033,9 +1037,9 @@ fn copy_state(uid: u64) -> Option<bool> {
 
 fn copy_label(uid: u64) -> &'static str {
     match copy_state(uid) {
-        Some(true) => "Imagen copiada",
-        Some(false) => "No se pudo copiar",
-        None => "Copiar imagen",
+        Some(true) => folio_i18n::tr_static!("editor-formula-image-copied"),
+        Some(false) => folio_i18n::tr_static!("editor-formula-copy-failed"),
+        None => folio_i18n::tr_static!("editor-formula-copy-image"),
     }
 }
 
@@ -1287,7 +1291,7 @@ impl PageView {
                 stage = stage.child(div().p(px(24.)).text_color(theme.error).text_size(theme.small_size).child(SharedString::from(p.summary())));
             }
             (None, None) => {
-                stage = stage.child(div().size_full().flex().items_center().justify_center().text_color(theme.text_faint).child("Dibujando el diagrama…"));
+                stage = stage.child(div().size_full().flex().items_center().justify_center().text_color(theme.text_faint).child(tr!("editor-formula-drawing-diagram")));
             }
         }
 
@@ -1303,17 +1307,17 @@ impl PageView {
             .border_color(theme.border)
             .bg(t.bg_chrome)
             .child(Icon::new(IconName::GitBranch).size(theme.icon_size).color(theme.accent))
-            .child(div().flex_1().text_size(theme.body_size).text_color(theme.text).child("Diagrama Mermaid"))
+            .child(div().flex_1().text_size(theme.body_size).text_color(theme.text).child(tr!("editor-formula-mermaid-label")))
             .child(btn("fm-zoom-out", IconName::Minus, "").on_click(cx.listener(|this, _, _, cx| this.full_zoom(-1., None, cx))))
             .child(div().w(px(52.)).flex().justify_center().text_size(theme.small_size).text_color(theme.text_muted).child(SharedString::from(format!("{:.0} %", zoom * 100.))))
             .child(btn("fm-zoom-in", IconName::Plus, "").on_click(cx.listener(|this, _, _, cx| this.full_zoom(1., None, cx))))
-            .child(btn("fm-fit", IconName::Target, "Ajustar").on_click(cx.listener(|this, _, _, cx| this.full_fit(cx))))
+            .child(btn("fm-fit", IconName::Target, folio_i18n::tr_static!("editor-formula-fit")).on_click(cx.listener(|this, _, _, cx| this.full_fit(cx))))
             .child(btn("fm-copy", copy_icon(uid), copy_label(uid)).on_click(cx.listener(move |this, _, _, cx| this.copy_formula_image(uid, cx))))
-            .child(btn("fm-edit", IconName::Pencil, "Editar").on_click(cx.listener(move |this, _, window, cx| {
+            .child(btn("fm-edit", IconName::Pencil, folio_i18n::tr_static!("editor-formula-edit")).on_click(cx.listener(move |this, _, window, cx| {
                 this.close_diagram_full(window, cx);
                 this.start_editing_from_click(uid, None, window, cx);
             })))
-            .child(btn("fm-close", IconName::X, "Cerrar").on_click(cx.listener(|this, _, window, cx| this.close_diagram_full(window, cx))));
+            .child(btn("fm-close", IconName::X, folio_i18n::tr_static!("editor-formula-close")).on_click(cx.listener(|this, _, window, cx| this.close_diagram_full(window, cx))));
 
         let still = t.reduce_motion;
         let panel = div()
@@ -1476,7 +1480,7 @@ pub fn inline_view(uid: u64, src: &str, d: &InlineDraw, theme: &Theme, still: bo
     let t = theme;
     match (&d.drawn, &d.problem) {
         (_, Some(p)) if p.kind == ProblemKind::Empty => {
-            div().text_size(t.small_size).text_color(t.text_faint).child("Ecuación vacía: haz clic para escribir LaTeX").into_any_element()
+            div().text_size(t.small_size).text_color(t.text_faint).child(tr!("editor-formula-equation-empty")).into_any_element()
         }
         (_, Some(p)) => problem_block(FKind::Equation, src, t, p, true),
         (Some(dr), None) => fade_in(div().id(("inline-eq-scroll", uid as usize)).w_full().flex().overflow_x_scroll().child(div().flex_none().mx_auto().child(picture(dr, None))), dr, uid, still, motion),
@@ -1499,7 +1503,7 @@ pub fn inline_preview(uid: u64, src: &str, d: &InlineDraw, theme: &Theme, still:
             p = p.child(div().w_full().text_size(t.small_size).text_color(t.text_faint).child(SharedString::from(pr.message.clone())))
         }
         Some(pr) => p = p.child(div().w_full().child(problem_block(FKind::Equation, src, t, pr, false))),
-        None if d.drawn.is_none() => p = p.child(div().h(px(24.)).text_size(t.small_size).text_color(t.text_faint).child("Dibujando…")),
+        None if d.drawn.is_none() => p = p.child(div().h(px(24.)).text_size(t.small_size).text_color(t.text_faint).child(tr!("editor-formula-drawing"))),
         None => {}
     }
     p.into_any_element()

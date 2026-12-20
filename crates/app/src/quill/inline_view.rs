@@ -169,33 +169,30 @@ pub fn egress_icon(id: impl Into<SharedString>, fin: &Finished, place: &Place, s
     let (title, foot) = if left {
         let who = match &fin.egress {
             Egress::Cloud { provider } => cloud_who(*provider, place),
-            Egress::Network { host } => format!("un servidor de tu red ({host})"),
+            Egress::Network { host } => folio_i18n::tr!("quillui-misc-iv-network", host = host.as_str()),
             Egress::Local => String::new(),
         };
         if let (Egress::Cloud { .. }, Some(host)) = (&fin.egress, &place.via) {
-            lines.push(format!("Por {host} (la dirección que pusiste tú)."));
+            lines.push(folio_i18n::tr!("quillui-misc-iv-via", host = host.as_str()));
         }
         lines.push(if sent.blocks > 0 {
-            format!("Tu petición y {} bloques de la página.", sent.blocks)
+            folio_i18n::tr!("quillui-misc-iv-blocks", n = sent.blocks)
         } else if sent.selection {
-            "Tu petición y el texto seleccionado.".into()
+            folio_i18n::tr!("quillui-misc-iv-selection")
         } else {
-            "Tu petición.".into()
+            folio_i18n::tr!("quillui-misc-iv-request")
         });
         if let Some(p) = &sent.page_title {
-            let p = if p.trim().is_empty() { "Sin título" } else { p.trim() };
-            lines.push(format!("La página «{}», como contexto.", super::inline::short(p, 28)));
+            let untitled = folio_i18n::tr!("common-untitled");
+            let p = if p.trim().is_empty() { untitled.as_str() } else { p.trim() };
+            lines.push(folio_i18n::tr!("quillui-misc-iv-page", title = super::inline::short(p, 28).as_str()));
         }
-        match fin.passages {
-            0 => lines.push("Nada de otras páginas.".into()),
-            1 => lines.push("1 fragmento de otra página.".into()),
-            n => lines.push(format!("{n} fragmentos de otras páginas.")),
-        }
-        lines.push(format!("Modelo: {model}."));
-        (format!("Qué salió, hacia {who}:"), Some("Nada se escribe en la página hasta aceptar.".to_string()))
+        lines.push(folio_i18n::tr!("quillui-misc-iv-passages", count = fin.passages));
+        lines.push(folio_i18n::tr!("quillui-misc-iv-model", model = model.as_str()));
+        (folio_i18n::tr!("quillui-misc-iv-title", who = who.as_str()), Some(folio_i18n::tr!("quillui-misc-iv-foot")))
     } else {
-        lines.push(format!("Modelo: {model}, en este equipo."));
-        lines.push("La página no salió de él.".into());
+        lines.push(folio_i18n::tr!("quillui-misc-iv-model-local", model = model.as_str()));
+        lines.push(folio_i18n::tr!("quillui-misc-iv-page-stayed"));
         (String::new(), None)
     };
     let tip = EgressTip::new(label, icon, color, title, lines, foot);

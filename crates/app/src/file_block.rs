@@ -5,6 +5,7 @@
 //! also put the file name in `text` so the card can show it before the store has answered.
 //! Pure logic, no GPUI.
 
+use folio_i18n::tr;
 use folio_ui::IconName;
 use serde_json::Value;
 
@@ -52,7 +53,7 @@ pub fn icon_for(name: &str) -> IconName {
 pub fn human_size(bytes: u64) -> String {
     const U: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1024 {
-        return format!("{bytes} B");
+        return tr!("common-size-bytes", n = bytes);
     }
     let mut v = bytes as f64 / 1024.;
     let mut i = 0;
@@ -60,7 +61,13 @@ pub fn human_size(bytes: u64) -> String {
         v /= 1024.;
         i += 1;
     }
-    format!("{v:.1} {}", U[i]).replace('.', ",")
+    let n = folio_i18n::decimal(v, 1);
+    match i {
+        0 => tr!("common-size-kb", n = n),
+        1 => tr!("common-size-mb", n = n),
+        2 => tr!("common-size-gb", n = n),
+        _ => format!("{n} {}", U[i]),
+    }
 }
 
 /// "3:07" or "1:02:03" from seconds.

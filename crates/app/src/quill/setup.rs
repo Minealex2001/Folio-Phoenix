@@ -193,11 +193,11 @@ impl Setup {
 
 fn path_label(p: Path) -> &'static str {
     match p {
-        Path::Engine => "Motor de Folio",
-        Path::Server => "Un servidor que ya tienes",
-        Path::Key => "Con tu clave",
-        Path::Copilot => "GitHub Copilot",
-        Path::Fake => "Proveedor de prueba",
+        Path::Engine => folio_i18n::tr_static!("quillui-setup-p-engine"),
+        Path::Server => folio_i18n::tr_static!("quillui-setup-p-server"),
+        Path::Key => folio_i18n::tr_static!("quillui-setup-p-key"),
+        Path::Copilot => folio_i18n::tr_static!("quillui-setup-p-copilot"),
+        Path::Fake => folio_i18n::tr_static!("quillui-setup-p-fake"),
     }
 }
 
@@ -444,7 +444,7 @@ impl QuillHub {
         let Some(kind) = self.setup.key_kind else { return };
         let key = zeroize::Zeroizing::new(self.key_field.read(cx).value().trim().to_string());
         if key.is_empty() {
-            self.setup.key_error = Some("Pega la clave primero.".into());
+            self.setup.key_error = Some(folio_i18n::tr!("quillui-setup-key-first"));
             self.key_field.update(cx, |f, cx| f.fail(cx));
             cx.notify();
             return;
@@ -608,7 +608,7 @@ impl QuillHub {
         }
         self.setup.testing = true;
         self.setup.test = None;
-        self.setup.test_step = "Conectando…".into();
+        self.setup.test_step = folio_i18n::tr!("quillui-setup-connecting");
         self.setup.eu_refused = false;
         let (test_kind, test_url) = (target.kind, target.base_url.clone());
         let engine = self.engine.handle();
@@ -748,9 +748,9 @@ impl QuillHub {
         crate::diag::info(if adding { "quill: connection added" } else { "quill: connection changed" }, &[("provider", kind.id().into())]);
         self.close_setup(cx);
         let message = if adding || was_active || is_engine {
-            format!("Quill usa {} con {name}.", super::service::model_display(kind, &model))
+            folio_i18n::tr!("quillui-setup-toast-uses", model = super::service::model_display(kind, &model).as_str(), name = name.as_str())
         } else {
-            format!("«{name}» guardada.")
+            folio_i18n::tr!("quillui-setup-toast-saved", name = name.as_str())
         };
         cx.emit(QuillEvent::Toast { message, error: false });
     }
@@ -768,19 +768,19 @@ impl QuillHub {
             _ if editing.as_ref().is_some_and(|e| e.id != super::prefs::ENGINE_ID) => {
                 let e = editing.clone().unwrap_or_else(super::prefs::Connection::engine);
                 let what = match e.kind {
-                    ProviderKind::Copilot => "la sesión y el modelo que usa Quill.",
-                    ProviderKind::Ollama | ProviderKind::LmStudio => "la dirección, el nombre y el modelo que usa Quill.",
-                    _ => "la clave, la región, la dirección, el nombre y los modelos que ofrece Quill.",
+                    ProviderKind::Copilot => folio_i18n::tr_static!("quillui-setup-what-copilot"),
+                    ProviderKind::Ollama | ProviderKind::LmStudio => folio_i18n::tr_static!("quillui-setup-what-server"),
+                    _ => folio_i18n::tr_static!("quillui-setup-what-key"),
                 };
-                (format!("Cambiar «{}»", e.display_name()).into(), format!("{} · {what}", e.kind.label()).into())
+                (folio_i18n::tr!("quillui-setup-change-title", name = e.display_name().as_str()).into(), folio_i18n::tr!("quillui-setup-change-sub", kind = e.kind.label(), what = what).into())
             }
-            (Stage::Choose, _) | (_, None) => ("Añadir una conexión".into(), "Elige dónde se ejecuta el modelo. Puedes tener varias y cambiar de una a otra desde el chat o en Ajustes › Quill.".into()),
+            (Stage::Choose, _) | (_, None) => (folio_i18n::tr!("quillui-setup-add-title").into(), folio_i18n::tr!("quillui-setup-add-sub").into()),
             (Stage::Detail, Some(p)) => (path_label(p).into(), match p {
-                Path::Engine => "Folio trae su propio motor: el modelo se descarga una vez y todo se queda en este equipo.",
-                Path::Server => "Ollama o LM Studio, si ya los usas en este equipo. Nada sale de él.",
-                Path::Key => "Tu cuenta de Mistral, OpenAI, Anthropic, Google, Meta o DeepSeek. Lo que Quill lea para responder irá a ese proveedor, y cada respuesta lo dice.",
-                Path::Copilot => "Con tu sesión y tu licencia de GitHub Copilot (también la de tu empresa). Lo que Quill lea para responder irá a GitHub, y cada respuesta lo dice.",
-                Path::Fake => "Solo para pruebas: responde sin modelo, siempre igual.",
+                Path::Engine => folio_i18n::tr_static!("quillui-setup-d-engine"),
+                Path::Server => folio_i18n::tr_static!("quillui-setup-d-server"),
+                Path::Key => folio_i18n::tr_static!("quillui-setup-d-key"),
+                Path::Copilot => folio_i18n::tr_static!("quillui-setup-d-copilot"),
+                Path::Fake => folio_i18n::tr_static!("quillui-setup-d-fake"),
             }.into()),
         };
         let body = match (self.setup.stage, self.setup.path) {
@@ -804,9 +804,9 @@ impl QuillHub {
         match self.setup.stage {
             Stage::Choose => {
                 d = d
-                    .action(Button::new("quill-setup-cancel", "Cancelar").ghost().on_click(cx.listener(|this, _, _, cx| this.close_setup(cx))))
+                    .action(Button::new("quill-setup-cancel", folio_i18n::tr_static!("quillui-setup-b-cancel")).ghost().on_click(cx.listener(|this, _, _, cx| this.close_setup(cx))))
                     .action(
-                        Button::new("quill-setup-next", "Continuar")
+                        Button::new("quill-setup-next", folio_i18n::tr_static!("quillui-setup-b-continue"))
                             .primary()
                             .disabled(self.setup.path.is_none())
                             .on_click(cx.listener(|this, _, _, cx| this.setup_next(cx))),
@@ -815,25 +815,25 @@ impl QuillHub {
             Stage::Detail => {
                 let ready = self.setup_target().is_some() && self.setup_can_finish();
                 let use_label = match (self.setup.path, &editing) {
-                    (Some(Path::Engine), _) => "Usar el motor de Folio".to_string(),
-                    (_, Some(_)) => "Guardar".to_string(),
+                    (Some(Path::Engine), _) => folio_i18n::tr!("quillui-setup-use-engine"),
+                    (_, Some(_)) => folio_i18n::tr!("common-save"),
                     _ => match self.setup_connection(cx) {
-                        Some((c, _)) => format!("Usar {}", c.display_name()),
+                        Some((c, _)) => folio_i18n::tr!("quillui-setup-use-named", name = c.display_name().as_str()),
                         None => match self.setup.kind() {
-                            Some(k) => format!("Usar {}", k.label()),
-                            None => "Usar".into(),
+                            Some(k) => folio_i18n::tr!("quillui-setup-use-named", name = k.label()),
+                            None => folio_i18n::tr!("quillui-setup-use"),
                         },
                     },
                 };
                 let back = if editing.is_some() {
-                    Button::new("quill-setup-back", "Cancelar").ghost().on_click(cx.listener(|this, _, _, cx| this.close_setup(cx)))
+                    Button::new("quill-setup-back", folio_i18n::tr_static!("quillui-setup-b-cancel")).ghost().on_click(cx.listener(|this, _, _, cx| this.close_setup(cx)))
                 } else {
-                    Button::new("quill-setup-back", "Atrás").ghost().icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.setup_back(cx)))
+                    Button::new("quill-setup-back", folio_i18n::tr_static!("quillui-setup-b-back")).ghost().icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.setup_back(cx)))
                 };
                 d = d
                     .action(back)
                     .action(
-                        Button::new("quill-setup-test", if self.setup.testing { "Probando…" } else { "Probar" })
+                        Button::new("quill-setup-test", if self.setup.testing { folio_i18n::tr_static!("quillui-setup-b-testing") } else { folio_i18n::tr_static!("quillui-setup-b-test") })
                             .outline()
                             .disabled(!ready || self.setup.testing)
                             .on_click(cx.listener(|this, _, _, cx| this.setup_test(cx))),
@@ -856,13 +856,13 @@ impl QuillHub {
     fn setup_choose_body(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let mut col = div().flex().flex_col().gap(t.space_2);
         let mut paths = vec![
-            (Path::Engine, IconName::Zap, "Motor de Folio", "En este equipo, sin instalar nada. Folio descarga un modelo adecuado a tu equipo.", Some("Recomendada")),
-            (Path::Server, IconName::Monitor, "Un servidor que ya tienes", "Ollama o LM Studio, si ya los tienes abiertos en este equipo.", Some("Recomendada")),
-            (Path::Key, IconName::KeyRound, "Con tu clave", "Mistral (empresa europea, recomendada), OpenAI, Claude, Gemini, Meta o DeepSeek. Lo que Quill lea para responder va a ese proveedor.", None),
-            (Path::Copilot, IconName::BrandCopilot, "GitHub Copilot", "Con tu licencia de Copilot, también la de empresa, a través del Copilot CLI de este equipo. Lo que Quill lea para responder va a GitHub.", None),
+            (Path::Engine, IconName::Zap, folio_i18n::tr_static!("quillui-setup-p-engine"), folio_i18n::tr_static!("quillui-setup-c-engine"), Some(folio_i18n::tr_static!("quillui-setup-recommended-f"))),
+            (Path::Server, IconName::Monitor, folio_i18n::tr_static!("quillui-setup-p-server"), folio_i18n::tr_static!("quillui-setup-c-server"), Some(folio_i18n::tr_static!("quillui-setup-recommended-f"))),
+            (Path::Key, IconName::KeyRound, folio_i18n::tr_static!("quillui-setup-p-key"), folio_i18n::tr_static!("quillui-setup-c-key"), None),
+            (Path::Copilot, IconName::BrandCopilot, folio_i18n::tr_static!("quillui-setup-p-copilot"), folio_i18n::tr_static!("quillui-setup-c-copilot"), None),
         ];
         if super::service::fake_mode() {
-            paths.push((Path::Fake, IconName::Puzzle, "Proveedor de prueba", "Solo en compilaciones de desarrollo: respuestas fijas, sin modelo.", None));
+            paths.push((Path::Fake, IconName::Puzzle, folio_i18n::tr_static!("quillui-setup-p-fake"), folio_i18n::tr_static!("quillui-setup-c-fake"), None));
         }
         for (i, (p, icon, title, desc, chip)) in paths.into_iter().enumerate() {
             let mut card = RadioCard::new(("quill-setup-path", i), icon, title, desc, self.setup.path == Some(p))
@@ -881,14 +881,14 @@ impl QuillHub {
                 .text_size(t.text_xs)
                 .text_color(t.text_faint)
                 .child(Icon::new(IconName::ShieldCheck).size(t.icon_xs).color(t.text_faint))
-                .child("Para construir el índice de la libreta nunca sale nada del equipo, elijas lo que elijas."),
+                .child(folio_i18n::tr!("quillui-setup-index-local")),
         )
         .into_any_element()
     }
 
     fn setup_engine_body(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let Some(v) = self.setup.verdict.clone() else {
-            return busy_line(t, "Mirando qué puede este equipo…").into_any_element();
+            return busy_line(t, folio_i18n::tr_static!("quillui-setup-checking")).into_any_element();
         };
         let mut col = div().flex().flex_col().gap(t.space_3);
         let tone = if v.can { CalloutTone::Accent } else { CalloutTone::Warning };
@@ -900,17 +900,17 @@ impl QuillHub {
                     .flex_col()
                     .gap(t.space_0_5)
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(match (v.can, v.hardware.is_empty()) {
-                        (true, _) => "Este equipo puede",
+                        (true, _) => folio_i18n::tr_static!("quillui-setup-can"),
                         // No hardware read: the engine itself is missing or did not answer.
-                        (false, true) => "El motor de Folio no está disponible",
-                        (false, false) => "Este equipo no puede, o irá muy lento",
+                        (false, true) => folio_i18n::tr_static!("quillui-setup-engine-missing"),
+                        (false, false) => folio_i18n::tr_static!("quillui-setup-cannot"),
                     }))
                     .child(div().text_color(t.text_muted).child(v.why.clone()))
                     .children((!v.hardware.is_empty()).then(|| div().text_size(t.text_xs).text_color(t.text_faint).child(v.hardware.clone()))),
             ),
         );
         let Some(rec) = v.recommended.clone() else {
-            col = col.child(div().text_size(t.text_sm).text_color(t.text_muted).child("Prueba con un servidor que ya tengas o con tu clave de un proveedor."));
+            col = col.child(div().text_size(t.text_sm).text_color(t.text_muted).child(folio_i18n::tr!("quillui-setup-try-other")));
             // «Solo en segundo plano»: the search model still runs on the processor.
             if let Some(e) = v.embedding.clone() {
                 let ready = engine_impl::model_ready(&e.id);
@@ -933,11 +933,12 @@ impl QuillHub {
         // The other chat models of the catalogue (a lighter one, or a bigger one at the user's risk).
         let others: Vec<_> = engine_impl::catalog().into_iter().filter(|m| !m.embedding).collect();
         if others.len() > 1 {
-            let mut list = div().flex().flex_col().gap(t.space_1).child(div().text_size(t.text_xs).text_color(t.text_faint).child("Otros modelos"));
+            let mut list = div().flex().flex_col().gap(t.space_1).child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("quillui-setup-other-models")));
             for (i, m) in others.into_iter().enumerate() {
                 let mid = m.id.clone();
                 let ready = engine_impl::model_ready(&m.id);
-                let desc = format!("{} · {}{}", crate::meeting_models::size_label(m.bytes), m.note, if ready { " · descargado" } else { "" });
+                let size_txt = crate::meeting_models::size_label(m.bytes);
+                let desc = if ready { folio_i18n::tr!("quillui-setup-model-desc-ready", size = size_txt.as_str(), note = m.note.as_str()) } else { folio_i18n::tr!("quillui-setup-model-desc", size = size_txt.as_str(), note = m.note.as_str()) };
                 let mut card = RadioCard::new(("quill-setup-engine-model", i), IconName::Sparkles, m.name.clone(), desc, m.id == id)
                     .on_select(cx.listener(move |this, _, _, cx| {
                         this.setup.engine_model = Some(mid.clone());
@@ -946,7 +947,7 @@ impl QuillHub {
                         cx.notify();
                     }));
                 if m.id == rec.id {
-                    card = card.chip("Recomendado");
+                    card = card.chip(folio_i18n::tr_static!("quillui-setup-recommended"));
                 }
                 list = list.child(card);
             }
@@ -964,15 +965,15 @@ impl QuillHub {
             .flex()
             .flex_col()
             .gap(t.space_1)
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Búsqueda por significado (opcional)"))
-            .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Con este modelo Quill encuentra notas por lo que dicen, no solo por las palabras exactas. Se ejecuta en este equipo."))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("quillui-setup-semantic")))
+            .child(div().text_size(t.text_xs).text_color(t.text_muted).child(folio_i18n::tr!("quillui-setup-semantic-desc")))
             .child(model_download_row(t, e, false, cx, "quill-setup-dl-emb"))
             .into_any_element()
     }
 
     fn setup_server_body(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         if self.setup.scanning {
-            return busy_line(t, "Buscando Ollama y LM Studio en este equipo…").into_any_element();
+            return busy_line(t, folio_i18n::tr_static!("quillui-setup-looking")).into_any_element();
         }
         let mut col = div().flex().flex_col().gap(t.space_3);
         let any = self.setup.servers.iter().any(|s| s.2.is_ok());
@@ -983,8 +984,8 @@ impl QuillHub {
                         .flex()
                         .flex_col()
                         .gap(t.space_0_5)
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("No encuentro un servidor local"))
-                        .child(div().text_color(t.text_muted).child("Ni Ollama (127.0.0.1:11434) ni LM Studio (127.0.0.1:1234) responden. Si está instalado, ábrelo; si no, instálalo desde su web oficial.")),
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr!("quillui-setup-no-server")))
+                        .child(div().text_color(t.text_muted).child(folio_i18n::tr!("quillui-setup-no-server-desc"))),
                 ),
             );
             col = col.child(
@@ -992,9 +993,9 @@ impl QuillHub {
                     .flex()
                     .flex_wrap()
                     .gap(t.space_2)
-                    .child(Button::new("quill-setup-rescan", "Buscar de nuevo").sm().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.setup_scan(cx))))
-                    .child(Button::new("quill-setup-ollama", "Web de Ollama").sm().ghost().icon(IconName::ExternalLink).on_click(|_, _, cx| cx.open_url("https://ollama.com/download")))
-                    .child(Button::new("quill-setup-lmstudio", "Web de LM Studio").sm().ghost().icon(IconName::ExternalLink).on_click(|_, _, cx| cx.open_url("https://lmstudio.ai/download"))),
+                    .child(Button::new("quill-setup-rescan", folio_i18n::tr_static!("quillui-setup-b-rescan")).sm().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.setup_scan(cx))))
+                    .child(Button::new("quill-setup-ollama", folio_i18n::tr_static!("quillui-setup-b-web-ollama")).sm().ghost().icon(IconName::ExternalLink).on_click(|_, _, cx| cx.open_url("https://ollama.com/download")))
+                    .child(Button::new("quill-setup-lmstudio", folio_i18n::tr_static!("quillui-setup-b-web-lmstudio")).sm().ghost().icon(IconName::ExternalLink).on_click(|_, _, cx| cx.open_url("https://lmstudio.ai/download"))),
             );
             return col.into_any_element();
         }
@@ -1003,13 +1004,13 @@ impl QuillHub {
             let k = kind;
             let addr = url.split("://").nth(1).unwrap_or(&url).trim_end_matches("/v1").to_string();
             let (desc, ok) = match &res {
-                Ok(m) if m.is_empty() => (format!("{addr} · en marcha, pero sin modelos"), true),
-                Ok(m) => (format!("{addr} · {} {}", m.len(), if m.len() == 1 { "modelo" } else { "modelos" }), true),
-                Err(_) => (format!("{addr} · no responde"), false),
+                Ok(m) if m.is_empty() => (folio_i18n::tr!("quillui-setup-srv-no-models", addr = addr.as_str()), true),
+                Ok(m) => (folio_i18n::tr!("quillui-setup-srv-models", addr = addr.as_str(), count = m.len()), true),
+                Err(_) => (folio_i18n::tr!("quillui-setup-srv-down", addr = addr.as_str()), false),
             };
             let mut card = RadioCard::new(("quill-setup-server", i), IconName::Monitor, kind.label(), desc, self.setup.server == Some(kind));
             if super::service::recommended(kind) {
-                card = card.chip("Recomendada");
+                card = card.chip(folio_i18n::tr_static!("quillui-setup-recommended-f"));
             }
             if ok {
                 card = card.on_select(cx.listener(move |this, _, _, cx| this.setup_server(k, cx)));
@@ -1019,12 +1020,12 @@ impl QuillHub {
         col = col.child(servers);
         if self.setup.server.is_some() {
             if self.setup.models.is_empty() {
-                col = col.child(div().text_size(t.text_sm).text_color(t.text_muted).child("Este servidor no tiene modelos. Descarga uno con su propia aplicación (por ejemplo, «ollama pull qwen3:8b») y pulsa «Buscar de nuevo»."));
+                col = col.child(div().text_size(t.text_sm).text_color(t.text_muted).child(folio_i18n::tr!("quillui-setup-srv-empty")));
             } else {
                 col = col.child(self.setup_models_list(t, cx));
             }
         }
-        col = col.child(div().flex().child(Button::new("quill-setup-rescan", "Buscar de nuevo").sm().ghost().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.setup_scan(cx)))));
+        col = col.child(div().flex().child(Button::new("quill-setup-rescan", folio_i18n::tr_static!("quillui-setup-b-rescan")).sm().ghost().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.setup_scan(cx)))));
         if self.setup.server.is_some() && !self.setup.inline {
             col = col.child(self.setup_name_block(t, cx));
         }
@@ -1041,18 +1042,18 @@ impl QuillHub {
             let mut row = div().flex().gap(t.space_1_5);
             for (c, k) in pair.iter().copied().enumerate() {
                 let desc = match k {
-                    ProviderKind::Mistral => "Mistral AI, Francia. Con región UE.",
-                    ProviderKind::OpenAi => "OpenAI, Estados Unidos. Con región UE.",
-                    ProviderKind::Anthropic => "Anthropic, Estados Unidos. Sin versión para la UE.",
-                    ProviderKind::Gemini => "Google, Estados Unidos. Sin versión para la UE.",
-                    ProviderKind::Meta => "Meta, Estados Unidos. Sin versión para la UE.",
-                    ProviderKind::DeepSeek => "DeepSeek, China. Procesa y guarda en China.",
+                    ProviderKind::Mistral => folio_i18n::tr_static!("quillui-setup-n-mistral"),
+                    ProviderKind::OpenAi => folio_i18n::tr_static!("quillui-setup-n-openai"),
+                    ProviderKind::Anthropic => folio_i18n::tr_static!("quillui-setup-n-anthropic"),
+                    ProviderKind::Gemini => folio_i18n::tr_static!("quillui-setup-n-gemini"),
+                    ProviderKind::Meta => folio_i18n::tr_static!("quillui-setup-n-meta"),
+                    ProviderKind::DeepSeek => folio_i18n::tr_static!("quillui-setup-n-deepseek"),
                     _ => "",
                 };
                 let mut card = RadioCard::new(("quill-setup-keykind", r * 2 + c), IconName::Cloud, super::service::short_label(k), desc, k == kind)
                     .on_select(cx.listener(move |this, _, _, cx| this.setup_key_kind(k, cx)));
                 if super::service::recommended(k) {
-                    card = card.chip("Recomendada");
+                    card = card.chip(folio_i18n::tr_static!("quillui-setup-recommended-f"));
                 }
                 row = row.child(div().flex_1().min_w_0().child(card));
             }
@@ -1082,16 +1083,16 @@ impl QuillHub {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(div().text_color(t.text_strong).font_weight(FontWeight::SEMIBOLD).child(if place == KeyPlace::Keyring { "Clave guardada" } else { "Clave solo en esta sesión" }))
+                                .child(div().text_color(t.text_strong).font_weight(FontWeight::SEMIBOLD).child(if place == KeyPlace::Keyring { folio_i18n::tr_static!("quillui-setup-key-saved") } else { folio_i18n::tr_static!("quillui-setup-key-session") }))
                                 .child(div().text_size(t.text_xs).text_color(t.text_muted).child(keys::place_text(place))),
                         )
-                        .child(Button::new("quill-setup-unkey", "Quitar").sm().ghost().on_click(cx.listener(|this, _, _, cx| this.setup_forget_key(cx)))),
+                        .child(Button::new("quill-setup-unkey", folio_i18n::tr_static!("quillui-setup-key-remove")).sm().ghost().on_click(cx.listener(|this, _, _, cx| this.setup_forget_key(cx)))),
                 );
                 if self.setup.models_busy {
-                    col = col.child(busy_line(t, &format!("Pidiendo a {} sus modelos…", kind.label())));
+                    col = col.child(busy_line(t, &folio_i18n::tr!("quillui-setup-asking-models", provider = kind.label())));
                 } else {
                     if let Some(e) = self.setup.models_error.clone().filter(|_| !self.setup.eu_refused) {
-                        col = col.child(Callout::new().tone(CalloutTone::Danger).icon(IconName::CircleAlert).text(format!("{e} Comprueba la clave, la región o la dirección.")));
+                        col = col.child(Callout::new().tone(CalloutTone::Danger).icon(IconName::CircleAlert).text(folio_i18n::tr!("quillui-setup-models-error", error = e.as_str())));
                     }
                     if !self.setup.models.is_empty() {
                         col = col.child(self.setup_models_list(t, cx));
@@ -1101,14 +1102,14 @@ impl QuillHub {
             None => {
                 let field = self.key_field.clone();
                 col = col
-                    .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(format!("Clave de {}", kind.label())))
+                    .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr!("quillui-setup-key-of", provider = kind.label())))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(t.space_2)
                             .child(div().flex_1().child(field))
-                            .child(Button::new("quill-setup-savekey", if self.setup.key_busy { "Guardando…" } else { "Guardar" }).primary().disabled(self.setup.key_busy).on_click(cx.listener(|this, _, _, cx| this.setup_save_key(cx)))),
+                            .child(Button::new("quill-setup-savekey", if self.setup.key_busy { folio_i18n::tr_static!("quillui-setup-b-saving") } else { folio_i18n::tr_static!("quillui-setup-b-save") }).primary().disabled(self.setup.key_busy).on_click(cx.listener(|this, _, _, cx| this.setup_save_key(cx)))),
                     )
                     .child(
                         div()
@@ -1119,7 +1120,7 @@ impl QuillHub {
                             .text_color(if self.setup.key_error.is_some() { t.danger } else { t.text_faint })
                             .child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint))
                             .child(div().flex_1().min_w_0().child(
-                                self.setup.key_error.clone().unwrap_or_else(|| format!("Se guarda en {}. Después no se puede ver, solo reemplazar o quitar.", crate::wording::key_store())),
+                                self.setup.key_error.clone().unwrap_or_else(|| folio_i18n::tr!("quillui-setup-key-hint", store = crate::wording::key_store().to_string().as_str())),
                             )),
                     );
             }
@@ -1135,7 +1136,7 @@ impl QuillHub {
     fn setup_region_block(&mut self, kind: ProviderKind, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let custom = self.setup.key_url(kind).map(|u| !super::prefs::is_official(kind, &u)).unwrap_or(true);
         let note = if custom {
-            Some("Con una dirección propia, Folio no sabe dónde se procesa.")
+            Some(folio_i18n::tr_static!("quillui-setup-own-address"))
         } else {
             super::service::provider_note(kind, self.setup.region)
         };
@@ -1146,7 +1147,7 @@ impl QuillHub {
             let opts = regions.iter().map(|r| (SharedString::from(r.label()), None)).collect();
             let hub = cx.entity();
             row = row
-                .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Región"))
+                .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr!("quillui-setup-region")))
                 .child(Segmented::new("quill-setup-region", opts, sel).on_select(move |i, _, cx| {
                     let r = regions[i];
                     hub.update(cx, |this, cx| this.setup_region(r, cx));
@@ -1172,8 +1173,8 @@ impl QuillHub {
                             .flex_col()
                             .items_start()
                             .gap(t.space_2)
-                            .child(div().text_size(t.text_sm).text_color(t.text).child(super::service::EU_KEY_REFUSED))
-                            .child(Button::new("quill-setup-use-global", "Usar la región Global").sm().on_click(cx.listener(|this, _, _, cx| this.setup_region(Region::Global, cx)))),
+                            .child(div().text_size(t.text_sm).text_color(t.text).child(super::service::eu_key_refused_text()))
+                            .child(Button::new("quill-setup-use-global", folio_i18n::tr_static!("quillui-setup-b-use-global")).sm().on_click(cx.listener(|this, _, _, cx| this.setup_region(Region::Global, cx)))),
                     ),
             );
         }
@@ -1231,7 +1232,7 @@ impl QuillHub {
             .text_color(t.text_muted)
             .hover(|s| s.text_color(t.text))
             .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(t.icon_sm).color(t.text_faint))
-            .child("Avanzado")
+            .child(folio_i18n::tr!("quillui-setup-advanced"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.setup.advanced = !this.setup.advanced;
                 cx.notify();
@@ -1241,20 +1242,20 @@ impl QuillHub {
             let official = self.setup.official_url(kind);
             let is_custom = self.setup.custom_url.trim().trim_end_matches('/') != official;
             let hint = self.setup.url_error.clone().unwrap_or_else(|| {
-                format!("Solo para un proxy o una pasarela que hable la API de {}. Pulsa Intro para comprobarla.", kind.label())
+                folio_i18n::tr!("quillui-setup-url-hint", provider = kind.label())
             });
             let body = div()
                 .flex()
                 .flex_col()
                 .gap(t.space_1_5)
-                .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Dirección del servidor"))
+                .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr!("quillui-setup-server-address")))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(t.space_2)
                         .child(div().flex_1().child(self.url_field.clone()))
-                        .child(Button::new("quill-setup-url-reset", "Restablecer").sm().ghost().disabled(!is_custom).on_click(cx.listener(|this, _, _, cx| this.setup_reset_url(cx)))),
+                        .child(Button::new("quill-setup-url-reset", folio_i18n::tr_static!("quillui-setup-b-reset")).sm().ghost().disabled(!is_custom).on_click(cx.listener(|this, _, _, cx| this.setup_reset_url(cx)))),
                 )
                 .child(div().text_size(t.text_xs).text_color(if self.setup.url_error.is_some() { t.danger } else { t.text_faint }).child(hint));
             col = col.child(fade_in(body, replay_id("quill-setup-adv", 0), t));
@@ -1274,9 +1275,9 @@ impl QuillHub {
             .flex()
             .flex_col()
             .gap(t.space_1)
-            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Nombre"))
+            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr!("quillui-setup-name")))
             .child(self.conns.name_field.clone())
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Opcional. Si lo dejas vacío se llama «{default}». Útil para distinguir dos claves del mismo proveedor.")))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("quillui-setup-name-hint", default = default.as_str())))
             .into_any_element()
     }
 
@@ -1287,12 +1288,12 @@ impl QuillHub {
         let tight = self.setup.inline;
         let mut list = div().id("quill-setup-models").flex().flex_col().max_h(px(220.)).overflow_y_scroll().rounded(t.radius_md).border_1().border_color(t.border).bg(t.surface_sunken);
         let recommended = self.setup.recommended.clone();
-        let header = |text: &'static str| {
-            div().flex_none().px(t.space_3).pt(t.space_2).pb(t.space_1).text_size(t.text_2xs).font_weight(FontWeight::SEMIBOLD).text_color(t.text_faint).child(text)
+        let header = |text: &str| {
+            div().flex_none().px(t.space_3).pt(t.space_2).pb(t.space_1).text_size(t.text_2xs).font_weight(FontWeight::SEMIBOLD).text_color(t.text_faint).child(text.to_string())
         };
         for (i, m) in self.setup.models.clone().into_iter().enumerate() {
             if i == recommended.len() && !recommended.is_empty() {
-                list = list.child(header("OTROS MODELOS"));
+                list = list.child(header(folio_i18n::tr_static!("quillui-setup-others-head")));
             }
             let note = recommended.get(i).filter(|(r, _)| *r == m).map(|(_, n)| *n);
             let on = self.setup.model == m;
@@ -1321,9 +1322,9 @@ impl QuillHub {
                     })
                     .when(!multi, |d| d.child(Radio::new(("quill-setup-model-r", i), on)))
                     .child(div().flex_1().min_w_0().truncate().text_color(if on { t.text_strong } else { t.text }).child(super::service::model_display(self.setup.kind().unwrap_or(ProviderKind::Fake), &m)))
-                    .children((multi && on && !(tight && note.is_some())).then(|| div().flex_none().text_size(t.text_2xs).text_color(t.accent_text).child("Se prueba y se usa")))
+                    .children((multi && on && !(tight && note.is_some())).then(|| div().flex_none().text_size(t.text_2xs).text_color(t.accent_text).child(folio_i18n::tr!("quillui-setup-tested-used"))))
                     .children(note.filter(|_| !(tight && i == 0)).map(|n| div().flex_none().text_size(t.text_xs).text_color(t.text_muted).child(n)))
-                    .children((i == 0 && note.is_some()).then(|| StatusChip::new("Recomendado").tone(Tone::Accent).icon(IconName::Sparkles)))
+                    .children((i == 0 && note.is_some()).then(|| StatusChip::new(folio_i18n::tr_static!("quillui-setup-recommended")).tone(Tone::Accent).icon(IconName::Sparkles)))
                     .on_click(cx.listener(move |this, _, _, cx| this.setup_pick_model(pick.clone(), cx))),
             );
         }
@@ -1331,8 +1332,8 @@ impl QuillHub {
             .flex()
             .flex_col()
             .gap(t.space_1_5)
-            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(if multi { "Modelos" } else { "Modelo" }))
-            .children(multi.then(|| div().text_size(t.text_xs).text_color(t.text_faint).child("Marca los que quieras tener a mano en Quill; cambias de uno a otro desde el chat.")))
+            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(if multi { folio_i18n::tr_static!("quillui-setup-models-plural") } else { folio_i18n::tr_static!("quillui-setup-model-singular") }))
+            .children(multi.then(|| div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("quillui-setup-models-hint"))))
             .child(list)
             .child(self.test_line(t))
             .into_any_element()
@@ -1343,8 +1344,8 @@ impl QuillHub {
             return busy_line(t, &self.setup.test_step).into_any_element();
         }
         match &self.setup.test {
-            Some(Ok(msg)) => line(t, IconName::CircleCheck, t.success, format!("Funciona. {msg}")),
-            Some(Err(e)) => line(t, IconName::CircleAlert, t.danger, format!("No funciona: {e}")),
+            Some(Ok(msg)) => line(t, IconName::CircleCheck, t.success, folio_i18n::tr!("quillui-setup-works", msg = msg.as_str())),
+            Some(Err(e)) => line(t, IconName::CircleAlert, t.danger, folio_i18n::tr!("quillui-setup-not-works", error = e.as_str())),
             None => div().into_any_element(),
         }
     }
@@ -1362,10 +1363,10 @@ pub(crate) fn model_download_row(t: &folio_ui::Tokens, m: &engine_impl::ModelCho
     let size = crate::meeting_models::size_label(m.bytes);
     let mid = m.id.clone();
     let control: AnyElement = match &state {
-        DlView::Ready => line(t, IconName::CircleCheck, t.success, "Descargado".to_string()),
-        DlView::Downloading(..) | DlView::Verifying => Button::new((id, 1usize), "Pausar").sm().icon(IconName::Pause).on_click(cx.listener(|this, _, _, cx| this.setup_pause(cx))).into_any_element(),
-        DlView::Paused(..) => Button::new((id, 2usize), "Reanudar").sm().primary().icon(IconName::Play).on_click(cx.listener(move |this, _, _, cx| this.setup_download(mid.clone(), cx))).into_any_element(),
-        _ => Button::new((id, 3usize), format!("Descargar ({size})")).sm().primary().icon(IconName::Download).on_click(cx.listener(move |this, _, _, cx| this.setup_download(mid.clone(), cx))).into_any_element(),
+        DlView::Ready => line(t, IconName::CircleCheck, t.success, folio_i18n::tr!("quillui-setup-dl-ready")),
+        DlView::Downloading(..) | DlView::Verifying => Button::new((id, 1usize), folio_i18n::tr_static!("quillui-setup-dl-pause")).sm().icon(IconName::Pause).on_click(cx.listener(|this, _, _, cx| this.setup_pause(cx))).into_any_element(),
+        DlView::Paused(..) => Button::new((id, 2usize), folio_i18n::tr_static!("quillui-setup-dl-resume")).sm().primary().icon(IconName::Play).on_click(cx.listener(move |this, _, _, cx| this.setup_download(mid.clone(), cx))).into_any_element(),
+        _ => Button::new((id, 3usize), folio_i18n::tr!("quillui-setup-dl-start", size = size.as_str())).sm().primary().icon(IconName::Download).on_click(cx.listener(move |this, _, _, cx| this.setup_download(mid.clone(), cx))).into_any_element(),
     };
     let progress: Option<AnyElement> = match &state {
         DlView::Downloading(a, b) | DlView::Paused(a, b) => {
@@ -1377,19 +1378,16 @@ pub(crate) fn model_download_row(t: &folio_ui::Tokens, m: &engine_impl::ModelCho
                     .flex_col()
                     .gap(t.space_1)
                     .child(ProgressBar::new(f).animated((id, 9usize)))
-                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!(
-                        "{} de {} · {} %{}",
-                        crate::meeting_models::size_label(*a),
-                        crate::meeting_models::size_label(*b),
-                        (f * 100.).round() as u32,
-                        if paused { " · en pausa" } else { "" }
-                    )))
+                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child({
+                        let (done, total, pct) = (crate::meeting_models::size_label(*a), crate::meeting_models::size_label(*b), (f * 100.).round() as u32);
+                        if paused { folio_i18n::tr!("quillui-setup-dl-progress-paused", done = done.as_str(), total = total.as_str(), pct = pct) } else { folio_i18n::tr!("quillui-setup-dl-progress", done = done.as_str(), total = total.as_str(), pct = pct) }
+                    }))
                     .into_any_element(),
             )
         }
-        DlView::Verifying => Some(busy_line(t, "Comprobando el archivo…").into_any_element()),
-        DlView::DiskLow { need_mb, free_mb } => Some(line(t, IconName::TriangleAlert, t.warning, format!("No hay espacio: hacen falta {need_mb} MB y quedan {free_mb} MB."))),
-        DlView::Failed(e) => Some(line(t, IconName::CircleAlert, t.danger, format!("La descarga falló: {e}"))),
+        DlView::Verifying => Some(busy_line(t, folio_i18n::tr_static!("quillui-setup-dl-verifying")).into_any_element()),
+        DlView::DiskLow { need_mb, free_mb } => Some(line(t, IconName::TriangleAlert, t.warning, folio_i18n::tr!("quillui-setup-dl-disk", need = *need_mb, free = *free_mb))),
+        DlView::Failed(e) => Some(line(t, IconName::CircleAlert, t.danger, folio_i18n::tr!("quillui-setup-dl-failed", error = e.as_str()))),
         _ => None,
     };
     div()
@@ -1419,9 +1417,9 @@ pub(crate) fn model_download_row(t: &folio_ui::Tokens, m: &engine_impl::ModelCho
                                 .items_center()
                                 .gap(t.space_2)
                                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(m.name.clone()))
-                                .children(recommended.then(|| StatusChip::new("Recomendado para tu equipo").tone(Tone::Accent).icon(IconName::Sparkles))),
+                                .children(recommended.then(|| StatusChip::new(folio_i18n::tr_static!("quillui-setup-recommended-pc")).tone(Tone::Accent).icon(IconName::Sparkles))),
                         )
-                        .child(div().text_size(t.text_xs).text_color(t.text_muted).child(format!("{size} · {}", m.note))),
+                        .child(div().text_size(t.text_xs).text_color(t.text_muted).child(folio_i18n::tr!("quillui-setup-b-size-note", size = size.as_str(), note = m.note.as_str()))),
                 )
                 .child(control),
         )

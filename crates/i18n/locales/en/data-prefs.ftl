@@ -1,0 +1,13 @@
+data-prefs-bar-top = Top
+data-prefs-bar-float = Floating
+data-prefs-bar-both = Both
+data-prefs-accent-green = Lime
+data-prefs-accent-amber = Amber
+data-prefs-accent-blue = Blue
+data-prefs-accent-violet = Violet
+data-prefs-week-mon = Monday
+data-prefs-week-sat = Saturday
+data-prefs-week-sun = Sunday
+data-prefs-nav-row = Icons
+data-prefs-nav-list = List
+data-prefs-notebook-only = This notebook only

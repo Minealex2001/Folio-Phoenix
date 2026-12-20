@@ -269,13 +269,13 @@ impl WriterHandle {
     /// A new section, last (`folio_store::sections`; the first one gathers the pages at the top).
     pub fn create_section(&self, title: &str) -> Receiver<Result<PageMeta, String>> {
         let title = title.to_string();
-        self.run_job("nueva sección", move |s| s.create_section(&title))
+        self.run_job("new section", move |s| s.create_section(&title))
     }
 
     /// Delete section `id`: its pages move to the end of section `to`, or (`None`) go to the trash with it.
     pub fn delete_section(&self, id: &str, to: Option<&str>) -> Receiver<Result<(), String>> {
         let (id, to) = (id.to_string(), to.map(str::to_string));
-        self.run_job("borrar sección", move |s| s.delete_section(&id, to.as_deref()))
+        self.run_job("delete section", move |s| s.delete_section(&id, to.as_deref()))
     }
 
     pub fn repair_ids(&self, page: &str) -> Receiver<Result<usize, String>> {
@@ -627,16 +627,16 @@ enum Done {
 fn describe(kind: &Kind) -> (&'static str, Option<String>, usize) {
     match kind {
         Kind::Block { page, op } => match op {
-            BlockOp::Text { text, .. } => ("texto de bloque", Some(page.clone()), text.chars().count()),
-            BlockOp::Fields { .. } => ("campos de bloque", Some(page.clone()), 0),
-            BlockOp::Insert { block, .. } => ("insertar bloque", Some(page.clone()), block.text.chars().count()),
-            BlockOp::Delete { .. } => ("borrar bloque", Some(page.clone()), 0),
-            BlockOp::Move { .. } => ("mover bloque", Some(page.clone()), 0),
+            BlockOp::Text { text, .. } => ("block text", Some(page.clone()), text.chars().count()),
+            BlockOp::Fields { .. } => ("block fields", Some(page.clone()), 0),
+            BlockOp::Insert { block, .. } => ("insert block", Some(page.clone()), block.text.chars().count()),
+            BlockOp::Delete { .. } => ("delete block", Some(page.clone()), 0),
+            BlockOp::Move { .. } => ("move block", Some(page.clone()), 0),
         },
-        Kind::Title { page, title } => ("título de página", Some(page.clone()), title.chars().count()),
-        Kind::CreatePage { title, .. } => ("crear página", None, title.chars().count()),
-        Kind::Trash { page, .. } => ("a la papelera", Some(page.clone()), 0),
-        Kind::RepairIds { page, .. } => ("reparar ids", Some(page.clone()), 0),
+        Kind::Title { page, title } => ("page title", Some(page.clone()), title.chars().count()),
+        Kind::CreatePage { title, .. } => ("create page", None, title.chars().count()),
+        Kind::Trash { page, .. } => ("trash", Some(page.clone()), 0),
+        Kind::RepairIds { page, .. } => ("repair ids", Some(page.clone()), 0),
         Kind::Job { name, .. } => (name, None, 0),
     }
 }
@@ -726,7 +726,7 @@ fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
             );
             // A panic already left its own report (the hook); anything else is reported here.
             if !msg.starts_with("internal error") {
-                crate::crash::record_error("No se pudo guardar un cambio en la libreta", msg);
+                crate::crash::record_error(folio_i18n::tr_static!("editor-save-failed"), msg);
             }
             sh.errors.fetch_add(1, Ordering::SeqCst);
             *sh.last_error.lock().unwrap() = Some(msg.clone());

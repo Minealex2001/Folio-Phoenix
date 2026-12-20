@@ -1,0 +1,15 @@
+cal-msoauth-cancelled = Se canceló el inicio de sesión en Microsoft.
+cal-msoauth-admin = Tu organización tiene que aprobar Folio.
+cal-msoauth-stopped = Se dejó de esperar al navegador.
+cal-msoauth-incomplete = Microsoft no completó el inicio de sesión ({ $err }).
+cal-msoauth-no-access = Microsoft no devolvió un acceso
+cal-msoauth-signed-out = Microsoft cerró la sesión
+cal-msoauth-throttled = Microsoft pide esperar un poco
+cal-msoauth-rejected = Microsoft rechazó el acceso (HTTP { $status }{ $sep }{ $code })
+cal-msoauth-page-ok = Ya puedes volver a Folio. Esta pestaña se puede cerrar.
+cal-msoauth-page-ok-title = Sesión iniciada
+cal-msoauth-page-admin-title = Falta la aprobación de tu organización
+cal-msoauth-page-admin-text = Vuelve a Folio: allí verás qué hacer.
+cal-msoauth-page-fail-title = No se inició sesión
+cal-msoauth-page-fail-text = Vuelve a Folio para intentarlo de nuevo.
+cal-msoauth-page-404 = Esta dirección solo sirve para iniciar sesión.

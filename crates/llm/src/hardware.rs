@@ -122,13 +122,13 @@ pub fn usable_vram_mib(m: &Machine) -> u64 {
 
 fn gb(mib: u64) -> String {
     let g = mib as f64 / 1024.0;
-    if g >= 10.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB").replace('.', ",") }
+    if g >= 10.0 { format!("{g:.0} GB") } else { format!("{} GB", folio_i18n::decimal(g, 1)) }
 }
 
 /// Like [`gb`], but never rounded up: 15.6 GB is «15,6 GB», not «16 GB» (said next to a 16 GB minimum).
 fn gb_down(mib: u64) -> String {
     let g = (mib as f64 / 1024.0 * 10.0).floor() / 10.0;
-    if g.fract() == 0.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB").replace('.', ",") }
+    if g.fract() == 0.0 { format!("{g:.0} GB") } else { format!("{} GB", folio_i18n::decimal(g, 1)) }
 }
 
 /// The recommendation for this machine; one `info` line says what was seen and what was chosen (equal lines
@@ -162,32 +162,32 @@ fn recommend_for(m: &Machine) -> Recommendation {
     let vram = usable_vram_mib(m);
     let default = catalog::get(catalog::DEFAULT_CHAT);
     let light = catalog::get(catalog::LIGHT_CHAT);
-    let gpu_word = if m.unified_memory { "memoria para la gráfica" } else { "memoria libre en la tarjeta gráfica" };
+    let gpu_word = if m.unified_memory { folio_i18n::tr!("net-llm-hw-gpu-word-unified") } else { folio_i18n::tr!("net-llm-hw-gpu-word-dedicated") };
     if vram >= DEFAULT_MIN_FREE_MIB && m.ram_mib >= DEFAULT_MIN_RAM_MIB {
-        return Recommendation::Recommended { model: default, reason: format!("{} de {gpu_word}: cabe {} entero.", gb(vram), default.name) };
+        return Recommendation::Recommended { model: default, reason: folio_i18n::tr!("net-llm-hw-fits", mem = gb(vram), what = gpu_word.as_str(), model = default.name) };
     }
     if vram >= LIGHT_MIN_FREE_MIB && m.ram_mib >= LIGHT_MIN_RAM_MIB {
         // Only the fact (the owner, 2026-12-15: no «no cabe…», no explanation); the recommended model is shown below it.
-        let why = if vram >= DEFAULT_MIN_FREE_MIB { format!("{} de memoria del equipo.", gb(m.ram_mib)) } else { format!("{} de {gpu_word}.", gb(vram)) };
+        let why = if vram >= DEFAULT_MIN_FREE_MIB { folio_i18n::tr!("net-llm-hw-ram-only", mem = gb(m.ram_mib)) } else { folio_i18n::tr!("net-llm-hw-mem-of", mem = gb(vram), what = gpu_word.as_str()) };
         return Recommendation::Light { model: light, reason: why };
     }
     let no_gpu = if m.unified_memory && vram == 0 {
-        format!("Con {} de memoria no queda bastante memoria para la gráfica", gb(m.ram_mib))
+        folio_i18n::tr!("net-llm-hw-no-gpu-unified", mem = gb(m.ram_mib))
     } else if vram == 0 {
-        "Sin tarjeta gráfica que sirva".to_string()
+        folio_i18n::tr!("net-llm-hw-no-gpu")
     } else {
-        format!("Solo {} de {gpu_word}", gb(vram))
+        folio_i18n::tr!("net-llm-hw-only", mem = gb(vram), what = gpu_word.as_str())
     };
     if m.avx2 == Some(false) {
-        return Recommendation::Cannot { reason: format!("{no_gpu} y el procesador no tiene AVX2: el modelo iría demasiado lento.") };
+        return Recommendation::Cannot { reason: folio_i18n::tr!("net-llm-hw-no-avx2", why = no_gpu.as_str()) };
     }
     if m.ram_mib >= CPU_MIN_RAM_MIB {
         return Recommendation::BackgroundOnly {
             model: light,
-            reason: format!("{no_gpu}: el procesador puede encargarse de la memoria y del índice, no del chat. Para chatear usa Ollama, LM Studio o una clave."),
+            reason: folio_i18n::tr!("net-llm-hw-background-only", why = no_gpu.as_str()),
         };
     }
-    Recommendation::Cannot { reason: format!("{no_gpu}; para usar el procesador hacen falta 16 GB de memoria (hay {}).", gb_down(m.ram_mib)) }
+    Recommendation::Cannot { reason: folio_i18n::tr!("net-llm-hw-cannot", why = no_gpu.as_str(), have = gb_down(m.ram_mib)) }
 }
 
 // ------------------------------------------------------------------ context levels (Ajustes › Quill)
@@ -263,12 +263,15 @@ pub fn context_levels(model: &ContextModel, machine: Option<&Machine>) -> Vec<Le
         .map(|&tokens| {
             let extra_mib = context_mib(model.kv(), tokens);
             let blocked = if model.max_ctx > 0 && tokens > model.max_ctx {
-                Some(format!("{} admite hasta {}.", model.name, tokens_label(model.max_ctx)))
+                Some(folio_i18n::tr!("net-llm-hw-level-max", model = model.name.as_str(), max = tokens_label(model.max_ctx)))
             } else if let Some(m) = machine {
                 let have = model_memory_mib(m);
                 (model.weights() + extra_mib + LEVEL_MARGIN_MIB > have).then(|| {
-                    let what = if usable_vram_mib(m) >= LIGHT_MIN_FREE_MIB { "La tarjeta gráfica" } else { "Tu equipo" };
-                    format!("{what} no tiene memoria libre suficiente para este nivel con {}.", model.name)
+                    if usable_vram_mib(m) >= LIGHT_MIN_FREE_MIB {
+                        folio_i18n::tr!("net-llm-hw-level-gpu", model = model.name.as_str())
+                    } else {
+                        folio_i18n::tr!("net-llm-hw-level-pc", model = model.name.as_str())
+                    }
                 })
             } else {
                 None

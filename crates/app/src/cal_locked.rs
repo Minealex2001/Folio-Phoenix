@@ -3,6 +3,7 @@
 //! back to the password; below it the calendar screen draws the busy slots of the in-memory snapshot
 //! (`cal_snapshot.rs`) with no titles. Nothing here reads the notebook.
 
+use folio_i18n::tr;
 use std::sync::Arc;
 
 use folio_ui::motion::{Edge, fade_in, slide_in};
@@ -47,7 +48,7 @@ impl Render for LockedCalendar {
         let covered = {
             let (a, b) = (self.snapshot.from, self.snapshot.to - 1);
             let year = folio_core::calendar::date::civil_from_days(crate::clock::Clock::now().today()).0;
-            format!("Solo hay datos del {} al {}.", crate::clock::short_date(a, year), crate::clock::short_date(b, year))
+            tr!("cal-locked-covered", from = crate::clock::short_date(a, year), to = crate::clock::short_date(b, year))
         };
         let banner = div()
             .flex()
@@ -71,13 +72,13 @@ impl Render for LockedCalendar {
                             .flex()
                             .flex_wrap()
                             .gap_x(t.space_1)
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Libreta bloqueada."))
-                            .child("Se ven solo los huecos ocupados, sin títulos. Los avisos del sistema tampoco muestran el contenido."),
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(tr!("cal-locked-title")))
+                            .child(tr!("cal-locked-note")),
                     )
                     .child(div().text_size(t.text_xs).text_color(t.text_faint).child(covered)),
             )
             .child(
-                Button::new("locked-cal-unlock", "Desbloquear")
+                Button::new("locked-cal-unlock", tr!("cal-locked-unlock"))
                     .sm()
                     .icon(IconName::Lock)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(LockedCalEvent::Unlock))),

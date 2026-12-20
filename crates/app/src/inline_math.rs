@@ -16,6 +16,7 @@
 //! Drawings are cached by (source, size, colour, screen scale); their measurements by source, so
 //! any text size knows its placeholder before its own bitmap is made.
 
+use folio_i18n::tr;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -274,7 +275,7 @@ pub fn start_jobs(window: &mut Window, cx: &mut App) {
                     let dark = 0.2126 * color.r as f32 + 0.7152 * color.g as f32 + 0.0722 * color.b as f32 > 128.;
                     let pal = Palette { text: color, ..Palette::dark_default() };
                     folio_formula::render(Lang::Tex { display: false }, &source, em, &pal, Some(scale)).and_then(|(r, b)| {
-                        let no_image = || folio_formula::Problem::new(folio_formula::ProblemKind::Crashed, "Sin imagen");
+                        let no_image = || folio_formula::Problem::new(folio_formula::ProblemKind::Crashed, tr!("editor-blocks-no-image"));
                         let b = b.ok_or_else(no_image)?;
                         let image = crate::formula_view::to_render_image(&b, dark).ok_or_else(no_image)?;
                         Ok((r, image))

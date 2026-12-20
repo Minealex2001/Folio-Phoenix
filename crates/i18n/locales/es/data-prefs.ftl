@@ -1,0 +1,13 @@
+data-prefs-bar-top = Arriba
+data-prefs-bar-float = Flotante
+data-prefs-bar-both = Las dos
+data-prefs-accent-green = Lima
+data-prefs-accent-amber = Ámbar
+data-prefs-accent-blue = Azul
+data-prefs-accent-violet = Violeta
+data-prefs-week-mon = Lunes
+data-prefs-week-sat = Sábado
+data-prefs-week-sun = Domingo
+data-prefs-nav-row = Iconos
+data-prefs-nav-list = Lista
+data-prefs-notebook-only = Solo esta libreta

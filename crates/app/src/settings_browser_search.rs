@@ -174,7 +174,7 @@ impl EventEmitter<PickerEvent> for EnginePicker {}
 
 impl EnginePicker {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let filter = cx.new(|cx| TextField::plain("browser-picker-filter", "Buscar un buscador…", cx).icon(IconName::Search).compact().max_chars(40));
+        let filter = cx.new(|cx| TextField::plain("browser-picker-filter", folio_i18n::tr_static!("shell-browser-filter-placeholder"), cx).icon(IconName::Search).compact().max_chars(40));
         let sub = cx.subscribe(&filter, |this: &mut Self, f, ev: &FieldEvent, cx| match ev {
             // (`open` clears the field: that queued event must not undo the row it put the highlight on)
             FieldEvent::Changed if f.read(cx).value() == this.filter_value => {}
@@ -348,10 +348,10 @@ impl EnginePicker {
             .text_size(t.text_sm)
             .text_color(t.text_secondary)
             .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(t.icon_sm).color(t.text_muted))
-            .child("Más buscadores")
+            .child(folio_i18n::tr_static!("shell-browser-more"))
             .child(div().text_size(t.text_xs).text_color(t.text_faint).child(match hidden {
-                Some(c) => format!("· elegido: {}", c.name()),
-                None => "Europa, regionales, con IA".into(),
+                Some(c) => folio_i18n::tr!("shell-browser-chosen", name = c.name()),
+                None => folio_i18n::tr_static!("shell-browser-more-summary").into(),
             }))
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 if *over && this.hi != ix {
@@ -392,11 +392,11 @@ impl Render for EnginePicker {
             }
         }
         if shown.is_empty() {
-            list = list.child(div().flex_none().h(px(ROW_H)).flex().items_center().px(t.space_2).text_size(t.text_sm).text_color(t.text_faint).child("Ningún buscador se llama así."));
+            list = list.child(div().flex_none().h(px(ROW_H)).flex().items_center().px(t.space_2).text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("shell-browser-none-found")));
         }
         let note: SharedString = match shown.get(self.hi) {
             Some(Row::Engine(b)) => b.note().into(),
-            Some(Row::More) => "Europeos, regionales y buscadores que responden con IA.".into(),
+            Some(Row::More) => folio_i18n::tr_static!("shell-browser-more-note").into(),
             _ => "".into(),
         };
         let foot = div()
@@ -510,7 +510,7 @@ impl BrowserSearch {
 pub fn trigger(id: &'static str, current: Option<BrowserEngine>, open: bool, at: Rc<Cell<Bounds<Pixels>>>, t: &folio_ui::Tokens) -> folio_ui::Tap {
     let shown = match current {
         Some(b) => fade_in(div().flex().flex_1().min_w_0().items_center().gap(t.space_2).child(img(SharedString::from(b.logo())).flex_none().size(px(16.)).object_fit(ObjectFit::Contain)).child(div().min_w_0().truncate().child(b.name())), SharedString::from(format!("{id}-{}", b.id())), t).into_any_element(),
-        None => div().flex_1().text_color(t.text_muted).child("Elegir…").into_any_element(),
+        None => div().flex_1().text_color(t.text_muted).child(folio_i18n::tr_static!("shell-browser-choose")).into_any_element(),
     };
     folio_ui::tap(SharedString::from(id))
         .relative()
@@ -542,9 +542,9 @@ pub fn server_block(id: &'static str, field: Entity<TextField>, server: Option<&
             .flex()
             .flex_col()
             .gap(t.space_1)
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child("La dirección de tu servidor SearXNG."))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("shell-browser-server-address")))
             .child(div().max_w(px(420.)).child(field))
-            .when(!ok, |d| d.child(div().text_size(t.text_xs).text_color(t.warning).child("Sin una dirección válida (http o https), el botón «Buscar en SearXNG» queda desactivado."))),
+            .when(!ok, |d| d.child(div().text_size(t.text_xs).text_color(t.warning).child(folio_i18n::tr_static!("shell-browser-server-invalid")))),
         id,
         t,
     )
@@ -561,13 +561,13 @@ impl Render for BrowserSearch {
             let b = at.get();
             picker.update(cx, |p, cx| p.toggle(b, true, current, w, cx));
         });
-        let mut row = SettingsRow::new("Buscar en la web con")
-            .description("Los botones «Buscar en…» de Quill abren la búsqueda en tu navegador con este buscador. Folio no ve los resultados.")
+        let mut row = SettingsRow::new(folio_i18n::tr_static!("shell-browser-row-title"))
+            .description(folio_i18n::tr_static!("shell-browser-row-detail"))
             .control(div().child(button).child(self.picker.clone()));
         if current.is_some_and(|b| b.needs_url()) {
             row = row.below(server_block("set-browser-server-in", self.f_server.clone(), settings.browser_search_server.as_deref(), &t));
         }
-        SettingsSection::new("Búsquedas en el navegador").child(SettingsGroup::new().row(row))
+        SettingsSection::new(folio_i18n::tr_static!("shell-browser-section")).child(SettingsGroup::new().row(row))
     }
 }
 

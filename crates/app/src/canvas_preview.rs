@@ -3,6 +3,7 @@
 //! drawing, turned nodes included) with its summary and texts, and the database shows its active
 //! view as a compact table.
 
+use folio_i18n::tr;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -55,11 +56,11 @@ pub fn before_line(kind: &str, text: &str) -> Option<String> {
                 let texts = canvas_texts(&d);
                 if texts.is_empty() { d.summary() } else { format!("{} · {}", d.summary(), texts.join(" · ")) }
             }
-            Err(_) => "lienzo que no se puede leer".into(),
+            Err(_) => folio_i18n::tr!("views-canvas-before-unreadable").into(),
         }),
         "database" => Some(match crate::database::table_of(text) {
-            Some((head, rows)) => format!("{} filas · {}", rows.len(), head.join(", ")),
-            None => "base de datos que no se puede leer".into(),
+            Some((head, rows)) => format!("{} · {}", tr!("views-canvas-db-rows", count = rows.len()), head.join(", ")),
+            None => folio_i18n::tr!("views-canvas-before-db-unreadable").into(),
         }),
         _ => None,
     }
@@ -89,7 +90,7 @@ pub fn canvas_read_only(source: &str, theme: &Theme) -> AnyElement {
     let data = match CanvasData::parse(source) {
         Ok(d) => d,
         Err(_) => {
-            return frame(theme).child(header(theme, IconName::TriangleAlert, "Lienzo", "No se puede leer".into())).into_any_element();
+            return frame(theme).child(header(theme, IconName::TriangleAlert, folio_i18n::tr_static!("views-canvas-title"), tr!("views-canvas-cannot-read"))).into_any_element();
         }
     };
     let texts = canvas_texts(&data);
@@ -140,7 +141,7 @@ pub fn canvas_read_only(source: &str, theme: &Theme) -> AnyElement {
     )
     .w_full()
     .h(px(MINI_H));
-    let mut el = frame(theme).child(header(theme, IconName::Pencil, "Lienzo", summary));
+    let mut el = frame(theme).child(header(theme, IconName::Pencil, folio_i18n::tr_static!("views-canvas-title"), summary));
     if !empty {
         el = el.child(div().bg(theme.editor_bg).child(mini));
     }
@@ -151,7 +152,7 @@ pub fn canvas_read_only(source: &str, theme: &Theme) -> AnyElement {
             list = list.child(div().truncate().child(SharedString::from(t)));
         }
         if more > 0 {
-            list = list.child(div().text_color(theme.text_faint).child(SharedString::from(format!("y {more} más"))));
+            list = list.child(div().text_color(theme.text_faint).child(SharedString::from(tr!("views-canvas-more-texts", count = more))));
         }
         el = el.child(list);
     }
@@ -161,14 +162,14 @@ pub fn canvas_read_only(source: &str, theme: &Theme) -> AnyElement {
 /// A database block in the history: its active view as a compact table.
 pub fn database_read_only(source: &str, theme: &Theme) -> AnyElement {
     let Some((head, rows)) = crate::database::table_of(source) else {
-        return frame(theme).child(header(theme, IconName::TriangleAlert, "Base de datos", "No se puede leer".into())).into_any_element();
+        return frame(theme).child(header(theme, IconName::TriangleAlert, folio_i18n::tr_static!("views-canvas-db-title"), tr!("views-canvas-cannot-read"))).into_any_element();
     };
     let view = folio_core::database::Database::parse(source).map(|d| {
         let v = d.active_view();
-        format!("Vista «{}» ({})", v.name, v.ty.label().to_lowercase())
+        tr!("views-canvas-db-view", name = v.name.as_str(), kind = v.ty.label().to_lowercase())
     });
     let n = rows.len();
-    let detail = format!("{} · {n} {}", view.unwrap_or_default(), if n == 1 { "fila" } else { "filas" });
+    let detail = format!("{} · {}", view.unwrap_or_default(), tr!("views-canvas-db-rows", count = n));
     let cols = head.len().min(MAX_COLS);
     let cell = |text: &str, strong: bool| {
         div()
@@ -193,19 +194,19 @@ pub fn database_read_only(source: &str, theme: &Theme) -> AnyElement {
         }
         table = table.child(row);
     }
-    let mut el = frame(theme).child(header(theme, IconName::Layers, "Base de datos", detail)).child(table);
+    let mut el = frame(theme).child(header(theme, IconName::Layers, folio_i18n::tr_static!("views-canvas-db-title"), detail)).child(table);
     let (more_rows, more_cols) = (n.saturating_sub(MAX_ROWS), head.len().saturating_sub(MAX_COLS));
     if more_rows > 0 || more_cols > 0 {
-        let mut parts = Vec::new();
-        if more_rows > 0 {
-            parts.push(format!("{more_rows} {} más", if more_rows == 1 { "fila" } else { "filas" }));
-        }
-        if more_cols > 0 {
-            parts.push(format!("{more_cols} {} más", if more_cols == 1 { "columna" } else { "columnas" }));
-        }
-        el = el.child(div().px(px(12.)).py(px(5.)).text_size(theme.small_size).text_color(theme.text_faint).child(SharedString::from(format!("y {}", parts.join(" y ")))));
+        let rows_s = tr!("views-canvas-db-more-rows", count = more_rows);
+        let cols_s = tr!("views-canvas-db-more-cols", count = more_cols);
+        let line = match (more_rows > 0, more_cols > 0) {
+            (true, true) => tr!("views-canvas-db-more-both", rows = rows_s.as_str(), cols = cols_s.as_str()),
+            (true, false) => tr!("views-canvas-db-more-one", what = rows_s.as_str()),
+            _ => tr!("views-canvas-db-more-one", what = cols_s.as_str()),
+        };
+        el = el.child(div().px(px(12.)).py(px(5.)).text_size(theme.small_size).text_color(theme.text_faint).child(SharedString::from(line)));
     } else if n == 0 {
-        el = el.child(div().px(px(12.)).py(px(5.)).text_size(theme.small_size).text_color(theme.text_faint).child("Sin filas"));
+        el = el.child(div().px(px(12.)).py(px(5.)).text_size(theme.small_size).text_color(theme.text_faint).child(folio_i18n::tr_static!("views-canvas-db-no-rows")));
     }
     el.into_any_element()
 }

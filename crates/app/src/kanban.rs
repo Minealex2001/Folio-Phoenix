@@ -15,6 +15,7 @@
 //!
 //! No GPUI types: everything here is unit-tested.
 
+use folio_i18n::tr;
 use std::cmp::Ordering;
 
 use folio_store::TaskPriority;
@@ -22,9 +23,10 @@ use serde_json::{Map, Value};
 
 use crate::task_block::{self, Edit, Status, TaskData};
 
-/// The three columns of a new board (the old app's `defaultColumns`): id, title, colour.
+/// The three columns of a new board (the old app's `defaultColumns`): id, title (empty: the default one of the
+/// current language, see `Column::label`), colour.
 pub const DEFAULT_COLUMNS: [(&str, &str, u32); 3] =
-    [("todo", "Por hacer", 0xFF90A4AE), ("in_progress", "En progreso", 0xFF42A5F5), ("done", "Hecho", 0xFF66BB6A)];
+    [("todo", "", 0xFF90A4AE), ("in_progress", "", 0xFF42A5F5), ("done", "", 0xFF66BB6A)];
 
 // ------------------------------------------------------------------ configuration
 
@@ -49,10 +51,10 @@ impl Column {
             return self.title.trim().to_string();
         }
         match task_block::column_status(&self.id) {
-            Some(Status::Todo) => "Por hacer",
-            Some(Status::InProgress) => "En progreso",
-            Some(Status::Done) => "Hecho",
-            None => "Columna",
+            Some(Status::Todo) => folio_i18n::tr_static!("views-kanban-col-todo"),
+            Some(Status::InProgress) => folio_i18n::tr_static!("views-kanban-col-doing"),
+            Some(Status::Done) => folio_i18n::tr_static!("views-kanban-col-done"),
+            None => folio_i18n::tr_static!("views-kanban-col-generic"),
         }
         .to_string()
     }
@@ -96,12 +98,12 @@ impl Group {
 
     pub fn label(self) -> &'static str {
         match self {
-            Group::Status => "Estado",
-            Group::Priority => "Prioridad",
-            Group::Assignee => "Asignado",
-            Group::Tag => "Etiqueta",
-            Group::Due => "Fecha",
-            Group::Page => "Página",
+            Group::Status => folio_i18n::tr_static!("views-kanban-group-status"),
+            Group::Priority => folio_i18n::tr_static!("views-kanban-group-priority"),
+            Group::Assignee => folio_i18n::tr_static!("views-kanban-group-assignee"),
+            Group::Tag => folio_i18n::tr_static!("views-kanban-group-tag"),
+            Group::Due => folio_i18n::tr_static!("views-kanban-group-due"),
+            Group::Page => folio_i18n::tr_static!("views-kanban-group-page"),
         }
     }
 
@@ -144,10 +146,10 @@ impl Sort {
 
     pub fn label(self) -> &'static str {
         match self {
-            Sort::Manual => "Manual",
-            Sort::Due => "Fecha",
-            Sort::Priority => "Prioridad",
-            Sort::Title => "Título",
+            Sort::Manual => folio_i18n::tr_static!("views-kanban-sort-manual"),
+            Sort::Due => folio_i18n::tr_static!("views-kanban-group-due"),
+            Sort::Priority => folio_i18n::tr_static!("views-kanban-group-priority"),
+            Sort::Title => folio_i18n::tr_static!("views-kanban-sort-title"),
         }
     }
 }
@@ -168,12 +170,12 @@ impl Preset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Preset::All => "Todas",
-            Preset::Open => "Pendientes",
-            Preset::Done => "Hechas",
-            Preset::DueToday => "Vencen hoy",
-            Preset::ThisWeek => "Esta semana",
-            Preset::Overdue => "Vencidas",
+            Preset::All => folio_i18n::tr_static!("views-kanban-preset-all"),
+            Preset::Open => folio_i18n::tr_static!("views-kanban-preset-open"),
+            Preset::Done => folio_i18n::tr_static!("views-kanban-preset-done"),
+            Preset::DueToday => folio_i18n::tr_static!("views-kanban-preset-due-today"),
+            Preset::ThisWeek => folio_i18n::tr_static!("views-kanban-preset-this-week"),
+            Preset::Overdue => folio_i18n::tr_static!("views-kanban-preset-overdue"),
         }
     }
 
@@ -510,7 +512,7 @@ pub struct View<'a> {
     pub today_day: i64,
 }
 
-const PRIORITIES: [(&str, &str); 5] = [("highest", "Máxima"), ("high", "Alta"), ("medium", "Media"), ("low", "Baja"), ("lowest", "Mínima")];
+const PRIORITIES: [(&str, &str); 5] = [("highest", "views-tasks-prio-highest"), ("high", "views-tasks-prio-high"), ("medium", "views-tasks-prio-medium"), ("low", "views-tasks-prio-low"), ("lowest", "views-tasks-prio-lowest")];
 
 /// Stored name of a priority (what `Edit::Priority` takes).
 pub fn priority_key(p: TaskPriority) -> &'static str {
@@ -555,13 +557,13 @@ fn due_key(c: &Card, v: &View) -> &'static str {
 }
 
 const DUE_LANES: [(&str, &str); 7] = [
-    ("overdue", "Vencidas"),
-    ("today", "Hoy"),
-    ("tomorrow", "Mañana"),
-    ("week", "Esta semana"),
-    ("later", "Más adelante"),
-    ("none", "Sin fecha"),
-    ("done", "Hechas"),
+    ("overdue", "views-kanban-preset-overdue"),
+    ("today", "common-today"),
+    ("tomorrow", "common-tomorrow"),
+    ("week", "views-kanban-preset-this-week"),
+    ("later", "views-kanban-lane-later"),
+    ("none", "views-kanban-lane-no-date"),
+    ("done", "views-kanban-preset-done"),
 ];
 
 fn cmp_cards(a: &Card, b: &Card, sort: Sort, ia: usize, ib: usize) -> Ordering {
@@ -588,7 +590,7 @@ fn push_lane(lanes: &mut Vec<Lane>, key: &str, label: String, tint: Tint, droppa
 }
 
 /// Split `cards` into lanes for `view`. Cards keep their incoming order when sorting by
-/// "Manual"; a card with several tags is listed under each of them.
+/// folio_i18n::tr_static!("views-kanban-sort-manual"); a card with several tags is listed under each of them.
 pub fn build_lanes(cards: &[Card], v: &View) -> Vec<Lane> {
     let shown: Vec<usize> = (0..cards.len()).filter(|&i| passes(&cards[i], v)).collect();
     let mut lanes: Vec<Lane> = Vec::new();
@@ -609,10 +611,10 @@ pub fn build_lanes(cards: &[Card], v: &View) -> Vec<Lane> {
                         "medium" => Tint::Info,
                         _ => Tint::Neutral,
                     };
-                    push_lane(&mut lanes, k, label.into(), tint, true);
+                    push_lane(&mut lanes, k, folio_i18n::tr_static(label).into(), tint, true);
                 }
             }
-            push_lane(&mut lanes, "none", "Sin prioridad".into(), Tint::Neutral, true);
+            push_lane(&mut lanes, "none", folio_i18n::tr!("views-kanban-lane-no-priority").into(), Tint::Neutral, true);
         }
         Group::Assignee => {
             let mut names: Vec<&str> = cards.iter().filter_map(|c| c.data.assignee.as_deref()).collect();
@@ -621,7 +623,7 @@ pub fn build_lanes(cards: &[Card], v: &View) -> Vec<Lane> {
             for n in names {
                 push_lane(&mut lanes, n, n.to_string(), Tint::Info, true);
             }
-            push_lane(&mut lanes, "", "Sin asignar".into(), Tint::Neutral, true);
+            push_lane(&mut lanes, "", folio_i18n::tr!("views-kanban-lane-unassigned").into(), Tint::Neutral, true);
         }
         Group::Tag => {
             let mut tags: Vec<&str> = cards.iter().flat_map(|c| c.data.tags.iter().map(String::as_str)).collect();
@@ -630,7 +632,7 @@ pub fn build_lanes(cards: &[Card], v: &View) -> Vec<Lane> {
             for t in tags {
                 push_lane(&mut lanes, t, format!("#{t}"), Tint::Info, true);
             }
-            push_lane(&mut lanes, "", "Sin etiqueta".into(), Tint::Neutral, true);
+            push_lane(&mut lanes, "", folio_i18n::tr!("views-kanban-lane-no-tag").into(), Tint::Neutral, true);
         }
         Group::Due => {
             for (k, label) in DUE_LANES {
@@ -641,7 +643,7 @@ pub fn build_lanes(cards: &[Card], v: &View) -> Vec<Lane> {
                     _ => Tint::Neutral,
                 };
                 // Overdue and done are results, not places to drop a card.
-                push_lane(&mut lanes, k, label.into(), tint, !matches!(k, "overdue" | "done"));
+                push_lane(&mut lanes, k, folio_i18n::tr_static(label).into(), tint, !matches!(k, "overdue" | "done"));
             }
         }
         Group::Page => {
@@ -653,7 +655,7 @@ pub fn build_lanes(cards: &[Card], v: &View) -> Vec<Lane> {
                     && !seen.contains(&id.as_str())
                 {
                     seen.push(id);
-                    let label = if title.trim().is_empty() { "Sin título".to_string() } else { title.clone() };
+                    let label = if title.trim().is_empty() { folio_i18n::tr!("common-untitled").to_string() } else { title.clone() };
                     push_lane(&mut lanes, id, label, Tint::Neutral, false);
                 }
             }

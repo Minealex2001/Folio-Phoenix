@@ -20,6 +20,8 @@
 //!
 //! Plain Rust and `std::path`: nothing here depends on the operating system.
 
+use folio_i18n::tr;
+
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
@@ -60,10 +62,10 @@ pub enum BackupError {
 impl std::fmt::Display for BackupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotABackup => write!(f, "Este archivo no es una copia de seguridad de Folio."),
-            Self::Damaged(d) => write!(f, "La copia está dañada o incompleta ({d}). No se ha restaurado nada."),
-            Self::TooNew(v) => write!(f, "La copia es de una versión más reciente de Folio (formato {v}). Actualiza Folio para restaurarla."),
-            Self::Cancelled => write!(f, "Cancelado."),
+            Self::NotABackup => f.write_str(&tr!("store-backup-not-a-backup")),
+            Self::Damaged(d) => f.write_str(&tr!("store-backup-damaged", detail = d.as_str())),
+            Self::TooNew(v) => f.write_str(&tr!("store-backup-too-new", format = *v)),
+            Self::Cancelled => f.write_str(&tr!("store-backup-cancelled")),
         }
     }
 }
@@ -390,7 +392,7 @@ pub fn create_backup(src: &BackupSource, out_dir: &Path, created_ms: i64, stamp:
         // Read everything back before it counts.
         let checked = verify_file(&partial, progress, cancel)?;
         if checked != manifest {
-            return Err(BackupError::Damaged("el índice leído no coincide con el escrito".into()).into());
+            return Err(BackupError::Damaged(tr!("store-backup-d-index-mismatch")).into());
         }
         fs::rename(&partial, &final_path)?;
         let size = fs::metadata(&final_path)?.len();
@@ -426,7 +428,7 @@ fn open_archive(path: &Path) -> Result<zip::ZipArchive<File>> {
     zip::ZipArchive::new(f).map_err(|_| {
         // A truncated backup loses its central directory: tell it apart from a foreign file by its name.
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(BACKUP_EXT)) {
-            BackupError::Damaged("el archivo está cortado o no es un ZIP".into()).into()
+            BackupError::Damaged(tr!("store-backup-d-not-zip")).into()
         } else {
             BackupError::NotABackup.into()
         }
@@ -439,7 +441,7 @@ fn manifest_of(z: &mut zip::ZipArchive<File>) -> Result<Manifest> {
         return Err(BackupError::NotABackup.into());
     }
     let mut b = Vec::new();
-    e.read_to_end(&mut b).map_err(|e| BackupError::Damaged(format!("índice: {e}")))?;
+    e.read_to_end(&mut b).map_err(|e| BackupError::Damaged(tr!("store-backup-d-index", error = e.to_string())))?;
     let m: Manifest = serde_json::from_slice(&b).map_err(|_| BackupError::NotABackup)?;
     if m.format != FORMAT {
         return Err(BackupError::NotABackup.into());
@@ -462,29 +464,29 @@ fn check_layout(z: &mut zip::ZipArchive<File>, m: &Manifest) -> Result<()> {
     for f in &m.files {
         let ok = f.path == DB_ENTRY || f.path == KEYS_ENTRY || blob_of_entry(&f.path).is_some();
         if !ok || f.sha256.len() != 64 || listed.insert(f.path.as_str(), f).is_some() {
-            return Err(damaged(format!("entrada inesperada {}", f.path)));
+            return Err(damaged(tr!("store-backup-d-unexpected-entry", name = f.path.to_string())));
         }
     }
     if !listed.contains_key(DB_ENTRY) {
-        return Err(damaged("no contiene la base de datos".into()));
+        return Err(damaged(tr!("store-backup-d-no-database")));
     }
     if m.encrypted != listed.contains_key(KEYS_ENTRY) {
-        return Err(damaged("la cabecera de claves no coincide con el cifrado".into()));
+        return Err(damaged(tr!("store-backup-d-keys-mismatch")));
     }
     let mut seen = 0;
     for i in 0..z.len() {
-        let e = z.by_index(i).map_err(|e| damaged(format!("entrada {i}: {e}")))?;
-        let name = e.name().map_err(|e| damaged(format!("entrada {i}: {e}")))?.to_string();
+        let e = z.by_index(i).map_err(|e| damaged(tr!("store-backup-d-entry", n = i, error = e.to_string())))?;
+        let name = e.name().map_err(|e| damaged(tr!("store-backup-d-entry", n = i, error = e.to_string())))?.to_string();
         if name == MANIFEST_ENTRY || name.ends_with('/') {
             continue;
         }
         if !listed.contains_key(name.as_str()) {
-            return Err(damaged(format!("{name} no está en el índice")));
+            return Err(damaged(tr!("store-backup-d-not-in-index", name = name.to_string())));
         }
         seen += 1;
     }
     if seen != listed.len() {
-        return Err(damaged("faltan archivos del índice".into()));
+        return Err(damaged(tr!("store-backup-d-missing-files")));
     }
     Ok(())
 }
@@ -520,10 +522,10 @@ fn verify_file_inner(path: &Path, progress: Progress, cancel: &AtomicBool) -> Re
             Err(other) => anyhow::Error::from(BackupError::Damaged(format!("{}: {other}", f.path))),
         })?;
         if h != f.sha256 || n != f.size {
-            return Err(BackupError::Damaged(format!("{} no coincide con su suma de comprobación", f.path)).into());
+            return Err(BackupError::Damaged(tr!("store-backup-d-checksum", name = f.path.to_string())).into());
         }
         if f.path == KEYS_ENTRY {
-            crypto::Header::decode(&keys).map_err(|e| BackupError::Damaged(format!("cabecera de claves: {e}")))?;
+            crypto::Header::decode(&keys).map_err(|e| BackupError::Damaged(tr!("store-backup-d-keys-header", error = e.to_string())))?;
         }
     }
     Ok(m)
@@ -609,14 +611,14 @@ fn restore_backup_inner(path: &Path, dest_db: &Path, progress: Progress, cancel:
             file.sync_all()?;
             // The file may have changed since it was verified.
             if h != f.sha256 || n != f.size {
-                return Err(BackupError::Damaged(format!("{} no coincide con su suma de comprobación", f.path)).into());
+                return Err(BackupError::Damaged(tr!("store-backup-d-checksum", name = f.path.to_string())).into());
             }
         }
         if !m.encrypted {
             let conn = open_db(&tmp_db, None, false)?;
             let ic: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
             if ic != "ok" {
-                return Err(BackupError::Damaged(format!("comprobación de integridad: {ic}")).into());
+                return Err(BackupError::Damaged(tr!("store-backup-d-integrity", error = ic.to_string())).into());
             }
         }
         fs::rename(&tmp_db, dest_db)?;

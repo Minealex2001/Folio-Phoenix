@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use folio_i18n::tr;
 use folio_llm::{CancelToken, ToolSpec};
 use folio_mcp::client::oauth::{self, OAuthTokens, StoredAuth};
 use folio_mcp::client::{CallResult, ClientOptions, Era, ErrorKind, HttpAuth, McpClient, McpError, RemoteTool, ServerSpec};
@@ -95,7 +96,7 @@ impl ExtServer {
 
     /// The name shown («Servidor sin nombre» when empty).
     pub fn label(&self) -> String {
-        if self.name.trim().is_empty() { "Servidor sin nombre".into() } else { self.name.trim().to_string() }
+        if self.name.trim().is_empty() { tr!("quillset-ext-unnamed") } else { self.name.trim().to_string() }
     }
 
     /// Where it runs, in a few words.
@@ -103,10 +104,15 @@ impl ExtServer {
         match &self.transport {
             Transport::Local { command, .. } => {
                 let prog = std::path::Path::new(command.trim()).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| command.clone());
-                format!("Programa de este equipo · {prog}")
+                tr!("quillset-ext-place-local", prog = prog.as_str())
             }
-            Transport::Remote { url, .. } => format!("Remoto · {}", host_of(url)),
+            Transport::Remote { url, .. } => tr!("quillset-ext-place-remote", host = host_of(url)),
         }
+    }
+
+    /// Whether a `place()` text (stored in an ask, possibly in the other language) is a remote server.
+    pub fn place_is_remote(place: &str) -> bool {
+        place.starts_with("Remoto") || place.starts_with("Remote")
     }
 
     pub fn is_remote(&self) -> bool {
@@ -448,7 +454,7 @@ pub fn call(server: &ExtServer, tool: &str, args: Value, cancel: &CancelToken) -
 /// A message for the user from a client error (never secrets: `McpError` messages carry none).
 pub fn error_text(e: &McpError) -> String {
     match e.kind {
-        ErrorKind::Auth => format!("{} Revisa la autenticación del servidor.", e.message),
+        ErrorKind::Auth => tr!("quillset-ext-auth-check", message = e.message.as_str()),
         _ => e.message.clone(),
     }
 }
@@ -458,7 +464,7 @@ pub fn error_text(e: &McpError) -> String {
 /// Prepare the browser sign-in of a remote server (blocking): its page, and the wait for it.
 pub fn sign_in_begin(server: &ExtServer) -> Result<oauth::Pending, McpError> {
     let Transport::Remote { url, auth: RemoteAuth::OAuth { client_id } } = &server.transport else {
-        return Err(McpError::new(ErrorKind::Auth, "Este servidor no usa inicio de sesión."));
+        return Err(McpError::new(ErrorKind::Auth, tr!("quillset-ext-no-sign-in")));
     };
     let preset = (!client_id.trim().is_empty()).then(|| oauth::ClientReg::public(client_id));
     oauth::begin(url.trim(), None, "Folio", preset)
@@ -582,13 +588,13 @@ pub struct Imported {
 /// Read a configuration as Claude Desktop (`mcpServers`), Cursor (`mcpServers` with `url`) or VS Code (`servers`,
 /// or `mcp.servers` in settings.json) write it. Placeholders like `${input:…}` are kept as written.
 pub fn parse_import(text: &str) -> Result<Vec<Imported>, String> {
-    let v: Value = serde_json::from_str(text.trim()).map_err(|_| "No es una configuración JSON válida.".to_string())?;
+    let v: Value = serde_json::from_str(text.trim()).map_err(|_| tr!("quillset-ext-bad-json"))?;
     let map = v
         .get("mcpServers")
         .or_else(|| v.get("servers"))
         .or_else(|| v.pointer("/mcp/servers"))
         .and_then(Value::as_object)
-        .ok_or_else(|| "No encuentro «mcpServers» ni «servers» en el texto.".to_string())?;
+        .ok_or_else(|| tr!("quillset-ext-no-servers-key"))?;
     let mut out = Vec::new();
     for (name, s) in map {
         let str_of = |k: &str| s.get(k).and_then(Value::as_str).map(str::to_string);
@@ -605,13 +611,13 @@ pub fn parse_import(text: &str) -> Result<Vec<Imported>, String> {
                     server: ExtServer { enabled: false, ..ExtServer::new(name, Transport::Remote { url, auth: RemoteAuth::None }) },
                     env: Vec::new(),
                     header: None,
-                    note: Some("usa el transporte antiguo HTTP+SSE (2024), que Folio no admite: se añade apagado.".into()),
+                    note: Some(tr!("quillset-ext-note-sse")),
                 });
                 continue;
             }
             let headers: Vec<(String, String)> = s.get("headers").and_then(Value::as_object).map(|m| m.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_string()))).collect()).unwrap_or_default();
             let pick = headers.iter().find(|h| h.0.eq_ignore_ascii_case("authorization")).or_else(|| headers.first()).cloned();
-            let note = (headers.len() > 1).then(|| "tenía varias cabeceras: Folio guarda solo una.".to_string());
+            let note = (headers.len() > 1).then(|| tr!("quillset-ext-note-headers"));
             let auth = match &pick {
                 Some((n, _)) => RemoteAuth::Header { name: n.clone() },
                 None => RemoteAuth::None,
@@ -623,11 +629,11 @@ pub fn parse_import(text: &str) -> Result<Vec<Imported>, String> {
             server: ExtServer { enabled: false, ..ExtServer::new(name, Transport::Local { command: String::new(), args: Vec::new(), env: Vec::new(), cwd: String::new() }) },
             env: Vec::new(),
             header: None,
-            note: Some("sin «command» ni «url»: complétalo a mano.".into()),
+            note: Some(tr!("quillset-ext-note-incomplete")),
         });
     }
     if out.is_empty() {
-        return Err("La configuración no tiene ningún servidor.".into());
+        return Err(tr!("quillset-ext-no-server"));
     }
     Ok(out)
 }

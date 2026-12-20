@@ -12,11 +12,11 @@ use crate::settings_view::SettingsView;
 /// Whisper models of the old app (name, size in MB, label). Shown so the choice is visible; they can only
 /// be downloaded once the engine exists.
 pub const MODELS: [(&str, u32, &str); 5] = [
-    ("Whisper Tiny", 75, "Rápido"),
-    ("Whisper Base", 78, "Equilibrado"),
-    ("Whisper Small", 252, "Preciso"),
-    ("Whisper Medium", 785, "Avanzado"),
-    ("Whisper Large v3 Turbo", 834, "Máxima calidad"),
+    ("Whisper Tiny", 75, "tiny"),
+    ("Whisper Base", 78, "base"),
+    ("Whisper Small", 252, "small"),
+    ("Whisper Medium", 785, "medium"),
+    ("Whisper Large v3 Turbo", 834, "large"),
 ];
 
 /// The model the recording in progress (or being processed) uses: it cannot be deleted meanwhile.
@@ -33,15 +33,18 @@ pub fn set_recording_model(name: Option<String>) {
 
 /// How a model reads in the list: "en uso" only once it is on disk; a model chosen but not downloaded
 /// is "elegido" and waiting for its download.
-pub fn model_label(name: &str, chosen: &str, on_disk: bool) -> &'static str {
+pub fn model_label(name: &str, chosen: &str, on_disk: bool) -> String {
     match (name == chosen, on_disk) {
-        (true, true) => " · en uso",
-        (true, false) => " · elegido",
-        _ => "",
+        (true, true) => format!(" · {}", folio_i18n::tr!("meet-settings-in-use")),
+        (true, false) => format!(" · {}", folio_i18n::tr!("meet-settings-chosen")),
+        _ => String::new(),
     }
 }
 
-const LANGS: [(&str, &str); 3] = [("auto", "Automático"), ("es", "Español"), ("en", "English")];
+/// The transcription languages: stored code and the name in the interface language.
+fn langs() -> [(&'static str, String); 3] {
+    [("auto", folio_i18n::tr!("meet-lang-auto")), ("es", folio_i18n::tr!("meet-lang-es")), ("en", folio_i18n::tr!("meet-lang-en"))]
+}
 
 /// A callback that edits the saved preferences and repaints.
 fn edit<T: 'static>(cx: &Context<SettingsView>, f: impl Fn(&mut meeting_prefs::MeetingPrefs, T) + 'static) -> impl Fn(T, &mut gpui::Window, &mut gpui::App) + 'static {
@@ -79,7 +82,7 @@ impl Default for DeviceMenu {
 
 /// The choices of a device dropdown: the system default first (stored as ""), then each device.
 fn device_options(list: &[String]) -> Vec<(String, String)> {
-    let mut options = vec![(String::new(), format!("Predeterminado del sistema · {}", list[0]))];
+    let mut options = vec![(String::new(), folio_i18n::tr!("meet-settings-default-device", name = list[0].as_str()))];
     options.extend(list.iter().map(|d| (d.clone(), d.clone())));
     options
 }
@@ -92,7 +95,7 @@ fn close_device_menu(this: &mut SettingsView, cx: &mut Context<SettingsView>) {
 /// A dropdown: the chosen device in a button; a click opens the list under it.
 fn device_list(t: &folio_ui::Tokens, menu: &DeviceMenu, id: &'static str, cur: &str, list: &[String], installed: bool, cx: &Context<SettingsView>, set: fn(&mut meeting_prefs::MeetingPrefs, String)) -> AnyElement {
     if list.is_empty() {
-        let text = if installed { crate::wording::no_devices() } else { "Sin motor de audio".into() };
+        let text = if installed { crate::wording::no_devices() } else { folio_i18n::tr!("meet-settings-no-engine-short") };
         return div().text_size(t.text_sm).text_color(t.text_faint).child(text).into_any_element();
     }
     let chosen = if list.iter().any(|d| d == cur) { cur.to_string() } else { String::new() };
@@ -105,7 +108,7 @@ fn device_list(t: &folio_ui::Tokens, menu: &DeviceMenu, id: &'static str, cur: &
 #[allow(clippy::too_many_arguments)]
 fn dropdown(t: &folio_ui::Tokens, menu: &DeviceMenu, id: &'static str, slot: usize, icon: IconName, options: Vec<(String, String)>, chosen: &str, cx: &Context<SettingsView>, set: fn(&mut meeting_prefs::MeetingPrefs, String)) -> AnyElement {
     let chosen = chosen.to_string();
-    let label = options.iter().find(|(v, _)| *v == chosen).map_or_else(|| "Elegir…".to_string(), |(_, l)| l.clone());
+    let label = options.iter().find(|(v, _)| *v == chosen).map_or_else(|| folio_i18n::tr!("meet-settings-choose"), |(_, l)| l.clone());
     let open = menu.presence.is_open() && menu.of == id;
     let at = menu.at.clone();
     // records where the button is drawn (the list opens under it)
@@ -204,21 +207,21 @@ impl MeetingsPage {
     }
     pub fn label(self) -> &'static str {
         match self {
-            MeetingsPage::Recording => "Grabación",
-            MeetingsPage::Transcription => "Transcripción",
-            MeetingsPage::Speakers => "Hablantes",
-            MeetingsPage::Calendar => "Calendario y llamadas",
-            MeetingsPage::Storage => "Almacenamiento",
+            MeetingsPage::Recording => folio_i18n::tr_static!("meet-settings-page-recording"),
+            MeetingsPage::Transcription => folio_i18n::tr_static!("meet-settings-page-transcription"),
+            MeetingsPage::Speakers => folio_i18n::tr_static!("meet-settings-page-speakers"),
+            MeetingsPage::Calendar => folio_i18n::tr_static!("meet-settings-page-calendar"),
+            MeetingsPage::Storage => folio_i18n::tr_static!("meet-settings-page-storage"),
         }
     }
     /// Extra words for the Ajustes search.
     pub fn keywords(self) -> &'static str {
         match self {
-            MeetingsPage::Recording => "dispositivos microfono salida del sistema idioma ventana flotante pildora atajos marcador teclado",
-            MeetingsPage::Transcription => "modelo transcripcion whisper descargar origen hugging face replica importar fichero motor",
-            MeetingsPage::Speakers => "hablantes separar voces conocidas diarizacion nombres",
-            MeetingsPage::Calendar => "calendario eventos avisar grabar sin preguntar deteccion llamadas teams zoom meet nota preparada",
-            MeetingsPage::Storage => "almacenamiento audio conservar borrar retencion disco",
+            MeetingsPage::Recording => "dispositivos microfono salida del sistema idioma ventana flotante pildora atajos marcador teclado devices microphone system output language floating window pill shortcuts marker keyboard",
+            MeetingsPage::Transcription => "modelo transcripcion whisper descargar origen hugging face replica importar fichero motor model transcription download source mirror import file engine",
+            MeetingsPage::Speakers => "hablantes separar voces conocidas diarizacion nombres speakers separate voices known diarization names",
+            MeetingsPage::Calendar => "calendario eventos avisar grabar sin preguntar deteccion llamadas teams zoom meet nota preparada calendar events notify record without asking call detection prepared note",
+            MeetingsPage::Storage => "almacenamiento audio conservar borrar retencion disco storage audio keep delete retention disk",
         }
     }
 }
@@ -244,7 +247,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
     let page = settings_page(cx);
     if page == MeetingsPage::Recording {
         col = col.child(
-            div().text_color(t.text_muted).text_size(t.text_sm).child("Se graban en este equipo y se transcriben en este equipo. Aquí eliges cómo se guarda y cómo se manejan desde cualquier aplicación."),
+            div().text_color(t.text_muted).text_size(t.text_sm).child(folio_i18n::tr!("meet-settings-intro")),
         );
     }
 
@@ -256,13 +259,13 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
     // Model
     if page == MeetingsPage::Transcription {
     let mut models = SettingsGroup::new().row(
-        SettingsRow::new("Elegir el modelo automáticamente")
-            .description("Con tarjeta gráfica se usará el modelo más grande; sin ella, uno pequeño.")
+        SettingsRow::new(folio_i18n::tr!("meet-settings-auto-model"))
+            .description(folio_i18n::tr!("meet-settings-auto-model-desc"))
             .control(Switch::new("mt-auto", p.auto_model).on_change(edit(cx, |p, v: bool| p.auto_model = v))),
     );
     models = models.row(
-        SettingsRow::new(if installed { "Motor de audio" } else { "Motor de audio no instalado" })
-            .description(status.hardware.clone().unwrap_or_else(|| format!("No se encuentra {} junto a Folio, así que no se puede grabar ni descargar modelos.", crate::engine_worker::EXE))),
+        SettingsRow::new(if installed { folio_i18n::tr!("meet-settings-engine") } else { folio_i18n::tr!("meet-settings-engine-missing") })
+            .description(status.hardware.clone().unwrap_or_else(|| folio_i18n::tr!("meet-settings-engine-missing-desc", exe = crate::engine_worker::EXE))),
     );
     if installed && !crate::engine::fake_enabled() {
         // the real models: size, state, download / pause / delete, and the one in use
@@ -276,18 +279,18 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         if picker {
             let chosen = on_disk.iter().find(|s| s.name == in_use).map_or(p.model.as_str(), |s| s.id);
             let ctl = if p.auto_model {
-                let missing = if on_disk.iter().any(|s| s.name == in_use) { "" } else { " (sin descargar)" };
-                div().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(if in_use.is_empty() { "Automático".to_string() } else { format!("Automático · {in_use}{missing}") })).into_any_element()
+                let missing = if on_disk.iter().any(|s| s.name == in_use) { String::new() } else { format!(" ({})", folio_i18n::tr!("meet-settings-missing-suffix")) };
+                div().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(if in_use.is_empty() { folio_i18n::tr!("meet-lang-auto") } else { folio_i18n::tr!("meet-settings-auto-in-use", model = in_use.as_str(), missing = missing.as_str()) })).into_any_element()
             } else {
-                let options = on_disk.iter().map(|s| (s.id.to_string(), format!("{} · {}", s.name, s.label))).collect();
+                let options = on_disk.iter().map(|s| (s.id.to_string(), format!("{} · {}", s.name, s.label_text()))).collect();
                 dropdown(t, menu, "mt-model", 2, IconName::Brain, options, chosen, cx, |p, v| p.model = v)
             };
             let me = cx.entity();
             models = models
-                .row(SettingsRow::new("Modelo").description("El que transcribe las reuniones. Solo salen los descargados.").control(ctl))
+                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-model")).description(folio_i18n::tr!("meet-settings-model-desc")).control(ctl))
                 .row(
-                    SettingsRow::new("Descargar o borrar modelos").description("Todos los modelos, con su tamaño.").control(
-                        Button::new("mt-all-models", if unfolded { "Ocultar" } else { "Mostrar" }).ghost().sm().icon(if unfolded { IconName::ChevronUp } else { IconName::ChevronDown }).on_click(move |_, _, app| {
+                    SettingsRow::new(folio_i18n::tr!("meet-settings-manage-models")).description(folio_i18n::tr!("meet-settings-manage-models-desc")).control(
+                        Button::new("mt-all-models", if unfolded { folio_i18n::tr!("meet-settings-hide") } else { folio_i18n::tr!("meet-settings-show") }).ghost().sm().icon(if unfolded { IconName::ChevronUp } else { IconName::ChevronDown }).on_click(move |_, _, app| {
                             ALL_MODELS.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
                             me.update(app, |_, cx| cx.notify());
                         }),
@@ -303,22 +306,22 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
             if ready {
                 // (choosing among the ones on disk is the dropdown's job)
                 if chosen {
-                    ctl = ctl.child(Chip::new("En uso"));
+                    ctl = ctl.child(Chip::new(folio_i18n::tr!("meet-settings-in-use-chip")));
                 }
                 let me = cx.entity();
                 if recording.as_deref() == Some(spec.name) {
                     ctl = ctl
-                        .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Grabando con él"))
-                        .child(Button::new(SharedString::from(format!("mt-del-{}", spec.id)), "Borrar").ghost().sm().icon(IconName::Trash2).disabled(true));
+                        .child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("meet-settings-recording-with-it")))
+                        .child(Button::new(SharedString::from(format!("mt-del-{}", spec.id)), folio_i18n::tr!("common-delete")).ghost().sm().icon(IconName::Trash2).disabled(true));
                 } else if confirming == Some(spec.id) {
                     let (me2, id) = (me.clone(), spec.id);
                     ctl = ctl
-                        .child(div().text_size(t.text_xs).text_color(t.danger_text).child(SharedString::from(format!("¿Borrar {}?", crate::meeting_models::size_label(spec.bytes)))))
-                        .child(Button::new(SharedString::from(format!("mt-delno-{id}")), "Cancelar").ghost().sm().on_click(move |_, _, app| {
+                        .child(div().text_size(t.text_xs).text_color(t.danger_text).child(SharedString::from(folio_i18n::tr!("meet-settings-confirm-delete", size = crate::meeting_models::size_label(spec.bytes)))))
+                        .child(Button::new(SharedString::from(format!("mt-delno-{id}")), folio_i18n::tr!("common-cancel")).ghost().sm().on_click(move |_, _, app| {
                             *CONFIRM_DELETE.lock().unwrap() = None;
                             me2.update(app, |_, cx| cx.notify());
                         }))
-                        .child(Button::new(SharedString::from(format!("mt-delyes-{id}")), "Borrar").danger().sm().icon(IconName::Trash2).on_click(move |_, _, app| {
+                        .child(Button::new(SharedString::from(format!("mt-delyes-{id}")), folio_i18n::tr!("common-delete")).danger().sm().icon(IconName::Trash2).on_click(move |_, _, app| {
                             *CONFIRM_DELETE.lock().unwrap() = None;
                             if RECORDING_MODEL.lock().unwrap().as_deref() != Some(spec.name)
                                 && let Err(e) = crate::meeting_models::delete(spec)
@@ -331,7 +334,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
                         }));
                 } else {
                     let id = spec.id;
-                    ctl = ctl.child(Button::new(SharedString::from(format!("mt-del-{id}")), "Borrar").ghost().sm().icon(IconName::Trash2).on_click(move |_, _, app| {
+                    ctl = ctl.child(Button::new(SharedString::from(format!("mt-del-{id}")), folio_i18n::tr!("common-delete")).ghost().sm().icon(IconName::Trash2).on_click(move |_, _, app| {
                         *CONFIRM_DELETE.lock().unwrap() = Some(id);
                         me.update(app, |_, cx| cx.notify());
                     }));
@@ -339,12 +342,12 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
             } else {
                 if !chosen && !p.auto_model {
                     let id = spec.id;
-                    ctl = ctl.child(Button::new(SharedString::from(format!("mt-use-{id}")), "Elegir").ghost().sm().on_click(edit_click(cx, move |p| p.model = id.to_string())));
+                    ctl = ctl.child(Button::new(SharedString::from(format!("mt-use-{id}")), folio_i18n::tr!("meet-settings-pick")).ghost().sm().on_click(edit_click(cx, move |p| p.model = id.to_string())));
                 }
                 ctl = ctl.child(div().w(gpui::px(300.)).child(crate::meetings_glue::model_download_row(t, spec, cx)));
             }
             let title = format!("{}{}", spec.name, model_label(spec.name, &in_use, ready));
-            models = models.row(SettingsRow::new(SharedString::from(title)).description(SharedString::from(format!("{} · {}{}{}", spec.label, crate::meeting_models::size_label(spec.bytes), if chosen && !ready { " · pendiente de descarga" } else { "" }, model_license_note(spec)))).control(ctl));
+            models = models.row(SettingsRow::new(SharedString::from(title)).description(SharedString::from(format!("{} · {}{}{}", spec.label_text(), crate::meeting_models::size_label(spec.bytes), if chosen && !ready { format!(" · {}", folio_i18n::tr!("meet-settings-pending-download")) } else { String::new() }, model_license_note(spec)))).control(ctl));
         }
         if crate::meeting_models::downloading() {
             // repaint the progress while a download runs
@@ -355,13 +358,13 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
             .detach();
         }
         if let Some(d) = crate::meeting_models::dir() {
-            models = models.row(SettingsRow::new("Dónde se guardan").description(SharedString::from(format!("{} (fuera de los cuadernos: son públicos y los comparten todos)", d.display()))));
+            models = models.row(SettingsRow::new(folio_i18n::tr!("meet-settings-where-saved")).description(SharedString::from(folio_i18n::tr!("meet-settings-where-saved-desc", dir = d.display().to_string()))));
         }
     } else {
-        let list = MODELS.iter().map(|(n, mb, l)| format!("{} ({l}, {mb} MB)", n.trim_start_matches("Whisper "))).collect::<Vec<_>>().join(" · ");
-        models = models.row(SettingsRow::new("Modelos").description(list).control(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { "Disponibles" } else { "No disponibles" })));
+        let list = MODELS.iter().map(|(n, mb, l)| format!("{} ({}, {mb} MB)", n.trim_start_matches("Whisper "), folio_i18n::tr(&format!("meet-settings-model-{l}")))).collect::<Vec<_>>().join(" · ");
+        models = models.row(SettingsRow::new(folio_i18n::tr!("meet-settings-models-row")).description(list).control(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { folio_i18n::tr!("meet-settings-available") } else { folio_i18n::tr!("meet-settings-unavailable") })));
     }
-    col = col.child(SettingsSection::new("Modelo de transcripción").child(models));
+    col = col.child(SettingsSection::new(folio_i18n::tr!("meet-settings-section-model")).child(models));
     // Hugging Face or the organisation's mirror, and «Importar desde un fichero» (shared with Quill)
     if crate::meeting_models::dir().is_some() {
         col = col.child(crate::model_source_ui::section(cx));
@@ -374,12 +377,12 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         let missing: Vec<&'static folio_meeting::models::ModelSpec> = SPEAKER_MODELS.iter().filter(|m| crate::meeting_models::state(m) != crate::meeting_models::ModelState::Ready).collect();
         let size = crate::meeting_models::size_label(SPEAKER_MODELS.iter().map(|m| m.bytes).sum());
         let desc = match (p.speakers, missing.is_empty()) {
-            (false, _) => "Las voces de la llamada quedan juntas como «Otros».".to_string(),
-            (true, true) => "Al detener la grabación, las voces de la salida del sistema se separan en «Hablante 1», «Hablante 2»… y las frases donde cambia la voz se parten. Tu micrófono sigue siendo «Tú». Se hace en este equipo, con el procesador.".to_string(),
-            (true, false) => format!("Falta descargar sus modelos ({size}); hasta entonces las voces quedan como «Otros»."),
+            (false, _) => folio_i18n::tr!("meet-settings-speakers-off"),
+            (true, true) => folio_i18n::tr!("meet-settings-speakers-on"),
+            (true, false) => folio_i18n::tr!("meet-settings-speakers-missing", size = size.as_str()),
         };
         let me = cx.entity();
-        let mut g = SettingsGroup::new().row(SettingsRow::new("Separar hablantes").description(SharedString::from(desc)).control(Switch::new("mt-speakers", p.speakers).on_change(move |v: bool, _, app| {
+        let mut g = SettingsGroup::new().row(SettingsRow::new(folio_i18n::tr!("meet-settings-split-speakers")).description(SharedString::from(desc)).control(Switch::new("mt-speakers", p.speakers).on_change(move |v: bool, _, app| {
             meeting_prefs::update(app, |p| p.speakers = v);
             if v {
                 crate::meeting_models::download_all(&SPEAKER_MODELS);
@@ -388,12 +391,12 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         })));
         if p.speakers {
             for m in missing {
-                g = g.row(SettingsRow::new(m.name).description(SharedString::from(format!("{} · {}{}", m.label, crate::meeting_models::size_label(m.bytes), model_license_note(m)))).control(div().w(px(300.)).child(crate::meetings_glue::model_download_row(t, m, cx))));
+                g = g.row(SettingsRow::new(m.name_text()).description(SharedString::from(format!("{} · {}{}", m.label_text(), crate::meeting_models::size_label(m.bytes), model_license_note(m)))).control(div().w(px(300.)).child(crate::meetings_glue::model_download_row(t, m, cx))));
             }
         }
-        g = g.row(SettingsRow::new("Licencias de los modelos").description(SharedString::from(SPEAKER_MODELS.iter().map(|m| format!("{}{}", m.name, model_license_note(m))).collect::<Vec<_>>().join(" · "))));
+        g = g.row(SettingsRow::new(folio_i18n::tr!("meet-settings-licenses")).description(SharedString::from(SPEAKER_MODELS.iter().map(|m| format!("{}{}", m.name_text(), model_license_note(m))).collect::<Vec<_>>().join(" · "))));
         // (the models section above already repaints while a download runs)
-        col = col.child(SettingsSection::new("Separación de voces").child(g));
+        col = col.child(SettingsSection::new(folio_i18n::tr!("meet-settings-section-voices")).child(g));
     }
     // «Voces conocidas» (under «Hablantes»; with the simulated engine too, which separates speakers)
     if page == MeetingsPage::Speakers {
@@ -401,22 +404,23 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
     }
 
     // Devices and language
-    let lang_ix = LANGS.iter().position(|(k, _)| *k == p.language).unwrap_or(0);
-    let langs = Segmented::new("mt-lang", LANGS.iter().map(|(_, l)| (SharedString::from(*l), None)).collect(), lang_ix).on_select({
-        let f = edit(cx, |p, ix: usize| p.language = LANGS[ix].0.to_string());
+    let lang_list = langs();
+    let lang_ix = lang_list.iter().position(|(k, _)| *k == p.language).unwrap_or(0);
+    let langs = Segmented::new("mt-lang", lang_list.iter().map(|(_, l)| (SharedString::from(l.clone()), None)).collect(), lang_ix).on_select({
+        let f = edit(cx, |p, ix: usize| p.language = ["auto", "es", "en"][ix].to_string());
         move |ix, w, app| f(ix, w, app)
     });
     if page == MeetingsPage::Recording {
     col = col.child(
-        SettingsSection::new("Dispositivos e idioma").child(
+        SettingsSection::new(folio_i18n::tr!("meet-settings-section-devices")).child(
             SettingsGroup::new()
-                .row(SettingsRow::new("Micrófono").description("Tu voz («Tú»).").control(
+                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-mic")).description(folio_i18n::tr!("meet-settings-mic-desc")).control(
                     device_list(t, menu, "mt-mic", &p.mic, &status.mic_devices, installed, cx, |p, v| p.mic = v),
                 ))
-                .row(SettingsRow::new("Salida del sistema").description("Lo que suena en el equipo («Otros», o cada voz por separado con «Separar hablantes»): las voces de una videollamada.").control(
+                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-system")).description(folio_i18n::tr!("meet-settings-system-desc")).control(
                     device_list(t, menu, "mt-sys", &p.system, &status.system_devices, installed, cx, |p, v| p.system = v),
                 ))
-                .row(SettingsRow::new("Idioma por defecto").description("Idioma de la transcripción; se puede cambiar en cada reunión.").control(langs)),
+                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-language")).description(folio_i18n::tr!("meet-settings-language-desc")).control(langs)),
         ),
     );
 
@@ -430,12 +434,10 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         move |ix, w, app| f(ix, w, app)
     });
     col = col.child(
-        SettingsSection::new("Audio de las reuniones").child(
+        SettingsSection::new(folio_i18n::tr!("meet-settings-section-audio")).child(
             SettingsGroup::new()
-                .row(SettingsRow::new("Conservar el audio").description(p.retention.explain()).control(retention))
-                .row(SettingsRow::new("Cuándo se borra").description(
-                    "Cada vez que abres Reuniones se borra el audio que la regla ya no conserva. El audio se guarda dentro del cuaderno (cifrado si el cuaderno lo está) y ocupa unos 115 MB por hora.",
-                )),
+                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-keep-audio")).description(p.retention.explain()).control(retention))
+                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-when-deleted")).description(folio_i18n::tr!("meet-settings-when-deleted-desc"))),
         ),
     );
 
@@ -444,11 +446,11 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
     // Shortcuts
     if page == MeetingsPage::Recording {
     col = col.child(
-        SettingsSection::new("Atajos").child(
+        SettingsSection::new(folio_i18n::tr!("meet-settings-section-shortcuts")).child(
             SettingsGroup::new()
                 .row(
-                    SettingsRow::new("Añadir un marcador")
-                        .description("Funciona mientras Folio está en primer plano. Los atajos de todo el sistema no están disponibles todavía: GPUI no ofrece atajos globales.")
+                    SettingsRow::new(folio_i18n::tr!("meet-settings-add-marker"))
+                        .description(folio_i18n::tr!("meet-settings-add-marker-desc"))
                         .control(div().flex().gap(t.space_1).children(crate::wording::key_caps("Mod+Mayús+B").into_iter().map(Kbd::new))),
                 ),
         ),
@@ -456,38 +458,38 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
 
     // Floating window
     col = col.child(
-        SettingsSection::new("Ventana flotante").child(
+        SettingsSection::new(folio_i18n::tr!("meet-settings-section-popup")).child(
             SettingsGroup::new()
                 .row(
-                    SettingsRow::new("Mostrarla al salir de Folio mientras grabo")
-                        .description("Se abre sola, plegada, cuando Folio pierde el foco. Si no, solo queda la barra de la franja de pestañas.")
+                    SettingsRow::new(folio_i18n::tr!("meet-settings-popup-blur"))
+                        .description(folio_i18n::tr!("meet-settings-popup-blur-desc"))
                         .control(Switch::new("mt-blur", p.popup_on_blur).on_change(edit(cx, |p, v: bool| p.popup_on_blur = v))),
                 )
                 .row(
-                    SettingsRow::new("Empezar plegada")
-                        .description("Como una píldora con el tiempo y el nivel.")
+                    SettingsRow::new(folio_i18n::tr!("meet-settings-popup-collapsed"))
+                        .description(folio_i18n::tr!("meet-settings-popup-collapsed-desc"))
                         .control(Switch::new("mt-collapsed", p.popup_collapsed).on_change(edit(cx, |p, v: bool| p.popup_collapsed = v))),
                 )
                 .row(
-                    SettingsRow::new("Siempre encima de otras ventanas")
-                        .description("Se aplica la próxima vez que se abra la ventana.")
+                    SettingsRow::new(folio_i18n::tr!("meet-settings-popup-top"))
+                        .description(folio_i18n::tr!("meet-settings-popup-top-desc"))
                         .control(Switch::new("mt-top", p.popup_on_top).on_change(edit(cx, |p, v: bool| p.popup_on_top = v))),
                 ),
         ),
     );
     }
-    col = col.child(div().flex().items_center().gap(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(Icon::new(IconName::ShieldCheck).size(t.icon_sm).color(t.text_faint)).child("Procesamiento 100 % local en tu equipo. Nada de esto sale de aquí."));
+    col = col.child(div().flex().items_center().gap(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(Icon::new(IconName::ShieldCheck).size(t.icon_sm).color(t.text_faint)).child(folio_i18n::tr!("meet-settings-local")));
     col.into_any_element()
 }
 
 /// «Desde el calendario»: what Folio does when an event with a meeting link comes (`cal_meet.rs`).
 fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut Context<SettingsView>) -> AnyElement {
     use crate::meeting_prefs::{PREP_MINS, WARN_MINS};
-    let warn_label = |m: u32| if m == 0 { "Al empezar".to_string() } else { format!("{m} min antes") };
+    let warn_label = |m: u32| if m == 0 { folio_i18n::tr!("meet-settings-at-start") } else { folio_i18n::tr!("meet-settings-minutes-before", n = m) };
     let warn_ix = WARN_MINS.iter().position(|m| *m == p.cal_warn_min).unwrap_or(0);
     let prep_ix = PREP_MINS.iter().position(|m| *m == p.cal_prep_min).unwrap_or(0);
-    let mut warn = SettingsRow::new("Avisar al empezar")
-        .description("Una tarjeta en Folio y un aviso del sistema cuando llega la hora del evento. Desde ahí puedes unirte o unirte y grabar.")
+    let mut warn = SettingsRow::new(folio_i18n::tr!("meet-settings-warn"))
+        .description(folio_i18n::tr!("meet-settings-warn-desc"))
         .control(Switch::new("mc-warn", p.cal_warn).on_change(edit(cx, |p, v: bool| p.cal_warn = v)));
     if p.cal_warn {
         warn = warn.below(
@@ -497,28 +499,28 @@ fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut
             }),
         );
     }
-    let mut prep = SettingsRow::new("Preparar las notas")
-        .description("Crea la nota de la reunión con el título, la hora, el enlace y el orden del día antes de que empiece.")
+    let mut prep = SettingsRow::new(folio_i18n::tr!("meet-settings-prep"))
+        .description(folio_i18n::tr!("meet-settings-prep-desc"))
         .control(Switch::new("mc-prep", p.cal_prep).on_change(edit(cx, |p, v: bool| p.cal_prep = v)));
     if p.cal_prep {
         prep = prep.below(
-            Segmented::new("mc-prep-min", PREP_MINS.iter().map(|m| (SharedString::from(format!("{m} min antes")), None)).collect(), prep_ix).on_select({
+            Segmented::new("mc-prep-min", PREP_MINS.iter().map(|m| (SharedString::from(folio_i18n::tr!("meet-settings-minutes-before", n = *m)), None)).collect(), prep_ix).on_select({
                 let f = edit(cx, |p, ix: usize| p.cal_prep_min = PREP_MINS[ix]);
                 move |ix, w, app| f(ix, w, app)
             }),
         );
     }
-    let end = SettingsRow::new("Al terminar el evento")
+    let end = SettingsRow::new(folio_i18n::tr!("meet-settings-end"))
         .description(if p.cal_end_ask {
-            "Preguntar si detener. Si sigues grabando cuando pasa la hora de fin, Folio te lo pregunta. Nunca detiene la grabación por su cuenta."
+            folio_i18n::tr!("meet-settings-end-ask")
         } else {
-            "No preguntar. La grabación sigue hasta que la detengas tú."
+            folio_i18n::tr!("meet-settings-end-no-ask")
         })
         .control(Switch::new("mc-end", p.cal_end_ask).on_change(edit(cx, |p, v: bool| p.cal_end_ask = v)));
-    let notes = SettingsRow::new("Abrir las notas en una pestaña")
-        .description("Dónde se abren las notas de la reunión al abrirlas desde el calendario o desde sus avisos.")
+    let notes = SettingsRow::new(folio_i18n::tr!("meet-settings-notes-tab"))
+        .description(folio_i18n::tr!("meet-settings-notes-tab-desc"))
         .control(
-            Segmented::new("mc-notes-tab", vec![(SharedString::from("Nueva"), None), (SharedString::from("La actual"), None)], if p.cal_notes_new_tab { 0 } else { 1 }).on_select({
+            Segmented::new("mc-notes-tab", vec![(SharedString::from(folio_i18n::tr!("meet-settings-notes-new")), None), (SharedString::from(folio_i18n::tr!("meet-settings-notes-current")), None)], if p.cal_notes_new_tab { 0 } else { 1 }).on_select({
                 let f = edit(cx, |p, ix: usize| p.cal_notes_new_tab = ix == 0);
                 move |ix, w, app| f(ix, w, app)
             }),
@@ -560,16 +562,16 @@ fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut
     }));
     let names: Vec<String> = marked.iter().map(|c| c.name.clone()).collect();
     let summary = if !p.cal_auto {
-        "Ahora Folio siempre pregunta antes de grabar.".to_string()
+        folio_i18n::tr!("meet-settings-auto-off")
     } else if names.is_empty() {
-        "Elige al menos un calendario. Mientras tanto, Folio sigue preguntando.".to_string()
+        folio_i18n::tr!("meet-settings-auto-none")
     } else {
         let list = match names.split_last() {
             Some((last, [])) => last.clone(),
-            Some((last, rest)) => format!("{} y {last}", rest.join(", ")),
+            Some((last, rest)) => folio_i18n::tr!("meet-settings-and", rest = rest.join(", "), last = last.as_str()),
             None => String::new(),
         };
-        format!("Folio empezará a grabar sin preguntar los eventos de {list}.")
+        folio_i18n::tr!("meet-settings-auto-list", list = list.as_str())
     };
     let warning = div()
         .flex()
@@ -583,10 +585,10 @@ fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut
         .text_size(t.text_sm)
         .text_color(if p.cal_auto { t.text } else { t.text_muted })
         .child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(if p.cal_auto { t.warning } else { t.text_faint }))
-        .child("Avisa a los demás de que grabas: en muchos sitios es obligatorio pedir permiso.");
-    let auto = SettingsRow::new("Grabar sin preguntar")
-        .badge(crate::notebook_prefs::chip_with(Chip::new("Apagado por defecto")))
-        .description("Empieza a grabar solo al llegar la hora de un evento con enlace. Solo en los calendarios que marques.")
+        .child(folio_i18n::tr!("meet-settings-auto-warning"));
+    let auto = SettingsRow::new(folio_i18n::tr!("meet-settings-auto"))
+        .badge(crate::notebook_prefs::chip_with(Chip::new(folio_i18n::tr!("meet-settings-off-default"))))
+        .description(folio_i18n::tr!("meet-settings-auto-desc"))
         .control(Switch::new("mc-auto", p.cal_auto).on_change(edit(cx, |p, v: bool| p.cal_auto = v)))
         .below(
             div()
@@ -594,20 +596,20 @@ fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut
                 .flex_col()
                 .gap(t.space_2_5)
                 .child(if links.calendars.is_empty() {
-                    div().text_size(t.text_sm).text_color(t.text_faint).child("Abre una libreta con calendarios para elegirlos.").into_any_element()
+                    div().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr!("meet-settings-auto-open-notebook")).into_any_element()
                 } else {
                     chips.into_any_element()
                 })
                 .child(div().text_size(t.text_sm).text_color(if p.cal_auto && !names.is_empty() { t.text_strong } else { t.text_muted }).child(SharedString::from(summary)))
                 .child(warning),
         );
-    SettingsSection::new("Desde el calendario")
+    SettingsSection::new(folio_i18n::tr!("meet-settings-section-calendar"))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(t.space_3)
-                .child(div().text_size(t.text_sm).text_color(t.text_muted).child("Lo que Folio hace por ti cuando un evento tiene enlace de videollamada. Funciona con cualquier calendario: los tuyos, las suscripciones y las cuentas conectadas."))
+                .child(div().text_size(t.text_sm).text_color(t.text_muted).child(folio_i18n::tr!("meet-settings-section-calendar-desc")))
                 .child(SettingsGroup::new().row(warn).row(prep).row(end).row(notes).row(auto)),
         )
         .into_any_element()
@@ -617,9 +619,9 @@ fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut
 fn call_detection(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut Context<SettingsView>) -> AnyElement {
     use crate::call_detect::{CallAvailability, Service};
     let unavailable = cx.try_global::<CallAvailability>().and_then(|a| a.0.clone());
-    let mut row = SettingsRow::new("Detectar llamadas")
-        .badge(Chip::new("Encendido por defecto"))
-        .description("Cuando Teams, Zoom, Meet u otra aplicación de reuniones empieza a usar el micrófono, Folio te pregunta si quieres grabar. Nunca graba por su cuenta y no escucha nada: solo mira qué programas usan el micrófono.")
+    let mut row = SettingsRow::new(folio_i18n::tr!("meet-settings-detect"))
+        .badge(Chip::new(folio_i18n::tr!("meet-settings-on-default")))
+        .description(folio_i18n::tr!("meet-settings-detect-desc"))
         .control(Switch::new("mcd-on", p.call_detect).on_change(edit(cx, |p, v: bool| p.call_detect = v)));
     let mut below = div().flex().flex_col().gap(t.space_2_5);
     let mut has_below = false;
@@ -638,7 +640,7 @@ fn call_detection(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mu
                 .text_size(t.text_sm)
                 .text_color(t.text)
                 .child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(t.warning))
-                .child("En este equipo no se puede saber qué programas usan el micrófono, así que Folio no preguntará al empezar una llamada. El motivo está en el registro."),
+                .child(folio_i18n::tr!("meet-settings-detect-unavailable")),
         );
     }
     if !p.call_muted.is_empty() {
@@ -662,16 +664,16 @@ fn call_detection(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mu
                 .child(SharedString::from(name.clone()))
                 .child(
                     IconButton::new(SharedString::from(format!("mcd-unmute-{id}")), IconName::X)
-                        .tooltip(SharedString::from(format!("Volver a preguntar por {name}")))
+                        .tooltip(SharedString::from(folio_i18n::tr!("meet-settings-ask-again", name = name.as_str())))
                         .on_click(edit_click(cx, move |p| p.call_muted.retain(|m| *m != rid))),
                 )
         }));
-        below = below.child(div().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_muted).child("No preguntar por:")).child(chips));
+        below = below.child(div().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_muted).child(folio_i18n::tr!("meet-settings-dont-ask-for"))).child(chips));
     }
     if has_below {
         row = row.below(below);
     }
-    SettingsSection::new("Detección de llamadas").child(SettingsGroup::new().row(row)).into_any_element()
+    SettingsSection::new(folio_i18n::tr!("meet-settings-section-detect")).child(SettingsGroup::new().row(row)).into_any_element()
 }
 
 /// The status the pane shows, without starting a recording engine: the debug fake's; else what the worker
@@ -693,7 +695,7 @@ pub fn current_status(cx: &gpui::App) -> EngineStatus {
 
 /// « · Licencia MIT · huggingface.co/ggerganov/whisper.cpp» for a model (from the embedded notices).
 fn model_license_note(m: &folio_meeting::models::ModelSpec) -> String {
-    crate::about_view::model_license(&m.url(folio_meeting::models::BASE_URL)).map(|(l, src)| format!(" · Licencia {l} · {src}")).unwrap_or_default()
+    crate::about_view::model_license(&m.url(folio_meeting::models::BASE_URL)).map(|(l, src)| format!(" · {}", folio_i18n::tr!("meet-settings-license-note", license = l.to_string(), source = src.to_string()))).unwrap_or_default()
 }
 #[cfg(test)]
 mod tests {

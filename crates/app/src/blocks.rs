@@ -1,5 +1,6 @@
 //! Rendering of a single block (one row of the page list).
 
+use folio_i18n::tr;
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -442,7 +443,7 @@ fn code_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<An
         });
     let wrap_chip = code_button("code-wrap", uid, theme)
         .when(wrap, |d| d.text_color(theme.text))
-        .child(SharedString::from("Ajustar líneas"))
+        .child(SharedString::from(tr!("editor-blocks-wrap-lines")))
         .when(wrap, |d| d.child(Icon::new(IconName::Check).size(theme.icon_size * 0.7).color(theme.accent)))
         .on_click(move |_, window, cx| {
             page_wrap.update(cx, |p, cx| p.toggle_code_wrap(uid, window, cx)).ok();
@@ -453,7 +454,7 @@ fn code_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<An
                 .size(theme.icon_size * 0.8)
                 .color(if rc.copied { theme.accent } else { theme.text_faint }),
         )
-        .child(SharedString::from(if rc.copied { "Copiado" } else { "Copiar" }))
+        .child(SharedString::from(if rc.copied { tr!("editor-blocks-copied") } else { tr!("editor-blocks-copy") }))
         .on_click(move |_, _, cx| {
             page_copy.update(cx, |p, cx| p.copy_code(uid, cx)).ok();
         });
@@ -584,8 +585,8 @@ fn table_strip(uid: u64, group: SharedString, theme: &Theme, page: &WeakEntity<P
         .gap(px(4.))
         .invisible()
         .group_hover(group, |s| s.visible())
-        .child(button("tbl-add-row", "Fila", Box::new(move |p, w, cx| p.table_op(uid, crate::page_ext::TableOp::InsertRow(rows), w, cx))))
-        .child(button("tbl-add-col", "Columna", Box::new(move |p, w, cx| p.table_op(uid, crate::page_ext::TableOp::InsertCol(cols), w, cx))))
+        .child(button("tbl-add-row", folio_i18n::tr_static!("editor-blocks-row"), Box::new(move |p, w, cx| p.table_op(uid, crate::page_ext::TableOp::InsertRow(rows), w, cx))))
+        .child(button("tbl-add-col", folio_i18n::tr_static!("editor-blocks-column"), Box::new(move |p, w, cx| p.table_op(uid, crate::page_ext::TableOp::InsertCol(cols), w, cx))))
         .into_any_element()
 }
 
@@ -697,14 +698,14 @@ fn remote_card(url: &str, uid: u64, rc: &RowCtx<'_>, theme: &Theme) -> AnyElemen
         .text_size(theme.small_size)
         .text_color(theme.text_muted)
         .child(Icon::new(IconName::ExternalLink).size(theme.icon_size).color(theme.text_faint))
-        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(format!("Imagen remota · {host}"))))
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(tr!("editor-blocks-remote-image", host = host.as_str()))))
         .child(
             code_button("remote-load", uid, theme)
                 .h(px(28.))
                 .px(px(12.))
                 .bg(theme.divider)
                 .text_color(theme.text)
-                .child("Cargar imagen")
+                .child(tr!("editor-blocks-load-image"))
                 .on_click(move |_, _, cx| {
                     let u = u.clone();
                     page.update(cx, |p, cx| p.allow_remote(u, cx)).ok();
@@ -718,7 +719,7 @@ fn image_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
     let Some(ui) = &rc.image else { return div().into_any_element() };
     let uid = block.uid;
     match (&ui.source, &ui.state) {
-        (Source::Empty, _) => image_card(theme, IconName::Image, "Pega o suelta una imagen aquí", None, 56.),
+        (Source::Empty, _) => image_card(theme, IconName::Image, folio_i18n::tr_static!("editor-blocks-image-drop"), None, 56.),
         (Source::Remote(url), ImgState::RemoteOff) => remote_card(url, uid, rc, theme),
         (_, ImgState::Loading | ImgState::RemoteOff) => div()
             .w(relative(ui.factor))
@@ -731,7 +732,7 @@ fn image_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
             .justify_center()
             .child(Icon::new(IconName::LoaderCircle).size(theme.icon_size * 1.4).color(theme.text_faint).spin(true))
             .into_any_element(),
-        (_, ImgState::Broken(_)) => image_card(theme, IconName::TriangleAlert, "No se pudo cargar la imagen", None, 56.),
+        (_, ImgState::Broken(_)) => image_card(theme, IconName::TriangleAlert, folio_i18n::tr_static!("editor-blocks-image-failed"), None, 56.),
         (_, ImgState::Ready { image, size }) => {
             let (nw, nh) = size.map(|(w, h)| (w as f32, h as f32)).unwrap_or((16., 9.));
             let (page, page2) = (rc.page.clone(), rc.page.clone());

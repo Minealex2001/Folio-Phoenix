@@ -13,7 +13,7 @@ use crate::meeting::find_all;
 
 /// Colour of a speaker: "Tú" (the microphone) is green, the others cycle through the other tones.
 pub fn speaker_color(t: &Tokens, name: &str, order: usize) -> Hsla {
-    if name == "Tú" {
+    if folio_meeting::proto::is_you(name) {
         return t.success;
     }
     [t.info, t.violet, t.warning, t.accent, t.danger][order % 5]
@@ -25,7 +25,7 @@ pub fn speaker_colors(t: &Tokens, speakers: &[String]) -> Vec<Hsla> {
     speakers
         .iter()
         .map(|s| {
-            if s == "Tú" {
+            if folio_meeting::proto::is_you(s) {
                 t.success
             } else {
                 n += 1;
@@ -107,10 +107,10 @@ pub fn mute_icon(mic: bool, muted: bool) -> IconName {
 
 pub fn mute_tooltip(mic: bool, muted: bool) -> &'static str {
     match (mic, muted) {
-        (true, false) => "Silenciar el micrófono",
-        (true, true) => "Activar el micrófono",
-        (false, false) => "Silenciar el audio del sistema",
-        (false, true) => "Activar el audio del sistema",
+        (true, false) => folio_i18n::tr_static!("meet-mute-mic"),
+        (true, true) => folio_i18n::tr_static!("meet-unmute-mic"),
+        (false, false) => folio_i18n::tr_static!("meet-mute-system"),
+        (false, true) => folio_i18n::tr_static!("meet-unmute-system"),
     }
 }
 
@@ -131,7 +131,7 @@ pub fn track_toggle(t: &Tokens, id: impl Into<ElementId>, mic: bool, level: f32,
         if compact {
             div().into_any_element()
         } else {
-            div().flex_none().text_size(t.text_xs).text_color(t.warning).child("Silenciado").into_any_element()
+            div().flex_none().text_size(t.text_xs).text_color(t.warning).child(folio_i18n::tr!("meet-muted")).into_any_element()
         }
     } else {
         level_bars(t, level, if compact { 6 } else { 10 }, Tone::Danger, px(14.))
@@ -171,7 +171,7 @@ pub fn paused_badge(t: &Tokens) -> AnyElement {
         .text_size(t.text_xs)
         .text_color(t.warning)
         .child(Icon::new(IconName::Pause).size(t.icon_xs).color(t.warning))
-        .child("En pausa")
+        .child(folio_i18n::tr!("meet-paused"))
         .with_animation("paused-badge", gpui::Animation::new(t.motion_base).with_easing(gpui::ease_out_quint()), move |d, v| if still { d } else { d.opacity(v) })
         .into_any_element()
 }
@@ -183,10 +183,10 @@ pub type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>
 pub fn alert_words(a: crate::meeting_live::Alert) -> (IconName, &'static str, Option<&'static str>) {
     use crate::meeting_live::Alert;
     match a {
-        Alert::TalkingMuted => (IconName::MicOff, "Estás hablando con el micrófono silenciado: no se graba.", Some("Activar micrófono")),
-        Alert::NoSystemAudio => (IconName::VolumeX, "No llega sonido del equipo desde hace 30 s. ¿La llamada suena por otro dispositivo?", None),
-        Alert::DiskLow => (IconName::TriangleAlert, "El disco está casi lleno. Libera espacio o detén la grabación; lo grabado está a salvo.", None),
-        Alert::Long => (IconName::Clock, "Llevas más de 2 horas grabando. Si la reunión ya terminó, pulsa Detener.", None),
+        Alert::TalkingMuted => (IconName::MicOff, folio_i18n::tr_static!("meet-alert-talking-muted"), Some(folio_i18n::tr_static!("meet-alert-unmute"))),
+        Alert::NoSystemAudio => (IconName::VolumeX, folio_i18n::tr_static!("meet-alert-no-system-audio"), None),
+        Alert::DiskLow => (IconName::TriangleAlert, folio_i18n::tr_static!("meet-alert-disk-low"), None),
+        Alert::Long => (IconName::Clock, folio_i18n::tr_static!("meet-alert-long"), None),
     }
 }
 
@@ -198,7 +198,7 @@ pub fn live_alert(t: &Tokens, prefix: &str, a: crate::meeting_live::Alert, compa
     let action = action.zip(on_action).map(|(label, f)| {
         folio_ui::primitives::Button::new(SharedString::from(format!("{prefix}-act")), label).sm().icon(IconName::Mic).on_click(f)
     });
-    let close = folio_ui::primitives::IconButton::new(SharedString::from(format!("{prefix}-close")), IconName::X).sm().tooltip("Cerrar").on_click(on_dismiss);
+    let close = folio_ui::primitives::IconButton::new(SharedString::from(format!("{prefix}-close")), IconName::X).sm().tooltip(folio_i18n::tr!("common-close")).on_click(on_dismiss);
     let body = div().flex_1().min_w_0().text_size(t.text_sm).text_color(t.text).child(text);
     let row = div()
         .id(SharedString::from(format!("{prefix}-{a:?}")))
@@ -329,93 +329,89 @@ pub struct ProblemText {
 pub fn problem_text(e: &EngineError) -> ProblemText {
     match e {
         EngineError::NotInstalled => ProblemText {
-            title: "Motor de audio",
-            badge: "No instalado",
-            body: "Esta versión de Folio todavía no incluye el motor que graba y transcribe. Las reuniones que ya tienes se pueden leer, buscar y exportar.".into(),
+            title: folio_i18n::tr_static!("meet-problem-engine-title"),
+            badge: folio_i18n::tr_static!("meet-problem-not-installed-badge"),
+            body: folio_i18n::tr!("meet-problem-not-installed"),
             tone: Tone::Neutral,
             icon: IconName::CircleAlert,
         },
         EngineError::MicPermission => ProblemText {
-            title: "Micrófono",
-            badge: "Sin permiso",
+            title: folio_i18n::tr_static!("meet-problem-mic-title"),
+            badge: folio_i18n::tr_static!("meet-problem-no-permission-badge"),
             body: crate::wording::mic_refused(),
             tone: Tone::Danger,
             icon: IconName::Mic,
         },
         EngineError::SystemAudioUnavailable => ProblemText {
-            title: "Audio del sistema",
-            badge: "No disponible",
-            body: "Los altavoces están en uso exclusivo por otra aplicación, y no se puede capturar lo que suena. Se oirá tu voz, pero no la de quien hable por la videollamada.".into(),
+            title: folio_i18n::tr_static!("meet-problem-system-title"),
+            badge: folio_i18n::tr_static!("meet-problem-unavailable-badge"),
+            body: folio_i18n::tr!("meet-problem-system-busy"),
             tone: Tone::Warning,
             icon: IconName::Volume2,
         },
         EngineError::ModelDownloadFailed { percent, done_mb, total_mb } => ProblemText {
-            title: "La descarga del modelo falló",
-            badge: "Interrumpida",
-            body: format!("Se cortó la conexión al {percent} %: {done_mb} de {total_mb} MB. Lo descargado se conserva."),
+            title: folio_i18n::tr_static!("meet-problem-download-title"),
+            badge: folio_i18n::tr_static!("meet-problem-interrupted-badge"),
+            body: folio_i18n::tr!("meet-problem-download", percent = *percent as i64, done = *done_mb as i64, total = *total_mb as i64),
             tone: Tone::Danger,
             icon: IconName::CloudOff,
         },
         EngineError::DiskLow { free_mb, minutes_left } => ProblemText {
-            title: "Disco casi lleno",
-            badge: "Poco espacio",
-            body: format!(
-                "Quedan {:.1} GB en el disco: unas {} horas de audio. Folio sigue grabando; libera espacio o detén la reunión antes de que se llene. El audio ya grabado está a salvo.",
-                *free_mb as f32 / 1000.,
-                (*minutes_left as f32 / 60.).round()
-            ),
+            title: folio_i18n::tr_static!("meet-problem-disk-title"),
+            badge: folio_i18n::tr_static!("meet-problem-disk-badge"),
+            body: folio_i18n::tr!("meet-problem-disk", gb = folio_i18n::decimal(*free_mb as f64 / 1000., 1), hours = ((*minutes_left as f32 / 60.).round() as i64).to_string()),
             tone: Tone::Warning,
             icon: IconName::TriangleAlert,
         },
         EngineError::NoGpu => ProblemText {
-            title: "Sin tarjeta gráfica compatible",
-            badge: "Procesador",
-            body: "Se transcribirá con el procesador. Sin tarjeta gráfica usamos un modelo más pequeño: la transcripción en directo irá unos segundos por detrás, y tras una reunión larga el procesado final tardará un rato.".into(),
+            title: folio_i18n::tr_static!("meet-problem-nogpu-title"),
+            badge: folio_i18n::tr_static!("meet-problem-nogpu-badge"),
+            body: folio_i18n::tr!("meet-problem-nogpu"),
             tone: Tone::Info,
             icon: IconName::Monitor,
         },
         EngineError::NoMic => ProblemText {
-            title: "Micrófono",
-            badge: "No hay ninguno",
+            title: folio_i18n::tr_static!("meet-problem-mic-title"),
+            badge: folio_i18n::tr_static!("meet-problem-nomic-badge"),
             body: crate::wording::no_mic(),
             tone: Tone::Danger,
             icon: IconName::Mic,
         },
         EngineError::DeviceLost { mic, detail } => ProblemText {
-            title: if *mic { "Micrófono desconectado" } else { "Salida de audio desconectada" },
-            badge: "Sin señal",
-            body: format!("{detail}. La reunión sigue grabándose; esa pista queda en silencio y Folio la recupera en cuanto el dispositivo vuelva."),
+            title: if *mic { folio_i18n::tr_static!("meet-problem-mic-lost-title") } else { folio_i18n::tr_static!("meet-problem-out-lost-title") },
+            badge: folio_i18n::tr_static!("meet-problem-nosignal-badge"),
+            body: folio_i18n::tr!("meet-problem-lost", detail = detail.as_str()),
             tone: Tone::Warning,
             icon: if *mic { IconName::Mic } else { IconName::Volume2 },
         },
         EngineError::DeviceBack { mic } => ProblemText {
-            title: if *mic { "Micrófono" } else { "Audio del sistema" },
-            badge: "Grabando otra vez",
-            body: "El dispositivo ha vuelto y se graba de nuevo.".into(),
+            title: if *mic { folio_i18n::tr_static!("meet-problem-mic-title") } else { folio_i18n::tr_static!("meet-problem-system-title") },
+            badge: folio_i18n::tr_static!("meet-problem-back-badge"),
+            body: folio_i18n::tr!("meet-problem-back"),
             tone: Tone::Info,
             icon: if *mic { IconName::Mic } else { IconName::Volume2 },
         },
         EngineError::ModelMissing { name, size_mb } => ProblemText {
-            title: "Modelo de transcripción",
-            badge: "Sin descargar",
+            title: folio_i18n::tr_static!("meet-problem-model-title"),
+            badge: folio_i18n::tr_static!("meet-problem-model-badge"),
             body: if *size_mb > 0 {
-                format!("{name} todavía no está en este equipo. Se descarga una vez ({size_mb} MB) y funciona sin conexión.")
+                folio_i18n::tr!("meet-problem-model-size", name = name.as_str(), size = *size_mb as i64)
             } else {
-                format!("El modelo no está en este equipo: {name}")
+                folio_i18n::tr!("meet-problem-model", name = name.as_str())
             },
             tone: Tone::Warning,
             icon: IconName::Download,
         },
         EngineError::Restarted => ProblemText {
-            title: "Motor de audio",
-            badge: "Reiniciado",
-            body: "El motor de audio se cerró y se ha vuelto a abrir. La grabación sigue; el audio y lo transcrito hasta ahora se conservan.".into(),
+            title: folio_i18n::tr_static!("meet-problem-engine-title"),
+            badge: folio_i18n::tr_static!("meet-problem-restarted-badge"),
+            body: folio_i18n::tr!("meet-problem-restarted"),
             tone: Tone::Info,
             icon: IconName::RefreshCw,
         },
         EngineError::Other(m) => ProblemText {
-            title: "Algo ha fallado",
-            badge: "Error",
+            title: folio_i18n::tr_static!("meet-problem-other-title"),
+            badge: folio_i18n::tr_static!("meet-problem-error-badge"),
             body: m.clone(),
             tone: Tone::Danger,
             icon: IconName::TriangleAlert,
@@ -491,11 +487,11 @@ pub fn problem_card(t: &Tokens, id: &'static str, e: &EngineError, actions: Vec<
 }
 
 /// A ghost text button used as the secondary action of a card.
-pub fn text_action(id: impl Into<ElementId>, label: &'static str, on: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static) -> AnyElement {
+pub fn text_action(id: impl Into<ElementId>, label: impl Into<SharedString>, on: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static) -> AnyElement {
     Button::new(id, label).ghost().sm().on_click(on).into_any_element()
 }
 
-/// Spanish count: "1 acción abierta" / "3 acciones abiertas".
+/// "1 open action" / "3 open actions" in the interface language.
 pub fn open_actions_label(n: usize) -> String {
-    if n == 1 { "1 acción abierta".into() } else { format!("{n} acciones abiertas") }
+    folio_i18n::tr!("meet-open-actions", count = n)
 }

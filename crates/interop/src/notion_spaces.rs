@@ -13,8 +13,8 @@ use crate::{Progress, Tally};
 
 /// The wrapper folder's title for a source: `Importado · <file name without extension>`.
 pub fn wrapper_title(source: &Path) -> String {
-    let name = source.file_stem().map(|s| s.to_string_lossy().into_owned()).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "archivos".into());
-    format!("Importado · {name}")
+    let name = source.file_stem().map(|s| s.to_string_lossy().into_owned()).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| folio_i18n::tr!("store-import-wrapper-files"));
+    folio_i18n::tr!("store-import-wrapper-title", name = name.as_str())
 }
 
 /// A teamspace of a Notion workspace export (it becomes a section).
@@ -155,7 +155,7 @@ pub fn copy_children(from: &Store, page_id: &str, to: &mut Store, temp_dir: Opti
     let opts = crate::ExportOptions { format: crate::ExportFormat::Markdown, scope: crate::ExportScope::PageTree(page_id.into()), dest: base.clone(), zip: false, notebook_name: String::new() };
     let out = crate::export(from, &opts, progress)?;
     let mut prep = prepare(&ImportOptions { sources: vec![out.output], ..Default::default() }, progress)?;
-    let root = prep.old_ids.get(page_id).cloned().ok_or_else(|| anyhow::anyhow!("la página no estaba en la copia"))?;
+    let root = prep.old_ids.get(page_id).cloned().ok_or_else(|| anyhow::anyhow!("{}", folio_i18n::tr!("store-import-err-page-not-in-copy")))?;
     prep.pages.retain(|p| p.id != root);
     for p in &mut prep.pages {
         if p.parent.as_deref() == Some(root.as_str()) {

@@ -18,6 +18,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use folio_i18n::tr;
 use folio_llm::{ImagePart, ProviderKind};
 use folio_quill::OpenPage;
 use folio_ui::tokens;
@@ -60,7 +61,7 @@ impl std::fmt::Debug for ChatImage {
 impl ChatImage {
     /// The file name shown under the picture («tablero.png»; «imagen.png» for a pasted one).
     pub fn name(&self) -> String {
-        self.label.split(" · ").find(|s| *s != "Pegada" && !s.ends_with(" KB") && !s.ends_with(" MB")).unwrap_or("").to_string()
+        self.label.split(" · ").find(|s| *s != "Pegada" && *s != "Pasted" && !s.ends_with(" KB") && !s.ends_with(" MB")).unwrap_or("").to_string()
     }
 
     pub fn part(&self) -> ImagePart {
@@ -79,23 +80,23 @@ impl ChatImage {
 
 /// «340 KB», «1,2 MB».
 pub fn size_label(bytes: usize) -> String {
-    if bytes >= 1_000_000 { format!("{:.1} MB", bytes as f64 / 1e6).replace('.', ",") } else { format!("{} KB", (bytes / 1000).max(1)) }
+    if bytes >= 1_000_000 { format!("{} MB", folio_i18n::decimal(bytes as f64 / 1e6, 1)) } else { format!("{} KB", (bytes / 1000).max(1)) }
 }
 
 /// Decode, make smaller and encode a picture for sending. Errors are short Spanish sentences.
 pub fn prepare(bytes: &[u8]) -> Result<(String, Vec<u8>, u32, u32), String> {
     if bytes.len() > MAX_INPUT_BYTES {
-        return Err(format!("La imagen pesa más de {} MB.", MAX_INPUT_BYTES / (1024 * 1024)));
+        return Err(tr!("quillui-ctx-img-too-big", mb = MAX_INPUT_BYTES / (1024 * 1024)));
     }
-    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| "No se pudo leer la imagen.".to_string())?;
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| tr!("quillui-ctx-img-unreadable"))?;
     let format = reader.format();
     if !matches!(format, Some(image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP | image::ImageFormat::Gif | image::ImageFormat::Bmp)) {
-        return Err("Ese formato de imagen no se puede enviar. Usa JPEG, PNG o WebP.".into());
+        return Err(tr!("quillui-ctx-img-bad-format"));
     }
-    let img = reader.decode().map_err(|_| "No se pudo leer la imagen.".to_string())?;
+    let img = reader.decode().map_err(|_| tr!("quillui-ctx-img-unreadable"))?;
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
-        return Err("La imagen está vacía.".into());
+        return Err(tr!("quillui-ctx-img-empty"));
     }
     // Small JPEG and PNG files go as they are (WebP, GIF and BMP are converted: llama-server reads none of them).
     if w.max(h) <= MAX_SIDE && bytes.len() <= 1_500_000 {
@@ -109,14 +110,14 @@ pub fn prepare(bytes: &[u8]) -> Result<(String, Vec<u8>, u32, u32), String> {
     let (w, h) = (img.width(), img.height());
     let mut out = Vec::new();
     if img.color().has_alpha() {
-        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|_| "No se pudo preparar la imagen.".to_string())?;
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|_| tr!("quillui-ctx-img-prepare"))?;
         if out.len() <= 4_000_000 {
             return Ok(("image/png".into(), out, w, h));
         }
         out.clear();
     }
     let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&rgb).map_err(|_| "No se pudo preparar la imagen.".to_string())?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&rgb).map_err(|_| tr!("quillui-ctx-img-prepare"))?;
     Ok(("image/jpeg".into(), out, w, h))
 }
 
@@ -140,7 +141,7 @@ pub fn load_pages(db: &std::path::Path) -> anyhow::Result<Vec<PageHit>> {
     let mut out = Vec::new();
     for e in store.page_tree()? {
         stack.truncate(e.depth as usize);
-        let title = if e.meta.title.trim().is_empty() { "Sin título".to_string() } else { e.meta.title.clone() };
+        let title = if e.meta.title.trim().is_empty() { tr!("common-untitled") } else { e.meta.title.clone() };
         out.push(PageHit { id: e.meta.id.clone(), title: title.clone(), emoji: e.meta.emoji.clone().filter(|s| !s.trim().is_empty()), path: stack.join(" › "), meeting: meetings.contains(&e.meta.id) });
         stack.push(title);
     }
@@ -314,7 +315,7 @@ impl QuillHub {
     pub(crate) fn vision(&self) -> Vision {
         // the conversation's model: the chat's, or the one of «Preguntas sobre una reunión»
         let surface = if self.full { super::service::Surface::Full } else { super::service::Surface::Panel };
-        let Some(setup) = super::backend::ProviderSetup::for_task(&self.prefs, self.chat_task(surface)) else { return Vision::No("Quill no tiene modelo".into()) };
+        let Some(setup) = super::backend::ProviderSetup::for_task(&self.prefs, self.chat_task(surface)) else { return Vision::No(tr!("quillui-ctx-no-model")) };
         let kind = setup.kind;
         let shown = if kind == ProviderKind::Fake { super::backend::fake_as().unwrap_or(kind) } else { kind };
         let model = if kind == ProviderKind::Fake { self.prefs.model_for(kind) } else { setup.model };
@@ -323,9 +324,9 @@ impl QuillHub {
             ProviderKind::Embedded => match super::engine_impl::vision(&model) {
                 Some((_, true)) => Vision::Yes,
                 Some((p, false)) => Vision::NeedsPart { id: p.id.to_string(), mb: p.size_mb() },
-                None => Vision::No(format!("{name} no ve imágenes")),
+                None => Vision::No(tr!("quillui-ctx-no-vision", name = name.as_str())),
             },
-            k if !k.sees_images() => Vision::No(format!("{name} no ve imágenes")),
+            k if !k.sees_images() => Vision::No(tr!("quillui-ctx-no-vision", name = name.as_str())),
             _ => Vision::Yes,
         }
     }
@@ -342,7 +343,7 @@ impl QuillHub {
                 return;
             }
         }
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Adjuntar".into()) });
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("quillui-ctx-pick-attach").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(paths) = rx.await.ok().and_then(|r| r.ok()).flatten() else { return };
             this.update(cx, |t, cx| t.add_image_paths(paths, cx)).ok();
@@ -356,19 +357,19 @@ impl QuillHub {
         match self.vision() {
             Vision::Yes => {}
             Vision::No(why) => {
-                self.compose.notice = Some(format!("{why}. Elige otro modelo en Ajustes › Quill para preguntar sobre imágenes."));
+                self.compose.notice = Some(tr!("quillui-ctx-notice-pick-other", why = why.as_str()));
                 cx.notify();
                 return 0;
             }
             Vision::NeedsPart { mb, .. } => {
-                self.compose.notice = Some(format!("Para ver imágenes, el motor de Folio necesita la parte de visión de este modelo ({mb} MB). Descárgala en el menú «+»."));
+                self.compose.notice = Some(tr!("quillui-ctx-notice-needs-part", mb = mb));
                 cx.notify();
                 return 0;
             }
         }
         let room = MAX_IMAGES.saturating_sub(self.compose.images.len());
         if room == 0 {
-            self.compose.notice = Some(format!("Como mucho {MAX_IMAGES} imágenes por pregunta."));
+            self.compose.notice = Some(tr!("quillui-ctx-notice-max-images", max = MAX_IMAGES));
             cx.notify();
         }
         room
@@ -379,17 +380,17 @@ impl QuillHub {
         let images: Vec<PathBuf> = paths.into_iter().filter(|p| crate::image::is_image_name(&p.to_string_lossy())).collect();
         if images.is_empty() {
             if room > 0 {
-                self.compose.notice = Some("Eso no es una imagen. Quill acepta JPEG, PNG y WebP.".into());
+                self.compose.notice = Some(tr!("quillui-ctx-notice-not-image"));
                 cx.notify();
             }
             return;
         }
         if images.len() > room && room > 0 {
-            self.compose.notice = Some(format!("Como mucho {MAX_IMAGES} imágenes por pregunta: se añaden las primeras."));
+            self.compose.notice = Some(tr!("quillui-ctx-notice-max-images-first", max = MAX_IMAGES));
         }
         for p in images.into_iter().take(room) {
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "imagen".into());
-            self.add_image_job(name, false, move || std::fs::read(&p).map_err(|_| "No se pudo abrir la imagen.".to_string()), cx);
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tr!("quillui-ctx-image-default-name"));
+            self.add_image_job(name, false, move || std::fs::read(&p).map_err(|_| tr!("quillui-ctx-img-open")), cx);
         }
     }
 
@@ -410,7 +411,7 @@ impl QuillHub {
                     Ok(((mime, data, width, height), size)) => {
                         let format = if mime == "image/png" { gpui::ImageFormat::Png } else { gpui::ImageFormat::Jpeg };
                         let image = Arc::new(gpui::Image::from_bytes(format, data.clone()));
-                        let label = if pasted { format!("Pegada · {name}") } else { format!("{name} · {}", size_label(size)) };
+                        let label = if pasted { format!("{} · {name}", tr!("quillui-ctx-pasted")) } else { format!("{name} · {}", size_label(size)) };
                         this.compose.images[pos] = DraftImage::Ready(ChatImage { key, mime, data: Arc::new(data), image, width, height, hash: None, label });
                     }
                     Err(e) => {
@@ -497,19 +498,19 @@ impl QuillHub {
             return false;
         }
         if self.compose.loading() {
-            self.compose.notice = Some("Espera a que se preparen las imágenes.".into());
+            self.compose.notice = Some(tr!("quillui-ctx-notice-wait-images"));
             cx.notify();
             return true;
         }
         match self.vision() {
             Vision::Yes => false,
             Vision::No(why) => {
-                self.compose.notice = Some(format!("{why}: quita las imágenes o elige otro modelo en Ajustes › Quill."));
+                self.compose.notice = Some(tr!("quillui-ctx-notice-remove-images", why = why.as_str()));
                 cx.notify();
                 true
             }
             Vision::NeedsPart { mb, .. } => {
-                self.compose.notice = Some(format!("Descarga antes la parte de visión del modelo ({mb} MB), en el menú «+»."));
+                self.compose.notice = Some(tr!("quillui-ctx-notice-download-part", mb = mb));
                 cx.notify();
                 true
             }
@@ -715,7 +716,7 @@ impl QuillHub {
             return;
         }
         if self.chat.pages.len() >= MAX_PAGES {
-            self.compose.notice = Some(format!("Como mucho {MAX_PAGES} páginas por conversación."));
+            self.compose.notice = Some(tr!("quillui-ctx-notice-max-pages", max = MAX_PAGES));
             cx.notify();
             return;
         }
@@ -747,7 +748,7 @@ impl QuillHub {
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
                 crate::diag::error("quill: could not save the chat pages", &[("error", crate::diag::err(&e))]);
-                this.update(cx, |_, cx| cx.emit(QuillEvent::Toast { message: "No se pudieron guardar las páginas de la conversación.".into(), error: true })).ok();
+                this.update(cx, |_, cx| cx.emit(QuillEvent::Toast { message: tr!("quillui-ctx-toast-pages-not-saved"), error: true })).ok();
             }
         })
         .detach();

@@ -29,7 +29,7 @@ pub struct ModelChoice {
 
 impl From<&ModelSpec> for ModelChoice {
     fn from(m: &ModelSpec) -> Self {
-        Self { id: m.id.into(), name: m.name.into(), bytes: m.bytes, note: m.label.into(), embedding: m.role == Role::Embedding }
+        Self { id: m.id.into(), name: m.name_text(), bytes: m.bytes, note: m.label_text(), embedding: m.role == Role::Embedding }
     }
 }
 
@@ -182,7 +182,7 @@ pub fn delete(id: &str) -> Result<(), String> {
     crate::diag::info("quill: delete downloaded model", &[("model", crate::diag::text(m.id))]);
     download::delete(&dir, m).map_err(|e| {
         crate::diag::warn("quill: could not delete model", &[("model", crate::diag::text(m.id)), ("error", crate::diag::err(&e))]);
-        format!("No se pudo borrar el modelo: {}", e.kind())
+        folio_i18n::tr!("quillui-misc-err-delete-model", kind = format!("{}", e.kind()).as_str())
     })
 }
 
@@ -242,7 +242,7 @@ pub fn verdict() -> Verdict {
     };
     if !status.server_found || !status.server_ok {
         crate::diag::warn("quill: llama-server not responding in status", &[("found", status.server_found.into()), ("responds", status.server_ok.into())]);
-        return Verdict { can: false, why: "Falta una parte del motor de Folio (llama-server). Reinstala Folio.".into(), hardware: String::new(), recommended: None, embedding: None };
+        return Verdict { can: false, why: folio_i18n::tr!("quillui-misc-err-no-server"), hardware: String::new(), recommended: None, embedding: None };
     }
     let machine = Machine::from_status(&status);
     let hardware = describe(&machine);
@@ -266,10 +266,10 @@ fn describe(m: &Machine) -> String {
         .filter(|d| d.id != "CPU" && !hardware::is_software(&d.name))
         .max_by_key(|d| d.total_mib)
         .map(|d| format!("{} · {}", d.name, gb(d.total_mib)));
-    let ram = format!("{} de memoria", gb(m.ram_mib));
+    let ram = folio_i18n::tr!("quillui-misc-hw-ram", gb = gb(m.ram_mib).as_str());
     match gpu {
         Some(g) => format!("{g} · {ram}"),
-        None => format!("Sin tarjeta gráfica útil · {ram}"),
+        None => folio_i18n::tr!("quillui-misc-hw-no-gpu", ram = ram.as_str()),
     }
 }
 
@@ -282,7 +282,7 @@ fn gb(mib: u64) -> String {
 pub fn chat(engine: &Engine, model: &str, ctx: u32) -> Result<EngineChat, LlmError> {
     let Some((spec, path)) = model_path(model) else {
         crate::diag::warn("quill: local model not on disk", &[("model", crate::diag::text(model))]);
-        return Err(engine_error("El modelo no está descargado. Descárgalo en Ajustes › Quill."));
+        return Err(engine_error(&folio_i18n::tr!("quillui-misc-err-model-missing")));
     };
     let make: folio_llm::engine::MakeProvider = Arc::new(folio_llm::provider_for);
     // The vision projector, when it is on disk: the model then sees the pictures of a question.

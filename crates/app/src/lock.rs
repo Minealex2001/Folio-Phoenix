@@ -2,7 +2,7 @@
 //!
 //! An encrypted notebook is unlocked by [`LockView`] (password, recovery key, forced new
 //! password after a recovery). Argon2 and the store run on the background executor; the screen shows
-//! "Abriendo…" meanwhile. Wrong attempts are throttled by the store's `LockoutStore` and the wait is
+//! folio_i18n::tr!("data-security-lock-opening") meanwhile. Wrong attempts are throttled by the store's `LockoutStore` and the wait is
 //! shown as a live countdown. Nothing typed is ever logged or put in a window title.
 //!
 //! Locking ([`FolioApp::lock_now`]) writes what is pending, closes the writer and read connection,
@@ -182,7 +182,7 @@ pub fn open_guarded(startup: &Startup) -> Result<OpenedNotebook, OpenOutcome> {
                 Err(OpenOutcome::NoNotebooks)
             } else if keys::needs_password(&e) {
                 // Should not happen (the opener checks first), but never show it as a failure.
-                Err(OpenOutcome::Failed("La libreta está bloqueada.".into()))
+                Err(OpenOutcome::Failed(folio_i18n::tr!("data-security-lock-locked").into()))
             } else {
                 crate::diag::error("notebook: could not open", &[("error", crate::diag::err(&e))]);
                 Err(OpenOutcome::Failed(format!("{e:#}")))
@@ -190,7 +190,7 @@ pub fn open_guarded(startup: &Startup) -> Result<OpenedNotebook, OpenOutcome> {
         }
         Err(_) => {
             crate::diag::error("notebook: panic while opening", &[]);
-            Err(OpenOutcome::Failed("internal error while opening the notebook".into()))
+            Err(OpenOutcome::Failed(folio_i18n::tr!("data-security-lock-internal").into()))
         }
     }
 }
@@ -203,9 +203,9 @@ pub fn open_guarded(startup: &Startup) -> Result<OpenedNotebook, OpenOutcome> {
 pub enum LockEvent {
     /// The notebook is open for reading (its key is registered): load it.
     Unlocked,
-    /// The user picked another notebook in "Cambiar de libreta".
+    /// The user picked another notebook in folio_i18n::tr!("data-security-lock-switch").
     SwitchNotebook(String),
-    /// "Nueva libreta" in the same menu.
+    /// folio_i18n::tr!("data-security-lock-new-notebook") in the same menu.
     NewNotebook,
     /// «Ver calendario (solo ocupado)»: the in-memory busy slots, no content.
     PeekCalendar,
@@ -256,8 +256,8 @@ impl LockView {
     pub fn new(info: &NotebookInfo, others: Vec<(String, String)>, cx: &mut Context<Self>) -> Self {
         let pw = cx.new(|cx| TextField::secret("unlock-pw", "Escribe tu contraseña", cx));
         let rec = cx.new(|cx| TextField::plain("unlock-rec", "XXXX-XXXX-XXXX-XXXX-…", cx).key_style());
-        let np1 = cx.new(|cx| TextField::secret("unlock-np1", "Al menos 10 caracteres", cx));
-        let np2 = cx.new(|cx| TextField::secret("unlock-np2", "Repite la contraseña", cx));
+        let np1 = cx.new(|cx| TextField::secret("unlock-np1", &folio_i18n::tr!("data-security-dlg-min-chars"), cx));
+        let np2 = cx.new(|cx| TextField::secret("unlock-np2", &folio_i18n::tr!("data-security-dlg-rep-pw"), cx));
         let mut subs = Vec::new();
         for (f, which) in [(&pw, 0u8), (&rec, 1), (&np1, 2), (&np2, 2)] {
             subs.push(cx.subscribe(f, move |this, _, ev: &FieldEvent, cx| match ev {
@@ -371,9 +371,9 @@ impl LockView {
                     match e.downcast_ref::<CryptoError>() {
                         Some(CryptoError::LockedOut { .. }) => {}
                         Some(CryptoError::WrongKey) => {
-                            self.error = Some("La llave del sistema no abre esta libreta. Usa la contraseña.".into());
+                            self.error = Some(folio_i18n::tr!("data-security-lock-wrong-key").into());
                         }
-                        _ => self.error = Some(format!("No se pudo abrir la libreta: {e:#}").into()),
+                        _ => self.error = Some(folio_i18n::tr!("data-security-lock-open-failed", error = format!("{e:#}").as_str()).into()),
                     }
                 }
                 self.check_wait(cx);
@@ -513,7 +513,7 @@ impl LockView {
                     }
                     Err(e) => {
                         crate::diag::error("unlock: could not save the new password", &[("error", crate::diag::err(&e))]);
-                        this.error = Some(format!("No se pudo guardar la contraseña nueva: {e:#}").into())
+                        this.error = Some(folio_i18n::tr!("data-security-lock-save-pw-failed", error = format!("{e:#}").as_str()).into())
                     }
                 }
                 cx.notify();
@@ -551,22 +551,22 @@ impl LockView {
                 let field = if recovery { &self.rec } else { &self.pw };
                 match e.downcast_ref::<CryptoError>() {
                     Some(CryptoError::WrongPassword) => {
-                        self.error = Some("Contraseña incorrecta.".into());
+                        self.error = Some(folio_i18n::tr!("data-security-dlg-wrong-pw").into());
                         field.update(cx, |f, cx| f.fail(cx));
                     }
                     Some(CryptoError::WrongRecoveryKey) => {
-                        self.error = Some("Esa clave no abre esta libreta.".into());
+                        self.error = Some(folio_i18n::tr!("data-security-lock-wrong-recovery").into());
                         field.update(cx, |f, cx| f.fail(cx));
                     }
                     Some(CryptoError::RecoveryKeyMalformed) => {
-                        self.error = Some("La clave no está bien escrita. Revisa los 8 grupos de 4 caracteres.".into());
+                        self.error = Some(folio_i18n::tr!("data-security-lock-bad-recovery").into());
                         field.update(cx, |f, cx| f.fail(cx));
                     }
                     Some(CryptoError::LockedOut { .. }) => {}
                     Some(CryptoError::HeaderMissing | CryptoError::HeaderCorrupt(_)) => {
-                        self.error = Some("Falta el archivo de claves de esta libreta o está dañado. No se puede abrir.".into());
+                        self.error = Some(folio_i18n::tr!("data-security-lock-header-missing").into());
                     }
-                    _ => self.error = Some(format!("No se pudo abrir la libreta: {e:#}").into()),
+                    _ => self.error = Some(folio_i18n::tr!("data-security-lock-open-failed", error = format!("{e:#}").as_str()).into()),
                 }
                 self.check_wait(cx);
             }
@@ -591,7 +591,7 @@ impl Render for LockView {
         let busy = self.busy;
 
         // -- top bar --------------------------------------------------------------------
-        let switcher = Button::new("lock-switch", "Cambiar de libreta")
+        let switcher = Button::new("lock-switch", folio_i18n::tr!("data-security-lock-switch"))
             .ghost()
             .sm()
             .trailing_icon(IconName::ChevronDown)
@@ -640,10 +640,10 @@ impl Render for LockView {
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .child(Icon::new(IconName::Lock).size(t.icon_sm).color(t.text_faint))
-                    .child("Libreta cifrada"),
+                    .child(folio_i18n::tr!("data-security-dlg-encrypted-title")),
             );
 
-        let label = |s: &'static str| div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(s);
+        let label = |s: String| div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(s);
         let error_row = |msg: SharedString| {
             div()
                 .flex()
@@ -655,8 +655,8 @@ impl Render for LockView {
                 .child(div().flex_none().pt(px(2.)).child(Icon::new(IconName::CircleAlert).size(t.icon_sm).color(t.danger)))
                 .child(div().flex_1().min_w_0().child(msg))
         };
-        let primary = |id: &'static str, text: &'static str, enabled: bool, f: fn(&mut LockView, &mut Context<LockView>)| {
-            Button::new(id, if busy { "Abriendo…" } else { text })
+        let primary = |id: &'static str, text: String, enabled: bool, f: fn(&mut LockView, &mut Context<LockView>)| {
+            Button::new(id, if busy { folio_i18n::tr!("data-security-lock-opening") } else { text })
                 .primary()
                 .size(ControlSize::Lg)
                 .disabled(!enabled || busy)
@@ -665,7 +665,7 @@ impl Render for LockView {
 
         let body: AnyElement = match self.mode {
             Mode::Password => {
-                let mut col = div().flex().flex_col().gap(t.space_3).w_full().child(label("Contraseña")).child(self.pw.clone());
+                let mut col = div().flex().flex_col().gap(t.space_3).w_full().child(label(folio_i18n::tr!("data-security-dlg-pw"))).child(self.pw.clone());
                 if let Some(e) = self.error.clone().filter(|_| !waiting) {
                     col = col.child(error_row(e));
                 }
@@ -690,20 +690,20 @@ impl Render for LockView {
                                     .text_size(t.text_sm)
                                     .text_color(t.text)
                                     .child(Icon::new(IconName::Clock).size(t.icon_sm).color(t.warning))
-                                    .child(format!("Demasiados intentos. Inténtalo de nuevo en {secs} s.")),
+                                    .child(folio_i18n::tr!("data-security-dlg-too-many", secs = secs as i64)),
                             )
                             .child(ProgressBar::new(frac).tone(Tone::Warning).animated("lock-progress")),
                     );
                 }
                 col = col
-                    .child(primary("unlock-go", "Desbloquear", !self.pw.read(cx).is_empty() && !waiting, Self::submit_password))
+                    .child(primary("unlock-go", folio_i18n::tr!("data-security-lock-unlock"), !self.pw.read(cx).is_empty() && !waiting, Self::submit_password))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(t.space_3)
                             .child(div().flex_1().h_px().bg(t.border_subtle))
-                            .child(div().text_size(t.text_xs).text_color(t.text_faint).child("o"))
+                            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("data-security-lock-or")))
                             .child(div().flex_1().h_px().bg(t.border_subtle)),
                     );
                 // Desbloqueo rápido: only when this notebook has it here. The password above always stays.
@@ -726,7 +726,7 @@ impl Render for LockView {
                 }
                 col = col
                     .child(
-                        Button::new("unlock-to-recovery", "Usar clave de recuperación")
+                        Button::new("unlock-to-recovery", folio_i18n::tr!("data-security-lock-use-recovery"))
                             .outline()
                             .icon(IconName::KeyRound)
                             .disabled(busy)
@@ -735,7 +735,7 @@ impl Render for LockView {
                 // Only the busy slots of the calendar, from memory: the notebook stays closed.
                 if self.peek {
                     col = col.child(
-                        Button::new("unlock-peek", "Ver calendario (solo ocupado)")
+                        Button::new("unlock-peek", folio_i18n::tr!("data-security-lock-peek"))
                             .ghost()
                             .icon(IconName::Calendar)
                             .disabled(busy)
@@ -755,21 +755,21 @@ impl Render for LockView {
                             .text_size(t.text_md)
                             .line_height(gpui::relative(t.line_relaxed))
                             .text_color(t.text_muted)
-                            .child("Escribe la clave de 8 grupos que guardaste al crear la contraseña. Con ella abrirás la libreta y elegirás una contraseña nueva."),
+                            .child(folio_i18n::tr!("data-security-lock-recovery-intro")),
                     )
-                    .child(label("Clave de recuperación"))
+                    .child(label(folio_i18n::tr!("data-security-lock-recovery-label")))
                     .child(self.rec.clone());
                 if let Some(e) = self.error.clone().filter(|_| !waiting) {
                     col = col.child(error_row(e));
                 }
                 if waiting {
                     let secs = keys::countdown_secs(self.remaining_ms() as u64);
-                    col = col.child(error_row(format!("Demasiados intentos. Inténtalo de nuevo en {secs} s.").into()));
+                    col = col.child(error_row(folio_i18n::tr!("data-security-dlg-too-many", secs = secs as i64).into()));
                 }
                 col = col
-                    .child(primary("rec-go", "Desbloquear con la clave", !self.rec.read(cx).is_empty() && !waiting, Self::submit_recovery))
+                    .child(primary("rec-go", folio_i18n::tr!("data-security-lock-unlock-key"), !self.rec.read(cx).is_empty() && !waiting, Self::submit_recovery))
                     .child(
-                        Button::new("rec-back", "Volver a la contraseña")
+                        Button::new("rec-back", folio_i18n::tr!("data-security-lock-back-pw"))
                             .ghost()
                             .icon(IconName::ArrowLeft)
                             .on_click(cx.listener(|this, _, _, cx| this.show_mode(Mode::Password, cx))),
@@ -792,17 +792,17 @@ impl Render for LockView {
                             .text_size(t.text_md)
                             .line_height(gpui::relative(t.line_relaxed))
                             .text_color(t.text_muted)
-                            .child("La clave de recuperación ha abierto la libreta. Elige ahora una contraseña nueva: la anterior dejará de valer."),
+                            .child(folio_i18n::tr!("data-security-lock-newpw-intro")),
                     )
-                    .child(label("Contraseña nueva"))
+                    .child(label(folio_i18n::tr!("data-security-dlg-new-pw")))
                     .child(self.np1.clone())
                     .child(StrengthMeter::new("lock-meter", s.level(), s.label()))
-                    .child(label("Repite la contraseña"))
+                    .child(label(folio_i18n::tr!("data-security-dlg-rep-pw")))
                     .child(self.np2.clone());
                 for (ok, text) in [
-                    (req.long_enough, "10 caracteres como mínimo"),
-                    (req.good_enough, "Nivel «Buena» o superior"),
-                    (req.matches, "Las dos contraseñas coinciden"),
+                    (req.long_enough, folio_i18n::tr!("data-security-lock-req-length")),
+                    (req.good_enough, folio_i18n::tr!("data-security-lock-req-level")),
+                    (req.matches, folio_i18n::tr!("data-security-lock-req-match")),
                 ] {
                     col = col.child(
                         div()
@@ -819,9 +819,9 @@ impl Render for LockView {
                     col = col.child(error_row(e));
                 }
                 col = col
-                    .child(primary("np-go", "Guardar y abrir", req.ok(), Self::submit_new_password))
+                    .child(primary("np-go", folio_i18n::tr!("data-security-lock-save-open"), req.ok(), Self::submit_new_password))
                     .child(
-                        Button::new("np-cancel", "Cancelar")
+                        Button::new("np-cancel", folio_i18n::tr!("common-cancel"))
                             .ghost()
                             .on_click(cx.listener(|this, _, _, cx| this.show_mode(Mode::Password, cx))),
                     );
@@ -855,7 +855,7 @@ impl Render for LockView {
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
                     .text_center()
-                    .child("Los datos solo se descifran en memoria y se olvidan al bloquear."),
+                    .child(folio_i18n::tr!("data-security-lock-footer")),
             );
         let card = fade_in(card, "lock-card", &t);
 
@@ -888,7 +888,7 @@ impl Render for LockView {
                         })),
                 );
             }
-            menu = menu.entry(MenuItem::new("Nueva libreta").id("lock-nb-new").icon(IconName::Plus).on_click(cx.listener(
+            menu = menu.entry(MenuItem::new(folio_i18n::tr!("data-security-lock-new-notebook")).id("lock-nb-new").icon(IconName::Plus).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.menu_open = false;
                     cx.emit(LockEvent::NewNotebook);

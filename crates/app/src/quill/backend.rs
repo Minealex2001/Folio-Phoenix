@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
+use folio_i18n::tr;
 use folio_llm::{CancelToken, ChatProvider, Egress, Embedder, ErrorKind, LlmError, ProviderConfig, ProviderKind};
 use folio_quill::retrieve::VectorCache;
 use folio_quill::{Answer, Citation, OpenPage, Source, Turn};
@@ -121,13 +122,13 @@ fn make_provider_uncounted(setup: &ProviderSetup, engine: &EngineHandle, cancel:
     if kind == ProviderKind::Fake {
         // Never in release builds, whatever the preferences say.
         if !super::service::fake_mode() {
-            return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún proveedor elegido.").with_detail("fake provider chosen outside tests"));
+            return Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-service-no-provider")).with_detail("fake provider chosen outside tests"));
         }
         return Ok(fake_provider(&setup.model));
     }
     if setup.model.trim().is_empty() {
         crate::diag::warn("quill: no model chosen", &[("provider", kind.id().into())]);
-        return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún modelo elegido.").with_detail(format!("provider {} with no model in the preferences", kind.id())));
+        return Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-backend-no-model")).with_detail(format!("provider {} with no model in the preferences", kind.id())));
     }
     if kind == ProviderKind::Embedded {
         return engine.chat_provider(&setup.model, super::context::context_tokens(setup) as u32, cancel, step);
@@ -138,7 +139,7 @@ fn make_provider_uncounted(setup: &ProviderSetup, engine: &EngineHandle, cancel:
             Some(k) => cfg.api_key = Some(k),
             None => {
                 crate::diag::warn("quill: missing provider key", &[("provider", kind.id().into()), ("model", crate::diag::text(&setup.model))]);
-                return Err(LlmError::new(ErrorKind::Auth, format!("Falta la clave de {}.", kind.label())).with_detail("no key in the keyring (or unreadable)"));
+                return Err(LlmError::new(ErrorKind::Auth, tr!("quillset-backend-missing-key", name = kind.label())).with_detail("no key in the keyring (or unreadable)"));
             }
         }
     }
@@ -241,7 +242,7 @@ impl ChatProvider for Posing {
 /// The models a server or provider offers (for the pickers). Blocking.
 pub fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Result<Vec<String>, LlmError> {
     if kind == ProviderKind::Fake {
-        return if super::service::fake_mode() { Ok(fake_models()) } else { Err(LlmError::new(ErrorKind::ModelNotFound, "Ese proveedor no existe.")) };
+        return if super::service::fake_mode() { Ok(fake_models()) } else { Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-backend-no-such-provider"))) };
     }
     let cfg = ProviderConfig {
         kind,
@@ -268,9 +269,9 @@ pub fn fake_models() -> Vec<String> {
 pub fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dyn FnMut(&str)) -> Result<String, LlmError> {
     let cancel = CancelToken::new();
     let provider = make_provider(setup, engine, &cancel, step)?;
-    step("Esperando la respuesta del modelo…");
+    step(&tr!("quillset-backend-waiting"));
     let req = folio_llm::ChatRequest {
-        messages: vec![folio_llm::Message::system("Responde con una sola palabra."), folio_llm::Message::user("Di «hola».")],
+        messages: vec![folio_llm::Message::system(tr!("quillset-backend-test-system")), folio_llm::Message::user(tr!("quillset-backend-test-user"))],
         max_tokens: 16,
         temperature: 0.0,
         ..Default::default()
@@ -284,7 +285,11 @@ pub fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dy
     })?;
     let ms = t0.elapsed().as_millis();
     let said = text.trim().chars().take(40).collect::<String>();
-    Ok(if said.is_empty() { format!("Responde ({ms} ms).") } else { format!("Responde en {} s: «{said}».", format!("{:.1}", ms as f64 / 1000.).replace('.', ",")) })
+    Ok(if said.is_empty() {
+        tr!("quillset-backend-test-ok-empty", ms = ms as i64)
+    } else {
+        tr!("quillset-backend-test-ok", secs = folio_i18n::decimal(ms as f64 / 1000., 1), said = said.as_str())
+    })
 }
 
 // -- asking ---------------------------------------------------------------------------------------
@@ -317,7 +322,7 @@ pub fn retrieve(
     };
     let store = open_reader(db).map_err(|e| {
         crate::diag::warn("quill: could not open notebook to search", &[("error", crate::diag::err(&e))]);
-        LlmError::new(ErrorKind::Server, "No se pudo leer la libreta.")
+        LlmError::new(ErrorKind::Server, tr!("quillset-backend-read-failed"))
     })?;
     let opts = folio_quill::retrieve::RetrieveOptions::for_context(context_tokens(setup));
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -325,7 +330,7 @@ pub fn retrieve(
         Ok(l) => l,
         Err(e) => {
             crate::diag::warn("quill: source retrieval failed", &[("error", crate::diag::err(&e))]);
-            LlmError::new(ErrorKind::Server, "No se pudo buscar en la libreta.")
+            LlmError::new(ErrorKind::Server, tr!("quillset-backend-search-failed"))
         }
     })
 }
@@ -360,7 +365,7 @@ pub struct NoTools;
 
 impl folio_quill::agent::ToolHost for NoTools {
     fn call(&mut self, call: &folio_llm::ToolCall, _taint: folio_quill::tools::Taint) -> folio_quill::agent::ToolOutcome {
-        folio_quill::agent::ToolOutcome::error(format!("La herramienta «{}» no está disponible ahora.", call.name))
+        folio_quill::agent::ToolOutcome::error(tr!("quillset-backend-tool-unavailable", name = call.name.as_str()))
     }
 }
 
@@ -505,12 +510,12 @@ pub fn copilot_with_tools(
                     tn.add(folio_quill::tools::Taint::app());
                 }
                 let summary = if ok {
-                    "Hecho".to_string()
+                    tr!("quillset-backend-done")
                 } else if quill_calls.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
                     super::copilot_bridge::failure_line(&text)
                 } else {
                     let s = text.chars().take(120).collect::<String>().trim().to_string();
-                    if s.is_empty() { "No se pudo hacer.".into() } else { s }
+                    if s.is_empty() { tr!("quillset-backend-failed") } else { s }
                 };
                 AgentEvent::ToolFinished { call_id: id, ok, summary }
             }
@@ -649,7 +654,7 @@ impl StoredTurn {
     pub fn stopped(t: &UiTurn) -> Self {
         Self {
             question: t.question.clone(),
-            answer: if t.text.trim().is_empty() { "(Detenido antes de terminar la respuesta.)".into() } else { t.text.clone() },
+            answer: if t.text.trim().is_empty() { tr!("quillset-backend-stopped") } else { t.text.clone() },
             citations: Vec::new(),
             unknown: false,
             egress: Egress::Local,
@@ -728,7 +733,7 @@ pub fn list_conversations(db: &Path) -> Result<Vec<ConvMeta>> {
 }
 
 fn job<T: Send + 'static>(writer: &WriterHandle, f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static) -> Result<T> {
-    writer.run_job_now("quill", f).recv_timeout(WAIT).map_err(|_| anyhow!("la libreta no respondió a tiempo"))?.map_err(|e| anyhow!(e))
+    writer.run_job_now("quill", f).recv_timeout(WAIT).map_err(|_| anyhow!("the notebook did not respond in time"))?.map_err(|e| anyhow!(e))
 }
 
 pub fn create_conversation(writer: &WriterHandle, title: &str, context_page: Option<&str>, pages: &[OpenPage]) -> Result<String> {
@@ -822,7 +827,7 @@ pub fn set_conversation_pages(writer: &WriterHandle, id: &str, pages: &[OpenPage
 /// The user's message (pictures stored as attachments of the conversation first) and an empty answer marked
 /// «streaming», in a new conversation when `conv` is `None`. Does nothing when the slot is already filled.
 fn begin_in(s: &mut Store, conv: Option<String>, meta: &ConvNew, t: &StoredTurn, slot: &TurnSlot) -> Result<(String, i64)> {
-    if let Some(done) = slot.lock().map_err(|_| anyhow!("estado de Quill bloqueado"))?.clone() {
+    if let Some(done) = slot.lock().map_err(|_| anyhow!("Quill state is locked"))?.clone() {
         return Ok(done);
     }
     let conv = match conv {
@@ -867,7 +872,7 @@ fn begin_in(s: &mut Store, conv: Option<String>, meta: &ConvNew, t: &StoredTurn,
     let answer = QuillNewMessage { role: "assistant".into(), status: folio_store::QUILL_MSG_STREAMING.into(), ..Default::default() };
     let m = s.quill_append_message(&conv, &answer)?;
     let done = (conv, m.id);
-    *slot.lock().map_err(|_| anyhow!("estado de Quill bloqueado"))? = Some(done.clone());
+    *slot.lock().map_err(|_| anyhow!("Quill state is locked"))? = Some(done.clone());
     Ok(done)
 }
 
@@ -1027,7 +1032,7 @@ pub fn delete_conversation(writer: &WriterHandle, id: &str) -> Result<()> {
 /// The title of a page (to show the context of a stored conversation).
 pub fn page_title(db: &Path, page_id: &str) -> Result<Option<String>> {
     let store = open_reader(db)?;
-    Ok(store.quill_page_source(page_id)?.filter(|p| !p.trashed).map(|p| if p.title.trim().is_empty() { "Sin título".into() } else { p.title }))
+    Ok(store.quill_page_source(page_id)?.filter(|p| !p.trashed).map(|p| if p.title.trim().is_empty() { tr!("common-untitled") } else { p.title }))
 }
 
 
@@ -1122,7 +1127,7 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
             }
             Err(e) => {
                 crate::diag::warn("quill: index step failed", &[("error", crate::diag::err(&e))]);
-                report(IndexReport { error: Some("No se pudo actualizar el índice.".into()), ..Default::default() });
+                report(IndexReport { error: Some(tr!("quillset-backend-index-failed")), ..Default::default() });
                 last_report = Instant::now();
                 sleep_unless(&stop, Duration::from_secs(15));
             }

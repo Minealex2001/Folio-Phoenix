@@ -17,6 +17,7 @@
 //! updated. A new resource is written from scratch, without `METHOD` (RFC 4791 §4.1 forbids it in a
 //! calendar collection, so the export's `write_calendar` is not used as is).
 
+use folio_i18n::tr;
 use super::super::ics::{self, Line, escape, fold_line, parse_duration_min, parse_line, stamp, unfold};
 use super::super::model::{ExternalItem, ItemData, ItemKind, When};
 use super::super::provider::Change;
@@ -29,7 +30,7 @@ pub(crate) fn resource_changes(path: &str, etag: Option<&str>, text: &str, writa
     let doc = match ics::parse(text) {
         Ok(d) => d,
         Err(_) => {
-            push_warn(warnings, format!("un evento del servidor no es iCalendar válido y se omitió ({})", last_segment(path)));
+            push_warn(warnings, tr!("cal-provider-caldav-bad-event", name = last_segment(path)));
             return out;
         }
     };
@@ -47,7 +48,7 @@ pub(crate) fn resource_changes(path: &str, etag: Option<&str>, text: &str, writa
         };
         if is_override {
             item.editable = false;
-            push_warn(warnings, format!("\"{}\": las ocurrencias cambiadas de una serie se ven pero no se editan desde Folio", item.data.title));
+            push_warn(warnings, tr!("cal-provider-caldav-changed-occ", title = item.data.title.as_str()));
         } else {
             item.editable = writable && item.kind == ItemKind::Event;
             item.data.alarms = master_alarms.clone();

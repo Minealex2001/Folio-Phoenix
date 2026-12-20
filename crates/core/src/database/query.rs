@@ -1,6 +1,7 @@
 //! Reading a database through a view: the value of every cell (formulas and rollups included),
 //! filters, sorts, the rows a view shows and how the board, calendar and timeline group them.
 
+use folio_i18n::tr;
 use std::cmp::Ordering;
 
 use serde_json::Value;
@@ -27,7 +28,7 @@ pub fn cell_text(db: &Database, row: &Row, p: &Property, ctx: Ctx) -> String {
     match resolve(db, row, p, ctx) {
         Ok(v) if p.ty == PropType::Date => value::pretty_date(&display(&v)),
         Ok(Value::Array(a)) if p.ty == PropType::Relation => {
-            a.iter().filter_map(|id| id.as_str()).map(|id| db.row(id).map(|r| db.row_title(r)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Sin título".into())).collect::<Vec<_>>().join(", ")
+            a.iter().filter_map(|id| id.as_str()).map(|id| db.row(id).map(|r| db.row_title(r)).filter(|t| !t.is_empty()).unwrap_or_else(|| tr!("common-untitled"))).collect::<Vec<_>>().join(", ")
         }
         Ok(v) => display(&v),
         Err(e) => format!("#Error: {e}"),
@@ -35,27 +36,29 @@ pub fn cell_text(db: &Database, row: &Row, p: &Property, ctx: Ctx) -> String {
 }
 
 /// Rollup operations, as stored (`rollupOperation`) and as shown.
-pub const ROLLUP_OPS: &[(&str, &str)] = &[
-    ("count", "Contar"),
-    ("sum", "Suma"),
-    ("avg", "Media"),
-    ("min", "Mínimo"),
-    ("max", "Máximo"),
-    ("percent_checked", "% marcadas"),
-];
+pub fn rollup_ops() -> [(&'static str, &'static str); 6] {
+    [
+        ("count", folio_i18n::tr_static!("editor-db-rollup-count")),
+        ("sum", folio_i18n::tr_static!("editor-db-rollup-sum")),
+        ("avg", folio_i18n::tr_static!("editor-db-rollup-avg")),
+        ("min", folio_i18n::tr_static!("editor-db-rollup-min")),
+        ("max", folio_i18n::tr_static!("editor-db-rollup-max")),
+        ("percent_checked", folio_i18n::tr_static!("editor-db-rollup-percent-checked")),
+    ]
+}
 
 fn rollup(db: &Database, row: &Row, p: &Property, ctx: Ctx, depth: usize) -> Result<Value, String> {
     let (Some(rel), Some(target)) = (p.rollup_relation.as_deref(), p.rollup_target.as_deref()) else { return Ok(Value::Null) };
     let op = p.rollup_op.as_deref().unwrap_or("count").to_lowercase();
-    let Some(rel_p) = db.property(rel) else { return Err("La relación ya no existe".into()) };
+    let Some(rel_p) = db.property(rel) else { return Err(tr!("editor-db-fx-relation-gone")) };
     let linked = list_of(&sanitize(rel_p, row.values.get(rel)));
     let related: Vec<&Row> = db.rows.iter().filter(|r| linked.contains(&r.id)).collect();
     if op == "count" {
         return Ok(Value::from(related.len() as i64));
     }
-    let Some(tp) = db.property(target) else { return Err("La propiedad resumida ya no existe".into()) };
+    let Some(tp) = db.property(target) else { return Err(tr!("editor-db-fx-rollup-gone")) };
     if depth >= formula::MAX_DEPTH {
-        return Err("Referencia circular".into());
+        return Err(tr!("editor-db-fx-circular"));
     }
     let vals: Vec<Value> = related.iter().map(|r| resolve_depth(db, r, tp, ctx, depth + 1).unwrap_or(Value::Null)).collect();
     let nums = || -> Vec<f64> {
@@ -207,7 +210,9 @@ pub struct BoardColumn {
     pub rows: Vec<usize>,
 }
 
-pub const NO_VALUE: &str = "Sin estado";
+pub fn no_value() -> String {
+    tr!("editor-db-no-status")
+}
 
 /// Columns of a board grouped by `group_by`: every option, then "Sin estado", then values that
 /// are not options (the old app's order).
@@ -221,7 +226,7 @@ pub fn board_columns(db: &Database, group_by: &Property, rows: &[usize]) -> Vec<
     let empty_ix = |cols: &mut Vec<BoardColumn>| match cols.iter().position(|c| c.key.is_empty()) {
         Some(i) => i,
         None => {
-            cols.push(BoardColumn { key: String::new(), label: NO_VALUE.into(), rows: Vec::new() });
+            cols.push(BoardColumn { key: String::new(), label: no_value(), rows: Vec::new() });
             cols.len() - 1
         }
     };

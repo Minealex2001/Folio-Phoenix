@@ -1,5 +1,6 @@
 //! LaTeX maths with RaTeX: parse, lay out, check the amount of drawing, write SVG.
 
+use folio_i18n::tr;
 use ratex_layout::LayoutOptions;
 use ratex_types::color::Color;
 use ratex_types::math_style::MathStyle;
@@ -28,24 +29,35 @@ fn color(c: crate::Rgba) -> Color {
     Color::rgb(c.r as f32 / 255., c.g as f32 / 255., c.b as f32 / 255.)
 }
 
-/// The parser's English messages, the common ones in Spanish.
+/// The parser's English messages, the common ones in the interface language.
 fn spanish(msg: &str) -> String {
     let msg = msg.trim();
     // Messages with a detail: «prefix{detail}» → Spanish with the same detail.
     let with_detail: &[(&str, &str)] = &[
-        ("Undefined control sequence: ", "Orden desconocida: "),
-        ("No such environment: ", "Entorno desconocido: "),
-        ("Unknown column alignment: ", "Alineación de columna desconocida: "),
-        ("Invalid color: ", "Color no válido: "),
-        ("Invalid unit: ", "Unidad no válida: "),
-        ("Invalid size: ", "Tamaño no válido: "),
-        ("Expected group after ", "Falta un argumento entre llaves después de "),
-        ("Expected argument for ", "Falta el argumento de "),
-        ("Mismatched ", "No casa: "),
+        ("Undefined control sequence: ", "unknown-command"),
+        ("No such environment: ", "unknown-env"),
+        ("Unknown column alignment: ", "bad-align"),
+        ("Invalid color: ", "bad-color"),
+        ("Invalid unit: ", "bad-unit"),
+        ("Invalid size: ", "bad-size"),
+        ("Expected group after ", "need-group"),
+        ("Expected argument for ", "need-arg"),
+        ("Mismatched ", "mismatch"),
     ];
-    for (en, es) in with_detail {
+    for (en, id) in with_detail {
         if let Some(rest) = msg.strip_prefix(en) {
-            return format!("{es}{}", rest.trim_matches('\''));
+            let detail = rest.trim_matches('\'');
+            return match *id {
+                "unknown-command" => tr!("editor-formula-err-unknown-command", detail = detail),
+                "unknown-env" => tr!("editor-formula-err-unknown-env", detail = detail),
+                "bad-align" => tr!("editor-formula-err-bad-align", detail = detail),
+                "bad-color" => tr!("editor-formula-err-bad-color", detail = detail),
+                "bad-unit" => tr!("editor-formula-err-bad-unit", detail = detail),
+                "bad-size" => tr!("editor-formula-err-bad-size", detail = detail),
+                "need-group" => tr!("editor-formula-err-need-group", detail = detail),
+                "need-arg" => tr!("editor-formula-err-need-arg", detail = detail),
+                _ => tr!("editor-formula-err-mismatch", detail = detail),
+            };
         }
     }
     if let Some(rest) = msg.strip_prefix("Expected '")
@@ -53,49 +65,59 @@ fn spanish(msg: &str) -> String {
     {
         let got = got.trim_end_matches('\'');
         return match (want, got) {
-            ("}", "EOF") => "Falta una llave de cierre «}»".into(),
-            ("EOF", "}") => "Sobra una llave de cierre «}»".into(),
-            ("EOF", _) => format!("Sobra «{got}» al final"),
-            (_, "EOF") => format!("La fórmula termina antes de tiempo: falta «{want}»"),
-            _ => format!("Se esperaba «{want}» y hay «{got}»"),
+            ("}", "EOF") => tr!("editor-formula-err-missing-brace"),
+            ("EOF", "}") => tr!("editor-formula-err-extra-brace"),
+            ("EOF", _) => tr!("editor-formula-err-extra-at-end", got = got),
+            (_, "EOF") => tr!("editor-formula-err-ends-early", want = want),
+            _ => tr!("editor-formula-err-expected", want = want, got = got),
         };
     }
     if let Some(rest) = msg.strip_prefix("Can't use function '")
         && let Some((f, mode)) = rest.split_once("' in ")
     {
-        let mode = if mode.starts_with("text") { "en texto" } else { "en una fórmula" };
-        return format!("{f} no se puede usar {mode}");
+        return if mode.starts_with("text") { tr!("editor-formula-err-not-in-text", name = f) } else { tr!("editor-formula-err-not-in-math", name = f) };
     }
     let plain: &[(&str, &str)] = &[
-        ("Unexpected end of input", "La fórmula termina antes de tiempo (¿falta una llave «}»?)"),
-        ("Extra }", "Sobra una llave de cierre «}»"),
-        ("Expected \\right after \\left", "Falta \\right después de \\left"),
-        ("Expected \\end after environment body", "Falta \\end para cerrar el entorno"),
-        ("Expected ]", "Falta un corchete de cierre «]»"),
-        ("Expected & or", "Falta \\end para cerrar el entorno (o un «&» o «\\\\» antes)"),
-        ("Double superscript", "Dos superíndices seguidos: agrúpalos con llaves"),
-        ("Double subscript", "Dos subíndices seguidos: agrúpalos con llaves"),
-        ("Recursion limit exceeded", "La fórmula está anidada demasiado"),
-        ("Too many expansions", "Demasiadas expansiones de macros (¿un bucle?)"),
+        ("Unexpected end of input", "eof"),
+        ("Extra }", "extra-brace"),
+        ("Expected \\right after \\left", "need-right"),
+        ("Expected \\end after environment body", "need-end"),
+        ("Expected ]", "need-bracket"),
+        ("Expected & or", "need-end-or-amp"),
+        ("Double superscript", "double-sup"),
+        ("Double subscript", "double-sub"),
+        ("Recursion limit exceeded", "too-nested"),
+        ("Too many expansions", "too-many-macros"),
     ];
-    for (en, es) in plain {
+    for (en, id) in plain {
         if msg.starts_with(en) {
-            return (*es).to_string();
+            return match *id {
+                "eof" => tr!("editor-formula-err-eof"),
+                "extra-brace" => tr!("editor-formula-err-extra-brace"),
+                "need-right" => tr!("editor-formula-err-need-right"),
+                "need-end" => tr!("editor-formula-err-need-end"),
+                "need-bracket" => tr!("editor-formula-err-need-bracket"),
+                "need-end-or-amp" => tr!("editor-formula-err-need-end-or-amp"),
+                "double-sup" => tr!("editor-formula-err-double-sup"),
+                "double-sub" => tr!("editor-formula-err-double-sub"),
+                "too-nested" => tr!("editor-formula-err-too-nested"),
+                _ => tr!("editor-formula-err-too-many-macros"),
+            };
         }
     }
-    format!("Error en la fórmula: {msg}")
+    tr!("editor-formula-err-generic", msg = msg)
 }
 
 pub(crate) fn render(src: &str, display: bool, em_px: f32, pal: &Palette) -> Result<Rendered, Problem> {
     if src.trim().is_empty() {
-        return Err(Problem::new(ProblemKind::Empty, "Ecuación vacía: escribe LaTeX"));
+        return Err(Problem::new(ProblemKind::Empty, tr!("editor-formula-err-tex-empty")));
     }
     if src.len() > MAX_TEX_BYTES {
-        return Err(Problem::new(ProblemKind::TooBig, format!("La fórmula es demasiado larga para dibujarla (más de {} KB)", MAX_TEX_BYTES / 1024)));
+        return Err(Problem::new(ProblemKind::TooBig, tr!("editor-formula-err-tex-long", kb = (MAX_TEX_BYTES / 1024) as i64)));
     }
     let (body, offset) = strip_delimiters(src);
     if body.is_empty() {
-        return Err(Problem::new(ProblemKind::Empty, "Ecuación vacía: escribe LaTeX"));
+        return Err(Problem::new(ProblemKind::Empty, tr!("editor-formula-err-tex-empty")));
     }
     let nodes = ratex_parser::Parser::new(body).parse().map_err(|e| {
         let p = Problem::new(ProblemKind::Syntax, spanish(&e.message));
@@ -106,7 +128,7 @@ pub(crate) fn render(src: &str, display: bool, em_px: f32, pal: &Palette) -> Res
     })?;
     let opts = LayoutOptions { style: if display { MathStyle::Display } else { MathStyle::Text }, color: color(pal.text), ..LayoutOptions::default() };
     let root = ratex_layout::layout(&nodes, &opts);
-    ratex_layout::validate_layout(&root).map_err(|e| Problem::new(ProblemKind::TooBig, format!("La fórmula produce demasiado dibujo ({e})")))?;
+    ratex_layout::validate_layout(&root).map_err(|e| Problem::new(ProblemKind::TooBig, tr!("editor-formula-err-tex-heavy", detail = e.to_string())))?;
     let list = ratex_layout::to_display_list(&root);
     let em = em_px.max(1.) as f64;
     let svg = ratex_svg::render_to_svg(&list, &ratex_svg::SvgOptions { font_size: em, padding: PAD, stroke_width: 1.5, embed_glyphs: true, font_dir: String::new() });

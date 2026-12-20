@@ -55,16 +55,16 @@ impl WebError {
     /// One Spanish sentence for the user and the model.
     pub fn message(&self) -> String {
         match self {
-            WebError::BadUrl => "La dirección no es una web (solo http o https).".into(),
-            WebError::Local { host } => format!("No se abre {host}: es una dirección de este equipo o de la red local."),
-            WebError::Redirects => "La web redirige demasiadas veces.".into(),
-            WebError::TooBig => "La web es demasiado grande para descargarla.".into(),
-            WebError::NotHtml { mime } => format!("No es una página web ({mime})."),
-            WebError::Status(c) => format!("La web respondió con un error ({c})."),
-            WebError::Network(m) => format!("No se pudo conectar: {m}"),
-            WebError::BadKey => "El buscador no acepta la clave. Revísala en Ajustes › Quill › Web.".into(),
-            WebError::Quota => "El buscador ha llegado a su límite de búsquedas. Prueba más tarde.".into(),
-            WebError::Cancelled => "Cancelado.".into(),
+            WebError::BadUrl => folio_i18n::tr!("net-web-err-bad-url"),
+            WebError::Local { host } => folio_i18n::tr!("net-web-err-local", host = host.as_str()),
+            WebError::Redirects => folio_i18n::tr!("net-web-err-redirects"),
+            WebError::TooBig => folio_i18n::tr!("net-web-err-too-big"),
+            WebError::NotHtml { mime } => folio_i18n::tr!("net-web-err-not-html", mime = mime.as_str()),
+            WebError::Status(c) => folio_i18n::tr!("net-web-err-status", status = c.to_string()),
+            WebError::Network(m) => folio_i18n::tr!("net-web-err-network", why = m.as_str()),
+            WebError::BadKey => folio_i18n::tr!("net-web-err-bad-key"),
+            WebError::Quota => folio_i18n::tr!("net-web-err-quota"),
+            WebError::Cancelled => folio_i18n::tr!("net-web-err-cancelled"),
         }
     }
 }

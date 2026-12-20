@@ -94,10 +94,10 @@ pub enum QuickError {
 impl std::fmt::Display for QuickError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            QuickError::Cancelled => write!(f, "Cancelado."),
-            QuickError::Missing => write!(f, "La llave de esta libreta ya no está en el sistema. Usa la contraseña; luego puedes volver a activar el desbloqueo rápido en Ajustes."),
+            QuickError::Cancelled => write!(f, "{}", folio_i18n::tr!("data-security-quick-cancelled")),
+            QuickError::Missing => write!(f, "{}", folio_i18n::tr!("data-security-quick-missing")),
             QuickError::Unavailable(why) => write!(f, "{why}"),
-            QuickError::NotEnabled => write!(f, "Esta libreta no tiene el desbloqueo rápido activado."),
+            QuickError::NotEnabled => write!(f, "{}", folio_i18n::tr!("data-security-quick-not-enabled")),
             QuickError::Failed(why) => write!(f, "{why}"),
         }
     }
@@ -365,7 +365,7 @@ pub fn delete_entries(refs: Vec<String>) {
 
 /// The words the system prompt shows (Windows Hello and macOS show it in their dialogs).
 pub fn reason(notebook_name: &str) -> String {
-    format!("Desbloquear «{notebook_name}» en Folio")
+    folio_i18n::tr!("data-security-quick-reason", name = notebook_name)
 }
 
 // ---------------------------------------------------------------------------------------------

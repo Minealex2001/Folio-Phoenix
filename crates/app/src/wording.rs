@@ -1,9 +1,13 @@
 //! Every piece of UI text that depends on the operating system: what the tray is called («bandeja» on
 //! Windows and Linux, «barra de menús» on macOS), the system's name, the file manager, and keyboard
-//! shortcuts (Ctrl on Windows and Linux, ⌘ on macOS). No other file of the app writes «bandeja»,
-//! «Windows», «Explorador» or «Ctrl» in a text: the test at the end of this file fails if one does.
+//! shortcuts (Ctrl on Windows and Linux, ⌘ on macOS). The texts live in
+//! `crates/i18n/locales/<lang>/shell-wording.ftl`, one message per system. No other file of the app (nor
+//! another `.ftl`) writes «bandeja», «Windows», «Explorador» or «Ctrl» in a text: the test at the end of
+//! this file fails if one does.
 //!
 //! Each function has a `*_for(Os)` twin so the three systems' wording is tested on any of them.
+
+use folio_i18n::{tr, tr_static};
 
 /// The system Folio runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,20 +26,30 @@ pub const OS: Os = if cfg!(windows) {
     Os::Linux
 };
 
-/// «la bandeja» / «la barra de menús»: where Folio's icon lives, for the middle of a sentence.
+/// «la bandeja» / «la barra de menús» (“the tray” / “the menu bar”): where Folio's icon lives, for the
+/// middle of a sentence.
 pub fn tray_for(os: Os) -> &'static str {
     match os {
-        Os::MacOs => "la barra de menús",
-        Os::Windows | Os::Linux => "la bandeja",
+        Os::MacOs => tr_static!("shell-wording-tray-macos"),
+        Os::Windows => tr_static!("shell-wording-tray-windows"),
+        Os::Linux => tr_static!("shell-wording-tray-linux"),
+    }
+}
+
+fn tray_icon_for(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => tr_static!("shell-wording-tray-icon-macos"),
+        Os::Windows => tr_static!("shell-wording-tray-icon-windows"),
+        Os::Linux => tr_static!("shell-wording-tray-icon-linux"),
     }
 }
 
 /// The system's name at the start of a sentence: «Windows», «macOS», «El sistema».
 pub fn system_subject_for(os: Os) -> &'static str {
     match os {
-        Os::Windows => "Windows",
-        Os::MacOs => "macOS",
-        Os::Linux => "El sistema",
+        Os::Windows => tr_static!("shell-wording-subject-windows"),
+        Os::MacOs => tr_static!("shell-wording-subject-macos"),
+        Os::Linux => tr_static!("shell-wording-subject-linux"),
     }
 }
 
@@ -47,9 +61,9 @@ pub fn file_manager() -> &'static str {
 
 pub fn file_manager_for(os: Os) -> &'static str {
     match os {
-        Os::Windows => "el Explorador",
-        Os::MacOs => "el Finder",
-        Os::Linux => "el gestor de archivos",
+        Os::Windows => tr_static!("shell-wording-file-manager-windows"),
+        Os::MacOs => tr_static!("shell-wording-file-manager-macos"),
+        Os::Linux => tr_static!("shell-wording-file-manager-linux"),
     }
 }
 
@@ -60,9 +74,9 @@ pub fn system_name() -> &'static str {
 
 pub fn system_name_for(os: Os) -> &'static str {
     match os {
-        Os::Windows => "Windows",
-        Os::MacOs => "macOS",
-        Os::Linux => "Linux",
+        Os::Windows => tr_static!("shell-wording-system-windows"),
+        Os::MacOs => tr_static!("shell-wording-system-macos"),
+        Os::Linux => tr_static!("shell-wording-system-linux"),
     }
 }
 
@@ -74,9 +88,9 @@ pub fn key_store() -> &'static str {
 
 pub fn key_store_for(os: Os) -> &'static str {
     match os {
-        Os::Windows => "el Administrador de credenciales de Windows",
-        Os::MacOs => "el Llavero de macOS",
-        Os::Linux => "el llavero del sistema",
+        Os::Windows => tr_static!("shell-wording-key-store-windows"),
+        Os::MacOs => tr_static!("shell-wording-key-store-macos"),
+        Os::Linux => tr_static!("shell-wording-key-store-linux"),
     }
 }
 
@@ -88,9 +102,9 @@ pub fn system_calendar_name() -> &'static str {
 
 pub fn system_calendar_name_for(os: Os) -> &'static str {
     match os {
-        Os::Windows => "Calendario de Windows",
-        Os::MacOs => "Calendario de macOS",
-        Os::Linux => "Calendario del sistema",
+        Os::Windows => tr_static!("shell-wording-calendar-name-windows"),
+        Os::MacOs => tr_static!("shell-wording-calendar-name-macos"),
+        Os::Linux => tr_static!("shell-wording-calendar-name-linux"),
     }
 }
 
@@ -101,9 +115,9 @@ pub fn system_calendar_desc() -> &'static str {
 
 pub fn system_calendar_desc_for(os: Os) -> &'static str {
     match os {
-        Os::MacOs => "Las cuentas que ya tienes en Calendario del Mac, también Exchange u Outlook del trabajo.",
-        Os::Windows => "Los calendarios de las cuentas que tienes añadidas en Windows.",
-        Os::Linux => "Los calendarios de GNOME Calendar y Evolution, con sus cuentas.",
+        Os::MacOs => tr_static!("shell-wording-calendar-desc-macos"),
+        Os::Windows => tr_static!("shell-wording-calendar-desc-windows"),
+        Os::Linux => tr_static!("shell-wording-calendar-desc-linux"),
     }
 }
 
@@ -114,10 +128,8 @@ pub fn system_calendar_prompt() -> &'static str {
 
 pub fn system_calendar_prompt_for(os: Os) -> &'static str {
     match os {
-        Os::MacOs => {
-            "macOS te preguntará si Folio puede acceder a tus calendarios. La ventana habla de «acceso completo» porque macOS no tiene un permiso solo de lectura, pero Folio solo lee."
-        }
-        Os::Windows => "Windows puede preguntarte si Folio puede acceder a tu calendario.",
+        Os::MacOs => tr_static!("shell-wording-calendar-prompt-macos"),
+        Os::Windows => tr_static!("shell-wording-calendar-prompt-windows"),
         Os::Linux => "",
     }
 }
@@ -129,8 +141,8 @@ pub fn system_calendar_go() -> &'static str {
 
 pub fn system_calendar_go_for(os: Os) -> &'static str {
     match os {
-        Os::MacOs | Os::Windows => "Dar acceso",
-        Os::Linux => "Buscar calendarios",
+        Os::MacOs | Os::Windows => tr_static!("shell-wording-calendar-go-allow"),
+        Os::Linux => tr_static!("shell-wording-calendar-go-search"),
     }
 }
 
@@ -141,9 +153,9 @@ pub fn system_calendar_where_to_allow() -> &'static str {
 
 pub fn system_calendar_where_to_allow_for(os: Os) -> &'static str {
     match os {
-        Os::MacOs => "Dale permiso en Ajustes del Sistema › Privacidad y seguridad › Calendarios y vuelve a comprobarlo.",
-        Os::Windows => "Dale permiso en Configuración › Privacidad y seguridad › Calendario y vuelve a comprobarlo.",
-        Os::Linux => "Comprueba que el calendario del sistema está en marcha y vuelve a comprobarlo.",
+        Os::MacOs => tr_static!("shell-wording-calendar-allow-macos"),
+        Os::Windows => tr_static!("shell-wording-calendar-allow-windows"),
+        Os::Linux => tr_static!("shell-wording-calendar-allow-linux"),
     }
 }
 
@@ -154,15 +166,16 @@ pub fn open_in_file_manager() -> &'static str {
 
 pub fn open_in_file_manager_for(os: Os) -> &'static str {
     match os {
-        Os::Windows => "Mostrar en el Explorador",
-        Os::MacOs => "Mostrar en el Finder",
-        Os::Linux => "Abrir la carpeta",
+        Os::Windows => tr_static!("shell-wording-show-folder-windows"),
+        Os::MacOs => tr_static!("shell-wording-show-folder-macos"),
+        Os::Linux => tr_static!("shell-wording-show-folder-linux"),
     }
 }
 
 /// A shortcut written as `Mod+Mayús+T` (`Mod` is the platform's command key, as `keys::cmd!` binds it):
 /// «Ctrl+Mayús+T» on Windows and Linux, «⌘⇧T» on macOS (Apple writes modifiers as symbols, without
-/// separators: Human Interface Guidelines › Keyboards).
+/// separators: Human Interface Guidelines › Keyboards). Key names are written in Spanish at the call
+/// site (`Mayús`, `Supr`, `Intro`, `clic`) and shown in the interface language («Shift», «Del»…).
 pub fn shortcut(keys: &str) -> String {
     shortcut_for(OS, keys)
 }
@@ -185,14 +198,14 @@ pub fn key_caps_for(os: Os, keys: &str) -> Vec<&'static str> {
                 if mac {
                     "⌘"
                 } else {
-                    "Ctrl"
+                    tr_static!("shell-wording-key-ctrl")
                 }
             }
-            "Mayús" => {
+            "Mayús" | "Shift" => {
                 if mac {
                     "⇧"
                 } else {
-                    "Mayús"
+                    tr_static!("shell-wording-key-shift")
                 }
             }
             "Alt" => {
@@ -202,6 +215,10 @@ pub fn key_caps_for(os: Os, keys: &str) -> Vec<&'static str> {
                     "Alt"
                 }
             }
+            "Supr" | "Del" => tr_static!("shell-wording-key-delete"),
+            "Intro" | "Enter" => tr_static!("shell-wording-key-enter"),
+            "clic" | "click" => tr_static!("shell-wording-key-click"),
+            "o arrastra" | "or drag" => tr_static!("shell-wording-key-or-drag"),
             // Leaked once per distinct key name; only a handful of literals ever reach here.
             other => intern(other),
         })
@@ -230,7 +247,7 @@ pub fn tray_notice() -> (String, String) {
 }
 
 pub fn tray_notice_for(os: Os) -> (String, String) {
-    (format!("Folio sigue en {}", tray_for(os)), "Cerrar la ventana no cierra Folio. Para salir del todo, usa «Salir de Folio» en el menú de este icono.".into())
+    (tr!("shell-wording-tray-notice-title", tray = tray_for(os)), tr!("shell-wording-tray-notice-body"))
 }
 
 pub fn tray_close_title() -> String {
@@ -238,7 +255,7 @@ pub fn tray_close_title() -> String {
 }
 
 pub fn tray_close_title_for(os: Os) -> String {
-    format!("Seguir en {} al cerrar la ventana", tray_for(os))
+    tr!("shell-wording-tray-close-title", tray = tray_for(os))
 }
 
 pub fn tray_close_detail() -> &'static str {
@@ -247,11 +264,9 @@ pub fn tray_close_detail() -> &'static str {
 
 pub fn tray_close_detail_for(os: Os) -> &'static str {
     match os {
-        Os::MacOs => "Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú de su icono en la barra de menús.",
-        Os::Linux => {
-            "Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú del icono de la bandeja. En GNOME, el icono solo se ve con la extensión AppIndicator."
-        }
-        Os::Windows => "Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú del icono de la bandeja.",
+        Os::MacOs => tr_static!("shell-wording-tray-close-detail-macos"),
+        Os::Linux => tr_static!("shell-wording-tray-close-detail-linux"),
+        Os::Windows => tr_static!("shell-wording-tray-close-detail-windows"),
     }
 }
 
@@ -260,7 +275,7 @@ pub fn minimize_title() -> String {
 }
 
 pub fn minimize_title_for(os: Os) -> String {
-    format!("Minimizar a {}", tray_for(os))
+    tr!("shell-wording-minimize-title", tray = tray_for(os))
 }
 
 pub fn minimize_detail() -> String {
@@ -268,7 +283,7 @@ pub fn minimize_detail() -> String {
 }
 
 pub fn minimize_detail_for(os: Os) -> String {
-    format!("Al minimizar, la ventana se oculta y Folio queda en {}.", tray_for(os))
+    tr!("shell-wording-minimize-detail", tray = tray_for(os))
 }
 
 /// The paragraph above the tray settings.
@@ -277,11 +292,7 @@ pub fn tray_intro() -> String {
 }
 
 pub fn tray_intro_for(os: Os) -> String {
-    let icon = match os {
-        Os::MacOs => "el icono de la barra de menús",
-        Os::Windows | Os::Linux => "el icono de la bandeja",
-    };
-    format!("Folio puede seguir disponible con la ventana cerrada: {icon} abre la búsqueda, empieza una reunión o la detiene.")
+    tr!("shell-wording-tray-intro", icon = tray_icon_for(os))
 }
 
 pub fn autostart_title() -> &'static str {
@@ -290,8 +301,8 @@ pub fn autostart_title() -> &'static str {
 
 pub fn autostart_title_for(os: Os) -> &'static str {
     match os {
-        Os::Windows => "Abrir Folio al iniciar Windows",
-        Os::MacOs | Os::Linux => "Abrir Folio al iniciar sesión",
+        Os::Windows => tr_static!("shell-wording-autostart-title-windows"),
+        Os::MacOs | Os::Linux => tr_static!("shell-wording-autostart-title-session"),
     }
 }
 
@@ -300,16 +311,26 @@ pub fn autostart_detail() -> String {
 }
 
 pub fn autostart_detail_for(os: Os) -> String {
-    format!("Arranca en {}, sin ventana.", tray_for(os))
+    tr!("shell-wording-autostart-detail", tray = tray_for(os))
 }
 
-/// Words the settings search matches for the General section.
-pub const fn general_search_words() -> &'static str {
+/// Words the settings search matches for the General section (in the interface language).
+pub fn general_search_words() -> &'static str {
     match OS {
-        Os::Windows => "bandeja segundo plano cerrar minimizar iniciar windows arranque registro log informes fallo error privacidad",
-        Os::MacOs => "barra de menús bandeja segundo plano cerrar minimizar iniciar sesión arranque macos registro log informes fallo error privacidad",
-        Os::Linux => "bandeja segundo plano cerrar minimizar iniciar sesión arranque linux registro log informes fallo error privacidad",
+        Os::Windows => tr_static!("shell-wording-general-words-windows"),
+        Os::MacOs => tr_static!("shell-wording-general-words-macos"),
+        Os::Linux => tr_static!("shell-wording-general-words-linux"),
     }
+}
+
+/// [`general_search_words`] in a given language (the settings search matches every language).
+pub fn general_search_words_in(lang: folio_i18n::Lang) -> String {
+    let id = match OS {
+        Os::Windows => "shell-wording-general-words-windows",
+        Os::MacOs => "shell-wording-general-words-macos",
+        Os::Linux => "shell-wording-general-words-linux",
+    };
+    folio_i18n::tr_in(lang, id, None)
 }
 
 pub fn system_theme_note() -> &'static str {
@@ -318,9 +339,9 @@ pub fn system_theme_note() -> &'static str {
 
 pub fn system_theme_note_for(os: Os) -> &'static str {
     match os {
-        Os::Windows => "«Sistema» sigue el modo claro u oscuro de Windows.",
-        Os::MacOs => "«Sistema» sigue el modo claro u oscuro de macOS.",
-        Os::Linux => "«Sistema» sigue el modo claro u oscuro del escritorio.",
+        Os::Windows => tr_static!("shell-wording-system-theme-note-windows"),
+        Os::MacOs => tr_static!("shell-wording-system-theme-note-macos"),
+        Os::Linux => tr_static!("shell-wording-system-theme-note-linux"),
     }
 }
 
@@ -331,9 +352,9 @@ pub fn theme_setting_note() -> &'static str {
 
 pub fn theme_setting_note_for(os: Os) -> &'static str {
     match os {
-        Os::Windows => "Sistema sigue el modo claro u oscuro de Windows.",
-        Os::MacOs => "Sistema sigue el modo claro u oscuro de macOS.",
-        Os::Linux => "Sistema sigue el modo claro u oscuro del escritorio.",
+        Os::Windows => tr_static!("shell-wording-theme-note-windows"),
+        Os::MacOs => tr_static!("shell-wording-theme-note-macos"),
+        Os::Linux => tr_static!("shell-wording-theme-note-linux"),
     }
 }
 
@@ -344,11 +365,9 @@ pub fn mic_permission() -> &'static str {
 
 pub fn mic_permission_for(os: Os) -> &'static str {
     match os {
-        Os::Windows => {
-            "La primera vez que grabes, Windows puede pedirte permiso para el micrófono. Si «Privacidad › Micrófono» lo tiene apagado para las aplicaciones de escritorio, Folio te lleva a ese ajuste."
-        }
-        Os::MacOs => "La primera vez que grabes, macOS te pedirá permiso para usar el micrófono. Se cambia en Ajustes del Sistema › Privacidad y seguridad › Micrófono.",
-        Os::Linux => "En Linux no hace falta dar permiso: Folio usa el micrófono a través del servidor de sonido (PipeWire o PulseAudio).",
+        Os::Windows => tr_static!("shell-wording-mic-permission-windows"),
+        Os::MacOs => tr_static!("shell-wording-mic-permission-macos"),
+        Os::Linux => tr_static!("shell-wording-mic-permission-linux"),
     }
 }
 
@@ -359,11 +378,11 @@ pub fn mic_refused() -> String {
 
 pub fn mic_refused_for(os: Os) -> String {
     let fix = match os {
-        Os::Windows => "",
-        Os::MacOs => " Se permite en Ajustes del Sistema › Privacidad y seguridad › Micrófono.",
-        Os::Linux => " Comprueba los permisos del servidor de sonido (PipeWire o PulseAudio).",
+        Os::Windows => String::new(),
+        Os::MacOs => format!(" {}", tr!("shell-wording-mic-refused-fix-macos")),
+        Os::Linux => format!(" {}", tr!("shell-wording-mic-refused-fix-linux")),
     };
-    format!("{} no deja que Folio use el micrófono. Nada se ha grabado.{fix}", system_subject_for(os))
+    format!("{}{fix}", tr!("shell-wording-mic-refused", system = system_subject_for(os)))
 }
 
 /// No microphone at all (meeting problem card).
@@ -372,7 +391,7 @@ pub fn no_mic() -> String {
 }
 
 pub fn no_mic_for(os: Os) -> String {
-    format!("{} no encuentra ningún micrófono. Conecta uno, o graba solo el audio del sistema.", system_subject_for(os))
+    tr!("shell-wording-no-mic", system = system_subject_for(os))
 }
 
 /// An empty device list in the meeting settings.
@@ -381,22 +400,22 @@ pub fn no_devices() -> String {
 }
 
 pub fn no_devices_for(os: Os) -> String {
-    format!("{} no encuentra ninguno", system_subject_for(os))
+    tr!("shell-wording-no-devices", system = system_subject_for(os))
 }
 
 /// The checklist item that teaches search.
 pub fn search_hint() -> &'static str {
     match OS {
-        Os::MacOs => "Buscar con ⌘K",
-        Os::Windows | Os::Linux => "Buscar con Ctrl+K",
+        Os::MacOs => tr_static!("shell-wording-search-hint-macos"),
+        Os::Windows | Os::Linux => tr_static!("shell-wording-search-hint-other"),
     }
 }
 
 /// The task the first-week page seeds about search.
 pub fn search_task() -> &'static str {
     match OS {
-        Os::MacOs => "Probar ⌘K para buscar",
-        Os::Windows | Os::Linux => "Probar Ctrl+K para buscar",
+        Os::MacOs => tr_static!("shell-wording-search-task-macos"),
+        Os::Windows | Os::Linux => tr_static!("shell-wording-search-task-other"),
     }
 }
 
@@ -407,67 +426,66 @@ use crate::quick_unlock::Method;
 /// The method as a title: «Windows Hello», «Touch ID», «Contraseña del Mac», «Llavero del sistema».
 pub fn quick_title(m: Method) -> &'static str {
     match m {
-        Method::WindowsHello => "Windows Hello",
-        Method::TouchId => "Touch ID",
-        Method::MacPassword => "Contraseña del Mac",
-        Method::Keyring => "Llavero del sistema",
+        Method::WindowsHello => tr_static!("shell-wording-quick-title-hello"),
+        Method::TouchId => tr_static!("shell-wording-quick-title-touch-id"),
+        Method::MacPassword => tr_static!("shell-wording-quick-title-mac-password"),
+        Method::Keyring => tr_static!("shell-wording-quick-title-keyring"),
     }
 }
 
 /// The unlock screen's button.
 pub fn quick_button(m: Method) -> &'static str {
     match m {
-        Method::WindowsHello => "Usar Windows Hello",
-        Method::TouchId => "Usar Touch ID",
-        Method::MacPassword => "Usar la contraseña del Mac",
-        Method::Keyring => "Abrir con el llavero",
+        Method::WindowsHello => tr_static!("shell-wording-quick-button-hello"),
+        Method::TouchId => tr_static!("shell-wording-quick-button-touch-id"),
+        Method::MacPassword => tr_static!("shell-wording-quick-button-mac-password"),
+        Method::Keyring => tr_static!("shell-wording-quick-button-keyring"),
     }
 }
 
 /// What the row in Ajustes says when the method is available.
 pub fn quick_detail(m: Method) -> &'static str {
     match m {
-        Method::WindowsHello => "Abre esta libreta con tu huella, tu rostro o tu PIN de Windows. La contraseña sigue funcionando.",
-        Method::TouchId => "Abre esta libreta con Touch ID o con la contraseña de tu Mac. La contraseña de la libreta sigue funcionando.",
-        Method::MacPassword => "Abre esta libreta con la contraseña de tu Mac (este Mac no tiene Touch ID). La contraseña de la libreta sigue funcionando.",
-        Method::Keyring => "Linux no ofrece huella: la libreta se abre con el llavero de tu sesión, sin preguntarte mientras la sesión esté abierta. Un programa que se ejecute con tu usuario podría leer esa llave. La contraseña sigue funcionando.",
+        Method::WindowsHello => tr_static!("shell-wording-quick-detail-hello"),
+        Method::TouchId => tr_static!("shell-wording-quick-detail-touch-id"),
+        Method::MacPassword => tr_static!("shell-wording-quick-detail-mac-password"),
+        Method::Keyring => tr_static!("shell-wording-quick-detail-keyring"),
     }
 }
 
 /// While the system's dialog is open.
 pub fn quick_waiting(m: Method) -> String {
     match m {
-        Method::WindowsHello => "Esperando a Windows Hello…".into(),
-        Method::TouchId | Method::MacPassword => "Esperando a que macOS compruebe que eres tú…".into(),
-        Method::Keyring => "Pidiendo la llave al llavero del sistema…".into(),
+        Method::WindowsHello => tr!("shell-wording-quick-waiting-hello"),
+        Method::TouchId | Method::MacPassword => tr!("shell-wording-quick-waiting-mac"),
+        Method::Keyring => tr!("shell-wording-quick-waiting-keyring"),
     }
 }
 
 #[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
 pub fn quick_no_keyring() -> &'static str {
-    "No hay ningún llavero en marcha (Secret Service: GNOME Keyring, KWallet o KeePassXC). Instala o abre uno para usarlo."
+    tr_static!("shell-wording-quick-no-keyring")
 }
 
 #[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
 pub fn quick_mac_no_password() -> &'static str {
-    "Este Mac no tiene contraseña de inicio de sesión ni Touch ID, así que macOS no puede comprobar que eres tú."
+    tr_static!("shell-wording-quick-mac-no-password")
 }
 
 #[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
 pub fn quick_hello_missing() -> &'static str {
-    "Windows Hello no está configurado en este equipo. Configúralo en Configuración › Cuentas › Opciones de inicio de sesión."
+    tr_static!("shell-wording-quick-hello-missing")
 }
 
 #[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
 pub fn quick_hello_locked() -> &'static str {
-    "Windows Hello está bloqueado por demasiados intentos. Desbloquéalo con tu PIN y vuelve a probar."
+    tr_static!("shell-wording-quick-hello-locked")
 }
 
 #[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
 pub fn quick_hello_error() -> &'static str {
-    "Windows Hello no pudo completar la operación"
+    tr_static!("shell-wording-quick-hello-error")
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -555,6 +573,56 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "use crate::wording for these texts:\n{}", bad.join("\n"));
+    }
+
+    /// The same rule for the translation files: only `shell-wording.ftl` may name the tray, the
+    /// system, its file manager or Ctrl (in either language); everything else asks `crate::wording`.
+    #[test]
+    fn no_ftl_hard_codes_a_system() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../i18n/locales");
+        let mut bad = Vec::new();
+        let mut n = 0;
+        for lang in std::fs::read_dir(&root).unwrap().flatten() {
+            let code = lang.file_name().to_string_lossy().to_string();
+            for e in std::fs::read_dir(lang.path()).unwrap().flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !name.ends_with(".ftl") || name == "shell-wording.ftl" {
+                    continue;
+                }
+                n += 1;
+                let text = std::fs::read_to_string(e.path()).unwrap();
+                for (i, line) in text.lines().enumerate() {
+                    if line.trim_start().starts_with('#') {
+                        continue;
+                    }
+                    let Some((id, value)) = line.split_once(" = ") else { continue };
+                    // Texts about the system itself, not about where Folio lives or which key to press.
+                    const NAMES_THE_SYSTEM: [&str; 1] = ["store-update-apply-wrong-os-installer"];
+                    if !id.starts_with(|c: char| c.is_ascii_lowercase()) || NAMES_THE_SYSTEM.contains(&id) {
+                        continue;
+                    }
+                    let lower = value.to_lowercase();
+                    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).collect();
+                    let hit = value.contains("Windows")
+                        || value.contains("Ctrl")
+                        || (code == "es" && ((lower.contains("bandeja") && !value.contains("Bandeja de entrada")) || value.contains("Explorador")))
+                        || (code == "en" && (words.contains(&"tray") || words.contains(&"finder") || value.contains("Explorer") || lower.contains("menu bar")));
+                    if hit {
+                        bad.push(format!("{code}/{name}:{}: {value}", i + 1));
+                    }
+                }
+            }
+        }
+        assert!(n > 2, "the translation files were found");
+        assert!(bad.is_empty(), "use crate::wording for these texts:\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn english_wording_has_its_own_words() {
+        use folio_i18n::{tr_in, Lang};
+        assert_eq!(tr_in(Lang::En, "shell-wording-tray-macos", None), "the menu bar");
+        assert_eq!(tr_in(Lang::En, "shell-wording-show-folder-macos", None), "Show in Finder");
+        assert_eq!(tr_in(Lang::En, "shell-wording-key-shift", None), "Shift");
     }
 
     /// Not UI text: names the system itself reads.

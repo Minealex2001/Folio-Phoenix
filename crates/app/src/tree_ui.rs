@@ -9,6 +9,7 @@
 //! the pointer, a collapsed row opens after hovering it a moment, and the list scrolls near its edges.
 //! Escape cancels. Every change goes through the writer and ends in a tree reload.
 
+use folio_i18n::tr;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -460,7 +461,7 @@ impl FolioApp {
     pub(crate) fn move_page_to(&mut self, id: String, parent: Option<String>, after: Option<String>, cx: &mut Context<Self>) {
         let Some(w) = self.writer.clone() else { return };
         let (pid, par, aft) = (id.clone(), parent.clone(), after);
-        let rx = w.run_job("mover página", move |s| s.move_page(&pid, par.as_deref(), aft.as_deref()));
+        let rx = w.run_job("move page", move |s| s.move_page(&pid, par.as_deref(), aft.as_deref()));
         self.tree_ui.op = Some(cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
             this.update(cx, |this, cx| match r {
@@ -478,8 +479,8 @@ impl FolioApp {
                     }));
                     this.reload_tree(None, cx);
                 }
-                Ok(Err(e)) => this.toast(format!("No se pudo mover la página: {e}"), ToastTone::Danger, None, cx),
-                Err(_) => this.toast("No se pudo mover la página: tiempo agotado", ToastTone::Danger, None, cx),
+                Ok(Err(e)) => this.toast(tr!("views-tree-err-move", error = e.to_string()), ToastTone::Danger, None, cx),
+                Err(_) => this.toast(tr!("views-tree-err-move-timeout"), ToastTone::Danger, None, cx),
             })
             .ok();
         }));
@@ -585,7 +586,7 @@ impl FolioApp {
         self.scroll_to_row(ix);
         let title = self.rows[ix].title.to_string();
         let field = cx.new(|cx| {
-            let mut f = TextField::plain("tree-rename", "Sin título", cx).compact().max_chars(200);
+            let mut f = TextField::plain("tree-rename", folio_i18n::tr_static!("common-untitled"), cx).compact().max_chars(200);
             f.set_value(&title, cx);
             f.select_all(cx);
             f
@@ -633,7 +634,7 @@ impl FolioApp {
         let Some(w) = self.writer.clone() else { return };
         w.rename(&r.id, &title);
         self.push_directory(cx);
-        let shown = if title.is_empty() { "Sin título" } else { title.as_str() };
+        let shown = if title.is_empty() { folio_i18n::tr_static!("common-untitled") } else { title.as_str() };
         self.tabs.rename(&r.id, shown);
         self.page.update(cx, |p, cx| p.retitle(&r.id, &title, cx));
         self.meet_page_retitled(&r.id, &old, &title, cx);
@@ -665,7 +666,7 @@ impl FolioApp {
     pub(crate) fn new_folder(&mut self, parent: Option<String>, cx: &mut Context<Self>) {
         let Some(w) = self.writer.clone() else { return };
         let par = parent.clone();
-        let rx = w.run_job("nueva carpeta", move |s| s.create_folder(par.as_deref(), "Nueva carpeta"));
+        let rx = w.run_job("new folder", move |s| s.create_folder(par.as_deref(), &folio_i18n::tr!("views-drive-new-folder")));
         self.tree_ui.op = Some(cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
             this.update(cx, |this, cx| match r {
@@ -683,8 +684,8 @@ impl FolioApp {
                     }));
                     this.reload_tree(None, cx);
                 }
-                Ok(Err(e)) => this.toast(format!("No se pudo crear la carpeta: {e}"), ToastTone::Danger, None, cx),
-                Err(_) => this.toast("No se pudo crear la carpeta: tiempo agotado", ToastTone::Danger, None, cx),
+                Ok(Err(e)) => this.toast(tr!("views-tree-err-folder-create", error = e.to_string()), ToastTone::Danger, None, cx),
+                Err(_) => this.toast(tr!("views-tree-err-folder-create-timeout"), ToastTone::Danger, None, cx),
             })
             .ok();
         }));
@@ -695,7 +696,7 @@ impl FolioApp {
     pub(crate) fn set_folder(&mut self, id: &str, folder: bool, cx: &mut Context<Self>) {
         let Some(w) = self.writer.clone() else { return };
         let pid = id.to_string();
-        let rx = w.run_job("carpeta", move |s| s.set_page_field(&pid, "isFolder", Some(serde_json::Value::Bool(folder))));
+        let rx = w.run_job("folder flag", move |s| s.set_page_field(&pid, "isFolder", Some(serde_json::Value::Bool(folder))));
         let id = id.to_string();
         self.tree_ui.op = Some(cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
@@ -721,8 +722,8 @@ impl FolioApp {
                     }));
                     this.reload_tree(None, cx);
                 }
-                Ok(Err(e)) => this.toast(format!("No se pudo cambiar: {e}"), ToastTone::Danger, None, cx),
-                Err(_) => this.toast("No se pudo cambiar: tiempo agotado", ToastTone::Danger, None, cx),
+                Ok(Err(e)) => this.toast(tr!("views-tree-err-change", error = e.to_string()), ToastTone::Danger, None, cx),
+                Err(_) => this.toast(tr!("views-tree-err-change-timeout"), ToastTone::Danger, None, cx),
             })
             .ok();
         }));
@@ -745,7 +746,7 @@ impl FolioApp {
         window.focus(&self.sidebar_focus, cx);
         let (Some(w), Some((id, title))) = (self.writer.clone(), self.trash_target.clone()) else { return };
         let fid = id.clone();
-        let rx = w.run_job("disolver carpeta", move |s| s.dissolve_folder(&fid));
+        let rx = w.run_job("dissolve folder", move |s| s.dissolve_folder(&fid));
         self.tree_ui.op = Some(cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
             this.update(cx, |this, cx| match r {
@@ -757,15 +758,15 @@ impl FolioApp {
                         this.undo_dissolve(folder.clone(), kids.clone(), cx)
                     });
                     this.toast(
-                        format!("Carpeta «{title}» en la papelera; su contenido ha subido un nivel"),
+                        tr!("views-tree-folder-trashed", title = title.as_str()),
                         ToastTone::Neutral,
-                        Some(("Deshacer", undo)),
+                        Some((folio_i18n::tr_static!("common-undo"), undo)),
                         cx,
                     );
                     this.reload_tree(None, cx);
                 }
-                Ok(Err(e)) => this.toast(format!("No se pudo eliminar la carpeta: {e}"), ToastTone::Danger, None, cx),
-                Err(_) => this.toast("No se pudo eliminar la carpeta: tiempo agotado", ToastTone::Danger, None, cx),
+                Ok(Err(e)) => this.toast(tr!("views-tree-err-folder-delete", error = e.to_string()), ToastTone::Danger, None, cx),
+                Err(_) => this.toast(tr!("views-tree-err-folder-delete-timeout"), ToastTone::Danger, None, cx),
             })
             .ok();
         }));
@@ -775,7 +776,7 @@ impl FolioApp {
     fn undo_dissolve(&mut self, folder: String, kids: Vec<String>, cx: &mut Context<Self>) {
         let Some(w) = self.writer.clone() else { return };
         let fid = folder.clone();
-        let rx = w.run_job("deshacer carpeta", move |s| {
+        let rx = w.run_job("undo folder", move |s| {
             s.restore_trashed_page(&fid)?;
             let mut after: Option<String> = None;
             for k in &kids {
@@ -801,8 +802,8 @@ impl FolioApp {
                     }));
                     this.reload_tree(None, cx);
                 }
-                Ok(Err(e)) => this.toast(format!("No se pudo deshacer: {e}"), ToastTone::Danger, None, cx),
-                Err(_) => this.toast("No se pudo deshacer: tiempo agotado", ToastTone::Danger, None, cx),
+                Ok(Err(e)) => this.toast(tr!("views-tree-err-undo", error = e.to_string()), ToastTone::Danger, None, cx),
+                Err(_) => this.toast(tr!("views-tree-err-undo-timeout"), ToastTone::Danger, None, cx),
             })
             .ok();
         }));
@@ -815,7 +816,7 @@ impl FolioApp {
     pub(crate) fn new_section(&mut self, cx: &mut Context<Self>) {
         let Some(w) = self.writer.clone() else { return };
         let first = !self.has_sections() && !self.rows.is_empty();
-        let rx = w.create_section("Nueva sección");
+        let rx = w.create_section(&folio_i18n::tr!("views-tree-new-section"));
         self.tree_ui.op = Some(cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
             this.update(cx, |this, cx| match r {
@@ -830,12 +831,12 @@ impl FolioApp {
                         }
                     }));
                     if first {
-                        this.toast(format!("Lo que ya había está ahora en la sección «{}».", folio_store::FIRST_SECTION), ToastTone::Neutral, None, cx);
+                        this.toast(tr!("views-tree-moved-to-section", name = folio_store::first_section_name()), ToastTone::Neutral, None, cx);
                     }
                     this.reload_tree(None, cx);
                 }
-                Ok(Err(e)) => this.toast(format!("No se pudo crear la sección: {e}"), ToastTone::Danger, None, cx),
-                Err(_) => this.toast("No se pudo crear la sección: tiempo agotado", ToastTone::Danger, None, cx),
+                Ok(Err(e)) => this.toast(tr!("views-tree-err-section-create", error = e.to_string()), ToastTone::Danger, None, cx),
+                Err(_) => this.toast(tr!("views-tree-err-section-create-timeout"), ToastTone::Danger, None, cx),
             })
             .ok();
         }));
@@ -898,7 +899,7 @@ impl FolioApp {
         let rx = match &fate {
             SectionFate::To(to) => w.delete_section(id, Some(to)),
             SectionFate::Trash => w.delete_section(id, None),
-            SectionFate::Loose => w.run_job("quitar sección", move |s| {
+            SectionFate::Loose => w.run_job("remove section", move |s| {
                 s.set_page_field(&sid, "isSection", None)?;
                 let mut after: Option<String> = None;
                 for k in &kids {
@@ -931,18 +932,18 @@ impl FolioApp {
                         }
                         (_, Some(to)) => {
                             this.refresh_trash_count(cx);
-                            this.toast(format!("Sección «{title}» borrada; sus páginas están en «{to}»."), ToastTone::Neutral, None, cx);
+                            this.toast(tr!("views-tree-section-deleted", title = title.as_str(), to = to.as_str()), ToastTone::Neutral, None, cx);
                         }
                         _ => {
                             this.refresh_trash_count(cx);
-                            this.toast(format!("Sección «{title}» borrada; la libreta ya no tiene secciones."), ToastTone::Neutral, None, cx);
+                            this.toast(tr!("views-tree-section-deleted-none", title = title.as_str()), ToastTone::Neutral, None, cx);
                         }
                     }
                     this.screens_dirty(cx);
                     this.reload_tree(None, cx);
                 }
-                Ok(Err(e)) => this.toast(format!("No se pudo borrar la sección: {e}"), ToastTone::Danger, None, cx),
-                Err(_) => this.toast("No se pudo borrar la sección: tiempo agotado", ToastTone::Danger, None, cx),
+                Ok(Err(e)) => this.toast(tr!("views-tree-err-section-delete", error = e.to_string()), ToastTone::Danger, None, cx),
+                Err(_) => this.toast(tr!("views-tree-err-section-delete-timeout"), ToastTone::Danger, None, cx),
             })
             .ok();
         }));
@@ -1035,7 +1036,7 @@ impl FolioApp {
         }
         self.push_directory(cx);
         let pid = id.to_string();
-        let rx = w.run_job("icono", move |s| s.set_page_icon(&pid, emoji.as_deref()).map(|_| ()));
+        let rx = w.run_job("page icon", move |s| s.set_page_icon(&pid, emoji.as_deref()).map(|_| ()));
         let id = id.to_string();
         self.tree_ui.op = Some(cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
@@ -1046,8 +1047,8 @@ impl FolioApp {
                     this.reload_tree(None, cx);
                     this.screens_dirty(cx);
                 }
-                Ok(Err(e)) => this.toast(format!("No se pudo cambiar el icono: {e}"), ToastTone::Danger, None, cx),
-                Err(_) => this.toast("No se pudo cambiar el icono: tiempo agotado", ToastTone::Danger, None, cx),
+                Ok(Err(e)) => this.toast(tr!("views-tree-err-icon", error = e.to_string()), ToastTone::Danger, None, cx),
+                Err(_) => this.toast(tr!("views-tree-err-icon-timeout"), ToastTone::Danger, None, cx),
             })
             .ok();
         }));

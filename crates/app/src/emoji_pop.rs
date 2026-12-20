@@ -5,6 +5,7 @@
 //!
 //! The recent emojis are shared by every host (kept in the app's data folder).
 
+use folio_i18n::tr;
 use folio_ui::emoji::{CATEGORIES, EmojiPicker, cells};
 use folio_ui::overlays::Popover;
 use gpui::prelude::*;
@@ -41,7 +42,7 @@ impl EmojiPop {
     /// A picker that starts on «Recientes» (or the first group when nothing was picked yet), with its
     /// search field focused once the floating layer has taken the focus. `id`: element id (one per host).
     pub(crate) fn new(id: &'static str, has_icon: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::plain("emoji-search", "Buscar emoji…", cx).max_chars(200));
+        let field = cx.new(|cx| TextField::plain("emoji-search", &tr!("editor-blocks-search-emoji"), cx).max_chars(200));
         let sub = cx.subscribe_in(&field, window, |this, f, ev: &FieldEvent, _, cx| {
             let text = f.read(cx).value().to_string();
             this.on_field(ev, text, cx);

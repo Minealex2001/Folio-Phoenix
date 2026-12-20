@@ -56,30 +56,27 @@ impl SettingsView {
 
     pub(crate) fn backups_pane(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let Some(b) = self.bk.clone().filter(|b| b.has_notebook) else {
-            return EmptyState::new(IconName::History, "No hay una libreta abierta")
-                .description("Abre una libreta para ver y crear sus copias de seguridad.")
+            return EmptyState::new(IconName::History, folio_i18n::tr!("data-backup-no-notebook"))
+                .description(folio_i18n::tr!("data-backup-no-notebook-detail"))
                 .into_any_element();
         };
         let p = &b.prefs;
         let muted = |s: String| div().text_size(t.text_sm).text_color(t.text_muted).child(s);
         let mut col = div().flex().flex_col().gap(t.space_6);
-        col = col.child(muted(format!(
-            "Una copia es un solo archivo .foliobackup con toda «{}»: páginas, historial y adjuntos. Si la libreta está cifrada, la copia también lo está.",
-            b.notebook_name
-        )));
+        col = col.child(muted(folio_i18n::tr!("data-backup-intro", name = b.notebook_name.as_str())));
 
         // -- automatic --
         let enabled = Switch::new("set-bk-on", p.enabled)
             .on_change(Self::bind(cx, |_: &mut Self, v: bool, cx| cx.emit(SettingsEvent::Backup(BackupAction::SetEnabled(v)))));
-        let units = Segmented::new("set-bk-unit", UNITS.iter().map(|(l, _)| (SharedString::from(*l), None)).collect(), self.bk_unit)
+        let units = Segmented::new("set-bk-unit", (0..UNITS.len()).map(|i| (SharedString::from(backups::unit_label(i)), None)).collect(), self.bk_unit)
             .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
                 this.bk_unit = i;
                 this.backup_interval_edited(cx);
             }));
         // A row's description is plain text; problems go in red under it.
         let red = |s: String| div().pt(t.space_1).text_size(t.text_sm).text_color(t.danger).child(s);
-        let mut every_row = SettingsRow::new("Frecuencia")
-            .description(format!("Se hace una copia {} si hubo cambios, y también al cerrar o bloquear la libreta. Entre 5 minutos y 30 días.", backups::every_label(p.every_minutes)))
+        let mut every_row = SettingsRow::new(folio_i18n::tr!("data-backup-frequency"))
+            .description(folio_i18n::tr!("data-backup-frequency-detail", every = backups::every_label(p.every_minutes).as_str()))
             .control(div().flex().items_center().gap(t.space_2).child(div().w(px(64.)).child(self.bk_every.clone())).child(units));
         if let Some(e) = self.bk_err {
             every_row = every_row.below(fade_in(red(e.to_string()), replay_id("set-bk-every-err", 0), t));
@@ -89,32 +86,32 @@ impl SettingsView {
             .on_change(Self::bind(cx, |_: &mut Self, v: u32, cx| cx.emit(SettingsEvent::Backup(BackupAction::SetKeep(v)))));
         let folder_text = match &b.folder {
             Some(f) => f.display().to_string(),
-            None => "No se encuentra la carpeta Documentos de este equipo.".into(),
+            None => folio_i18n::tr!("data-backup-no-documents"),
         };
 
         let folder_btns = div()
             .flex()
             .gap(t.space_2)
-            .child(Button::new("set-bk-change", "Cambiar…").sm().on_click(Self::emit_backup(cx, BackupAction::ChangeFolder)))
-            .child(Button::new("set-bk-open", "Abrir carpeta").sm().ghost().icon(IconName::FolderOpen).disabled(!b.folder_ok).on_click(Self::emit_backup(cx, BackupAction::OpenFolder)));
-        let mut folder_row = SettingsRow::new("Carpeta").description(folder_text.clone()).control(folder_btns);
+            .child(Button::new("set-bk-change", folio_i18n::tr!("data-backup-change")).sm().on_click(Self::emit_backup(cx, BackupAction::ChangeFolder)))
+            .child(Button::new("set-bk-open", folio_i18n::tr!("data-backup-open-folder")).sm().ghost().icon(IconName::FolderOpen).disabled(!b.folder_ok).on_click(Self::emit_backup(cx, BackupAction::OpenFolder)));
+        let mut folder_row = SettingsRow::new(folio_i18n::tr!("data-backup-folder")).description(folder_text.clone()).control(folder_btns);
         if !b.folder_ok {
-            folder_row = folder_row.below(red("Esta carpeta no está disponible ahora (¿un disco desconectado?). Las copias fallarán hasta que vuelva o elijas otra.".into()));
+            folder_row = folder_row.below(red(folio_i18n::tr!("data-backup-folder-gone").into()));
         }
         if b.custom_folder {
             folder_row = folder_row.below(
-                div().pt(t.space_1).child(Button::new("set-bk-default", "Usar la carpeta predeterminada").sm().ghost().on_click(Self::emit_backup(cx, BackupAction::DefaultFolder))),
+                div().pt(t.space_1).child(Button::new("set-bk-default", folio_i18n::tr!("data-backup-use-default")).sm().ghost().on_click(Self::emit_backup(cx, BackupAction::DefaultFolder))),
             );
         }
         col = col.child(
-            SettingsSection::new("Copias automáticas").child(
+            SettingsSection::new(folio_i18n::tr!("data-backup-auto-section")).child(
                 SettingsGroup::new()
-                    .row(SettingsRow::new("Hacer copias automáticas").description("Nunca durante una reunión: se espera a que termine.").control(enabled))
+                    .row(SettingsRow::new(folio_i18n::tr!("data-backup-auto")).description(folio_i18n::tr!("data-backup-auto-detail")).control(enabled))
                     .row(every_row)
 
                     .row(
-                        SettingsRow::new("Copias que se guardan")
-                            .description(format!("Se guardan las últimas {} de esta libreta; la más antigua se borra solo después de comprobar la nueva.", p.keep))
+                        SettingsRow::new(folio_i18n::tr!("data-backup-keep"))
+                            .description(folio_i18n::tr!("data-backup-keep-detail", count = p.keep as i64))
                             .control(div().w(px(220.)).child(keep)),
                     )
                     .row(folder_row),
@@ -123,22 +120,22 @@ impl SettingsView {
         // Honest about what a copy next to the notebook protects against.
         col = col.child(
             Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).child(
-                "Una copia en el mismo disco que Folio no te protege si ese disco se estropea o se pierde el equipo. Elige una carpeta en otro disco o una carpeta sincronizada (OneDrive, Dropbox, iCloud…).",
+                folio_i18n::tr!("data-backup-same-disk"),
             ),
         );
 
         // -- now --
         let last = match &p.last {
-            Some(l) => format!("Última copia: {}, {}, en {}", backups::date_time_label(l.ms, b.offset_ms), backups::size_label(l.size), l.path.display()),
-            None => "Todavía no hay ninguna copia de esta libreta.".into(),
+            Some(l) => folio_i18n::tr!("data-backup-last", date = backups::date_time_label(l.ms, b.offset_ms).as_str(), size = backups::size_label(l.size).as_str(), path = l.path.display().to_string().as_str()),
+            None => folio_i18n::tr!("data-backup-none-yet"),
         };
-        let mut now_row = SettingsRow::new("Crear una copia ahora").description(last);
+        let mut now_row = SettingsRow::new(folio_i18n::tr!("data-backup-now-row")).description(last);
         if let (true, Some((ms, msg, _))) = (p.failed(), &p.last_error) {
-            now_row = now_row.below(fade_in(red(format!("La última copia falló ({}): {msg}", backups::date_time_label(*ms, b.offset_ms))), replay_id("set-bk-failed", *ms as usize), t));
+            now_row = now_row.below(fade_in(red(folio_i18n::tr!("data-backup-last-failed", date = backups::date_time_label(*ms, b.offset_ms).as_str(), message = msg.as_str())), replay_id("set-bk-failed", *ms as usize), t));
         }
         match &b.running {
             Some((label, frac)) => {
-                now_row = now_row.control(Button::new("set-bk-cancel", "Cancelar").sm().on_click(Self::emit_backup(cx, BackupAction::Cancel))).below(fade_in(
+                now_row = now_row.control(Button::new("set-bk-cancel", folio_i18n::tr!("common-cancel")).sm().on_click(Self::emit_backup(cx, BackupAction::Cancel))).below(fade_in(
                     div()
                         .w_full()
                         .pt(t.space_2)
@@ -152,11 +149,11 @@ impl SettingsView {
                 ));
             }
             None => {
-                let btn = Button::new("set-bk-now", "Crear copia ahora")
+                let btn = Button::new("set-bk-now", folio_i18n::tr!("data-backup-now-btn"))
                     .primary()
                     .icon(IconName::Download)
                     .disabled(b.meeting_busy)
-                    .tooltip(if b.meeting_busy { "Espera a que termine la reunión" } else { "Copia completa, comprobada al terminar" })
+                    .tooltip(if b.meeting_busy { folio_i18n::tr!("data-backup-wait-meeting") } else { folio_i18n::tr!("data-backup-full-checked") })
                     .on_click(Self::emit_backup(cx, BackupAction::CreateNow));
                 now_row = now_row.control(btn);
             }
@@ -165,48 +162,48 @@ impl SettingsView {
         // -- list --
         let mut list = SettingsGroup::new();
         if b.list.is_empty() {
-            list = list.row(SettingsRow::new("Sin copias").description("Todavía no hay copias de esta libreta en la carpeta elegida."));
+            list = list.row(SettingsRow::new(folio_i18n::tr!("data-backup-empty")).description(folio_i18n::tr!("data-backup-empty-detail")));
         }
         for (i, e) in b.list.iter().enumerate() {
             let m = &e.manifest;
             let mut desc = format!("{} · {}", backups::size_label(e.size), e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
             if m.encrypted {
-                desc.push_str(" · cifrada");
+                desc.push_str(&format!(" · {}", folio_i18n::tr!("data-backup-encrypted-tag")));
             }
             list = list.row(
                 SettingsRow::new(backups::date_time_label(m.created_ms, b.offset_ms))
                     .description(desc)
-                    .control(Button::new(("set-bk-restore", i), "Restaurar…").sm().on_click(Self::emit_backup(cx, BackupAction::Restore(e.path.clone())))),
+                    .control(Button::new(("set-bk-restore", i), folio_i18n::tr!("data-backup-restore")).sm().on_click(Self::emit_backup(cx, BackupAction::Restore(e.path.clone())))),
             );
         }
         list = list.row(
-            SettingsRow::new("Restaurar desde un archivo")
-                .description("Cualquier copia .foliobackup, de esta u otra libreta. Siempre se crea una libreta nueva; no se sobrescribe nada.")
-                .control(Button::new("set-bk-file", "Restaurar desde un archivo…").sm().icon(IconName::Upload).on_click(Self::emit_backup(cx, BackupAction::RestoreFromFile))),
+            SettingsRow::new(folio_i18n::tr!("data-backup-from-file"))
+                .description(folio_i18n::tr!("data-backup-from-file-detail"))
+                .control(Button::new("set-bk-file", folio_i18n::tr!("data-backup-from-file-btn")).sm().icon(IconName::Upload).on_click(Self::emit_backup(cx, BackupAction::RestoreFromFile))),
         );
         col = col
-            .child(SettingsSection::new("Ahora").child(SettingsGroup::new().row(now_row)))
-            .child(SettingsSection::new("Copias de esta libreta").child(fade_in(div().w_full().child(list), replay_id("set-bk-list", b.list.len()), t)));
+            .child(SettingsSection::new(folio_i18n::tr!("data-backup-now-section")).child(SettingsGroup::new().row(now_row)))
+            .child(SettingsSection::new(folio_i18n::tr!("data-backup-list-section")).child(fade_in(div().w_full().child(list), replay_id("set-bk-list", b.list.len()), t)));
 
         // -- delete --
         col = col.child(
-            SettingsSection::new("Zona de peligro").child(
+            SettingsSection::new(folio_i18n::tr!("data-backup-danger")).child(
                 SettingsGroup::new()
                     .danger(true)
                     .row(
-                        SettingsRow::new("Papelera de libretas")
-                            .description(format!("Las libretas eliminadas se guardan {} días y luego se borran solas.", crate::notebooks::TRASH_DAYS))
-                            .control(Button::new("set-bk-trash", "Abrir papelera").sm().icon(IconName::Trash2).on_click(Self::emit_backup(cx, BackupAction::OpenTrash))),
+                        SettingsRow::new(folio_i18n::tr!("data-backup-trash"))
+                            .description(folio_i18n::tr!("data-backup-trash-detail", days = crate::notebooks::TRASH_DAYS as i64))
+                            .control(Button::new("set-bk-trash", folio_i18n::tr!("data-backup-open-trash")).sm().icon(IconName::Trash2).on_click(Self::emit_backup(cx, BackupAction::OpenTrash))),
                     )
                     .row(
-                        SettingsRow::new("Eliminar esta libreta")
+                        SettingsRow::new(folio_i18n::tr!("data-backup-delete-row"))
                             .danger(true)
-                            .description("Va a la papelera de libretas; puedes restaurarla durante 30 días.")
-                            .control(Button::new("set-bk-delete", "Eliminar libreta…").sm().danger().disabled(b.meeting_busy).on_click(Self::emit_backup(cx, BackupAction::DeleteNotebook))),
+                            .description(folio_i18n::tr!("data-backup-delete-row-detail"))
+                            .control(Button::new("set-bk-delete", folio_i18n::tr!("data-backup-delete-btn")).sm().danger().disabled(b.meeting_busy).on_click(Self::emit_backup(cx, BackupAction::DeleteNotebook))),
                     ),
             ),
         );
-        SettingsSection::new("Copias de seguridad").child(col).into_any_element()
+        SettingsSection::new(folio_i18n::tr!("data-backup-section")).child(col).into_any_element()
     }
 }
 
@@ -234,14 +231,14 @@ impl FolioApp {
         }
         if let Some(j) = &self.bk.job {
             let pct = (j.prog.fraction() * 100.).round() as u32;
-            let item = StatusItem::new(format!("Copia de seguridad {pct} %")).icon(IconName::LoaderCircle).spin(true).on_click(open(cx));
+            let item = StatusItem::new(folio_i18n::tr!("data-backup-status-running", pct = pct)).icon(IconName::LoaderCircle).spin(true).on_click(open(cx));
             out.push(fade_in(div().child(item), replay_id("bk-status-run", 0), t).into_any_element());
         } else if let Some((_, p)) = &self.bk.prefs {
             if p.failed() && p.last_error.as_ref().is_some_and(|e| e.2) {
-                let item = StatusItem::new("La última copia falló").icon(IconName::CircleAlert).color(t.danger).on_click(open(cx));
+                let item = StatusItem::new(folio_i18n::tr!("data-backup-status-failed")).icon(IconName::CircleAlert).color(t.danger).on_click(open(cx));
                 out.push(fade_in(div().child(item), replay_id("bk-status-fail", 0), t).into_any_element());
             } else if p.enabled && !self.bk.folder_ok {
-                let item = StatusItem::new("Carpeta de copias no disponible").icon(IconName::TriangleAlert).color(t.warning).on_click(open(cx));
+                let item = StatusItem::new(folio_i18n::tr!("data-backup-status-folder")).icon(IconName::TriangleAlert).color(t.warning).on_click(open(cx));
                 out.push(fade_in(div().child(item), replay_id("bk-status-folder", 0), t).into_any_element());
             }
         }
@@ -259,16 +256,16 @@ impl FolioApp {
             .gap(t.space_3)
             .max_w(px(520.))
             .child(Icon::new(IconName::TriangleAlert).size(t.icon_xl).color(t.danger))
-            .child(div().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("No se pudo abrir la libreta"))
+            .child(div().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr!("data-backup-open-error")))
             .child(div().text_size(t.text_sm).text_color(t.text_muted).text_center().child(err))
             .child(
                 div()
                     .flex()
                     .gap(t.space_2)
                     .pt(t.space_2)
-                    .child(Button::new("err-restore", "Restaurar desde una copia…").primary().icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| this.pick_backup_file(cx))))
-                    .child(Button::new("err-trash", "Papelera de libretas").icon(IconName::Trash2).on_click(cx.listener(|this, _, _, cx| this.open_notebook_trash(cx))))
-                    .child(Button::new("err-new", "Nueva libreta").ghost().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.show_onboarding(false, cx)))),
+                    .child(Button::new("err-restore", folio_i18n::tr!("data-backup-err-restore")).primary().icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| this.pick_backup_file(cx))))
+                    .child(Button::new("err-trash", folio_i18n::tr!("data-backup-trash")).icon(IconName::Trash2).on_click(cx.listener(|this, _, _, cx| this.open_notebook_trash(cx))))
+                    .child(Button::new("err-new", folio_i18n::tr!("data-backup-err-new")).ghost().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.show_onboarding(false, cx)))),
             );
         Some(fade_in(div().flex_1().min_h_0().flex().items_center().justify_center().p(t.space_6).child(body), replay_id("open-error", 0), &t).into_any_element())
     }
@@ -287,11 +284,11 @@ impl FolioApp {
         if self.bk.purge_presence.mounted() {
             let name = self.bk.purge_target.as_ref().map(|t| t.name.clone()).unwrap_or_default();
             let d = ConfirmDialog::new(
-                format!("¿Eliminar «{name}» definitivamente?"),
-                "Se borrarán de este equipo la libreta, sus páginas y sus adjuntos. No se puede deshacer.",
+                folio_i18n::tr!("data-backup-purge-title", name = name.as_str()),
+                folio_i18n::tr!("data-backup-purge-detail"),
             )
-            .confirm_label("Eliminar definitivamente")
-            .cancel_label("Cancelar")
+            .confirm_label(folio_i18n::tr!("data-backup-purge-confirm"))
+            .cancel_label(folio_i18n::tr!("common-cancel"))
             .danger(true)
             .leaving(!self.bk.purge_presence.is_open())
             .epoch(self.bk.purge_presence.epoch())
@@ -302,11 +299,11 @@ impl FolioApp {
         if self.bk.delete_presence.mounted() {
             let name = self.bk.delete_target.as_ref().map(|t| t.1.clone()).unwrap_or_default();
             let d = ConfirmDialog::new(
-                format!("¿Eliminar «{name}»?"),
-                format!("Se moverá a la papelera de libretas. Podrás restaurarla durante {} días; después se borrará sola.", crate::notebooks::TRASH_DAYS),
+                folio_i18n::tr!("data-backup-delete-title", name = name.as_str()),
+                folio_i18n::tr!("data-backup-delete-detail", days = crate::notebooks::TRASH_DAYS as i64),
             )
-            .confirm_label("Mover a la papelera")
-            .cancel_label("Cancelar")
+            .confirm_label(folio_i18n::tr!("data-backup-move-trash"))
+            .cancel_label(folio_i18n::tr!("common-cancel"))
             .danger(true)
             .leaving(!self.bk.delete_presence.is_open())
             .epoch(self.bk.delete_presence.epoch())
@@ -321,11 +318,11 @@ impl FolioApp {
         let flow = self.bk.restore.as_ref()?;
         let t = tokens(cx).clone();
         let file = flow.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let fact = |k: &str, v: String| {
+        let fact = |k: String, v: String| {
             div()
                 .flex()
                 .gap(t.space_3)
-                .child(div().w(px(130.)).flex_none().text_color(t.text_muted).child(k.to_string()))
+                .child(div().w(px(130.)).flex_none().text_color(t.text_muted).child(k))
                 .child(div().flex_1().min_w_0().text_color(t.text_strong).child(v))
         };
         let progress = |frac: f32, label: String| {
@@ -340,49 +337,49 @@ impl FolioApp {
         let (step_ix, dialog) = match &flow.step {
             RestoreStep::Checking => (
                 0,
-                Dialog::new("Comprobando la copia…")
+                Dialog::new(folio_i18n::tr!("data-backup-checking-title"))
                     .icon(IconName::ShieldCheck, false)
                     .subtitle(file)
-                    .child(progress(flow.prog.fraction(), format!("Se comprueba cada archivo antes de tocar nada. {pct} %")))
-                    .action(Button::new("rs-cancel", "Cancelar").on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx)))),
+                    .child(progress(flow.prog.fraction(), folio_i18n::tr!("data-backup-checking-detail", pct = pct)))
+                    .action(Button::new("rs-cancel", folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx)))),
             ),
             RestoreStep::Confirm { manifest, size, new_name } => (
                 1,
-                Dialog::new("¿Restaurar esta copia?")
+                Dialog::new(folio_i18n::tr!("data-backup-confirm-title"))
                     .icon(IconName::Upload, false)
-                    .subtitle("La copia está completa. Se creará una libreta nueva; no se sobrescribe ninguna.")
-                    .child(fact("Libreta", manifest.notebook_name.clone()))
-                    .child(fact("Copia del", backups::date_time_label(manifest.created_ms, crate::clock::Clock::now().offset_ms)))
-                    .child(fact("Tamaño", backups::size_label(*size)))
-                    .child(fact("Cifrada", if manifest.encrypted { "Sí: al abrirla pedirá la contraseña que tenía entonces".into() } else { "No".into() }))
-                    .child(fact("Libreta nueva", format!("«{new_name}»")))
-                    .action(Button::new("rs-no", "Cancelar").on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx))))
-                    .action(Button::new("rs-go", "Restaurar como libreta nueva").primary().on_click(cx.listener(|this, _, _, cx| this.confirm_restore(cx)))),
+                    .subtitle(folio_i18n::tr!("data-backup-confirm-sub"))
+                    .child(fact(folio_i18n::tr!("data-backup-fact-notebook"), manifest.notebook_name.clone()))
+                    .child(fact(folio_i18n::tr!("data-backup-fact-date"), backups::date_time_label(manifest.created_ms, crate::clock::Clock::now().offset_ms)))
+                    .child(fact(folio_i18n::tr!("data-backup-fact-size"), backups::size_label(*size)))
+                    .child(fact(folio_i18n::tr!("data-backup-fact-encrypted"), if manifest.encrypted { folio_i18n::tr!("data-backup-fact-encrypted-yes") } else { folio_i18n::tr!("common-no") }))
+                    .child(fact(folio_i18n::tr!("data-backup-fact-new"), format!("“{new_name}”")))
+                    .action(Button::new("rs-no", folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx))))
+                    .action(Button::new("rs-go", folio_i18n::tr!("data-backup-restore-as-new")).primary().on_click(cx.listener(|this, _, _, cx| this.confirm_restore(cx)))),
             ),
             RestoreStep::Restoring { new_name } => (
                 2,
-                Dialog::new("Restaurando…")
+                Dialog::new(folio_i18n::tr!("data-backup-restoring"))
                     .icon(IconName::Upload, false)
-                    .subtitle(format!("«{new_name}»"))
+                    .subtitle(format!("“{new_name}”"))
                     .child(progress(flow.prog.fraction(), format!("{pct} %")))
-                    .action(Button::new("rs-cancel2", "Cancelar").on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx)))),
+                    .action(Button::new("rs-cancel2", folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx)))),
             ),
             RestoreStep::Done { info, encrypted } => (
                 3,
-                Dialog::new("Copia restaurada")
+                Dialog::new(folio_i18n::tr!("data-backup-restored-title"))
                     .icon(IconName::CircleCheck, false)
-                    .subtitle(format!("«{}» ya está entre tus libretas.", info.name))
-                    .children(encrypted.then(|| div().child("Está cifrada: al abrirla te pedirá la contraseña que tenía cuando se hizo la copia.")))
-                    .action(Button::new("rs-later", "Ahora no").on_click(cx.listener(|this, _, _, cx| this.close_restore(cx))))
-                    .action(Button::new("rs-open", "Abrirla ahora").primary().on_click(cx.listener(|this, _, _, cx| this.open_restored(cx)))),
+                    .subtitle(folio_i18n::tr!("data-backup-restored-subtitle", name = info.name.as_str()))
+                    .children(encrypted.then(|| div().child(folio_i18n::tr!("data-backup-restored-encrypted"))))
+                    .action(Button::new("rs-later", folio_i18n::tr!("data-backup-not-now")).on_click(cx.listener(|this, _, _, cx| this.close_restore(cx))))
+                    .action(Button::new("rs-open", folio_i18n::tr!("data-backup-open-now")).primary().on_click(cx.listener(|this, _, _, cx| this.open_restored(cx)))),
             ),
             RestoreStep::Failed(msg) => (
                 4,
-                Dialog::new("No se puede restaurar")
+                Dialog::new(folio_i18n::tr!("data-backup-cannot-restore"))
                     .icon(IconName::CircleAlert, true)
                     .subtitle(file)
                     .child(div().child(msg.clone()))
-                    .action(Button::new("rs-close", "Cerrar").primary().on_click(cx.listener(|this, _, _, cx| this.close_restore(cx)))),
+                    .action(Button::new("rs-close", folio_i18n::tr!("common-close")).primary().on_click(cx.listener(|this, _, _, cx| this.close_restore(cx)))),
             ),
         };
         let dialog = dialog
@@ -397,7 +394,7 @@ impl FolioApp {
         let offset = crate::clock::Clock::now().offset_ms;
         let mut list = div().id("nb-trash-list").flex().flex_col().gap(t.space_1).max_h(px(360.)).overflow_y_scroll();
         if self.bk.trash.is_empty() {
-            list = list.child(div().py(t.space_4).text_color(t.text_muted).child("La papelera está vacía."));
+            list = list.child(div().py(t.space_4).text_color(t.text_muted).child(folio_i18n::tr!("data-backup-trash-empty")));
         }
         for (i, n) in self.bk.trash.iter().enumerate() {
             let (a, b) = (n.id.clone(), n.id.clone());
@@ -418,25 +415,21 @@ impl FolioApp {
                         .flex_1()
                         .min_w_0()
                         .child(div().text_color(t.text_strong).child(n.name.clone()))
-                        .child(div().text_size(t.text_xs).text_color(t.text_muted).child(format!(
-                            "Eliminada el {} · se borrará el {}",
-                            backups::date_time_label(n.trashed_ms as i64, offset),
-                            backups::date_time_label(n.purge_at_ms() as i64, offset)
-                        ))),
+                        .child(div().text_size(t.text_xs).text_color(t.text_muted).child(folio_i18n::tr!("data-backup-trash-row", deleted = backups::date_time_label(n.trashed_ms as i64, offset).as_str(), purge = backups::date_time_label(n.purge_at_ms() as i64, offset).as_str()))),
                 )
-                .child(Button::new(("nbt-restore", i), "Restaurar").sm().on_click(cx.listener(move |this, _, _, cx| this.restore_trashed(&a, cx))))
-                .child(Button::new(("nbt-purge", i), "Eliminar definitivamente").sm().ghost().danger().on_click(cx.listener(move |this, _, _, cx| this.ask_purge(&b, cx))));
+                .child(Button::new(("nbt-restore", i), folio_i18n::tr!("data-backup-restore-short")).sm().on_click(cx.listener(move |this, _, _, cx| this.restore_trashed(&a, cx))))
+                .child(Button::new(("nbt-purge", i), folio_i18n::tr!("data-backup-purge-confirm")).sm().ghost().danger().on_click(cx.listener(move |this, _, _, cx| this.ask_purge(&b, cx))));
             list = list.child(fade_in(row, replay_id(SharedString::from(format!("nbt-row-{}", n.id)), self.bk.trash.len()), &t));
         }
-        let d = Dialog::new("Papelera de libretas")
+        let d = Dialog::new(folio_i18n::tr!("data-backup-trash"))
             .icon(IconName::Trash2, false)
-            .subtitle(format!("Las libretas eliminadas se guardan aquí {} días; después se borran solas.", crate::notebooks::TRASH_DAYS))
+            .subtitle(folio_i18n::tr!("data-backup-trash-subtitle", days = crate::notebooks::TRASH_DAYS as i64))
             .width(px(620.))
             .leaving(!self.bk.trash_presence.is_open())
             .epoch(self.bk.trash_presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.close_notebook_trash(cx)))
             .child(list)
-            .action(Button::new("nbt-close", "Cerrar").on_click(cx.listener(|this, _, _, cx| this.close_notebook_trash(cx))));
+            .action(Button::new("nbt-close", folio_i18n::tr!("common-close")).on_click(cx.listener(|this, _, _, cx| this.close_notebook_trash(cx))));
         full(d)
     }
 }

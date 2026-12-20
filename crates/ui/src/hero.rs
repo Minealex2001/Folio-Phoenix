@@ -55,10 +55,10 @@ impl Scene {
     /// Name shown to the user.
     pub fn label(self) -> &'static str {
         match self {
-            Scene::Hills => "Colinas",
-            Scene::Mountains => "Montañas",
-            Scene::Sea => "Mar",
-            Scene::Dunes => "Dunas",
+            Scene::Hills => folio_i18n::tr_static!("ui-scene-hills"),
+            Scene::Mountains => folio_i18n::tr_static!("ui-scene-mountains"),
+            Scene::Sea => folio_i18n::tr_static!("ui-scene-sea"),
+            Scene::Dunes => folio_i18n::tr_static!("ui-scene-dunes"),
         }
     }
     /// Name in the settings file.
@@ -100,12 +100,12 @@ impl Tint {
     /// Name shown to the user.
     pub fn label(self) -> &'static str {
         match self {
-            Tint::Accent => "Acento",
-            Tint::Hour => "Según la hora",
-            Tint::Forest => "Bosque",
-            Tint::Coast => "Costa",
-            Tint::Ember => "Brasa",
-            Tint::Lavender => "Lavanda",
+            Tint::Accent => folio_i18n::tr_static!("ui-tint-accent"),
+            Tint::Hour => folio_i18n::tr_static!("ui-tint-hour"),
+            Tint::Forest => folio_i18n::tr_static!("ui-tint-forest"),
+            Tint::Coast => folio_i18n::tr_static!("ui-tint-coast"),
+            Tint::Ember => folio_i18n::tr_static!("ui-tint-ember"),
+            Tint::Lavender => folio_i18n::tr_static!("ui-tint-lavender"),
         }
     }
     /// Name in the settings file.

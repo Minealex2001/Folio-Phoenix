@@ -4,6 +4,7 @@
 //! Notion's `<aside>` callouts (text only, tags dropped); any other HTML block is kept as a code
 //! block so nothing is lost and nothing runs.
 
+use folio_i18n::tr;
 use folio_core::{Block, Highlight, Marks, Span};
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use serde_json::{Map, Value};
@@ -574,7 +575,7 @@ impl Builder<'_> {
             return;
         }
         self.flush();
-        self.notes.add("HTML conservado como bloque de código (no se interpreta)", None);
+        self.notes.add(&tr!("store-import-note-html"), None);
         let mut extra = Map::new();
         extra.insert("codeLanguage".into(), Value::String("html".into()));
         self.push_block(Block { id: String::new(), kind: "code".into(), text: t.to_string(), depth: self.depth(), checked: None, extra });
@@ -617,7 +618,7 @@ impl Builder<'_> {
                         _ => "code",
                     };
                     if matches!(low.as_str(), "dataview" | "dataviewjs") {
-                        self.notes.add("Consultas de Dataview: quedan como bloque de código (Folio no las ejecuta)", None);
+                        self.notes.add(&tr!("store-import-note-dataview"), None);
                     }
                     let mut extra = Map::new();
                     if kind == "code" {
@@ -683,7 +684,7 @@ impl Builder<'_> {
                 self.merge_into = None;
                 let (k, approx) = level(l);
                 if approx {
-                    self.notes.add("Encabezados de nivel 4 a 6 pasados a nivel 3", None);
+                    self.notes.add(&tr!("store-import-note-headings"), None);
                 }
                 self.cur = Some(Cur { kind: k.into(), spans: Vec::new(), checked: None, depth: self.depth(), extra: Map::new(), assets: Vec::new(), item: false });
             }
@@ -746,7 +747,7 @@ impl Builder<'_> {
                 let wiki = matches!(link_type, LinkType::WikiLink { .. });
                 let t = self.r.resolve(&dest_url, wiki);
                 match &t {
-                    Target::Drop => self.notes.add("Enlaces no seguidos (fuera de la carpeta, inexistentes o no seguros)", Some(&dest_url)),
+                    Target::Drop => self.notes.add(&tr!("store-import-note-links-dropped"), Some(&dest_url)),
                     Target::Missing(why) => self.notes.add(why, Some(&dest_url)),
                     _ => {}
                 }
@@ -768,7 +769,7 @@ impl Builder<'_> {
                 self.embed = if wiki { self.r.embed(&dest_url) } else { None };
                 let t = if self.embed.is_some() { Target::Drop } else { self.r.resolve(&dest_url, wiki) };
                 if matches!(t, Target::Drop | Target::Missing(_)) && self.embed.is_none() {
-                    self.notes.add("Imágenes no encontradas o fuera de la carpeta", Some(&dest_url));
+                    self.notes.add(&tr!("store-import-note-images-missing"), Some(&dest_url));
                 }
                 self.image = Some((t, String::new()));
             }
@@ -827,11 +828,12 @@ impl Builder<'_> {
                         self.push_block(Block { id: String::new(), kind: "pageEmbed".into(), text: embed_json(&e), depth: self.depth(), checked: None, extra: Map::new() });
                     } else {
                         // Inside a sentence, a quote or a callout there is no room for a page: a link.
-                        self.notes.add("Páginas incrustadas dentro de un texto: pasadas a enlace a la página", None);
+                        self.notes.add(&tr!("store-import-note-inline-embeds"), None);
                         match e {
                             Embed::Page { id, .. } => {
                                 self.link.push(Some(format!("folio://open/{id}")));
-                                self.push_text(if alt.is_empty() { "Página" } else { &alt }, false);
+                                let shown = if alt.is_empty() { tr!("store-import-page") } else { alt.to_string() };
+                                self.push_text(&shown, false);
                                 self.link.pop();
                             }
                             Embed::Missing(n) => self.push_text(&n, false),
@@ -861,7 +863,7 @@ impl Builder<'_> {
                         self.push_block(Block { id: String::new(), kind: "image".into(), text, depth: self.depth(), checked: None, extra });
                     }
                     Target::Page(id) => {
-                        let label = if alt.is_empty() { "Página".to_string() } else { alt };
+                        let label = if alt.is_empty() { tr!("store-import-page") } else { alt };
                         self.link.push(Some(format!("folio://open/{id}")));
                         self.push_text(&label, false);
                         self.link.pop();

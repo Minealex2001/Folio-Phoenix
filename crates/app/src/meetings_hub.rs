@@ -53,7 +53,7 @@ impl Entry {
     /// The name shown: the meeting's own title, else the page's.
     pub fn title(&self) -> String {
         self.meeting.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| {
-            if self.page_title.trim().is_empty() { "Reunión sin título".into() } else { self.page_title.clone() }
+            if self.page_title.trim().is_empty() { folio_i18n::tr!("meet-hub-untitled") } else { self.page_title.clone() }
         })
     }
 }
@@ -67,20 +67,22 @@ pub struct Section {
 
 /// Which section a day belongs to, relative to `today` (days since the epoch).
 pub fn section_of(day: Option<i64>, today: i64) -> Section {
-    let Some(day) = day else { return Section { order: i64::MIN, label: "Sin fecha".into() } };
+    let Some(day) = day else { return Section { order: i64::MIN, label: folio_i18n::tr!("meet-hub-no-date") } };
     let monday = today - weekday(today) as i64;
     let (label, order) = if day == today {
-        ("Hoy".to_string(), 1_000_000_000)
+        (folio_i18n::tr!("common-today"), 1_000_000_000)
     } else if day == today - 1 {
-        ("Ayer".to_string(), 999_999_999)
+        (folio_i18n::tr!("common-yesterday"), 999_999_999)
     } else if day >= monday && day < today {
-        ("Esta semana".to_string(), 999_999_998)
+        (folio_i18n::tr!("meet-hub-this-week"), 999_999_998)
     } else if day > today {
-        ("Próximas".to_string(), 1_000_000_001)
+        (folio_i18n::tr!("meet-hub-upcoming"), 1_000_000_001)
     } else {
         let (y, m, _) = folio_store::queries::civil_from_days(day);
-        const MONTHS: [&str; 12] = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
-        (format!("{} {y}", MONTHS[m as usize - 1]), y * 12 + m as i64)
+        let month = folio_i18n::tr(&format!("common-month-{m}"));
+        let mut chars = month.chars();
+        let month: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+        (folio_i18n::tr!("meet-hub-month-year", month = month.as_str(), year = y), y * 12 + m as i64)
     };
     Section { order, label }
 }
@@ -180,7 +182,7 @@ impl EventEmitter<HubEvent> for MeetingsHub {}
 
 impl MeetingsHub {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextField::plain("meetings-search", "Buscar en títulos, resúmenes y transcripciones…", cx).icon(IconName::Search).max_chars(200));
+        let search = cx.new(|cx| TextField::plain("meetings-search", &folio_i18n::tr!("meet-hub-search-placeholder"), cx).icon(IconName::Search).max_chars(200));
         let sub = cx.subscribe(&search, |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Changed => {
                 this.filter.query = f.read(cx).value().to_string();
@@ -295,7 +297,7 @@ impl MeetingsHub {
         v
     }
 
-    fn pill(&self, id: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> AnyElement {
+    fn pill(&self, id: &'static str, label: String, on: bool, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> AnyElement {
         let t = tokens(cx);
         let (bg, fg) = if on { (t.accent_soft, t.text_strong) } else { (t.chip, t.text_secondary) };
         let hover = t.surface_hover;
@@ -412,18 +414,18 @@ impl MeetingsHub {
                     cx.emit(ev.clone());
                 }))
         };
-        col = col.child(item("row-rename", "Cambiar el nombre", IconName::Pencil, false, HubEvent::Rename { page_id: page_id.clone() }, cx));
+        col = col.child(item("row-rename", folio_i18n::tr_static!("meet-hub-rename"), IconName::Pencil, false, HubEvent::Rename { page_id: page_id.clone() }, cx));
         if has_audio {
-            col = col.child(item("row-del-audio", "Borrar solo el audio…", IconName::VolumeX, false, HubEvent::Delete { page_id: page_id.clone(), audio_only: true }, cx));
+            col = col.child(item("row-del-audio", folio_i18n::tr_static!("meet-hub-delete-audio"), IconName::VolumeX, false, HubEvent::Delete { page_id: page_id.clone(), audio_only: true }, cx));
         }
         col = col.child(div().h(px(1.)).my(t.space_1).bg(t.border_subtle));
-        col = col.child(item("row-del", "Borrar la reunión…", IconName::Trash2, true, HubEvent::Delete { page_id, audio_only: false }, cx));
+        col = col.child(item("row-del", folio_i18n::tr_static!("meet-hub-delete"), IconName::Trash2, true, HubEvent::Delete { page_id, audio_only: false }, cx));
         col.into_any_element()
     }
 
     fn choices_menu(&self, kind: &'static str, items: Vec<String>, current: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
-        let none_label = if kind == "person" { "Cualquier persona" } else { "Cualquier etiqueta" };
+        let none_label = if kind == "person" { folio_i18n::tr!("meet-hub-any-person") } else { folio_i18n::tr!("meet-hub-any-tag") };
         let mut col = div()
             .id(SharedString::from(format!("menu-{kind}")))
             .min_w(px(190.))
@@ -497,7 +499,7 @@ impl MeetingsHub {
                             .text_size(t.text_sm)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(StatusDot::new(Tone::Danger).pulsing(!l.paused))
-                            .child(if l.paused { "En pausa" } else { "En curso" }),
+                            .child(if l.paused { folio_i18n::tr!("meet-hub-paused") } else { folio_i18n::tr!("meet-hub-live") }),
                     )
                     .child(div().font_family(t.mono.clone()).text_size(t.text_xs).text_color(danger).child(SharedString::from(clock(l.elapsed_ms)))),
             )
@@ -513,22 +515,21 @@ impl MeetingsHub {
                         div()
                             .text_size(t.text_sm)
                             .text_color(t.text_muted)
-                            .child(SharedString::from(format!(
-                                "Grabando en este equipo · {} {}{}",
-                                l.bookmarks,
-                                if l.bookmarks == 1 { "marcador" } else { "marcadores" },
-                                match (l.mic_muted, l.system_muted) {
-                                    (true, true) => " · micrófono y audio del sistema silenciados",
-                                    (true, false) => " · micrófono silenciado",
-                                    (false, true) => " · audio del sistema silenciado",
-                                    _ => "",
+                            .child(SharedString::from(folio_i18n::tr!(
+                                "meet-hub-recording",
+                                count = l.bookmarks as i64,
+                                muted = match (l.mic_muted, l.system_muted) {
+                                    (true, true) => format!(" · {}", folio_i18n::tr!("meet-hub-muted-both")),
+                                    (true, false) => format!(" · {}", folio_i18n::tr!("meet-hub-muted-mic")),
+                                    (false, true) => format!(" · {}", folio_i18n::tr!("meet-hub-muted-system")),
+                                    _ => String::new(),
                                 }
                             ))),
                     ),
             )
             // at rest while paused: the engine's last level would otherwise stay lit
             .child(crate::meetings_ui::level_bars(t, if l.paused { 0. } else { l.level }, 26, Tone::Danger, px(22.)))
-            .child(Button::new("hub-open-live", "Abrir la reunión").outline().sm().icon(IconName::ArrowRight).on_click(cx.listener(|_, _, _, cx| cx.emit(HubEvent::OpenLive))))
+            .child(Button::new("hub-open-live", folio_i18n::tr!("meet-hub-open-live")).outline().sm().icon(IconName::ArrowRight).on_click(cx.listener(|_, _, _, cx| cx.emit(HubEvent::OpenLive))))
             .into_any_element()
     }
 
@@ -579,19 +580,19 @@ impl MeetingsHub {
                         let pct = shares.get(k).map(|x| (x.1 * 100.).round() as i32).unwrap_or(0);
                         crate::meetings_ui::speaker_chip(t, s, colors[k]).child(div().text_color(t.text_faint).child(SharedString::from(format!("{pct} %"))))
                     }))
-                    .when(speakers.len() > 4, |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(format!("y {} más", speakers.len() - 4)))))
+                    .when(speakers.len() > 4, |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(folio_i18n::tr!("meet-hub-more-speakers", n = (speakers.len() - 4) as i64)))))
                     .children(m.tags.iter().map(|g| Chip::new(format!("#{g}")))),
             );
         }
         if !line.is_empty() {
             col = col.child(div().text_size(t.text_md).text_color(t.text_secondary).line_height(t.text_md * t.line_relaxed).max_h(t.text_md * t.line_relaxed * 2.).overflow_hidden().child(SharedString::from(line)));
         } else if !m.transcription_enabled {
-            col = col.child(div().text_size(t.text_sm).text_color(t.text_faint).child("Solo audio: sin transcripción."));
+            col = col.child(div().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr!("meet-hub-audio-only")));
         } else if m.segments.is_empty() {
             let (text, color) = match self.state_of(e) {
-                RecState::Recording => ("Grabándose ahora.", t.danger_text),
-                RecState::Interrupted => ("Grabación interrumpida: no llegó a guardarse.", t.warning),
-                RecState::Done => ("Todavía no hay transcripción.", t.text_faint),
+                RecState::Recording => (folio_i18n::tr!("meet-hub-rec-now"), t.danger_text),
+                RecState::Interrupted => (folio_i18n::tr!("meet-hub-rec-interrupted"), t.warning),
+                RecState::Done => (folio_i18n::tr!("meet-hub-no-transcript"), t.text_faint),
             };
             col = col.child(div().text_size(t.text_sm).text_color(color).child(text));
         }
@@ -626,7 +627,7 @@ impl MeetingsHub {
             );
         }
         if hits.len() > 3 {
-            col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(format!("{} coincidencias más en la transcripción", hits.len() - 3))));
+            col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(folio_i18n::tr!("meet-hub-more-hits", n = (hits.len() - 3) as i64))));
         }
 
         // Wide: a column of its own on the right. Narrow: a line under the title, so the title keeps the width.
@@ -694,7 +695,7 @@ impl MeetingsHub {
                     .rounded(t.radius_sm)
                     .cursor_pointer()
                     .hover(move |s| s.bg(t.surface_raised_hover))
-                    .tooltip(folio_ui::primitives::Tooltip::text("Más"))
+                    .tooltip(folio_ui::primitives::Tooltip::text(folio_i18n::tr!("common-more")))
                     .capture_any_mouse_down(|_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
@@ -759,15 +760,15 @@ impl Render for MeetingsHub {
         self.narrow = window.viewport_size().width < NARROW_BELOW;
         let (n, total_ms) = totals(&self.entries);
         let subtitle = if !self.loaded {
-            "Buscando reuniones…".to_string()
+            folio_i18n::tr!("meet-hub-searching")
         } else if n == 0 {
-            "Todavía no hay reuniones en esta libreta".to_string()
+            folio_i18n::tr!("meet-hub-none-yet")
         } else {
-            let mut s = format!("{n} {}", if n == 1 { "reunión" } else { "reuniones" });
+            let mut s = folio_i18n::tr!("meet-hub-count", count = n as i64);
             if total_ms > 0 {
-                s += &format!(" · {} grabadas", length_label(total_ms));
+                s += &format!(" · {}", folio_i18n::tr!("meet-hub-recorded", length = length_label(total_ms)));
             }
-            s + " · todo se queda en este equipo"
+            s + &format!(" · {}", folio_i18n::tr!("meet-hub-stays-local"))
         };
         let f = self.filter.clone();
         let chips = div()
@@ -775,24 +776,24 @@ impl Render for MeetingsHub {
             .flex_wrap()
             .items_center()
             .gap(t.space_1_5)
-            .child(self.pill("m-all", "Todas", f.is_empty(), cx, |v, cx| {
+            .child(self.pill("m-all", folio_i18n::tr!("meet-hub-all"), f.is_empty(), cx, |v, cx| {
                 v.filter = Filter { query: v.filter.query.clone(), ..Default::default() };
                 v.rebuild();
                 cx.notify();
             }))
-            .child(self.pill("m-open", "Con acciones abiertas", f.open_actions, cx, |v, cx| {
+            .child(self.pill("m-open", folio_i18n::tr!("meet-hub-open-actions"), f.open_actions, cx, |v, cx| {
                 v.filter.open_actions = !v.filter.open_actions;
                 v.rebuild();
                 cx.notify();
             }))
-            .child(self.pill("m-marks", "Con marcadores", f.bookmarks, cx, |v, cx| {
+            .child(self.pill("m-marks", folio_i18n::tr!("meet-hub-with-markers"), f.bookmarks, cx, |v, cx| {
                 v.filter.bookmarks = !v.filter.bookmarks;
                 v.rebuild();
                 cx.notify();
             }))
             .child(div().w(px(1.)).h(px(18.)).bg(t.border))
-            .child(self.menu_pill("person", f.person.clone().unwrap_or_else(|| "Persona".into()), IconName::Users, f.person.is_some(), cx))
-            .child(self.menu_pill("tag", f.tag.clone().map(|g| format!("#{g}")).unwrap_or_else(|| "Etiqueta".into()), IconName::Hash, f.tag.is_some(), cx));
+            .child(self.menu_pill("person", f.person.clone().unwrap_or_else(|| folio_i18n::tr!("meet-hub-person")), IconName::Users, f.person.is_some(), cx))
+            .child(self.menu_pill("tag", f.tag.clone().map(|g| format!("#{g}")).unwrap_or_else(|| folio_i18n::tr!("meet-hub-tag")), IconName::Hash, f.tag.is_some(), cx));
         // The open menu is a floating layer (above the rows, blocks the mouse behind it, closes on a
         // press outside or Escape) with its own entrance and exit.
         let menu_layer = if self.menu.mounted() {
@@ -815,17 +816,17 @@ impl Render for MeetingsHub {
             .justify_between()
             .gap(t.space_4)
             // min_w_0: the subtitle wraps inside the space the button leaves instead of pushing it out
-            .child(div().flex_1().min_w_0().child(PageHeader::new("Reuniones").subtitle(subtitle)))
+            .child(div().flex_1().min_w_0().child(PageHeader::new(folio_i18n::tr!("meet-hub-title")).subtitle(subtitle)))
             .child(
                 div().flex_none().pt(t.space_2).child(
-                    Button::new("meetings-new", "Nueva reunión").primary().icon(IconName::Plus).on_click(cx.listener(|_, _, _, cx| cx.emit(HubEvent::New))),
+                    Button::new("meetings-new", folio_i18n::tr!("meet-hub-new")).primary().icon(IconName::Plus).on_click(cx.listener(|_, _, _, cx| cx.emit(HubEvent::New))),
                 ),
             );
 
         let mut list = div().flex().flex_col().gap(t.space_0_5).w_full();
         let mut shown = 0usize;
         if let Some(l) = self.live.clone() {
-            list = list.child(div().text_size(t.text_xs).text_color(t.text_muted).pt(t.space_3).pb(t.space_1).child("EN CURSO")).child(self.live_row(&l, &t, cx));
+            list = list.child(div().text_size(t.text_xs).text_color(t.text_muted).pt(t.space_3).pb(t.space_1).child(folio_i18n::tr!("meet-hub-live-header"))).child(self.live_row(&l, &t, cx));
         }
         for r in self.rows.clone() {
             match r {
@@ -859,7 +860,7 @@ impl Render for MeetingsHub {
         if total_rows > shown {
             list = list.child(
                 div().flex().justify_center().pt(t.space_3).child(
-                    Button::new("meetings-more", SharedString::from(format!("Mostrar más ({} restantes)", total_rows - shown)))
+                    Button::new("meetings-more", SharedString::from(folio_i18n::tr!("meet-hub-show-more", n = (total_rows - shown) as i64)))
                         .outline()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.limit += PAGE_SIZE;
@@ -879,13 +880,13 @@ impl Render for MeetingsHub {
                 .items_center()
                 .pt(t.space_10)
                 .child(
-                    EmptyState::new(IconName::Video, "Aún no hay reuniones")
-                        .description("Graba una reunión y Folio la deja convertida en transcripción, resumen, decisiones y tareas. Todo se hace en tu equipo.")
-                        .action(Button::new("empty-new", "Nueva reunión").primary().icon(IconName::Plus).on_click(cx.listener(|_, _, _, cx| cx.emit(HubEvent::New)))),
+                    EmptyState::new(IconName::Video, folio_i18n::tr!("meet-hub-empty-title"))
+                        .description(folio_i18n::tr!("meet-hub-empty-desc"))
+                        .action(Button::new("empty-new", folio_i18n::tr!("meet-hub-new")).primary().icon(IconName::Plus).on_click(cx.listener(|_, _, _, cx| cx.emit(HubEvent::New)))),
                 )
                 .into_any_element()
         } else if self.rows.is_empty() && self.live.is_none() {
-            EmptyState::new(IconName::Search, "Nada que mostrar").description("Ninguna reunión cumple estos filtros.").into_any_element()
+            EmptyState::new(IconName::Search, folio_i18n::tr!("meet-hub-nothing")).description(folio_i18n::tr!("meet-hub-nothing-desc")).into_any_element()
         } else {
             list.into_any_element()
         };

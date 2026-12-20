@@ -15,7 +15,7 @@ const PIECE: usize = 256 * 1024;
 pub fn cut_wav(mut src: impl Read + Seek, from_ms: i64, to_ms: i64, dest: &Path) -> io::Result<i64> {
     let l = wav::layout(&mut src)?;
     if l.tag != 1 || l.bits != 16 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "solo se recortan grabaciones WAV de 16 bits"));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, folio_i18n::tr!("meet-audio-only-wav16")));
     }
     let frame = u64::from(l.channels) * 2;
     let end = src.seek(SeekFrom::End(0))?;
@@ -24,7 +24,7 @@ pub fn cut_wav(mut src: impl Read + Seek, from_ms: i64, to_ms: i64, dest: &Path)
     let at = |ms: i64| ((ms.max(0) as u64) * u64::from(l.rate) / 1000).min(frames);
     let (a, b) = (at(from_ms), at(to_ms));
     if b <= a {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "el tramo está vacío"));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, folio_i18n::tr!("meet-audio-empty-range")));
     }
     src.seek(SeekFrom::Start(l.data_start + a * frame))?;
     let mut out = wav::WavWriter::create(dest, l.channels, l.rate)?;
@@ -71,7 +71,7 @@ pub fn export(mut src: impl Read + Seek, dest: &Path) -> io::Result<u64> {
 pub fn file_name(title: &str) -> String {
     let clean: String = title.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { ' ' } else { c }).collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("{}.wav", if clean.is_empty() { "Reunión" } else { &clean })
+    format!("{}.wav", if clean.is_empty() { folio_i18n::tr!("meet-audio-default-name") } else { clean })
 }
 
 #[cfg(test)]

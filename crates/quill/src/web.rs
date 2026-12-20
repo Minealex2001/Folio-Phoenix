@@ -64,24 +64,30 @@ pub fn describe_call(call: &ToolCall) -> String {
     match call.name.as_str() {
         T_BUSCAR_WEB => {
             let q: String = arg("consulta").chars().take(SEARCH_LINE_CHARS).collect();
-            format!("{SEARCH_LINE_PREFIX}{q}»")
+            folio_i18n::tr!("quillcore-web-searching", query = q.as_str())
         }
         T_LEER_WEB => {
             let s = site(&arg("url"));
-            if s.is_empty() { "Leyendo una web".into() } else { format!("Leyendo {s}") }
+            if s.is_empty() { folio_i18n::tr!("quillcore-web-reading-page") } else { folio_i18n::tr!("quillcore-web-reading", site = s.as_str()) }
         }
         _ => call.name.clone(),
     }
 }
 
-/// How a `buscar_web` step starts; the query follows, then `»` ([`searched_query`] reads it back).
+/// How a Spanish `buscar_web` step starts; the query follows, then `»` ([`searched_query`] reads it back, also in
+/// English: «Searching the web for “…”», and in lines stored in either language).
 pub const SEARCH_LINE_PREFIX: &str = "Buscando en la web «";
+const SEARCH_LINE_PREFIX_EN: &str = "Searching the web for “";
 const SEARCH_LINE_CHARS: usize = 120;
 
 /// The query of a `buscar_web` step line (also of a stored one), for «Buscar en <buscador>» (the app opens it in
 /// the user's browser with the engine chosen in Ajustes › Quill › Web).
 pub fn searched_query(line: &str) -> Option<&str> {
-    line.strip_prefix(SEARCH_LINE_PREFIX)?.strip_suffix('»').map(str::trim).filter(|q| !q.is_empty())
+    let rest = match line.strip_prefix(SEARCH_LINE_PREFIX) {
+        Some(r) => r.strip_suffix('»')?,
+        None => line.strip_prefix(SEARCH_LINE_PREFIX_EN)?.strip_suffix('”')?,
+    };
+    Some(rest.trim()).filter(|q| !q.is_empty())
 }
 
 /// What a separate grounded search found ([`research`]).
@@ -109,13 +115,12 @@ impl Research {
     }
 }
 
-const RESEARCH_PROMPT: &str = "Busca en la web lo necesario para responder a la pregunta del usuario. Resume en español lo que encuentres, con datos concretos, fechas y cifras, sin inventar nada. Si la web no lo dice, dilo.";
 
 /// The provider's own web search as a request of its own, without tools (Gemini can't search in a request that
 /// also has function tools): its findings become web sources of the turn ([`Research::sources`]).
 pub fn research(provider: &dyn ChatProvider, question: &str, cancel: &CancelToken) -> Result<Research, LlmError> {
     let req = ChatRequest {
-        messages: vec![folio_llm::Message::system(RESEARCH_PROMPT), folio_llm::Message::user(question)],
+        messages: vec![folio_llm::Message::system(folio_i18n::tr!("quillcore-web-research-prompt")), folio_llm::Message::user(question)],
         max_tokens: 2048,
         temperature: 0.2,
         native_web_search: true,

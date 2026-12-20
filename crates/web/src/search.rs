@@ -221,7 +221,7 @@ pub(crate) fn parse(engine: Engine, v: &Value) -> Result<Vec<Hit>, WebError> {
             let status = v.pointer("/response/status").and_then(Value::as_str).unwrap_or("OK");
             if status.starts_with("ERROR") {
                 let low = status.to_ascii_lowercase();
-                return Err(if low.contains("limit") { WebError::Quota } else if low.contains("key") { WebError::BadKey } else { WebError::Network("el buscador respondió con un error".into()) });
+                return Err(if low.contains("limit") { WebError::Quota } else if low.contains("key") { WebError::BadKey } else { WebError::Network(folio_i18n::tr!("net-web-net-engine-error")) });
             }
             arr(v, &["response", "results"]).iter().map(|r| hit(s(r, "title"), s(r, "url"), s(r, "desc"))).collect()
         }
@@ -248,7 +248,7 @@ pub(crate) fn parse(engine: Engine, v: &Value) -> Result<Vec<Hit>, WebError> {
 
 fn status_error(engine: Engine, code: u16) -> WebError {
     match code {
-        403 if engine == Engine::Searxng => WebError::Network("tu servidor SearXNG no tiene activado el formato JSON (search.formats en settings.yml)".into()),
+        403 if engine == Engine::Searxng => WebError::Network(folio_i18n::tr!("net-web-net-searxng-json")),
         401 | 403 => WebError::BadKey,
         402 | 429 => WebError::Quota,
         c => WebError::Status(c),
@@ -291,7 +291,7 @@ pub fn search(cfg: &SearchConfig, query: &str, count: usize, cancel: &dyn Fn() -
         Ok(r) => r,
         Err(e) => {
             folio_log::warn("web: search failed to connect", &[("engine", engine.into()), ("ms", folio_log::since(started)), ("error", folio_log::err(&e))]);
-            return Err(WebError::Network(if matches!(e, ureq::Error::Timeout(_)) { "el buscador tardó demasiado".into() } else { "no se pudo conectar con el buscador".into() }));
+            return Err(WebError::Network(if matches!(e, ureq::Error::Timeout(_)) { folio_i18n::tr!("net-web-net-engine-slow") } else { folio_i18n::tr!("net-web-net-engine-cannot") }));
         }
     };
     if cancel() {
@@ -307,7 +307,7 @@ pub fn search(cfg: &SearchConfig, query: &str, count: usize, cancel: &dyn Fn() -
         Some(v) => v,
         None => {
             folio_log::warn("web: search answer was not JSON", &[("engine", engine.into()), ("status", code.into())]);
-            return Err(WebError::Network("el buscador respondió algo que no se entiende".into()));
+            return Err(WebError::Network(folio_i18n::tr!("net-web-net-engine-garbled")));
         }
     };
     let hits = parse(cfg.engine, &v);

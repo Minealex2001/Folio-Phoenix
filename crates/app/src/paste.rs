@@ -6,6 +6,7 @@
 //! and the host (shown as its title) and nothing is downloaded. Offered: a link, a picture block
 //! when the address looks like a picture, a bookmark, and the URL as plain text.
 
+use folio_i18n::tr;
 use std::ops::Range;
 
 /// What a paste of `clip` means in the block being edited.
@@ -98,8 +99,8 @@ pub fn block_link_markdown(clip: &str, last: Option<(&str, &str)>) -> Option<Str
     if t.chars().any(char::is_whitespace) || folio_store::links::parse_folio_uri(t).is_none() || !t.split_once('#').is_some_and(|(_, b)| !b.is_empty()) {
         return None;
     }
-    let label = last.filter(|(u, _)| *u == t).map_or("Enlace a un bloque", |(_, l)| l);
-    Some(link_markdown(label, t))
+    let label = last.filter(|(u, _)| *u == t).map_or_else(|| tr!("editor-blocks-link-to-block"), |(_, l)| l.to_string());
+    Some(link_markdown(&label, t))
 }
 
 /// How `Ctrl+V` of `clip` behaves: `content` is the edited text, `sel` the selection in it.

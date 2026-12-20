@@ -8,6 +8,7 @@
 //! change goes out as [`CanvasEvent::Changed`] with the block's new text (the page writes it,
 //! and the writer coalesces text changes for a few hundred ms before they reach the disk).
 
+use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::cell::Cell;
@@ -74,18 +75,18 @@ pub enum Tool {
 impl Tool {
     pub fn label(self) -> &'static str {
         match self {
-            Tool::Select => "Seleccionar (V)",
-            Tool::Hand => "Mover el lienzo (H o espacio)",
-            Tool::Text => "Nota de texto (T): Markdown",
-            Tool::Shape => "Forma (R)",
-            Tool::Connector => "Conector (C)",
-            Tool::Pen => "Bolígrafo (B)",
-            Tool::Marker => "Rotulador (M)",
-            Tool::Eraser => "Borrador (E)",
-            Tool::File => "Archivo: PDF, imagen, audio o vídeo (A)",
-            Tool::Frame => "Grupo (G): antes «Marco»",
-            Tool::Page => "Página de la libreta (P)",
-            Tool::Link => "Enlace web (L)",
+            Tool::Select => folio_i18n::tr_static!("views-canvas-tool-select"),
+            Tool::Hand => folio_i18n::tr_static!("views-canvas-tool-hand"),
+            Tool::Text => folio_i18n::tr_static!("views-canvas-tool-text"),
+            Tool::Shape => folio_i18n::tr_static!("views-canvas-tool-shape"),
+            Tool::Connector => folio_i18n::tr_static!("views-canvas-tool-connector"),
+            Tool::Pen => folio_i18n::tr_static!("views-canvas-tool-pen"),
+            Tool::Marker => folio_i18n::tr_static!("views-canvas-tool-marker"),
+            Tool::Eraser => folio_i18n::tr_static!("views-canvas-tool-eraser"),
+            Tool::File => folio_i18n::tr_static!("views-canvas-tool-file"),
+            Tool::Frame => folio_i18n::tr_static!("views-canvas-tool-frame"),
+            Tool::Page => folio_i18n::tr_static!("views-canvas-tool-page"),
+            Tool::Link => folio_i18n::tr_static!("views-canvas-tool-link"),
         }
     }
 }
@@ -673,7 +674,7 @@ impl CanvasView {
     pub(crate) fn reorder_selection(&mut self, front: bool, cx: &mut Context<Self>) {
         if self.doc.reorder(&self.sel, front) {
             self.changed(cx);
-            self.flash(if front { "Traído al frente" } else { "Enviado al fondo" }, cx);
+            self.flash(if front { folio_i18n::tr_static!("views-canvas-flash-front") } else { folio_i18n::tr_static!("views-canvas-flash-back") }, cx);
         }
     }
 
@@ -685,7 +686,7 @@ impl CanvasView {
         let lock = !self.selection_locked();
         if self.doc.set_locked(&self.sel, lock) {
             self.changed(cx);
-            self.flash(if lock { "Bloqueado: no se mueve ni se borra" } else { "Desbloqueado" }, cx);
+            self.flash(if lock { folio_i18n::tr_static!("views-canvas-flash-locked") } else { folio_i18n::tr_static!("views-canvas-flash-unlocked") }, cx);
         }
     }
 
@@ -697,11 +698,11 @@ impl CanvasView {
         if self.selection_grouped() {
             if self.doc.ungroup(&self.sel) {
                 self.changed(cx);
-                self.flash("Grupo deshecho", cx);
+                self.flash(folio_i18n::tr_static!("views-canvas-flash-ungrouped"), cx);
             }
         } else if self.doc.group(&self.sel).is_some() {
             self.changed(cx);
-            self.flash("Agrupado: se mueven juntos", cx);
+            self.flash(folio_i18n::tr_static!("views-canvas-flash-grouped"), cx);
         }
     }
 
@@ -996,7 +997,7 @@ impl CanvasView {
                 if let Some(id) = self.doc.node_at(p, slop) {
                     self.gesture = Some(Gesture::Connect { from: id, now: p });
                 } else {
-                    self.flash("Arrastra desde un elemento hasta otro para unirlos", cx);
+                    self.flash(folio_i18n::tr_static!("views-canvas-flash-connect-hint"), cx);
                 }
             }
             Tool::Pen | Tool::Marker => self.gesture = Some(Gesture::Draw { points: vec![Pt { x: p.0, y: p.1 }], last_screen: s }),
@@ -1081,7 +1082,7 @@ impl CanvasView {
         use crate::page_embed::{EmbedEvent, EmbedOptions, PageEmbedView};
         let Some(page_id) = self.doc.data.node(id).and_then(|n| n.page_id()).map(str::to_string) else { return };
         if self.writer.is_none() || !matches!(self.pages.get(&page_id), Some(crate::canvas_cards::PageCard::Ready(_))) {
-            self.flash("Esta página no se puede editar aquí: doble clic en su título para abrirla", cx);
+            self.flash(folio_i18n::tr_static!("views-canvas-flash-page-readonly"), cx);
             return;
         }
         self.end_page_edit(cx);
@@ -1457,7 +1458,7 @@ impl CanvasView {
                             self.select(Vec::new(), cx);
                             self.sel_edge = Some(e);
                         } else {
-                            self.flash("Esos dos elementos ya están unidos", cx);
+                            self.flash(folio_i18n::tr_static!("views-canvas-flash-already-items"), cx);
                         }
                     }
                     _ => {}
@@ -1471,10 +1472,10 @@ impl CanvasView {
                         self.sel_edge = Some(e);
                         self.sel_at = Instant::now();
                     } else {
-                        self.flash("Esos dos lados ya están unidos", cx);
+                        self.flash(folio_i18n::tr_static!("views-canvas-flash-already-sides"), cx);
                     }
                 }
-                None => self.flash("Suelta encima de otra tarjeta para unirlas", cx),
+                None => self.flash(folio_i18n::tr_static!("views-canvas-flash-drop-hint"), cx),
             },
             Gesture::Create { tool, start, now } => {
                 let r = Rect::from_points(start, now);
@@ -1495,7 +1496,7 @@ impl CanvasView {
                 if ty == NodeType::Shape {
                     n.shape = self.shape.clone();
                 } else {
-                    n.text = "Grupo".into();
+                    n.text = folio_i18n::tr!("views-canvas-kind-group").into();
                     // The old app stored frames with a transparent fill.
                     n.color = Some("#00000000".into());
                 }

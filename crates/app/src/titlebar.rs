@@ -117,7 +117,7 @@ fn round_button(id: &'static str, icon: IconName, tip: &'static str, t: &Tokens,
 /// The window buttons Folio draws on this system and frame (none on macOS or under a system frame).
 fn window_buttons(t: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
     let active = window.is_window_active();
-    let max_tip = if window.is_maximized() { "Restaurar" } else { "Maximizar" };
+    let max_tip = if window.is_maximized() { folio_i18n::tr_static!("shell-chrome-restore") } else { folio_i18n::tr_static!("shell-chrome-maximize") };
     if cfg!(target_os = "windows") {
         let max_glyph = if window.is_maximized() { "\u{e923}" } else { "\u{e922}" };
         return Some(
@@ -125,9 +125,9 @@ fn window_buttons(t: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
                 .flex_none()
                 .h_full()
                 .flex()
-                .child(windows_button("caption-min", "\u{e921}", "Minimizar", WindowControlArea::Min, t, active, cx))
+                .child(windows_button("caption-min", "\u{e921}", folio_i18n::tr_static!("shell-chrome-minimize"), WindowControlArea::Min, t, active, cx))
                 .child(windows_button("caption-max", max_glyph, max_tip, WindowControlArea::Max, t, active, cx))
-                .child(windows_button("caption-close", "\u{e8bb}", "Cerrar", WindowControlArea::Close, t, active, cx))
+                .child(windows_button("caption-close", "\u{e8bb}", folio_i18n::tr_static!("shell-chrome-close"), WindowControlArea::Close, t, active, cx))
                 .into_any_element(),
         );
     }
@@ -144,9 +144,9 @@ fn window_buttons(t: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
             .gap(px(10.))
             .pl(px(4.))
             .pr(px(12.))
-            .when(can.minimize, |d| d.child(round_button("caption-min", IconName::Minus, "Minimizar", t, active, |window, _| window.minimize_window())))
+            .when(can.minimize, |d| d.child(round_button("caption-min", IconName::Minus, folio_i18n::tr_static!("shell-chrome-minimize"), t, active, |window, _| window.minimize_window())))
             .when(can.maximize, |d| d.child(round_button("caption-max", max_icon, max_tip, t, active, |window, _| window.zoom_window())))
-            .child(round_button("caption-close", IconName::X, "Cerrar", t, active, |window, cx| {
+            .child(round_button("caption-close", IconName::X, folio_i18n::tr_static!("shell-chrome-close"), t, active, |window, cx| {
                 // As the system's close button: Folio may go to the tray instead (`shell::should_close`), and not from
                 // inside the window's own click (CLAUDE.md, «Actualizar una ventana desde su propio clic»).
                 let handle = window.window_handle();

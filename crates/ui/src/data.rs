@@ -280,18 +280,18 @@ pub struct RecordingIndicator {
     id: ElementId,
     state: RecordingState,
     elapsed: u64,
-    label: SharedString,
+    label: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
 impl RecordingIndicator {
     /// A pill in `state` showing `elapsed` seconds.
     pub fn new(id: impl Into<ElementId>, state: RecordingState, elapsed: u64) -> Self {
-        Self { id: id.into(), state, elapsed, label: "Reunión".into(), on_click: None }
+        Self { id: id.into(), state, elapsed, label: None, on_click: None }
     }
     /// Replace the leading word ("Reunión").
     pub fn label(mut self, v: impl Into<SharedString>) -> Self {
-        self.label = v.into();
+        self.label = Some(v.into());
         self
     }
     /// Called when the pill is clicked.
@@ -307,12 +307,12 @@ impl RenderOnce for RecordingIndicator {
         let clock = format_clock(self.elapsed);
         let pill = match self.state {
             RecordingState::Recording => {
-                Pill::new(self.id, format!("{} · {clock}", self.label)).tone(Tone::Danger).pulsing(true)
+                Pill::new(self.id, format!("{} · {clock}", self.label.clone().unwrap_or_else(|| folio_i18n::tr!("ui-recording-meeting").into()))).tone(Tone::Danger).pulsing(true)
             }
-            RecordingState::Paused => Pill::new(self.id, format!("Pausada · {clock}"))
+            RecordingState::Paused => Pill::new(self.id, folio_i18n::tr!("ui-recording-paused-pill", clock = clock.as_str()))
                 .tone(Tone::Danger)
                 .leading(Icon::new(IconName::Pause).size(t.icon_xs).color(t.danger_text)),
-            RecordingState::Transcribing => Pill::new(self.id, "Transcribiendo…")
+            RecordingState::Transcribing => Pill::new(self.id, folio_i18n::tr!("ui-recording-transcribing-pill"))
                 .leading(Icon::new(IconName::LoaderCircle).size(t.icon_xs).color(t.info).spin(true)),
         };
         match forward(&self.on_click) {
@@ -393,13 +393,13 @@ impl RenderOnce for MeetingBar {
                 d.h(full * (shape * (0.6 + 0.4 * v))).bg(blend(off, on, v))
             })
         }));
-        let (status, dot): (&str, AnyElement) = match self.state {
-            RecordingState::Recording => ("Grabando", StatusDot::new(Tone::Danger).pulsing(true).into_any_element()),
+        let (status, dot): (String, AnyElement) = match self.state {
+            RecordingState::Recording => (folio_i18n::tr!("ui-recording-recording"), StatusDot::new(Tone::Danger).pulsing(true).into_any_element()),
             RecordingState::Paused => {
-                ("En pausa", Icon::new(IconName::Pause).size(t.icon_xs).color(t.warning).into_any_element())
+                (folio_i18n::tr!("ui-recording-paused"), Icon::new(IconName::Pause).size(t.icon_xs).color(t.warning).into_any_element())
             }
             RecordingState::Transcribing => (
-                "Transcribiendo",
+                folio_i18n::tr!("ui-recording-transcribing"),
                 Icon::new(IconName::LoaderCircle).size(t.icon_xs).color(t.info).spin(true).into_any_element(),
             ),
         };
@@ -410,7 +410,7 @@ impl RenderOnce for MeetingBar {
                 .items_center()
                 .gap(t.space_1_5)
                 .child({
-                    let b = Button::new(sub(&self.id, "pause"), if recording { "Pausar" } else { "Reanudar" })
+                    let b = Button::new(sub(&self.id, "pause"), if recording { folio_i18n::tr!("ui-recording-pause") } else { folio_i18n::tr!("ui-recording-resume") })
                         .sm()
                         .icon(if recording { IconName::Pause } else { IconName::Play })
                         .disabled(self.on_pause.is_none());
@@ -420,7 +420,7 @@ impl RenderOnce for MeetingBar {
                     }
                 })
                 .child({
-                    let b = Button::new(sub(&self.id, "stop"), "Terminar")
+                    let b = Button::new(sub(&self.id, "stop"), folio_i18n::tr!("ui-recording-stop"))
                         .sm()
                         .variant(ButtonVariant::Danger)
                         .icon(IconName::Square)
@@ -515,28 +515,36 @@ pub fn month_grid_from(year: i32, month: u32, first: u32) -> Vec<[Option<u32>; 7
 
 /// Spanish month name for `month` (1-12).
 pub fn month_name_es(month: u32) -> &'static str {
-    const NAMES: [&str; 12] = [
-        "Enero",
-        "Febrero",
-        "Marzo",
-        "Abril",
-        "Mayo",
-        "Junio",
-        "Julio",
-        "Agosto",
-        "Septiembre",
-        "Octubre",
-        "Noviembre",
-        "Diciembre",
+    const IDS: [&str; 12] = [
+        "ui-month-1",
+        "ui-month-2",
+        "ui-month-3",
+        "ui-month-4",
+        "ui-month-5",
+        "ui-month-6",
+        "ui-month-7",
+        "ui-month-8",
+        "ui-month-9",
+        "ui-month-10",
+        "ui-month-11",
+        "ui-month-12",
     ];
-    NAMES[(month.clamp(1, 12) - 1) as usize]
+    folio_i18n::tr_static(IDS[(month.clamp(1, 12) - 1) as usize])
 }
 
-const WEEKDAY_INITIALS: [&str; 7] = ["L", "M", "X", "J", "V", "S", "D"];
+const WEEKDAY_INITIALS: [&str; 7] = [
+    "common-weekday-letter-1",
+    "common-weekday-letter-2",
+    "common-weekday-letter-3",
+    "common-weekday-letter-4",
+    "common-weekday-letter-5",
+    "common-weekday-letter-6",
+    "common-weekday-letter-7",
+];
 
 /// The weekday initial in column `col` of a week that starts on `first` (0 Monday, 5 Saturday, 6 Sunday).
 fn weekday_initial(col: usize, first: u32) -> &'static str {
-    WEEKDAY_INITIALS[(col + (first % 7) as usize) % 7]
+    folio_i18n::tr_static(WEEKDAY_INITIALS[(col + (first % 7) as usize) % 7])
 }
 
 /// Month grid with Spanish header, previous/next buttons and event dots.
@@ -915,9 +923,9 @@ impl RenderOnce for QuickCapture {
             .w_full()
             .flex()
             .gap(t.space_2)
-            .child(tile("note", IconName::FileText, "Nota", self.on_note.clone(), false))
-            .child(tile("task", IconName::CircleCheck, "Tarea", self.on_task.clone(), false))
-            .child(tile("event", IconName::Calendar, "Evento", self.on_event.clone(), self.event_disabled))
+            .child(tile("note", IconName::FileText, folio_i18n::tr!("ui-quick-note"), self.on_note.clone(), false))
+            .child(tile("task", IconName::CircleCheck, folio_i18n::tr!("ui-quick-task"), self.on_task.clone(), false))
+            .child(tile("event", IconName::Calendar, folio_i18n::tr!("ui-quick-event"), self.on_event.clone(), self.event_disabled))
     }
 }
 
@@ -974,9 +982,9 @@ impl RenderOnce for IntegrationRow {
         let t = tokens(cx).clone();
         let status = self.status.clone().unwrap_or_else(|| {
             match self.state {
-                IntegrationState::Connected => "Conectado",
-                IntegrationState::Disconnected => "Sin conectar",
-                IntegrationState::Error => "Error de conexión",
+                IntegrationState::Connected => folio_i18n::tr!("ui-integration-connected"),
+                IntegrationState::Disconnected => folio_i18n::tr!("ui-integration-disconnected"),
+                IntegrationState::Error => folio_i18n::tr!("ui-integration-error"),
             }
             .into()
         });
@@ -1005,7 +1013,7 @@ impl RenderOnce for IntegrationRow {
         });
         let trailing: AnyElement = match self.state {
             IntegrationState::Disconnected => {
-                Button::new(sub(&self.id, "connect"), "Conectar").size(ControlSize::Sm).into_any_element()
+                Button::new(sub(&self.id, "connect"), folio_i18n::tr!("ui-integration-connect")).size(ControlSize::Sm).into_any_element()
             }
             _ => Icon::new(IconName::ChevronRight).size(t.icon_md).color(t.text_faint).into_any_element(),
         };
@@ -1047,10 +1055,10 @@ pub enum IssueStatus {
 impl IssueStatus {
     fn label(self) -> &'static str {
         match self {
-            IssueStatus::Todo => "Por hacer",
-            IssueStatus::InProgress => "En curso",
-            IssueStatus::Done => "Hecha",
-            IssueStatus::Blocked => "Bloqueada",
+            IssueStatus::Todo => folio_i18n::tr_static!("ui-issue-todo"),
+            IssueStatus::InProgress => folio_i18n::tr_static!("ui-issue-in-progress"),
+            IssueStatus::Done => folio_i18n::tr_static!("ui-issue-done"),
+            IssueStatus::Blocked => folio_i18n::tr_static!("ui-issue-blocked"),
         }
     }
     fn tone(self) -> Tone {
@@ -1152,16 +1160,16 @@ impl RenderOnce for SyncStatus {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let (icon, icon_color, text_color, label) = match self.state {
-            SyncState::Saved => (IconName::Check, t.text_faint, t.text_faint, "Guardado".to_string()),
-            SyncState::Saving => (IconName::LoaderCircle, t.text_muted, t.text_muted, "Guardando…".to_string()),
+            SyncState::Saved => (IconName::Check, t.text_faint, t.text_faint, folio_i18n::tr!("ui-sync-saved")),
+            SyncState::Saving => (IconName::LoaderCircle, t.text_muted, t.text_muted, folio_i18n::tr!("ui-sync-saving")),
             SyncState::Synced(n) => (
                 IconName::Cloud,
                 t.success,
                 t.text_muted,
-                if n == 1 { "Sincronizado con 1 dispositivo".to_string() } else { format!("Sincronizado con {n} dispositivos") },
+                folio_i18n::tr!("ui-sync-synced", count = n),
             ),
-            SyncState::Offline => (IconName::WifiOff, t.warning, t.text_muted, "Sin conexión".to_string()),
-            SyncState::Error => (IconName::CircleAlert, t.danger, t.danger_text, "Error al sincronizar".to_string()),
+            SyncState::Offline => (IconName::WifiOff, t.warning, t.text_muted, folio_i18n::tr!("ui-sync-offline")),
+            SyncState::Error => (IconName::CircleAlert, t.danger, t.danger_text, folio_i18n::tr!("ui-sync-error")),
         };
         div()
             .flex()

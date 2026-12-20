@@ -197,7 +197,7 @@ pub fn spec(name: &str, server_label: &str, title: Option<&str>, description: &s
 
 /// The line shown while it runs: «Usando search_issues (Jira)».
 pub fn describe(server_label: &str, tool: &str) -> String {
-    format!("Usando {tool} ({server_label})")
+    folio_i18n::tr!("quillcore-tools-using", tool = tool, server = server_label)
 }
 
 #[cfg(test)]

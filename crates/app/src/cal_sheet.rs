@@ -36,7 +36,8 @@ use gpui::{
     div, point, prelude::*, px, relative,
 };
 
-use crate::cal_model::{MONTHS, MONTHS_SHORT, WEEKDAYS, WEEKDAYS_SHORT, day_short, day_title, hm};
+use crate::cal_model::{day_short, day_title, hm, months_short, weekdays, weekdays_short};
+use folio_i18n::tr;
 use crate::calendar_view::cal_color;
 use crate::field::{FieldEvent, TextField};
 use crate::textarea::{Mode, TextArea, clean_for};
@@ -213,7 +214,7 @@ impl Span {
         }
         if self.all_day {
             let n = self.end_day - self.start_day + 1;
-            if n > 1 { format!("{n} días") } else { String::new() }
+            if n > 1 { tr!("common-duration-days", n = n) } else { String::new() }
         } else {
             duration_text(self.end().minutes_since(self.start()))
         }
@@ -226,15 +227,15 @@ pub fn duration_text(min: i64) -> String {
     let (d, h, m) = (min / 1440, min % 1440 / 60, min % 60);
     let mut parts = Vec::new();
     if d > 0 {
-        parts.push(if d == 1 { "1 día".to_string() } else { format!("{d} días") });
+        parts.push(tr!("common-duration-days", n = d));
     }
     if h > 0 {
-        parts.push(format!("{h} h"));
+        parts.push(tr!("common-duration-hours", n = h));
     }
     if m > 0 {
-        parts.push(format!("{m} min"));
+        parts.push(tr!("common-duration-minutes", n = m));
     }
-    if parts.is_empty() { "0 min".to_string() } else { parts.join(" ") }
+    if parts.is_empty() { tr!("common-duration-minutes", n = 0) } else { parts.join(" ") }
 }
 
 /// A typed time: «14:20», «14.20», «14h20», «14h», «1420», «920», «9», «9pm». Minutes of the day.
@@ -290,22 +291,23 @@ pub fn alarm_choices(all_day: bool, current: &[u32]) -> Vec<u32> {
 
 /// «A la hora», «10 min antes», «1 h antes», «1 día antes»; all day: «El mismo día», «1 día antes».
 pub fn alarm_label(v: u32, all_day: bool) -> String {
-    let days = |n: u32| if n == 1 { "1 día antes".to_string() } else { format!("{n} días antes") };
+    let days = |n: u32| tr!("cal-sheet-alarm-days-before", n = n);
+    let mins = |n: u32| tr!("cal-sheet-alarm-min-before", n = n);
     if all_day {
         return if v == 0 {
-            "El mismo día".to_string()
+            tr!("cal-sheet-alarm-same-day")
         } else if v % 1440 == 0 {
             days(v / 1440)
         } else {
-            format!("{v} min antes")
+            mins(v)
         };
     }
     match v {
-        0 => "A la hora".to_string(),
-        v if v < 60 => format!("{v} min antes"),
+        0 => tr!("cal-sheet-alarm-at-time"),
+        v if v < 60 => mins(v),
         v if v % 1440 == 0 => days(v / 1440),
-        v if v % 60 == 0 => format!("{} h antes", v / 60),
-        v => format!("{v} min antes"),
+        v if v % 60 == 0 => tr!("cal-sheet-alarm-hours-before", n = v / 60),
+        v => mins(v),
     }
 }
 
@@ -318,20 +320,21 @@ pub fn nth_of(day: i64) -> i32 {
 
 /// «primer», «segundo», «tercer», «cuarto», «último».
 pub fn ordinal_word(n: i32) -> &'static str {
+    use folio_i18n::tr_static;
     match n {
-        1 => "primer",
-        2 => "segundo",
-        3 => "tercer",
-        4 => "cuarto",
-        5 => "quinto",
-        _ => "último",
+        1 => tr_static!("cal-sheet-ord-1"),
+        2 => tr_static!("cal-sheet-ord-2"),
+        3 => tr_static!("cal-sheet-ord-3"),
+        4 => tr_static!("cal-sheet-ord-4"),
+        5 => tr_static!("cal-sheet-ord-5"),
+        _ => tr_static!("cal-sheet-ord-last"),
     }
 }
 
 /// The two monthly choices for a series starting on `day`: «el día 10» and «el segundo jueves».
 pub fn month_mode_labels(day: i64) -> (String, String) {
     let (_, _, d) = civil_from_days(day);
-    (format!("el día {d}"), format!("el {} {}", ordinal_word(nth_of(day)), WEEKDAYS[weekday(day) as usize]))
+    (tr!("cal-sheet-month-day", day = d), tr!("cal-sheet-month-nth", ordinal = ordinal_word(nth_of(day)), weekday = weekdays()[weekday(day) as usize]))
 }
 
 /// The custom rule a series starts with when none fits: every week on the start's weekday, for ever.
@@ -365,24 +368,26 @@ pub fn first_time_hint(r: &Repeat, start_day: i64) -> Option<String> {
         return None;
     }
     let first = (start_day..start_day + 7).find(|d| r.weekdays.contains(&weekday(*d)))?;
-    Some(format!("La primera vez será el {}.", day_short(first)))
+    Some(tr!("cal-sheet-first-time", day = day_short(first)))
 }
 
 /// «día»/«días», «semana»/«semanas», …
 pub fn unit_label(freq: Freq, n: u32) -> &'static str {
+    // The plural is chosen by the message itself; the two forms are cached per language.
+    use folio_i18n::tr_static;
     let one = n == 1;
     match freq {
-        Freq::Daily => if one { "día" } else { "días" },
-        Freq::Weekly => if one { "semana" } else { "semanas" },
-        Freq::Monthly => if one { "mes" } else { "meses" },
-        Freq::Yearly => if one { "año" } else { "años" },
+        Freq::Daily => if one { tr_static!("cal-sheet-unit-day-one") } else { tr_static!("cal-sheet-unit-day-other") },
+        Freq::Weekly => if one { tr_static!("cal-sheet-unit-week-one") } else { tr_static!("cal-sheet-unit-week-other") },
+        Freq::Monthly => if one { tr_static!("cal-sheet-unit-month-one") } else { tr_static!("cal-sheet-unit-month-other") },
+        Freq::Yearly => if one { tr_static!("cal-sheet-unit-year-one") } else { tr_static!("cal-sheet-unit-year-other") },
     }
 }
 
 /// «jue 10 dic 2026».
 pub fn date_label(day: i64) -> String {
     let (y, m, d) = civil_from_days(day);
-    format!("{} {d} {} {y}", WEEKDAYS_SHORT[weekday(day) as usize], MONTHS_SHORT[m as usize - 1])
+    tr!("cal-sheet-date-label", weekday = weekdays_short()[weekday(day) as usize], day = d, month = months_short()[m as usize - 1], year = y)
 }
 
 /// The repetition being edited.
@@ -420,9 +425,9 @@ impl Rep {
                 .into_iter()
                 .find(|(q, _)| q == p)
                 .map(|(_, l)| l)
-                .unwrap_or_else(|| if *p == Preset::None { "No se repite".to_string() } else { "Se repite".to_string() }),
+                .unwrap_or_else(|| if *p == Preset::None { tr!("cal-sheet-rep-none") } else { tr!("cal-sheet-rep-yes") }),
             Rep::Custom(r) => r.summary(start_day),
-            Rep::Advanced(_) => "Repetición avanzada".to_string(),
+            Rep::Advanced(_) => tr!("cal-sheet-rep-advanced"),
         }
     }
 }
@@ -559,9 +564,9 @@ impl EventSheet {
         } else {
             normalize_alarms(input.data.alarms.clone())
         };
-        let title = cx.new(|cx| TextArea::new("fs-title", "Título del evento", cx).max_chars(120));
-        let location = cx.new(|cx| TextArea::new("fs-loc", "Añadir ubicación", cx).icon(IconName::Pin).max_chars(200));
-        let notes = cx.new(|cx| TextArea::new("fs-notes", "Notas del evento", cx).icon(IconName::FileText).max_chars(4000).max_lines(12).multiline());
+        let title = cx.new(|cx| TextArea::new("fs-title", folio_i18n::tr_static!("cal-sheet-title-placeholder"), cx).max_chars(120));
+        let location = cx.new(|cx| TextArea::new("fs-loc", folio_i18n::tr_static!("cal-sheet-location-placeholder"), cx).icon(IconName::Pin).max_chars(200));
+        let notes = cx.new(|cx| TextArea::new("fs-notes", folio_i18n::tr_static!("cal-sheet-notes-placeholder"), cx).icon(IconName::FileText).max_chars(4000).max_lines(12).multiline());
         let start_time = cx.new(|cx| TextField::plain("fs-stime", "", cx).max_chars(8));
         let end_time = cx.new(|cx| TextField::plain("fs-etime", "", cx).max_chars(8));
         title.update(cx, |f, cx| f.set_value(&input.data.title, cx));
@@ -1078,7 +1083,7 @@ fn field_button(id: impl Into<gpui::ElementId>, t: &Tokens, open: bool, warn: bo
 }
 
 /// A row of the form: label on the left, content on the right.
-fn form_row(label: &'static str, t: &Tokens, content: impl IntoElement) -> impl IntoElement {
+fn form_row(label: String, t: &Tokens, content: impl IntoElement) -> impl IntoElement {
     div()
         .flex()
         .items_start()
@@ -1102,9 +1107,9 @@ fn stepper(id: &'static str, value: u32, t: &Tokens, on: impl Fn(i32, &mut Windo
         .border_1()
         .border_color(t.border)
         .bg(t.bg_content)
-        .child(IconButton::new((id, 0usize), IconName::Minus).sm().tooltip("Menos").on_click(move |_, w, cx| dec(-1, w, cx)))
+        .child(IconButton::new((id, 0usize), IconName::Minus).sm().tooltip(tr!("cal-sheet-less")).on_click(move |_, w, cx| dec(-1, w, cx)))
         .child(div().min_w(px(26.)).flex().justify_center().text_size(t.text_md).text_color(t.text_strong).child(value.to_string()))
-        .child(IconButton::new((id, 1usize), IconName::Plus).sm().tooltip("Más").on_click(move |_, w, cx| inc(1, w, cx)))
+        .child(IconButton::new((id, 1usize), IconName::Plus).sm().tooltip(tr!("cal-sheet-more")).on_click(move |_, w, cx| inc(1, w, cx)))
 }
 
 /// Two or more choices as joined pills (used where the labels are too long for `Segmented`).
@@ -1187,9 +1192,9 @@ impl EventSheet {
             .when(!dur.is_empty(), |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(dur)));
         let warn = bad.then(|| {
             let text = if s.all_day {
-                "El último día queda antes del primero. Al guardar terminará el mismo día."
+                tr!("cal-sheet-warn-days")
             } else {
-                "El fin queda antes del inicio. Al guardar se ajustará a 1 hora después del inicio."
+                tr!("cal-sheet-warn-time")
             };
             let el = div()
                 .mt(t.space_2)
@@ -1206,7 +1211,7 @@ impl EventSheet {
                 .text_color(t.text)
                 .child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(t.warning))
                 .child(div().flex_1().min_w_0().child(text))
-                .child(Button::new("fs-fix", "Corregir").sm().outline().on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fix_end(cx))));
+                .child(Button::new("fs-fix", tr!("cal-sheet-fix")).sm().outline().on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fix_end(cx))));
             slide_in(el, "fs-warn-in", t, Edge::Top, px(4.), t.motion_slow)
         });
         let end = div().flex().flex_col().child(end_row).children(warn);
@@ -1235,7 +1240,7 @@ impl EventSheet {
                     .text_color(t.text_muted)
                     .child(Icon::new(IconName::Info).size(t.icon_sm).color(t.text_faint))
                     .child(div().flex_1().child(
-                        "Esta repetición se creó en otra aplicación y no se puede editar aquí. Se conserva tal cual; elige otra para sustituirla.",
+                        tr!("cal-sheet-advanced-note"),
                     ));
                 col = col.child(fade_in(note, "fs-adv-in", t));
             }
@@ -1246,7 +1251,7 @@ impl EventSheet {
     }
 
     fn render_custom(&self, r: &Repeat, day: i64, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let lbl = |s: &'static str| div().w(px(62.)).flex_none().text_size(t.text_sm).text_color(t.text_muted).child(s);
+        let lbl = |s: String| div().min_w(px(62.)).flex_none().text_size(t.text_sm).text_color(t.text_muted).child(s);
         let cr = || div().flex().flex_wrap().items_center().gap(t.space_2_5).min_h(px(30.));
         let freqs = [Freq::Daily, Freq::Weekly, Freq::Monthly, Freq::Yearly];
         let sel = freqs.iter().position(|f| *f == r.freq).unwrap_or(1);
@@ -1257,7 +1262,7 @@ impl EventSheet {
         )
         .on_select(Self::cb(cx, move |this, i: usize, _, cx| this.edit_custom(cx, |r, d| set_freq(r, freqs[i.min(3)], d))));
         let every = cr()
-            .child(lbl("Cada"))
+            .child(lbl(tr!("cal-sheet-every")))
             .child(stepper("fs-n", r.interval, t, Self::cb(cx, |this, d: i32, _, cx| {
                 this.edit_custom(cx, |r, _| r.interval = (r.interval as i32 + d).clamp(1, 99) as u32)
             })))
@@ -1277,7 +1282,7 @@ impl EventSheet {
             .child(every);
         match r.freq {
             Freq::Weekly => {
-                const LETTERS: [&str; 7] = ["L", "M", "X", "J", "V", "S", "D"];
+                let letters: [&str; 7] = [folio_i18n::tr_static!("common-weekday-letter-1"), folio_i18n::tr_static!("common-weekday-letter-2"), folio_i18n::tr_static!("common-weekday-letter-3"), folio_i18n::tr_static!("common-weekday-letter-4"), folio_i18n::tr_static!("common-weekday-letter-5"), folio_i18n::tr_static!("common-weekday-letter-6"), folio_i18n::tr_static!("common-weekday-letter-7")];
                 let first = self.input.week_start % 7;
                 let chips = div().flex().gap(px(5.)).children((0..7u32).map(move |i| (i + first) % 7).map(|wd| {
                     let on = r.weekdays.contains(&wd);
@@ -1297,17 +1302,17 @@ impl EventSheet {
                         .text_color(if on { t.on_accent } else { t.text_secondary })
                         .cursor_pointer()
                         .when(!on, |d| d.hover(move |s| s.border_color(hover)))
-                        .tooltip(Tooltip::text(capitalize(WEEKDAYS[wd as usize])))
-                        .child(LETTERS[wd as usize])
+                        .tooltip(Tooltip::text(capitalize(weekdays()[wd as usize])))
+                        .child(letters[wd as usize])
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.edit_custom(cx, |r, _| toggle_weekday(r, wd))))
                 }));
-                panel = panel.child(slide_in(cr().child(lbl("Días")).child(chips), "fs-wk-in", t, Edge::Top, px(4.), t.motion_base));
+                panel = panel.child(slide_in(cr().child(lbl(tr!("cal-sheet-days"))).child(chips), "fs-wk-in", t, Edge::Top, px(4.), t.motion_base));
             }
             Freq::Monthly => {
                 let (a, b) = month_mode_labels(day);
                 let nth = matches!(r.month_day, MonthDay::NthWeekday(..));
                 let row = cr()
-                    .child(lbl("Cada mes"))
+                    .child(lbl(tr!("cal-sheet-every-month")))
                     .child(choice_pill("fs-mm-day", a, !nth, t).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.edit_custom(cx, |r, _| r.month_day = MonthDay::SameDay)
                     })))
@@ -1318,7 +1323,7 @@ impl EventSheet {
             }
             Freq::Yearly => {
                 let (_, m, d) = civil_from_days(day);
-                let row = cr().child(lbl("Cada año")).child(div().text_size(t.text_sm).text_color(t.text_strong).child(format!("el {d} de {}", MONTHS[m as usize - 1])));
+                let row = cr().child(lbl(tr!("cal-sheet-every-year"))).child(div().text_size(t.text_sm).text_color(t.text_strong).child(tr!("cal-sheet-year-date", date = crate::clock::day_month(d as u32, m as u32))));
                 panel = panel.child(slide_in(row, "fs-yr-in", t, Edge::Top, px(4.), t.motion_base));
             }
             Freq::Daily => {}
@@ -1329,7 +1334,7 @@ impl EventSheet {
             Ends::Count(_) => 2,
         };
         let first = self.span.start_day;
-        let ends = Segmented::new("fs-ends", vec![("Nunca".into(), None), ("El día".into(), None), ("Tras".into(), None)], end_sel).on_select(
+        let ends = Segmented::new("fs-ends", vec![(tr!("cal-sheet-end-never").into(), None), (tr!("cal-sheet-end-on").into(), None), (tr!("cal-sheet-end-after").into(), None)], end_sel).on_select(
             Self::cb(cx, move |this, i: usize, _, cx| {
                 this.edit_custom(cx, |r, _| {
                     r.ends = match (i, r.ends) {
@@ -1342,7 +1347,7 @@ impl EventSheet {
                 })
             }),
         );
-        let mut end_row = cr().child(lbl("Termina")).child(ends);
+        let mut end_row = cr().child(lbl(tr!("cal-sheet-ends"))).child(ends);
         match r.ends {
             Ends::Until(d) => {
                 let open = self.pop.is_some_and(|p| p.kind == PopKind::UntilDate) && self.pop_presence.is_open();
@@ -1370,7 +1375,7 @@ impl EventSheet {
                                 }
                             })
                         })))
-                        .child(div().text_size(t.text_sm).text_color(t.text_faint).child(if c == 1 { "vez" } else { "veces" })),
+                        .child(div().text_size(t.text_sm).text_color(t.text_faint).child(tr!("cal-sheet-times", n = c))),
                 );
             }
             Ends::Never => {}
@@ -1413,7 +1418,7 @@ impl EventSheet {
         let one = self.one_alarm();
         let mut row = div().flex().flex_wrap().items_center().gap(px(6.)).min_h(px(34.));
         if self.alarms.is_empty() {
-            row = row.child(div().mr(t.space_1).text_size(t.text_md).text_color(t.text_faint).child("Sin aviso"));
+            row = row.child(div().mr(t.space_1).text_size(t.text_md).text_color(t.text_faint).child(tr!("cal-sheet-no-alarm")));
         }
         for &v in &self.alarms {
             let label = alarm_label(v, all_day);
@@ -1435,7 +1440,7 @@ impl EventSheet {
                 .child(
                     IconButton::new(("fs-alarm-x", v as usize), IconName::X)
                         .sm()
-                        .tooltip(format!("Quitar el aviso «{label}»"))
+                        .tooltip(tr!("cal-sheet-remove-alarm", label = label.as_str()))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.remove_alarm(v, cx))),
                 );
             let el = if self.removing_alarm == Some(v) {
@@ -1449,7 +1454,7 @@ impl EventSheet {
         }
         if one && !self.alarms.is_empty() {
             // Outlook keeps one reminder: no second chip; with more (the calendar was changed), only the first stays.
-            let note = if self.alarms.len() > 1 { "Outlook guarda solo el primer aviso" } else { "Outlook guarda un solo aviso" };
+            let note = if self.alarms.len() > 1 { tr!("cal-sheet-outlook-first") } else { tr!("cal-sheet-outlook-one") };
             let note = div().text_size(t.text_xs).text_color(t.text_faint).child(note);
             return row.child(fade_in(note, ("fs-alarm-one", self.alarms.len()), t)).into_any_element();
         }
@@ -1457,7 +1462,7 @@ impl EventSheet {
         let add = div()
             .relative()
             .child(
-                Pill::new("fs-alarm-add", if self.alarms.is_empty() { "Añadir aviso" } else { "Añadir otro aviso" })
+                Pill::new("fs-alarm-add", if self.alarms.is_empty() { tr!("cal-sheet-add-alarm") } else { tr!("cal-sheet-add-another") })
                     .leading(Icon::new(IconName::Plus).size(t.icon_xs).color(if open { t.accent_text } else { t.text_muted }))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_pop(PopKind::Alarm, cx))),
             )
@@ -1467,7 +1472,7 @@ impl EventSheet {
 
     fn render_calendars(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         if self.input.calendars.is_empty() {
-            return div().h(px(34.)).flex().items_center().text_size(t.text_sm).text_color(t.text_faint).child("Sin calendarios propios").into_any_element();
+            return div().h(px(34.)).flex().items_center().text_size(t.text_sm).text_color(t.text_faint).child(tr!("cal-sheet-no-calendars")).into_any_element();
         }
         div()
             .flex()
@@ -1508,11 +1513,11 @@ impl EventSheet {
         let saved = !self.is_new();
         let has = saved && self.input.has_meeting;
         let (title, detail) = if !saved {
-            ("Crear reunión desde este evento", "Disponible cuando el evento esté guardado.")
+            (tr!("cal-sheet-meet-create"), tr!("cal-sheet-meet-save-first"))
         } else if has {
-            ("Abrir notas de la reunión", "Las notas de la reunión enlazada a este evento.")
+            (tr!("cal-sheet-meet-open"), tr!("cal-sheet-meet-open-detail"))
         } else {
-            ("Crear reunión desde este evento", "Crea la nota de reunión enlazada al evento, lista para grabar y transcribir.")
+            (tr!("cal-sheet-meet-create"), tr!("cal-sheet-meet-create-detail"))
         };
         let hover = t.surface_hover;
         let card = folio_ui::tap("fs-meet")
@@ -1566,27 +1571,27 @@ impl EventSheet {
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_size(t.text_md).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child("¿Descartar los cambios?"))
+                        .child(div().text_size(t.text_md).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(tr!("cal-sheet-discard-title")))
                         .child(div().text_size(t.text_sm).text_color(t.text_muted).child(if self.is_new() {
-                            "Has rellenado la ficha y todavía no la has guardado."
+                            tr!("cal-sheet-discard-new")
                         } else {
-                            "Has modificado el evento y todavía no lo has guardado."
+                            tr!("cal-sheet-discard-edit")
                         })),
                 )
-                .child(Button::new("fs-keep", "Seguir editando").outline().on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                .child(Button::new("fs-keep", tr!("cal-sheet-keep-editing")).outline().on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.confirm_discard = false;
                     let h = this.title.focus_handle(cx);
                     window.focus(&h, cx);
                     cx.notify();
                 })))
-                .child(Button::new("fs-drop", "Descartar").danger().on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SheetEvent::Close))));
+                .child(Button::new("fs-drop", tr!("cal-sheet-discard")).danger().on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SheetEvent::Close))));
             return slide_in(row, replay_id("fs-discard-in", self.discard_epoch), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element();
         }
         let delete = self.input.id.as_ref().map(|_| {
             let b = if self.arm_delete {
-                Button::new("fs-del", "¿Eliminar este evento?").danger().icon(IconName::Trash2)
+                Button::new("fs-del", tr!("cal-sheet-delete-confirm")).danger().icon(IconName::Trash2)
             } else {
-                Button::new("fs-del", "Eliminar").outline().icon(IconName::Trash2)
+                Button::new("fs-del", tr!("common-delete")).outline().icon(IconName::Trash2)
             };
             b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.delete(cx)))
         });
@@ -1606,10 +1611,10 @@ impl EventSheet {
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
                     .child(Kbd::new(crate::wording::shortcut("Mod+Intro")))
-                    .child("guarda"),
+                    .child(tr!("cal-sheet-saves-hint")),
             )
-            .child(Button::new("fs-cancel", "Cancelar").outline().on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.try_close(cx))))
-            .child(Button::new("fs-save", "Guardar").primary().on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.save(window, cx))))
+            .child(Button::new("fs-cancel", tr!("common-cancel")).outline().on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.try_close(cx))))
+            .child(Button::new("fs-save", tr!("common-save")).primary().on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.save(window, cx))))
             .into_any_element()
     }
 
@@ -1618,18 +1623,18 @@ impl EventSheet {
         let service = self.input.services.iter().find(|(id, _)| *id == self.calendar_id).map(|(_, s)| s.clone());
         if self.is_new() {
             return match service {
-                Some(svc) => format!("Evento nuevo · se guarda en {svc}"),
-                None => "Evento propio de la libreta".to_string(),
+                Some(svc) => tr!("cal-sheet-subtitle-new-svc", service = svc.as_str()),
+                None => tr!("cal-sheet-subtitle-own"),
             };
         }
         if let Some(occ) = self.input.occurrence {
             let rep = Rep::of(self.input.data.rrule.as_deref(), self.initial_span.start_day);
-            return format!("{} · aparición del {}", rep.label(self.initial_span.start_day), day_short(occ.day));
+            return tr!("cal-sheet-subtitle-occurrence", rep = rep.label(self.initial_span.start_day), day = day_short(occ.day));
         }
-        let cal = self.input.calendars.iter().find(|c| c.id == self.calendar_id).map(|c| c.name.clone()).unwrap_or_else(|| "Evento".to_string());
+        let cal = self.input.calendars.iter().find(|c| c.id == self.calendar_id).map(|c| c.name.clone()).unwrap_or_else(|| tr!("cal-sheet-event"));
         match service {
-            Some(svc) => format!("{cal} · {svc} · {}", day_title(self.initial_span.start_day)),
-            None => format!("{cal} · {}", day_title(self.initial_span.start_day)),
+            Some(svc) => tr!("cal-sheet-subtitle-svc", cal = cal.as_str(), service = svc.as_str(), day = day_title(self.initial_span.start_day)),
+            None => tr!("cal-sheet-subtitle-cal", cal = cal.as_str(), day = day_title(self.initial_span.start_day)),
         }
     }
 
@@ -1750,7 +1755,7 @@ impl EventSheet {
         let custom = matches!(self.rep, Rep::Custom(_));
         let mut menu = Menu::new().width(px(280.));
         if let Rep::Advanced(_) = self.rep {
-            menu = menu.entry(MenuItem::new("Repetición avanzada").id("fs-rep-adv").checked(true).disabled(true)).entry(MenuSeparator);
+            menu = menu.entry(MenuItem::new(tr!("cal-sheet-rep-advanced")).id("fs-rep-adv").checked(true).disabled(true)).entry(MenuSeparator);
         }
         for (i, (p, label)) in Preset::menu(day).into_iter().enumerate() {
             let on = !custom && self.rep == Rep::Preset(p.clone());
@@ -1759,7 +1764,7 @@ impl EventSheet {
             );
         }
         menu = menu.entry(MenuSeparator).entry(
-            MenuItem::new("Personalizada…")
+            MenuItem::new(tr!("cal-sheet-custom"))
                 .id("fs-rep-custom")
                 .icon(IconName::SlidersHorizontal)
                 .checked(custom)
@@ -1774,11 +1779,11 @@ impl EventSheet {
         let mut menu = Menu::new().width(px(220.));
         if !self.alarms.is_empty() {
             menu = menu
-                .entry(MenuItem::new("Sin aviso").id("fs-al-none").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_alarm(None, cx))))
+                .entry(MenuItem::new(tr!("cal-sheet-no-alarm")).id("fs-al-none").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_alarm(None, cx))))
                 .entry(MenuSeparator);
         }
         if left.is_empty() {
-            menu = menu.entry(MenuLabel::new("Ya están todos los avisos"));
+            menu = menu.entry(MenuLabel::new(tr!("cal-sheet-all-reminders")));
         }
         for v in left {
             menu = menu.entry(
@@ -1820,7 +1825,7 @@ impl Render for EventSheet {
 
         let title_error = self.title_error.then(|| {
             slide_in(
-                div().mt(t.space_1_5).text_size(t.text_sm).text_color(t.danger_text).child("Ponle un título al evento."),
+                div().mt(t.space_1_5).text_size(t.text_sm).text_color(t.danger_text).child(tr!("cal-sheet-title-needed")),
                 replay_id("fs-title-err", self.error_epoch),
                 &t,
                 Edge::Top,
@@ -1845,21 +1850,21 @@ impl Render for EventSheet {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(form_row("Todo el día", &t, div().h(px(34.)).flex().items_center().child(all_day)))
-            .child(form_row("Inicio", &t, start))
-            .child(form_row("Fin", &t, end))
+            .child(form_row(tr!("cal-sheet-row-all-day"), &t, div().h(px(34.)).flex().items_center().child(all_day)))
+            .child(form_row(tr!("cal-sheet-row-start"), &t, start))
+            .child(form_row(tr!("cal-sheet-row-end"), &t, end))
             .child(form_row(
-                "Repetición",
+                tr!("cal-sheet-row-repeat"),
                 &t,
                 match self.input.repeat_note {
                     Some(note) => div().flex_1().min_w_0().min_h(px(34.)).flex().items_center().text_size(t.text_sm).text_color(t.text_muted).child(note).into_any_element(),
                     None => self.render_repeat(&t, cx),
                 },
             ))
-            .child(form_row("Avisos", &t, self.render_alarms(&t, cx)))
-            .child(form_row("Ubicación", &t, div().text_size(t.text_md).child(self.location.clone())))
-            .child(form_row("Notas", &t, div().text_size(t.text_md).child(self.notes.clone())))
-            .child(form_row("Calendario", &t, self.render_calendars(&t, cx)));
+            .child(form_row(tr!("cal-sheet-row-alarms"), &t, self.render_alarms(&t, cx)))
+            .child(form_row(tr!("cal-sheet-row-location"), &t, div().text_size(t.text_md).child(self.location.clone())))
+            .child(form_row(tr!("cal-sheet-row-notes"), &t, div().text_size(t.text_md).child(self.notes.clone())))
+            .child(form_row(tr!("cal-sheet-row-calendar"), &t, self.render_calendars(&t, cx)));
 
         let body = div().flex().flex_col().flex_none().gap(t.space_4).pb(t.space_2).child(title).child(grid).when(self.input.offer_meeting, |d| d.child(self.render_meeting(&t, cx)));
         // The card has no scroll of its own: the body scrolls inside a height that fits the window.
@@ -1874,7 +1879,7 @@ impl Render for EventSheet {
             .pr(t.space_1)
             .child(body);
 
-        let dlg = Dialog::new(if self.is_new() { "Nuevo evento" } else { "Editar evento" })
+        let dlg = Dialog::new(if self.is_new() { tr!("cal-sheet-new-event") } else { tr!("cal-sheet-edit-event") })
             .subtitle(self.subtitle())
             .icon(IconName::Calendar, false)
             .layer(true)

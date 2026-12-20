@@ -37,7 +37,7 @@ impl HttpWire {
     pub fn new(url: &str, auth: HttpAuth, timeout: Duration) -> Result<Self, McpError> {
         let u = url.trim();
         if !(u.starts_with("https://") || u.starts_with("http://")) {
-            return Err(McpError::new(ErrorKind::Transport, "La dirección del servidor tiene que empezar por https://."));
+            return Err(McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-url-https")));
         }
         Ok(HttpWire { url: u.to_string(), auth, session: None, legacy_version: None, connect_timeout: timeout.min(Duration::from_secs(30)) })
     }
@@ -100,7 +100,7 @@ impl HttpWire {
                     if e.kind == ErrorKind::Cancelled && self.session.is_some() && mirror.method.is_none() {
                         // legacy: tell the server too (the closed connection may not be enough for it)
                         if let Some(id) = msg.get("id") {
-                            let note = json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": id, "reason": "Cancelado por el usuario" } });
+                            let note = json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": id, "reason": "Cancelled by the user" } });
                             let h = self.headers(&Mirror::default(), token.as_deref().map(|s| s.as_str()));
                             let _ = send(&self.url, h, note.to_string().into_bytes(), self.connect_timeout, Duration::from_secs(3), None, &|| false);
                         }
@@ -124,7 +124,7 @@ impl Wire for HttpWire {
     fn request(&mut self, msg: &Value, mirror: &Mirror, timeout: Duration, cancel: &dyn Fn() -> bool) -> Result<Value, McpError> {
         match self.post(msg, mirror, timeout, cancel)? {
             Some(v) => Ok(v),
-            None => Err(McpError::protocol("202 a una petición")),
+            None => Err(McpError::protocol("202 to a request")),
         }
     }
 
@@ -204,7 +204,7 @@ fn send(url: &str, headers: Vec<(String, String)>, body: Vec<u8>, connect: Durat
             let r = exchange(&a, &url2, &h2, body, id.as_ref());
             let _ = tx.send(r);
         })
-        .map_err(|_| McpError::new(ErrorKind::Transport, "No se pudo preparar la conexión."))?;
+        .map_err(|_| McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-conn-prepare")))?;
     let until = Instant::now() + timeout;
     loop {
         match rx.recv_timeout(Duration::from_millis(30)) {
@@ -219,7 +219,7 @@ fn send(url: &str, headers: Vec<(String, String)>, body: Vec<u8>, connect: Durat
                     return Err(McpError::timeout());
                 }
             }
-            Err(RecvTimeoutError::Disconnected) => return Err(McpError::new(ErrorKind::Transport, "Se perdió la conexión con el servidor MCP.")),
+            Err(RecvTimeoutError::Disconnected) => return Err(McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-conn-lost"))),
         }
     }
 }
@@ -231,7 +231,7 @@ fn exchange(agent: &ureq::Agent, url: &str, headers: &[(String, String)], body: 
     }
     let resp = req.send(body).map_err(|e| match e {
         ureq::Error::Timeout(_) => McpError::timeout(),
-        _ => McpError::new(ErrorKind::Transport, "No se pudo conectar con el servidor MCP. Comprueba la dirección y la red."),
+        _ => McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-conn-failed")),
     })?;
     let status = resp.status().as_u16();
     let header = |n: &str| resp.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
@@ -257,8 +257,8 @@ fn exchange(agent: &ureq::Agent, url: &str, headers: &[(String, String)], body: 
         })?;
         return Ok(Answer { body: Some(v), session });
     }
-    let bytes = resp.into_body().with_config().limit(MAX_BODY).read_to_vec().map_err(|_| McpError::new(ErrorKind::Transport, "La respuesta del servidor MCP es demasiado grande o se cortó."))?;
-    let v: Value = serde_json::from_slice(&bytes).map_err(|_| McpError::protocol("JSON no válido"))?;
+    let bytes = resp.into_body().with_config().limit(MAX_BODY).read_to_vec().map_err(|_| McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-too-big-or-cut")))?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|_| McpError::protocol("invalid JSON"))?;
     Ok(Answer { body: Some(v), session })
 }
 
@@ -266,15 +266,15 @@ fn exchange(agent: &ureq::Agent, url: &str, headers: &[(String, String)], body: 
 fn http_error(status: u16, body: &str, www: Option<&str>) -> McpError {
     let rpc = serde_json::from_str::<Value>(body).ok().and_then(|v| v.get("error").cloned());
     let mut e = match status {
-        401 => McpError::new(ErrorKind::Auth, "El servidor MCP pide iniciar sesión."),
-        403 => McpError::new(ErrorKind::Auth, "El servidor MCP no da permiso para esto con la sesión actual."),
-        404 => McpError::new(ErrorKind::Transport, "El servidor MCP no reconoce esa dirección (404)."),
-        405 => McpError::new(ErrorKind::Unsupported, "El servidor no acepta peticiones MCP en esa dirección (405)."),
-        429 => McpError::new(ErrorKind::Transport, "El servidor MCP pide esperar un poco (429)."),
-        s if s >= 500 => McpError::new(ErrorKind::Transport, format!("El servidor MCP falló (HTTP {s}).")),
+        401 => McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-http-401")),
+        403 => McpError::new(ErrorKind::Auth, folio_i18n::tr!("net-mcp-http-403")),
+        404 => McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-http-404")),
+        405 => McpError::new(ErrorKind::Unsupported, folio_i18n::tr!("net-mcp-http-405")),
+        429 => McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-http-429")),
+        s if s >= 500 => McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-http-5xx", status = s)),
         s => match rpc.as_ref() {
             Some(r) => super::rpc_error(r),
-            None => McpError::new(ErrorKind::Protocol, format!("El servidor MCP rechazó la petición (HTTP {s}).")),
+            None => McpError::new(ErrorKind::Protocol, folio_i18n::tr!("net-mcp-http-other", status = s)),
         },
     };
     if status == 403 && !www.is_some_and(|w| w.contains("insufficient_scope")) && rpc.is_some() {
@@ -297,11 +297,11 @@ fn read_sse<R: Read>(mut reader: BufReader<R>, id: Option<&Value>, answer: &dyn 
         line.clear();
         let n = reader.read_line(&mut line).map_err(|e| match e.kind() {
             std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => McpError::timeout(),
-            _ => McpError::new(ErrorKind::Transport, "Se cortó la respuesta del servidor MCP."),
+            _ => McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-resp-cut")),
         })?;
         total += n as u64;
         if total > MAX_BODY {
-            return Err(McpError::new(ErrorKind::Transport, "La respuesta del servidor MCP es demasiado grande."));
+            return Err(McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-resp-too-big")));
         }
         let eof = n == 0;
         let l = line.trim_end_matches(['\n', '\r']);
@@ -331,7 +331,7 @@ fn read_sse<R: Read>(mut reader: BufReader<R>, id: Option<&Value>, answer: &dyn 
             }
         }
         if eof {
-            return Err(McpError::new(ErrorKind::Transport, "El servidor MCP cerró la respuesta sin terminarla."));
+            return Err(McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-resp-unfinished")));
         }
     }
 }

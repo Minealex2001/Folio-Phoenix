@@ -521,10 +521,11 @@ fn sheet_svg(up: f32, t: &Tokens) -> String {
     let mut s = format!(r#"<g transform="translate({} {}) rotate({} 138 125)">"#, n(34. * up), n(-92. * up), n(7. * up));
     s.push_str(&shade(r#"<rect x="46" y="28" width="184" height="210" rx="8""#, 22., back_shade(t)));
     s.push_str(&format!(
-        r#"<rect x="46" y="20" width="184" height="210" rx="8" fill="{}"/><text x="62" y="50.6" font-family="'{}', serif" font-weight="600" font-size="14" fill="{}">Clave de recuperación</text>"#,
+        r#"<rect x="46" y="20" width="184" height="210" rx="8" fill="{}"/><text x="62" y="50.6" font-family="'{}', serif" font-weight="600" font-size="14" fill="{}">{}</text>"#,
         css(SHEET),
         escape(&t.serif),
-        css(PAPER_INK)
+        css(PAPER_INK),
+        escape(folio_i18n::tr_static!("onb-scene-sheet-title"))
     ));
     for i in 0..6 {
         let w = if i % 2 == 0 { 152. } else { 121.6 };
@@ -569,11 +570,11 @@ pub fn copy_dates(minutes: u32) -> [String; 3] {
     const DAY: i64 = 1440;
     let every = i64::from(minutes.max(1));
     let day = |n: i64| match n {
-        0 => "Hoy".to_string(),
-        1 => "Ayer".to_string(),
-        2 => "Anteayer".to_string(),
-        n if n % 7 == 0 => if n == 7 { "Hace 1 semana".into() } else { format!("Hace {} semanas", n / 7) },
-        n => format!("Hace {n} días"),
+        0 => folio_i18n::tr!("onb-scene-ago-today"),
+        1 => folio_i18n::tr!("onb-scene-ago-yesterday"),
+        2 => folio_i18n::tr!("onb-scene-ago-2days"),
+        n if n % 7 == 0 => folio_i18n::tr!("onb-scene-ago-weeks", count = n / 7),
+        n => folio_i18n::tr!("onb-scene-ago-days", count = n),
     };
     [2, 1, 0].map(|back| {
         if every % DAY == 0 {
@@ -581,7 +582,7 @@ pub fn copy_dates(minutes: u32) -> [String; 3] {
         }
         let at = 9 * 60 - back * every;
         let (days, minute) = (-at.div_euclid(DAY), at.rem_euclid(DAY));
-        format!("{}, {}:{:02}", day(days), minute / 60, minute % 60)
+        folio_i18n::tr!("onb-scene-ago-at", day = day(days), hour = minute / 60, minute = format!("{:02}", minute % 60))
     })
 }
 

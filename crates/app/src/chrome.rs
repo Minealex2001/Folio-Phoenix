@@ -26,27 +26,31 @@ use crate::writer::SaveState;
 
 /// Primary destinations. Notes have no entry: they are the tree below, which is always there. Quill has none
 /// either: it lives in its corner on every screen.
-const NAV: [(&str, IconName, MainView); 4] = [
-    ("Inicio", IconName::House, MainView::Home),
-    ("Tareas", IconName::CircleCheck, MainView::Tasks),
-    ("Calendario", IconName::Calendar, MainView::Calendar),
-    ("Reuniones", IconName::Video, MainView::Meetings),
-];
+fn nav() -> [(&'static str, IconName, MainView); 4] {
+    [
+        (folio_i18n::tr_static!("shell-menu-home"), IconName::House, MainView::Home),
+        (folio_i18n::tr_static!("shell-menu-tasks"), IconName::CircleCheck, MainView::Tasks),
+        (folio_i18n::tr_static!("shell-menu-calendar"), IconName::Calendar, MainView::Calendar),
+        (folio_i18n::tr_static!("shell-menu-meetings"), IconName::Video, MainView::Meetings),
+    ]
+}
 
 /// The outline panel lists at most this many headings (a 10,000-block page has hundreds).
 const OUTLINE_MAX: usize = 400;
 
 /// Block types of the toolbar menu, in menu order.
-const BLOCK_MENU: [(BlockChoice, &str, IconName); 8] = [
-    (BlockChoice::Text, "Texto", IconName::Type),
-    (BlockChoice::H1, "Título 1", IconName::Heading1),
-    (BlockChoice::H2, "Título 2", IconName::Heading2),
-    (BlockChoice::H3, "Título 3", IconName::Heading3),
-    (BlockChoice::Bullet, "Lista", IconName::List),
-    (BlockChoice::Numbered, "Lista numerada", IconName::ListOrdered),
-    (BlockChoice::Todo, "Casilla", IconName::SquareCheck),
-    (BlockChoice::Quote, "Cita", IconName::Quote),
-];
+fn block_menu() -> [(BlockChoice, &'static str, IconName); 8] {
+    [
+        (BlockChoice::Text, folio_i18n::tr_static!("shell-chrome-text"), IconName::Type),
+        (BlockChoice::H1, folio_i18n::tr_static!("shell-chrome-heading-1"), IconName::Heading1),
+        (BlockChoice::H2, folio_i18n::tr_static!("shell-chrome-heading-2"), IconName::Heading2),
+        (BlockChoice::H3, folio_i18n::tr_static!("shell-chrome-heading-3"), IconName::Heading3),
+        (BlockChoice::Bullet, folio_i18n::tr_static!("shell-chrome-bulleted-list"), IconName::List),
+        (BlockChoice::Numbered, folio_i18n::tr_static!("shell-chrome-numbered-list"), IconName::ListOrdered),
+        (BlockChoice::Todo, folio_i18n::tr_static!("shell-chrome-to-do"), IconName::SquareCheck),
+        (BlockChoice::Quote, folio_i18n::tr_static!("shell-chrome-quote"), IconName::Quote),
+    ]
+}
 
 fn sub(id: &ElementId, name: &'static str) -> ElementId {
     ElementId::from((id.clone(), SharedString::from(name)))
@@ -56,8 +60,8 @@ impl FolioApp {
     // -- sidebar ---------------------------------------------------------------------------
 
     fn render_sidebar(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let mut nav = SidebarNav::new("nav", crate::prefs::nav_layout(cx)).active(NAV.iter().position(|(.., v)| *v == self.screens.main));
-        for (label, icon, target) in NAV {
+        let mut nav = SidebarNav::new("nav", crate::prefs::nav_layout(cx)).active(nav().iter().position(|(.., v)| *v == self.screens.main));
+        for (label, icon, target) in self::nav() {
             let open_tasks = self.screens.open_tasks.filter(|n| target == MainView::Tasks && *n > 0);
             nav = nav.item(
                 NavEntry::new(icon, label)
@@ -94,11 +98,11 @@ impl FolioApp {
                 let at = point(ev.position().x - px(24.), ev.position().y + px(16.));
                 this.open_menu(MenuKind::Notebooks, at, cx);
             })))
-            .header(SearchButton::new("search", "Buscar o crear…").hint(crate::wording::shortcut("Mod+K")).on_click(cx.listener(
+            .header(SearchButton::new("search", folio_i18n::tr_static!("shell-chrome-search-or-create")).hint(crate::wording::shortcut("Mod+K")).on_click(cx.listener(
                 |this, _, window, cx| this.open_search(window, cx),
             )))
             .header(nav)
-            .header(SectionHeader::new("Notas").action(
+            .header(SectionHeader::new(folio_i18n::tr_static!("shell-chrome-notes")).action(
                 "new-space",
                 cx.listener(|this, ev: &ClickEvent, _, cx| {
                     let at = point(ev.position().x - px(8.), ev.position().y + px(12.));
@@ -292,7 +296,7 @@ impl FolioApp {
                     .pl(t.space_2)
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
-                    .child(div().min_w_0().truncate().child("Sin páginas. Arrastra una aquí o pulsa +."));
+                    .child(div().min_w_0().truncate().child(folio_i18n::tr_static!("shell-chrome-no-pages-drag-one-here-or-press")));
                 folio_ui::motion::tween_bool(hint, ("tree-empty", sec), &t, drag_in, t.motion_fast, 0., |d, v| d.opacity(1. - 0.6 * v)).into_any_element()
             }
             crate::tree::Item::NewSection => folio_ui::tap("tree-new-section")
@@ -307,7 +311,7 @@ impl FolioApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(t.surface_hover).text_color(t.text))
                 .child(Icon::new(IconName::Plus).size(t.icon_sm).color(t.text_faint))
-                .child("Nueva sección")
+                .child(folio_i18n::tr_static!("shell-chrome-new-section"))
                 .on_click(cx.listener(|this, _, _, cx| this.new_section(cx)))
                 .into_any_element(),
         };
@@ -335,11 +339,11 @@ impl FolioApp {
         let actions = div()
             .flex()
             .items_center()
-            .child(IconButton::new(sub(&eid, "more"), IconName::Ellipsis).sm().tooltip("Más").on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            .child(IconButton::new(sub(&eid, "more"), IconName::Ellipsis).sm().tooltip(folio_i18n::tr_static!("shell-chrome-more")).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.open_menu(MenuKind::Section(more_id.clone()), point(ev.position().x - px(8.), ev.position().y + px(12.)), cx);
             })))
-            .child(IconButton::new(sub(&eid, "add"), IconName::Plus).sm().tooltip(format!("Nueva página en {}", row.display_title())).on_click(cx.listener(
+            .child(IconButton::new(sub(&eid, "add"), IconName::Plus).sm().tooltip(folio_i18n::tr!("shell-chrome-new-page-in", name = row.display_title().to_string())).on_click(cx.listener(
                 move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.new_page(Some(add_id.clone()), Dest::Current, cx);
@@ -401,7 +405,7 @@ impl FolioApp {
             .child(
                 IconButton::new(sub(&eid, "add"), IconName::Plus)
                     .sm()
-                    .tooltip(if folder { "Nueva página dentro" } else { "Nueva subpágina" })
+                    .tooltip(if folder { folio_i18n::tr_static!("shell-chrome-new-page-inside") } else { folio_i18n::tr_static!("shell-chrome-new-subpage") })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.new_page(Some(add_id.clone()), Dest::Current, cx);
@@ -410,7 +414,7 @@ impl FolioApp {
             .child(
                 IconButton::new(sub(&eid, "trash"), IconName::Trash2)
                     .sm()
-                    .tooltip("Mover a la papelera")
+                    .tooltip(folio_i18n::tr_static!("shell-chrome-move-to-trash"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         if let Some(ix) = this.rows.iter().position(|r| r.id == trash_id) {
@@ -476,7 +480,7 @@ impl FolioApp {
         let mut strip = TabStrip::new();
         let active = self.tabs.active_index();
         let eid = |uid: u64| ElementId::NamedInteger("tab".into(), uid);
-        let name = |title: &str| -> SharedString { if title.trim().is_empty() { "Sin título".into() } else { title.to_string().into() } };
+        let name = |title: &str| -> SharedString { if title.trim().is_empty() { folio_i18n::tr_static!("common-untitled").into() } else { title.to_string().into() } };
         let leaving = |mut strip: TabStrip, at: usize| {
             for c in self.screens.closing.iter().filter(|c| c.at == at) {
                 strip = strip.tab(Tab::new(eid(c.uid), name(&c.title)).icon(IconName::FileText).emoji(c.emoji.clone()).max_width(t.sidebar_width).leaving(true));
@@ -505,7 +509,7 @@ impl FolioApp {
         // theirs there, and are not repeated here.)
         if self.screens.main == MainView::Graph {
             strip = strip.tab(
-                Tab::new("tab-graph", "Vista de grafo")
+                Tab::new("tab-graph", folio_i18n::tr_static!("shell-search-graph-view"))
                     .icon(IconName::GitBranch)
                     .active(true)
                     .max_width(t.sidebar_width)
@@ -533,14 +537,14 @@ impl FolioApp {
             .child(
                 IconButton::new("nav-back", IconName::ArrowLeft)
                     .sm()
-                    .tooltip(format!("Atrás ({})", caps(back)))
+                    .tooltip(folio_i18n::tr!("shell-chrome-back-tip", shortcut = caps(back)))
                     .disabled(!self.nav.can_back())
                     .on_click(cx.listener(|this, _, window, cx| this.nav_step(-1, window, cx))),
             )
             .child(
                 IconButton::new("nav-forward", IconName::ArrowRight)
                     .sm()
-                    .tooltip(format!("Adelante ({})", caps(fwd)))
+                    .tooltip(folio_i18n::tr!("shell-chrome-forward-tip", shortcut = caps(fwd)))
                     .disabled(!self.nav.can_forward())
                     .on_click(cx.listener(|this, _, window, cx| this.nav_step(1, window, cx))),
             )
@@ -555,7 +559,7 @@ impl FolioApp {
         let text_block = editing.as_ref().is_some_and(|(_, k)| k.is_text());
         let top_format = crate::prefs::FormatBar::current(cx).top();
         let kind = editing.as_ref().map(|(_, k)| k.clone());
-        let label = kind.as_ref().map(BlockChoice::label_of).unwrap_or("Texto");
+        let label = kind.as_ref().map(BlockChoice::label_of).unwrap_or(folio_i18n::tr_static!("shell-chrome-text"));
         let is = |c: BlockChoice| kind.as_ref().is_some_and(|k| k.same_family(&c.kind()));
         let format = |what: Format| {
             cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -574,13 +578,13 @@ impl FolioApp {
         let toolbar = Toolbar::new()
             .child(
                 ToolbarButton::new("tb-undo", IconName::Undo2)
-                    .tooltip("Deshacer")
+                    .tooltip(folio_i18n::tr_static!("common-undo"))
                     .disabled(!can_undo)
                     .on_click(cx.listener(|this, _, window, cx| this.page.update(cx, |p, cx| p.run_undo(window, cx)))),
             )
             .child(
                 ToolbarButton::new("tb-redo", IconName::Redo2)
-                    .tooltip("Rehacer")
+                    .tooltip(folio_i18n::tr_static!("common-redo"))
                     .disabled(!can_redo)
                     .on_click(cx.listener(|this, _, window, cx| this.page.update(cx, |p, cx| p.run_redo(window, cx)))),
             )
@@ -594,9 +598,9 @@ impl FolioApp {
         // Bold to link (and Quill below) live here unless the user keeps them only floating (Ajustes › Editor).
         let toolbar = if top_format {
             toolbar
-                .child(ToolbarButton::new("tb-bold", IconName::Bold).tooltip("Negrita").disabled(!text_block).on_click(format(Format::Bold)))
-                .child(ToolbarButton::new("tb-italic", IconName::Italic).tooltip("Cursiva").disabled(!text_block).on_click(format(Format::Italic)))
-                .child(ToolbarButton::new("tb-code", IconName::Code).tooltip("Código en línea").disabled(!text_block).on_click(format(Format::Code)))
+                .child(ToolbarButton::new("tb-bold", IconName::Bold).tooltip(folio_i18n::tr_static!("shell-chrome-bold")).disabled(!text_block).on_click(format(Format::Bold)))
+                .child(ToolbarButton::new("tb-italic", IconName::Italic).tooltip(folio_i18n::tr_static!("shell-chrome-italic")).disabled(!text_block).on_click(format(Format::Italic)))
+                .child(ToolbarButton::new("tb-code", IconName::Code).tooltip(folio_i18n::tr_static!("shell-chrome-inline-code")).disabled(!text_block).on_click(format(Format::Code)))
                 .child(crate::kinds::highlight_button(
                     "tb-mark",
                     !text_block,
@@ -604,8 +608,8 @@ impl FolioApp {
                     cx.listener(|this, ev: &ClickEvent, _, cx| this.page.update(cx, |p, cx| p.open_highlight_menu(ev.position(), cx))),
                     cx,
                 ))
-                .child(ToolbarButton::new("tb-link", IconName::Link).tooltip("Enlace").disabled(!text_block).on_click(format(Format::Link)))
-                .child(ToolbarButton::new("tb-math", IconName::Sigma).tooltip("Ecuación en línea").disabled(!text_block).on_click(format(Format::Math)))
+                .child(ToolbarButton::new("tb-link", IconName::Link).tooltip(folio_i18n::tr_static!("shell-chrome-link")).disabled(!text_block).on_click(format(Format::Link)))
+                .child(ToolbarButton::new("tb-math", IconName::Sigma).tooltip(folio_i18n::tr_static!("shell-chrome-inline-equation")).disabled(!text_block).on_click(format(Format::Math)))
         } else {
             toolbar
         };
@@ -613,14 +617,14 @@ impl FolioApp {
             .child(ToolbarSeparator)
             .child(
                 ToolbarButton::new("tb-list", IconName::List)
-                    .tooltip("Lista con viñetas")
+                    .tooltip(folio_i18n::tr_static!("shell-chrome-bulleted-list"))
                     .selected(is(BlockChoice::Bullet))
                     .disabled(!text_block)
                     .on_click(list_button(BlockChoice::Bullet)),
             )
             .child(
                 ToolbarButton::new("tb-task", IconName::CircleCheck)
-                    .tooltip("Lista de tareas")
+                    .tooltip(folio_i18n::tr_static!("shell-chrome-task-list"))
                     .selected(is(BlockChoice::Todo))
                     .disabled(!text_block)
                     .on_click(list_button(BlockChoice::Todo)),
@@ -629,7 +633,7 @@ impl FolioApp {
         let quill = crate::quill::inline_view::status(cx);
         let toolbar = if quill.on() && top_format {
             let selecting = self.page.read(cx).selecting();
-            let tip = format!("Quill sobre la selección ({})", crate::wording::shortcut("Mod+J"));
+            let tip = folio_i18n::tr!("shell-chrome-quill-selection-tip", shortcut = crate::wording::shortcut("Mod+J"));
             toolbar.child(ToolbarSeparator).child(
                 ToolbarButton::new("tb-quill", IconName::Quill)
                     .tooltip(tip)
@@ -651,7 +655,7 @@ impl FolioApp {
 
     /// The «⋯» of the page: undo, redo and its panels.
     fn page_more(&self, cx: &mut Context<Self>) -> ToolbarButton {
-        ToolbarButton::new("page-more", IconName::Ellipsis).tooltip("Más opciones").selected(self.menu.is_open() && self.menu_kind == Some(MenuKind::PageMore)).on_click(cx.listener(
+        ToolbarButton::new("page-more", IconName::Ellipsis).tooltip(folio_i18n::tr_static!("shell-chrome-more-options")).selected(self.menu.is_open() && self.menu_kind == Some(MenuKind::PageMore)).on_click(cx.listener(
             |this, ev: &ClickEvent, window, cx| {
                 let w = tokens(cx).menu_width;
                 let x = (ev.position().x + px(12.)).min(window.viewport_size().width) - w;
@@ -711,13 +715,13 @@ impl FolioApp {
     fn render_status(&self, t: &Tokens, cx: &Context<Self>) -> AnyElement {
         let page = self.page.read(cx);
         let save = match (&self.writer, &self.save_state) {
-            (None, _) if self.in_memory => StatusItem::new("Sin guardar (página en memoria)").icon(IconName::CircleAlert),
-            (None, _) => StatusItem::new("Sin libreta abierta").icon(IconName::Circle),
-            (_, SaveState::Saved) => StatusItem::new("Guardado").icon(IconName::CircleCheck),
-            (_, SaveState::Saving) => StatusItem::new("Guardando…").icon(IconName::LoaderCircle).spin(true),
-            (_, SaveState::Unsaved(_)) => StatusItem::new("Cambios sin guardar").icon(IconName::Circle),
+            (None, _) if self.in_memory => StatusItem::new(folio_i18n::tr_static!("shell-chrome-not-saved-page-in-memory")).icon(IconName::CircleAlert),
+            (None, _) => StatusItem::new(folio_i18n::tr_static!("shell-chrome-no-notebook-open")).icon(IconName::Circle),
+            (_, SaveState::Saved) => StatusItem::new(folio_i18n::tr_static!("shell-chrome-saved")).icon(IconName::CircleCheck),
+            (_, SaveState::Saving) => StatusItem::new(folio_i18n::tr_static!("shell-chrome-saving")).icon(IconName::LoaderCircle).spin(true),
+            (_, SaveState::Unsaved(_)) => StatusItem::new(folio_i18n::tr_static!("shell-chrome-unsaved-changes")).icon(IconName::Circle),
             (_, SaveState::Error(e)) => {
-                StatusItem::new(format!("Error al guardar: {e}")).icon(IconName::CircleAlert).color(t.danger)
+                StatusItem::new(folio_i18n::tr!("shell-chrome-save-error", error = e.to_string())).icon(IconName::CircleAlert).color(t.danger)
             }
         };
         let mut bar = StatusBar::new().left(save);
@@ -738,10 +742,10 @@ impl FolioApp {
             bar = bar.right(StatusItem::new(dev.join(" · ")));
         }
         if let Some(err) = self.writer.as_ref().and_then(|w| w.maintenance_error()) {
-            bar = bar.right(StatusItem::new(format!("Mantenimiento: {err}")).icon(IconName::CircleAlert).color(t.warning));
+            bar = bar.right(StatusItem::new(folio_i18n::tr!("shell-chrome-maintenance", error = err.to_string())).icon(IconName::CircleAlert).color(t.warning));
         }
         if let Some(words) = page.words().filter(|_| self.page_chrome()) {
-            bar = bar.right(StatusItem::new(if words == 1 { "1 palabra".to_string() } else { format!("{words} palabras") }));
+            bar = bar.right(StatusItem::new(folio_i18n::tr!("shell-chrome-words", count = words)));
         }
         for item in self.backup_status_items(t, cx) {
             bar = bar.right(item);
@@ -765,10 +769,10 @@ impl FolioApp {
             return panel; // Quill beside another screen: just the column
         }
         let rail = PanelRail::new([
-            RailItem::new(IconName::List, "Esquema"),
-            RailItem::new(IconName::History, "Historial"),
-            RailItem::new(IconName::Link, "Enlaces").dot(link_count > 0),
-            RailItem::new(IconName::GitBranch, "Grafo"),
+            RailItem::new(IconName::List, folio_i18n::tr_static!("shell-chrome-outline")),
+            RailItem::new(IconName::History, folio_i18n::tr_static!("shell-chrome-history")),
+            RailItem::new(IconName::Link, folio_i18n::tr_static!("shell-chrome-links")).dot(link_count > 0),
+            RailItem::new(IconName::GitBranch, folio_i18n::tr_static!("shell-chrome-graph")),
         ])
         .active((open && !quill).then_some(self.panel_tab))
         .on_select(move |ix, _, cx| me.update(cx, |this, cx| this.rail_select(ix, cx)));
@@ -798,10 +802,10 @@ impl FolioApp {
     fn render_panel_column(&self, t: &Tokens, link_count: usize, cx: &mut Context<Self>) -> AnyElement {
         let quill_tab = crate::quill::TAB_QUILL;
         let title = match self.panel_tab {
-            crate::side_screens::TAB_HISTORY => "Historial",
-            crate::links_view::TAB_LINKS => "Enlaces",
-            crate::graph_panel::TAB_GRAPH => "Grafo",
-            _ => "Esquema",
+            crate::side_screens::TAB_HISTORY => folio_i18n::tr_static!("shell-chrome-history"),
+            crate::links_view::TAB_LINKS => folio_i18n::tr_static!("shell-chrome-links"),
+            crate::graph_panel::TAB_GRAPH => folio_i18n::tr_static!("shell-chrome-graph"),
+            _ => folio_i18n::tr_static!("shell-chrome-outline"),
         };
         let mut header = PanelHeader::new(title).on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
         if self.panel_tab == crate::links_view::TAB_LINKS {
@@ -835,7 +839,7 @@ impl FolioApp {
                         .text_size(t.text_sm)
                         .line_height(gpui::relative(t.line_relaxed))
                         .text_color(t.text_faint)
-                        .child("Esta página aún no tiene títulos. Empieza un bloque con # o ## para crear uno."),
+                        .child(folio_i18n::tr_static!("shell-chrome-this-page-has-no-headings-yet-start-a-bl")),
                 );
             } else {
                 let items: Vec<OutlineItem> = outline
@@ -843,7 +847,7 @@ impl FolioApp {
                     .take(OUTLINE_MAX)
                     .enumerate()
                     .map(|(i, h)| {
-                        let title = if h.title.is_empty() { "Sin título".to_string() } else { h.title.clone() };
+                        let title = if h.title.is_empty() { folio_i18n::tr_static!("common-untitled").to_string() } else { h.title.clone() };
                         let id = h.block_id.clone();
                         OutlineItem::new(title, h.level as usize).current(self.current_heading == Some(i)).on_click(
                             cx.listener(move |this, _, _, cx| {
@@ -861,7 +865,7 @@ impl FolioApp {
                         div()
                             .text_size(t.text_xs)
                             .text_color(t.text_faint)
-                            .child(format!("… y {} títulos más", outline.len() - OUTLINE_MAX)),
+                            .child(folio_i18n::tr!("shell-chrome-more-headings", count = outline.len() - OUTLINE_MAX)),
                     );
                 }
             }
@@ -877,7 +881,7 @@ impl FolioApp {
         let menu = match kind {
             MenuKind::Notebooks => {
                 let data = self.data_dir_for_menu();
-                let mut menu = Menu::new().entry(MenuLabel::new("Libretas")).width(t.menu_width);
+                let mut menu = Menu::new().entry(MenuLabel::new(folio_i18n::tr_static!("shell-chrome-notebooks"))).width(t.menu_width);
                 for nb in data.map(|d| notebooks::list(&d)).unwrap_or_default() {
                     let current = self.notebook_id.as_deref() == Some(nb.id.as_str());
                     let id = nb.id.clone();
@@ -892,37 +896,37 @@ impl FolioApp {
                             })),
                     );
                 }
-                menu = menu.entry(MenuSeparator).entry(MenuItem::new("Nueva libreta").icon(IconName::Plus).on_click(cx.listener(
+                menu = menu.entry(MenuSeparator).entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-notebook")).icon(IconName::Plus).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.close_menu(cx);
                         this.show_onboarding(false, cx);
                     },
                 )));
                 menu = menu
-                    .entry(MenuItem::new("Restaurar desde un archivo…").icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-restore-from-a-file")).icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
                         this.close_menu(cx);
                         this.pick_backup_file(cx);
                     })))
-                    .entry(MenuItem::new("Papelera de libretas").icon(IconName::Trash2).on_click(cx.listener(|this, _, _, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-notebook-trash")).icon(IconName::Trash2).on_click(cx.listener(|this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_notebook_trash(cx);
                     })));
                 if self.db.is_some() && !self.in_memory {
                     menu = menu
-                        .entry(MenuItem::new("Importar páginas…").icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| {
+                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-import-pages")).icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| {
                             this.close_menu(cx);
                             this.open_import(cx);
                         })))
-                        .entry(MenuItem::new("Importar una libreta…").icon(IconName::BookOpen).on_click(cx.listener(|this, _, _, cx| {
+                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-import-a-notebook")).icon(IconName::BookOpen).on_click(cx.listener(|this, _, _, cx| {
                             this.close_menu(cx);
                             this.open_import_new(cx);
                         })))
-                        .entry(MenuItem::new("Exportar libreta…").icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
+                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-export-notebook")).icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
                             this.close_menu(cx);
                             this.open_export(None, cx);
                         })));
                     if self.impex_summary_available(cx) {
-                        menu = menu.entry(MenuItem::new("Ver el último resumen").icon(IconName::ListChecks).on_click(cx.listener(|this, _, _, cx| {
+                        menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-view-the-last-summary")).icon(IconName::ListChecks).on_click(cx.listener(|this, _, _, cx| {
                             this.close_menu(cx);
                             this.reopen_impex(cx);
                         })));
@@ -930,7 +934,7 @@ impl FolioApp {
                 }
                 if self.notebook_id.is_some() && !self.in_memory {
                     menu = menu.entry(MenuSeparator).entry(
-                        MenuItem::new("Eliminar esta libreta…").icon(IconName::Trash2).danger(true).on_click(cx.listener(|this, _, _, cx| {
+                        MenuItem::new(folio_i18n::tr_static!("shell-chrome-delete-this-notebook")).icon(IconName::Trash2).danger(true).on_click(cx.listener(|this, _, _, cx| {
                             this.close_menu(cx);
                             this.ask_delete_notebook(cx);
                         })),
@@ -945,26 +949,26 @@ impl FolioApp {
                 if folder {
                     let (a, b) = (id(), id());
                     menu = menu
-                        .entry(MenuItem::new("Nueva página dentro").icon(IconName::Plus).on_click(cx.listener(move |this, _, _, cx| {
+                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-page-inside")).icon(IconName::Plus).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
                             this.new_page(Some(a.clone()), Dest::Current, cx);
                         })))
-                        .entry(MenuItem::new("Nueva carpeta").icon(IconName::Folder).on_click(cx.listener(move |this, _, _, cx| {
+                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-folder")).icon(IconName::Folder).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
                             this.new_folder(Some(b.clone()), cx);
                         })));
                 } else {
                     let (a, b, c) = (id(), id(), id());
                     menu = menu
-                        .entry(MenuItem::new("Abrir").icon(IconName::FileText).on_click(cx.listener(move |this, _, _, cx| {
+                        .entry(MenuItem::new(folio_i18n::tr_static!("common-open")).icon(IconName::FileText).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
                             this.go_to(&a, Dest::Current, None, false, cx);
                         })))
-                        .entry(MenuItem::new("Abrir en pestaña nueva").icon(IconName::ExternalLink).on_click(cx.listener(move |this, _, _, cx| {
+                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-open-in-new-tab")).icon(IconName::ExternalLink).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
                             this.go_to(&b, Dest::NewTab, None, false, cx);
                         })))
-                        .entry(MenuItem::new("Nueva subpágina").icon(IconName::Plus).on_click(cx.listener(move |this, _, _, cx| {
+                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-subpage")).icon(IconName::Plus).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
                             this.new_page(Some(c.clone()), Dest::Current, cx);
                         })));
@@ -972,33 +976,33 @@ impl FolioApp {
                 let (r, i, m, f, e, d) = (id(), id(), id(), id(), id(), id());
                 menu = menu
                     .entry(MenuSeparator)
-                    .entry(MenuItem::new("Renombrar").icon(IconName::Pencil).on_click(cx.listener(move |this, _, window, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("common-rename")).icon(IconName::Pencil).on_click(cx.listener(move |this, _, window, cx| {
                         this.close_menu(cx);
                         this.start_rename(&r, window, cx);
                     })));
-                menu = menu.entry(MenuItem::new("Cambiar icono…").icon(IconName::Smile).on_click(cx.listener(move |this, _, window, cx| {
+                menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-change-icon")).icon(IconName::Smile).on_click(cx.listener(move |this, _, window, cx| {
                     this.close_menu(cx);
                     this.tree_change_icon(&i, window, cx);
                 })));
                 menu = menu
-                    .entry(MenuItem::new("Mover a…").icon(IconName::ArrowRight).on_click(cx.listener(move |this, _, window, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-move-to")).icon(IconName::ArrowRight).on_click(cx.listener(move |this, _, window, cx| {
                         this.close_menu(cx);
                         this.open_move_dialog(&m, window, cx);
                     })))
                     .entry(
-                        MenuItem::new(if folder { "Convertir en página" } else { "Convertir en carpeta" })
+                        MenuItem::new(if folder { folio_i18n::tr_static!("shell-chrome-turn-into-page") } else { folio_i18n::tr_static!("shell-chrome-turn-into-folder") })
                             .icon(if folder { IconName::FileText } else { IconName::Folder })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.close_menu(cx);
                                 this.set_folder(&f, !folder, cx);
                             })),
                     )
-                    .entry(MenuItem::new("Exportar…").icon(IconName::Upload).on_click(cx.listener(move |this, _, _, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-export")).icon(IconName::Upload).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_export(Some(&e), cx);
                     })))
                     .entry(MenuSeparator)
-                    .entry(MenuItem::new("Mover a la papelera").icon(IconName::Trash2).danger(true).on_click(cx.listener(
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-move-to-trash")).icon(IconName::Trash2).danger(true).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.close_menu(cx);
                             if let Some(ix) = this.rows.iter().position(|r| r.id == d) {
@@ -1010,16 +1014,16 @@ impl FolioApp {
             }
             MenuKind::TreeNew => Menu::new()
                 .width(t.menu_width)
-                .entry(MenuItem::new("Nueva página").icon(IconName::FileText).shortcut(crate::wording::shortcut("Mod+N")).on_click(cx.listener(|this, _, _, cx| {
+                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-page")).icon(IconName::FileText).shortcut(crate::wording::shortcut("Mod+N")).on_click(cx.listener(|this, _, _, cx| {
                     this.close_menu(cx);
                     this.new_page(None, Dest::NewTab, cx);
                 })))
-                .entry(MenuItem::new("Nueva carpeta").icon(IconName::Folder).on_click(cx.listener(|this, _, _, cx| {
+                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-folder")).icon(IconName::Folder).on_click(cx.listener(|this, _, _, cx| {
                     this.close_menu(cx);
                     this.new_folder(None, cx);
                 })))
                 .entry(MenuSeparator)
-                .entry(MenuItem::new("Nueva sección").icon(IconName::Layers).on_click(cx.listener(|this, _, _, cx| {
+                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-section")).icon(IconName::Layers).on_click(cx.listener(|this, _, _, cx| {
                     this.close_menu(cx);
                     this.new_section(cx);
                 }))),
@@ -1032,15 +1036,15 @@ impl FolioApp {
                 let (r, i, f, o, u, d, e, n, x) = (id(), id(), id(), id(), id(), id(), id(), id(), id());
                 Menu::new()
                     .width(t.menu_width)
-                    .entry(MenuItem::new("Renombrar").icon(IconName::Pencil).on_click(cx.listener(move |this, _, window, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("common-rename")).icon(IconName::Pencil).on_click(cx.listener(move |this, _, window, cx| {
                         this.close_menu(cx);
                         this.start_rename(&r, window, cx);
                     })))
-                    .entry(MenuItem::new("Cambiar icono…").icon(IconName::Smile).on_click(cx.listener(move |this, _, window, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-change-icon")).icon(IconName::Smile).on_click(cx.listener(move |this, _, window, cx| {
                         this.close_menu(cx);
                         this.open_row_icon_pop(&i, window, cx);
                     })))
-                    .entry(MenuItem::new(if open { "Plegar" } else { "Desplegar" }).icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }).on_click(cx.listener(
+                    .entry(MenuItem::new(if open { folio_i18n::tr_static!("shell-chrome-collapse") } else { folio_i18n::tr_static!("shell-chrome-expand") }).icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }).on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.close_menu(cx);
                             if let Some(ix) = this.rows.iter().position(|r| r.id == f) {
@@ -1048,30 +1052,30 @@ impl FolioApp {
                             }
                         },
                     )))
-                    .entry(MenuItem::new("Plegar las demás").icon(IconName::Minimize2).disabled(secs.len() < 2).on_click(cx.listener(move |this, _, _, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-collapse-others")).icon(IconName::Minimize2).disabled(secs.len() < 2).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.fold_other_sections(&o, cx);
                     })))
                     .entry(MenuSeparator)
-                    .entry(MenuItem::new("Subir").icon(IconName::ArrowUp).shortcut("o arrastra").disabled(pos == 0).on_click(cx.listener(move |this, _, _, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-move-up")).icon(IconName::ArrowUp).shortcut(crate::wording::shortcut("o arrastra")).disabled(pos == 0).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.step_section(&u, -1, cx);
                     })))
-                    .entry(MenuItem::new("Bajar").icon(IconName::ArrowDown).disabled(pos + 1 >= secs.len()).on_click(cx.listener(move |this, _, _, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-move-down")).icon(IconName::ArrowDown).disabled(pos + 1 >= secs.len()).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.step_section(&d, 1, cx);
                     })))
                     .entry(MenuSeparator)
-                    .entry(MenuItem::new("Exportar sección…").icon(IconName::Upload).on_click(cx.listener(move |this, _, _, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-export-section")).icon(IconName::Upload).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_export(Some(&e), cx);
                     })))
-                    .entry(MenuItem::new("Pasar a una libreta nueva…").icon(IconName::BookOpen).on_click(cx.listener(move |this, _, _, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-move-to-a-new-notebook")).icon(IconName::BookOpen).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_section_to_notebook(&n, cx);
                     })))
                     .entry(MenuSeparator)
-                    .entry(MenuItem::new("Borrar sección…").icon(IconName::Trash2).danger(true).on_click(cx.listener(move |this, _, window, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-delete-section")).icon(IconName::Trash2).danger(true).on_click(cx.listener(move |this, _, window, cx| {
                         this.close_menu(cx);
                         if let Some(ix) = this.rows.iter().position(|r| r.id == x) {
                             this.ask_trash(ix, window, cx);
@@ -1091,27 +1095,27 @@ impl FolioApp {
                 };
                 Menu::new()
                     .width(t.menu_width)
-                    .entry(MenuItem::new("Deshacer").icon(IconName::Undo2).shortcut(crate::wording::shortcut("Mod+Z")).disabled(!can_undo).on_click(cx.listener(|this, _, window, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("common-undo")).icon(IconName::Undo2).shortcut(crate::wording::shortcut("Mod+Z")).disabled(!can_undo).on_click(cx.listener(|this, _, window, cx| {
                         this.close_menu(cx);
                         this.page.update(cx, |p, cx| p.run_undo(window, cx));
                     })))
-                    .entry(MenuItem::new("Rehacer").icon(IconName::Redo2).shortcut(crate::wording::shortcut("Mod+Mayús+Z")).disabled(!can_redo).on_click(cx.listener(|this, _, window, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("common-redo")).icon(IconName::Redo2).shortcut(crate::wording::shortcut("Mod+Mayús+Z")).disabled(!can_redo).on_click(cx.listener(|this, _, window, cx| {
                         this.close_menu(cx);
                         this.page.update(cx, |p, cx| p.run_redo(window, cx));
                     })))
                     .entry(MenuSeparator)
-                    .entry(section("Esquema", IconName::List, 0, cx))
-                    .entry(section("Historial", IconName::History, crate::side_screens::TAB_HISTORY, cx))
-                    .entry(MenuItem::new("Vista de grafo").icon(IconName::GitBranch).on_click(cx.listener(|this, _, _, cx| {
+                    .entry(section(folio_i18n::tr_static!("shell-chrome-outline"), IconName::List, 0, cx))
+                    .entry(section(folio_i18n::tr_static!("shell-chrome-history"), IconName::History, crate::side_screens::TAB_HISTORY, cx))
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-search-graph-view")).icon(IconName::GitBranch).on_click(cx.listener(|this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_graph(cx);
                     })))
                     .entry(MenuSeparator)
-                    .entry(MenuItem::new(if locked { "Desbloquear página" } else { "Bloquear página" }).icon(IconName::Lock).on_click(cx.listener(move |this, _, _, cx| {
+                    .entry(MenuItem::new(if locked { folio_i18n::tr_static!("shell-chrome-unlock-page") } else { folio_i18n::tr_static!("shell-chrome-lock-page") }).icon(IconName::Lock).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.page.update(cx, |p, cx| p.set_locked(!locked, cx));
                     })))
-                    .entry(MenuItem::new("Modo zen").icon(IconName::Maximize2).shortcut("F11").checked(self.zen.is_some()).on_click(cx.listener(|this, _, window, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-zen-mode")).icon(IconName::Maximize2).shortcut("F11").checked(self.zen.is_some()).on_click(cx.listener(|this, _, window, cx| {
                         this.close_menu(cx);
                         this.zen_toggle(window, cx);
                     })))
@@ -1119,7 +1123,7 @@ impl FolioApp {
             MenuKind::BlockType => {
                 let current = self.menu_block.and_then(|_| self.page.read(cx).editing_block()).map(|(_, k)| k);
                 let mut menu = Menu::new().width(t.menu_width);
-                for (choice, label, icon) in BLOCK_MENU {
+                for (choice, label, icon) in block_menu() {
                     let checked = current.as_ref().is_some_and(|k| k.same_family(&choice.kind()));
                     menu = menu.entry(MenuItem::new(label).icon(icon).checked(checked).on_click(cx.listener(
                         move |this, _, window, cx| {
@@ -1155,8 +1159,8 @@ impl FolioApp {
             let option = |id: &'static str, icon: IconName, label: &'static str, detail: &'static str| {
                 ListRow::new(label).id(id).icon(icon).secondary(detail)
             };
-            Dialog::new(format!("¿Eliminar la carpeta «{title}»?"))
-                .subtitle("La carpeta tiene páginas dentro. Elige qué hacer con ellas.")
+            Dialog::new(folio_i18n::tr!("shell-chrome-delete-folder-title", title = title.to_string()))
+                .subtitle(folio_i18n::tr_static!("shell-chrome-the-folder-has-pages-in-it-choose-what-t"))
                 .icon(IconName::Folder, false)
                 .layer(true)
                 .leaving(!self.trash_dialog.is_open())
@@ -1168,26 +1172,26 @@ impl FolioApp {
                         .flex_col()
                         .gap(t.space_1)
                         .child(
-                            option("trash-dissolve", IconName::FolderOpen, "Eliminar solo la carpeta (su contenido sube un nivel)", "Las páginas quedan donde estaba la carpeta.")
+                            option("trash-dissolve", IconName::FolderOpen, folio_i18n::tr_static!("shell-chrome-delete-only-the-folder-its-contents-move"), folio_i18n::tr_static!("shell-chrome-the-pages-stay-where-the-folder-was"))
                                 .on_click(cx.listener(|this, _, window, cx| this.dissolve_target_folder(window, cx))),
                         )
                         .child(
-                            option("trash-all", IconName::Trash2, "Mover la carpeta y su contenido a la papelera", "Se pueden recuperar desde la papelera.")
+                            option("trash-all", IconName::Trash2, folio_i18n::tr_static!("shell-chrome-move-the-folder-and-its-contents-to-tras"), folio_i18n::tr_static!("shell-chrome-you-can-recover-them-from-trash"))
                                 .icon_color(t.danger)
                                 .on_click(cx.listener(|this, _, window, cx| this.do_trash(window, cx))),
                         ),
                 )
-                .action(DialogButton::new("Cancelar").on_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx))))
+                .action(DialogButton::new(folio_i18n::tr_static!("common-cancel")).on_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx))))
                 .into_any_element()
         } else {
             let message = if folder {
-                format!("La carpeta «{title}» se moverá a la papelera.")
+                folio_i18n::tr!("shell-chrome-folder-to-trash", title = title.to_string())
             } else {
-                format!("«{title}» y sus subpáginas se moverán a la papelera.")
+                folio_i18n::tr!("shell-chrome-page-to-trash", title = title.to_string())
             };
-            ConfirmDialog::new("¿Mover a la papelera?", message)
-                .confirm_label("Mover a la papelera")
-                .cancel_label("Cancelar")
+            ConfirmDialog::new(folio_i18n::tr_static!("shell-chrome-move-to-trash"), message)
+                .confirm_label(folio_i18n::tr_static!("shell-chrome-move-to-trash"))
+                .cancel_label(folio_i18n::tr_static!("common-cancel"))
                 .danger(true)
                 .layer(true)
                 .leaving(!self.trash_dialog.is_open())
@@ -1232,16 +1236,16 @@ impl FolioApp {
                     Some(e) => format!("{e} {}", row.display_title()),
                     None => row.display_title().to_string(),
                 };
-                choices.push((SectionFate::To(row.id.clone()), format!("Moverlas a «{name}»").into(), "Van al final de esa sección.".into(), IconName::ArrowRight));
+                choices.push((SectionFate::To(row.id.clone()), folio_i18n::tr!("shell-chrome-move-them-to", name = name).into(), folio_i18n::tr_static!("shell-chrome-they-go-to-the-end-of-that-section").into(), IconName::ArrowRight));
             }
             if choices.is_empty() {
-                choices.push((SectionFate::Loose, "Dejarlas sueltas".into(), "La libreta se queda sin secciones, como antes.".into(), IconName::FileText));
+                choices.push((SectionFate::Loose, folio_i18n::tr_static!("shell-chrome-leave-them-loose").into(), folio_i18n::tr_static!("shell-chrome-the-notebook-goes-back-to-having-no-sect").into(), IconName::FileText));
             }
         }
         choices.push((
             SectionFate::Trash,
-            if pages > 0 { "Mandarlas a la papelera".into() } else { "Mandar la sección a la papelera".into() },
-            "Se pueden recuperar desde la papelera.".into(),
+            if pages > 0 { folio_i18n::tr_static!("shell-chrome-send-them-to-trash").into() } else { folio_i18n::tr_static!("shell-chrome-send-the-section-to-trash").into() },
+            folio_i18n::tr_static!("shell-chrome-you-can-recover-them-from-trash").into(),
             IconName::Trash2,
         ));
         let list = choices.into_iter().enumerate().map(|(n, (f, label, detail, icon))| {
@@ -1259,11 +1263,10 @@ impl FolioApp {
             row
         });
         let subtitle = match pages {
-            0 => "No tiene páginas.".to_string(),
-            1 => "Tiene 1 página de primer nivel. ¿Qué hacemos con ella?".to_string(),
-            n => format!("Tiene {n} páginas de primer nivel. ¿Qué hacemos con ellas?"),
+            0 => folio_i18n::tr!("shell-chrome-it-has-no-pages"),
+            n => folio_i18n::tr!("shell-chrome-section-pages", count = n),
         };
-        Dialog::new(format!("Borrar «{title}»"))
+        Dialog::new(folio_i18n::tr!("shell-chrome-delete-title", title = title.to_string()))
             .subtitle(subtitle)
             .icon(IconName::Layers, false)
             .layer(true)
@@ -1271,9 +1274,9 @@ impl FolioApp {
             .epoch(self.trash_dialog.epoch())
             .on_backdrop_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
             .child(div().id("section-fates").max_h(px(260.)).overflow_y_scroll().flex().flex_col().gap(t.space_1).children(list))
-            .action(DialogButton::new("Cancelar").on_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx))))
+            .action(DialogButton::new(folio_i18n::tr_static!("common-cancel")).on_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx))))
             .action(
-                DialogButton::new("Borrar sección")
+                DialogButton::new(folio_i18n::tr_static!("shell-chrome-delete-section-button"))
                     .kind(folio_ui::overlays::DialogButtonKind::Danger)
                     .on_click(cx.listener(|this, _, window, cx| this.do_trash(window, cx))),
             )
@@ -1293,11 +1296,11 @@ impl FolioApp {
                 }
             }))
             .child(
-                Button::new("zen-exit-button", "Salir del modo zen")
+                Button::new("zen-exit-button", folio_i18n::tr_static!("shell-chrome-exit-zen-mode"))
                     .ghost()
                     .sm()
                     .icon(IconName::Minimize2)
-                    .tooltip("Salir del modo zen (F11)")
+                    .tooltip(folio_i18n::tr_static!("shell-chrome-exit-zen-mode-f11"))
                     .on_click(cx.listener(|this, _, window, cx| this.zen_leave(window, cx))),
             );
         let layer = div().absolute().top(t.space_3).right(t.space_4).child(button);

@@ -18,6 +18,7 @@
 //! ```
 //! The data is read on the background executor when the context changes and again every few minutes.
 
+use folio_i18n::tr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -58,9 +59,6 @@ fn sg(icon: IconName, text: impl Into<String>, why: impl Into<String>, prompt: i
 // ---------------------------------------------------------------------------------------------------
 // gathering
 
-fn plural(n: i64, one: &str, many: &str) -> String {
-    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
-}
 
 fn hhmm(min: u32) -> String {
     format!("{:02}:{:02}", min / 60, min % 60)
@@ -68,9 +66,9 @@ fn hhmm(min: u32) -> String {
 
 fn ago(today: i64, day: i64) -> String {
     match today - day {
-        d if d <= 0 => "hoy".into(),
-        1 => "ayer".into(),
-        d => format!("hace {d} días"),
+        d if d <= 0 => tr!("quillui-sug-ago-today"),
+        1 => tr!("quillui-sug-ago-yesterday"),
+        d => tr!("quillui-sug-ago-days", n = d),
     }
 }
 
@@ -90,7 +88,8 @@ fn next_event(store: &Store, now: Clock, offset_at: &dyn Fn(i64) -> i64) -> Opti
             }
             if best.as_ref().is_none_or(|b| from_now < b.0) {
                 let title = d.title.trim();
-                let title = if title.is_empty() { "evento sin título" } else { title };
+                let untitled = tr!("quillui-sug-untitled-event");
+                let title = if title.is_empty() { untitled.as_str() } else { title };
                 best = Some((from_now, title.to_string(), o.start.day, o.start.min));
             }
         }
@@ -116,33 +115,33 @@ pub fn gather(store: &Store, now: Clock, page: Option<&OpenPage>, offset_at: &dy
     // the page in front of the user
     if let Some(p) = page {
         let title = p.title.trim();
-        let title = if title.is_empty() { "esta página" } else { title };
-        let named = if p.title.trim().is_empty() { "esta página".to_string() } else { format!("«{title}»") };
-        out.push((75, sg(IconName::FileText, format!("Resume {named}"), "página abierta", format!("Resume la página {named}."))));
-        out.push((45, sg(IconName::ListChecks, format!("¿Qué tareas salen de {named}?"), "página abierta", format!("¿Qué tareas o siguientes pasos se desprenden de la página {named}?"))));
-        out.push((35, sg(IconName::Type, format!("Traduce {named} al inglés"), "página abierta", format!("Traduce la página {named} al inglés."))));
+        let named = if p.title.trim().is_empty() { tr!("quillui-sug-this-page") } else { tr!("quillui-sug-named", title = title) };
+        let why = tr!("quillui-sug-why-open-page");
+        out.push((75, sg(IconName::FileText, tr!("quillui-sug-sum-text", named = named.as_str()), why.clone(), tr!("quillui-sug-sum-prompt", named = named.as_str()))));
+        out.push((45, sg(IconName::ListChecks, tr!("quillui-sug-tasks-text", named = named.as_str()), why.clone(), tr!("quillui-sug-tasks-prompt", named = named.as_str()))));
+        out.push((35, sg(IconName::Type, tr!("quillui-sug-tr-text", named = named.as_str()), why, tr!("quillui-sug-tr-prompt", named = named.as_str()))));
     }
 
     // the next event
     if let Some((mins, title, day, min)) = next_event(store, now, offset_at) {
         let why = if mins < 60 {
-            format!("dentro de {} min", mins.max(1))
+            tr!("quillui-sug-why-in-min", n = mins.max(1))
         } else if day == today && mins < 180 {
-            format!("dentro de {} h", (mins + 30) / 60)
+            tr!("quillui-sug-why-in-hour", n = (mins + 30) / 60)
         } else if day == today {
-            format!("a las {}", hhmm(min))
+            tr!("quillui-sug-why-at", time = hhmm(min).as_str())
         } else {
-            format!("mañana, {}", hhmm(min))
+            tr!("quillui-sug-why-tomorrow", time = hhmm(min).as_str())
         };
-        let when = if day == today { format!("de las {}", hhmm(min)) } else { format!("de mañana a las {}", hhmm(min)) };
+        let when = if day == today { tr!("quillui-sug-when-today", time = hhmm(min).as_str()) } else { tr!("quillui-sug-when-tomorrow", time = hhmm(min).as_str()) };
         let score = if mins <= 60 { 100 } else { 80 };
         out.push((
             score,
             sg(
                 IconName::Calendar,
-                format!("Prepara «{title}» {when}"),
+                tr!("quillui-sug-prep-text", title = title.as_str(), when = when.as_str()),
                 why,
-                format!("Prepara mi evento «{title}» {when}: qué sé del tema, qué tengo pendiente y qué debería llevar o preguntar."),
+                tr!("quillui-sug-prep-prompt", title = title.as_str(), when = when.as_str()),
             ),
         ));
     }
@@ -150,15 +149,15 @@ pub fn gather(store: &Store, now: Clock, page: Option<&OpenPage>, offset_at: &dy
     // tasks
     let overdue = store.count_tasks(TaskFilter::Overdue, &today_iso).unwrap_or(0);
     if overdue > 0 {
-        out.push((90, sg(IconName::CircleAlert, "¿Qué tengo atrasado?", plural(overdue, "tarea vencida", "tareas vencidas"), "¿Qué tareas tengo atrasadas? Ordénalas por urgencia y dime por dónde empezar.")));
+        out.push((90, sg(IconName::CircleAlert, tr!("quillui-sug-overdue-text"), tr!("quillui-sug-overdue-why", count = overdue), tr!("quillui-sug-overdue-prompt"))));
     }
     let due_today = store.count_tasks(TaskFilter::DueToday, &today_iso).unwrap_or(0);
     if due_today > 0 {
-        out.push((70, sg(IconName::SquareCheck, "¿Qué vence hoy?", plural(due_today, "tarea", "tareas"), "¿Qué tareas vencen hoy?")));
+        out.push((70, sg(IconName::SquareCheck, tr!("quillui-sug-today-text"), tr!("quillui-sug-tasks-why", count = due_today), tr!("quillui-sug-today-prompt"))));
     }
     let tomorrow = store.tasks(TaskFilter::Next7Days, &today_iso, None).map(|v| v.iter().filter(|t| t.due.as_deref() == Some(tomorrow_iso.as_str())).count() as i64).unwrap_or(0);
     if tomorrow > 0 {
-        out.push((55, sg(IconName::Check, "¿Qué vence mañana?", plural(tomorrow, "tarea", "tareas"), "¿Qué tareas vencen mañana?")));
+        out.push((55, sg(IconName::Check, tr!("quillui-sug-tomorrow-text"), tr!("quillui-sug-tasks-why", count = tomorrow), tr!("quillui-sug-tomorrow-prompt"))));
     }
 
     // the last recorded meeting
@@ -176,16 +175,16 @@ pub fn gather(store: &Store, now: Clock, page: Option<&OpenPage>, offset_at: &dy
         let day = (at + now.offset_ms).div_euclid(DAY_MS);
         let age = today - day;
         if (0..=30).contains(&age) {
-            let title = if title.trim().is_empty() { "la reunión".to_string() } else { format!("«{}»", title.trim()) };
+            let title = if title.trim().is_empty() { tr!("quillui-sug-the-meeting") } else { tr!("quillui-sug-named", title = title.trim()) };
             let score = if age <= 3 { 65 } else { 30 };
-            out.push((score, sg(IconName::Video, format!("¿Qué se decidió en {title}?"), ago(today, day), format!("¿Qué se decidió en la reunión {title}? Dame las decisiones y las tareas que salieron."))));
+            out.push((score, sg(IconName::Video, tr!("quillui-sug-decided-text", title = title.as_str()), ago(today, day), tr!("quillui-sug-decided-prompt", title = title.as_str()))));
         }
     }
 
     // activity
     let week = store.count_pages_edited_between(now.now_ms - 7 * DAY_MS, now.now_ms + 1).unwrap_or(0);
     if week >= 3 {
-        out.push((30, sg(IconName::History, "¿Qué he cambiado esta semana?", plural(week, "página editada", "páginas editadas"), "¿Qué he cambiado esta semana en mi libreta? Resúmelo por páginas.")));
+        out.push((30, sg(IconName::History, tr!("quillui-sug-week-text"), tr!("quillui-sug-pages-edited", count = week), tr!("quillui-sug-week-prompt"))));
     }
     let (day_start, day_end) = now.day_bounds(today);
     let edited_today = store.count_pages_edited_between(day_start, day_end).unwrap_or(0);
@@ -193,16 +192,16 @@ pub fn gather(store: &Store, now: Clock, page: Option<&OpenPage>, offset_at: &dy
     // memory
     let memories = store.quill_memory_list(&QuillMemoryFilter { limit: 1, ..Default::default() }).map(|v| v.len()).unwrap_or(0);
     if memories > 0 {
-        out.push((25, sg(IconName::Brain, "¿Qué sabes de mí?", "tu memoria", "¿Qué sabes de mí? Cuéntame lo que has aprendido y de dónde lo sacaste.")));
+        out.push((25, sg(IconName::Brain, tr!("quillui-sug-know-text"), tr!("quillui-sug-know-why"), tr!("quillui-sug-know-prompt"))));
     }
 
     // time of day (only with something to plan or sum up)
     let open_tasks = store.count_tasks(TaskFilter::Open, &today_iso).unwrap_or(0);
     let has_event_today = next_event(store, now, offset_at).is_some_and(|e| e.2 == today);
     if hour < 12 && (open_tasks > 0 || has_event_today || overdue > 0) {
-        out.push((60, sg(IconName::Sun, "Plan para hoy", "buenos días", "Prepárame un plan para hoy con mis eventos, mis tareas pendientes y lo último en lo que trabajé.")));
+        out.push((60, sg(IconName::Sun, tr!("quillui-sug-plan-text"), tr!("quillui-sug-plan-why"), tr!("quillui-sug-plan-prompt"))));
     } else if hour >= 17 && edited_today > 0 {
-        out.push((50, sg(IconName::Moon, "Resumen de mi día", plural(edited_today, "página editada", "páginas editadas"), "Hazme un resumen de mi día: lo que escribí, las reuniones y lo que queda pendiente para mañana.")));
+        out.push((50, sg(IconName::Moon, tr!("quillui-sug-day-text"), tr!("quillui-sug-pages-edited", count = edited_today), tr!("quillui-sug-day-prompt"))));
     }
 
     out.sort_by(|a, b| b.0.cmp(&a.0));
@@ -222,10 +221,10 @@ pub fn gather(store: &Store, now: Clock, page: Option<&OpenPage>, offset_at: &dy
 /// What to offer when there is nothing to base a suggestion on (or the notebook is locked): none of it reveals content.
 pub fn generic() -> Vec<Suggestion> {
     vec![
-        sg(IconName::Sparkles, "¿Qué puedes hacer por mí?", "para empezar", "¿Qué puedes hacer por mí? Dame ejemplos de preguntas que te pueda hacer sobre mi libreta."),
-        sg(IconName::Search, "Busca algo en mi libreta", "preguntar", "Busca en mi libreta lo último que escribí y resúmelo."),
-        sg(IconName::ListChecks, "¿Qué tengo pendiente?", "tareas", "¿Qué tengo pendiente? Si no hay tareas, dime cómo puedo empezar a apuntarlas."),
-        sg(IconName::Calendar, "¿Qué tengo esta semana?", "calendario", "¿Qué eventos tengo esta semana?"),
+        sg(IconName::Sparkles, tr!("quillui-sug-g-can-text"), tr!("quillui-sug-g-can-why"), tr!("quillui-sug-g-can-prompt")),
+        sg(IconName::Search, tr!("quillui-sug-g-search-text"), tr!("quillui-sug-g-search-why"), tr!("quillui-sug-g-search-prompt")),
+        sg(IconName::ListChecks, tr!("quillui-sug-g-pending-text"), tr!("quillui-sug-g-pending-why"), tr!("quillui-sug-g-pending-prompt")),
+        sg(IconName::Calendar, tr!("quillui-sug-g-week-text"), tr!("quillui-sug-g-week-why"), tr!("quillui-sug-g-week-prompt")),
     ]
 }
 

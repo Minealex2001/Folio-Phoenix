@@ -185,9 +185,9 @@ pub enum SignInError {
 impl SignInError {
     pub fn message(&self) -> String {
         match self {
-            SignInError::Cancelled => "Se canceló el inicio de sesión en Microsoft.".into(),
-            SignInError::AdminApproval => "Tu organización tiene que aprobar Folio.".into(),
-            SignInError::Stopped => "Se dejó de esperar al navegador.".into(),
+            SignInError::Cancelled => folio_i18n::tr!("cal-msoauth-cancelled"),
+            SignInError::AdminApproval => folio_i18n::tr!("cal-msoauth-admin"),
+            SignInError::Stopped => folio_i18n::tr!("cal-msoauth-stopped"),
             SignInError::Failed(m) => m.clone(),
         }
     }
@@ -204,7 +204,7 @@ pub fn read_answer(params: &HashMap<String, String>, state: &str) -> Option<Resu
         } else if err == "access_denied" {
             SignInError::Cancelled
         } else {
-            SignInError::Failed(format!("Microsoft no completó el inicio de sesión ({err})."))
+            SignInError::Failed(folio_i18n::tr!("cal-msoauth-incomplete", err = err.as_str()))
         }));
     }
     let code = params.get("code")?;
@@ -228,7 +228,7 @@ fn token_call(http: &dyn HttpClient, body: String, now_ms: i64) -> Result<Tokens
     let resp = http.send(req).inspect_err(|e| crate::diag::warn("accounts: Microsoft did not answer the token request", &[("step", grant.into()), ("error", crate::diag::text(&e.message)), ("ms", crate::diag::since(t0))]))?;
     let v: Value = serde_json::from_slice(&resp.body).unwrap_or(Value::Null);
     if resp.status == 200 {
-        let access = v.get("access_token").and_then(Value::as_str).ok_or_else(|| FetchError::new(FetchErrorKind::BadData, "Microsoft no devolvió un acceso"))?;
+        let access = v.get("access_token").and_then(Value::as_str).ok_or_else(|| FetchError::new(FetchErrorKind::BadData, &folio_i18n::tr!("cal-msoauth-no-access")))?;
         let expires = v.get("expires_in").and_then(|e| e.as_i64().or_else(|| e.as_str().and_then(|s| s.parse().ok()))).unwrap_or(3600);
         crate::diag::info(
             "accounts: Microsoft token obtained",
@@ -253,9 +253,9 @@ fn token_call(http: &dyn HttpClient, body: String, now_ms: i64) -> Result<Tokens
         ],
     );
     match (resp.status, code) {
-        (_, "invalid_grant" | "interaction_required" | "consent_required") => Err(FetchError::new(FetchErrorKind::AuthExpired, "Microsoft cerró la sesión")),
-        (429 | 503, _) => Err(FetchError::new(FetchErrorKind::Throttled { retry_after_s: resp.header("retry-after").and_then(|s| s.trim().parse().ok()) }, "Microsoft pide esperar un poco")),
-        (s, c) => Err(FetchError::new(FetchErrorKind::Other, format!("Microsoft rechazó el acceso (HTTP {s}{}{c})", if c.is_empty() { "" } else { ", " }))),
+        (_, "invalid_grant" | "interaction_required" | "consent_required") => Err(FetchError::new(FetchErrorKind::AuthExpired, &folio_i18n::tr!("cal-msoauth-signed-out"))),
+        (429 | 503, _) => Err(FetchError::new(FetchErrorKind::Throttled { retry_after_s: resp.header("retry-after").and_then(|s| s.trim().parse().ok()) }, &folio_i18n::tr!("cal-msoauth-throttled"))),
+        (s, c) => Err(FetchError::new(FetchErrorKind::Other, folio_i18n::tr!("cal-msoauth-rejected", status = s, sep = if c.is_empty() { "" } else { ", " }, code = c))),
     }
 }
 
@@ -313,11 +313,14 @@ pub struct Loopback {
     port: u16,
 }
 
-const PAGE_OK: &str = "Ya puedes volver a Folio. Esta pestaña se puede cerrar.";
+fn page_ok() -> String {
+    folio_i18n::tr!("cal-msoauth-page-ok")
+}
 
 fn page(title: &str, text: &str) -> String {
+    let lang = folio_i18n::pick("es", "en");
     format!(
-        "<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>Folio</title>\
+        "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><title>Folio</title>\
 <style>body{{margin:0;height:100vh;display:grid;place-items:center;background:#101211;color:#e6e8e6;\
 font:15px/1.5 system-ui,sans-serif}}main{{max-width:420px;padding:32px;text-align:center}}\
 h1{{font:500 22px/1.3 Georgia,serif;margin:0 0 8px}}p{{color:#a3a8a4;margin:0}}</style></head>\
@@ -408,10 +411,10 @@ impl Loopback {
             crate::diag::debug("accounts: request ignored on the local port (different state or no code)", &[("params", params.len().into())]);
         }
         let (status, html) = match &answer {
-            Some(Ok(_)) => ("200 OK", page("Sesión iniciada", PAGE_OK)),
-            Some(Err(SignInError::AdminApproval)) => ("200 OK", page("Falta la aprobación de tu organización", "Vuelve a Folio: allí verás qué hacer.")),
-            Some(Err(_)) => ("200 OK", page("No se inició sesión", "Vuelve a Folio para intentarlo de nuevo.")),
-            None => ("404 Not Found", page("Folio", "Esta dirección solo sirve para iniciar sesión.")),
+            Some(Ok(_)) => ("200 OK", page(&folio_i18n::tr!("cal-msoauth-page-ok-title"), &page_ok())),
+            Some(Err(SignInError::AdminApproval)) => ("200 OK", page(&folio_i18n::tr!("cal-msoauth-page-admin-title"), &folio_i18n::tr!("cal-msoauth-page-admin-text"))),
+            Some(Err(_)) => ("200 OK", page(&folio_i18n::tr!("cal-msoauth-page-fail-title"), &folio_i18n::tr!("cal-msoauth-page-fail-text"))),
+            None => ("404 Not Found", page("Folio", &folio_i18n::tr!("cal-msoauth-page-404"))),
         };
         let _ = write!(
             s,

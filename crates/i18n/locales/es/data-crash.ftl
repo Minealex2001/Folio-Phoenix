@@ -1,0 +1,32 @@
+# Informes de fallo: diálogo y Ajustes. El texto del informe va en español (es para quien lo lee en GitHub).
+
+data-crash-kind-panic = Error interno de Folio
+data-crash-kind-unclean = Folio no se cerró bien la última vez
+data-crash-kind-worker = El motor de reuniones se cerró solo
+data-crash-kind-error = Folio tuvo un error y siguió abierto
+data-crash-copied = Copiado. Pégalo donde quieras: Folio no lo envía a ningún sitio.
+data-crash-saved = Guardado en { $path }
+data-crash-save-failed = No se pudo guardar: { $error }
+data-crash-issue-opened = Se ha abierto GitHub en el navegador. Copia el informe y pégalo en el aviso si quieres incluirlo.
+data-crash-title-closed = Folio se cerró por un error interno
+data-crash-title-open = Folio ha tenido un error, pero sigue abierto
+data-crash-subtitle = Este es el informe tal como está guardado en tu equipo. Folio no lo envía: puedes copiarlo, guardarlo o abrir un aviso en GitHub y pegarlo allí.
+data-crash-save-as = Guardar como…
+data-crash-open-issue = Abrir un aviso en GitHub
+data-crash-dialog-failed = el cuadro de guardado no se abrió ({ $error })
+data-crash-no-data-dir = Esta ejecución no tiene carpeta de datos, así que no lleva registro.
+data-crash-latest-copied = Último informe copiado.
+data-crash-no-report = No hay ningún informe.
+data-crash-cleared = Registro e informes borrados.
+data-crash-clear-failed = No se pudieron borrar: { $error }
+data-crash-clear = Borrar registros
+data-crash-latest-desc = { $kind } · { $date }. Hay { $count } en total; se guardan los 20 últimos.
+data-crash-none-saved = No hay ningún informe guardado.
+data-crash-section = Registro e informes de fallo
+data-crash-intro = Folio guarda en tu equipo un registro de lo que hace, sin el texto de tus notas, sus títulos, los nombres de las libretas, contraseñas, claves ni audio. No envía nada: no hay estadísticas de uso.
+data-crash-reports-on = Si Folio tiene un error te enseña el informe, al momento o al volver a abrirlo si se cerró, para que decidas si lo compartes.
+data-crash-log = Registro
+data-crash-latest = Último informe
+data-crash-clear-detail = Vacía el registro y borra todos los informes guardados.
+data-crash-reports = Informes de fallo
+data-crash-reports-off = Apagado: los informes se guardan igual en tu equipo, pero Folio no te los ofrece.

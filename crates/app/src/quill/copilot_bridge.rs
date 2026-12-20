@@ -15,6 +15,7 @@
 //!
 //! The server is named [`folio_quill::prompt::AGENT_SERVER`] for Copilot (see `folio_llm::acp`'s module docs).
 
+use folio_i18n::tr;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -241,7 +242,7 @@ impl McpHost for BridgeHost {
         let call = ToolCall { id, name: name.to_string(), raw: args.to_string(), valid_json: true, arguments: args };
         let mut g = lock(&st.host);
         let Some(host) = g.as_mut() else {
-            return ToolResult::error(json!({"error": "Folio no está atendiendo esta pregunta ahora. Vuelve a intentarlo."}).to_string());
+            return ToolResult::error(json!({"error": tr!("quillset-bridge-not-serving")}).to_string());
         };
         let mut out = host.call(&call, st.taint.get());
         drop(g);
@@ -269,7 +270,7 @@ impl McpHost for BridgeHost {
 pub fn failure_line(text: &str) -> String {
     let t = serde_json::from_str::<Value>(text.trim()).ok().and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| text.to_string());
     let t: String = t.chars().take(120).collect::<String>().trim().to_string();
-    if t.is_empty() { "No se pudo hacer.".into() } else { t }
+    if t.is_empty() { tr!("quillset-backend-failed") } else { t }
 }
 
 #[cfg(test)]

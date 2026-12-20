@@ -15,6 +15,7 @@
 //! Any other key is kept as it is when the block is written again. An empty or unreadable text is
 //! a block that has no page yet (just made from `/`): it offers to choose one.
 
+use folio_i18n::tr;
 use std::ops::Range;
 
 use folio_core::Block;
@@ -207,11 +208,11 @@ pub fn part_label(blocks: &[Block], part: &Part) -> Option<String> {
         Part::Whole => None,
         Part::Heading(h) => Some(h.clone()),
         Part::Block(id) => Some(match blocks.iter().find(|b| &b.id == id).map(|b| b.kind.as_str()) {
-            Some("paragraph" | "text") => "un párrafo".into(),
-            Some("bullet" | "bulleted" | "numbered") => "una lista".into(),
-            Some("todo" | "checkbox" | "task") => "una tarea".into(),
-            Some(k) if heading_level(k).is_some() => "un título".into(),
-            _ => "un bloque".into(),
+            Some("paragraph" | "text") => tr!("editor-embed-part-paragraph"),
+            Some("bullet" | "bulleted" | "numbered") => tr!("editor-embed-part-list"),
+            Some("todo" | "checkbox" | "task") => tr!("editor-embed-part-task"),
+            Some(k) if heading_level(k).is_some() => tr!("editor-embed-part-heading"),
+            _ => tr!("editor-embed-part-block"),
         }),
     }
 }

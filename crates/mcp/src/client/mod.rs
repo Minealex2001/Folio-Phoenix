@@ -247,13 +247,13 @@ impl McpError {
         McpError { kind, message: message.into(), challenge: None, status: None, rpc: None }
     }
     pub(crate) fn cancelled() -> Self {
-        Self::new(ErrorKind::Cancelled, "Se detuvo.")
+        Self::new(ErrorKind::Cancelled, folio_i18n::tr!("net-mcp-stopped"))
     }
     pub(crate) fn timeout() -> Self {
-        Self::new(ErrorKind::Timeout, "El servidor MCP tardó demasiado en responder.")
+        Self::new(ErrorKind::Timeout, folio_i18n::tr!("net-mcp-timeout"))
     }
     pub(crate) fn protocol(what: &str) -> Self {
-        Self::new(ErrorKind::Protocol, format!("El servidor MCP respondió algo que Folio no entiende ({what})."))
+        Self::new(ErrorKind::Protocol, folio_i18n::tr!("net-mcp-garbled", what = what))
     }
     fn rpc_code(&self) -> Option<i64> {
         self.rpc.as_ref().and_then(|e| e.get("code")).and_then(Value::as_i64)
@@ -272,7 +272,7 @@ impl std::error::Error for McpError {}
 pub(crate) fn rpc_error(e: &Value) -> McpError {
     let code = e.get("code").and_then(Value::as_i64).unwrap_or(0);
     let msg: String = e.get("message").and_then(Value::as_str).unwrap_or("").chars().take(200).collect();
-    let text = if msg.trim().is_empty() { format!("El servidor MCP devolvió un error ({code}).") } else { format!("El servidor MCP devolvió un error: {msg}") };
+    let text = if msg.trim().is_empty() { folio_i18n::tr!("net-mcp-error-code", code = code) } else { folio_i18n::tr!("net-mcp-error-msg", msg = msg.as_str()) };
     let mut err = McpError::new(ErrorKind::Rpc(code), text);
     err.rpc = Some(e.clone());
     err
@@ -352,11 +352,11 @@ impl CallResult {
         for c in &self.content {
             parts.push(match c {
                 Content::Text(t) => t.clone(),
-                Content::Image(m) => format!("(imagen no incluida{})", if m.is_empty() { String::new() } else { format!(": {m}") }),
-                Content::Audio(_) => "(audio no incluido)".into(),
-                Content::ResourceLink { uri, name } => format!("(enlace a un recurso no incluido: {})", name.clone().unwrap_or_else(|| uri.clone())),
-                Content::Resource { uri } => format!("(recurso no incluido: {uri})"),
-                Content::Other(t) => format!("(contenido de tipo «{t}» no incluido)"),
+                Content::Image(m) => folio_i18n::tr!("net-mcp-image-omitted", detail = if m.is_empty() { String::new() } else { format!(": {m}") }),
+                Content::Audio(_) => folio_i18n::tr!("net-mcp-audio-omitted"),
+                Content::ResourceLink { uri, name } => folio_i18n::tr!("net-mcp-link-omitted", name = name.clone().unwrap_or_else(|| uri.clone())),
+                Content::Resource { uri } => folio_i18n::tr!("net-mcp-resource-omitted", uri = uri.as_str()),
+                Content::Other(t) => folio_i18n::tr!("net-mcp-other-omitted", kind = t.as_str()),
             });
         }
         if !self.content.iter().any(|c| matches!(c, Content::Text(_)))
@@ -376,7 +376,7 @@ pub fn cut_chars(text: &str, max: usize) -> String {
         return text.to_string();
     }
     let kept: String = text.chars().take(max).collect();
-    format!("{kept}\n… (recortado: el resultado tenía {n} caracteres y Folio pasa {max})")
+    format!("{kept}\n… {}", folio_i18n::tr!("net-mcp-cut", n = n.to_string(), max = max.to_string()))
 }
 
 /// Parse one `content` item of a tool result.
@@ -599,7 +599,7 @@ impl McpClient {
             let theirs: Vec<&str> = err.and_then(|e| e.pointer("/data/supported")).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
             return unsupported_versions(&theirs);
         }
-        let mut e = McpError::new(ErrorKind::Unsupported, "El servidor MCP rechazó la petición de Folio (versión moderna del protocolo).");
+        let mut e = McpError::new(ErrorKind::Unsupported, folio_i18n::tr!("net-mcp-modern-rejected"));
         e.rpc = err.cloned();
         e
     }
@@ -633,7 +633,7 @@ impl McpClient {
             Err(e) if self.era == Era::Legacy && e.status == Some(404) && matches!(self.spec, ServerSpec::Http { .. }) => {
                 let (v, _) = handshake(&mut **wire, &self.opts, self.id(), cancel)?;
                 if v != self.version {
-                    return Err(McpError::new(ErrorKind::Transport, "El servidor MCP cerró la sesión y cambió de versión. Vuelve a conectar."));
+                    return Err(McpError::new(ErrorKind::Transport, folio_i18n::tr!("net-mcp-session-closed")));
                 }
                 let mut msg = msg;
                 msg["id"] = json!(self.id());
@@ -645,7 +645,7 @@ impl McpClient {
         if let Some(err) = resp.get("error") {
             return Err(rpc_error(err));
         }
-        resp.get("result").cloned().ok_or_else(|| McpError::protocol("respuesta sin resultado"))
+        resp.get("result").cloned().ok_or_else(|| McpError::protocol("response without a result"))
     }
 
     /// Every tool of the server (`tools/list`, following `nextCursor`), at most [`MAX_TOOLS`]. Tools with a broken
@@ -733,7 +733,7 @@ impl McpClient {
         let args = match args {
             Value::Object(m) => Value::Object(m),
             Value::Null => Value::Object(Map::new()),
-            _ => return Err(McpError::new(ErrorKind::Protocol, "Los argumentos de la herramienta tienen que ser un objeto JSON.")),
+            _ => return Err(McpError::new(ErrorKind::Protocol, folio_i18n::tr!("net-mcp-args-object"))),
         };
         let header_params = match self.header_params.lock().unwrap_or_else(|p| p.into_inner()).get(name) {
             Some(paths) => paths.iter().filter_map(|(h, path)| header_value(&args, path).map(|v| (h.clone(), v))).collect(),
@@ -748,7 +748,7 @@ impl McpClient {
                 None | Some("complete") => return Ok(parse_call_result(&r)),
                 Some("input_required") => {
                     if r.get("inputRequests").and_then(Value::as_object).is_some_and(|m| !m.is_empty()) {
-                        return Err(McpError::new(ErrorKind::Unsupported, "El servidor MCP pide datos al usuario durante la llamada, y Folio todavía no sabe darlos."));
+                        return Err(McpError::new(ErrorKind::Unsupported, folio_i18n::tr!("net-mcp-elicitation")));
                     }
                     match r.get("requestState") {
                         Some(s) => {
@@ -759,10 +759,10 @@ impl McpClient {
                         }
                     }
                 }
-                Some(_) => return Err(McpError::protocol("tipo de resultado desconocido")),
+                Some(_) => return Err(McpError::protocol("unknown result type")),
             }
         }
-        Err(McpError::new(ErrorKind::Unsupported, "El servidor MCP siguió pidiendo datos y Folio dejó de intentarlo."))
+        Err(McpError::new(ErrorKind::Unsupported, folio_i18n::tr!("net-mcp-elicitation-loop")))
     }
 }
 
@@ -784,7 +784,7 @@ fn handshake(wire: &mut dyn Wire, opts: &ClientOptions, id: u64, cancel: &dyn Fn
         Err(e) if e.status == Some(405) || (e.status == Some(404) && e.rpc.is_none()) => {
             return Err(McpError::new(
                 ErrorKind::Unsupported,
-                "Esa dirección no responde como un servidor MCP «Streamable HTTP». Si es un servidor antiguo (HTTP+SSE de 2024), Folio no lo admite: revisa la URL (suele acabar en /mcp).",
+                folio_i18n::tr!("net-mcp-not-streamable"),
             ));
         }
         Err(e) => return Err(e),
@@ -792,7 +792,7 @@ fn handshake(wire: &mut dyn Wire, opts: &ClientOptions, id: u64, cancel: &dyn Fn
     if let Some(err) = resp.get("error") {
         return Err(rpc_error(err));
     }
-    let result = resp.get("result").ok_or_else(|| McpError::protocol("initialize sin resultado"))?;
+    let result = resp.get("result").ok_or_else(|| McpError::protocol("initialize without a result"))?;
     let v = result.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
     if !LEGACY_VERSIONS.contains(&v) {
         return Err(unsupported_versions(&[v]));
@@ -813,11 +813,7 @@ enum Probe {
 
 fn unsupported_versions(theirs: &[&str]) -> McpError {
     let list = theirs.iter().filter(|v| !v.is_empty()).copied().collect::<Vec<_>>().join(", ");
-    let mut msg = String::from("El servidor MCP usa una versión del protocolo que Folio no conoce");
-    if !list.is_empty() {
-        msg.push_str(&format!(" ({list})"));
-    }
-    msg.push_str(". Folio habla 2026-07-28, 2025-11-25, 2025-06-18 y 2025-03-26.");
+    let msg = if list.is_empty() { folio_i18n::tr!("net-mcp-unknown-version") } else { folio_i18n::tr!("net-mcp-unknown-version-listed", list = list.as_str()) };
     McpError::new(ErrorKind::Unsupported, msg)
 }
 

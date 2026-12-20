@@ -37,11 +37,11 @@ pub struct Busy {
 impl Busy {
     pub fn reason(&self) -> Option<&'static str> {
         if self.meeting {
-            Some("hay una reunión grabándose o procesándose")
+            Some(folio_i18n::tr_static!("store-update-busy-meeting"))
         } else if self.backup {
-            Some("hay una copia de seguridad en curso")
+            Some(folio_i18n::tr_static!("store-update-busy-backup"))
         } else if self.import {
-            Some("hay una importación o exportación en curso")
+            Some(folio_i18n::tr_static!("store-update-busy-import"))
         } else {
             None
         }
@@ -195,7 +195,7 @@ impl Updater {
     /// Fetch and verify the indexes of the channel followed and decide (network; blocking).
     pub fn check(&self, now_ms: i64) -> Result<Decision> {
         let t0 = std::time::Instant::now();
-        folio_log::info("update: checking", &[("channel", folio_log::text(self.channel().label())), ("installed_version", folio_log::text(self.installed.to_string())), ("index_host", download::host_of(&self.base_url))]);
+        folio_log::info("update: checking", &[("channel", folio_log::text(self.channel().id())), ("installed_version", folio_log::text(self.installed.to_string())), ("index_host", download::host_of(&self.base_url))]);
         let r = self.check_inner(now_ms);
         match &r {
             Ok(d) => folio_log::info("update: check done", &[("result", folio_log::text(decision_word(d))), ("ms", folio_log::since(t0))]),
@@ -217,7 +217,7 @@ impl Updater {
             match self.fetch_index(ch, keys) {
                 Ok(i) => indexes.push(i),
                 // A channel with nothing published yet (Estable during early access).
-                Err(UpdateError::Http(404)) => folio_log::debug("update: that channel has nothing published", &[("channel", folio_log::text(ch.label()))]),
+                Err(UpdateError::Http(404)) => folio_log::debug("update: that channel has nothing published", &[("channel", folio_log::text(ch.id()))]),
                 Err(e) => last_err = Some(e),
             }
         }
@@ -234,21 +234,21 @@ impl Updater {
         let bytes = self.fetcher.get_small(&url, MAX_SIGNED_LEN as u64)?;
         let idx = match index::verify(&bytes, keys) {
             Ok(i) => {
-                folio_log::debug("update: index signature verified", &[("channel", folio_log::text(ch.label())), ("bytes", bytes.len().into())]);
+                folio_log::debug("update: index signature verified", &[("channel", folio_log::text(ch.id())), ("bytes", bytes.len().into())]);
                 i
             }
             Err(e) => {
-                folio_log::error("update: index failed verification", &[("channel", folio_log::text(ch.label())), ("bytes", bytes.len().into()), ("reason", folio_log::err(&e))]);
+                folio_log::error("update: index failed verification", &[("channel", folio_log::text(ch.id())), ("bytes", bytes.len().into()), ("reason", folio_log::err(&e))]);
                 return Err(e);
             }
         };
         if idx.channel != ch {
-            folio_log::warn("update: index is for another channel", &[("asked", folio_log::text(ch.label())), ("got", folio_log::text(idx.channel.label()))]);
+            folio_log::warn("update: index is for another channel", &[("asked", folio_log::text(ch.id())), ("got", folio_log::text(idx.channel.id()))]);
             return Err(UpdateError::WrongChannel { asked: ch.label(), got: idx.channel.label() });
         }
         let fresh = self.update_state(|s| s.accept_index_time(ch, idx.published_ms));
         if !fresh {
-            folio_log::warn("update: index is older than one already accepted", &[("channel", folio_log::text(ch.label()))]);
+            folio_log::warn("update: index is older than one already accepted", &[("channel", folio_log::text(ch.id()))]);
             return Err(UpdateError::StaleIndex);
         }
         Ok(idx)
@@ -387,8 +387,8 @@ impl Updater {
         if let InstallKind::Unsupported(why) = &self.install {
             return Err(UpdateError::NotInstalled(why.clone()));
         }
-        let (target, file) = self.ready().ok_or_else(|| UpdateError::Apply("no hay ninguna actualización descargada".into()))?;
-        folio_log::info("update: installing", &[("version", folio_log::text(&target.version)), ("channel", folio_log::text(target.channel.label())), ("side_by_side", target.side_install.into()), ("pre_backup", (!target.side_install && gate::needs_backup(target.notebook_format)).into())]);
+        let (target, file) = self.ready().ok_or_else(|| UpdateError::Apply(folio_i18n::tr!("store-update-apply-nothing-downloaded")))?;
+        folio_log::info("update: installing", &[("version", folio_log::text(&target.version)), ("channel", folio_log::text(target.channel.id())), ("side_by_side", target.side_install.into()), ("pre_backup", (!target.side_install && gate::needs_backup(target.notebook_format)).into())]);
         if !target.side_install && gate::needs_backup(target.notebook_format) {
             let folder = gate::backup_folder(backups_root, &target.version);
             let p = |done: usize, of: usize| progress(ApplyStep::BackingUp { done, of });

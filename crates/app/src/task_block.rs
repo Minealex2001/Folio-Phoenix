@@ -5,6 +5,7 @@
 //! not know are left alone), so a block that was not touched is never rewritten and one that was
 //! keeps everything the old app, the Tasks screen and the v1 export read. Pure logic, no GPUI.
 
+use folio_i18n::tr;
 use folio_core::Block;
 use folio_interop::composite;
 use folio_store::TaskPriority;
@@ -40,9 +41,9 @@ impl Status {
 
     pub fn label(self) -> &'static str {
         match self {
-            Status::Todo => "Por hacer",
-            Status::InProgress => "En curso",
-            Status::Done => "Hecha",
+            Status::Todo => folio_i18n::tr_static!("views-tasks-status-todo"),
+            Status::InProgress => folio_i18n::tr_static!("views-tasks-status-doing"),
+            Status::Done => folio_i18n::tr_static!("views-tasks-status-done"),
         }
     }
 }
@@ -483,16 +484,17 @@ pub fn toggled(raw: &str) -> Option<String> {
 /// Spanish label of a priority.
 pub fn priority_label(p: TaskPriority) -> &'static str {
     match p {
-        TaskPriority::Highest => "Máxima",
-        TaskPriority::High => "Alta",
-        TaskPriority::Medium => "Media",
-        TaskPriority::Low => "Baja",
-        TaskPriority::Lowest => "Mínima",
+        TaskPriority::Highest => folio_i18n::tr_static!("views-tasks-prio-highest"),
+        TaskPriority::High => folio_i18n::tr_static!("views-tasks-prio-high"),
+        TaskPriority::Medium => folio_i18n::tr_static!("views-tasks-prio-medium"),
+        TaskPriority::Low => folio_i18n::tr_static!("views-tasks-prio-low"),
+        TaskPriority::Lowest => folio_i18n::tr_static!("views-tasks-prio-lowest"),
     }
 }
 
 /// Every priority a task can have, from least to most.
-pub const PRIORITY_CHOICES: [(&str, &str); 5] = [("lowest", "Mínima"), ("low", "Baja"), ("medium", "Media"), ("high", "Alta"), ("highest", "Máxima")];
+/// `(stored name, message id of its label)`; translate the id with `folio_i18n::tr_static`.
+pub const PRIORITY_CHOICES: [(&str, &str); 5] = [("lowest", "views-tasks-prio-lowest"), ("low", "views-tasks-prio-low"), ("medium", "views-tasks-prio-medium"), ("high", "views-tasks-prio-high"), ("highest", "views-tasks-prio-highest")];
 
 /// The edits that store `stamp` (a day, with or without a time) as the due date.
 pub fn due_edits(stamp: Option<&str>) -> Vec<Edit> {
@@ -558,7 +560,7 @@ pub fn parse_when_input(input: &str, today: i64) -> Option<(Option<String>, Opti
         return Some((None, Some(t)));
     }
     let (d, t) = s.rsplit_once(char::is_whitespace)?;
-    let d = d.trim().trim_end_matches(" a las").trim();
+    let d = d.trim().trim_end_matches(" a las").trim_end_matches(" at").trim();
     Some((Some(parse_date_input(d, today)?), Some(timed(t)?)))
 }
 
@@ -577,9 +579,9 @@ pub fn next_week(today: i64) -> String {
 pub fn parse_date_input(input: &str, today: i64) -> Option<String> {
     let s = crate::slash::fold(input.trim());
     match s.as_str() {
-        "hoy" => return Some(iso_in(today, 0)),
-        "manana" => return Some(iso_in(today, 1)),
-        "pasado manana" => return Some(iso_in(today, 2)),
+        "hoy" | "today" => return Some(iso_in(today, 0)),
+        "manana" | "tomorrow" => return Some(iso_in(today, 1)),
+        "pasado manana" | "day after tomorrow" => return Some(iso_in(today, 2)),
         _ => {}
     }
     if let Some(n) = s.strip_prefix('+').and_then(|n| n.trim().parse::<i64>().ok()) {
@@ -587,23 +589,29 @@ pub fn parse_date_input(input: &str, today: i64) -> Option<String> {
     }
     let parts: Vec<&str> = s.split(['/', '-', '.']).collect();
     let num = |p: &str| p.trim().parse::<i64>().ok();
-    let (y, m, d) = match parts.as_slice() {
-        [a, b, c] if a.len() == 4 => (num(a)?, num(b)?, num(c)?),
-        [a, b, c] => {
-            let y = num(c)?;
-            (if c.len() <= 2 { 2000 + y } else { y }, num(b)?, num(a)?)
+    // Day first (`24/12`); when that is not a date, month first (`12/24`, as it is written in English).
+    let build = |month_first: bool| -> Option<String> {
+        let (y, m, d) = match parts.as_slice() {
+            [a, b, c] if a.len() == 4 => (num(a)?, num(b)?, num(c)?),
+            [a, b, c] => {
+                let y = num(c)?;
+                let (y, x1, x2) = (if c.len() <= 2 { 2000 + y } else { y }, num(a)?, num(b)?);
+                if month_first { (y, x1, x2) } else { (y, x2, x1) }
+            }
+            [a, b] => {
+                let year = folio_store::queries::civil_from_days(today).0;
+                let (x1, x2) = (num(a)?, num(b)?);
+                if month_first { (year, x1, x2) } else { (year, x2, x1) }
+            }
+            _ => return None,
+        };
+        if !(1900..=2200).contains(&y) || !(1..=12).contains(&m) || d < 1 || d > days_in_month(y as i32, m as u32) as i64 {
+            return None;
         }
-        [a, b] => {
-            let year = folio_store::queries::civil_from_days(today).0;
-            (year, num(b)?, num(a)?)
-        }
-        _ => return None,
+        let day = days_from_civil(y, m, d);
+        parse_iso(&iso_date(day)).map(|_| iso_date(day))
     };
-    if !(1900..=2200).contains(&y) || !(1..=12).contains(&m) || d < 1 || d > days_in_month(y as i32, m as u32) as i64 {
-        return None;
-    }
-    let day = days_from_civil(y, m, d);
-    parse_iso(&iso_date(day)).map(|_| iso_date(day))
+    build(false).or_else(|| build(true))
 }
 
 /// Minutes typed by the user: `90`, `45m`, `1h`, `1h30`, `1h 30m`, `1:30`. `None` when not a duration.

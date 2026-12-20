@@ -65,6 +65,7 @@ mod xml;
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
+use folio_i18n::tr;
 use std::sync::Arc;
 
 use serde_json::json;
@@ -158,16 +159,16 @@ impl CalDavProvider {
             if matches!(resp.status, 301 | 302 | 303 | 307 | 308)
                 && let Some(loc) = resp.header("Location")
             {
-                let next = url.join(loc).ok_or_else(|| FetchError::new(FetchErrorKind::BadData, "el servidor redirigió a una dirección no válida"))?;
+                let next = url.join(loc).ok_or_else(|| FetchError::new(FetchErrorKind::BadData, tr!("cal-provider-caldav-redirect-bad")))?;
                 if url.scheme == "https" && next.scheme != "https" {
-                    return Err(FetchError::new(FetchErrorKind::Config, "el servidor redirigió a una dirección sin cifrar (http); no se sigue"));
+                    return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-redirect-http")));
                 }
                 url = next;
                 continue;
             }
             return Ok((url, resp));
         }
-        Err(FetchError::new(FetchErrorKind::BadData, "demasiadas redirecciones"))
+        Err(FetchError::new(FetchErrorKind::BadData, tr!("cal-provider-caldav-redirects")))
     }
 
     fn dav(&self, base: &Url, cred: &Credentials, method: &str, url: &Url, depth: Option<&str>, body: &str) -> Result<(Url, HttpResponse), FetchError> {
@@ -238,7 +239,7 @@ impl CalDavProvider {
             if principal.is_none() {
                 return Err(not_caldav());
             }
-            return Err(FetchError::new(FetchErrorKind::Config, "la cuenta no tiene calendarios (el servidor no indica dónde están)"));
+            return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-no-calendars")));
         }
         Ok((principal, home.map(|h| h.as_dir()), calendar))
     }
@@ -260,7 +261,7 @@ impl CalDavProvider {
             let (_, ms) = self.multistatus(&base, cred, "PROPFIND", &cal, Some("0"), &xml::propfind_calendars(), during)?;
             out.extend(ms.responses.iter().filter_map(calendar_of));
         } else {
-            return Err(FetchError::new(FetchErrorKind::Config, "la cuenta no está configurada: vuelve a añadirla"));
+            return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-not-configured")));
         }
         out.sort_by_key(|c| c.name.to_lowercase());
         Ok(out)
@@ -269,7 +270,7 @@ impl CalDavProvider {
     // ---------------------------------------------------------------- sync
 
     fn calendar_url(&self, calendar_id: &str) -> Result<Url, FetchError> {
-        Url::parse(calendar_id).map(|u| u.as_dir()).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "calendario sin dirección válida"))
+        Url::parse(calendar_id).map(|u| u.as_dir()).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-calendar-no-url")))
     }
 
     fn do_sync(&self, account: &Account, calendar_id: &str, state: &SyncState, cred: &Credentials) -> Result<Delta, FetchError> {
@@ -279,7 +280,7 @@ impl CalDavProvider {
         // The collection's own properties: what it supports, its token and ctag, whether we may write.
         let (_, ms) = self.multistatus(&base, cred, "PROPFIND", &cal, Some("0"), &xml::propfind_calendars(), During::Sync)?;
         let me = ms.responses.iter().find(|r| r.path.trim_end_matches('/') == canonical_path(&cal).trim_end_matches('/')).or(ms.responses.first());
-        let Some(me) = me else { return Err(FetchError::new(FetchErrorKind::BadData, "el servidor no describió el calendario")) };
+        let Some(me) = me else { return Err(FetchError::new(FetchErrorKind::BadData, tr!("cal-provider-caldav-not-described"))) };
         let writable = writable_of(me);
         let has_sync = me.prop(DAV, "supported-report-set").is_some_and(|s| s.contains(DAV, "sync-collection"));
         let ctag = me.prop_text(CS, "getctag");
@@ -308,7 +309,7 @@ impl CalDavProvider {
             if resp.status != 207 {
                 let body = resp.text();
                 if token.is_some() && (400..500).contains(&resp.status) && body.contains("valid-sync-token") {
-                    return Err(FetchError::new(FetchErrorKind::SyncTokenInvalid, "el servidor pide sincronizar de nuevo desde cero"));
+                    return Err(FetchError::new(FetchErrorKind::SyncTokenInvalid, tr!("cal-provider-caldav-resync")));
                 }
                 return Err(self.status_error(&resp, During::Sync));
             }
@@ -331,7 +332,7 @@ impl CalDavProvider {
                     changed.insert(r.path.clone(), r.prop_text(DAV, "getetag"));
                 }
             }
-            let new = ms.sync_token.clone().ok_or_else(|| FetchError::new(FetchErrorKind::BadData, "el servidor no devolvió un sync-token"))?;
+            let new = ms.sync_token.clone().ok_or_else(|| FetchError::new(FetchErrorKind::BadData, tr!("cal-provider-caldav-no-sync-token")))?;
             let same = token.as_deref() == Some(new.as_str());
             token = Some(new);
             if !truncated || same {
@@ -395,9 +396,9 @@ impl CalDavProvider {
             WriteOp::Create { id, data } => {
                 let name: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' }).collect();
                 if name.is_empty() {
-                    return Err(FetchError::new(FetchErrorKind::Config, "evento sin identificador"));
+                    return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-no-id")));
                 }
-                let url = cal.join(&format!("{name}.ics")).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "dirección no válida"))?;
+                let url = cal.join(&format!("{name}.ics")).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-bad-url")))?;
                 let body = ical::new_resource(&name, data, zone, PRODID, now);
                 let (at, resp) = self.request(&base, cred, "PUT", &url, &[("If-None-Match", "*")], body.as_bytes())?;
                 match resp.status {
@@ -408,7 +409,7 @@ impl CalDavProvider {
             WriteOp::Update { id, etag, data, scope } => {
                 whole_series(*scope)?;
                 let path = resource_path(id)?;
-                let url = cal.join(&encode_path(path)).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "dirección no válida"))?;
+                let url = cal.join(&encode_path(path)).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-bad-url")))?;
                 // The stored copy to edit; without one, today's copy from the server (and its ETag
                 // must still be the one the user edited).
                 let raw = match &data.raw {
@@ -416,7 +417,7 @@ impl CalDavProvider {
                     None => {
                         let (_, resp) = self.request(&base, cred, "GET", &url, &[], &[])?;
                         if resp.status == 404 {
-                            return Err(FetchError::new(FetchErrorKind::Conflict, "el evento se borró en el servidor"));
+                            return Err(FetchError::new(FetchErrorKind::Conflict, tr!("cal-provider-caldav-deleted")));
                         }
                         if !(200..300).contains(&resp.status) {
                             return Err(self.status_error(&resp, During::Write));
@@ -424,25 +425,25 @@ impl CalDavProvider {
                         if let (Some(want), Some(got)) = (etag, resp.header("ETag"))
                             && want != got
                         {
-                            return Err(FetchError::new(FetchErrorKind::Conflict, "el evento cambió en el servidor"));
+                            return Err(FetchError::new(FetchErrorKind::Conflict, tr!("cal-provider-caldav-changed")));
                         }
                         resp.text()
                     }
                 };
                 let body = ical::update_resource(&raw, data, zone, now)
-                    .ok_or_else(|| FetchError::new(FetchErrorKind::Config, "este evento no se puede editar desde Folio (solo tiene ocurrencias sueltas)"))?;
+                    .ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-not-editable")))?;
                 let headers: Vec<(&str, &str)> = etag.as_deref().map(|e| vec![("If-Match", e)]).unwrap_or_default();
                 let (at, resp) = self.request(&base, cred, "PUT", &url, &headers, body.as_bytes())?;
                 match resp.status {
                     200..=299 => Ok(written(canonical_path(&at), &resp)),
-                    404 => Err(FetchError::new(FetchErrorKind::Conflict, "el evento se borró en el servidor")),
+                    404 => Err(FetchError::new(FetchErrorKind::Conflict, tr!("cal-provider-caldav-deleted"))),
                     _ => Err(self.status_error(&resp, During::Write)),
                 }
             }
             WriteOp::Delete { id, etag, scope } => {
                 whole_series(*scope)?;
                 let path = resource_path(id)?;
-                let url = cal.join(&encode_path(path)).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "dirección no válida"))?;
+                let url = cal.join(&encode_path(path)).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-bad-url")))?;
                 let headers: Vec<(&str, &str)> = etag.as_deref().map(|e| vec![("If-Match", e)]).unwrap_or_default();
                 let (_, resp) = self.request(&base, cred, "DELETE", &url, &headers, &[])?;
                 match resp.status {
@@ -465,17 +466,17 @@ fn whole_series(scope: Scope) -> Result<(), FetchError> {
     if scope == Scope::All {
         Ok(())
     } else {
-        Err(FetchError::new(FetchErrorKind::Config, "CalDAV cambia series enteras: «solo esta» y «esta y las siguientes» se envían como cambios de la serie"))
+        Err(FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-whole-series")))
     }
 }
 
 /// The resource path of an item id (`<path>` or `<path>#<rid>` for an override, which Folio does not edit).
 fn resource_path(id: &str) -> Result<&str, FetchError> {
     if id.contains('#') {
-        return Err(FetchError::new(FetchErrorKind::Config, "las ocurrencias cambiadas de una serie no se editan desde Folio"));
+        return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-occ-not-editable")));
     }
     if !id.starts_with('/') {
-        return Err(FetchError::new(FetchErrorKind::Config, "identificador de evento no válido"));
+        return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-bad-event-id")));
     }
     Ok(id)
 }
@@ -485,14 +486,14 @@ fn cfg(a: &Account, k: &str) -> Option<String> {
 }
 
 fn not_caldav() -> FetchError {
-    FetchError::new(FetchErrorKind::NotFound, "no se encontró un servidor CalDAV en esa dirección")
+    FetchError::new(FetchErrorKind::NotFound, tr!("cal-provider-caldav-no-server"))
 }
 
 /// The address the user typed: `https://` assumed when no scheme is given.
 fn parse_user_url(raw: &str) -> Result<Url, FetchError> {
     let t = raw.trim();
     let with_scheme = if t.contains("://") { t.to_string() } else { format!("https://{t}") };
-    Url::parse(&with_scheme).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "la dirección del servidor no es válida (https://...)"))
+    Url::parse(&with_scheme).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-bad-server-url")))
 }
 
 type Found = (Option<Url>, Option<Url>, Option<Url>);
@@ -514,24 +515,24 @@ fn status_error(resp: &HttpResponse, during: During, icloud: bool) -> FetchError
         401 | 403 if during == During::SignIn => (
             FetchErrorKind::Auth,
             if icloud {
-                "Apple ID o contraseña incorrectos. iCloud necesita una contraseña específica de app (se crea en account.apple.com)".into()
+                tr!("cal-provider-caldav-icloud-auth").into()
             } else {
-                "usuario o contraseña incorrectos (si el servidor usa contraseñas de app, usa una)".into()
+                tr!("cal-provider-caldav-auth").into()
             },
         ),
         401 => (
             FetchErrorKind::AuthExpired,
-            if icloud { "iCloud ya no acepta la contraseña de app: vuelve a iniciar sesión con una nueva".into() } else { "el servidor ya no acepta la contraseña: vuelve a iniciar sesión".into() },
+            if icloud { tr!("cal-provider-caldav-icloud-expired").into() } else { tr!("cal-provider-caldav-expired").into() },
         ),
-        403 if during == During::Write => (FetchErrorKind::Auth, "el servidor no permite cambiar este calendario".into()),
-        403 => (FetchErrorKind::Auth, "el servidor no permite leer este calendario".into()),
-        404 | 410 => (FetchErrorKind::NotFound, "el calendario o el evento ya no existe en el servidor".into()),
-        412 => (FetchErrorKind::Conflict, "el evento cambió en el servidor mientras lo editabas".into()),
-        429 => (FetchErrorKind::Throttled { retry_after_s: retry_after(resp) }, "el servidor pide esperar antes de volver a intentarlo".into()),
-        503 if retry_after(resp).is_some() => (FetchErrorKind::Throttled { retry_after_s: retry_after(resp) }, "el servidor pide esperar antes de volver a intentarlo".into()),
-        507 => (FetchErrorKind::Other, "el servidor no tiene espacio para guardar el evento".into()),
-        400 | 415 | 422 if during == During::Write => (FetchErrorKind::BadData, format!("el servidor rechazó el evento (error {s})")),
-        _ => (FetchErrorKind::Other, format!("error {s} del servidor")),
+        403 if during == During::Write => (FetchErrorKind::Auth, tr!("cal-provider-caldav-no-write").into()),
+        403 => (FetchErrorKind::Auth, tr!("cal-provider-caldav-no-read").into()),
+        404 | 410 => (FetchErrorKind::NotFound, tr!("cal-provider-caldav-gone").into()),
+        412 => (FetchErrorKind::Conflict, tr!("cal-provider-caldav-changed-editing").into()),
+        429 => (FetchErrorKind::Throttled { retry_after_s: retry_after(resp) }, tr!("cal-provider-caldav-throttled").into()),
+        503 if retry_after(resp).is_some() => (FetchErrorKind::Throttled { retry_after_s: retry_after(resp) }, tr!("cal-provider-caldav-throttled").into()),
+        507 => (FetchErrorKind::Other, tr!("cal-provider-caldav-no-space").into()),
+        400 | 415 | 422 if during == During::Write => (FetchErrorKind::BadData, tr!("cal-provider-caldav-rejected", status = s.to_string())),
+        _ => (FetchErrorKind::Other, tr!("cal-provider-caldav-status", status = s.to_string())),
     };
     FetchError::new(kind, msg)
 }
@@ -624,7 +625,7 @@ impl CalendarProvider for CalDavProvider {
     /// Account providers are synced through [`CalendarProvider::sync`]; a plain fetch of a source
     /// is not possible without credentials.
     fn fetch(&self, _source: &Source) -> Result<Fetched, FetchError> {
-        Err(FetchError::new(FetchErrorKind::Config, "los calendarios de una cuenta se sincronizan con la cuenta"))
+        Err(FetchError::new(FetchErrorKind::Config, tr!("cal-provider-caldav-sync-with-account")))
     }
     fn writable(&self) -> bool {
         true
@@ -633,11 +634,11 @@ impl CalendarProvider for CalDavProvider {
         match self.kind {
             Kind::Generic => SignIn::Password {
                 server: None,
-                help: "La dirección del servidor CalDAV, tu usuario y tu contraseña. Si el servicio usa contraseñas de app (Fastmail, Nextcloud con dos pasos), crea una y úsala aquí.",
+                help: folio_i18n::tr_static!("cal-provider-caldav-help"),
             },
             Kind::ICloud => SignIn::Password {
                 server: Some(ICLOUD_URL),
-                help: "Tu Apple ID (correo) y una contraseña específica de app, no la de tu cuenta: créala en account.apple.com › Inicio de sesión y seguridad › Contraseñas específicas de app.",
+                help: folio_i18n::tr_static!("cal-provider-icloud-help"),
             },
         }
     }

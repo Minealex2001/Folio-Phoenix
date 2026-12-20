@@ -17,19 +17,19 @@ pub struct Fetched {
 
 fn map_err(e: ureq::Error) -> WebError {
     match e {
-        ureq::Error::Timeout(_) => WebError::Network("tiempo de espera agotado".into()),
-        ureq::Error::HostNotFound => WebError::Network("no se encuentra el servidor".into()),
+        ureq::Error::Timeout(_) => WebError::Network(folio_i18n::tr!("net-web-net-timeout")),
+        ureq::Error::HostNotFound => WebError::Network(folio_i18n::tr!("net-web-net-no-host")),
         ureq::Error::BodyExceedsLimit(_) => WebError::TooBig,
         ureq::Error::Other(b) => match b.downcast_ref::<LocalHost>() {
             Some(l) => WebError::Local { host: l.0.clone() },
-            None => WebError::Network("error de conexión".into()),
+            None => WebError::Network(folio_i18n::tr!("net-web-net-failed")),
         },
-        ureq::Error::Io(ref io) if io.kind() == std::io::ErrorKind::TimedOut => WebError::Network("tiempo de espera agotado".into()),
+        ureq::Error::Io(ref io) if io.kind() == std::io::ErrorKind::TimedOut => WebError::Network(folio_i18n::tr!("net-web-net-timeout")),
         ureq::Error::Io(ref io) => match io.get_ref().and_then(|i| i.downcast_ref::<LocalHost>()) {
             Some(l) => WebError::Local { host: l.0.clone() },
-            None => WebError::Network("error de conexión".into()),
+            None => WebError::Network(folio_i18n::tr!("net-web-net-failed")),
         },
-        _ => WebError::Network("error de conexión".into()),
+        _ => WebError::Network(folio_i18n::tr!("net-web-net-failed")),
     }
 }
 
@@ -59,7 +59,7 @@ pub(crate) fn get_with(raw: &str, accept: &str, cancel: &dyn Fn() -> bool, allow
         }
         let left = TIMEOUT.checked_sub(started.elapsed()).filter(|d| *d > Duration::ZERO);
         let Some(left) = left else {
-            return Err(WebError::Network("tiempo de espera agotado".into()));
+            return Err(WebError::Network(folio_i18n::tr!("net-web-net-timeout")));
         };
         // ponytail: one agent per hop (no connection reuse); redirects are few and each hop is re-checked anyway.
         let config = Agent::config_builder()

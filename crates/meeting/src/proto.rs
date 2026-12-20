@@ -38,6 +38,28 @@ pub fn expected_speakers(meta: &Value) -> Option<usize> {
     meta.get(META_EXPECTED_SPEAKERS)?.as_u64().filter(|n| (1..=64).contains(n)).map(|n| n as usize)
 }
 
+/// The name «Hablante N» in the interface language (written into the transcript when the speakers are separated).
+pub fn speaker_label(n: usize) -> String {
+    folio_i18n::tr!("meet-lib-speaker", n = n)
+}
+
+/// True for the default speaker names in any language: «Hablante 3», «Speaker 3» (stored transcripts keep the
+/// language they were written in).
+pub fn is_generic_speaker(name: &str) -> bool {
+    let name = name.trim();
+    ["Hablante ", "Speaker "].iter().any(|p| name.strip_prefix(p).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+}
+
+/// «Tú» / “You”: the microphone track's name, in whichever language the transcript was written.
+pub fn is_you(name: &str) -> bool {
+    matches!(name.trim(), "Tú" | "You")
+}
+
+/// «Otros» / “Others”: the system track's name when speakers are not separated.
+pub fn is_others(name: &str) -> bool {
+    matches!(name.trim(), "Otros" | "Others")
+}
+
 /// Which track a line or a level comes from. The microphone is "Tú", the system output "Otros".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -49,8 +71,8 @@ pub enum Lane {
 impl Lane {
     pub fn speaker(self) -> &'static str {
         match self {
-            Lane::Mic => "Tú",
-            Lane::System => "Otros",
+            Lane::Mic => folio_i18n::tr_static!("meet-lib-lane-you"),
+            Lane::System => folio_i18n::tr_static!("meet-lib-lane-others"),
         }
     }
     pub fn index(self) -> usize {

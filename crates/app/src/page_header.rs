@@ -11,6 +11,7 @@
 //! thread when the page opens: `load_header_meta`), and every change is written back through the
 //! writer (`Store::set_page_field` / `set_page_icon`) and announced with `PageEvent::MetaChanged`.
 
+use folio_i18n::tr;
 use std::sync::Arc;
 
 use folio_ui::motion::Presence;
@@ -175,19 +176,21 @@ pub(crate) fn row_max_width(normal: f32, wide_block: Option<f32>, list_w: f32, p
 }
 
 /// Cover presets: id (stored), Spanish name. The colours come from the tokens (`cover_fill`).
-pub(crate) const COVER_PRESETS: &[(&str, &str)] = &[
-    ("musgo", "Acento"),
-    ("verde", "Verde"),
-    ("ambar", "Ámbar"),
-    ("cielo", "Cielo"),
-    ("lavanda", "Lavanda"),
-    ("coral", "Coral"),
-    ("grafito", "Grafito"),
-    ("aurora", "Aurora"),
-    ("atardecer", "Atardecer"),
-    ("noche", "Noche"),
-    ("colinas", "Colinas"),
-];
+pub(crate) fn cover_presets() -> [(&'static str, &'static str); 11] {
+    [
+        ("musgo", folio_i18n::tr_static!("editor-header-cover-musgo")),
+        ("verde", folio_i18n::tr_static!("editor-header-cover-verde")),
+        ("ambar", folio_i18n::tr_static!("editor-header-cover-ambar")),
+        ("cielo", folio_i18n::tr_static!("editor-header-cover-cielo")),
+        ("lavanda", folio_i18n::tr_static!("editor-header-cover-lavanda")),
+        ("coral", folio_i18n::tr_static!("editor-header-cover-coral")),
+        ("grafito", folio_i18n::tr_static!("editor-header-cover-grafito")),
+        ("aurora", folio_i18n::tr_static!("editor-header-cover-aurora")),
+        ("atardecer", folio_i18n::tr_static!("editor-header-cover-atardecer")),
+        ("noche", folio_i18n::tr_static!("editor-header-cover-noche")),
+        ("colinas", folio_i18n::tr_static!("editor-header-cover-colinas")),
+    ]
+}
 
 /// The fill of a colour cover (unknown ids, e.g. from a newer Folio, get the accent).
 pub(crate) fn cover_fill(id: &str, t: &Tokens) -> gpui::Background {
@@ -284,7 +287,7 @@ pub(crate) fn props_section_height(meta: &HeaderMeta, expanded: bool, col_w: f32
 
 /// «1 propiedad», «3 propiedades».
 pub(crate) fn props_count(n: usize) -> String {
-    if n == 1 { "1 propiedad".into() } else { format!("{n} propiedades") }
+    tr!("editor-header-props-count", count = n as i64)
 }
 
 /// Show `el` while `p` is mounted, growing from nothing when it opens and shrinking away when it
@@ -767,7 +770,7 @@ impl PageView {
             e.set_code(None);
             e.set_smart_paste(false);
             e.load(text, end..end, window, cx);
-            e.set_hint(Some("Añade una descripción…".into()), false);
+            e.set_hint(Some(tr!("editor-header-add-description-hint").into()), false);
             e.focus(window, cx);
         });
         let handle = editor.focus_handle(cx);
@@ -927,14 +930,14 @@ impl PageView {
                             .ok();
                     })
                     .child(if empty {
-                        SharedString::from("Sin título")
+                        SharedString::from(tr!("common-untitled"))
                     } else {
                         self.title.clone()
                     })
             }
         };
         let title_text: SharedString = if self.title.is_empty() {
-            "Sin título".into()
+            tr!("common-untitled").into()
         } else {
             self.title.clone()
         };
@@ -943,7 +946,7 @@ impl PageView {
         for (id, label) in &self.crumbs {
             let (weak, id) = (weak.clone(), id.clone());
             let label: SharedString = if label.trim().is_empty() {
-                "Sin título".into()
+                tr!("common-untitled").into()
             } else {
                 label.clone()
             };
@@ -1058,7 +1061,7 @@ impl PageView {
                 d.child(action(
                     "hdr-add-icon",
                     IconName::Smile,
-                    "Añadir icono",
+                    folio_i18n::tr_static!("editor-header-add-icon"),
                     Some(HeaderPop::Icon),
                 ))
             })
@@ -1066,7 +1069,7 @@ impl PageView {
                 d.child(action(
                     "hdr-add-cover",
                     IconName::Image,
-                    "Añadir portada",
+                    folio_i18n::tr_static!("editor-header-add-cover"),
                     Some(HeaderPop::Cover),
                 ))
             })
@@ -1076,7 +1079,7 @@ impl PageView {
                     d.child(action(
                         "hdr-add-desc",
                         IconName::AlignLeft,
-                        "Añadir descripción",
+                        folio_i18n::tr_static!("editor-header-add-description"),
                         None,
                     ))
                 },
@@ -1085,7 +1088,7 @@ impl PageView {
                 d.child(action(
                     "hdr-add-prop",
                     IconName::Plus,
-                    "Añadir propiedad",
+                    folio_i18n::tr_static!("editor-header-add-property"),
                     Some(HeaderPop::AddProp),
                 ))
             })
@@ -1151,9 +1154,9 @@ impl PageView {
                 .cursor_pointer()
                 .hover(|s| s.bg(tk.surface_hover).text_color(tk.text))
                 .child(Icon::new(IconName::Lock).size(tk.icon_sm).color(tk.text_muted))
-                .child("Bloqueada"),
+                .child(tr!("editor-header-locked")),
         )
-        .tooltip(folio_ui::primitives::Tooltip::text("Clic para desbloquear la página"))
+        .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-header-click-unlock")))
         .on_click(move |_, _, cx| {
             w.update(cx, |p, cx| p.set_locked(false, cx)).ok();
         });
@@ -1173,8 +1176,8 @@ impl PageView {
         }
         // Short: it shares the row with the other «Añadir …» actions in the reading width.
         let n = hidden.len();
-        let label = if n == 1 { "1 oculta".to_string() } else { format!("{n} ocultas") };
-        let tip = if n == 1 { "Mostrar 1 propiedad oculta".to_string() } else { format!("Mostrar {n} propiedades ocultas") };
+        let label = tr!("editor-header-n-hidden", count = n as i64);
+        let tip = tr!("editor-header-show-hidden", count = n as i64);
         let w = weak.clone();
         Some(
             stop_press(
@@ -1248,7 +1251,7 @@ impl PageView {
                         div()
                             .text_size(tk.text_sm)
                             .text_color(tk.text_faint)
-                            .child("No se pudo cargar la portada"),
+                            .child(tr!("editor-header-cover-failed")),
                     ),
                 CoverImg::RemoteOff => {
                     let w = weak.clone();
@@ -1268,7 +1271,7 @@ impl PageView {
                                     .cursor_pointer()
                                     .text_size(tk.text_sm)
                                     .text_color(tk.text_secondary)
-                                    .child("Cargar portada remota"),
+                                    .child(tr!("editor-header-cover-load-remote")),
                             )
                             .on_click(move |_, _, cx| {
                                 let url = url.clone();
@@ -1322,8 +1325,8 @@ impl PageView {
             .bottom(tk.space_2_5)
             .flex()
             .gap(tk.space_1_5)
-            .child(btn("cover-change", "Cambiar portada", false))
-            .child(btn("cover-remove", "Quitar portada", true));
+            .child(btn("cover-change", folio_i18n::tr_static!("editor-header-cover-change"), false))
+            .child(btn("cover-remove", folio_i18n::tr_static!("editor-header-cover-remove"), true));
         let buttons = folio_ui::motion::tween_bool(
             buttons,
             "cover-actions",
@@ -1456,11 +1459,9 @@ impl PageView {
             let open = self.hdr.more.is_open();
             let w = weak.clone();
             let label = if open {
-                format!("Ocultar {}", props_count(hidden.len()))
-            } else if hidden.len() == 1 {
-                "1 propiedad más".to_string()
+                tr!("editor-header-hide-props", props = props_count(hidden.len()))
             } else {
-                format!("{} propiedades más", hidden.len())
+                tr!("editor-header-more-props", count = hidden.len() as i64)
             };
             let chevron = folio_ui::motion::tween_bool(
                 Icon::new(IconName::ChevronRight).size(tk.icon_sm).color(tk.text_faint),
@@ -1506,7 +1507,7 @@ impl PageView {
                 .cursor_pointer()
                 .hover(|s| s.bg(tk.surface_hover).text_color(tk.text_secondary))
                 .child(Icon::new(IconName::Plus).size(tk.icon_sm).color(tk.text_faint))
-                .child("Añadir propiedad"),
+                .child(tr!("editor-header-add-property")),
         )
         .on_click(move |e, window, cx| {
             let at = point(e.position().x - px(8.), e.position().y + px(12.));
@@ -1544,7 +1545,7 @@ impl PageView {
                 w.update(cx, |p, cx| p.open_header_pop(pop.clone(), at, window, cx)).ok();
             }
         };
-        let name: SharedString = if p.name.trim().is_empty() { "Sin nombre".into() } else { p.name.clone().into() };
+        let name: SharedString = if p.name.trim().is_empty() { tr!("editor-header-unnamed").into() } else { p.name.clone().into() };
         let name_el = stop_press(
             div()
                 .id(("prop-name", i))
@@ -1564,7 +1565,7 @@ impl PageView {
         )
         .on_click(open(HeaderPop::Name(p.id.clone())));
         let shown = p.display(clock.offset_ms, this_year);
-        let vacio = || div().text_color(tk.text_faint).child("Vacío").into_any_element();
+        let vacio = || div().text_color(tk.text_faint).child(tr!("editor-header-empty")).into_any_element();
         let value: AnyElement = match p.ty {
             PropType::Checkbox => {
                 let (w, id) = (weak.clone(), p.id.clone());
@@ -1650,7 +1651,7 @@ impl PageView {
                                 .hover(|s| s.bg(tk.surface_raised_hover))
                                 .child(Icon::new(IconName::ExternalLink).size(tk.icon_xs).color(tk.text_faint)),
                         )
-                        .tooltip(folio_ui::primitives::Tooltip::text("Abrir enlace"))
+                        .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-header-open-link")))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             crate::kinds::open_url(cx, &url)
@@ -1791,10 +1792,10 @@ mod tests {
 
     #[test]
     fn cover_presets_have_unique_ids() {
-        let mut ids: Vec<&str> = COVER_PRESETS.iter().map(|(id, _)| *id).collect();
+        let mut ids: Vec<&str> = cover_presets().iter().map(|(id, _)| *id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), COVER_PRESETS.len());
+        assert_eq!(ids.len(), cover_presets().len());
     }
 
     /// Test hook (does nothing unless `FOLIO_SEED_DIR` and `FOLIO_SEED_HEADER=1` are set): a notebook

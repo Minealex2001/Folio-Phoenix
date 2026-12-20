@@ -444,7 +444,7 @@ impl FolioApp {
             this.update(cx, |this, cx| {
                 if let Err(e) = res {
                     crate::diag::warn("unlock: could not disable quick unlock", &[("error", crate::diag::err(&e))]);
-                    this.toast_error(format!("No se pudo desactivar el desbloqueo rápido: {e:#}"), cx);
+                    this.toast_error(folio_i18n::tr!("data-security-quick-disable-failed", error = format!("{e:#}").as_str()), cx);
                 }
                 this.refresh_quick(cx);
             })

@@ -66,7 +66,7 @@ impl ProviderKind {
     /// Name shown to the user («Salió del equipo: OpenAI»).
     pub fn label(self) -> &'static str {
         match self {
-            Self::Embedded => "Motor de Folio",
+            Self::Embedded => folio_i18n::tr_static!("net-llm-provider-embedded"),
             Self::Ollama => "Ollama",
             Self::LmStudio => "LM Studio",
             Self::OpenAi => "OpenAI",
@@ -76,7 +76,7 @@ impl ProviderKind {
             Self::Meta => "Meta (Muse)",
             Self::DeepSeek => "DeepSeek",
             Self::Copilot => "GitHub Copilot",
-            Self::Fake => "Proveedor de prueba",
+            Self::Fake => folio_i18n::tr_static!("net-llm-provider-fake"),
         }
     }
     /// Whether this provider's API takes pictures in a chat request (the model chosen may still not see them:
@@ -113,9 +113,9 @@ impl ProviderKind {
     /// - Fake: «la búsqueda de prueba» only in debug builds with `FOLIO_QUILL_FAKE_NATIVE_SEARCH=1`.
     pub fn native_web_search(self) -> Option<&'static str> {
         match self {
-            Self::Gemini => Some("Google (por Gemini)"),
-            Self::Anthropic => Some("la búsqueda de Claude"),
-            Self::Fake if crate::fake::native_search_enabled() => Some("la búsqueda de prueba"),
+            Self::Gemini => Some(folio_i18n::tr_static!("net-llm-search-gemini")),
+            Self::Anthropic => Some(folio_i18n::tr_static!("net-llm-search-claude")),
+            Self::Fake if crate::fake::native_search_enabled() => Some(folio_i18n::tr_static!("net-llm-search-fake")),
             _ => None,
         }
     }
@@ -608,7 +608,7 @@ pub trait Embedder: Send + Sync {
                 for t in texts {
                     match self.embed(std::slice::from_ref(t), query, cancel) {
                         Ok(mut v) if v.len() == 1 => out.push(v.pop()),
-                        Ok(v) => return Err(LlmError::new(ErrorKind::Server, "El modelo de búsqueda devolvió vectores que no encajan.").with_detail(format!("embeddings: {} vectors for 1 text", v.len()))),
+                        Ok(v) => return Err(LlmError::new(ErrorKind::Server, folio_i18n::tr!("net-llm-engine-search-vectors")).with_detail(format!("embeddings: {} vectors for 1 text", v.len()))),
                         Err(e) if is_input_error(e.kind) => out.push(None),
                         Err(e) => return Err(e),
                     }

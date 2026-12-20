@@ -8,7 +8,7 @@ use folio_core::Block;
 use folio_core::calendar::date::days_from_civil;
 use folio_llm::{CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, Egress, Embedder, ErrorKind, LlmError, ProviderKind, Role, ToolCall};
 use folio_quill::actions::{self, PlanCtx};
-use folio_quill::agent::{AgentEvent, CONTINUE_PROMPT, ChangeRef, MAX_CONTINUATIONS, MAX_STEPS, NOTE_NO_TOOLS, ToolHost, ToolOutcome};
+use folio_quill::agent::{AgentEvent, ChangeRef, continue_prompt, note_no_tools, MAX_CONTINUATIONS, MAX_STEPS, ToolHost, ToolOutcome};
 use folio_quill::ask::{AskOptions, answer_with_tools};
 use folio_quill::memory::{self, LearnSource, MemorySourceKind};
 use folio_quill::read_tools::{ReadCtx, run_read};
@@ -275,7 +275,7 @@ fn a_cut_answer_goes_on_by_itself() {
     let reqs = script.requests();
     assert_eq!(reqs.len(), 3);
     let last = &reqs[2].messages;
-    assert_eq!(last[last.len() - 1].content, CONTINUE_PROMPT);
+    assert_eq!(last[last.len() - 1].content, continue_prompt());
     assert_eq!(last[last.len() - 2].role, Role::Assistant);
     assert_eq!(last[last.len() - 2].content, "segunda parte, ");
     assert_eq!(last[last.len() - 4].content, "Primera parte, ");
@@ -316,7 +316,7 @@ fn folios_engine_continues_its_own_message() {
     let mut req = ChatRequest { messages: vec![folio_llm::Message::user("?")], ..Default::default() };
     folio_quill::agent::push_continuation(&mut req, ProviderKind::Mistral, "Uno, ", "Uno, ", true);
     assert_eq!(req.messages.len(), 3);
-    assert_eq!(req.messages[2].content, CONTINUE_PROMPT);
+    assert_eq!(req.messages[2].content, continue_prompt());
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn a_model_without_tools_is_asked_again_without_them() {
     let r = answer_with_tools(&script, "¿Algo?", &[], &[], today(), &AskOptions::default(), &tools::specs(), &mut host, &CancelToken::new(), &mut |_| {}, &mut |_| {}).unwrap();
     assert!(r.tools_unavailable);
     assert!(r.answer.unknown);
-    assert!(r.answer.text.ends_with(NOTE_NO_TOOLS));
+    assert!(r.answer.text.ends_with(&note_no_tools()));
     let reqs = script.requests();
     assert_eq!(reqs.len(), 2);
     assert!(reqs[1].tools.is_empty());
@@ -509,7 +509,7 @@ fn a_web_page_cannot_change_anything_without_a_card() {
     assert!(events.iter().any(|e| matches!(e, AgentEvent::ToolStarted { summary, .. } if summary == "Leyendo recetas.example")));
     // the page's text stayed inside its source; the prompt says the web is data
     let reqs = script.requests();
-    assert!(reqs[0].messages[0].content.contains(folio_quill::prompt::WEB_TOOL_RULES));
+    assert!(reqs[0].messages[0].content.contains(&folio_quill::prompt::web_tool_rules()));
     let tool = reqs[1].messages.iter().find(|m| m.role == Role::Tool).unwrap();
     assert_eq!(tool.content.matches("</fuente>").count(), 1, "{}", tool.content);
     assert!(tool.content.contains("tipo=\"web\" ") && tool.content.contains("url=\"https://recetas.example/a\""));
@@ -518,7 +518,7 @@ fn a_web_page_cannot_change_anything_without_a_card() {
     let mut host = Host::new(&mut s, false);
     answer_with_tools(&script, "?", &[], &[], today(), &AskOptions::default(), &tools::specs(), &mut host, &CancelToken::new(), &mut |_| {}, &mut |_| {}).unwrap();
     assert!(host.got.is_empty());
-    assert!(!script.requests()[0].messages[0].content.contains(folio_quill::prompt::WEB_TOOL_RULES));
+    assert!(!script.requests()[0].messages[0].content.contains(&folio_quill::prompt::web_tool_rules()));
 }
 
 // ------------------------------------------------------------------ memory

@@ -57,22 +57,22 @@ impl CrashDialog {
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         copy_text(&self.report.text, cx);
-        self.say("Copiado. Pégalo donde quieras: Folio no lo envía a ningún sitio.", false, cx);
+        self.say(folio_i18n::tr!("data-crash-copied"), false, cx);
     }
 
     fn save_as(&mut self, cx: &mut Context<Self>) {
         let text = self.report.text.clone();
         let name = format!("{}.txt", self.report.id);
         save_report(cx, text, name, |this: &mut Self, r, cx| match r {
-            Ok(Some(p)) => this.say(format!("Guardado en {}", crate::diag::scrub(&p.to_string_lossy())), false, cx),
+            Ok(Some(p)) => this.say(folio_i18n::tr!("data-crash-saved", path = crate::diag::scrub(&p.to_string_lossy()).as_str()), false, cx),
             Ok(None) => {}
-            Err(e) => this.say(format!("No se pudo guardar: {e}"), true, cx),
+            Err(e) => this.say(folio_i18n::tr!("data-crash-save-failed", error = e.as_str()), true, cx),
         });
     }
 
     fn open_issue(&mut self, cx: &mut Context<Self>) {
         crate::kinds::open_url(cx, &crash::issue_url(&crash::facts()));
-        self.say("Se ha abierto GitHub en el navegador. Copia el informe y pégalo en el aviso si quieres incluirlo.", false, cx);
+        self.say(folio_i18n::tr!("data-crash-issue-opened"), false, cx);
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -124,12 +124,12 @@ impl Render for CrashDialog {
             )
         });
         let title = match (self.report.kind, self.live) {
-            (crash::Kind::Panic, false) => "Folio se cerró por un error interno",
-            (crash::Kind::Panic, true) => "Folio ha tenido un error, pero sigue abierto",
+            (crash::Kind::Panic, false) => folio_i18n::tr_static!("data-crash-title-closed"),
+            (crash::Kind::Panic, true) => folio_i18n::tr_static!("data-crash-title-open"),
             (k, _) => k.label(),
         };
         let dlg = Dialog::new(title)
-            .subtitle("Este es el informe tal como está guardado en tu equipo. Folio no lo envía: puedes copiarlo, guardarlo o abrir un aviso en GitHub y pegarlo allí.")
+            .subtitle(folio_i18n::tr!("data-crash-subtitle"))
             .icon(IconName::TriangleAlert, true)
             .width(px(680.))
             .layer(true)
@@ -150,11 +150,11 @@ impl Render for CrashDialog {
                     .child(body)
                     .children(note),
             )
-            .action(Button::new("crash-close", "Cerrar").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
-            .action(Button::new("crash-save", "Guardar como…").icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.save_as(cx))))
-            .action(Button::new("crash-copy", "Copiar").icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.copy(cx))))
+            .action(Button::new("crash-close", folio_i18n::tr!("common-close")).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+            .action(Button::new("crash-save", folio_i18n::tr!("data-crash-save-as")).icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.save_as(cx))))
+            .action(Button::new("crash-copy", folio_i18n::tr!("common-copy")).icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.copy(cx))))
             .action(
-                Button::new("crash-issue", "Abrir un aviso en GitHub")
+                Button::new("crash-issue", folio_i18n::tr!("data-crash-open-issue"))
                     .icon(IconName::ExternalLink)
                     .primary()
                     .on_click(cx.listener(|this, _, _, cx| this.open_issue(cx))),
@@ -184,7 +184,7 @@ fn save_report<V: 'static>(cx: &mut Context<V>, text: String, name: String, done
             (None, Some(rx)) => match rx.await {
                 Ok(Ok(p)) => p,
                 Ok(Err(e)) => {
-                    this.update(cx, |v, cx| done(v, Err(format!("el cuadro de guardado no se abrió ({e})")), cx)).ok();
+                    this.update(cx, |v, cx| done(v, Err(folio_i18n::tr!("data-crash-dialog-failed", error = e.to_string().as_str())), cx)).ok();
                     return;
                 }
                 Err(_) => None,
@@ -227,8 +227,8 @@ impl SettingsView {
             crate::diag::info("crash: reports setting changed", &[("enabled", v.into())]);
         }));
         let Some(data) = crash::data_dir() else {
-            return SettingsSection::new("Registro e informes de fallo")
-                .child(SettingsGroup::new().row(SettingsRow::new("Informes de fallo").description("Esta ejecución no tiene carpeta de datos, así que no lleva registro.").control(switch)))
+            return SettingsSection::new(folio_i18n::tr!("data-crash-section"))
+                .child(SettingsGroup::new().row(SettingsRow::new(folio_i18n::tr!("data-crash-reports")).description(folio_i18n::tr!("data-crash-no-data-dir")).control(switch)))
                 .into_any_element();
         };
         let logs = crash::logs_dir(&data);
@@ -248,65 +248,61 @@ impl SettingsView {
             let f = Self::bind(cx, move |this: &mut Self, _: (), cx| match crash::latest(&crash::data_dir().unwrap_or_default()) {
                 Some(r) => {
                     copy_text(&r.text, cx);
-                    this.crash_note("Último informe copiado.", false, cx);
+                    this.crash_note(folio_i18n::tr!("data-crash-latest-copied"), false, cx);
                 }
-                None => this.crash_note("No hay ningún informe.", true, cx),
+                None => this.crash_note(folio_i18n::tr!("data-crash-no-report"), true, cx),
             });
-            Button::new("set-crash-copy", "Copiar").outline().sm().icon(IconName::Copy).disabled(latest.is_none()).on_click(move |_, w, cx| f((), w, cx))
+            Button::new("set-crash-copy", folio_i18n::tr!("common-copy")).outline().sm().icon(IconName::Copy).disabled(latest.is_none()).on_click(move |_, w, cx| f((), w, cx))
         };
         let save = {
             let me = cx.entity();
-            Button::new("set-crash-save", "Guardar como…").outline().sm().disabled(latest.is_none()).on_click(move |_, _, cx| {
+            Button::new("set-crash-save", folio_i18n::tr!("data-crash-save-as")).outline().sm().disabled(latest.is_none()).on_click(move |_, _, cx| {
                 me.update(cx, |_, cx| {
                     let Some(r) = crash::latest(&crash::data_dir().unwrap_or_default()) else { return };
                     save_report(cx, r.text, format!("{}.txt", r.id), |this: &mut Self, res, cx| match res {
-                        Ok(Some(p)) => this.crash_note(format!("Guardado en {}", crate::diag::scrub(&p.to_string_lossy())), false, cx),
+                        Ok(Some(p)) => this.crash_note(folio_i18n::tr!("data-crash-saved", path = crate::diag::scrub(&p.to_string_lossy()).as_str()), false, cx),
                         Ok(None) => {}
-                        Err(e) => this.crash_note(format!("No se pudo guardar: {e}"), true, cx),
+                        Err(e) => this.crash_note(folio_i18n::tr!("data-crash-save-failed", error = e.as_str()), true, cx),
                     });
                 })
             })
         };
         let clear = {
             let f = Self::bind(cx, move |this: &mut Self, _: (), cx| match crash::clear_all(&crash::data_dir().unwrap_or_default()) {
-                Ok(()) => this.crash_note("Registro e informes borrados.", false, cx),
-                Err(e) => this.crash_note(format!("No se pudieron borrar: {e}"), true, cx),
+                Ok(()) => this.crash_note(folio_i18n::tr!("data-crash-cleared"), false, cx),
+                Err(e) => this.crash_note(folio_i18n::tr!("data-crash-clear-failed", error = e.to_string().as_str()), true, cx),
             });
-            Button::new("set-log-clear", "Borrar registros").outline().sm().icon(IconName::Trash2).on_click(move |_, w, cx| f((), w, cx))
+            Button::new("set-log-clear", folio_i18n::tr!("data-crash-clear")).outline().sm().icon(IconName::Trash2).on_click(move |_, w, cx| f((), w, cx))
         };
         let latest_desc = match &latest {
-            Some(r) => format!("{} · {}. Hay {} en total; se guardan los 20 últimos.", r.kind.label(), report_date(&r.id), reports.len()),
-            None => "No hay ningún informe guardado.".to_string(),
+            Some(r) => folio_i18n::tr!("data-crash-latest-desc", kind = r.kind.label(), date = report_date(&r.id).as_str(), count = reports.len()),
+            None => folio_i18n::tr!("data-crash-none-saved"),
         };
         let note = self.crash_note.text.clone().map(|(text, error)| {
             fade_in(div().pt(t.space_2).text_size(t.text_sm).text_color(if error { t.danger_text } else { t.text_muted }).child(text), replay_id("set-crash-note", self.crash_note.epoch), t)
         });
-        SettingsSection::new("Registro e informes de fallo")
+        SettingsSection::new(folio_i18n::tr!("data-crash-section"))
             .child(div().text_size(t.text_sm).text_color(t.text_muted).pb(t.space_2).child(
-                "Folio guarda en tu equipo un registro de lo que hace, sin el texto de tus notas, sus títulos, los nombres de las libretas, contraseñas, claves ni audio. No envía nada: no hay estadísticas de uso.",
+                folio_i18n::tr!("data-crash-intro"),
             ))
             .child(
                 SettingsGroup::new()
                     .row(
-                        SettingsRow::new("Informes de fallo")
-                            .description(if on {
-                                "Si Folio tiene un error te enseña el informe, al momento o al volver a abrirlo si se cerró, para que decidas si lo compartes."
-                            } else {
-                                "Apagado: los informes se guardan igual en tu equipo, pero Folio no te los ofrece."
-                            })
+                        SettingsRow::new(folio_i18n::tr!("data-crash-reports"))
+                            .description(if on { folio_i18n::tr!("data-crash-reports-on") } else { folio_i18n::tr!("data-crash-reports-off") })
                             .control(switch),
                     )
                     .row(
-                        SettingsRow::new("Registro")
+                        SettingsRow::new(folio_i18n::tr!("data-crash-log"))
                             .description(format!("{shown} · {}", human_size(size)))
                             .control(open_dir),
                     )
                     .row(
-                        SettingsRow::new("Último informe")
+                        SettingsRow::new(folio_i18n::tr!("data-crash-latest"))
                             .description(latest_desc)
                             .control(div().flex().gap(t.space_2).child(save).child(copy)),
                     )
-                    .row(SettingsRow::new("Borrar registros").description("Vacía el registro y borra todos los informes guardados.").control(clear)),
+                    .row(SettingsRow::new(folio_i18n::tr!("data-crash-clear")).description(folio_i18n::tr!("data-crash-clear-detail")).control(clear)),
             )
             .when_some(note, |s, n| s.child(n))
             .into_any_element()

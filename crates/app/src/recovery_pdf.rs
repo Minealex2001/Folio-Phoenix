@@ -20,10 +20,13 @@ pub struct SheetInfo<'a> {
     pub created_ms: i64,
 }
 
-const MONTHS: [&str; 12] =
-    ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const MONTH_IDS: [&str; 12] = [
+    "common-month-1", "common-month-2", "common-month-3", "common-month-4", "common-month-5", "common-month-6", "common-month-7",
+    "common-month-8", "common-month-9", "common-month-10", "common-month-11", "common-month-12",
+];
 
-/// `10 de diciembre de 2026` for a Unix time in milliseconds (UTC).
+/// `10 de diciembre de 2026` / `December 10, 2026` for a Unix time in milliseconds (UTC), in the current language.
+/// (The name is historical: it follows the interface language.)
 pub fn spanish_date(ms: i64) -> String {
     let days = ms.div_euclid(86_400_000);
     // Civil-from-days (Howard Hinnant).
@@ -37,15 +40,17 @@ pub fn spanish_date(ms: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{d} de {} de {y}", MONTHS[(m - 1) as usize])
+    let month = folio_i18n::tr(MONTH_IDS[(m - 1) as usize]);
+    folio_i18n::tr!("common-date-day-month-year", day = d, month = month.as_str(), year = y)
 }
 
-/// Suggested file name: `Clave de recuperación - <name>.pdf` without characters Windows rejects.
+/// Suggested file name: `Clave de recuperación - <name>.pdf` (in the current language) without characters Windows rejects.
 pub fn suggested_file_name(notebook_name: &str) -> String {
     let clean: String =
         notebook_name.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '-' } else { c }).collect();
     let clean = clean.trim().trim_matches('.');
-    format!("Clave de recuperación - {}.pdf", if clean.is_empty() { "libreta" } else { clean })
+    let name = if clean.is_empty() { folio_i18n::tr!("data-security-pdf-file-default-name") } else { clean.to_string() };
+    folio_i18n::tr!("data-security-pdf-file-name", name = name.as_str())
 }
 
 /// Split the key text into its groups (`ABCD-EFGH-…`).
@@ -147,9 +152,9 @@ impl Page {
 /// Build the sheet. `key_text` is `XXXX-XXXX-…` (8 groups). Returns the PDF bytes.
 pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     let mut warnings = Vec::new();
-    let mut doc = PdfDocument::new("Clave de recuperación");
-    let inter = ParsedFont::from_bytes(INTER, 0, &mut warnings).ok_or("no se pudo leer la fuente Inter")?;
-    let serif = ParsedFont::from_bytes(SERIF, 0, &mut warnings).ok_or("no se pudo leer la fuente Source Serif")?;
+    let mut doc = PdfDocument::new(&folio_i18n::tr!("data-security-pdf-title"));
+    let inter = ParsedFont::from_bytes(INTER, 0, &mut warnings).ok_or_else(|| folio_i18n::tr!("data-security-pdf-font-inter"))?;
+    let serif = ParsedFont::from_bytes(SERIF, 0, &mut warnings).ok_or_else(|| folio_i18n::tr!("data-security-pdf-font-serif"))?;
     let inter = doc.add_font(&inter);
     let serif = doc.add_font(&serif);
 
@@ -171,11 +176,11 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     let top = h - 28.0;
     pg.leaf(l, top - 1.0, 6.5, green.clone());
     pg.text(&serif, 15., l + 9.5, top, ink.clone(), "Folio");
-    pg.text(&inter, 7.5, r - 34.0, top, muted.clone(), "CLAVE DE RECUPERACIÓN");
+    pg.text(&inter, 7.5, r - 34.0, top, muted.clone(), &folio_i18n::tr!("data-security-pdf-heading"));
     pg.line(l, top - 6.0, r, top - 6.0, rule.clone(), 0.6);
 
     // Notebook.
-    pg.text(&inter, 7.5, l, top - 20.0, green.clone(), "LIBRETA");
+    pg.text(&inter, 7.5, l, top - 20.0, green.clone(), &folio_i18n::tr!("data-security-pdf-notebook"));
     let name: String = {
         let n = info.notebook_name.trim();
         let mut s: String = n.chars().take(40).collect();
@@ -186,18 +191,18 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     };
     let size = if name.chars().count() > 26 { 24.0 } else { 32.0 };
     pg.text(&serif, size, l, top - 33.0, ink.clone(), &name);
-    pg.text(&inter, 9., l, top - 42.0, muted.clone(), &format!("Creada el {}     ·     Cifrada con contraseña", spanish_date(info.created_ms)));
+    pg.text(&inter, 9., l, top - 42.0, muted.clone(), &folio_i18n::tr!("data-security-pdf-created", date = spanish_date(info.created_ms).as_str()));
 
     // Lede.
-    pg.text(&serif, 11.5, l, top - 58.0, ink.clone(), "Esta clave abre tu libreta si olvidas la contraseña. Folio no guarda una");
-    pg.text(&serif, 11.5, l, top - 64.5, ink.clone(), "copia legible, así que esta hoja es la única que existe.");
+    pg.text(&serif, 11.5, l, top - 58.0, ink.clone(), &folio_i18n::tr!("data-security-pdf-lede-1"));
+    pg.text(&serif, 11.5, l, top - 64.5, ink.clone(), &folio_i18n::tr!("data-security-pdf-lede-2"));
 
     // Key box.
     let (bx, bw, bh) = (l, r - l, 52.0);
     let by = top - 74.0 - bh;
     pg.frame(bx, by, bw, bh, white.clone(), rule.clone(), 0.8);
-    pg.text(&inter, 7., bx + 6.0, by + bh - 9.0, muted.clone(), "TU CLAVE");
-    pg.text(&inter, 7., bx + bw - 42.0, by + bh - 9.0, muted.clone(), "8 GRUPOS DE 4 CARACTERES");
+    pg.text(&inter, 7., bx + 6.0, by + bh - 9.0, muted.clone(), &folio_i18n::tr!("data-security-pdf-your-key"));
+    pg.text(&inter, 7., bx + bw - 42.0, by + bh - 9.0, muted.clone(), &folio_i18n::tr!("data-security-pdf-groups"));
     let groups = key_groups(key_text);
     let col_w = (bw - 12.0) / 4.0;
     for (i, g) in groups.iter().take(8).enumerate() {
@@ -213,11 +218,11 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
 
     // How to use.
     let hy = by - 14.0;
-    pg.text(&inter, 7.5, l, hy, muted.clone(), "CÓMO SE USA");
-    let steps = [
-        ["En la pantalla de desbloqueo,", "elige «Usar clave de", "recuperación»."],
-        ["Escribe los 8 grupos, con o", "sin guiones. Las minúsculas", "valen."],
-        ["Folio abre la libreta y te pide", "elegir una contraseña nueva.", ""],
+    pg.text(&inter, 7.5, l, hy, muted.clone(), &folio_i18n::tr!("data-security-pdf-how"));
+    let steps: [[String; 3]; 3] = [
+        [folio_i18n::tr!("data-security-pdf-step1-1"), folio_i18n::tr!("data-security-pdf-step1-2"), folio_i18n::tr!("data-security-pdf-step1-3")],
+        [folio_i18n::tr!("data-security-pdf-step2-1"), folio_i18n::tr!("data-security-pdf-step2-2"), folio_i18n::tr!("data-security-pdf-step2-3")],
+        [folio_i18n::tr!("data-security-pdf-step3-1"), folio_i18n::tr!("data-security-pdf-step3-2"), String::new()],
     ];
     for (i, lines) in steps.iter().enumerate() {
         let sx = l + i as f32 * (bw / 3.0);
@@ -232,32 +237,28 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     // Warning.
     let wy = hy - 36.0;
     pg.frame(l, wy - 11.5, bw, 19.5, note_bg, rule.clone(), 0.3);
-    let warn = [
-        "Quien tenga esta hoja puede abrir tu libreta sin contraseña. Guárdala como guardarías la llave",
-        "de casa: lejos de este equipo y de miradas ajenas. El alfabeto no incluye I, L, O ni U, para que",
-        "ninguna letra se confunda con una cifra.",
-    ];
+    let warn = [folio_i18n::tr!("data-security-pdf-warn-1"), folio_i18n::tr!("data-security-pdf-warn-2"), folio_i18n::tr!("data-security-pdf-warn-3")];
     for (j, line) in warn.iter().enumerate() {
         pg.text(&inter, 8., l + 5.0, wy + 3.0 - j as f32 * 4.6, ink.clone(), line);
     }
 
     // Note lines.
     let ny = wy - 28.0;
-    pg.text(&inter, 7.5, l, ny, muted.clone(), "DÓNDE LA GUARDO");
-    pg.text(&inter, 8., r - 26.0, ny, faint.clone(), "Para anotar a mano");
+    pg.text(&inter, 7.5, l, ny, muted.clone(), &folio_i18n::tr!("data-security-pdf-where"));
+    pg.text(&inter, 8., r - 26.0, ny, faint.clone(), &folio_i18n::tr!("data-security-pdf-handwrite"));
     for i in 0..3 {
         let ly = ny - 12.0 - i as f32 * 12.0;
         pg.line(l, ly, r, ly, rule.clone(), 0.4);
     }
 
     // Footer.
-    pg.text(&inter, 7., l, 20.0, faint.clone(), "Generada por Folio. Esta hoja no contiene tus notas.");
-    pg.text(&inter, 7., r - 47.0, 20.0, faint, "Si generas otra clave, esta deja de valer.");
+    pg.text(&inter, 7., l, 20.0, faint.clone(), &folio_i18n::tr!("data-security-pdf-footer-1"));
+    pg.text(&inter, 7., r - 47.0, 20.0, faint, &folio_i18n::tr!("data-security-pdf-footer-2"));
 
     let page = PdfPage::new(Mm(w), Mm(h), pg.ops);
     let bytes = doc.with_pages(vec![page]).save(&PdfSaveOptions::default(), &mut Vec::new());
     if bytes.is_empty() {
-        return Err("no se pudo generar el PDF".into());
+        return Err(folio_i18n::tr!("data-security-pdf-generate-failed"));
     }
     Ok(bytes)
 }
@@ -268,7 +269,7 @@ pub fn save(path: &std::path::Path, info: &SheetInfo<'_>, key_text: &str) -> Res
     std::fs::write(path, bytes).map_err(|e| {
         // Only the system's error and the folder: never the key on the sheet.
         crate::diag::warn("keyring: could not save the recovery key sheet", &[("path", path.into()), ("error", crate::diag::err(&e))]);
-        format!("no se pudo guardar el PDF: {e}")
+        folio_i18n::tr!("data-security-pdf-save-failed", error = e.to_string().as_str())
     })
 }
 

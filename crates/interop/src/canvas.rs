@@ -49,8 +49,8 @@ pub fn svg(text: &str, style: &SvgStyle, image: &mut dyn FnMut(&str) -> Option<V
 /// One line about the canvas ("Lienzo: 4 elementos, 3 conectores").
 pub fn summary(text: &str) -> String {
     match CanvasData::parse(text) {
-        Ok(d) => format!("Lienzo: {}", d.summary().to_lowercase()),
-        Err(_) => "Lienzo (no se puede leer)".into(),
+        Ok(d) => folio_i18n::tr!("store-export-canvas-summary", summary = d.summary().to_lowercase()),
+        Err(_) => folio_i18n::tr!("store-export-canvas-unreadable"),
     }
 }
 
@@ -89,7 +89,7 @@ pub fn png(svg: &str, max_side: u32) -> Result<Vec<u8>> {
             db.set_sans_serif_family(name);
         }
     }
-    let tree = usvg::Tree::from_str(svg, &opt).context("SVG del lienzo")?;
+    let tree = usvg::Tree::from_str(svg, &opt).context(folio_i18n::tr!("store-export-err-canvas-svg"))?;
     let s = tree.size();
     let (w, h) = (s.width().max(1.), s.height().max(1.));
     let k = (2.0f32).min(max_side as f32 / w.max(h)).max(0.05);

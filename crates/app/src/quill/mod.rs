@@ -158,30 +158,31 @@ impl SettingsPage {
         &[SettingsPage::General, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::External, SettingsPage::Web, SettingsPage::Index]
     }
     pub fn label(self) -> &'static str {
+        use folio_i18n::tr_static;
         match self {
-            SettingsPage::General => "General",
-            SettingsPage::Model => "Modelo y proveedor",
-            SettingsPage::Permissions => "Permisos",
-            SettingsPage::Memory => "Memoria",
-            SettingsPage::Apps => "Conectar otras apps",
-            SettingsPage::External => "Herramientas externas",
-            SettingsPage::Index => "Índice y motor",
-            SettingsPage::Usage => "Consumo",
-            SettingsPage::Web => "Web",
+            SettingsPage::General => tr_static!("quillui-misc-page-general"),
+            SettingsPage::Model => tr_static!("quillui-misc-page-model"),
+            SettingsPage::Permissions => tr_static!("quillui-misc-page-permissions"),
+            SettingsPage::Memory => tr_static!("quillui-misc-page-memory"),
+            SettingsPage::Apps => tr_static!("quillui-misc-page-apps"),
+            SettingsPage::External => tr_static!("quillui-misc-page-external"),
+            SettingsPage::Index => tr_static!("quillui-misc-page-index"),
+            SettingsPage::Usage => tr_static!("quillui-misc-page-usage"),
+            SettingsPage::Web => tr_static!("quillui-misc-page-web"),
         }
     }
     /// Extra words for the Ajustes search.
     pub fn keywords(self) -> &'static str {
         match self {
-            SettingsPage::General => "activar quill asistente",
-            SettingsPage::Model => "modelo proveedor clave api mistral openai claude gemini meta deepseek ollama lm studio region europa url avanzado",
-            SettingsPage::Permissions => "permisos permitir siempre nunca acciones cambios",
-            SettingsPage::Memory => "memoria recuerdos aprender importar",
-            SettingsPage::Apps => "mcp conectar apps claude desktop cursor token cliente",
-            SettingsPage::External => "mcp herramientas externas servidores jira empresa oauth iniciar sesion usar otras apps",
-            SettingsPage::Index => "indice busqueda significado motor modelos descargados",
-            SettingsPage::Usage => "consumo tokens gasto creditos limite coste factura uso aviso mes",
-            SettingsPage::Web => "web internet buscar buscador navegador enlaces brave searxng qwant ecosia staan tavily kagi",
+            SettingsPage::General => "activar quill asistente enable assistant",
+            SettingsPage::Model => "modelo proveedor model provider key clave api mistral openai claude gemini meta deepseek ollama lm studio region europa url avanzado",
+            SettingsPage::Permissions => "permisos permitir siempre nunca acciones cambios permissions allow always never actions changes",
+            SettingsPage::Memory => "memoria recuerdos aprender importar memory memories learn import",
+            SettingsPage::Apps => "mcp conectar apps claude desktop cursor token cliente connect client",
+            SettingsPage::External => "mcp herramientas externas external tools servers jira empresa company oauth iniciar sesion sign in usar otras apps",
+            SettingsPage::Index => "indice busqueda significado motor modelos descargados index search meaning engine models downloaded",
+            SettingsPage::Usage => "consumo tokens gasto creditos limite coste factura uso aviso mes usage spending credits limit cost bill month",
+            SettingsPage::Web => "web internet buscar buscador search engine browser navegador enlaces links brave searxng qwant ecosia staan tavily kagi",
         }
     }
 }
@@ -208,6 +209,6 @@ pub fn set_settings_page(page: SettingsPage, cx: &mut App) {
 pub fn settings_pane(cx: &App) -> AnyElement {
     match cx.try_global::<SettingsPane>() {
         Some(p) => p.0.clone().into_any_element(),
-        None => folio_ui::surfaces::EmptyState::new(folio_ui::IconName::Sparkles, "Quill").description("No disponible en esta ventana.").into_any_element(),
+        None => folio_ui::surfaces::EmptyState::new(folio_ui::IconName::Sparkles, "Quill").description(folio_i18n::tr!("quillui-misc-unavailable")).into_any_element(),
     }
 }

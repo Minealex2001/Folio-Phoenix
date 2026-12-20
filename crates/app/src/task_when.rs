@@ -4,6 +4,7 @@
 //! Only the picker's content: who opens it keeps the month shown, the time list's scroll and the typed field,
 //! and writes what [`WhenAct`] says.
 
+use folio_i18n::tr;
 use std::rc::Rc;
 
 use folio_store::queries::{civil_from_days, days_from_civil, iso_date};
@@ -89,9 +90,9 @@ pub fn panel(
     };
     let mut quick = div().flex().flex_wrap().gap(t.space_1);
     for (i, (label, date)) in [
-        ("Hoy", task_block::iso_in(today, 0)),
-        ("Mañana", task_block::iso_in(today, 1)),
-        ("Próximo lunes", task_block::next_week(today)),
+        (tr!("common-today"), task_block::iso_in(today, 0)),
+        (tr!("common-tomorrow"), task_block::iso_in(today, 1)),
+        (tr!("cal-taskwhen-next-monday"), task_block::next_week(today)),
     ]
     .into_iter()
     .enumerate()
@@ -135,7 +136,7 @@ pub fn panel(
             .when(on_time, |d| d.bg(t.accent_soft))
             .when(!on_time, |d| d.hover(move |s| s.bg(hover)))
             .cursor_pointer()
-            .child(SharedString::from(v.clone().unwrap_or_else(|| "Sin hora".into())))
+            .child(SharedString::from(v.clone().unwrap_or_else(|| tr!("cal-taskwhen-no-time"))))
             .on_click(act(WhenAct::Time(v)))
     });
     let times = div()
@@ -169,13 +170,13 @@ pub fn panel(
                 .gap(t.space_2)
                 .child(div().flex_1().min_w_0().child(field))
                 .when(day.is_some(), |d| {
-                    d.child(Button::new(SharedString::from(format!("{id}-clear")), "Quitar fecha").ghost().sm().on_click(act(WhenAct::Clear)))
+                    d.child(Button::new(SharedString::from(format!("{id}-clear")), tr!("cal-taskwhen-clear")).ghost().sm().on_click(act(WhenAct::Clear)))
                 }),
         )
         .into_any_element()
 }
 
-fn pill(t: &Tokens, id: SharedString, text: &'static str, on: bool) -> folio_ui::Tap {
+fn pill(t: &Tokens, id: SharedString, text: String, on: bool) -> folio_ui::Tap {
     let hover = t.surface_raised_hover;
     folio_ui::tap(id)
         .h(px(26.))

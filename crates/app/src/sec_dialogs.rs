@@ -105,7 +105,7 @@ impl SecDialog {
     /// A dialog of `kind` for the notebook at `db`.
     pub fn new(kind: DialogKind, db: PathBuf, name: String, _dir: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         let f_cur = cx.new(|cx| TextField::secret("dlg-cur", "", cx));
-        let f_new = cx.new(|cx| TextField::secret("dlg-new", "Al menos 10 caracteres", cx));
+        let f_new = cx.new(|cx| TextField::secret("dlg-new", &folio_i18n::tr!("data-security-dlg-min-chars"), cx));
         let f_rep = cx.new(|cx| TextField::secret("dlg-rep", "", cx));
         let mut subs = Vec::new();
         for f in [&f_cur, &f_new, &f_rep] {
@@ -196,12 +196,12 @@ impl SecDialog {
     fn fail_with(&mut self, e: &anyhow::Error, cx: &mut Context<Self>) {
         // What was being done and why it failed; never a password or a key.
         let op = match self.kind {
-            DialogKind::ChangePassword => "cambiar la contraseña",
-            DialogKind::NewRecoveryKey => "crear una clave de recuperación",
-            DialogKind::RemovePassword => "quitar la contraseña",
-            DialogKind::Encrypt => "cifrar la libreta",
-            DialogKind::QuickUnlock => "activar el desbloqueo rápido",
-            DialogKind::RecoveryAfterEncrypt => "crear la clave de recuperación tras cifrar",
+            DialogKind::ChangePassword => "change password",
+            DialogKind::NewRecoveryKey => "create recovery key",
+            DialogKind::RemovePassword => "remove password",
+            DialogKind::Encrypt => "encrypt notebook",
+            DialogKind::QuickUnlock => "enable quick unlock",
+            DialogKind::RecoveryAfterEncrypt => "create recovery key after encrypting",
         };
         match e.downcast_ref::<CryptoError>() {
             Some(CryptoError::WrongPassword) => crate::diag::info("unlock: wrong current password in a dialog", &[("op", op.into())]),
@@ -210,13 +210,13 @@ impl SecDialog {
         }
         match e.downcast_ref::<CryptoError>() {
             Some(CryptoError::WrongPassword) => {
-                self.error = Some("Contraseña incorrecta.".into());
+                self.error = Some(folio_i18n::tr!("data-security-dlg-wrong-pw").into());
                 self.f_cur.update(cx, |f, cx| f.fail(cx));
             }
             Some(CryptoError::LockedOut { retry_after_ms }) => {
-                self.error = Some(format!("Demasiados intentos. Inténtalo de nuevo en {} s.", keys::countdown_secs(*retry_after_ms)).into());
+                self.error = Some(folio_i18n::tr!("data-security-dlg-too-many", secs = keys::countdown_secs(*retry_after_ms) as i64).into());
             }
-            _ => self.error = Some(format!("No se pudo completar: {e:#}").into()),
+            _ => self.error = Some(folio_i18n::tr!("data-security-dlg-failed", error = format!("{e:#}").as_str()).into()),
         }
     }
 
@@ -306,7 +306,7 @@ impl SecDialog {
                                 this.focus_request = true;
                                 match e.downcast_ref::<crate::quick_unlock::QuickError>() {
                                     Some(crate::quick_unlock::QuickError::Cancelled) => {
-                                        this.error = Some("Cancelado: el desbloqueo rápido no se ha activado.".into());
+                                        this.error = Some(folio_i18n::tr!("data-security-dlg-quick-cancelled").into());
                                     }
                                     Some(q) => this.error = Some(q.to_string().into()),
                                     None => this.fail_with(&e, cx),
@@ -367,7 +367,7 @@ impl SecDialog {
                     Err(e) => {
                         crate::diag::error("unlock: could not create the recovery key", &[("error", crate::diag::err(&e))]);
                         this.phase = Phase::Form;
-                        this.error = Some(format!("No se pudo crear la clave: {e:#}").into());
+                        this.error = Some(folio_i18n::tr!("data-security-dlg-key-failed", error = format!("{e:#}").as_str()).into());
                         this.kind = DialogKind::NewRecoveryKey;
                     }
                 }
@@ -395,74 +395,74 @@ impl SecDialog {
         self.ack = false;
     }
 
-    fn header(&self) -> (IconName, bool, &'static str, &'static str) {
+    fn header(&self) -> (IconName, bool, String, String) {
         match (self.kind, self.phase) {
             (DialogKind::RemovePassword, Phase::Progress | Phase::Releasing) => (
                 IconName::LoaderCircle,
                 true,
-                "Quitando el cifrado",
-                "No cierres Folio mientras tanto. Puede tardar un poco en libretas grandes.",
+                folio_i18n::tr!("data-security-dlg-removing-title"),
+                folio_i18n::tr!("data-security-dlg-dont-close"),
             ),
             (DialogKind::RemovePassword, Phase::Done) => {
-                (IconName::Check, false, "Contraseña quitada", "La libreta ya no está cifrada. Puedes volver a cifrarla cuando quieras desde Ajustes.")
+                (IconName::Check, false, folio_i18n::tr!("data-security-dlg-removed-title"), folio_i18n::tr!("data-security-dlg-removed-sub"))
             }
             (DialogKind::RemovePassword, _) => (
                 IconName::TriangleAlert,
                 true,
-                "Quitar la contraseña",
-                "Esta libreta dejará de estar cifrada. Antes de seguir, esto es lo que cambia:",
+                folio_i18n::tr!("data-security-dlg-remove-title"),
+                folio_i18n::tr!("data-security-dlg-remove-sub"),
             ),
             (DialogKind::ChangePassword, Phase::Done) => {
-                (IconName::Check, false, "Contraseña cambiada", "La próxima vez que Folio se bloquee, usa la nueva.")
+                (IconName::Check, false, folio_i18n::tr!("data-security-dlg-changed-title"), folio_i18n::tr!("data-security-dlg-changed-sub"))
             }
             (DialogKind::ChangePassword, _) => (
                 IconName::KeyRound,
                 false,
-                "Cambiar contraseña",
-                "Es inmediato: tus notas no se vuelven a cifrar. La clave de recuperación sigue valiendo.",
+                folio_i18n::tr!("data-security-dlg-change-title"),
+                folio_i18n::tr!("data-security-dlg-change-sub"),
             ),
             (DialogKind::Encrypt, Phase::Progress | Phase::Releasing) => (
                 IconName::LoaderCircle,
                 false,
-                "Cifrando la libreta",
-                "No cierres Folio mientras tanto. Puede tardar un poco en libretas grandes.",
+                folio_i18n::tr!("data-security-dlg-encrypting-title"),
+                folio_i18n::tr!("data-security-dlg-dont-close"),
             ),
             (DialogKind::Encrypt, Phase::Done) => (
                 IconName::Check,
                 false,
-                "Libreta cifrada",
-                "Desde ahora se pedirá la contraseña al abrirla. Te recomendamos crear una clave de recuperación por si la olvidas.",
+                folio_i18n::tr!("data-security-dlg-encrypted-title"),
+                folio_i18n::tr!("data-security-dlg-encrypted-sub"),
             ),
             (DialogKind::Encrypt, _) => (
                 IconName::Lock,
                 false,
-                "Cifrar libreta",
-                "Elige la contraseña con la que se abrirá. Se cifran la base de datos y todos los adjuntos.",
+                folio_i18n::tr!("data-security-dlg-encrypt-title"),
+                folio_i18n::tr!("data-security-dlg-encrypt-sub"),
             ),
             (DialogKind::QuickUnlock, Phase::Working) => (
                 IconName::ScanFace,
                 false,
-                "Comprobando que eres tú",
-                "Completa la comprobación en la ventana del sistema. La contraseña ya es correcta.",
+                folio_i18n::tr!("data-security-dlg-checking-title"),
+                folio_i18n::tr!("data-security-dlg-checking-sub"),
             ),
             (DialogKind::QuickUnlock, Phase::Done) => (
                 IconName::Check,
                 false,
-                "Desbloqueo rápido activado",
-                "La próxima vez podrás abrir esta libreta sin escribir la contraseña. La contraseña sigue funcionando.",
+                folio_i18n::tr!("data-security-dlg-quick-on-title"),
+                folio_i18n::tr!("data-security-dlg-quick-on-sub"),
             ),
             (DialogKind::QuickUnlock, _) => (
                 IconName::ScanFace,
                 false,
-                "Activar el desbloqueo rápido",
-                "Primero confirma la contraseña de la libreta; después el sistema comprobará que eres tú.",
+                folio_i18n::tr!("data-security-dlg-quick-title"),
+                folio_i18n::tr!("data-security-dlg-quick-sub"),
             ),
-            (_, Phase::Key | Phase::Working) => (IconName::KeyRound, false, "Tu clave nueva", "Guárdala ahora: no volverá a mostrarse."),
+            (_, Phase::Key | Phase::Working) => (IconName::KeyRound, false, folio_i18n::tr!("data-security-dlg-newkey-title"), folio_i18n::tr!("data-security-dlg-newkey-sub")),
             (_, _) => (
                 IconName::RefreshCw,
                 false,
-                "Generar una clave nueva",
-                "La clave actual dejará de funcionar en cuanto generes la nueva. Folio la mostrará una sola vez.",
+                folio_i18n::tr!("data-security-dlg-genkey-title"),
+                folio_i18n::tr!("data-security-dlg-genkey-sub"),
             ),
         }
     }
@@ -486,7 +486,7 @@ impl Render for SecDialog {
             .layer(true)
             .leaving(!self.presence.is_open())
             .epoch(self.presence.epoch());
-        let label = |s: &'static str| div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(s);
+        let label = |s: String| div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(s);
         let error = |e: SharedString| {
             div()
                 .flex()
@@ -497,7 +497,7 @@ impl Render for SecDialog {
                 .child(Icon::new(IconName::CircleAlert).size(t.icon_sm).color(t.danger))
                 .child(e)
         };
-        let cancel_btn = Button::new("dlg-cancel", "Cancelar")
+        let cancel_btn = Button::new("dlg-cancel", folio_i18n::tr!("common-cancel"))
             .disabled(!self.cancellable())
             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
         let ok = self.form_ok(cx);
@@ -508,11 +508,11 @@ impl Render for SecDialog {
                 match self.kind {
                     DialogKind::RemovePassword => {
                         let mut list = div().flex().flex_col().rounded(t.radius_md).bg(t.danger_soft).border_1().border_color(t.danger_border);
-                        let items: [(IconName, &str, &str, &str); 4] = [
-                            (IconName::FileText, "Tus páginas, el historial y la búsqueda", "Se guardarán legibles en el disco.", ""),
-                            (IconName::Image, "Los adjuntos", "Imágenes, audios y archivos también dejarán de estar cifrados.", ""),
-                            (IconName::Users, "Cualquiera con acceso a tu carpeta de datos", "Podrá leerlo todo sin contraseña.", ""),
-                            (IconName::KeyRound, "La clave de recuperación", "Dejará de servir.", ""),
+                        let items: [(IconName, String, String, &str); 4] = [
+                            (IconName::FileText, folio_i18n::tr!("data-security-dlg-rm-pages"), folio_i18n::tr!("data-security-dlg-rm-pages-rest"), ""),
+                            (IconName::Image, folio_i18n::tr!("data-security-dlg-rm-attach"), folio_i18n::tr!("data-security-dlg-rm-attach-rest"), ""),
+                            (IconName::Users, folio_i18n::tr!("data-security-dlg-rm-anyone"), folio_i18n::tr!("data-security-dlg-rm-anyone-rest"), ""),
+                            (IconName::KeyRound, folio_i18n::tr!("data-security-dlg-rm-key"), folio_i18n::tr!("data-security-dlg-rm-key-rest"), ""),
                         ];
                         for (i, (ic, bold, rest, _)) in items.into_iter().enumerate() {
                             if i > 0 {
@@ -534,9 +534,9 @@ impl Render for SecDialog {
                         }
                         dlg = dlg
                             .child(list)
-                            .child(label("Escribe tu contraseña para confirmar"))
+                            .child(label(folio_i18n::tr!("data-security-dlg-type-pw")))
                             .child(self.f_cur.clone())
-                            .child(CheckRow::new("dlg-ack", self.ack, "Entiendo que mi libreta quedará legible en el disco").on_change(
+                            .child(CheckRow::new("dlg-ack", self.ack, folio_i18n::tr!("data-security-dlg-ack")).on_change(
                                 cx.listener_for_ack(),
                             ));
                     }
@@ -546,12 +546,12 @@ impl Render for SecDialog {
                         let s = strength(&new);
                         let same = !new.is_empty() && new.as_str() == self.f_cur.read(cx).value();
                         dlg = dlg
-                            .child(label("Contraseña actual"))
+                            .child(label(folio_i18n::tr!("data-security-dlg-cur-pw")))
                             .child(self.f_cur.clone())
-                            .child(label("Contraseña nueva"))
+                            .child(label(folio_i18n::tr!("data-security-dlg-new-pw")))
                             .child(self.f_new.clone())
                             .child(StrengthMeter::new("dlg-meter", s.level(), s.label()))
-                            .child(label("Repite la contraseña nueva"))
+                            .child(label(folio_i18n::tr!("data-security-dlg-rep-new-pw")))
                             .child(self.f_rep.clone())
                             .child(
                                 div()
@@ -562,11 +562,11 @@ impl Render for SecDialog {
                                     .text_color(if same { t.danger_text } else { t.text_faint })
                                     .child(Icon::new(IconName::Info).size(t.icon_xs).color(if same { t.danger } else { t.text_faint }))
                                     .child(if same {
-                                        "La nueva debe ser distinta de la actual."
+                                        folio_i18n::tr!("data-security-dlg-must-differ")
                                     } else if !rep.is_empty() && *new != *rep {
-                                        "Las dos contraseñas no coinciden."
+                                        folio_i18n::tr!("data-security-dlg-no-match")
                                     } else {
-                                        "La nueva debe ser distinta de la actual."
+                                        folio_i18n::tr!("data-security-dlg-must-differ")
                                     }),
                             );
                     }
@@ -575,16 +575,16 @@ impl Render for SecDialog {
                         let new = Zeroizing::new(new);
                         let s = strength(&new);
                         dlg = dlg
-                            .child(label("Contraseña"))
+                            .child(label(folio_i18n::tr!("data-security-dlg-pw")))
                             .child(self.f_new.clone())
                             .child(StrengthMeter::new("dlg-meter", s.level(), s.label()))
-                            .child(label("Repite la contraseña"))
+                            .child(label(folio_i18n::tr!("data-security-dlg-rep-pw")))
                             .child(self.f_rep.clone())
                             .child(
                                 Callout::new()
                                     .tone(CalloutTone::Warning)
                                     .icon(IconName::TriangleAlert)
-                                    .text("Folio no puede recuperar esta contraseña. Al terminar te ofreceremos una clave de recuperación."),
+                                    .text(folio_i18n::tr!("data-security-dlg-cant-recover")),
                             );
                     }
                     DialogKind::QuickUnlock => {
@@ -595,9 +595,9 @@ impl Render for SecDialog {
                                 div()
                                     .text_size(t.text_xs)
                                     .text_color(t.text_faint)
-                                    .child("La llave solo vale en este equipo y para esta libreta: no viaja en las copias de seguridad. Se apaga si cambias la contraseña o envías la libreta a la papelera."),
+                                    .child(folio_i18n::tr!("data-security-dlg-quick-note")),
                             )
-                            .child(label("Contraseña de la libreta"))
+                            .child(label(folio_i18n::tr!("data-security-dlg-nb-pw")))
                             .child(self.f_cur.clone());
                     }
                     _ => {
@@ -605,9 +605,9 @@ impl Render for SecDialog {
                             .child(
                                 Callout::new()
                                     .tone(CalloutTone::Info)
-                                    .text("Si ya imprimiste o guardaste la clave anterior, destrúyela después de guardar la nueva."),
+                                    .text(folio_i18n::tr!("data-security-dlg-old-key")),
                             )
-                            .child(label("Escribe tu contraseña para confirmar"))
+                            .child(label(folio_i18n::tr!("data-security-dlg-type-pw")))
                             .child(self.f_cur.clone());
                     }
                 }
@@ -615,11 +615,11 @@ impl Render for SecDialog {
                     dlg = dlg.child(error(e));
                 }
                 let go_label = match self.kind {
-                    DialogKind::RemovePassword => "Quitar contraseña",
-                    DialogKind::ChangePassword => "Cambiar contraseña",
-                    DialogKind::Encrypt => "Cifrar libreta",
-                    DialogKind::QuickUnlock => "Activar",
-                    _ => "Generar clave nueva",
+                    DialogKind::RemovePassword => folio_i18n::tr!("data-security-dlg-go-remove"),
+                    DialogKind::ChangePassword => folio_i18n::tr!("data-security-dlg-change-title"),
+                    DialogKind::Encrypt => folio_i18n::tr!("data-security-dlg-encrypt-title"),
+                    DialogKind::QuickUnlock => folio_i18n::tr!("data-security-dlg-go-quick"),
+                    _ => folio_i18n::tr!("data-security-dlg-go-genkey"),
                 };
                 let mut go = Button::new("dlg-go", go_label).disabled(!ok || busy).on_click(cx.listener(|this, _, _, cx| this.submit(cx)));
                 go = if self.kind == DialogKind::RemovePassword { go.danger() } else { go.primary() };
@@ -630,11 +630,11 @@ impl Render for SecDialog {
                 let steps: [SharedString; 3] = if self.kind == DialogKind::QuickUnlock {
                     [waiting_text.into(), "".into(), "".into()]
                 } else if self.kind == DialogKind::Encrypt {
-                    ["Cifrando la base de datos".into(), "Cifrando los adjuntos".into(), "Borrando la copia sin cifrar".into()]
+                    [folio_i18n::tr!("data-security-dlg-step-enc-db").into(), folio_i18n::tr!("data-security-dlg-step-enc-att").into(), folio_i18n::tr!("data-security-dlg-step-del-plain").into()]
                 } else if self.kind == DialogKind::RemovePassword {
-                    ["Descifrando la base de datos".into(), "Descifrando los adjuntos".into(), "Retirando la contraseña".into()]
+                    [folio_i18n::tr!("data-security-dlg-step-dec-db").into(), folio_i18n::tr!("data-security-dlg-step-dec-att").into(), folio_i18n::tr!("data-security-dlg-step-rm-pw").into()]
                 } else {
-                    ["Creando la clave de recuperación".into(), "".into(), "".into()]
+                    [folio_i18n::tr!("data-security-dlg-step-mk-key").into(), "".into(), "".into()]
                 };
                 let bar = pulse(div().w_full().child(ProgressBar::new(1.0).tone(if danger { Tone::Danger } else { Tone::Accent })), "dlg-bar", &t, 0.35);
                 dlg = dlg.child(bar).children(steps.into_iter().filter(|s| !s.is_empty()).map(|s| {
@@ -648,22 +648,22 @@ impl Render for SecDialog {
                         .child(s)
                 }));
                 if !matches!(self.kind, DialogKind::RecoveryAfterEncrypt | DialogKind::QuickUnlock) {
-                    dlg = dlg.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Esta ventana no se puede cerrar hasta terminar."));
+                    dlg = dlg.child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("data-security-dlg-cant-close")));
                 }
             }
             Phase::Done => {
                 if self.kind == DialogKind::Encrypt {
                     dlg = dlg
-                        .action(Button::new("dlg-later", "Más tarde").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                        .action(Button::new("dlg-later", folio_i18n::tr!("data-security-dlg-later")).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
                         .action(
-                            Button::new("dlg-mk-key", "Crear clave de recuperación")
+                            Button::new("dlg-mk-key", folio_i18n::tr!("data-security-dlg-mk-key"))
                                 .primary()
                                 .icon(IconName::KeyRound)
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenDialog(DialogKind::RecoveryAfterEncrypt)))),
                         );
                 } else {
                     dlg = dlg.action(
-                        Button::new("dlg-done", if matches!(self.kind, DialogKind::ChangePassword | DialogKind::QuickUnlock) { "Hecho" } else { "Entendido" })
+                        Button::new("dlg-done", if matches!(self.kind, DialogKind::ChangePassword | DialogKind::QuickUnlock) { folio_i18n::tr!("common-done") } else { folio_i18n::tr!("data-security-dlg-understood") })
                             .primary()
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     );
@@ -685,7 +685,7 @@ impl Render for SecDialog {
                                 this.update(cx, |_, cx| {
                                     recovery_ui::save_pdf(cx, n, created, k, |this: &mut SecDialog, res, cx| {
                                         match res {
-                                            Ok(Some(p)) => this.note = Some(format!("PDF guardado en {}", p.display()).into()),
+                                            Ok(Some(p)) => this.note = Some(folio_i18n::tr!("data-security-dlg-pdf-saved", path = p.display().to_string().as_str()).into()),
                                             Ok(None) => {}
                                             Err(e) => this.note = Some(e.into()),
                                         }
@@ -712,8 +712,8 @@ impl Render for SecDialog {
                     dlg = dlg.child(div().text_size(t.text_xs).text_color(t.text_muted).child(n));
                 }
                 dlg = dlg
-                    .child(CheckRow::new("dlg-saved", self.key_saved, "La he guardado").on_change(cx.listener_for_saved()))
-                    .action(Button::new("dlg-key-done", "Hecho").primary().disabled(!self.key_saved).on_click(cx.listener(|this, _, _, cx| {
+                    .child(CheckRow::new("dlg-saved", self.key_saved, folio_i18n::tr!("data-security-dlg-saved")).on_change(cx.listener_for_saved()))
+                    .action(Button::new("dlg-key-done", folio_i18n::tr!("common-done")).primary().disabled(!self.key_saved).on_click(cx.listener(|this, _, _, cx| {
                         if this.key_saved {
                             this.close(cx);
                         }

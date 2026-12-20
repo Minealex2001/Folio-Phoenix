@@ -13,6 +13,7 @@
 use std::time::Duration;
 
 use folio_core::Block;
+use folio_i18n::tr;
 use folio_llm::{CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, Egress, ErrorKind, LlmError, ProviderKind};
 use folio_quill::OpenPage;
 use folio_quill::meeting_ai::{self, MeetingInput, SummaryOut};
@@ -78,6 +79,11 @@ impl MeetPart {
 
 /// Said where a task's button is when Ajustes switched it off.
 pub const TASK_OFF: &str = "Desactivado en Ajustes › Quill";
+
+/// [`TASK_OFF`] in the interface language (what is shown on screen).
+pub fn task_off() -> &'static str {
+    folio_i18n::tr_static!("quillset-meet-task-off")
+}
 
 impl QuillHub {
     /// The meeting `block_id`'s summary being written, or why it failed.
@@ -175,7 +181,7 @@ impl QuillHub {
         let task = part.task();
         let (Some(kind), Some(setup)) = (super::learn::task_kind(&self.prefs, task), ProviderSetup::for_task(&self.prefs, task)) else {
             crate::diag::info("quill: meeting: task is disabled or has no model", &[("part", task.id().into())]);
-            cx.emit(QuillEvent::Toast { message: format!("«{}» está desactivado en Ajustes › Quill.", task.label()), error: false });
+            cx.emit(QuillEvent::Toast { message: tr!("quillset-service-task-off", task = task.label()), error: false });
             return false;
         };
         if needs_consent(kind) && !self.prefs.has_consent(kind) {
@@ -265,11 +271,11 @@ impl QuillHub {
                     self.meet_jobs.remove(&key);
                     if e.kind != ErrorKind::Cancelled {
                         crate::diag::debug("quill: meeting: reporting the speaker names failure", &[("kind", super::service::error_word(e.kind).into())]);
-                        cx.emit(QuillEvent::Toast { message: format!("Quill no pudo buscar los nombres: {}", if e.message.trim().is_empty() { "error del proveedor." } else { e.message.trim() }), error: true });
+                        cx.emit(QuillEvent::Toast { message: tr!("quillset-meet-names-failed", reason = if e.message.trim().is_empty() { tr!("quillset-meet-provider-error") } else { e.message.trim().to_string() }), error: true });
                     }
                 } else {
                     crate::diag::debug("quill: meeting: showing the summary failure", &[("kind", super::service::error_word(e.kind).into())]);
-                    job.view = MeetJobView::Failed(if e.message.trim().is_empty() { "Quill no pudo escribir el resumen.".into() } else { e.message.clone() });
+                    job.view = MeetJobView::Failed(if e.message.trim().is_empty() { tr!("quillset-meet-summary-failed") } else { e.message.clone() });
                 }
                 cx.notify();
                 false
@@ -293,11 +299,11 @@ fn run(
     let input = read_input(writer, page_id, block_id, page_title)?;
     crate::diag::debug("quill: meeting: read from the notebook", &[("block", crate::diag::text(block_id)), ("lines", input.lines.len().into()), ("attendees", input.attendees.len().into()), ("bookmarks", input.bookmarks.len().into()), ("notes_chars", input.prep_notes.chars().count().into())]);
     if input.lines.is_empty() {
-        return Err(LlmError::new(ErrorKind::Server, "Esta reunión no tiene transcripción: no hay nada que resumir."));
+        return Err(LlmError::new(ErrorKind::Server, tr!("quillset-meet-no-transcript")));
     }
     let provider: Box<dyn ChatProvider> = if setup.kind == ProviderKind::Fake {
         if !super::service::fake_mode() {
-            return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún proveedor elegido."));
+            return Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-service-no-provider")));
         }
         Box::new(Canned { kind: backend::fake_as().unwrap_or(ProviderKind::Fake), answer: meeting_ai::canned_answer(&input), fail: setup.model.starts_with("fake-error") })
     } else {
@@ -324,15 +330,15 @@ fn read_input(writer: &crate::writer::WriterHandle, page_id: &str, block_id: &st
         Ok(Ok(Some((m, people)))) => Ok(input_for(&m, page_title, people, Clock::now())),
         Ok(Ok(None)) => {
             crate::diag::info("quill: meeting is no longer in the notebook (or is not a meeting)", &[("phase", "read_meeting".into())]);
-            Err(LlmError::new(ErrorKind::Server, "La reunión ya no está en la libreta."))
+            Err(LlmError::new(ErrorKind::Server, tr!("quillset-meet-gone")))
         }
         Ok(Err(e)) => {
             crate::diag::warn("quill: could not read the meeting from the notebook", &[("phase", "read_meeting".into()), ("error", crate::diag::err(&e))]);
-            Err(LlmError::new(ErrorKind::Server, "No se pudo leer la reunión."))
+            Err(LlmError::new(ErrorKind::Server, tr!("quillset-meet-read-failed")))
         }
         Err(e) => {
             crate::diag::warn("quill: notebook did not answer in time reading the meeting", &[("phase", "read_meeting".into()), ("wait_s", 30u64.into()), ("error", crate::diag::err(&e))]);
-            Err(LlmError::new(ErrorKind::Server, "La libreta no respondió a tiempo."))
+            Err(LlmError::new(ErrorKind::Server, tr!("quillset-meet-timeout")))
         }
     }
 }
@@ -349,8 +355,8 @@ pub fn input_for(m: &Meeting, page_title: &str, attendees: Vec<String>, clock: C
             let (y, ..) = folio_store::queries::civil_from_days(day);
             let date = crate::clock::long_date(day);
             let mut c = date.chars();
-            let date = c.next().map(|f| f.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default();
-            format!("{date} de {y}, {:02}:{:02}", mins / 60, mins % 60)
+            let date = if folio_i18n::lang() == folio_i18n::Lang::Es { c.next().map(|f| f.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default() } else { date.clone() };
+            tr!("quillset-meet-when", date = date.as_str(), year = y as i64, time = format!("{:02}:{:02}", mins / 60, mins % 60))
         })
         .unwrap_or_default();
     MeetingInput {
@@ -368,8 +374,8 @@ pub fn input_for(m: &Meeting, page_title: &str, attendees: Vec<String>, clock: C
 pub fn who_wrote(kind: ProviderKind, egress: &Egress, base_url: &str) -> String {
     match egress {
         Egress::Local => match kind {
-            ProviderKind::Embedded => "Motor de Folio".into(),
-            ProviderKind::Fake => "Proveedor de prueba".into(),
+            ProviderKind::Embedded => tr!("quillset-provider-folio-engine"),
+            ProviderKind::Fake => tr!("quillset-provider-fake"),
             k => k.label().to_string(),
         },
         Egress::Network { host } => format!("{} ({host})", kind.label()),

@@ -25,7 +25,22 @@ use crate::overview::{self, Overview, Request};
 use crate::tasks::{TasksEvent, TasksView};
 
 /// Title of the page that collects tasks captured from Home.
-pub const INBOX_TITLE: &str = "Bandeja de entrada";
+pub fn inbox_title() -> String {
+    folio_i18n::tr!("shell-misc-inbox-title")
+}
+
+/// The title the inbox page has in each language Folio ships: a page made in Spanish is still the inbox
+/// when the interface is English.
+fn inbox_titles() -> Vec<String> {
+    let mut v = vec![inbox_title()];
+    for lang in folio_i18n::Lang::ALL {
+        let t = folio_i18n::tr_in(lang, "shell-misc-inbox-title", None);
+        if !v.contains(&t) {
+            v.push(t);
+        }
+    }
+    v
+}
 
 /// What the main area shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -436,7 +451,7 @@ impl FolioApp {
         let task = cx.background_spawn(async move {
             crate::cal_data::ensure_defaults(&writer)?;
             let cals = open_reader(&db)?.cal_calendars()?;
-            let cal = cals.iter().find(|c| c.visible).or(cals.first()).ok_or_else(|| anyhow::anyhow!("no hay ningún calendario"))?;
+            let cal = cals.iter().find(|c| c.visible).or(cals.first()).ok_or_else(|| anyhow::anyhow!(folio_i18n::tr!("shell-misc-no-calendar")))?;
             draft.calendar_id = cal.id.clone();
             let ev = folio_core::calendar::OwnEvent {
                 id: format!("ev_{}", crate::ids::uuid_v4()),
@@ -453,14 +468,14 @@ impl FolioApp {
                 Ok((id, cal)) => {
                     let undo = CalUndo::Events { put: vec![], remove: vec![id] };
                     this.toast(
-                        format!("Evento «{title}» creado en {cal}"),
+                        folio_i18n::tr!("shell-misc-event-created", title = title.as_str(), calendar = cal.as_str()),
                         folio_ui::overlays::ToastTone::Neutral,
-                        Some(("Deshacer", std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.undo_calendar(undo.clone(), cx)))),
+                        Some((folio_i18n::tr_static!("common-undo"), std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.undo_calendar(undo.clone(), cx)))),
                         cx,
                     );
                     this.refresh_screens(Duration::ZERO, cx);
                 }
-                Err(e) => this.toast_error(format!("No se pudo crear el evento: {e:#}"), cx),
+                Err(e) => this.toast_error(folio_i18n::tr!("shell-misc-event-create-failed", error = format!("{e:#}")), cx),
             })
             .ok();
         })
@@ -485,7 +500,7 @@ impl FolioApp {
                 self.toast(
                     message.clone(),
                     folio_ui::overlays::ToastTone::Neutral,
-                    Some(("Deshacer", std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.undo_calendar(undo.clone(), cx)))),
+                    Some((folio_i18n::tr_static!("common-undo"), std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.undo_calendar(undo.clone(), cx)))),
                     cx,
                 );
             }
@@ -523,7 +538,7 @@ impl FolioApp {
                     let res = task.await;
                     this.update(cx, |this, cx| {
                         if let Err(e) = res {
-                            this.toast_error(format!("No se pudo deshacer: {e:#}"), cx);
+                            this.toast_error(folio_i18n::tr!("shell-misc-undo-failed", error = format!("{e:#}")), cx);
                         }
                         if let Some(c) = this.screens.calendar.clone() {
                             c.update(cx, |c, cx| c.reload(cx));
@@ -548,7 +563,7 @@ impl FolioApp {
                     let res = task.await;
                     this.update(cx, |this, cx| {
                         if let Err(e) = res {
-                            this.toast_error(format!("No se pudo deshacer: {e:#}"), cx);
+                            this.toast_error(folio_i18n::tr!("shell-misc-undo-failed", error = format!("{e:#}")), cx);
                         }
                         if let Some(c) = this.screens.calendar.clone() {
                             c.update(cx, |c, cx| c.reload(cx));
@@ -661,12 +676,21 @@ impl FolioApp {
         self.screens.refresh = Some(cx.spawn(async move |this, cx| {
             let result: Result<(String, bool), String> = cx
                 .background_spawn(async move {
-                    let found = open_reader(&db).and_then(|s| s.find_root_page_by_title(INBOX_TITLE)).map_err(|e| format!("{e:#}"))?;
+                    let found = open_reader(&db)
+                        .and_then(|s| {
+                            for t in inbox_titles() {
+                                if let Some(p) = s.find_root_page_by_title(&t)? {
+                                    return Ok(Some(p));
+                                }
+                            }
+                            Ok(None)
+                        })
+                        .map_err(|e| format!("{e:#}"))?;
                     let (page, first_block) = match found {
                         Some(p) => (p, None),
                         None => {
                             let meta = writer
-                                .create_page(None, INBOX_TITLE)
+                                .create_page(None, &inbox_title())
                                 .recv_timeout(Duration::from_secs(20))
                                 .map_err(|e| e.to_string())??;
                             let b0 = format!("{}_b0", meta.id);
@@ -708,7 +732,7 @@ impl FolioApp {
                     this.reread_page(&page, cx);
                     this.refresh_screens(Duration::ZERO, cx);
                 }
-                Err(e) => this.sidebar_message = Some((format!("No se pudo añadir la tarea: {e}").into(), true)),
+                Err(e) => this.sidebar_message = Some((folio_i18n::tr!("shell-misc-task-add-failed", error = e.to_string()).into(), true)),
             })
             .ok();
         }));

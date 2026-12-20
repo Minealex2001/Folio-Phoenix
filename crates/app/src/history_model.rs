@@ -2,6 +2,7 @@
 //! grouping by day, size hints, diff summaries, and the merged row list of the diff view.
 //! No GPUI here, so everything is unit-tested.
 
+use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 
 use folio_core::Block;
@@ -89,7 +90,9 @@ pub fn local_offset_ms(utc_ms: i64) -> i64 {
     }
 }
 
+#[cfg(test)]
 const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+#[cfg(test)]
 const WEEKDAYS: [&str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
 
 /// The local calendar day number (days since 1970-01-01) of `ts_ms`.
@@ -106,20 +109,21 @@ pub fn clock_label(ts_ms: i64, off: &dyn Fn(i64) -> i64) -> String {
 /// "10 dic" (or "10 dic 2025" when `with_year`).
 pub fn date_label(day: i64, with_year: bool) -> String {
     let (y, m, d) = civil_from_days(day);
-    if with_year { format!("{d} {} {y}", MONTHS[(m - 1) as usize]) } else { format!("{d} {}", MONTHS[(m - 1) as usize]) }
+    let month = folio_i18n::tr(&format!("common-month-short-{m}"));
+    if with_year { tr!("views-history-date-year", day = d, month = month.as_str(), year = y) } else { tr!("views-history-date", day = d, month = month.as_str()) }
 }
 
 /// Heading of a day group: "Hoy", "Ayer", "mié 10 dic", "10 dic 2025".
 pub fn day_heading(day: i64, today: i64) -> String {
     if day == today {
-        return "Hoy".into();
+        return tr!("common-today");
     }
     if day == today - 1 {
-        return "Ayer".into();
+        return tr!("common-yesterday");
     }
     let (y, ..) = civil_from_days(day);
     let (ty, ..) = civil_from_days(today);
-    let wd = WEEKDAYS[(day + 3).rem_euclid(7) as usize];
+    let wd = folio_i18n::tr(&format!("common-weekday-short-{}", (day + 3).rem_euclid(7) + 1));
     if y == ty { format!("{wd} {}", date_label(day, false)) } else { date_label(day, true) }
 }
 
@@ -155,13 +159,13 @@ pub fn group_by_day(ts: &[i64], now_ms: i64, off: &dyn Fn(i64) -> i64) -> Vec<Da
 
 // ---------------------------------------------------------------- snapshot rows
 
-/// "automática", "manual", "antes de restaurar".
+/// folio_i18n::tr_static!("views-history-reason-auto"), folio_i18n::tr_static!("views-history-reason-manual"), folio_i18n::tr_static!("views-history-reason-restore").
 pub fn reason_label(r: SnapshotReason) -> &'static str {
     match r {
-        SnapshotReason::Auto => "automática",
-        SnapshotReason::Manual => "manual",
-        SnapshotReason::Quill => "antes de un cambio de Quill",
-        SnapshotReason::BeforeRestore => "antes de restaurar",
+        SnapshotReason::Auto => folio_i18n::tr_static!("views-history-reason-auto"),
+        SnapshotReason::Manual => folio_i18n::tr_static!("views-history-reason-manual"),
+        SnapshotReason::Quill => folio_i18n::tr_static!("views-history-reason-quill"),
+        SnapshotReason::BeforeRestore => folio_i18n::tr_static!("views-history-reason-restore"),
     }
 }
 
@@ -171,11 +175,9 @@ pub fn size_hint(n_blocks: usize, older_n_blocks: Option<usize>) -> Option<Strin
     let old = older_n_blocks?;
     let d = n_blocks as i64 - old as i64;
     Some(match d {
-        0 => "mismo tamaño".to_string(),
-        1 => "+1 bloque".to_string(),
-        -1 => "−1 bloque".to_string(),
-        d if d > 0 => format!("+{d} bloques"),
-        d => format!("−{} bloques", -d),
+        0 => tr!("views-history-size-same"),
+        d if d > 0 => tr!("views-history-size-plus", count = d),
+        d => tr!("views-history-size-minus", count = -d),
     })
 }
 
@@ -211,23 +213,22 @@ impl DiffCounts {
         parts.join(" ")
     }
 
-    /// Sentence for the preview bar: "3 añadidos, 1 eliminado, 2 modificados" or "Sin cambios".
+    /// Sentence for the preview bar: "3 añadidos, 1 eliminado, 2 modificados" or folio_i18n::tr!("views-history-no-changes").
     pub fn summary(&self) -> String {
-        let one = |n: usize, s: &str, p: &str| if n == 1 { format!("1 {s}") } else { format!("{n} {p}") };
         let mut parts: Vec<String> = Vec::new();
         if self.added > 0 {
-            parts.push(one(self.added, "añadido", "añadidos"));
+            parts.push(tr!("views-history-sum-added", count = self.added));
         }
         if self.removed > 0 {
-            parts.push(one(self.removed, "eliminado", "eliminados"));
+            parts.push(tr!("views-history-sum-removed", count = self.removed));
         }
         if self.changed > 0 {
-            parts.push(one(self.changed, "modificado", "modificados"));
+            parts.push(tr!("views-history-sum-changed", count = self.changed));
         }
         if self.moved > 0 {
-            parts.push(one(self.moved, "movido", "movidos"));
+            parts.push(tr!("views-history-sum-moved", count = self.moved));
         }
-        if parts.is_empty() { "Sin cambios".into() } else { parts.join(", ") }
+        if parts.is_empty() { folio_i18n::tr!("views-history-no-changes").into() } else { parts.join(", ") }
     }
 }
 
@@ -446,7 +447,7 @@ mod tests {
         assert_eq!(c.short(), "+3 −1 ~2");
         assert_eq!(c.summary(), "3 añadidos, 1 eliminado, 2 modificados");
         assert_eq!(c.total(), 6);
-        assert_eq!(DiffCounts::default().summary(), "Sin cambios");
+        assert_eq!(DiffCounts::default().summary(), folio_i18n::tr!("views-history-no-changes"));
         assert_eq!(DiffCounts::default().short(), "");
         let old = vec![b("a", "1"), b("b", "2"), b("c", "3")];
         let new = vec![b("a", "1"), b("c", "three"), b("d", "4")];

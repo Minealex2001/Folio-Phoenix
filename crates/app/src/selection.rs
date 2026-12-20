@@ -9,6 +9,7 @@
 //! account, each standing for its whole subtree (the deeper blocks that follow it). No root
 //! lies inside the subtree of another. Indices are positions in `Doc::blocks`.
 
+use folio_i18n::tr;
 use std::ops::Range;
 
 use crate::model::{DocBlock, Kind};
@@ -319,7 +320,7 @@ fn block_markdown(b: &DocBlock, indent: usize) -> (String, bool) {
         Kind::Other(n) if &**n == "database" => (crate::database::copy_text(&b.source, &pad), false),
         // A «Página incrustada» copies as a link to its page (pasting it back offers «Página incrustada»).
         Kind::Other(n) if &**n == crate::page_embed_data::KIND => match crate::page_embed_data::EmbedSpec::parse(&b.source).page_id() {
-            Some(id) => (format!("{pad}[Página incrustada]({})", folio_store::links::folio_page_uri(id)), false),
+            Some(id) => (format!("{pad}[{}]({})", tr!("editor-blocks-embedded-page-md"), folio_store::links::folio_page_uri(id)), false),
             None => (line(""), false),
         },
         Kind::Other(_) => (line(""), false),

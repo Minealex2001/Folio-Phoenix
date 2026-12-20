@@ -213,7 +213,7 @@ pub fn path(m: &ModelSpec) -> Option<PathBuf> {
 
 /// "82 MB", "0,8 GB".
 pub fn size_label(bytes: u64) -> String {
-    if bytes >= 1_000_000_000 { format!("{:.1} GB", bytes as f64 / 1e9).replace('.', ",") } else { format!("{} MB", bytes / 1_000_000) }
+    if bytes >= 1_000_000_000 { folio_i18n::tr!("meet-models-size-gb", n = folio_i18n::decimal(bytes as f64 / 1e9, 1)) } else { format!("{} MB", bytes / 1_000_000) }
 }
 
 #[cfg(test)]

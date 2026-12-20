@@ -5,6 +5,7 @@
 //! title edits it in place (the editor sits where the text is, like table cells), and any chip of
 //! the meta row opens a small popover to change the date, priority and status.
 
+use folio_i18n::tr;
 use folio_store::TaskPriority;
 use folio_ui::overlays::{Popover, floating_presence};
 use folio_ui::primitives::{Checkbox, SectionLabel};
@@ -94,7 +95,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
             .border_color(theme.border)
             .text_size(theme.small_size)
             .text_color(theme.text_faint)
-            .child("Tarea ilegible: su contenido se conserva tal cual")
+            .child(folio_i18n::tr_static!("views-tasks-unreadable"))
             .into_any_element();
     };
     let clock = Clock::now();
@@ -121,7 +122,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
                     cx.stop_propagation();
                     page.update(cx, |p, cx| p.start_task_editing(uid, None, window, cx)).ok();
                 })
-                .child("Tarea sin título")
+                .child(folio_i18n::tr_static!("views-tasks-untitled"))
                 .into_any_element()
         }
         None => {
@@ -161,7 +162,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
     };
     let group = SharedString::from(format!("task{uid}"));
     let mut meta = div().h(px(META_H)).mt(px(META_GAP)).flex().items_center().gap(px(2.)).min_w_0().overflow_hidden();
-    // Date: always there (a faint "Fecha" until hovered when none is set).
+    // Date: always there (a faint folio_i18n::tr_static!("views-kanban-group-due") until hovered when none is set).
     let due = due_text(&t, today);
     let due_color = if overdue {
         theme.danger_text
@@ -175,7 +176,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
         .child(Icon::new(IconName::Calendar).size(theme.icon_size * 0.8).color(if due.is_some() { due_color } else { theme.text_faint }));
     due_chip = match due {
         Some(d) => due_chip.text_color(due_color).child(SharedString::from(d)),
-        None => due_chip.invisible().group_hover(group.clone(), |s| s.visible()).child("Fecha"),
+        None => due_chip.invisible().group_hover(group.clone(), |s| s.visible()).child(folio_i18n::tr_static!("views-kanban-group-due")),
     };
     meta = meta.child(due_chip);
     match t.priority {
@@ -194,7 +195,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
                     .invisible()
                     .group_hover(group.clone(), |s| s.visible())
                     .child(div().size(px(7.)).rounded_full().bg(theme.text_faint))
-                    .child("Prioridad"),
+                    .child(folio_i18n::tr_static!("views-kanban-group-priority")),
             )
         }
     }
@@ -213,7 +214,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
             chip(("task-blocked", ix), theme)
                 .text_color(theme.danger_text)
                 .child(Icon::new(IconName::CircleAlert).size(theme.icon_size * 0.8).color(theme.danger_text))
-                .child("Bloqueada"),
+                .child(folio_i18n::tr_static!("views-tasks-blocked")),
         );
     }
     for (n, tag) in t.tags.iter().enumerate().take(4) {
@@ -321,11 +322,11 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
 
 fn recurrence_label(r: &str) -> &'static str {
     match r {
-        "daily" => "Diaria",
-        "weekly" => "Semanal",
-        "monthly" => "Mensual",
-        "yearly" => "Anual",
-        _ => "Repite",
+        "daily" => folio_i18n::tr_static!("views-tasks-rec-daily"),
+        "weekly" => folio_i18n::tr_static!("views-tasks-rec-weekly"),
+        "monthly" => folio_i18n::tr_static!("views-tasks-rec-monthly"),
+        "yearly" => folio_i18n::tr_static!("views-tasks-rec-yearly"),
+        _ => folio_i18n::tr_static!("views-tasks-rec-repeats"),
     }
 }
 
@@ -451,7 +452,7 @@ impl PageView {
         let Some(ix) = self.doc.index_of(uid) else { return };
         let Some(t) = task_block::parse(&self.doc.blocks[ix].source) else { return };
         // The popover takes the keyboard: the title editor lets go without ending the edit.
-        let field = cx.new(|cx| TextField::plain("task-date", "O escríbela: mañana 9:30", cx));
+        let field = cx.new(|cx| TextField::plain("task-date", &folio_i18n::tr!("views-tasks-date-type"), cx));
         let sub = cx.subscribe(&field, move |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => {
                 let today = Clock::now().today();
@@ -553,8 +554,8 @@ impl PageView {
         });
         let dates = task_when::panel("task-when", t.due.as_deref(), state.month, today, &state.scroll, field.into_any_element(), on, cx);
         let mut prios = div().flex().flex_wrap().gap(tk.space_1);
-        prios = prios.child(option(("task-p", 9), "Ninguna".into(), t.priority.is_none(), Edit::Priority(None), cx));
-        for (n, (stored, label)) in task_block::PRIORITY_CHOICES.into_iter().enumerate() {
+        prios = prios.child(option(("task-p", 9), folio_i18n::tr_static!("common-none").into(), t.priority.is_none(), Edit::Priority(None), cx));
+        for (n, (stored, label)) in task_block::PRIORITY_CHOICES.into_iter().map(|(k, id)| (k, folio_i18n::tr_static(id))).enumerate() {
             let selected = t.priority == TaskPriority::parse(stored);
             prios = prios.child(option(("task-p", n), label.into(), selected, Edit::Priority(Some(stored)), cx));
         }
@@ -563,11 +564,11 @@ impl PageView {
             states = states.child(option(("task-s", n), s.label().into(), t.status == s, Edit::Status(s), cx));
         }
         let pop = Popover::new()
-            .child(SectionLabel::new("Fecha"))
+            .child(SectionLabel::new(folio_i18n::tr_static!("views-kanban-group-due")))
             .child(dates)
-            .child(SectionLabel::new("Prioridad"))
+            .child(SectionLabel::new(folio_i18n::tr_static!("views-kanban-group-priority")))
             .child(prios)
-            .child(SectionLabel::new("Estado"))
+            .child(SectionLabel::new(folio_i18n::tr_static!("views-kanban-group-status")))
             .child(states);
         let weak = cx.entity().downgrade();
         let dismiss = move |_: &mut Window, cx: &mut App| {

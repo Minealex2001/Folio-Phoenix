@@ -38,7 +38,7 @@ pub fn tree(text: &str) -> Option<Vec<Node>> {
             fs.sort_by_key(|f| str_of(f, "name").to_lowercase());
             for f in fs {
                 let name = str_of(f, "name");
-                out.push(Node::Folder { name: if name.is_empty() { "Sin nombre".into() } else { name.to_string() }, children: walk(Some(str_of(f, "id")), folders, entries, known, depth + 1) });
+                out.push(Node::Folder { name: if name.is_empty() { folio_i18n::tr!("store-export-no-name") } else { name.to_string() }, children: walk(Some(str_of(f, "id")), folders, entries, known, depth + 1) });
             }
         }
         let mut es: Vec<&&Value> = entries

@@ -1,5 +1,6 @@
 //! SVG to pixels with resvg, at the screen's scale, within a pixel budget.
 
+use folio_i18n::tr;
 use std::sync::{Arc, OnceLock};
 
 use resvg::tiny_skia::{Pixmap, Transform};
@@ -85,7 +86,7 @@ fn options() -> usvg::Options<'static> {
 
 /// Parse an SVG the way [`rasterize`] does (for the PDF export).
 pub fn parse_svg(svg: &str) -> Result<usvg::Tree, Problem> {
-    usvg::Tree::from_str(svg, &options()).map_err(|e| Problem::new(ProblemKind::Crashed, format!("SVG no válido: {e}")))
+    usvg::Tree::from_str(svg, &options()).map_err(|e| Problem::new(ProblemKind::Crashed, tr!("editor-formula-err-bad-svg", detail = e.to_string())))
 }
 
 /// The scale to use for a `w`×`h` drawing asked at `scale`, within the budget.
@@ -109,7 +110,7 @@ pub fn rasterize(r: &Rendered, scale: f32) -> Result<Bitmap, Problem> {
     let s = fit_scale(size.width(), size.height(), scale);
     let w = (size.width() * s).ceil().max(1.) as u32;
     let h = (size.height() * s).ceil().max(1.) as u32;
-    let mut pm = Pixmap::new(w, h).ok_or_else(|| Problem::new(ProblemKind::TooBig, "El dibujo es demasiado grande"))?;
+    let mut pm = Pixmap::new(w, h).ok_or_else(|| Problem::new(ProblemKind::TooBig, tr!("editor-formula-err-too-big")))?;
     resvg::render(&tree, Transform::from_scale(s, s), &mut pm.as_mut());
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     for p in pm.pixels() {

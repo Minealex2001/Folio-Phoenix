@@ -441,7 +441,7 @@ impl RenderOnce for PanelHeader {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let close = self.on_close.map(|h| {
-            div().ml_auto().child(IconButton::new("panel-close", IconName::X).sm().tooltip("Cerrar panel").on_click(move |e, w, cx| h(e, w, cx)))
+            div().ml_auto().child(IconButton::new("panel-close", IconName::X).sm().tooltip(folio_i18n::tr!("ui-panel-close")).on_click(move |e, w, cx| h(e, w, cx)))
         });
         div()
             .flex()
@@ -1421,8 +1421,8 @@ impl ConfirmDialog {
         Self {
             title: title.into(),
             message: message.into(),
-            confirm_label: "Aceptar".into(),
-            cancel_label: "Cancelar".into(),
+            confirm_label: folio_i18n::tr!("ui-dialog-confirm").into(),
+            cancel_label: folio_i18n::tr!("common-cancel").into(),
             danger: false,
             layer: false,
             leaving: false,

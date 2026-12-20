@@ -11,6 +11,7 @@
 //! formatting keys, selection, IME), one editor per view, re-pointed at the inner block being
 //! edited. Read-only inner blocks are drawn with the page's inline renderer (`blocks::rich_text`).
 
+use folio_i18n::tr;
 use std::ops::Range;
 use std::time::Instant;
 
@@ -47,19 +48,19 @@ pub fn is_composite(kind: &Kind) -> bool {
 /// Spanish label and icon of an inner kind (the old app's labels).
 pub fn kind_choice(name: &str) -> (&'static str, IconName) {
     match composite::canonical(name) {
-        "paragraph" => ("Texto", IconName::Type),
-        "h1" => ("Título 1", IconName::Heading1),
-        "h2" => ("Título 2", IconName::Heading2),
-        "h3" => ("Título 3", IconName::Heading3),
-        "bullet" => ("Lista", IconName::List),
-        "numbered" => ("Lista numerada", IconName::ListOrdered),
-        "todo" => ("Casilla", IconName::SquareCheck),
-        "quote" => ("Cita", IconName::Quote),
-        "callout" => ("Aviso", IconName::Info),
-        "code" => ("Código", IconName::Code),
-        "equation" => ("Ecuación", IconName::Hash),
-        "divider" => ("Separador", IconName::Minus),
-        _ => ("Otro bloque", IconName::Puzzle),
+        "paragraph" => (folio_i18n::tr_static!("editor-blocks-kind-paragraph"), IconName::Type),
+        "h1" => (folio_i18n::tr_static!("editor-blocks-kind-h1"), IconName::Heading1),
+        "h2" => (folio_i18n::tr_static!("editor-blocks-kind-h2"), IconName::Heading2),
+        "h3" => (folio_i18n::tr_static!("editor-blocks-kind-h3"), IconName::Heading3),
+        "bullet" => (folio_i18n::tr_static!("editor-blocks-kind-bullet"), IconName::List),
+        "numbered" => (folio_i18n::tr_static!("editor-blocks-kind-numbered"), IconName::ListOrdered),
+        "todo" => (folio_i18n::tr_static!("editor-blocks-kind-todo"), IconName::SquareCheck),
+        "quote" => (folio_i18n::tr_static!("editor-blocks-kind-quote"), IconName::Quote),
+        "callout" => (folio_i18n::tr_static!("editor-blocks-kind-callout"), IconName::Info),
+        "code" => (folio_i18n::tr_static!("editor-blocks-kind-code"), IconName::Code),
+        "equation" => (folio_i18n::tr_static!("editor-blocks-kind-equation"), IconName::Hash),
+        "divider" => (folio_i18n::tr_static!("editor-blocks-kind-divider"), IconName::Minus),
+        _ => (folio_i18n::tr_static!("editor-blocks-kind-other"), IconName::Puzzle),
     }
 }
 
@@ -197,7 +198,7 @@ impl EventEmitter<CompositeEvent> for CompositeView {}
 impl CompositeView {
     pub fn new(mode: Mode, source: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextEditor::new(window, cx));
-        let label_field = cx.new(|cx| TextArea::new("tpl-label", "Etiqueta del botón", cx).max_chars(80));
+        let label_field = cx.new(|cx| TextArea::new("tpl-label", &tr!("editor-blocks-button-label"), cx).max_chars(80));
         let subs = vec![
             cx.subscribe_in(&editor, window, |this, _, ev: &EditorEvent, window, cx| this.on_editor(ev, window, cx)),
             cx.subscribe_in(&label_field, window, |this, f, ev: &FieldEvent, window, cx| match ev {
@@ -239,7 +240,7 @@ impl CompositeView {
             epoch: 0,
             clock: Instant::now(),
             inner_views: Default::default(),
-            other_note: "se inserta tal cual",
+            other_note: folio_i18n::tr_static!("editor-blocks-inserted-as-is"),
             below_h: 40.,
             _subs: subs,
         };
@@ -855,7 +856,7 @@ impl CompositeView {
                 .min_w_0()
                 .relative()
                 .child(self.editor.clone())
-                .when(hint, |d| d.child(div().absolute().top_0().left_0().text_color(theme.text_faint).child("Escribe / para títulos, listas, casillas…")))
+                .when(hint, |d| d.child(div().absolute().top_0().left_0().text_color(theme.text_faint).child(tr!("editor-blocks-comp-slash-hint"))))
                 .into_any_element();
         }
         let code = code_like(b);
@@ -863,14 +864,14 @@ impl CompositeView {
         let empty = b.source.is_empty();
         let (uid, src) = (b.uid, b.source.clone());
         let placeholder = match type_name(b) {
-            "equation" => "Ecuación en LaTeX",
-            "code" => "Código",
+            "equation" => tr!("editor-blocks-comp-ph-equation"),
+            "code" => tr!("editor-blocks-comp-ph-code"),
             _ if self.mode == Mode::Document => {
-                if self.lists.get(l).is_some_and(|d| d.blocks.len() == 1) { "Añade una descripción… Escribe / para títulos, listas, casillas" } else { "" }
+                if self.lists.get(l).is_some_and(|d| d.blocks.len() == 1) { tr!("editor-blocks-comp-ph-description") } else { String::new() }
             }
             // An empty column always says so, or it looks missing while another is edited.
-            _ if self.editing.is_none() || self.lists.get(l).is_some_and(|d| d.blocks.len() == 1) => "Escribe algo…",
-            _ => "",
+            _ if self.editing.is_none() || self.lists.get(l).is_some_and(|d| d.blocks.len() == 1) => tr!("editor-blocks-comp-ph-write"),
+            _ => String::new(),
         };
         div()
             .id(("inner-text", uid as usize))
@@ -928,7 +929,7 @@ impl CompositeView {
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .child(div().px(px(10.)).pt(px(4.)).text_size(theme.small_size).text_color(theme.text_faint).child("Ecuación (LaTeX) · Esc para terminar"))
+                .child(div().px(px(10.)).pt(px(4.)).text_size(theme.small_size).text_color(theme.text_faint).child(tr!("editor-blocks-comp-eq-hint")))
                 .child(
                     div()
                         .flex()
@@ -1055,7 +1056,7 @@ impl CompositeView {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_size(theme.small_size).text_color(theme.text_faint).child("Código"))
+                .child(div().text_size(theme.small_size).text_color(theme.text_faint).child(tr!("editor-blocks-comp-ph-code")))
                 .child(
                     div()
                         .flex()
@@ -1149,7 +1150,7 @@ impl CompositeView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| this.add_block(l, window, cx)))
             .child(Icon::new(IconName::Plus).size(theme.icon_size * 0.8).color(theme.text_faint))
-            .child("Añadir bloque")
+            .child(tr!("editor-blocks-comp-add-block"))
             .into_any_element()
     }
 
@@ -1195,7 +1196,7 @@ impl CompositeView {
                     .child(
                         IconButton::new(("col-remove", l), IconName::X)
                             .sm()
-                            .tooltip("Quitar columna")
+                            .tooltip(tr!("editor-blocks-comp-remove-column"))
                             .on_click(cx.listener(move |this, _, _, cx| this.remove_column(l, cx))),
                     )
             });
@@ -1321,11 +1322,8 @@ impl CompositeView {
         let hint = div()
             .text_size(theme.small_size)
             .text_color(theme.text_faint)
-            .child(SharedString::from(match count {
-                1 => "Inserta 1 bloque".to_string(),
-                n => format!("Inserta {n} bloques"),
-            }));
-        let edit_btn = Self::small_button(("tpl-edit", 0), if self.tpl_open { "Hecho" } else { "Editar" }, if self.tpl_open { IconName::Check } else { IconName::Pencil }, theme)
+            .child(SharedString::from(tr!("editor-blocks-comp-inserts", count = count as i64)));
+        let edit_btn = Self::small_button(("tpl-edit", 0), if self.tpl_open { folio_i18n::tr_static!("editor-blocks-comp-done") } else { folio_i18n::tr_static!("editor-blocks-comp-edit") }, if self.tpl_open { IconName::Check } else { IconName::Pencil }, theme)
             .on_click(cx.listener(|this, _, window, cx| {
                 let open = !this.tpl_open;
                 this.set_tpl_open(open, window, cx);
@@ -1358,20 +1356,16 @@ impl CompositeView {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(div().w(px(70.)).flex_none().text_size(theme.small_size).text_color(theme.text_muted).child("Etiqueta"))
+                        .child(div().w(px(70.)).flex_none().text_size(theme.small_size).text_color(theme.text_muted).child(tr!("editor-blocks-comp-tpl-label")))
                         .child(div().flex_1().child(self.label_field.clone())),
                 )
-                .child(div().text_size(theme.small_size).text_color(theme.text_muted).child("Al pulsarlo inserta estos bloques:"))
+                .child(div().text_size(theme.small_size).text_color(theme.text_muted).child(tr!("editor-blocks-comp-tpl-inserts-these")))
                 .child(div().group(group.clone()).w_full().flex().flex_col().children(self.list_el(0, theme, cx)).child(self.add_row(0, group, theme, cx)))
                 .child(
                     div()
                         .text_size(theme.small_size)
                         .text_color(theme.text_faint)
-                        .child(SharedString::from(format!(
-                            "Para usar bloques de la página: selecciónalos, cópialos con {} y pégalos aquí con {}.",
-                            crate::wording::shortcut("Mod+C"),
-                            crate::wording::shortcut("Mod+V")
-                        ))),
+                        .child(SharedString::from(tr!("editor-blocks-comp-tpl-copy-hint", copy = crate::wording::shortcut("Mod+C"), paste = crate::wording::shortcut("Mod+V")))),
                 );
             root = root.child(slide_in(card, replay_id("tpl-card", self.epoch), &t, Edge::Top, px(6.), t.motion_base));
         }
@@ -1388,7 +1382,7 @@ impl CompositeView {
         let d = self.lists.get(l)?;
         let b = &d.blocks[d.index_of(uid)?];
         let current = type_name(b).to_string();
-        let mut menu = Menu::new().entry(MenuLabel::new("Convertir en"));
+        let mut menu = Menu::new().entry(MenuLabel::new(tr!("editor-blocks-convert-to")));
         for name in composite::COLUMN_KINDS {
             let (label, icon) = kind_choice(name);
             menu = menu.entry(
@@ -1406,7 +1400,7 @@ impl CompositeView {
         }
         menu = menu.entry(MenuSeparator);
         let me = cx.entity().downgrade();
-        menu = menu.entry(MenuItem::new("Eliminar bloque").icon(IconName::Trash2).danger(true).on_click(move |_, _, cx| {
+        menu = menu.entry(MenuItem::new(tr!("editor-blocks-comp-delete-block")).icon(IconName::Trash2).danger(true).on_click(move |_, _, cx| {
             me.update(cx, |v, cx| {
                 v.close_menu(cx);
                 v.delete_inner(l, uid, cx);
@@ -1717,7 +1711,7 @@ pub fn read_only(kind: &str, source: &str, theme: &Theme) -> AnyElement {
                         .child(Icon::new(IconName::Layers).size(theme.icon_size).color(theme.link))
                         .child(SharedString::from(t.shown_label().to_string())),
                 )
-                .child(div().text_size(theme.small_size).text_color(theme.text_faint).child("Botón de plantilla")),
+                .child(div().text_size(theme.small_size).text_color(theme.text_faint).child(tr!("editor-blocks-comp-tpl-button"))),
         )
         .child(col_el(&t.blocks).pl(px(12.)).border_l_1().border_color(theme.divider))
         .into_any_element()

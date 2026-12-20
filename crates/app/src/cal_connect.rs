@@ -16,6 +16,7 @@
 //! Nothing is half-saved: a new subscription is downloaded and read first, and only the "Añadir"
 //! button stores the source together with the items that were already fetched, in one writer job.
 
+use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -53,7 +54,10 @@ pub enum ConnectEvent {
 }
 
 /// Choices of "Actualizar cada": minutes (0 = only by hand) and their label.
-const INTERVALS: [(u32, &str); 4] = [(30, "30 min"), (60, "1 h"), (360, "6 h"), (0, "A mano")];
+fn intervals() -> [(u32, &'static str); 4] {
+    use folio_i18n::tr_static;
+    [(30, tr_static!("cal-connect-interval-30")), (60, tr_static!("cal-connect-interval-60")), (360, tr_static!("cal-connect-interval-360")), (0, tr_static!("cal-connect-interval-manual"))]
+}
 /// Interval a new subscription starts with.
 const DEFAULT_INTERVAL: u32 = 60;
 /// Longest address shown in a row, in characters.
@@ -63,7 +67,7 @@ const SHORT_URL: usize = 52;
 
 /// Host part of an address ("calendar.google.com"), or "Calendario" when there is none.
 pub fn host_of(url: &str) -> String {
-    url.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).filter(|h| !h.is_empty()).unwrap_or("Calendario").to_string()
+    url.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).filter(|h| !h.is_empty()).map(str::to_string).unwrap_or_else(|| tr!("cal-connect-default-host"))
 }
 
 /// The address as shown in a row: without the scheme, and when long reduced to host, `/…/` and the
@@ -106,7 +110,7 @@ pub fn default_name(calendar_name: Option<&str>, url: &str) -> String {
 
 /// "1 evento" / "N eventos".
 pub fn events_text(n: i64) -> String {
-    if n == 1 { "1 evento".to_string() } else { format!("{n} eventos") }
+    tr!("cal-connect-events", n = n)
 }
 
 /// The source that already has this address (compared without case, scheme or a trailing slash).
@@ -123,23 +127,24 @@ pub fn next_color(sources: &[Source]) -> &'static str {
 
 /// Spanish name of a palette key.
 pub fn color_name(key: &str) -> &'static str {
+    use folio_i18n::tr_static;
     match key {
-        "info" => "Azul",
-        "warning" => "Ámbar",
-        "danger" => "Rojo",
-        "violet" => "Violeta",
-        "success" => "Verde",
-        "neutral" => "Gris",
-        _ => "Musgo",
+        "info" => tr_static!("cal-own-color-info"),
+        "warning" => tr_static!("cal-own-color-warning"),
+        "danger" => tr_static!("cal-own-color-danger"),
+        "violet" => tr_static!("cal-own-color-violet"),
+        "success" => tr_static!("cal-own-color-success"),
+        "neutral" => tr_static!("cal-own-color-neutral"),
+        _ => tr_static!("cal-own-color-moss"),
     }
 }
 
 /// Index in [`INTERVALS`] of a stored interval; an unusual one shows as the nearest choice.
 pub fn interval_index(min: u32) -> usize {
-    if let Some(i) = INTERVALS.iter().position(|(m, _)| *m == min) {
+    if let Some(i) = intervals().iter().position(|(m, _)| *m == min) {
         return i;
     }
-    INTERVALS
+    intervals()
         .iter()
         .enumerate()
         .filter(|(_, (m, _))| *m != 0)
@@ -160,16 +165,16 @@ pub enum Health {
 /// The status of a row: its state, the line shown, and an extra line (what stays after a failure).
 pub fn status_line(s: &Source, count: i64, refreshing: bool, now: i64) -> (Health, String, Option<String>) {
     if refreshing {
-        return (Health::Syncing, "Sincronizando…".to_string(), None);
+        return (Health::Syncing, tr!("cal-connect-syncing"), None);
     }
     match (&s.last_error, s.last_ok_ms) {
         (Some(e), ok) => {
             let msg = unpack_error(e).1.to_string();
-            let keep = ok.map(|ok| format!("Se conservan {} de la última copia buena ({}).", events_text(count), age_text(now - ok)));
+            let keep = ok.map(|ok| tr!("cal-connect-keep-copy", events = events_text(count), age = age_text(now - ok)));
             (Health::Failed, msg, keep)
         }
-        (None, Some(ok)) => (Health::Synced, format!("Sincronizado {}", age_text(now - ok)), None),
-        (None, None) => (Health::Never, "Sin sincronizar".to_string(), None),
+        (None, Some(ok)) => (Health::Synced, tr!("cal-connect-synced", age = age_text(now - ok)), None),
+        (None, None) => (Health::Never, tr!("cal-connect-never"), None),
     }
 }
 
@@ -277,8 +282,8 @@ impl ConnectDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let url = cx.new(|cx| TextField::plain("cx-url", "https://… o webcal://… (termina en .ics)", cx).icon(IconName::Link).max_chars(600));
-        let name = cx.new(|cx| TextField::plain("cx-name", "Nombre del calendario", cx).max_chars(60));
+        let url = cx.new(|cx| TextField::plain("cx-url", folio_i18n::tr_static!("cal-connect-url-placeholder"), cx).icon(IconName::Link).max_chars(600));
+        let name = cx.new(|cx| TextField::plain("cx-name", folio_i18n::tr_static!("cal-connect-name-placeholder"), cx).max_chars(60));
         let subs = vec![
             cx.subscribe(&url, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Submit => this.check(cx),
@@ -409,7 +414,7 @@ impl ConnectDialog {
                     let res = cx.background_spawn(async move { sync_account(&ctx.registry, &ctx.writer, &ctx.db, &id) }).await;
                     this.update(cx, |this, cx| {
                         if let Err(e) = res {
-                            cx.emit(ConnectEvent::Error(format!("No se pudo sincronizar la cuenta: {e}")));
+                            cx.emit(ConnectEvent::Error(tr!("cal-connect-account-sync-failed", detail = e.to_string())));
                         }
                         cx.emit(ConnectEvent::Changed);
                         this.load_accounts(cx);
@@ -438,7 +443,7 @@ impl ConnectDialog {
             let res = cx.background_spawn(async move { cal_data::put_source(&writer, s) }).await;
             this.update(cx, |_, cx| match res {
                 Ok(()) => cx.emit(ConnectEvent::Changed),
-                Err(e) => cx.emit(ConnectEvent::Error(format!("No se pudo guardar: {e:#}"))),
+                Err(e) => cx.emit(ConnectEvent::Error(tr!("cal-connect-save-failed", detail = format!("{e:#}")))),
             })
             .ok();
         })
@@ -447,7 +452,7 @@ impl ConnectDialog {
     }
 
     fn set_interval(&mut self, id: &str, choice: usize, cx: &mut Context<Self>) {
-        let min = INTERVALS[choice.min(INTERVALS.len() - 1)].0;
+        let min = intervals()[choice.min(intervals().len() - 1)].0;
         self.save_source(id, |s| s.interval_min = min, cx);
     }
 
@@ -462,7 +467,7 @@ impl ConnectDialog {
 
     fn start_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(current) = self.sources.iter().find(|s| s.id == id).map(|s| s.name.clone()) else { return };
-        let field = cx.new(|cx| TextField::plain("cx-rename", "Nombre", cx).max_chars(60));
+        let field = cx.new(|cx| TextField::plain("cx-rename", folio_i18n::tr_static!("cal-connect-rename-placeholder"), cx).max_chars(60));
         field.update(cx, |f, cx| {
             f.set_value(&current, cx);
             f.focus(window, cx);
@@ -508,11 +513,11 @@ impl ConnectDialog {
                 match res {
                     Ok(()) => {
                         cx.emit(ConnectEvent::Changed);
-                        cx.emit(ConnectEvent::Info(format!("«{name}» quitado de la libreta")));
+                        cx.emit(ConnectEvent::Info(tr!("cal-connect-removed", name = name.as_str())));
                     }
                     Err(e) => {
                         this.removing.clear();
-                        cx.emit(ConnectEvent::Error(format!("No se pudo quitar: {e:#}")));
+                        cx.emit(ConnectEvent::Error(tr!("cal-connect-remove-failed", detail = format!("{e:#}"))));
                     }
                 }
                 cx.notify();
@@ -558,27 +563,27 @@ impl ConnectDialog {
         self.failed = false;
         self.add_error = None;
         if raw.trim().is_empty() {
-            return self.fail_check("Pega la dirección ICS del calendario".into(), cx);
+            return self.fail_check(tr!("cal-connect-paste-url"), cx);
         }
         let url = match normalize_url(&raw) {
             Ok(u) => u,
             Err(e) => return self.fail_check(e.message, cx),
         };
-        let Some(provider) = self.registry.get("ics") else { return self.fail_check("Este tipo de calendario no está disponible".into(), cx) };
+        let Some(provider) = self.registry.get("ics") else { return self.fail_check(tr!("cal-connect-no-provider"), cx) };
         let config = serde_json::json!({ "url": url });
         if let Err(e) = provider.validate(&config) {
             return self.fail_check(e.message, cx);
         }
         if let Some(s) = already_connected(&self.sources, &url) {
-            let msg = format!("Ya tienes conectado este calendario: «{}»", s.name);
+            let msg = tr!("cal-connect-already", name = s.name.as_str());
             return self.fail_check(msg, cx);
         }
         let host = host_of(&url);
         self.check_epoch += 1;
         self.checking = true;
         self.steps = vec![
-            Step { text: "Dirección válida".into(), state: StepState::Ok },
-            Step { text: format!("Descargando de {host}…"), state: StepState::Run },
+            Step { text: tr!("cal-connect-step-valid"), state: StepState::Ok },
+            Step { text: tr!("cal-connect-step-downloading", host = host.as_str()), state: StepState::Run },
         ];
         let carrier = cal_data::new_source("ics", &host, config, PALETTE[0], DEFAULT_INTERVAL, 0);
         cx.spawn(async move |this, cx| {
@@ -589,17 +594,17 @@ impl ConnectDialog {
                 }
                 this.checking = false;
                 this.check_epoch += 1;
-                let valid = Step { text: "Dirección válida".into(), state: StepState::Ok };
+                let valid = Step { text: tr!("cal-connect-step-valid"), state: StepState::Ok };
                 match res {
                     Ok(f) => {
                         let n = f.items.len() as i64;
-                        let mut read = format!("Leyendo eventos… {}", events_text(n));
+                        let mut read = tr!("cal-connect-step-reading", events = events_text(n));
                         if !f.warnings.is_empty() {
-                            read.push_str(&format!(" · {} aproximados u omitidos", f.warnings.len()));
+                            read.push_str(&format!(" · {}", tr!("cal-connect-step-approx", count = f.warnings.len())));
                         }
                         this.steps = vec![
                             valid,
-                            Step { text: format!("Descargado de {host}"), state: StepState::Ok },
+                            Step { text: tr!("cal-connect-step-downloaded", host = host.as_str()), state: StepState::Ok },
                             Step { text: read, state: StepState::Ok },
                         ];
                         let name = default_name(f.name.as_deref(), &url);
@@ -611,7 +616,7 @@ impl ConnectDialog {
                     Err(e) => {
                         // A file that arrived but is not a calendar fails at reading, the rest at downloading.
                         this.steps = if e.kind == FetchErrorKind::BadData {
-                            vec![valid, Step { text: format!("Descargado de {host}"), state: StepState::Ok }, Step { text: e.message, state: StepState::Bad }]
+                            vec![valid, Step { text: tr!("cal-connect-step-downloaded", host = host.as_str()), state: StepState::Ok }, Step { text: e.message, state: StepState::Bad }]
                         } else {
                             vec![valid, Step { text: e.message, state: StepState::Bad }]
                         };
@@ -661,7 +666,7 @@ impl ConnectDialog {
                             put
                         })
                         .recv_timeout(std::time::Duration::from_secs(30))
-                        .map_err(|_| "tiempo agotado".to_string())?
+                        .map_err(|_| tr!("cal-connect-timeout"))?
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -681,9 +686,9 @@ impl ConnectDialog {
                         this.name.update(cx, |f, cx| f.clear(cx));
                         this.url.update(cx, |f, cx| f.clear(cx));
                         cx.emit(ConnectEvent::Changed);
-                        cx.emit(ConnectEvent::Info(format!("«{label}» conectado")));
+                        cx.emit(ConnectEvent::Info(tr!("cal-connect-connected", name = label.as_str())));
                     }
-                    Err(e) => this.add_error = Some(format!("No se pudo guardar el calendario: {e}")),
+                    Err(e) => this.add_error = Some(tr!("cal-connect-add-failed", detail = e.to_string())),
                 }
                 cx.notify();
             })
@@ -768,7 +773,7 @@ impl ConnectDialog {
         let sid = id.clone();
         let interval = Segmented::new(
             SharedString::from(format!("cx-int-{}", s.id)),
-            INTERVALS.iter().map(|(_, l)| (SharedString::from(*l), None)).collect(),
+            intervals().iter().map(|(_, l)| (SharedString::from(*l), None)).collect(),
             interval_index(s.interval_min),
         )
         .on_select({
@@ -800,13 +805,13 @@ impl ConnectDialog {
                     .items_center()
                     .gap(t.space_3)
                     .pt(t.space_1_5)
-                    .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child("Actualizar cada"))
+                    .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child(tr!("cal-connect-refresh-every")))
                     .child(interval),
             );
 
         let rid = id.clone();
         let refresh = if bad {
-            Button::new(SharedString::from(format!("cx-retry-{}", s.id)), "Reintentar")
+            Button::new(SharedString::from(format!("cx-retry-{}", s.id)), tr!("cal-connect-retry"))
                 .outline()
                 .sm()
                 .icon(IconName::RefreshCw)
@@ -816,7 +821,7 @@ impl ConnectDialog {
         } else {
             IconButton::new(SharedString::from(format!("cx-refresh-{}", s.id)), IconName::RefreshCw)
                 .sm()
-                .tooltip("Actualizar ahora")
+                .tooltip(tr!("cal-connect-refresh-now"))
                 .disabled(syncing)
                 .on_click(cx.listener(move |this, _, _, cx| this.refresh(&rid, cx)))
                 .into_any_element()
@@ -831,20 +836,20 @@ impl ConnectDialog {
             .child(
                 IconButton::new(SharedString::from(format!("cx-edit-{}", s.id)), IconName::Pencil)
                     .sm()
-                    .tooltip("Cambiar el nombre")
+                    .tooltip(tr!("cal-connect-rename"))
                     .on_click(cx.listener(move |this, _, window, cx| this.start_rename(&pid, window, cx))),
             )
             .child(
                 IconButton::new(SharedString::from(format!("cx-eye-{}", s.id)), IconName::Eye)
                     .sm()
                     .selected(s.visible)
-                    .tooltip(if s.visible { "Ocultar en el calendario" } else { "Mostrar en el calendario" })
+                    .tooltip(if s.visible { tr!("cal-connect-hide") } else { tr!("cal-connect-show") })
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_visible(&vid, cx))),
             )
             .child(
                 IconButton::new(SharedString::from(format!("cx-del-{}", s.id)), IconName::Trash2)
                     .sm()
-                    .tooltip("Quitar")
+                    .tooltip(tr!("cal-connect-remove"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.confirm_remove = Some(did.clone());
                         cx.notify();
@@ -875,7 +880,7 @@ impl ConnectDialog {
                     .items_center()
                     .gap(t.space_3)
                     .pl(px(40.))
-                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Color de «{}»", s.name)))
+                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("cal-connect-color-of", name = s.name.as_str())))
                     .child(sw),
                 replay_id(format!("cx-palette-{}", s.id), 0),
                 t,
@@ -895,15 +900,15 @@ impl ConnectDialog {
                             .min_w_0()
                             .text_size(t.text_sm)
                             .text_color(t.text_strong)
-                            .child(format!("¿Quitar «{}»? Sus eventos dejarán de verse.", s.name)),
+                            .child(tr!("cal-connect-confirm-remove", name = s.name.as_str())),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("cx-yes-{}", s.id)), "Quitar")
+                        Button::new(SharedString::from(format!("cx-yes-{}", s.id)), tr!("cal-connect-remove"))
                             .danger()
                             .sm()
                             .on_click(cx.listener(move |this, _, _, cx| this.remove(&yes, cx))),
                     )
-                    .child(Button::new(SharedString::from(format!("cx-no-{}", s.id)), "Cancelar").outline().sm().on_click(cx.listener(
+                    .child(Button::new(SharedString::from(format!("cx-no-{}", s.id)), tr!("common-cancel")).outline().sm().on_click(cx.listener(
                         move |this, _, _, cx| {
                             if this.confirm_remove.as_deref() == Some(no.as_str()) {
                                 this.confirm_remove = None;
@@ -986,7 +991,7 @@ impl ConnectDialog {
 
     fn render_config(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.ready.as_ref()?;
-        let label = |s: &'static str| div().flex_none().w(px(84.)).text_size(t.text_sm).text_color(t.text_muted).child(s);
+        let label = |s: String| div().flex_none().min_w(px(84.)).text_size(t.text_sm).text_color(t.text_muted).child(s);
         let mut swatches = div().flex().flex_wrap().items_center().gap(t.space_2);
         for key in PALETTE {
             let on = self.color == key;
@@ -997,14 +1002,14 @@ impl ConnectDialog {
         }
         let interval = Segmented::new(
             "cx-new-interval",
-            INTERVALS.iter().map(|(_, l)| (SharedString::from(*l), None)).collect(),
+            intervals().iter().map(|(_, l)| (SharedString::from(*l), None)).collect(),
             interval_index(self.interval),
         )
         .on_select({
             let me = cx.entity();
             move |i, _, cx| {
                 me.update(cx, |this, cx| {
-                    this.interval = INTERVALS[i.min(INTERVALS.len() - 1)].0;
+                    this.interval = intervals()[i.min(intervals().len() - 1)].0;
                     cx.notify();
                 })
             }
@@ -1019,9 +1024,9 @@ impl ConnectDialog {
             .flex()
             .flex_col()
             .gap(t.space_3)
-            .child(div().flex().items_center().gap(t.space_3).child(label("Nombre")).child(div().flex_1().child(self.name.clone())))
-            .child(div().flex().items_center().gap(t.space_3).child(label("Color")).child(swatches).child(div().text_size(t.text_xs).text_color(t.text_faint).child(color_name(self.color))))
-            .child(div().flex().items_center().gap(t.space_3).child(label("Actualizar")).child(interval))
+            .child(div().flex().items_center().gap(t.space_3).child(label(tr!("cal-connect-label-name"))).child(div().flex_1().child(self.name.clone())))
+            .child(div().flex().items_center().gap(t.space_3).child(label(tr!("cal-connect-label-color"))).child(swatches).child(div().text_size(t.text_xs).text_color(t.text_faint).child(color_name(self.color))))
+            .child(div().flex().items_center().gap(t.space_3).child(label(tr!("cal-connect-label-refresh"))).child(interval))
             .children(self.add_error.as_ref().map(|e| {
                 div()
                     .flex()
@@ -1034,7 +1039,7 @@ impl ConnectDialog {
             }))
             .child(
                 div().flex().justify_end().child(
-                    Button::new("cx-add", if self.adding { "Añadiendo…" } else { "Añadir calendario" })
+                    Button::new("cx-add", if self.adding { tr!("cal-connect-adding") } else { tr!("cal-connect-add") })
                         .primary()
                         .icon(IconName::Plus)
                         .disabled(self.adding)
@@ -1060,7 +1065,7 @@ impl ConnectDialog {
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .child(Icon::new(IconName::Calendar).size(t.icon_xl).color(t.text_faint))
-                    .child("Todavía no has conectado ningún calendario."),
+                    .child(tr!("cal-connect-none-yet")),
             );
         }
         for (i, s) in ics.iter().enumerate() {
@@ -1068,16 +1073,16 @@ impl ConnectDialog {
         }
 
         let check_label = if self.checking {
-            "Comprobando…"
+            tr!("cal-connect-checking")
         } else if self.failed {
-            "Reintentar"
+            tr!("cal-connect-check-retry")
         } else {
-            "Comprobar"
+            tr!("cal-connect-check")
         };
         let add = div()
             .flex()
             .flex_col()
-            .child(SectionLabel::new("Añadir por dirección ICS"))
+            .child(SectionLabel::new(tr!("cal-connect-add-by-url")))
             .child(
                 div().flex().items_center().gap(t.space_2).child(div().flex_1().min_w_0().child(self.url.clone())).child(
                     Button::new("cx-check", check_label).primary().sm().disabled(self.checking || self.adding).on_click(cx.listener(|this, _, _, cx| this.check(cx))),
@@ -1090,7 +1095,7 @@ impl ConnectDialog {
                     .text_size(t.text_meta)
                     .line_height(gpui::relative(t.line_normal))
                     .text_color(t.text_muted)
-                    .child("En Google Calendar busca «Dirección secreta en formato iCal»; en Outlook, «Publicar calendario»."),
+                    .child(tr!("cal-connect-url-help")),
             )
             .child(self.render_steps(t))
             .children(self.render_config(t, cx));
@@ -1098,7 +1103,7 @@ impl ConnectDialog {
         let export = div()
             .flex()
             .flex_col()
-            .child(SectionLabel::new("Exportar"))
+            .child(SectionLabel::new(tr!("cal-connect-export")))
             .child(
                 div()
                     .flex()
@@ -1114,17 +1119,17 @@ impl ConnectDialog {
                             .min_w_0()
                             .text_size(t.text_meta)
                             .text_color(t.text_muted)
-                            .child("Guarda tus eventos o las tareas con fecha como un archivo .ics para abrirlos en otra aplicación."),
+                            .child(tr!("cal-connect-export-help")),
                     )
                     .child(
-                        Button::new("cx-exp-ev", "Mis eventos (.ics)")
+                        Button::new("cx-exp-ev", tr!("cal-connect-export-events"))
                             .outline()
                             .sm()
                             .icon(IconName::Download)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Export { tasks: false }))),
                     )
                     .child(
-                        Button::new("cx-exp-tk", "Tareas con fecha (.ics)")
+                        Button::new("cx-exp-tk", tr!("cal-connect-export-tasks"))
                             .outline()
                             .sm()
                             .icon(IconName::Download)
@@ -1148,13 +1153,8 @@ impl ConnectDialog {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Qué se guarda y dónde"))
-                    .child(
-                        "Las direcciones y la copia de los eventos se guardan en esta libreta, en este dispositivo, y van cifradas si la libreta es cifrada. \
-                         Folio descarga el archivo directamente desde la dirección que pegues: no pasa por ningún servidor de Folio. \
-                         Son calendarios de solo lectura: para cambiar un evento, hazlo en su calendario de origen. \
-                         Si quitas uno, se borra también su copia local.",
-                    ),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(tr!("cal-connect-stored-title")))
+                    .child(tr!("cal-connect-stored-note")),
             );
 
         div()
@@ -1165,7 +1165,7 @@ impl ConnectDialog {
                 div()
                     .flex()
                     .flex_col()
-                    .child(SectionLabel::new("Conectados").trailing(Counter::new(ics.len())))
+                    .child(SectionLabel::new(tr!("cal-connect-connected-header")).trailing(Counter::new(ics.len())))
                     .child(list),
             )
             .child(add)
@@ -1177,26 +1177,24 @@ impl ConnectDialog {
 
 impl ConnectDialog {
     /// One choice of «Conectar calendarios».
-    fn choice(&self, t: &Tokens, provider: &'static str, sub: &'static str, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn choice(&self, t: &Tokens, provider: &'static str, sub: String, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let soon = matches!(provider, "google");
         let count = match provider {
             "ics" => self.ics_sources().len(),
             p => self.accounts.iter().filter(|a| a.provider() == p).count(),
         };
         let chip: Option<AnyElement> = if soon {
-            Some(Chip::new("Próximamente").into_any_element())
+            Some(Chip::new(tr!("cal-connect-soon")).into_any_element())
         } else if count > 0 {
             let text = match (provider, count) {
-                ("ics", 1) => "1 suscripción".to_string(),
-                ("ics", n) => format!("{n} suscripciones"),
-                (_, 1) => "1 cuenta".to_string(),
-                (_, n) => format!("{n} cuentas"),
+                ("ics", n) => tr!("cal-connect-count-subscriptions", n = n),
+                (_, n) => tr!("cal-connect-count-accounts", n = n),
             };
             Some(Chip::new(text).selected(true).into_any_element())
         } else {
             None
         };
-        let name = if provider == "ics" { "Suscripción ICS" } else { provider_name(provider) };
+        let name = if provider == "ics" { tr!("cal-connect-ics-name") } else { provider_name(provider).to_string() };
         let mut row = div()
             .id(SharedString::from(format!("cx-choose-{provider}")))
             .flex()
@@ -1237,13 +1235,13 @@ impl ConnectDialog {
             .flex()
             .flex_col()
             .gap(t.space_0_5)
-            .child(self.choice(t, "icloud", "Apple Calendar", 0, cx))
-            .child(self.choice(t, "caldav", "Nextcloud, Fastmail, Radicale y más", 1, cx))
-            .child(self.choice(t, "microsoft", "Outlook y Microsoft 365", 2, cx))
-            .child(self.choice(t, "google", "Llegará cuando Google apruebe Folio", 3, cx))
+            .child(self.choice(t, "icloud", tr!("cal-connect-sub-icloud"), 0, cx))
+            .child(self.choice(t, "caldav", tr!("cal-connect-sub-caldav"), 1, cx))
+            .child(self.choice(t, "microsoft", tr!("cal-connect-sub-microsoft"), 2, cx))
+            .child(self.choice(t, "google", tr!("cal-connect-sub-google"), 3, cx))
             .child(div().my(t.space_1).h(px(1.)).bg(t.border_subtle))
-            .child(self.choice(t, crate::syscal::PROVIDER, "Solo lectura, las cuentas que ya tienes en este equipo", 4, cx))
-            .child(self.choice(t, "ics", "Solo lectura, por dirección web", 5, cx));
+            .child(self.choice(t, crate::syscal::PROVIDER, tr!("cal-connect-sub-system"), 4, cx))
+            .child(self.choice(t, "ics", tr!("cal-connect-sub-ics"), 5, cx));
         if !self.accounts.is_empty() {
             let mut list = div().flex().flex_col().gap(t.space_2);
             for a in &self.accounts {
@@ -1289,13 +1287,13 @@ impl ConnectDialog {
                     .flex()
                     .flex_col()
                     .gap(t.space_1_5)
-                    .child(SectionLabel::new("Cuentas conectadas").trailing(Counter::new(self.accounts.len())))
+                    .child(SectionLabel::new(tr!("cal-connect-accounts-header")).trailing(Counter::new(self.accounts.len())))
                     .child(list)
                     .child(
                         div()
                             .text_size(t.text_xs)
                             .text_color(t.text_faint)
-                            .child("Sus calendarios se cambian, se ocultan o se desconectan en Ajustes › Integraciones."),
+                            .child(tr!("cal-connect-accounts-note")),
                     ),
             );
         }
@@ -1330,8 +1328,8 @@ impl Render for ConnectDialog {
         let max_h = (f32::from(window.viewport_size().height) - 250.).max(240.);
         if self.mode == Mode::Chooser {
             let body = div().id("cx-choose-scroll").flex().flex_col().flex_none().max_h(px(max_h)).overflow_y_scroll().child(self.render_chooser(&t, cx));
-            let dlg = Dialog::new("Conectar calendarios")
-                .subtitle("Elige qué quieres conectar. Sus calendarios aparecen en la lista lateral, con su color.")
+            let dlg = Dialog::new(tr!("cal-connect-connect-title"))
+                .subtitle(tr!("cal-connect-connect-sub"))
                 .icon(IconName::Calendar, false)
                 .layer(true)
                 .leaving(self.leaving)
@@ -1340,20 +1338,20 @@ impl Render for ConnectDialog {
                 .on_backdrop_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close)))
                 .child(body)
                 .action(div().flex_1())
-                .action(Button::new("cx-choose-close", "Cerrar").outline().on_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close))));
+                .action(Button::new("cx-choose-close", tr!("common-close")).outline().on_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close))));
             return wrap.child(dlg);
         }
         let now = Clock::now().now_ms;
         let last = self.ics_sources().iter().filter_map(|s| s.last_ok_ms).max();
         let foot = match last {
-            Some(ok) => format!("Última sincronización: {}", age_text(now - ok)),
+            Some(ok) => tr!("cal-connect-last-sync", age = age_text(now - ok)),
             None => String::new(),
         };
         // The card has no scroll of its own: the body scrolls inside a height that fits the window.
         let body = div().id("cx-scroll").flex().flex_col().flex_none().max_h(px(max_h)).overflow_y_scroll().child(self.render_body(&t, cx));
         let body = slide_in(div().flex().flex_col().child(body), replay_id("cx-ics-in", self.mode_epoch), &t, Edge::Right, px(8.), t.motion_slow);
-        let mut dlg = Dialog::new("Suscripciones ICS")
-            .subtitle("Calendarios de solo lectura a partir de una dirección web. Se ven junto a tus tareas y tus eventos.")
+        let mut dlg = Dialog::new(tr!("cal-connect-ics-title"))
+            .subtitle(tr!("cal-connect-ics-sub"))
             .icon(IconName::Link, false)
             .layer(true)
             .leaving(self.leaving)
@@ -1362,11 +1360,11 @@ impl Render for ConnectDialog {
             .on_backdrop_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close)))
             .child(body);
         if !self.in_settings {
-            dlg = dlg.action(Button::new("cx-back", "Volver").ghost().icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, window, cx| this.show_chooser(window, cx))));
+            dlg = dlg.action(Button::new("cx-back", tr!("cal-connect-back")).ghost().icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, window, cx| this.show_chooser(window, cx))));
         }
         let dlg = dlg
             .action(div().flex_1().flex().items_center().text_size(t.text_xs).text_color(t.text_faint).child(foot))
-            .action(Button::new("cx-close", "Listo").outline().on_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close))));
+            .action(Button::new("cx-close", tr!("common-done")).outline().on_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close))));
         wrap.child(dlg)
     }
 }

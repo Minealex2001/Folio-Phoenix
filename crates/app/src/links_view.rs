@@ -2,10 +2,11 @@
 //! mention its title without linking, and broken links.
 //!
 //! Reads go through short-lived read connections on the background executor (the link index lives
-//! in the notebook, see `folio_store::links`); the only write is the "Enlazar" action, which goes
+//! in the notebook, see `folio_store::links`); the only write is the folio_i18n::tr_static!("views-links-link") action, which goes
 //! through the writer thread. The index of a notebook that has none is built in slices on the
 //! writer thread right after the notebook opens, so opening is never blocked.
 
+use folio_i18n::tr;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -275,7 +276,7 @@ impl LinksPanel {
         }));
     }
 
-    /// "Enlazar": turn the first free mention of this page's title in `block` into a link.
+    /// folio_i18n::tr_static!("views-links-link"): turn the first free mention of this page's title in `block` into a link.
     fn link_mention(&mut self, block_id: String, source_title: String, cx: &mut Context<Self>) {
         let (Some(w), Some(target)) = (self.writer.clone(), self.page_id.clone()) else { return };
         if !self.linking.insert(block_id.clone()) {
@@ -288,10 +289,10 @@ impl LinksPanel {
             this.update(cx, |this, cx| {
                 this.linking.remove(&block_id);
                 match r {
-                    Ok(Ok(true)) => cx.emit(LinksEvent::Notice(format!("Enlace creado en «{source_title}»"))),
-                    Ok(Ok(false)) => cx.emit(LinksEvent::Notice("Ya no hay nada que enlazar en ese bloque".into())),
-                    Ok(Err(e)) => cx.emit(LinksEvent::Failed(format!("No se pudo crear el enlace: {e}"))),
-                    Err(_) => cx.emit(LinksEvent::Failed("No se pudo crear el enlace: tiempo agotado".into())),
+                    Ok(Ok(true)) => cx.emit(LinksEvent::Notice(tr!("views-links-created", title = source_title.as_str()))),
+                    Ok(Ok(false)) => cx.emit(LinksEvent::Notice(folio_i18n::tr!("views-links-nothing").into())),
+                    Ok(Err(e)) => cx.emit(LinksEvent::Failed(tr!("views-links-err-create", error = e.to_string()))),
+                    Err(_) => cx.emit(LinksEvent::Failed(folio_i18n::tr!("views-links-err-create-timeout").into())),
                 }
                 this.refresh(cx);
             })
@@ -332,7 +333,7 @@ impl LinksPanel {
             Some(e) => div().flex_none().text_size(t.text_sm).child(SharedString::from(e.to_string())).into_any_element(),
             None => Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint).into_any_element(),
         };
-        let shown = if title.trim().is_empty() { "Sin título" } else { title.trim() };
+        let shown = if title.trim().is_empty() { folio_i18n::tr_static!("common-untitled") } else { title.trim() };
         div()
             .flex()
             .items_center()
@@ -412,7 +413,7 @@ impl LinksPanel {
     }
 
     fn more_button(&self, section: &'static str, hidden: usize, cx: &mut Context<Self>) -> AnyElement {
-        Button::new(SharedString::from(format!("links-more-{section}")), format!("Mostrar {hidden} más"))
+        Button::new(SharedString::from(format!("links-more-{section}")), tr!("views-links-more", count = hidden))
             .ghost()
             .sm()
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -460,7 +461,7 @@ impl LinksPanel {
             }
         }
         let hidden = d.backlinks.len() - shown;
-        let header = self.header("links-h-backlinks", "Enlazan aquí", d.backlinks.len(), t);
+        let header = self.header("links-h-backlinks", folio_i18n::tr_static!("views-links-h-backlinks"), d.backlinks.len(), t);
         Some(self.section("backlinks", header, rows, hidden, 0, t, cx))
     }
 
@@ -478,7 +479,7 @@ impl LinksPanel {
             let target = l.target.clone();
             rows.push(self.row(SharedString::from(format!("links-out-{i}")), t, body, move |this, ev, cx| this.open_page(&target, None, ev, cx), cx));
         }
-        let header = self.header("links-h-outgoing", "Enlaces salientes", d.outgoing.len(), t);
+        let header = self.header("links-h-outgoing", folio_i18n::tr_static!("views-links-h-outgoing"), d.outgoing.len(), t);
         Some(self.section("outgoing", header, rows, d.outgoing.len() - shown, 1, t, cx))
     }
 
@@ -496,7 +497,7 @@ impl LinksPanel {
             let click = self.row(SharedString::from(format!("links-un-{i}")), t, body, move |this, ev, cx| this.open_page(&p, b.clone(), ev, cx), cx);
             let busy = self.linking.contains(&m.block_id);
             let (bid, btitle) = (m.block_id.clone(), m.title.clone());
-            let action = Button::new(SharedString::from(format!("links-link-{i}")), if busy { "Enlazando…" } else { "Enlazar" })
+            let action = Button::new(SharedString::from(format!("links-link-{i}")), if busy { folio_i18n::tr_static!("views-links-linking") } else { folio_i18n::tr_static!("views-links-link") })
                 .ghost()
                 .sm()
                 .icon(IconName::Link)
@@ -507,7 +508,7 @@ impl LinksPanel {
             rows.push(div().w_full().flex().items_center().gap(t.space_1).child(div().min_w_0().flex_1().child(click)).children(action).into_any_element());
         }
         let count = if d.unlinked.len() >= UNLINKED_LIMIT { format!("{}+", d.unlinked.len()) } else { d.unlinked.len().to_string() };
-        let header = self.header("links-h-unlinked", "Menciones sin enlazar", count, t);
+        let header = self.header("links-h-unlinked", folio_i18n::tr_static!("views-links-h-unlinked"), count, t);
         Some(self.section("unlinked", header, rows, d.unlinked.len() - shown, 2, t, cx))
     }
 
@@ -520,8 +521,8 @@ impl LinksPanel {
         let mut rows = Vec::new();
         for (i, l) in d.broken.iter().take(shown).enumerate() {
             let what = match l.state {
-                TargetState::Trashed => format!("«{}» está en la papelera", l.title.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("Sin título")),
-                _ => "La página enlazada ya no existe".to_string(),
+                TargetState::Trashed => tr!("views-links-trashed", title = l.title.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(folio_i18n::tr_static!("common-untitled"))),
+                _ => folio_i18n::tr!("views-links-gone").to_string(),
             };
             let head = div()
                 .flex()
@@ -541,14 +542,14 @@ impl LinksPanel {
                 cx,
             ));
         }
-        let header = self.header("links-h-broken", "Enlaces rotos", d.broken.len(), t);
+        let header = self.header("links-h-broken", folio_i18n::tr_static!("views-links-h-broken"), d.broken.len(), t);
         Some(self.section("broken", header, rows, d.broken.len() - shown, 3, t, cx))
     }
 }
 
 fn child_label(k: LinkKind) -> &'static str {
     match k {
-        LinkKind::Child => "Bloque de subpágina",
+        LinkKind::Child => folio_i18n::tr_static!("views-links-subpage-block"),
         _ => "",
     }
 }
@@ -560,9 +561,9 @@ fn title_row_data(g: &BacklinkGroup, t: &folio_ui::Tokens, p: &LinksPanel) -> An
         .gap(t.space_1_5)
         .child(div().min_w_0().flex_1().child(p.title_line(&g.emoji, &g.title, g.trashed, t)));
     if g.trashed {
-        line = line.child(div().flex_none().text_size(t.text_caption).text_color(t.text_faint).child("En la papelera"));
+        line = line.child(div().flex_none().text_size(t.text_caption).text_color(t.text_faint).child(folio_i18n::tr_static!("views-links-in-trash")));
     } else if g.links.len() > 1 {
-        line = line.child(div().flex_none().text_size(t.text_caption).text_color(t.text_faint).child(format!("{} enlaces", g.links.len())));
+        line = line.child(div().flex_none().text_size(t.text_caption).text_color(t.text_faint).child(tr!("views-links-n-links", count = g.links.len())));
     }
     line.into_any_element()
 }
@@ -573,17 +574,17 @@ impl Render for LinksPanel {
         let mut col = div().w_full().flex().flex_col().gap(t.space_4);
         if self.page_id.is_none() {
             return col
-                .child(div().text_size(t.text_sm).text_color(t.text_faint).child("Abre una página para ver sus enlaces."))
+                .child(div().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("views-links-open-hint")))
                 .into_any_element();
         }
         if let Some(e) = &self.error {
             return col
-                .child(div().text_size(t.text_sm).text_color(t.danger_text).child(format!("No se pudieron leer los enlaces: {e}")))
+                .child(div().text_size(t.text_sm).text_color(t.danger_text).child(tr!("views-links-err-read", error = e.to_string())))
                 .into_any_element();
         }
         let Some(d) = self.data.clone() else {
             return col
-                .child(div().text_size(t.text_sm).text_color(t.text_faint).child("Cargando enlaces…"))
+                .child(div().text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr_static!("views-links-loading")))
                 .into_any_element();
         };
         if self.building || !d.status.built {
@@ -595,12 +596,12 @@ impl Render for LinksPanel {
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
                     .child(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.text_faint).spin(true))
-                    .child("Indexando los enlaces de la libreta…"),
+                    .child(folio_i18n::tr_static!("views-links-indexing")),
             );
         }
         if d.is_empty() {
-            let empty = EmptyState::new(IconName::Link, "Sin enlaces")
-                .description("Nadie enlaza a esta página y ella no enlaza a otras. Escribe @ en un bloque para mencionar una página.");
+            let empty = EmptyState::new(IconName::Link, folio_i18n::tr_static!("views-links-empty-title"))
+                .description(folio_i18n::tr_static!("views-links-empty-desc"));
             return col.child(fade_in(empty, replay_id("links-empty", self.epoch), &t)).into_any_element();
         }
         for s in [

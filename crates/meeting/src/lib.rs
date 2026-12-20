@@ -11,6 +11,20 @@
 //! - [`calls`]: which programs capture from a microphone now (to notice a call starting).
 
 pub mod voices;
+
+/// Re-exported so the worker (its own workspace) can use the messages without depending on it.
+pub use folio_i18n;
+
+/// The worker is a separate process: the app tells it the interface language through `FOLIO_UI_LANG`
+/// (not part of the protocol) so the texts it sends are in that language. Call it once at start-up.
+pub fn set_lang_from_env() {
+    if let Ok(c) = std::env::var("FOLIO_UI_LANG")
+        && let Some(l) = folio_i18n::Lang::from_code(&c)
+    {
+        folio_i18n::set_lang(l);
+    }
+}
+
 pub mod calls;
 pub mod capture;
 #[cfg(feature = "community1")]

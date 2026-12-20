@@ -23,6 +23,7 @@
 //! like properties); [`Schema`] gives each column a page-property type from the database's CSV (or,
 //! without one, from the values of the sibling pages) and the same options to every row page.
 
+use folio_i18n::tr;
 use folio_core::database::{PropType, value::{days_from_civil, parse_num}};
 use serde_json::{Map, Value};
 
@@ -396,15 +397,15 @@ impl Schema {
     fn value(&self, c: &Col, v: &str, page: &str, notes: &mut Tally) -> Option<Value> {
         match c.kind {
             Kind::Relation => {
-                notes.add("Relaciones de Notion importadas como texto (los títulos de las páginas)", Some(&c.name));
+                notes.add(&tr!("store-import-note-notion-relations"), Some(&c.name));
                 return Some(Value::String(strip_links(v).0));
             }
             Kind::Files => {
-                notes.add("Archivos de propiedades de Notion importados como texto (sus nombres)", Some(&c.name));
+                notes.add(&tr!("store-import-note-notion-files"), Some(&c.name));
                 return Some(Value::String(files_value(v).map(|f| f.join(", ")).unwrap_or_else(|| v.to_string())));
             }
             Kind::People => {
-                notes.add("Personas de Notion («Asignado», «Creado por»…) importadas como texto", Some(&c.name));
+                notes.add(&tr!("store-import-note-notion-people"), Some(&c.name));
                 return Some(Value::String(v.to_string()));
             }
             Kind::Plain => {}
@@ -416,10 +417,10 @@ impl Schema {
             "date" => {
                 let (day, timed, range) = date_of(v, c.dmy)?;
                 if range {
-                    notes.add("Fechas de Notion con inicio y fin: se conserva el inicio", Some(page));
+                    notes.add(&tr!("store-import-note-notion-date-range"), Some(page));
                 }
                 if timed {
-                    notes.add("Fechas de Notion con hora: se conserva el día", Some(page));
+                    notes.add(&tr!("store-import-note-notion-date-time"), Some(page));
                 }
                 Value::from(ms_of(&day)?)
             }

@@ -7,6 +7,7 @@
 //! with a warning, never an error; only text that is not an iCalendar at all is an error.
 //! Not read: `RDATE`, alarms, attendees, attachments, `VJOURNAL`, `VFREEBUSY`.
 
+use folio_i18n::tr;
 use super::date::{days_from_civil, valid_civil};
 use super::model::{ExternalItem, ItemData, ItemKind, SyncStatus, Wall, When};
 use super::tz::{TzComp, TzDef, builtin_offset, known_builtin};
@@ -21,7 +22,7 @@ pub enum IcsError {
 impl std::fmt::Display for IcsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            IcsError::NotCalendar => write!(f, "the address does not hold an iCalendar file"),
+            IcsError::NotCalendar => f.write_str(&tr!("cal-provider-not-ical")),
         }
     }
 }
@@ -278,7 +279,7 @@ fn parse_when(l: &Line, zones: &Zones, warn: &mut Vec<String>) -> Option<When> {
         return Some(match off {
             Some(o) => When::Instant(wall.to_ms() + ss * 1000 - i64::from(o) * 1000),
             None => {
-                let w = format!("time zone \"{tzid}\" is not supported; its times are read as local time");
+                let w = tr!("cal-provider-tz-unsupported", tzid = tzid);
                 if !warn.contains(&w) {
                     warn.push(w);
                 }
@@ -469,15 +470,15 @@ pub fn parse(text: &str) -> Result<IcsDoc, IcsError> {
         }
     }
     if skipped > 0 {
-        doc.warnings.push(format!("{skipped} entries without a readable start were skipped"));
+        doc.warnings.push(tr!("cal-provider-skipped", count = skipped));
     }
     for item in &doc.items {
         if let Some(r) = &item.data.rrule
             && let Err(e) = super::recur::parse_rrule(r)
         {
             let w = match e {
-                super::recur::RuleError::Unsupported(what) => format!("recurrence of \"{}\" not supported ({what}): only its first occurrence is shown", item.data.title),
-                super::recur::RuleError::Malformed => format!("recurrence of \"{}\" is malformed: only its first occurrence is shown", item.data.title),
+                super::recur::RuleError::Unsupported(what) => tr!("cal-provider-rrule-unsupported", title = item.data.title.as_str(), what = what.to_string()),
+                super::recur::RuleError::Malformed => tr!("cal-provider-rrule-malformed", title = item.data.title.as_str()),
             };
             if doc.warnings.len() < 50 {
                 doc.warnings.push(w);
@@ -720,7 +721,7 @@ mod tests {
         let doc = parse(&wrap(body)).unwrap();
         assert_eq!(doc.items.len(), 1);
         assert_eq!(doc.items[0].data.title, "bien");
-        assert!(doc.warnings.iter().any(|w| w.contains("3 entries")));
+        assert!(doc.warnings.iter().any(|w| w.contains('3')));
     }
 
     #[test]
