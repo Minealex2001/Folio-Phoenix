@@ -3,7 +3,8 @@ name: Release
 # Builds the installers (Windows setup made by folio-setup, macOS dmg, Linux AppImage), checks that each one installs and
 # starts on its runner, and publishes them as a GitHub release. Run by hand: Actions > Release > Run
 # workflow. "nightly" replaces the release tagged `nightly`; "beta" and "stable" create v<version> (beta as
-# a pre-release). Pushes to cloud/** build and check the installers as run artifacts, never published.
+# a pre-release). Only master publishes: pushes to cloud/** and runs by hand on any other branch build and
+# check the installers as run artifacts, never published (a way to try a change to this file first).
 #
 # macOS runners are scarce (few at a time on the free plan, and CI wants them too), so:
 #   - Pushes to cloud/** build the macOS installer only when the commit message says [instalador-mac];
@@ -233,8 +234,19 @@ jobs:
       # check nothing is left. Exit codes and options: docs/INSTALADOR.md, «Línea de órdenes».
       - name: Check the installer
         shell: pwsh
+        # A hang here would otherwise hold the runner for the job's 6 hours.
+        timeout-minutes: 30
         run: |
           $ErrorActionPreference = "Stop"
+          # Waits for that process only. `Start-Process -Wait` also waits for its descendants, and with --relaunch
+          # (or /FOLIORELAUNCH=1) setup starts Folio, which keeps running: it would never return.
+          # https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/start-process#-wait
+          function RunWait($file, [string[]]$argList) {
+            $p = Start-Process $file -ArgumentList $argList -PassThru
+            $null = $p.Handle  # keeps the handle open so ExitCode is still readable after it exits
+            $p.WaitForExit()
+            return $p.ExitCode
+          }
           function Fail($m) {
             Write-Host "::error::$m"
             foreach ($l in "$env:RUNNER_TEMP\setup.log", "$env:RUNNER_TEMP\update.log", "$env:RUNNER_TEMP\compat.log") {
@@ -259,8 +271,8 @@ jobs:
           $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 
           # -- install (--silent: no window; 0 = installed) --
-          $p = Start-Process $setup -ArgumentList "--silent", "--log", "`"$env:RUNNER_TEMP\setup.log`"" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Fail "Setup exited with $($p.ExitCode)" }
+          $code = RunWait $setup "--silent", "--log", "`"$env:RUNNER_TEMP\setup.log`""
+          if ($code -ne 0) { Fail "Setup exited with $code" }
           foreach ($f in "folio.exe", "folio-meeting-worker.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "LICENSE.txt", "THIRD-PARTY-NOTICES.md", "uninstall.exe", "install.json") {
             if (-not (Test-Path "$dir\$f")) { Fail "not installed: $f" }
           }
@@ -311,7 +323,7 @@ jobs:
           if ($app.HasExited) { Fail "Folio exited after start (code $($app.ExitCode))" }
           echo "ok: Folio runs (pid $($app.Id))"
           # It registered .foliobackup on start, and «Abrir al iniciar» on writes the Run value: both must go.
-          Start-Process "$dir\folio.exe" -ArgumentList "--autostart", "on", "--data-dir", "`"$data`"" -Wait
+          $null = RunWait "$dir\folio.exe" "--autostart", "on", "--data-dir", "`"$data`""
           if (-not (Test-Path "HKCU:\Software\Classes\$progId\shell\open\command")) { Fail "Folio did not register .foliobackup" }
           if (-not (Get-ItemProperty $runKey -Name $env:TITLE -ErrorAction SilentlyContinue)) { Fail "autostart on did not write the Run value" }
           Stop-Process -Id $app.Id -Force
@@ -323,8 +335,8 @@ jobs:
           $app = Start-Process "$dir\folio.exe" -PassThru
           Start-Sleep -Seconds 20
           if ($app.HasExited) { Fail "Folio exited after start (code $($app.ExitCode))" }
-          $p = Start-Process $setup -ArgumentList "--silent", "--relaunch", "--log", "`"$env:RUNNER_TEMP\update.log`"" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Fail "updating over a running Folio exited with $($p.ExitCode)" }
+          $code = RunWait $setup "--silent", "--relaunch", "--log", "`"$env:RUNNER_TEMP\update.log`""
+          if ($code -ne 0) { Fail "updating over a running Folio exited with $code" }
           if (-not $app.HasExited) { Fail "the old Folio is still running after the update (--quit-running did nothing)" }
           if (-not (WaitFolio 30)) { Fail "Folio did not come back after the update (--relaunch)" }
           if (-not (Test-Path "$dir\install.json") -or -not (Test-Path "$dir\uninstall.exe") -or -not (Test-Path $uninstKey)) { Fail "the update left the install incomplete" }
@@ -333,8 +345,8 @@ jobs:
           Start-Sleep -Seconds 2
 
           # -- compatibility: how Folio versions installed with Inno Setup update (apply.rs before this installer) --
-          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FOLIORELAUNCH=1", "/LOG=`"$env:RUNNER_TEMP\compat.log`"" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Fail "the Inno-style command line exited with $($p.ExitCode)" }
+          $code = RunWait $setup "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FOLIORELAUNCH=1", "/LOG=`"$env:RUNNER_TEMP\compat.log`""
+          if ($code -ne 0) { Fail "the Inno-style command line exited with $code" }
           if (-not (WaitFolio 30)) { Fail "/FOLIORELAUNCH=1 did not open Folio" }
           if (-not (Test-Path "$dir\folio.exe") -or -not (Test-Path "$dir\uninstall.exe")) { Fail "the Inno-style command line left no install" }
           echo "ok: the Inno-style command line (/VERYSILENT ... /FOLIORELAUNCH=1) installs and relaunches"
@@ -342,8 +354,8 @@ jobs:
           Start-Sleep -Seconds 2
 
           # -- uninstall: uninstall.exe re-runs itself from TEMP, so wait for the folder to go --
-          $p = Start-Process "$dir\uninstall.exe" -ArgumentList "--silent" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Fail "uninstall.exe exited with $($p.ExitCode)" }
+          $code = RunWait "$dir\uninstall.exe" "--silent"
+          if ($code -ne 0) { Fail "uninstall.exe exited with $code" }
           for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 1 }
           $left = @()
           if (Test-Path $dir) { $left += "install folder: $(Get-ChildItem -Recurse $dir | ForEach-Object FullName)" }
@@ -629,7 +641,7 @@ jobs:
   # windows's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-windows:
     needs: [meta, windows]
-    if: ${{ !cancelled() && github.event_name != 'push' && needs.windows.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -659,7 +671,7 @@ jobs:
   # linux's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-linux:
     needs: [meta, linux]
-    if: ${{ !cancelled() && github.event_name != 'push' && needs.linux.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -689,7 +701,7 @@ jobs:
   # macos's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-macos:
     needs: [meta, macos]
-    if: ${{ !cancelled() && github.event_name != 'push' && needs.macos.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
