@@ -135,8 +135,13 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   eligió la segunda versión (`crates/ui/mockup/movil/index.html`): las cuatro secciones arriba y deslizables, árbol y panel de
   página como cajones, barra inferior de herramientas configurable (Árbol, Buscar, «+», Pestañas, Quill), paleta al tirar hacia
   abajo, barra del editor según el bloque. La primera (`v1.html`, cinco pestañas abajo) está descartada.
-- **Folio Cloud** (2026-12-20, propuesta sin decidir): `docs/PLAN_FOLIO_CLOUD.md` (relevo `folio-cloud` en Rust con SQLite, cifrado de
-  extremo a extremo por libreta, passkeys, base de la issue #59 primero) y `docs/INVESTIGACION_PAGOS.md` (cómo cobran Notion, Obsidian…).
+- **Folio Cloud** (2026-12-20; plan en `docs/PLAN_FOLIO_CLOUD.md`, pagos en `docs/INVESTIGACION_PAGOS.md`). Decidido por el dueño:
+  servidor nuevo en Rust (`folio-cloud`, SQLite, ligero) en `api.folio.com.es`; CRDT también para la estructura (base de la
+  issue #59 primero); cuenta con **correo + passkey, sin QR**: en un dispositivo nuevo cada libreta con contraseña pide su
+  contraseña (de extremo a extremo); las libretas sin contraseña van cifradas en el servidor y se avisa. Se sincronizan
+  memoria, chats e índice de Quill; relleno de tamaños; sincronizar con la libreta bloqueada (opcional). Planes Personal,
+  Estudiante, Familiar y Teams; **en el móvil no se paga ni se gestiona la suscripción**. Autoalojable gratis para
+  particulares y familias; las empresas, con licencia. Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
 - Imágenes de referencia iniciales: los PNG «Folio 2.0…» y «Panel Folio 2.0…» en `E:\Repositories\Folio\`.
 - La razón de la reescritura es que la app Flutter «no tenía alma»: el aspecto y el tacto importan.
 

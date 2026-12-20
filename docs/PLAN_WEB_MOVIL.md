@@ -66,8 +66,8 @@ Son los mismos que en escritorio, aplicados aquí:
 Sin sincronización, Folio en el teléfono o en la web es otra libreta suelta, y no es lo que pide el dueño. Por eso **la
 sincronización va antes que cualquier interfaz nueva**. También sirve en escritorio, para tener la misma libreta en dos PC.
 
-> **2026-12-20:** el detalle está ya en `docs/PLAN_FOLIO_CLOUD.md`, con el servidor (se propone un relevo nuevo en Rust, opción
-> «b»), el cifrado, las fases y los pagos. Lo que sigue es el resumen de partida.
+> **2026-12-20:** el detalle está ya en `docs/PLAN_FOLIO_CLOUD.md`, con el servidor (relevo nuevo en Rust, opción «b»,
+> decidido por el dueño), el cifrado, las fases y los pagos. Lo que sigue es el resumen de partida.
 
 Propuesta (se detalla en su propio documento antes de escribir código):
 
@@ -81,7 +81,8 @@ Propuesta (se detalla en su propio documento antes de escribir código):
     - Lo borrado no resucita.
     - Un lado vacío nunca pisa uno lleno.
 - **Cifrado:** cada cambio y cada adjunto viajan cifrados con la clave de la libreta, que no sale de los equipos del usuario.
-  Para añadir un aparato nuevo hace falta la contraseña de la libreta o emparejarlo con uno que ya la tenga (QR).
+  Para añadir un aparato nuevo basta con entrar con el correo y la passkey; cada libreta con contraseña pide la suya (sin QR,
+  decidido por el dueño el 2026-12-20).
 - **Transporte:** un servidor que solo guarda y reparte datos cifrados. Opciones (**decide el dueño**):
   - **a)** Adaptar el servidor Spring que ya existe (`api.folio.com.es`).
   - **b)** Un relé nuevo y pequeño.

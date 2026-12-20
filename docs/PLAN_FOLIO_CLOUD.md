@@ -3,8 +3,27 @@
 Fecha: 2026-12-20. Pedido por el dueño: «un plan muy extenso de cómo abordarías Folio Cloud con las aplicaciones y todo»,
 con un backend **«súper ligero, pocos recursos»**, revisando las issues abiertas y cómo estaba hecho antes.
 
-Este documento es una propuesta. Nada de lo que dice está hecho todavía, y las decisiones marcadas como **[decide el dueño]**
-siguen abiertas.
+Este documento es una propuesta: nada de lo que dice está hecho todavía. Lo decidido por el dueño está en la sección
+«Decisiones del dueño». Lo que sigue abierto va marcado **[decide el dueño]** y está en la sección 13.
+
+## Decisiones del dueño (2026-12-20)
+
+- **Servidor nuevo en Rust**, no adaptar el de Spring («Rust consume menos»).
+- **CRDT también para la estructura** (árbol de páginas, lista de bloques), con la capa de choques de sentido (4.3).
+- **Sincronizar con la libreta bloqueada** se ofrece, como en la app antigua (apagado por defecto).
+- **Se sincroniza la memoria de Quill, las conversaciones y el índice de Quill**, cifrados con la libreta, «para no perder
+  tiempo en rehacer cosas» (6.6).
+- **Relleno de tamaños** en lotes, instantáneas y adjuntos: sí (6.5).
+- **Dominio: `api.folio.com.es`.** La app antigua está retirada, todo el mundo avisado y las suscripciones canceladas.
+- **Autoalojable:** gratis para particulares y familias; las empresas pagan una licencia para alojarlo ellas (7.9).
+- **Planes:** Personal, Estudiante, Familiar y Teams (9.2).
+- **Proveedor de pago:** sin decidir todavía.
+- **Móvil sin pagos:** en el teléfono no se puede ni pagar ni gestionar la suscripción. Se entra con la cuenta de Folio, se usa
+  el plan pagado en la web o en el PC y solo se ve que se está suscrito (9.4).
+- **Sin revisión externa de la criptografía** (no hay presupuesto). Medidas en su lugar en la sección 6.
+- **Sin QR para enlazar dispositivos.** Para entrar bastan el correo y la passkey; cada libreta con contraseña pide su
+  contraseña y nada más. Con un PC y un Mac no hay con qué escanear, y fuera de casa uno se quedaría sin Folio. Cambia el
+  diseño de claves: sección 6.
 
 Documentos relacionados:
 - `docs/PLAN_WEB_MOVIL.md`: la web y el móvil. Este documento sustituye su sección 3 («Lo primero: la sincronización») con más
@@ -22,15 +41,15 @@ Documentos relacionados:
 1. **La libreta local sigue mandando.** La nube es un relevo cifrado, no la fuente de verdad (#60).
 2. **Un solo binario en Rust** (`folio-cloud`) con SQLite y los ficheros cifrados en disco o en un almacén S3. Cabe en un
    servidor pequeño. Sin Java, sin PostgreSQL obligatorio, sin MinIO, sin colas aparte.
-3. **El servidor no puede leer nada.** Guarda cambios cifrados, quién es miembro de qué y cuánto ocupa. Los permisos se
-   comprueban dos veces: el servidor no deja escribir a un lector, y los demás dispositivos rechazan cambios sin una firma
-   válida de un miembro con permiso.
-4. **Sincronización por cambios pequeños, no por instantáneas:** CRDT para el texto y registro de operaciones para la
-   estructura (#59). Va por una sola conexión WebSocket por dispositivo, con sondeo de respaldo y puesta al día desde un
+3. **El servidor no puede leer las libretas con contraseña** (de extremo a extremo). Las libretas sin contraseña van cifradas
+   en el servidor, pero no de extremo a extremo, y se dice. Los permisos se comprueban dos veces: el servidor no deja
+   escribir a un lector, y los demás dispositivos rechazan cambios sin una firma válida de un miembro con permiso.
+4. **Sincronización por cambios pequeños, no por instantáneas:** CRDT para el texto y también para la estructura, con una capa
+   de choques de sentido (#59, decidido). Va por una sola conexión WebSocket por dispositivo, con sondeo de respaldo y puesta al día desde un
    cursor.
-5. **Cuentas con passkey obligatoria** (#60). En escritorio, la passkey se usa en el navegador del sistema; en el móvil, la
-   del propio sistema. Autenticar no es descifrar: la clave de las libretas llega a un dispositivo nuevo **por QR** desde uno
-   que ya la tiene, o con la **clave de recuperación**.
+5. **Cuenta con correo y passkey** (#60, sin QR). En escritorio, la passkey se usa en el navegador del sistema; en el móvil,
+   la del propio sistema. Autenticar no es descifrar: en un dispositivo nuevo, cada libreta con contraseña pide **su
+   contraseña** (o su clave de recuperación), como en local.
 6. **Lo primero es la base de la #59** en el modelo de datos local (CRDT, IDs, reloj, roles), sin servidor. Después, el motor
    `folio-sync` y el relevo. Después, la cuenta y la sincronización de las libretas propias en escritorio. Luego la web y el
    móvil, los equipos y, por último, publicar.
@@ -38,11 +57,10 @@ Documentos relacionados:
    borrado durante la retención.
 8. **Publicar en la web:** una copia publicada explícita (sale del cifrado, con aviso) o un enlace privado con la clave en el
    fragmento de la URL. Nunca la libreta viva.
-9. **Modelo de pago parecido a Obsidian y Anytype:** la app entera es gratis y se paga el servicio. Sincronización gratuita
-   con poco espacio; un plan personal con más espacio, historial y publicar; equipos por editor con los lectores gratis; IA
-   en la nube aparte, con «tinta» que no caduca.
+9. **Modelo de pago parecido a Obsidian y Anytype:** la app entera es gratis y se paga el servicio. Planes Personal,
+   Estudiante, Familiar y Teams; IA en la nube aparte, con «tinta» que no caduca. En el móvil no se vende nada.
 10. **Lo que hacía el servidor Spring** se aprovecha como lista de funciones y de reglas, no como código: no se adapta,
-    se sustituye. Ver la sección 3.
+    se sustituye. Ver la sección 2.
 
 ---
 
@@ -81,7 +99,8 @@ Criterios de aceptación de la #59:
   - Presencia (quién está, cursor) por un canal efímero cifrado, sin guardarla.
 - **Cifrado de extremo a extremo por libreta.** El servidor solo guarda texto cifrado y metadatos mínimos: cuenta, libreta,
   tiempos y tamaños.
-- **Passkey obligatoria.** «Autenticar no es descifrar.» Dispositivos nuevos por QR con código corto, y clave de recuperación.
+- **Passkey obligatoria.** «Autenticar no es descifrar.» Dispositivos nuevos por QR con código corto, y clave de recuperación. *(El QR lo descartó el dueño el 2026-12-20: ver la
+  sección 6.)*
 - **Libretas de equipo** con un dueño.
   - La clave de la libreta va envuelta para cada miembro.
   - Al expulsar a alguien, se rota la clave para lo que venga.
@@ -250,8 +269,8 @@ sentido**:
 - **Un lado vacío nunca pisa uno lleno** (regla de Flutter): una libreta que llega vacía a un dispositivo con contenido no se
   fusiona sin preguntar.
 - Esto cumple el criterio de la #59 («borrar contra editar produce el conflicto esperado») sin un segundo motor.
-- Si el dueño prefiere el modelo literal de la issue (CRDT solo para el texto), también vale. Se decide con el spike
-  **[decide el dueño]**.
+- **Decidido por el dueño el 2026-12-20:** CRDT también para la estructura. El spike de C0 elige la librería y comprueba que
+  el árbol y la lista movible aguantan los casos de la #59.
 
 **SQLite sigue siendo la vista materializada.** Las tablas `pages` y `blocks` siguen existiendo y son lo que leen la
 búsqueda, Quill, el grafo y la interfaz. El estado CRDT se guarda al lado y, tras cada cambio local o remoto, se actualizan las
@@ -322,7 +341,7 @@ Matriz de permisos (propuesta):
 - **Dónde se comprueba:**
   1. **En el núcleo.** Cada operación del almacén recibe un `Actor { member, device }` y comprueba la matriz antes de
      escribir. Hoy siempre pasa. La #59 pide pruebas de esto.
-  2. **Al recibir cambios.** Cada lote remoto va firmado por el dispositivo de un miembro (sección 6.4). El cliente rechaza
+  2. **Al recibir cambios.** Cada lote remoto va firmado por el dispositivo de un miembro (sección 6.5). El cliente rechaza
      los cambios de quien no tenía permiso en ese momento (un lector que edita, un expulsado).
   3. **En el servidor.** No deja subir cambios a quien no es editor o dueño. Es una protección de recursos, no de seguridad:
      la seguridad la dan las firmas.
@@ -370,12 +389,10 @@ folio-sync
   - error con su porqué;
   - conflictos pendientes.
   Va en la barra de estado, donde ya está reservado el sitio de «sincronización».
-- **Sin libreta desbloqueada.** La app antigua sincronizaba con la libreta bloqueada guardando la DEK en el almacén seguro.
-  Propuesta:
+- **Sin libreta desbloqueada** (decidido: se ofrece, como en la app antigua).
   - Por defecto, solo se sincroniza con la libreta desbloqueada.
-  - Con «Sincronizar con la libreta bloqueada» (apagado por defecto), la clave de sincronización (no la DEK local) va al
-    llavero del sistema, como el desbloqueo rápido.
-  **[decide el dueño]**
+  - Con «Sincronizar con la libreta bloqueada» (apagado por defecto), la clave de miembro de esa libreta va al llavero del
+    sistema (6.3), como el desbloqueo rápido. Nunca la DEK local.
 - **Varias libretas.** Una sola conexión por dispositivo, suscrita a las libretas que tenga abiertas o marcadas para
   sincronizar.
 - **Transporte P2P en la red local:** otro `Transport`, más adelante. La app antigua lo tenía. No hace falta para empezar.
@@ -384,98 +401,188 @@ folio-sync
 
 ## 6. Cifrado y claves
 
-Todo con construcciones estándar que ya usa Folio (XChaCha20-Poly1305, HKDF-SHA256, Argon2id) o habituales:
-- X25519 / HPKE (RFC 9180) para envolver claves a un destinatario;
+> **Cambio del 2026-12-20 (dueño): sin QR.** Para entrar en un dispositivo nuevo basta con el **correo y la passkey**. Después, cada
+> libreta **con contraseña** pide su contraseña, como ya pasa en local, y nada más. El QR desaparece porque no sirve en la vida
+> real:
+> - con un PC y un Mac, ¿con qué se escanea?;
+> - si se cierra la sesión fuera de casa, no se podría volver a entrar hasta volver.
+>
+> Esto sustituye lo que decía la #60 sobre el enrolado por QR. Abajo está qué cambia en la seguridad y por qué sigue siendo
+> razonable.
+
+Todo con construcciones estándar que ya usa Folio (XChaCha20-Poly1305, HKDF-SHA256, Argon2id) o muy habituales:
+- X25519 / HPKE (RFC 9180) para envolver una clave a un destinatario;
 - Ed25519 para firmar.
 
-Nada inventado. Antes de abrir la beta, una **revisión externa del diseño** **[decide el dueño: presupuesto]**.
+Nada inventado.
 
-### 6.1 Claves de cada dispositivo
+**Sin revisión externa** (no hay presupuesto, dueño, 2026-12-20). Lo que se hace en su lugar:
+- solo crates conocidos y mantenidos (los RustCrypto que ya usa Folio, `hpke`, `ed25519-dalek`);
+- este diseño escrito y público en el repositorio;
+- vectores de prueba y pruebas aleatorias (*fuzzing*) del formato de lotes y sobres;
+- nunca cifrado propio a mano;
+- avisar en la interfaz de lo que no se protege.
 
-- Al activar Folio Cloud, cada dispositivo crea:
-  - un par **X25519** (para recibir claves envueltas);
-  - un par **Ed25519** (para firmar lo que sube).
-- Las privadas se guardan en el llavero del sistema (como `folio-secrets` hoy); en web, en IndexedDB (sección 8.2).
+### 6.1 Las dos clases de libreta en la nube
 
-### 6.2 Clave de cuenta (AK)
+| | **Libreta con contraseña** | **Libreta sin contraseña** |
+|---|---|---|
+| En el disco de cada dispositivo | Cifrada (SQLCipher), como hoy | Sin cifrar, como hoy |
+| En Folio Cloud | **Cifrada de extremo a extremo**: el servidor guarda bytes que no puede abrir | **Cifrada en el servidor** con una clave del servidor: protegida si roban el disco o el almacén, pero Folio Cloud podría leerla |
+| Para abrirla en un dispositivo nuevo | Correo + passkey, y la **contraseña de la libreta** (o su clave de recuperación) | Correo + passkey |
+| Si se olvida la contraseña | Clave de recuperación de la libreta (la de siempre). Sin ninguna de las dos, no hay forma de recuperarla | No aplica |
 
-- Es una clave de cuenta, aleatoria, compartida por los dispositivos del usuario.
-  - Sirve para abrir las claves de sus libretas en un dispositivo nuevo sin tener que aprobar cada libreta.
-  - Firma (con un par Ed25519 de cuenta) la lista de dispositivos de confianza.
-- Va envuelta para cada dispositivo (HPKE a su X25519) y con la **clave de recuperación**.
-- **Clave de recuperación de cuenta:** el mismo formato que la de las libretas (8 grupos de 4 caracteres Crockford, con
-  comprobación). Se muestra una vez, con el mismo aviso serio del primer uso.
-- **Passkey con PRF** (opcional):
-  - Si el navegador o el sistema admite la extensión PRF de WebAuthn, la passkey también puede envolver la AK. Así se entra
-    en la web sin QR.
-  - El soporte es desigual: bueno en Android y Chrome; en Safari ha mejorado en 2026, pero con fallos en algunos flujos.
-  - Es una comodidad, nunca la única vía.
+- La interfaz lo dice claro:
+  - al activar la sincronización de una libreta sin contraseña: «Esta libreta no tiene contraseña: en Folio Cloud va cifrada,
+    pero no de extremo a extremo. Ponle contraseña si quieres que solo tú puedas leerla»;
+  - un botón lleva a «Poner contraseña».
+- «Cifrada» sigue viniendo preseleccionada en el primer uso. La mayoría de libretas serán de la primera clase.
+- *(Más adelante, opcional)*: en los dispositivos cuya passkey admite la extensión PRF de WebAuthn, una libreta sin contraseña
+  también podría ir de extremo a extremo con una clave sacada de la passkey. No se hace de entrada, por dos razones:
+  - el soporte es desigual entre sistemas y navegadores;
+  - perder la passkey sería perder la libreta.
 
-### 6.3 Clave de cada libreta por épocas (NK)
+### 6.2 Cuenta: correo + passkey
 
-- **La DEK local no sale del dispositivo.** Cada dispositivo cifra su copia local con su propia DEK, como hoy. Así:
-  - Una libreta sin contraseña en un PC puede tener contraseña en otro. Cada dispositivo decide cómo protege su copia.
-  - Cambiar la contraseña local no toca la nube.
-  - En la app antigua la DEK viajaba envuelta. Esto es más limpio.
-- Para sincronizar hay una **clave de libreta NK** por **época** (e = 1, 2, 3…), aleatoria. De ella salen, con HKDF:
+- **Crear cuenta:**
+  1. Correo verificado con un código.
+  2. Primera passkey.
+- **Entrar en un dispositivo nuevo:** correo + passkey.
+  - Las passkeys suelen viajar solas entre dispositivos (llavero de iCloud, Gestor de contraseñas de Google, 1Password,
+    Bitwarden…).
+  - Si el dispositivo nuevo no tiene ninguna, el propio sistema ofrece usar la del teléfono. Ese es el QR de FIDO que muestra el
+    sistema; Folio no hace nada.
+- **Sin ninguna passkey a mano** (se perdió el teléfono, PC nuevo sin gestor):
+  1. Un código al correo permite registrar una passkey nueva en ese dispositivo.
+  2. Los demás dispositivos y el correo reciben el aviso «Se añadió una passkey nueva».
+  3. Se puede quitar desde cualquier dispositivo.
+
+  Con esto, **quien controla el correo controla la cuenta**. No abre las libretas con contraseña (siguen necesitando la suya),
+  pero sí las que no la tienen. **[decide el dueño: ¿se permite recuperar por correo, o solo con otra passkey?]**
+- **Sesiones:** un token opaco por dispositivo, guardado en el llavero. El servidor solo guarda su hash. Caduca a los 90 días
+  sin uso y se puede cerrar desde «Dispositivos» en Ajustes › Folio Cloud.
+
+### 6.3 Claves de una libreta con contraseña
+
+- **La DEK local no sale del dispositivo**, como hoy. Cada dispositivo cifra su copia con su propia DEK.
+- Para la nube, cada libreta tiene una **clave de libreta NK** por **época** (e = 1, 2, 3…), aleatoria de 256 bits. De ella
+  salen, con HKDF:
   - la clave de lotes;
   - la clave de instantáneas;
   - la clave de adjuntos;
+  - la clave del índice;
   - la clave de presencia;
-  - la clave de nombres (el título de la libreta para la lista de «Compartidas conmigo»).
-- La NK de cada época va envuelta para cada **miembro** con su AK (o directamente a sus dispositivos, con HPKE). El servidor
-  guarda estos sobres y no puede abrirlos.
-- **Rotar al quitar a alguien:**
-  - El dueño crea la época e+1 y la envuelve para los que quedan.
-  - Lo nuevo se cifra con e+1.
-  - Lo anterior sigue legible para los que quedan, y para el expulsado solo lo que ya bajó.
-  - Se dice en la interfaz con esas palabras.
+  - la clave de nombre (el título de la libreta en la lista).
+- **Cada miembro tiene un par X25519 propio para esa libreta** (MK):
+  - La parte pública está en el servidor.
+  - La privada va guardada en el servidor envuelta en **ranuras**, exactamente como la DEK local hoy:
+    - ranura de contraseña: Argon2id → KEK → XChaCha20-Poly1305;
+    - ranura de clave de recuperación.
+  - Las NK de cada época van envueltas para la parte pública de cada miembro (HPKE).
+- **Abrir en un dispositivo nuevo:**
+  1. Entrar con correo y passkey.
+  2. Bajar las ranuras del miembro.
+  3. Escribir la contraseña de la libreta, que abre la privada de su MK.
+  4. Con ella se abren las NK de todas las épocas.
+  5. Se baja la libreta y se guarda en local con una DEK nueva de ese dispositivo.
 
-### 6.4 Sellar y firmar un lote
+  El dueño de una libreta personal usa su contraseña de siempre: al activar la nube se crea su ranura con la misma contraseña.
+- **Cambiar la contraseña** en un dispositivo vuelve a envolver su ranura en la nube: milisegundos, como hoy en local.
+- **Libretas de equipo:**
+  - Cada miembro pone **su propia contraseña** para esa libreta al aceptar la invitación (su ranura).
+  - Nadie comparte una contraseña común.
+  - La invitación lleva la NK sellada para el invitado en el **fragmento** del enlace (el servidor no lo ve), o se envuelve en
+    cuanto el invitado publica su parte pública.
+- **Quitar a alguien:**
+  1. El dueño crea la época e+1.
+  2. La envuelve para las partes públicas de los que quedan; no necesita sus contraseñas.
+  3. Lo nuevo se cifra con e+1.
+
+  El expulsado conserva lo que ya bajó, y la interfaz lo dice con esas palabras.
+- **Sincronizar con la libreta bloqueada** (como la app antigua, aprobado por el dueño el 2026-12-20; apagado por defecto):
+  - Guarda la privada del miembro en el llavero del sistema, como el desbloqueo rápido.
+  - Así el dispositivo baja y sube cambios aunque la libreta esté bloqueada en pantalla.
+
+**Lo que se acepta y se dice:**
+- La ranura de contraseña está en el servidor. Quien robe el servidor puede **probar contraseñas sin conexión** contra ella.
+  Argon2id con los parámetros de Folio (64 MiB, ≥3 pasadas, calibrados) lo hace caro, pero una contraseña débil cae.
+- Por eso:
+  - al activar la nube en una libreta con contraseña corta, se avisa;
+  - la clave de recuperación (152 bits) nunca cae por fuerza bruta.
+
+  Es lo mismo que pasaba con las copias cifradas de la app antigua.
+- **Claves públicas sin QR.** Al no haber QR ni comparación de códigos, un servidor malicioso podría colar una parte pública
+  falsa al invitar o al rotar. Mitigaciones:
+  - la lista de miembros y sus partes públicas va **firmada por el dueño** dentro del documento de la libreta, y los clientes la
+    comprueban;
+  - cada miembro ve una «huella» corta de cada compañero en «Compartir» y puede compararla si quiere (opcional, nunca
+    obligatorio).
+
+### 6.4 Libreta sin contraseña
+
+- Se sincroniza igual: lotes, instantáneas y adjuntos. La única diferencia es que la NK se guarda envuelta con una **clave
+  maestra del servidor**, que vive en el gestor de secretos del alojamiento y nunca en la base ni en el repositorio.
+- Los lotes siguen firmados por el dispositivo, igual que en una libreta con contraseña.
+- **Poner contraseña después** convierte la libreta en una de la clase 6.3:
+  - se crea una época nueva con NK nueva y ranuras de contraseña;
+  - el servidor borra su sobre de la NK anterior;
+  - lo anterior sigue cifrado con la NK vieja, que el servidor sí conocía. Para cerrar del todo, se vuelve a subir la libreta
+    entera cifrada con la NK nueva y se borran los lotes viejos. La interfaz ofrece hacerlo («Volver a cifrar todo en la
+    nube»).
+
+### 6.5 Sellar y firmar un lote
 
 ```
-cabecera (en claro, autenticada): versión, id de libreta, época, id de dispositivo, contador del dispositivo, tamaño
-cuerpo:  XChaCha20-Poly1305( clave de lotes de la época, nonce aleatorio de 24 B, zstd(cambios CRDT), AD = cabecera )
+cabecera (en claro, autenticada): versión, id de libreta, época, id de dispositivo, contador del dispositivo, tamaño con relleno
+cuerpo:  XChaCha20-Poly1305( clave de lotes de la época, nonce aleatorio de 24 B, relleno(zstd(cambios CRDT)), AD = cabecera )
 firma:   Ed25519( clave del dispositivo, cabecera || cuerpo cifrado )
 ```
 
-- El servidor ve la cabecera: qué libreta, qué dispositivo, cuándo y cuánto. Le hace falta para ordenar, cobrar espacio y
-  permitir escribir. No ve el contenido.
-- Al recibir, el cliente comprueba:
-  - que el dispositivo pertenece a un miembro (por la lista firmada de dispositivos de su cuenta);
-  - que ese miembro tenía permiso de escribir en esa época;
-  - que el contador del dispositivo no se repite (sin repeticiones).
-- **Relleno de tamaños:** los lotes se rellenan a tramos (256 B, 1 KiB, 4 KiB…) para que el tamaño diga menos de lo que se
-  escribe. Cuesta un poco de espacio. **[decide el dueño]**
+- **Claves de dispositivo:**
+  - Cada dispositivo crea al entrar un par Ed25519 y lo registra con su sesión.
+  - La privada va en el llavero (en web, en IndexedDB como clave no exportable de WebCrypto cuando se pueda).
+  - La lista de dispositivos de un miembro va firmada por ese miembro con su MK, y los demás la comprueban.
+- **Al recibir un lote, el cliente comprueba:**
+  - que el dispositivo es de un miembro;
+  - que ese miembro podía escribir en esa época (no es lector ni estaba expulsado);
+  - que el contador del dispositivo no se repite.
+- **Relleno de tamaños** (aprobado por el dueño el 2026-12-20):
+  - los lotes se rellenan a tramos: 256 B, 1 KiB, 4 KiB, 16 KiB y luego múltiplos de 16 KiB;
+  - las instantáneas y los adjuntos, a múltiplos de 64 KiB;
+  - el servidor ve menos de lo que se escribe a cambio de algo más de espacio, que se cuenta en la cuota del usuario de forma
+    honesta (el tamaño real cobrado es el que ocupa).
 
-### 6.5 Dispositivo nuevo por QR
+### 6.6 Qué se sincroniza
 
-1. El dispositivo nuevo inicia sesión con la passkey (eso solo prueba que es la cuenta).
-2. Muestra un QR con su clave pública y un código corto de 6 cifras.
-3. Un dispositivo ya de confianza escanea el QR, o recibe el aviso «Un dispositivo quiere unirse» por el servidor. El usuario
-   compara el código en las dos pantallas y aprueba.
-4. El aprobador envuelve la AK para el nuevo y lo añade a la lista firmada de dispositivos.
-5. Sin otro dispositivo a mano: la clave de recuperación.
+Ampliado por el dueño el 2026-12-20: «memoria sí, los chats también, el índice también, para no perder tiempo en rehacer cosas».
 
-En escritorio sin cámara, el QR se escanea con el móvil o se aprueba con el aviso en el otro dispositivo.
-
-### 6.6 Lo que ve el servidor (y lo que no)
-
-| Ve | No ve |
+| Qué | Cómo |
 |---|---|
-| Que existe una cuenta, sus passkeys (clave pública) y sus dispositivos (claves públicas) | Nombres de libretas, títulos, texto, adjuntos, chats de Quill |
-| Qué cuentas son miembros de qué libreta y con qué rol | El contenido de ningún lote ni instantánea |
-| Cuándo y cuánto sube cada dispositivo (con relleno) | Las claves de libreta (solo sobres cerrados) |
-| Correo, solo si el usuario lo da (avisos y facturas) | Contraseñas (no existen) |
+| Páginas, bloques, árbol, bases de datos, lienzos, calendarios propios, tareas | Documentos CRDT (sección 4.3) |
+| Adjuntos | Ficheros cifrados direccionados por HMAC (sección 5) |
+| **Memoria de Quill** | Documento CRDT de la libreta (los recuerdos son filas con id) |
+| **Conversaciones de Quill** | Un documento por conversación, de solo añadir mensajes; los borrados como lápidas |
+| **Índice de Quill** (trozos y vectores) | Un fichero cifrado por página indexada, con el **id del modelo de embeddings** y su versión. Otro dispositivo con el mismo modelo lo usa tal cual; con otro modelo, lo rehace en local y no sube el suyo encima. Se sube desde el dispositivo que indexó, sin prisa y solo con wifi en el móvil |
+| Índice de búsqueda (FTS) | No viaja: SQLite lo rellena solo al escribir las filas (es gratis). Bajar el de otro tardaría más que rehacerlo |
+| Ajustes «Solo esta libreta» | En el documento de la libreta |
+| Ajustes globales, estado de ventana, cachés, registros | No (son del dispositivo) |
+| Grabaciones de reuniones (audio) | Como adjuntos, si el usuario lo deja: «Subir el audio de las reuniones» **[decide el dueño: por defecto apagado, que pesa mucho]** |
+
+### 6.7 Lo que ve el servidor (y lo que no)
+
+| Ve | No ve (libretas con contraseña) |
+|---|---|
+| Correo, passkeys (clave pública), dispositivos y sesiones | Títulos, texto, adjuntos, chats, memoria, índice |
+| Qué cuentas son miembros de qué libreta y con qué rol | Las NK ni las privadas de los miembros (solo sobres y ranuras cerrados) |
+| Cuándo y cuánto sube cada dispositivo (con relleno) | Contraseñas (nunca salen del dispositivo) |
+| **Todo el contenido de las libretas sin contraseña** (cifrado con su clave) | — |
 | Lo publicado a propósito, en claro (sección 7.6) | — |
 
 Amenazas que se aceptan y se dicen:
-- El servidor puede **negar servicio** (no reenviar o borrar).
-- Puede **mentir sobre quién es miembro**. Por eso la lista de miembros va firmada por el dueño en el documento de la
-  libreta, y los clientes la comprueban.
-- Puede **ver el grafo social**: quién comparte con quién.
-- Con el servidor comprometido no se lee nada, pero se pueden retener cambios. El cliente lo detecta si un dispositivo deja de
-  ver contadores que otros sí ven, y avisa.
+- el servidor puede negar servicio;
+- puede ver el grafo social (quién comparte con quién);
+- con el servidor robado se puede probar contraseñas contra las ranuras (6.3);
+- quien controle el correo de alguien puede entrar en su cuenta si se permite recuperar por correo (6.2).
 
 ---
 
@@ -527,22 +634,26 @@ No se ponen precios de alojamiento en este documento: cambian y se miran al cont
 
 ```sql
 CREATE TABLE accounts (
-  id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, email TEXT, display_name_enc BLOB,
+  id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, email TEXT NOT NULL UNIQUE, email_verified INTEGER NOT NULL,
+  display_name TEXT,
   plan TEXT NOT NULL DEFAULT 'free', delete_after INTEGER          -- borrado con 30 días de gracia
 );
 CREATE TABLE passkeys (cred_id BLOB PRIMARY KEY, account_id TEXT NOT NULL, public_key BLOB NOT NULL,
   sign_count INTEGER NOT NULL, prf INTEGER NOT NULL, created_at INTEGER NOT NULL, last_used INTEGER);
-CREATE TABLE devices (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, x25519 BLOB NOT NULL, ed25519 BLOB NOT NULL,
-  label_enc BLOB, approved_by TEXT, created_at INTEGER NOT NULL, revoked_at INTEGER, last_seen INTEGER);
-CREATE TABLE account_key_envelopes (account_id TEXT, recipient TEXT, -- id de dispositivo | 'recovery' | 'prf:<cred>'
-  blob BLOB NOT NULL, PRIMARY KEY (account_id, recipient));
+CREATE TABLE devices (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, ed25519 BLOB NOT NULL,
+  label TEXT, created_at INTEGER NOT NULL, revoked_at INTEGER, last_seen INTEGER);
+CREATE TABLE email_codes (account_id TEXT, purpose TEXT, code_hash BLOB, expires_at INTEGER, tries INTEGER,
+  PRIMARY KEY (account_id, purpose));                              -- verificar correo, recuperar passkey
 CREATE TABLE sessions (token_hash BLOB PRIMARY KEY, device_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
-CREATE TABLE notebooks (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, epoch INTEGER NOT NULL, bytes INTEGER NOT NULL,
-  created_at INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE notebooks (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, e2e INTEGER NOT NULL, -- 1 = con contraseña
+  epoch INTEGER NOT NULL, bytes INTEGER NOT NULL, created_at INTEGER NOT NULL, deleted_at INTEGER);
 CREATE TABLE members (notebook_id TEXT, account_id TEXT, role TEXT NOT NULL, added_at INTEGER NOT NULL,
+  member_pub BLOB,                                                 -- parte pública X25519 del miembro (MK)
   PRIMARY KEY (notebook_id, account_id));
-CREATE TABLE notebook_key_envelopes (notebook_id TEXT, epoch INTEGER, recipient TEXT, blob BLOB NOT NULL,
-  PRIMARY KEY (notebook_id, epoch, recipient));
+CREATE TABLE member_slots (notebook_id TEXT, account_id TEXT, slot TEXT, -- 'password' | 'recovery'
+  blob BLOB NOT NULL, PRIMARY KEY (notebook_id, account_id, slot));       -- privada del miembro, envuelta (6.3)
+CREATE TABLE notebook_key_envelopes (notebook_id TEXT, epoch INTEGER, recipient TEXT, -- id de cuenta | 'server'
+  blob BLOB NOT NULL, PRIMARY KEY (notebook_id, epoch, recipient));
 CREATE TABLE batches (notebook_id TEXT, seq INTEGER, device_id TEXT NOT NULL, epoch INTEGER NOT NULL,
   received_at INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (notebook_id, seq)) WITHOUT ROWID;
 CREATE TABLE snapshots (notebook_id TEXT, doc_key TEXT, upto_seq INTEGER, blob_id TEXT NOT NULL, bytes INTEGER,
@@ -575,11 +686,12 @@ CREATE TABLE entitlements (account_id TEXT, source TEXT,          -- 'stripe' | 
 | Ruta | Para qué |
 |---|---|
 | `GET /status` | Estado del servicio (como `/api/folio/status`) |
+| `POST /auth/email/{start,verify}` | Código al correo: crear cuenta o recuperar el acceso (6.2) |
 | `POST /auth/passkey/register/{start,finish}` | Crear cuenta o añadir passkey |
 | `POST /auth/passkey/login/{start,finish}` | Entrar, devuelve sesión del dispositivo |
 | `GET /auth/desktop?state&challenge` | Inicio de sesión desde escritorio por el navegador (abajo) |
-| `POST /devices`, `POST /devices/{id}/approve`, `DELETE /devices/{id}` | Dispositivos y QR |
-| `GET/PUT /keys/account`, `GET/PUT /keys/notebook/{id}` | Sobres de claves |
+| `GET /devices`, `DELETE /devices/{id}` | Ver y cerrar sesiones de dispositivos |
+| `GET/PUT /notebooks/{id}/slots`, `GET/PUT /notebooks/{id}/keys` | Ranuras del miembro y sobres de NK por época |
 | `POST /notebooks`, `DELETE /notebooks/{id}` | Dar de alta o borrar una libreta en la nube |
 | `GET /notebooks/{id}/batches?after=N` | Respaldo por sondeo |
 | `PUT/GET /blobs/{notebook}/{blob}` | Adjuntos e instantáneas (subida directa al almacén con URL firmada cuando es S3) |
@@ -598,7 +710,7 @@ CREATE TABLE entitlements (account_id TEXT, source TEXT,          -- 'stripe' | 
 ← batch { notebook, seq, batch }            (de otros dispositivos)
 ← need_snapshot { notebook, doc_key, upto }
 → presence { notebook, sealed }             ← presence { notebook, from, sealed }   (no se guarda)
-← keys_changed { notebook, epoch } | member_changed | device_request { ... }
+← keys_changed { notebook, epoch } | member_changed | passkey_added
 ↔ ping / pong
 ```
 
@@ -645,8 +757,10 @@ Dos modos, como pide la #60:
 
 ### 7.7 Copias en Folio Cloud
 
-- El cliente sube el `.foliobackup` que ya genera (`crates/store/src/backup.rs`). Si la libreta no tiene contraseña, se cifra
-  antes con una clave de copia derivada de la AK, para que en la nube siempre esté cifrado.
+- El cliente sube el `.foliobackup` que ya genera (`crates/store/src/backup.rs`).
+  - Si la libreta tiene contraseña, la copia ya va cifrada con ella.
+  - Si no la tiene, se cifra con su NK, como el resto de su sincronización: en el servidor, pero no de extremo a extremo
+    (6.4).
 - **Inmutables durante la retención:** el servidor no ofrece borrar antes de `locked_until`. Además, el *bucket* usa bloqueo
   de objetos (S3 Object Lock en modo *governance* / *compliance*, o lo equivalente del proveedor), y ni con la API se borra
   antes.
@@ -679,10 +793,22 @@ Dos modos, como pide la #60:
 - **Secretos del servidor:**
   - Clave del webhook de pago y credenciales del almacén, en el gestor del proveedor.
   - Nunca en el repositorio, que es público.
-- **Dominio:** `api.folio.com.es` es el del servidor antiguo. Propuesta: uno nuevo (`cloud.folio.com.es`) para no romper a
-  quien siga con la app antigua mientras exista. **[decide el dueño]**
-- **Alojarlo uno mismo:** el binario es el mismo. El repositorio es propietario con el código visible, así que dejar a
-  terceros alojarlo es una decisión de licencia. **[decide el dueño]**
+- **Dominio: `api.folio.com.es`** (decidido por el dueño). La app antigua está retirada y sus suscripciones canceladas, así que
+  el servidor nuevo ocupa ese nombre cuando se estrene. Hasta entonces, las pruebas van en `beta`/`dev` en subdominios.
+- **Autoalojable** (decidido por el dueño el 2026-12-20):
+  - **Particulares y familias:** gratis. El mismo binario y la misma imagen, con un `docker-compose.yml` de ejemplo y una guía
+    (`docs/AUTOALOJAR.md`, cuando toque).
+  - **Empresas:** necesitan una **licencia de pago** para alojarlo ellas.
+  - Cómo se nota en el binario (propuesta):
+    - sin licencia, el servidor funciona en «modo personal», con hasta N cuentas (por ejemplo, las de una familia) y sin
+      libretas de equipo;
+    - con un fichero de licencia **firmado con una clave del dueño** (como las actualizaciones, verificado con la parte
+      pública), se activan Teams y más cuentas.
+
+    El código es visible, así que esto no impide a quien quiera saltárselo. La protección real es la licencia (texto legal,
+    que pone el dueño). **[decide el dueño: cuántas cuentas sin licencia y qué dice la licencia]**
+  - La app deja elegir el servidor en Ajustes › Folio Cloud («Servidor propio: dirección»). Por defecto, el de Folio.
+  - Los pagos no existen en un servidor propio. Los planes los pone quien aloja, con `folio-cloud admin account grant`.
 
 ---
 
@@ -691,16 +817,21 @@ Dos modos, como pide la #60:
 ### 8.1 Escritorio (lo primero)
 
 - **Ajustes › Folio Cloud.** Sustituye el «Próximamente» del primer uso y de Ajustes. Contiene:
-  - entrar con passkey;
+  - entrar con correo y passkey;
+  - servidor: el de Folio o uno propio (7.9);
   - plan y espacio;
-  - dispositivos (con «Quitar»);
-  - clave de recuperación;
+  - passkeys y dispositivos (con «Quitar»);
   - «Sincronizar con la libreta bloqueada»;
   - copias en la nube;
   - lo publicado;
   - privacidad (descargar mis datos, borrar cuenta).
 - **Por libreta:** «Sincronizar esta libreta», un interruptor con la marca «Solo esta libreta». Se guarda en
-  `settings.notebook`, como los demás ajustes por libreta.
+  `settings.notebook`, como los demás ajustes por libreta. En una libreta sin contraseña, al activarlo, el aviso de 6.1 y
+  «Poner contraseña».
+- **Libretas de la cuenta en un dispositivo nuevo:**
+  - tras entrar, una lista «En Folio Cloud» con las libretas de la cuenta y las compartidas;
+  - abrir una con contraseña pide su contraseña (o la clave de recuperación);
+  - se baja y queda como una libreta local más.
 - **Barra de estado:** el indicador de sincronización en su sitio fijo, con una hoja de estado por libreta y los conflictos.
 - **Compartir** (en la cabecera de página o en el menú de la libreta):
   - miembros con su rol;
@@ -714,14 +845,16 @@ Dos modos, como pide la #60:
 - **Primer uso:** el paso de Folio Cloud se queda en «Ahora no» por defecto. No se empuja a crear cuenta.
 - Todo con sus textos en `crates/i18n` (es y en) y sus animaciones (entrada, salida, cambios de estado), como cualquier
   pantalla nueva.
-- Mockup antes de construir: `crates/ui/mockup/cloud/` (cuenta, dispositivos y QR, compartir, conflicto, estado).
+- Mockup antes de construir: `crates/ui/mockup/cloud/` (entrar, libretas en la nube, compartir, conflicto, estado).
 
 ### 8.2 Web
 
 - Lo que dice `PLAN_WEB_MOVIL.md`: Folio de escritorio en el navegador (GPUI en wasm si el spike sale bien).
-- **La web es un dispositivo más.** Entra con passkey, recibe la AK por QR o por PRF, y guarda su copia local en OPFS (cifrada
-  con su propia DEK).
-- **Modo «ordenador ajeno»:** no guarda nada al cerrar la pestaña y pide QR cada vez.
+- **La web es un dispositivo más.**
+  - Entra con correo y passkey.
+  - Abre cada libreta con su contraseña.
+  - Guarda su copia local en OPFS, cifrada con su propia DEK.
+- **Modo «ordenador ajeno»:** no guarda nada al cerrar la pestaña y pide la contraseña de cada libreta cada vez.
 - La web estática (HTML, wasm) se sirve desde un CDN o desde el mismo `folio-cloud`. El servidor solo da la API.
 - Lo que la web no puede hacer está en `PLAN_WEB_MOVIL.md`: reuniones con audio del sistema, motor local de Quill pesado, etc.
 
@@ -739,7 +872,8 @@ Dos modos, como pide la #60:
   - Encaja con `BGTaskScheduler` (iOS) y `WorkManager` (Android).
 - **Adjuntos en el móvil:** se bajan cuando se abren, salvo «Bajar todo» o «Solo con wifi».
 - **Espacio:** el móvil puede tener solo algunas libretas.
-- **Entrar:** con la passkey del sistema, y la AK por QR desde el PC o con la clave de recuperación.
+- **Entrar:** correo y passkey del sistema (Credential Manager en Android, `ASAuthorization` en iOS). Luego, la contraseña de
+  cada libreta cifrada que se quiera tener en el teléfono.
 - **Cobro en el móvil:** ver la sección 9.4.
 
 ---
@@ -760,16 +894,25 @@ Basado en `docs/INVESTIGACION_PAGOS.md`.
 - Descuento a estudiantes del 40 % (Obsidian) o el 50 % (Anytype); la app antigua tenía un plan Estudiante.
 - Familia: Craft y la app antigua.
 
-### 9.2 Propuesta para Folio **[decide el dueño: nombres, cifras y qué entra en cada uno]**
+### 9.2 Planes (decidido por el dueño el 2026-12-20: Personal, Estudiante, Familiar y Teams)
+
+Qué entra en cada uno es una propuesta. Las cifras de espacio son las de la app antigua como punto de partida.
 
 | Plan | Para quién | Qué incluye (propuesta) |
 |---|---|---|
-| **Folio** (sin cuenta) | Todos | La app entera, con Quill local y reuniones. Sincronización P2P en la red local cuando exista. Copias a carpeta |
-| **Cloud gratis** | Quien tenga cuenta | Sincronización cifrada entre sus dispositivos con poco espacio (la app antigua daba 500 MiB). Historial de la nube corto. Sin publicar |
-| **Cloud personal** | Una persona | Más espacio (la app antigua, 5 GiB, ampliable), historial de la nube largo, copias en Folio Cloud con retención, publicar en la web, libretas compartidas con otros (ellos con su cuenta) |
-| **Cloud equipos** | Trabajo y clase | Por **editor**; lectores gratis. Libretas de equipo con un dueño (la organización), roles, rotación de claves, espacio por editor |
-| **Tinta** (complemento) | Quien quiera Quill en la nube sin poner su clave | Gotas al mes con el plan personal y tinteros que no caducan, como antes. Es lo único que procesa texto en claro (lo que el usuario envía a la IA), y va en un servicio aparte (9.5) |
-| Estudiante / Familia | | Descuento sobre el personal; familia con varias cuentas. Se puede dejar para después |
+| **Folio** (sin cuenta) | Todos | La app entera, con Quill local y reuniones. Copias a carpeta. Sincronización P2P en la red local cuando exista |
+| **Personal** | Una persona | Sincronización entre sus dispositivos, copias en Folio Cloud con retención, historial de la nube, publicar en la web, compartir libretas con otras cuentas. Espacio de partida: el de pago antiguo (5 GiB), ampliable |
+| **Estudiante** | Quien demuestre estudiar | Lo del Personal con descuento o más espacio (la app antigua daba 15 GiB; Obsidian rebaja un 40 %, Anytype un 50 %). Verificación por correo de la universidad, como la app antigua (dominios académicos, enlace de 24 h, cuatro años) |
+| **Familiar** | Hasta N cuentas de una casa | Lo del Personal para cada miembro, con espacio compartido o por persona; invitar por correo y salir de la familia, como antes |
+| **Teams** | Trabajo y clase | Por **editor**; lectores gratis. Libretas de equipo con un dueño (la organización), roles dueño/editor/lector, rotación de claves al quitar a alguien, espacio por editor. También es la licencia que necesitan las empresas para autoalojar (7.9) |
+| **Tinta** (complemento) | Quien quiera Quill en la nube sin poner su clave | Gotas al mes con los planes de pago y tinteros que no caducan, como antes. Es lo único que procesa texto en claro (lo que el usuario envía a la IA), y va en un servicio aparte (9.5). Más adelante |
+
+Abierto **[decide el dueño]**:
+- ¿Hay un nivel gratuito con poco espacio? La app antigua daba 500 MiB, y Anytype y Notion tienen uno. Sin él, la cuenta
+  gratuita solo serviría para recibir libretas compartidas como lector.
+- ¿«Estudiante familiar» son dos planes o uno?
+- ¿Cuántas cuentas en Familiar?
+- Precios.
 
 Reglas:
 - **Nada de lo que hay en la app se bloquea por plan.** El plan cambia el espacio, el historial de la nube, las copias,
@@ -791,7 +934,24 @@ Reglas:
   cliente pregunta su plan a `folio-cloud`, nunca al proveedor.
 - Cambiar de proveedor de pago solo toca el adaptador de su webhook.
 
-### 9.4 Cobro en el móvil
+### 9.4 Móvil: no se vende nada (decidido por el dueño el 2026-12-20)
+
+«Para no quitar el porcentaje»:
+- en el teléfono no se puede pagar ni gestionar la suscripción;
+- se entra con la cuenta de Folio y se tiene lo que se pagó en la web o en el PC;
+- en la app solo se ve el estado («Folio Cloud Personal, activo»), sin precios, sin botones de comprar, sin enlaces a la web
+  de pago y sin «Gestionar suscripción».
+
+Encaja con las reglas leídas abajo. Lo más parecido es 3.1.3(f): app gratuita que acompaña a un servicio en la nube, sin
+comprar dentro ni invitar a comprar fuera. Riesgos y cómo se cubren:
+- **Si Apple decide que no es «almacenamiento en la nube»** y pide compra integrada (3.1.3(b)), la revisión lo dirá.
+  Entonces el dueño elige entre añadir compra integrada (la tabla `entitlements` ya admite `apple | google`) o seguir sin
+  publicar en la App Store. No se toma esa decisión antes de que pase.
+- **Crear cuenta desde el móvil:** si la app deja crear cuenta, Apple exige poder borrarla desde la app (guía 5.1.1(v)). Se
+  ofrece «Borrar cuenta» en el móvil, que es la misma acción de la web, con los 30 días de gracia.
+- En Android no hay ese problema para una app que no vende nada.
+
+Notas de partida (lo que se leyó para la investigación):
 
 Reglas de Apple leídas hoy (detalle en la investigación):
 - Para desbloquear funciones dentro de la app, compra integrada (3.1.1).
@@ -804,19 +964,7 @@ Reglas de Apple leídas hoy (detalle en la investigación):
 En Google Play, el acuerdo con Epic de 2026 abre la facturación externa en EE. UU., Reino Unido y el EEE. Está sin confirmar
 en fuentes oficiales.
 
-Propuesta por etapas:
-1. **Primera versión móvil:**
-   - La app no vende nada.
-   - Se entra con la cuenta y se usa el plan que se tenga.
-   - Sin precios ni botones de comprar (en EE. UU., como mucho, un enlace).
-   - Se presenta a revisión como compañera de un servicio en la nube (3.1.3(f)). Si Apple no lo acepta, se pasa al paso 2.
-2. **Después:**
-   - Compra integrada (StoreKit 2 y Google Play Billing) con los mismos planes, al precio que fije el dueño (las tiendas se
-     quedan una parte).
-   - El servidor recibe App Store Server Notifications v2 y las notificaciones en tiempo real de Google, y apunta el derecho
-     con `source = apple | google`.
-   - Así lo hace Anytype: Stripe en escritorio y las tiendas en el móvil.
-3. El plan es de la cuenta, compre donde compre. Si alguien paga en dos sitios, se le avisa.
+El plan es de la cuenta: `folio-cloud` lo sabe y cada app lo pregunta allí.
 
 ### 9.5 IA en la nube («tinta») aparte
 
@@ -839,14 +987,15 @@ interfaz.
 | **C0** | Decisiones del dueño (sección 13) y spike de CRDT con informe | Informe con números de los tres candidatos; elección firmada en la #59 | No |
 | **C1** | Base local de la #59: documentos CRDT al lado de SQLite, HLC, actor, miembros y roles, choques de sentido; migración con copia previa | Pruebas de la #59 (mismo párrafo, borrar contra editar, permisos) y aleatorias de convergencia; la app funciona igual; libretas antiguas migran | No |
 | **C2** | `folio-sync` + `folio-cloud` mínimo: lotes sellados y firmados, WebSocket, cursor, instantáneas, adjuntos; cuenta de desarrollo sin passkey (solo debug) | Prueba de integración en CI: dos clientes contra el servidor real editan, se cortan y convergen; prueba de carga con medición de memoria | No (solo con variable de entorno de prueba) |
-| **C3** | Cuenta con passkey (navegador del sistema), dispositivos por QR, clave de recuperación, sincronizar las libretas propias entre escritorios, indicador y conflictos | El dueño sincroniza dos PC (o PC y portátil) con libretas de prueba; Linux y macOS «probado en CI» con el servidor de prueba | Sí: **beta de Folio Cloud en escritorio** |
+| **C3** | Cuenta con correo y passkey (navegador del sistema), libretas en la nube con su contraseña, sincronizar las libretas propias entre escritorios, indicador y conflictos | El dueño sincroniza dos PC (o PC y portátil) con libretas de prueba; Linux y macOS «probado en CI» con el servidor de prueba | Sí: **beta de Folio Cloud en escritorio** |
 | **C4** | Copias en Folio Cloud con retención inmutable y restaurar | Simulacro en CI y a mano: copia → restaurar → igual | Sí |
 | **C5** | Web (según `PLAN_WEB_MOVIL.md`) como un dispositivo más | Editar en la web y verlo en escritorio al momento | Sí |
 | **C6** | Móvil (Android primero o iOS primero, **[decide el dueño]**) con avisos sin contenido | Editar en el teléfono sin conexión, reconectar, converge | Sí |
 | **C7** | Equipos: invitar, roles, quitar con rotación, presencia y cursores | Tres cuentas de prueba: un lector no puede editar ni con un cliente modificado (se rechaza en los demás) | Sí |
 | **C8** | Publicar: copia pública y enlace privado | Publicar, ver sin cuenta, despublicar | Sí |
 | **C9** | Planes y pagos (escritorio y web; luego tiendas) | Compra de prueba en modo test del proveedor; webhook cambia el plan | Sí |
-| **Después** | Tinta y Quill Cloud; P2P en red local; familia y estudiante | | |
+| **C10** | Autoalojar: imagen, guía y licencia firmada para empresas | Un servidor propio en la CI con la app apuntando a él | Sí |
+| **Después** | Tinta y Quill Cloud; P2P en red local | | |
 
 Notas:
 - **C1 se puede empezar ya** y no depende de ninguna decisión de servidor. Es lo que pide la #59.
@@ -860,13 +1009,12 @@ Notas:
 
 ## 11. Quien ya usaba Folio Cloud con la app antigua
 
-- La app antigua seguirá hablando con `api.folio.com.es` mientras el dueño la mantenga.
+- La app antigua está retirada (dueño, 2026-12-20): todo el mundo avisado y las suscripciones canceladas. El servidor nuevo
+  ocupará `api.folio.com.es`.
 - Sus libretas están también en local (`%APPDATA%\Folio` en Windows). El importador de Folio anterior ya las abre, también las
-  cifradas. Con eso no hace falta tocar la nube antigua para migrar.
-- **Opción extra** **[decide el dueño]**: un importador que entre en la cuenta antigua (correo y contraseña, una sola vez) y
-  baje sus paquetes cifrados para quien ya no tenga el PC antiguo.
-- Planes de pago antiguos: el dueño decide si se respetan en Folio Cloud nuevo (por ejemplo, el mismo tiempo pagado) y cuándo
-  se apaga el servidor Spring.
+  cifradas. No hace falta tocar la nube antigua para migrar.
+- **Opción extra** **[decide el dueño]**: un importador para quien solo tenga su libreta en la nube antigua y ya no tenga el
+  PC. Solo tiene sentido mientras el servidor Spring siga encendido.
 - La app nueva no escribe nunca en `%APPDATA%\Folio` (regla del proyecto).
 
 ---
@@ -877,37 +1025,34 @@ Notas:
 |---|---|
 | El cambio a CRDT en el almacén rompe algo del editor o de la búsqueda | SQLite sigue como vista; migración con copia previa; pruebas que comparan la vista con el CRDT tras cada cambio |
 | El CRDT crece sin control | Instantáneas poco profundas y compactación (7.4); medir en el spike |
-| Errores de criptografía | Construcciones estándar, crates conocidos, revisión externa antes de la beta abierta, pruebas con vectores |
-| Perder la clave = perder la libreta en la nube | Clave de recuperación obligatoria con aviso serio (como en el primer uso); la copia local sigue en cada dispositivo |
-| Passkeys desiguales entre sistemas | Escritorio por el navegador del sistema (RFC 8252); PRF solo como comodidad |
-| Apple rechaza la app móvil sin compra integrada | Etapa 2 de 9.4 preparada en el servidor desde el principio (`entitlements` por fuente) |
+| Errores de criptografía (sin revisión externa) | Construcciones estándar, crates conocidos, diseño público, vectores de prueba y *fuzzing*, nada hecho a mano |
+| Perder la contraseña y la clave de recuperación = perder la libreta en la nube | Aviso serio al crear la clave (como en el primer uso); la copia local sigue en cada dispositivo |
+| Fuerza bruta de contraseñas débiles si roban el servidor | Argon2id fuerte, aviso de contraseña corta al activar la nube, clave de recuperación de 152 bits |
+| Quien controla el correo entra en la cuenta | Recuperación por correo con aviso a todos los dispositivos; las libretas con contraseña siguen cerradas (6.2) |
+| Las libretas sin contraseña las podría leer Folio Cloud | Se dice al activar la sincronización y se ofrece poner contraseña (6.1) |
+| Passkeys desiguales entre sistemas | Escritorio por el navegador del sistema (RFC 8252); recuperación por correo |
+| Apple pide compra integrada | Se decide si pasa; el servidor ya admite derechos de `apple`/`google` (9.4) |
 | Avisos móviles dependen de Apple y Google | Solo despiertan; sin avisos, sincroniza al abrir |
 | Un solo servidor es un punto único | Local primero: si cae, nadie pierde nada; Litestream para levantar otro en minutos |
 | Costes de almacenamiento | Cuotas por plan, relleno moderado, compactación, adjuntos deduplicados por libreta |
 | Metadatos (quién comparte con quién) | Se dicen en la política de privacidad; correo opcional; sin analíticas |
-| Licencia y alojar uno mismo | Decisión del dueño antes de publicar la imagen |
+| Empresas que autoalojan sin licencia | Licencia firmada para Teams y más cuentas (7.9); la protección real es el texto legal |
 
 ---
 
 ## 13. Preguntas para el dueño
 
-1. **Servidor nuevo en Rust** en vez de adaptar el Spring: ¿de acuerdo? Afecta a la opción «a/b» de `PLAN_WEB_MOVIL.md`.
-2. **CRDT también para la estructura** (árbol, lista de bloques) con una capa de choques de sentido, o el modelo literal de la
-   #59 (CRDT solo para el texto y un registro propio para lo demás). Se propone decidirlo con el spike de C0.
-3. **Sincronizar con la libreta bloqueada:** ¿se ofrece (apagado por defecto) como hacía la app antigua?
-4. **¿Se sincronizan las conversaciones y la memoria de Quill?** Propuesta:
-   - la memoria, sí, porque es de la libreta y va cifrada;
-   - los chats, opcional;
-   - el índice, nunca (se rehace).
-5. **Relleno de tamaños** en los lotes (un poco más de espacio a cambio de menos metadatos): ¿sí?
-6. **Dominio** del servidor nuevo y qué pasa con `api.folio.com.es` y quien paga en la app antigua.
-7. **Alojarlo uno mismo:** ¿se permite a terceros (empresas) con la licencia actual?
-8. **Planes:** nombres y qué entra en cada uno.
-   - ¿Sincronización gratuita con poco espacio, como Anytype y como la app antigua?
-   - ¿Publicar dentro del plan personal (como Notion) o aparte por sitio (como Obsidian)?
-9. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA) o un vendedor legal (Paddle, Lemon Squeezy). Mejor
-   con su gestoría.
-10. **Móvil:** ¿se empieza sin vender en la app (y compra integrada después) o con compra integrada desde el principio? ¿Android
-    o iOS primero?
-11. **Revisión externa de la criptografía** antes de la beta abierta: ¿hay presupuesto?
-12. **La conversación con Muse:** si de ahí salió algo que no está en las issues #59 y #60, añadirlo aquí.
+Las del primer borrador ya están contestadas (ver «Decisiones del dueño»). Quedan:
+
+1. **Recuperar el acceso por correo** cuando no hay ninguna passkey a mano (6.2): ¿se permite (más cómodo; el correo pasa a
+   ser la llave de la cuenta) o solo con otra passkey (más seguro, pero si se pierden todas, se pierde la cuenta)?
+2. **Nivel gratuito:** ¿hay sincronización gratis con poco espacio, como la app antigua (500 MiB)?
+3. **Planes:** ¿«Estudiante familiar» son dos planes o uno? ¿Cuántas cuentas en Familiar? Precios.
+4. **Autoalojar sin licencia:** ¿cuántas cuentas como máximo en «modo personal»? El texto de la licencia para empresas lo pone
+   el dueño.
+5. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
+   Squeezy). Mejor con su gestoría.
+6. **Audio de las reuniones en la nube:** ¿se sube (pesa mucho) o se queda solo en el dispositivo que grabó? Propuesta: apagado
+   por defecto, con un interruptor.
+7. **Móvil:** ¿Android o iOS primero?
+8. **La conversación con Muse:** si salió algo que no está en las issues #59 y #60, añadirlo aquí.
