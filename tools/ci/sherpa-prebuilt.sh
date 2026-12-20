@@ -4,12 +4,16 @@
 #
 # Why: sherpa-onnx-sys downloads its prebuilt libraries into `<first ancestor of OUT_DIR named "target">/
 # sherpa-onnx-prebuilt`, which for `--target-dir target/worker` is `target/sherpa-onnx-prebuilt`, outside the
-# worker's target dir. Swatinem/rust-cache does not keep that folder (nor the shared libraries the script copies
-# into the profile dir), but it does keep the script's recorded output, and the script only reruns when
-# SHERPA_ONNX_LIB_DIR, SHERPA_ONNX_ARCHIVE_DIR or DOCS_RS change. A restored cache (above all a partial one, from
-# a restore-key) then links against a folder that does not exist: «unable to find library -lsherpa-onnx-c-api».
-# `cargo clean -p sherpa-onnx-sys` drops the recorded output, so the script downloads them again; with the
-# libraries in place nothing is cleaned and nothing is downloaded.
+# worker's target dir. Swatinem/rust-cache keeps that folder's directories but deletes every file in it (its
+# cleanTargetDir walks into any folder that is not a profile), so a restored cache has
+# `sherpa-onnx-v<ver>-<platform>/lib/` empty, without the archive. It also drops the shared libraries the script
+# copies into the profile dir, but keeps the script's recorded output, and the script only reruns when
+# SHERPA_ONNX_LIB_DIR, SHERPA_ONNX_ARCHIVE_DIR or DOCS_RS change: the link fails with «unable to find library
+# -lsherpa-onnx-c-api» (Linux, shared) or «could not find native static library `sherpa-onnx-c-api`» (macOS,
+# static, once its rlib is rebuilt).
+# Two things are needed (issue #68): remove the emptied folder, because the script reuses any existing `lib/`
+# folder without looking inside and would not download again, and `cargo clean -p sherpa-onnx-sys`, which drops
+# the recorded output so the script runs. With the libraries in place nothing is cleaned and nothing is downloaded.
 #
 # Usage: tools/ci/sherpa-prebuilt.sh <worker target dir>      (release profile; from the repository root)
 set -eu
@@ -44,6 +48,7 @@ fi
 if [ "$ok" = yes ]; then
   echo "sherpa-prebuilt: sherpa-onnx $VER libraries in place under $ROOT/sherpa-onnx-prebuilt"
 else
-  echo "sherpa-prebuilt: sherpa-onnx $VER libraries missing; its build script will run again"
+  echo "sherpa-prebuilt: sherpa-onnx $VER libraries missing; its build script will download them again"
+  rm -rf "$ROOT"/sherpa-onnx-prebuilt/sherpa-onnx-v"$VER"-*
   cargo clean --release -p sherpa-onnx-sys --manifest-path "$MANIFEST" --target-dir "$TD"
 fi
