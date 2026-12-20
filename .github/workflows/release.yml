@@ -3,7 +3,8 @@ name: Release
 # Builds the installers (Windows setup made by folio-setup, macOS dmg, Linux AppImage), checks that each one installs and
 # starts on its runner, and publishes them as a GitHub release. Run by hand: Actions > Release > Run
 # workflow. "nightly" replaces the release tagged `nightly`; "beta" and "stable" create v<version> (beta as
-# a pre-release). Pushes to cloud/** build and check the installers as run artifacts, never published.
+# a pre-release). Only master publishes: pushes to cloud/** and runs by hand on any other branch build and
+# check the installers as run artifacts, never published (a way to try a change to this file first).
 #
 # macOS runners are scarce (few at a time on the free plan, and CI wants them too), so:
 #   - Pushes to cloud/** build the macOS installer only when the commit message says [instalador-mac];
@@ -640,7 +641,7 @@ jobs:
   # windows's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-windows:
     needs: [meta, windows]
-    if: ${{ !cancelled() && github.event_name != 'push' && needs.windows.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -670,7 +671,7 @@ jobs:
   # linux's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-linux:
     needs: [meta, linux]
-    if: ${{ !cancelled() && github.event_name != 'push' && needs.linux.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -700,7 +701,7 @@ jobs:
   # macos's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-macos:
     needs: [meta, macos]
-    if: ${{ !cancelled() && github.event_name != 'push' && needs.macos.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
