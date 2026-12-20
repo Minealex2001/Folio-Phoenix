@@ -154,7 +154,12 @@ pub struct TurnResult {
 /// is only when the interface is English; otherwise a short line in the interface language (the model explains the
 /// failure in its answer, in the user's language).
 fn error_message(content: &str) -> String {
-    let detail = serde_json::from_str::<Value>(content).ok().and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string));
+    let v = serde_json::from_str::<Value>(content).ok();
+    // a tool may give the user's reason in the interface language (`user`)
+    if let Some(user) = v.as_ref().and_then(|v| v.get("user")).and_then(Value::as_str).filter(|u| !u.trim().is_empty()) {
+        return user.to_string();
+    }
+    let detail = v.and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string));
     match detail {
         Some(d) if folio_i18n::lang() == folio_i18n::Lang::En => d,
         _ => folio_i18n::tr!("quillcore-errors-failed-generic"),

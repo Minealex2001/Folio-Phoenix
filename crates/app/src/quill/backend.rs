@@ -133,6 +133,20 @@ fn make_provider_uncounted(setup: &ProviderSetup, engine: &EngineHandle, cancel:
     if kind == ProviderKind::Embedded {
         return engine.chat_provider(&setup.model, super::context::context_tokens(setup) as u32, cancel, step);
     }
+    remote_provider(setup)
+}
+
+/// The provider of a connection that is not Folio's engine nor the fake one (blocking: reads the keyring), with its
+/// use counted. For a request outside a question, like «Comprobar de nuevo» of Gemini's search in Ajustes.
+pub fn counted_remote_provider(setup: &ProviderSetup) -> Result<Box<dyn ChatProvider>, LlmError> {
+    if matches!(setup.kind, ProviderKind::Embedded | ProviderKind::Fake) || setup.model.trim().is_empty() {
+        return Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-backend-no-model")).with_detail("not a remote connection with a model"));
+    }
+    remote_provider(setup).map(|p| super::usage::Counting::wrap(p, &setup.key.id, &setup.base_url))
+}
+
+fn remote_provider(setup: &ProviderSetup) -> Result<Box<dyn ChatProvider>, LlmError> {
+    let kind = setup.kind;
     let mut cfg = ProviderConfig { kind, base_url: test_wire_url(&setup.base_url), model: setup.model.clone(), api_key: None, timeout: timeout_for(kind) };
     if kind.needs_key() {
         match super::keys::load(&setup.key) {

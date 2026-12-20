@@ -244,6 +244,9 @@ Decidido por el dueño (2026-12-10):
   sin direcciones locales, artículo a Markdown, búsqueda, catálogos de buscadores). Solo buscadores con API oficial y la
   clave del usuario; nunca leer páginas de resultados de Google, Bing… «Buscar en …» abre el navegador con el buscador
   elegido en Ajustes › General o en el primer uso (sin preseleccionar). «Guardar como página»: `web_save.rs`.
+  «Búsqueda básica» sin clave (dueño, 2026-12-20): Wikipedia (API de MediaWiki) y Marginalia (su API con la clave
+  compartida `public`, CC-BY-NC-SA y límite común que a menudo se agota; el dueño lo sabe y la eligió). Con Gemini, la
+  búsqueda de Google es la herramienta `web_search` (solo con facturación; un 429 de cuota se explica y bloquea la opción).
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 
