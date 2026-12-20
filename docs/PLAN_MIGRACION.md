@@ -648,6 +648,13 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 - **Orden de las integraciones** de la fase 7.
 - **Editor visual en vivo, paquetes visuales y widgets de Home:** si se mantienen tal cual, se rediseñan o se descartan una vez exista el sistema de diseño propio.
 - **Cliente web:** si habrá algún día un cliente web de Folio.
+- **Web, Android e iOS** (2026-12-20): maquetas (`crates/ui/mockup/web/`, `crates/ui/mockup/movil/`) y plan en
+  `docs/PLAN_WEB_MOVIL.md`, pendientes de que el dueño decida. Propuesta: sincronización primero; web con GPUI en el
+  navegador si la prueba sale bien; móvil con interfaz nativa sobre el núcleo de Rust.
+- **Folio Cloud** (2026-12-20): plan en `docs/PLAN_FOLIO_CLOUD.md` e investigación de pagos en `docs/INVESTIGACION_PAGOS.md`.
+  Decidido por el dueño el mismo día (lista al principio del plan): servidor nuevo en Rust en `api.folio.com.es`, CRDT
+  también para la estructura, correo + passkey sin QR, todo de extremo a extremo (también sin contraseña), planes Personal/Estudiante/Familiar/Teams, sin pagos en el móvil,
+  autoalojable (empresas con licencia). Fases C0–C10, con la base de la issue #59 primero; preguntas abiertas al final.
 
 ## Decisiones del 2026-12-10 (tarde): Kanban y vista de grafo
 

@@ -130,6 +130,21 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
   en curso (tira de pestañas), presencia y compartir, cuenta, sincronización y avisos (barra de estado),
   integraciones (pestaña Apps).
+- **Web y móvil** (2026-12-20): plan y preguntas abiertas en `docs/PLAN_WEB_MOVIL.md`; la sincronización va antes que ninguna
+  de las dos. Web (`crates/ui/mockup/web/`): es Folio de escritorio en el navegador, con más o menos funciones. Móvil: el dueño
+  eligió la segunda versión (`crates/ui/mockup/movil/index.html`): las cuatro secciones arriba y deslizables, árbol y panel de
+  página como cajones, barra inferior de herramientas configurable (Árbol, Buscar, «+», Pestañas, Quill), paleta al tirar hacia
+  abajo, barra del editor según el bloque. La primera (`v1.html`, cinco pestañas abajo) está descartada.
+- **Folio Cloud** (2026-12-20; plan en `docs/PLAN_FOLIO_CLOUD.md`, pagos en `docs/INVESTIGACION_PAGOS.md`). Decidido por el dueño:
+  servidor nuevo en Rust (`folio-cloud`, SQLite, ligero) en `api.folio.com.es`; CRDT también para la estructura (base de la
+  issue #59 primero); cuenta con **correo + passkey, sin QR**; **todo de extremo a extremo**, también las libretas sin
+  contraseña: clave de cuenta que abren la passkey (PRF), la contraseña de cifrado (OPAQUE, obligatoria al crear la cuenta), la clave de recuperación o un
+  dispositivo con sesión (código + PAKE); el correo devuelve la cuenta, no las claves; las libretas con contraseña piden además
+  la suya. El servidor nunca guarda una clave con la que pueda abrir nada. Se sincronizan
+  memoria, chats e índice de Quill (el audio de reuniones solo si se activa); relleno de tamaños; sincronizar con la libreta
+  bloqueada (opcional). Sin passkeys: código al correo o desde un dispositivo con sesión. Planes Gratis, Personal, Estudiante,
+  Familiar (6 cuentas) y Teams; **en el móvil no se paga ni se gestiona la suscripción**; Android primero. Autoalojable gratis
+  para particulares y familias (6 cuentas como máximo); las empresas, con licencia. Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
 - Imágenes de referencia iniciales: los PNG «Folio 2.0…» y «Panel Folio 2.0…» en `E:\Repositories\Folio\`.
 - La razón de la reescritura es que la app Flutter «no tenía alma»: el aspecto y el tacto importan.
 
