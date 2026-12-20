@@ -66,6 +66,9 @@ Son los mismos que en escritorio, aplicados aquí:
 Sin sincronización, Folio en el teléfono o en la web es otra libreta suelta, y no es lo que pide el dueño. Por eso **la
 sincronización va antes que cualquier interfaz nueva**. También sirve en escritorio, para tener la misma libreta en dos PC.
 
+> **2026-12-20:** el detalle está ya en `docs/PLAN_FOLIO_CLOUD.md`, con el servidor (se propone un relevo nuevo en Rust, opción
+> «b»), el cifrado, las fases y los pagos. Lo que sigue es el resumen de partida.
+
 Propuesta (se detalla en su propio documento antes de escribir código):
 
 - **Motor en Rust** (crate `folio-sync`), compartido por las cinco plataformas.

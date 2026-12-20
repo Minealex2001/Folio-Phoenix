@@ -135,6 +135,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   eligió la segunda versión (`crates/ui/mockup/movil/index.html`): las cuatro secciones arriba y deslizables, árbol y panel de
   página como cajones, barra inferior de herramientas configurable (Árbol, Buscar, «+», Pestañas, Quill), paleta al tirar hacia
   abajo, barra del editor según el bloque. La primera (`v1.html`, cinco pestañas abajo) está descartada.
+- **Folio Cloud** (2026-12-20, propuesta sin decidir): `docs/PLAN_FOLIO_CLOUD.md` (relevo `folio-cloud` en Rust con SQLite, cifrado de
+  extremo a extremo por libreta, passkeys, base de la issue #59 primero) y `docs/INVESTIGACION_PAGOS.md` (cómo cobran Notion, Obsidian…).
 - Imágenes de referencia iniciales: los PNG «Folio 2.0…» y «Panel Folio 2.0…» en `E:\Repositories\Folio\`.
 - La razón de la reescritura es que la app Flutter «no tenía alma»: el aspecto y el tacto importan.
 

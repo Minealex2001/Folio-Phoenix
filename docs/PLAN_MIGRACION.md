@@ -651,6 +651,9 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 - **Web, Android e iOS** (2026-12-20): maquetas (`crates/ui/mockup/web/`, `crates/ui/mockup/movil/`) y plan en
   `docs/PLAN_WEB_MOVIL.md`, pendientes de que el dueño decida. Propuesta: sincronización primero; web con GPUI en el
   navegador si la prueba sale bien; móvil con interfaz nativa sobre el núcleo de Rust.
+- **Folio Cloud** (2026-12-20): plan en `docs/PLAN_FOLIO_CLOUD.md` (relevo nuevo en Rust con SQLite en vez de adaptar el
+  servidor Spring, cifrado de extremo a extremo, passkeys, fases C0–C9 con la base de la issue #59 primero) e investigación de
+  pagos en `docs/INVESTIGACION_PAGOS.md`. Preguntas abiertas al final del plan.
 
 ## Decisiones del 2026-12-10 (tarde): Kanban y vista de grafo
 
