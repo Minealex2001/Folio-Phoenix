@@ -39,7 +39,7 @@ fn status_error(s: KeyCredentialStatus) -> QuickError {
         KeyCredentialStatus::UserCanceled | KeyCredentialStatus::UserPrefersPassword => QuickError::Cancelled,
         KeyCredentialStatus::NotFound => QuickError::Missing,
         KeyCredentialStatus::SecurityDeviceLocked => QuickError::Unavailable(crate::wording::quick_hello_locked().into()),
-        other => QuickError::Failed(folio_i18n::tr!("data-security-quick-hello-status", error = crate::wording::quick_hello_error().as_str(), status = other.0 as i64)),
+        other => QuickError::Failed(folio_i18n::tr!("data-security-quick-hello-status", error = crate::wording::quick_hello_error(), status = other.0 as i64)),
     }
 }
 
