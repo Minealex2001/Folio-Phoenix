@@ -54,5 +54,3 @@ quillcore-tools-accent-blue = Blue
 quillcore-tools-accent-violet = Violet
 quillcore-tools-font-serif = Serif
 quillcore-tools-font-sans = Sans serif
-quillcore-tools-refused-once = The user did not allow this change ({ $action }). Do not try it again in this turn; tell them what you wanted to do.
-quillcore-tools-refused-never = The user does not allow Quill to “{ $action }”. Do not try it; if needed, tell them they can change it in Settings › Quill › Permissions.

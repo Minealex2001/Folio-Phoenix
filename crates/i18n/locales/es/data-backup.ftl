@@ -2,7 +2,6 @@
 
 data-backup-every-integer = Escribe un número entero.
 data-backup-every-range = Entre 5 minutos y 30 días.
-data-backup-before-format = Antes del formato { $version }
 data-backup-datetime = { $day } { $month } { $year }, { $time }
 data-backup-size-bytes = { $count } bytes
 data-backup-restored-name = { $name } (restaurada { $date })

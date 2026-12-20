@@ -71,15 +71,15 @@ pub fn action_icon(a: Action) -> IconName {
 /// «Quill quiere editar una página»…
 pub fn card_title(plan: &Plan) -> String {
     use folio_quill::tools as t;
-    let specific = match plan.tool.as_str() {
-        t::T_MOVER_BLOQUES => Some(folio_i18n::tr_static!("quillset-perm-title-move-blocks")),
-        t::T_CAMBIAR_TIPO_BLOQUE => Some(folio_i18n::tr_static!("quillset-perm-title-change-block-type")),
-        t::T_RESTAURAR_PAGINA => Some(folio_i18n::tr_static!("quillset-perm-title-restore-page")),
-        t::T_CAMBIAR_PROPIEDADES => Some(folio_i18n::tr_static!("quillset-perm-title-change-properties")),
-        t::T_RESTAURAR_VERSION => Some(folio_i18n::tr_static!("quillset-perm-title-restore-version")),
-        t::T_CREAR_EVENTO => Some(folio_i18n::tr_static!("quillset-perm-title-create-event")),
-        t::T_EDITAR_EVENTO => Some(folio_i18n::tr_static!("quillset-perm-title-edit-event")),
-        t::T_BORRAR_EVENTO => Some(folio_i18n::tr_static!("quillset-perm-title-delete-event")),
+    let specific = match t::canonical_name(&plan.tool) {
+        t::T_MOVE_BLOCKS => Some(folio_i18n::tr_static!("quillset-perm-title-move-blocks")),
+        t::T_SET_BLOCK_TYPE => Some(folio_i18n::tr_static!("quillset-perm-title-change-block-type")),
+        t::T_RESTORE_PAGE => Some(folio_i18n::tr_static!("quillset-perm-title-restore-page")),
+        t::T_SET_PAGE_PROPERTIES => Some(folio_i18n::tr_static!("quillset-perm-title-change-properties")),
+        t::T_RESTORE_VERSION => Some(folio_i18n::tr_static!("quillset-perm-title-restore-version")),
+        t::T_CREATE_EVENT => Some(folio_i18n::tr_static!("quillset-perm-title-create-event")),
+        t::T_EDIT_EVENT => Some(folio_i18n::tr_static!("quillset-perm-title-edit-event")),
+        t::T_DELETE_EVENT => Some(folio_i18n::tr_static!("quillset-perm-title-delete-event")),
         _ => None,
     };
     if let Some(s) = specific {

@@ -41,7 +41,7 @@ const LA_CANCELS: [isize; 3] = [-2, -4, -9];
 const LA_NO_PASSCODE: isize = -5;
 
 fn service() -> String {
-    format!("{} desbloqueo rápido", namespace())
+    folio_i18n::tr_name!("names-quick-unlock-mac", ns = namespace())
 }
 
 fn method(ctx: &LAContext) -> Method {

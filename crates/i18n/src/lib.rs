@@ -93,6 +93,27 @@ pub fn set_lang(lang: Lang) {
     CURRENT.store(lang.index(), Ordering::Relaxed);
 }
 
+/// Spanish unless [`set_names_lang`] says otherwise: installations from before English existed made
+/// their folders in Spanish.
+static NAMES: AtomicU8 = AtomicU8::new(0);
+
+/// The language of the names Folio gives to what it keeps outside a notebook and finds again by name
+/// (the backups folder, the reports folder, quick-unlock entries in the system keychain). Fixed once
+/// per installation: changing the interface language never renames them, or Folio would lose them.
+pub fn names_lang() -> Lang {
+    Lang::from_index(NAMES.load(Ordering::Relaxed))
+}
+
+/// Sets [`names_lang`] (the app does it once at startup, from `settings.json`).
+pub fn set_names_lang(lang: Lang) {
+    NAMES.store(lang.index(), Ordering::Relaxed);
+}
+
+/// The text of message `id` in [`names_lang`]. Prefer the [`tr_name!`] macro.
+pub fn tr_name(id: &str, args: Option<&FluentArgs>) -> String {
+    tr_in(names_lang(), id, args)
+}
+
 /// The system's language when Folio ships it, English otherwise.
 pub fn system_lang() -> Lang {
     sys_locale::get_locales().find_map(|l| Lang::from_code(&l)).unwrap_or(Lang::En)
@@ -284,6 +305,19 @@ macro_rules! tr_static {
     ($id:literal $(,)?) => {
         $crate::tr_static($id)
     };
+}
+
+/// [`tr!`] in [`names_lang`]: for the names of folders and keychain entries Folio finds again by name.
+#[macro_export]
+macro_rules! tr_name {
+    ($id:literal $(,)?) => {
+        $crate::tr_name($id, None)
+    };
+    ($id:literal, $($name:ident = $value:expr),+ $(,)?) => {{
+        let mut args = $crate::__FluentArgs::new();
+        $( args.set(stringify!($name), $crate::__arg($value)); )+
+        $crate::tr_name($id, Some(&args))
+    }};
 }
 
 #[cfg(test)]

@@ -425,6 +425,13 @@ fn main() {
     };
     // The log, the clean-exit marker and the panic hook belong to the one Folio of this data folder.
     if let (Some(dir), Some(_)) = (settings_dir.as_deref(), _instance_guard.as_ref()) {
+        // The language of folder and keychain-entry names, fixed per installation (before the log
+        // folder exists: an existing log is how an old installation is told apart).
+        // A new installation takes the language chosen in the installer (`install.json`), as the interface does below.
+        let forced = std::env::var("FOLIO_LANG").ok();
+        let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
+        let installer = relocate::language_to_store(None, exe_dir.as_deref());
+        folio_i18n::set_names_lang(prefs::names_language_at_start(dir, folio_i18n::resolve(forced.as_deref().or(installer))));
         crash::init(dir);
         // Warnings of gpui, wgpu, reqwest… reach the log (scrubbed like the rest).
         diag::install_log_bridge();
@@ -477,7 +484,7 @@ fn main() {
         }
         let forced = std::env::var("FOLIO_LANG").ok();
         folio_i18n::set_lang(folio_i18n::resolve(forced.as_deref().or(stored.as_deref())));
-        diag::info("startup: language", &[("lang", diag::text(folio_i18n::lang().code()))]);
+        diag::info("startup: language", &[("lang", diag::text(folio_i18n::lang().code())), ("names", diag::text(folio_i18n::names_lang().code()))]);
     }
     if let Some(dir) = settings_dir.as_deref() {
         meeting_models::init(dir);

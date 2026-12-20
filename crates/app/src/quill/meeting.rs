@@ -352,11 +352,8 @@ pub fn input_for(m: &Meeting, page_title: &str, attendees: Vec<String>, clock: C
             let local = ms + clock.offset_ms;
             let day = local.div_euclid(crate::clock::DAY_MS);
             let mins = local.rem_euclid(crate::clock::DAY_MS) / 60_000;
-            let (y, ..) = folio_store::queries::civil_from_days(day);
-            let date = crate::clock::long_date(day);
-            let mut c = date.chars();
-            let date = if folio_i18n::lang() == folio_i18n::Lang::Es { c.next().map(|f| f.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default() } else { date.clone() };
-            tr!("quillset-meet-when", date = date.as_str(), year = y as i64, time = format!("{:02}:{:02}", mins / 60, mins % 60))
+            // for the model: English, like the rest of the prompt
+            format!("{} at {:02}:{:02}", folio_quill::chunk::day_en(day), mins / 60, mins % 60)
         })
         .unwrap_or_default();
     MeetingInput {
@@ -365,8 +362,20 @@ pub fn input_for(m: &Meeting, page_title: &str, attendees: Vec<String>, clock: C
         lines: m.segments.iter().filter(|s| !s.text.trim().is_empty()).map(|s| meeting_ai::Line { start_ms: s.start_ms.unwrap_or(0), speaker: s.speaker.clone(), text: s.text.clone() }).collect(),
         attendees,
         prep_notes: m.prep_notes.clone().unwrap_or_default(),
-        bookmarks: m.bookmarks.iter().map(|b| (b.at_ms, b.kind.label().to_string(), b.label.clone())).collect(),
+        bookmarks: m.bookmarks.iter().map(|b| (b.at_ms, bookmark_kind_en(b.kind).to_string(), b.label.clone())).collect(),
         today: clock.today_iso(),
+    }
+}
+
+/// A bookmark's type as the model reads it (English, like the prompt).
+fn bookmark_kind_en(k: crate::meeting::BookmarkType) -> &'static str {
+    use crate::meeting::BookmarkType as B;
+    match k {
+        B::Important => "Important",
+        B::Decision => "Decision",
+        B::ActionItem => "Action item",
+        B::Question => "Question",
+        B::Note => "Note",
     }
 }
 
@@ -683,10 +692,10 @@ mod tests {
         assert_eq!(i.title, "Revisión");
         assert_eq!(i.lines.len(), 2, "empty turns are left out");
         assert_eq!(i.lines[1].speaker, "Hablante 2");
-        assert_eq!(i.bookmarks, vec![(4000, "Decisión".to_string(), "Margen".to_string())]);
+        // what only the model reads is in English (the user's text stays as it is)
+        assert_eq!(i.bookmarks, vec![(4000, "Decision".to_string(), "Margen".to_string())]);
         assert_eq!(i.attendees, vec!["Luis".to_string()]);
-        assert!(i.when.ends_with("de 2025, 12:00"), "{}", i.when);
-        assert!(i.when.chars().next().unwrap().is_lowercase());
+        assert_eq!(i.when, "Monday, December 15, 2025 at 12:00");
         assert_eq!(i.today, "2025-12-15");
     }
 

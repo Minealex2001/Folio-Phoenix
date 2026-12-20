@@ -6,7 +6,7 @@
 //!
 //! | model                  | behaviour |
 //! |------------------------|-----------|
-//! | `fake` (or any other)  | [`FakeScript::Cite`]: answers citing the first `<fuente n="N" …>…</fuente>` that shares a word with the question: «Lo encontré en tus notas: trata de «w1», «w2» [N].»; without such a source, exactly [`UNKNOWN`] |
+//! | `fake` (or any other)  | [`FakeScript::Cite`]: answers citing the first `<source n="N" …>…</source>` (or `<fuente …>`) that shares a word with the question: «Lo encontré en tus notas: trata de «w1», «w2» [N].»; without such a source, exactly [`UNKNOWN`] |
 //! | `fake-reasoning`       | like `fake`, after a few [`ChatEvent::Reasoning`] pieces |
 //! | `fake-truncated`       | like `fake`, then `ChatDone::truncated = true` |
 //! | `fake-slow`            | one token every 50 ms for up to ten minutes: only ends by cancelling |
@@ -14,15 +14,15 @@
 //! | `fake-tool:<name>[:<json>][\|<name>[:<json>]…]` | [`FakeScript::Tools`]: with tools offered, the first round (no tool result since the last user message) calls those tools, all in the same turn (parallel), with that JSON as arguments (`{}` if omitted; the JSON can't contain `\|`); the next round answers like `fake`, using the tool results as sources too, and if nothing matches, «La herramienta «name» respondió: <start of the result>.». Without tools offered, like `fake` |
 //! | `fake-tool-badjson:<name>` | like `fake-tool:<name>` but the arguments are not valid JSON (`ToolCall::valid_json` false) |
 //! | `fake-tool-loop:<name>[:<json>]` | [`FakeScript::ToolLoop`]: calls the tool in every round and never answers (to test the round limit) |
-//! | (any, compaction)      | a request whose last user message has `<conversación>` gets [`FakeProvider::summary_for`] |
+//! | (any, compaction)      | a request whose last user message has `<conversation>` gets [`FakeProvider::summary_for`] |
 //! | `fake-notools`         | [`FakeScript::NoTools`]: with tools offered fails with [`ErrorKind::ToolsUnsupported`]; without them, like `fake` |
 //!
 //! In the app (debug builds only) the model comes from `FOLIO_QUILL_FAKE_MODEL`, e.g.
-//! `FOLIO_QUILL_FAKE_MODEL=fake-tool:buscar:{"consulta":"lanzamiento"}`. Call ids are `fake_r<round>_c<n>`
+//! `FOLIO_QUILL_FAKE_MODEL=fake-tool:search:{"query":"lanzamiento"}`. Call ids are `fake_r<round>_c<n>`
 //! (round 1, 2… counted since the last user message; n from 1), so they never repeat within a turn. No tool call
 //! streams any text.
 //!
-//! The question is the last user message with every `<fuente …>…</fuente>` block removed; sources are searched in
+//! The question is the last user message with every `<source …>…</source>` block removed; sources are searched in
 //! every message. Words are compared lowercased, without accents, ignoring words shorter than four letters and
 //! a short list of Spanish function words. Tokens are streamed word by word with [`FakeProvider::with_delay`]
 //! between them (10 ms by default).
@@ -103,7 +103,7 @@ impl FakeScript {
     pub fn from_model(model: &str) -> Self {
         let original = model.trim();
         if let Some(name) = strip_prefix_ci(original, "fake-tool-badjson:") {
-            return Self::Tools(vec![FakeCall::new(name.trim(), "{\"consulta\": ")]);
+            return Self::Tools(vec![FakeCall::new(name.trim(), "{\"query\": ")]);
         }
         if let Some(spec) = strip_prefix_ci(original, "fake-tool-loop:") {
             return Self::ToolLoop(parse_calls(spec));
@@ -209,19 +209,22 @@ impl FakeProvider {
         format!("La herramienta «{name}» respondió: {snippet}.")
     }
 
-    /// The answer to a compaction request (a user message with `<conversación>…</conversación>`): the bullets of
-    /// `<resumen_anterior>` kept, then «- Preguntaste: «…».» for each `Usuario:` line (its first 60 characters).
+    /// The answer to a compaction request (a user message with `<conversation>…</conversation>`): the bullets of
+    /// `<previous_summary>` kept, then «- Preguntaste: «…».» for each `User:` line (its first 60 characters). The
+    /// Spanish tags of older prompts (`<conversación>`, `<resumen_anterior>`, `Usuario:`) are read too.
     pub fn summary_for(messages: &[Message]) -> Option<String> {
         let user = messages.iter().rev().find(|m| m.role == Role::User)?;
-        let conv_start = user.content.find("<conversación>")?;
+        let conv_start = user.content.find("<conversation>").or_else(|| user.content.find("<conversación>"))?;
         let mut out: Vec<String> = Vec::new();
-        if let (Some(a), Some(b)) = (user.content.find("<resumen_anterior>"), user.content.find("</resumen_anterior>")) {
-            out.extend(user.content[a + "<resumen_anterior>".len()..b].lines().map(str::trim).filter(|l| l.starts_with("- ")).map(str::to_string));
+        for (open, close) in [("<previous_summary>", "</previous_summary>"), ("<resumen_anterior>", "</resumen_anterior>")] {
+            if let (Some(a), Some(b)) = (user.content.find(open), user.content.find(close)) {
+                out.extend(user.content[a + open.len()..b].lines().map(str::trim).filter(|l| l.starts_with("- ")).map(str::to_string));
+            }
         }
         for line in user.content[conv_start..].lines() {
-            if let Some(q) = line.strip_prefix("Usuario: ") {
+            if let Some((label, q)) = ["User: ", "Usuario: "].iter().find_map(|l| line.strip_prefix(l).map(|q| (*l, q))) {
                 let mut q: String = q.trim().chars().take(60).collect();
-                if line.trim().chars().count() > "Usuario: ".len() + 60 {
+                if line.trim().chars().count() > label.len() + 60 {
                     q.push('…');
                 }
                 out.push(format!("- Preguntaste: «{q}»."));
@@ -373,15 +376,21 @@ fn fake_error(kind: ErrorKind) -> LlmError {
     LlmError::new(kind, message)
 }
 
-/// Byte index of the next `<fuente` opening tag (not `<fuentes>`, the wrapper the prompt puts around them).
+/// Quill's prompt tags are English since 2026-12-20 (`<source>`); older prompts (and tests) say `<fuente>`. Same
+/// length, so positions do not move.
+fn english_tags(s: &str) -> String {
+    s.replace("<fuente", "<source").replace("</fuente>", "</source>")
+}
+
+/// Byte index of the next `<source` opening tag (not `<fuentes>`, the wrapper the prompt puts around them).
 fn find_open(s: &str) -> Option<usize> {
     let mut from = 0;
-    while let Some(i) = s[from..].find("<fuente") {
+    while let Some(i) = s[from..].find("<source") {
         let at = from + i;
-        match s[at + "<fuente".len()..].chars().next() {
+        match s[at + "<source".len()..].chars().next() {
             Some(c) if c == '>' || c.is_whitespace() => return Some(at),
             None => return None,
-            _ => from = at + "<fuente".len(),
+            _ => from = at + "<source".len(),
         }
     }
     None
@@ -389,15 +398,16 @@ fn find_open(s: &str) -> Option<usize> {
 
 /// `(n, text)` of every `<fuente n="N" …>text</fuente>` in `s`, in order.
 fn find_sources(s: &str) -> Vec<(u32, String)> {
+    let s = &english_tags(s);
     let mut out = Vec::new();
-    let mut rest = s;
+    let mut rest = s.as_str();
     while let Some(start) = find_open(rest) {
-        let after = &rest[start + "<fuente".len()..];
+        let after = &rest[start + "<source".len()..];
         let Some(tag_end) = after.find('>') else { break };
         let attrs = &after[..tag_end];
         let body_and_rest = &after[tag_end + 1..];
-        let (body, next) = match body_and_rest.find("</fuente>") {
-            Some(e) => (&body_and_rest[..e], &body_and_rest[e + "</fuente>".len()..]),
+        let (body, next) = match body_and_rest.find("</source>") {
+            Some(e) => (&body_and_rest[..e], &body_and_rest[e + "</source>".len()..]),
             None => (body_and_rest, ""),
         };
         if let Some(n) = attr_n(attrs) {
@@ -419,12 +429,13 @@ fn attr_n(attrs: &str) -> Option<u32> {
 }
 
 fn strip_sources(s: &str) -> String {
+    let s = &english_tags(s);
     let mut out = String::new();
-    let mut rest = s;
+    let mut rest = s.as_str();
     while let Some(start) = find_open(rest) {
         out.push_str(&rest[..start]);
-        match rest[start..].find("</fuente>") {
-            Some(e) => rest = &rest[start + e + "</fuente>".len()..],
+        match rest[start..].find("</source>") {
+            Some(e) => rest = &rest[start + e + "</source>".len()..],
             None => {
                 rest = "";
             }
@@ -439,7 +450,7 @@ const STOP: &[&str] = &[
     "tengo", "dice", "decir", "pero", "porque", "entre", "desde", "hasta", "segun", "algo", "alguna", "alguno", "todo",
     "toda", "todos", "todas", "otro", "otra", "unos", "unas", "ellos", "ellas", "nuestro", "nuestra", "quien", "quienes",
     "cuanto", "cuanta", "cuantos", "mucho", "muchos", "poco", "solo", "tambien", "sido", "fueron", "eran", "habia",
-    "hace", "hacer", "puede", "pueden", "libreta", "notas", "nota", "pagina", "fuente", "fuentes", "pregunta",
+    "hace", "hacer", "puede", "pueden", "libreta", "notas", "nota", "pagina", "fuente", "fuentes", "pregunta", "source", "sources", "question",
 ];
 
 fn fold(c: char) -> char {

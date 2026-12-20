@@ -41,7 +41,7 @@ Esto dejará de hacer falta cuando Folio esté firmado y notarizado.
 ## 5. Dónde guarda las cosas
 
 - Libretas y ajustes: `~/Library/Application Support/Folio`
-- Copias de seguridad: `~/Documents/Folio/Copias de seguridad`
+- Copias de seguridad: `~/Documents/Folio/Copias de seguridad` (`~/Documents/Folio/Backups` si el Mac estaba en inglés al instalar Folio por primera vez)
 - Arranque al iniciar sesión (si lo activas): `~/Library/LaunchAgents/app.folio.*.plist`
 
 ## 6. Qué probar

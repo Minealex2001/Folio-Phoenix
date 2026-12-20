@@ -236,7 +236,7 @@ fn block_line(b: &DocBlock) -> Option<String> {
     Some(line)
 }
 
-/// The page as text (at most `budget` characters, around block `around`), with `<aqui/>` at block `here`.
+/// The page as text (at most `budget` characters, around block `around`), with `<here/>` at block `here`.
 fn page_text(blocks: &[DocBlock], around: Option<usize>, here: Option<usize>, budget: usize) -> String {
     let lines: Vec<(usize, String)> = blocks
         .iter()

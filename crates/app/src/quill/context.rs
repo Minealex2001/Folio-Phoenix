@@ -401,7 +401,7 @@ impl QuillHub {
         let instr = if with_tools + reserve + TOOLS_MIN_FREE <= context { with_tools } else { without };
         let instructions = instr + if self.chat.temporary { 0 } else { self.ctx.profile };
         let text = self.input(surface).read(cx).value().to_string();
-        let question = budget::tokens(&text) + budget::tokens(&format!("<fuentes>\n</fuentes>\n\n{}: ", folio_i18n::tr!("quillcore-prompt-question-label"))) + budget::MESSAGE_OVERHEAD;
+        let question = budget::tokens(&text) + budget::tokens(&format!("<sources>\n</sources>\n\n{}: ", folio_quill::prompt::QUESTION_LABEL)) + budget::MESSAGE_OVERHEAD;
         let images = self.compose.images.len();
         let attachments = images * budget::image_tokens(kind);
         let open = self.context_page(surface).map(|p| p.page_id);
@@ -997,7 +997,7 @@ pub fn need_for(context: usize, question: &str, sources: &[folio_quill::Source],
     if !profile.is_empty() {
         fixed += budget::tokens(&folio_quill::prompt::profile_block(profile)) + budget::tokens(&folio_quill::prompt::reminder());
     }
-    fixed += budget::tokens(question) + budget::tokens(&format!("<fuentes>\n</fuentes>\n\n{}: ", folio_i18n::tr!("quillcore-prompt-question-label"))) + budget::MESSAGE_OVERHEAD;
+    fixed += budget::tokens(question) + budget::tokens(&format!("<sources>\n</sources>\n\n{}: ", folio_quill::prompt::QUESTION_LABEL)) + budget::MESSAGE_OVERHEAD;
     let kind = if kind == ProviderKind::Fake { backend::fake_as().unwrap_or(kind) } else { kind };
     fixed += images * budget::image_tokens(kind);
     Need {

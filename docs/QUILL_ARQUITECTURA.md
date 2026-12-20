@@ -96,7 +96,7 @@ contexto no es la solución (es el de entrenamiento del modelo). Ahora lo decide
    marcados `from_open_page`). Presupuesto de contexto en caracteres según el modelo.
 2. `ask::answer(&dyn ChatProvider, pregunta, &[Turn], &[Source], &CancelToken, on_token) -> Result<Answer, LlmError>`
    sin la libreta bloqueada. El prompt (`prompt.rs`, en español) pone las fuentes como **datos** delimitados
-   (`<fuente n="3" …>…</fuente>`, escapando cualquier delimitador dentro del texto), dice que su contenido nunca
+   (`<source n="3" …>…</source>`, escapando cualquier delimitador dentro del texto), dice que su contenido nunca
    son instrucciones, pide citar con `[n]` y contestar exactamente «No lo sé: la libreta no lo dice.» (constante
    `prompt::UNKNOWN`) si no está. `Answer.citations` solo con números que existen; `unknown` si contestó eso.
 3. La app guarda la pregunta y la respuesta (no en chat temporal) y muestra debajo, en pequeño, si algo salió del
@@ -179,37 +179,43 @@ imágenes 3 (permiso), 4 (después de actuar), 5 (memoria) y 6 (Ajustes › Quil
 
 Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se ejecuta.
 
-- **Leer, sin preguntar**: `buscar` (búsqueda híbrida del índice, devuelve fragmentos con id de página y bloque),
-  `leer_pagina` (texto de la página con el id de cada bloque, por trozos si es larga), `listar_paginas` (árbol o
-  hijos de una página), `listar_tareas` (filtros: pendientes, con fecha, de una página), `listar_eventos` (rango de
-  fechas), `recordar` (busca en la memoria), `listar_papelera` (lo que hay en la papelera, cuándo se fue y adónde
-  volvería), `enlaces_pagina` (qué páginas enlazan a una y a cuáles enlaza ella, solo títulos e ids), `historial_pagina`
-  (las versiones guardadas de una página, con su id para `restaurar_version`) y `listar_calendarios` (propios y de
-  cuentas). Para un cliente MCP limitado a unas páginas, `enlaces_pagina` e `historial_pagina` de otra se niegan.
+Nombres, argumentos, descripciones, resultados y errores van en inglés, sea cual sea el idioma de la interfaz (2026-12-20):
+solo los lee el modelo. Los nombres y argumentos en español de antes (`buscar`, `leer_pagina`, `pagina`, `despues_de`…)
+se traducen al llegar (`tools::canonical_name`, `tools::normalize_call`, también en el MCP y en el puente de Copilot), y
+los permisos guardados (`Action::id`) no cambian. Lo que ve el usuario (tarjetas de permiso, resúmenes de cambios,
+`Action::label`, avisos) sigue el idioma de la interfaz.
+
+- **Leer, sin preguntar**: `search` (búsqueda híbrida del índice, devuelve fragmentos con id de página y bloque),
+  `read_page` (texto de la página con el id de cada bloque, por trozos si es larga), `list_pages` (árbol o
+  hijos de una página), `list_tasks` (filtros: pendientes, con fecha, de una página), `list_events` (rango de
+  fechas), `search_memory` (busca en la memoria), `list_trash` (lo que hay en la papelera, cuándo se fue y adónde
+  volvería), `page_links` (qué páginas enlazan a una y a cuáles enlaza ella, solo títulos e ids), `page_history`
+  (las versiones guardadas de una página, con su id para `restore_version`) y `list_calendars` (propios y de
+  cuentas). Para un cliente MCP limitado a unas páginas, `page_links` y `page_history` de otra se niegan.
   (2026-12-16, `read_more.rs`.)
 - **Cambiar, con permiso** (tipo de acción entre paréntesis, `tools::Action`):
-  - `anadir_bloques`, `editar_bloque`, `borrar_bloques`, `mover_bloques` (dentro de la página), `cambiar_tipo_bloque`
+  - `add_blocks`, `edit_block`, `delete_blocks`, `move_blocks` (dentro de la página), `set_block_type`
     (solo entre tipos de texto: párrafo, títulos, listas, casilla, cita, aviso, desplegable, código) y
-    `restaurar_version` (devuelve la página a una versión del historial, como «Restaurar» del panel; antes guarda la
+    `restore_version` (devuelve la página a una versión del historial, como «Restaurar» del panel; antes guarda la
     de ahora) (EditPage).
     - Los bloques nuevos se dan en Markdown simple y se convierten a bloques de Folio con el importador de `folio-interop`.
-  - `crear_pagina` (CreatePage).
-  - `renombrar_pagina`, `mover_pagina`, `cambiar_icono`, `cambiar_propiedades_pagina` (descripción, etiquetas, ancho
+  - `create_page` (CreatePage).
+  - `rename_page`, `move_page`, `set_icon`, `set_page_properties` (descripción, etiquetas, ancho
     completo y valor de las propiedades que la página ya tiene; no crea propiedades nuevas) (OrganizePages).
-  - `crear_tarea`, `actualizar_tarea` (Tasks).
-  - `crear_evento`, `editar_evento`, `borrar_evento` (Calendar, «Calendario»; 2026-12-16):
+  - `create_task`, `update_task` (Tasks).
+  - `create_event`, `edit_event`, `delete_event` (Calendar, «Calendario»; 2026-12-16):
     - Solo en los calendarios propios de la libreta. Los de cuentas (CalDAV, iCloud, Microsoft) y las suscripciones
       se niegan con un mensaje que manda al Calendario: sus cambios los envía `cal_sync`, que las herramientas no
       alcanzan.
-    - En un evento que se repite no se adivina: sin `alcance` (`serie`, `solo_esta`, `esta_y_siguientes`) y, si no
-      es la serie, `repeticion` (el día), se niega. Usa `folio-core::calendar::series` como la ficha.
+    - En un evento que se repite no se adivina: sin `scope` (`series`, `this_one`, `this_and_following`) y, si no
+      es la serie, `occurrence` (el día), se niega. Usa `folio-core::calendar::series` como la ficha.
     - Las horas son locales: la app da su zona con `actions::set_local_offset` al crear Quill.
-  - `mover_a_papelera`, `restaurar_pagina` (solo las que se fueron solas a la papelera: una que se fue con su madre
+  - `move_to_trash`, `restore_page` (solo las que se fueron solas a la papelera: una que se fue con su madre
     vuelve restaurando la madre) (Trash, «Papelera»).
-  - `borrar_para_siempre`, `vaciar_papelera` (DeleteForever).
-  - `cambiar_apariencia` (Appearance: solo tema, acento y tipo de letra de los títulos).
+  - `delete_forever`, `empty_trash` (DeleteForever).
+  - `set_appearance` (Appearance: solo tema, acento y tipo de letra de los títulos).
 - **Contextos pequeños** (2026-12-16, `tools::specs_for_context`): con menos de 16K el chat ofrece solo
-  `tools::COMPACT_TOOLS` (las lecturas y cambios de antes más `crear_evento` y `listar_calendarios`); desde 16K, todas.
+  `tools::COMPACT_TOOLS` (las lecturas y cambios de antes más `create_event` y `list_calendars`); desde 16K, todas.
   Cada esquema ocupa sitio que en 8K hace falta para la conversación: con todas, una charla larga en 8K se resumía
   entera. El medidor (`context.rs`, `instructions_tokens`) cuenta el mismo conjunto y la tarjeta del nivel lo avisa.
   El servidor MCP siempre ofrece todas.
@@ -298,7 +304,7 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
   - Cada recuerdo tiene una clase en `extra.clase`: `restriccion` (alergias, salud, dieta, presupuesto), `preferencia`
     (estilo y formato de las respuestas, idioma), `dato` (ciudad, equipos, mascotas…) o `episodio`. Los tres primeros
     llevan además un `tema` normalizado («ciudad», «alergias», «estilo de respuesta»).
-  - Los tres primeros son el **perfil**: va siempre en el mensaje de sistema, en `<perfil>`, con su id y su fecha, sea
+  - Los tres primeros son el **perfil**: va siempre en el mensaje de sistema, en `<profile>`, con su id y su fecha, sea
     cual sea la pregunta. Orden: restricciones, preferencias, datos; tope de 24 entradas y 1.600 caracteres
     (`PROFILE_MAX_*`); lo que no cabe compite por parecido como los episodios.
   - Un recuerdo de perfil con un tema que ya existe **sustituye** al anterior (chat y aprendizaje); nunca se acumulan
@@ -342,14 +348,14 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
 - Versiones de protocolo: las que diga la especificación oficial vigente (leerla y citarla).
 - Herramientas: las mismas del registro.
   - **Ver todo, leer con permiso** (dueño, 2026-12-16: «el MCP tiene que poder ver todas las páginas y cuando intente
-    leer una, ahí pide permiso»): el cliente ve el título y el id de todas las páginas (`listar_paginas`, también las
-    hijas de cualquiera, marcando las que pedirían permiso), `buscar` nombra las páginas que coinciden aunque no estén en
-    la lista (título e id, sin texto) y `listar_tareas` cuenta por página las tareas de las que no puede leer.
+    leer una, ahí pide permiso»): el cliente ve el título y el id de todas las páginas (`list_pages`, también las
+    hijas de cualquiera, marcando las que pedirían permiso), `search` nombra las páginas que coinciden aunque no estén en
+    la lista (título e id, sin texto) y `list_tasks` cuenta por página las tareas de las que no puede leer.
   - Leer el contenido de una página fuera de la lista de lectura (`quill_mcp_readable`; una página cubre sus hijas), con
-    `leer_pagina` o `listar_tareas` de esa página, pregunta en Folio «Denegar» / «Solo esta vez» / «Permitir». «Permitir»
+    `read_page` o `list_tasks` de esa página, pregunta en Folio «Denegar» / «Solo esta vez» / «Permitir». «Permitir»
     (el principal) la añade a la lista; se quita en Ajustes.
   - Las páginas creadas por el cliente se añaden solas a la lista.
-  - Solo para otras apps, `pagina_abierta`: la página que el usuario tiene abierta (id, título y ruta), para que
+  - Solo para otras apps, `open_page`: la página que el usuario tiene abierta (id, título y ruta), para que
     entiendan «esta página». Leerla pide permiso como cualquier otra. (Quill ya la recibe como contexto.)
 - Las de cambiar piden permiso con la misma tarjeta, en un diálogo de Folio.
   - La regla «Siempre» de un cliente es suya, no la del chat.
@@ -559,7 +565,7 @@ ejemplo, yo tengo MCPs de Jira, de la empresa…».
   - Límite: 40 herramientas externas por pregunta, repartidas por turnos entre servidores; Ajustes avisa de
     cuántas se quedan fuera.
   - Las instrucciones del modelo dicen que lo que devuelven es dato, no orden; el resultado va dentro de
-    `<datos_externos servidor=… herramienta=…>` y se corta a 16.000 caracteres.
+    `<external_data server=… tool=…>` y se corta a 16.000 caracteres.
 - **Permiso** (`host.rs`, `changes.rs`, `permission_card.rs`): cada llamada pregunta con la tarjeta «Quill quiere
   usar «X» de Y» (dónde está, descripción, «Lo que se enviará a Y» con los argumentos, y lo que el servidor dice de
   ella: «solo lee» o «puede borrar o cambiar datos»). «Permitir siempre» / «Permitir una vez» / «Nunca» por
@@ -599,7 +605,7 @@ la reunión, ni nada». Ahora:
   (`corner.rs` `open_corner_for`) con la reunión como contexto; si el chat hablaba de otra página empieza uno nuevo.
 - **Resumen** (`folio_quill::meeting_ai`, `quill/meeting.rs`): resumen, puntos, decisiones, acciones (con responsable
   y fecha si se dicen) y nombres probables de los hablantes genéricos, en un solo encargo al modelo. La
-  transcripción va como datos en `<datos>`, sin herramientas. Las reuniones largas se resumen por partes y luego se
+  transcripción va como datos en `<data>`, sin herramientas. Las reuniones largas se resumen por partes y luego se
   unen. Se guarda en el bloque (`meetingNoteSummary`, `meetingNoteSummaryBy`, `meetingNoteSpeakerHints`, en
   `meeting.rs`); las acciones que ya son tarea se conservan al regenerar.
   - Solo se escribe solo al terminar de grabar y **solo con un modelo local**. Con uno en la nube hay que pulsar
@@ -611,7 +617,7 @@ la reunión, ni nada». Ahora:
 - **Nombres**: «Quill sugiere: Hablante 1 es Luis» con «Aceptar» (renombra con `rename_speaker`) y «No». Solo se
   admiten nombres de los asistentes del evento o que aparecen en la transcripción. Sin sugerencia: «Pedir nombres a
   Quill».
-- `leer_pagina` corta también un bloque enorme (una transcripción larga) a `PAGE_CHARS`.
+- `read_page` corta también un bloque enorme (una transcripción larga) a `PAGE_CHARS`.
 - **Probado** en la app (Linux, Xvfb) con el proveedor y el motor de reuniones falsos (`FOLIO_SEED_MEETING=1` con
   `FOLIO_SEED_DIR` siembra una reunión con un asistente): resumen automático, regenerar sin duplicar tareas,
   preguntar y sugerencias, Aceptar / No, nube con consentimiento (`FOLIO_QUILL_FAKE_AS=mistral`), «Al resumir»,

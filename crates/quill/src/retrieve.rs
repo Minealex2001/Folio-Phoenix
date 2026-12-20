@@ -380,17 +380,17 @@ pub fn retrieve_pages(
     Ok(out)
 }
 
-/// When a page was created and last edited, in Spanish («creada el 3 de marzo de 2025; editada el 14 de
-/// diciembre de 2026»); empty when the notebook does not know. Created later than edited cannot happen; the
-/// same day is said once.
-pub fn page_dates_es(store: &Store, page_id: &str) -> String {
+/// When a page was created and last edited, for the model («created on March 3, 2025; last edited on December 14,
+/// 2026»); empty when the notebook does not know. Created later than edited cannot happen; the same day is said once.
+pub fn page_dates_en(store: &Store, page_id: &str) -> String {
     let (created, edited) = store.quill_page_dates(page_id).unwrap_or((None, None));
     let day = |ms: i64| ms.div_euclid(86_400_000);
+    let d = crate::chunk::date_en;
     match (created.map(day), edited.map(day)) {
-        (Some(c), Some(e)) if c == e => folio_i18n::tr!("quillcore-dates-created-edited", date = crate::chunk::date_loc(c).as_str()),
-        (Some(c), Some(e)) => folio_i18n::tr!("quillcore-dates-created-then-edited", created = crate::chunk::date_loc(c).as_str(), edited = crate::chunk::date_loc(e).as_str()),
-        (Some(c), None) => folio_i18n::tr!("quillcore-dates-created", date = crate::chunk::date_loc(c).as_str()),
-        (None, Some(e)) => folio_i18n::tr!("quillcore-dates-edited", date = crate::chunk::date_loc(e).as_str()),
+        (Some(c), Some(e)) if c == e => format!("created and edited on {}", d(c)),
+        (Some(c), Some(e)) => format!("created on {}; last edited on {}", d(c), d(e)),
+        (Some(c), None) => format!("created on {}", d(c)),
+        (None, Some(e)) => format!("last edited on {}", d(e)),
         (None, None) => String::new(),
     }
 }
@@ -406,12 +406,12 @@ pub fn date_sources(store: &Store, sources: &mut [Source]) {
             continue;
         }
         let Some(p) = s.page_id.clone() else { continue };
-        let mut d = known.entry(p).or_insert_with_key(|p| page_dates_es(store, p)).clone();
+        let mut d = known.entry(p).or_insert_with_key(|p| page_dates_en(store, p)).clone();
         if let Some(y) = earlier_year(&format!("{}\n{}", s.title, s.text), this_year) {
             if !d.is_empty() {
                 d.push_str("; ");
             }
-            d.push_str(&folio_i18n::tr!("quillcore-dates-old-content", year = y.to_string().as_str()));
+            d.push_str(&format!("its content is from {y}, it may be out of date"));
         }
         s.dates = d;
     }

@@ -285,7 +285,7 @@ fn scan(store: &Store, now: i64, t: &Timing) -> anyhow::Result<Vec<Candidate>> {
     Ok(out)
 }
 
-/// The conversation as `Usuario: …` / `Quill: …` lines. `None` when it is empty or when a cloud provider other
+/// The conversation as `User: …` / `Quill: …` lines. `None` when it is empty or when a cloud provider other
 /// than `current` answered part of it (only the provider that already saw a chat learns from it).
 pub fn chat_text(msgs: &[folio_store::QuillMessage], current: ProviderKind) -> Option<String> {
     if !is_local(current) && msgs.iter().filter(|m| m.role == "assistant").any(|m| m.provider.as_deref() != Some(current.id())) {
@@ -297,7 +297,8 @@ pub fn chat_text(msgs: &[folio_store::QuillMessage], current: ProviderKind) -> O
     let skip: Vec<bool> = (0..msgs.len()).map(|i| grounded(&msgs[i]) || (msgs[i].role == "user" && msgs.get(i + 1).is_some_and(grounded))).collect();
     let mut out = String::new();
     for m in msgs.iter().enumerate().filter(|(i, m)| m.status == folio_store::QUILL_MSG_DONE && !skip[*i]).map(|(_, m)| m) {
-        let who = if m.role == "user" { tr!("quillset-learn-speaker-user") } else { "Quill".to_string() };
+        // labels for the model (English, like the prompt); the messages keep their own language
+        let who = if m.role == "user" { "User" } else { "Quill" };
         out.push_str(&format!("{who}: {}\n", m.text.trim()));
     }
     (!out.trim().is_empty()).then_some(out)
@@ -328,7 +329,7 @@ impl StoreAccess for WriterAccess {
 
 // ------------------------------------------------------------------ the test stand-in
 
-/// Debug test mode (`FOLIO_QUILL_FAKE`): answers an extraction with one `añadir` per sentence of the text
+/// Debug test mode (`FOLIO_QUILL_FAKE`): answers an extraction with one `add` per sentence of the text
 /// (the user's lines of a chat; list markers removed), so the whole path can be tried without a model.
 pub struct FakeExtractor {
     pub kind: ProviderKind,
@@ -337,8 +338,8 @@ pub struct FakeExtractor {
 impl FakeExtractor {
     /// The JSON this stand-in answers for one extraction prompt.
     pub fn answer_for(user: &str) -> String {
-        let body = user.split_once("<texto").and_then(|(_, r)| r.split_once('>')).map(|(_, r)| r).unwrap_or("");
-        let body = body.rsplit_once("</texto>").map(|(b, _)| b).unwrap_or(body);
+        let body = user.split_once("<text").and_then(|(_, r)| r.split_once('>')).map(|(_, r)| r).unwrap_or("");
+        let body = body.rsplit_once("</text>").map(|(b, _)| b).unwrap_or(body);
         let mut ops = Vec::new();
         for line in body.lines() {
             let l = line.trim();
@@ -350,7 +351,7 @@ impl FakeExtractor {
             let l = l.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches(['.', ')', ' ']).trim();
             let n = l.chars().count();
             if (12..=200).contains(&n) && !l.ends_with(':') && !l.ends_with('?') {
-                ops.push(json!({"op": "añadir", "texto": l}));
+                ops.push(json!({"op": "add", "text": l}));
             }
             if ops.len() >= 8 {
                 break;
@@ -959,7 +960,7 @@ mod tests {
             extra: Default::default(),
         };
         let msgs = vec![msg("user", "¿Quién lleva Faro?", None), msg("assistant", "Lucía.", Some("ollama"))];
-        assert_eq!(chat_text(&msgs, ProviderKind::Embedded).as_deref(), Some("Usuario: ¿Quién lleva Faro?\nQuill: Lucía.\n"));
+        assert_eq!(chat_text(&msgs, ProviderKind::Embedded).as_deref(), Some("User: ¿Quién lleva Faro?\nQuill: Lucía.\n"));
         assert!(chat_text(&msgs, ProviderKind::OpenAi).is_none(), "a cloud provider never gets a chat another one answered");
         let mut g = msgs.clone();
         g[1].extra.insert("acts".into(), serde_json::json!({"web": {"grounded": true}}));
@@ -971,7 +972,7 @@ mod tests {
 
     #[test]
     fn the_stand_in_extracts_sentences() {
-        let msgs = folio_quill::memory::extraction_messages("Usuario: Lucía lleva el proyecto Faro.\nQuill: Apuntado.\n- Prefiero reuniones antes de las 11.\ncorto", MemorySourceKind::Chat, &[]);
+        let msgs = folio_quill::memory::extraction_messages("User: Lucía lleva el proyecto Faro.\nQuill: Apuntado.\n- Prefiero reuniones antes de las 11.\ncorto", MemorySourceKind::Chat, &[]);
         let raw = FakeExtractor::answer_for(&msgs[1].content);
         let ops = folio_quill::memory::parse_ops(&raw, &[]);
         assert_eq!(

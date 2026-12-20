@@ -20,7 +20,9 @@ pub const MAX_CONTINUATIONS: usize = 4;
 
 /// What Quill says to the model to go on with a cut answer.
 pub fn continue_prompt() -> String {
-    folio_i18n::tr!("quillcore-agent-continue")
+    "Your answer was cut off by its length. Continue exactly where you left off, without repeating anything, without greeting and \
+without saying that you are continuing."
+        .to_string()
 }
 
 /// Ask for the rest of a cut answer. `so_far` is everything the model wrote in this answer, `piece` what the
@@ -42,9 +44,9 @@ pub fn push_continuation(req: &mut folio_llm::ChatRequest, kind: folio_llm::Prov
 /// What the loop tells the app while a turn runs (besides the streamed text).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentEvent {
-    /// A tool started: its name and a short Spanish line («Buscando “demo”», «Leyendo “Lanzamiento”»).
+    /// A tool started: its name and a short line in the interface language («Buscando «demo»»).
     ToolStarted { call_id: String, tool: String, summary: String },
-    /// It finished (ok or not; `summary` says what happened in a few words).
+    /// It finished (ok or not; `summary` says what happened in a few words, in the interface language).
     ToolFinished { call_id: String, ok: bool, summary: String },
     /// A change was applied (its row in `quill_changes`).
     Changed { change_id: i64, action: Action, summary: String },
@@ -79,7 +81,7 @@ impl ToolOutcome {
     pub fn ok(content: impl Into<String>) -> Self {
         Self { content: content.into(), ok: true, sources: Vec::new(), taint: Taint::default(), change: None }
     }
-    /// An error the model can act on (Spanish).
+    /// An error the model can act on (English: only the model reads it).
     pub fn error(message: impl Into<String>) -> Self {
         let m: String = message.into();
         Self { content: serde_json::json!({"error": m}).to_string(), ok: false, sources: Vec::new(), taint: Taint::default(), change: None }
@@ -90,7 +92,8 @@ impl ToolOutcome {
 pub trait ToolHost: Send {
     /// Run one call. Blocks while a permission card waits for the user (the loop's thread, never the UI's).
     /// `taint` is everything the turn read so far. Errors the model can act on (unknown page, bad arguments,
-    /// «el usuario no lo permite») come back as `ToolOutcome { ok: false, .. }`, not as `Err`.
+    /// «the user does not allow it») come back as `ToolOutcome { ok: false, .. }`, not as `Err`. `call` is already
+    /// normalized ([`crate::tools::normalize_call`]): current names only.
     fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome;
 
     /// The line shown while a tool that is not Quill's own runs (an external MCP tool). `None`: the tool's name.
@@ -99,12 +102,12 @@ pub trait ToolHost: Send {
     }
 }
 
-/// Arguments of a call, checked: the object, or a Spanish error for the model.
+/// Arguments of a call, checked: the object, or an error for the model.
 pub fn object_args(call: &ToolCall) -> Result<&serde_json::Map<String, Value>, String> {
     if !call.valid_json {
-        return Err(folio_i18n::tr!("quillcore-agent-bad-json", tool = call.name.as_str()));
+        return Err(format!("The arguments of \"{}\" are not valid JSON.", call.name));
     }
-    call.arguments.as_object().ok_or_else(|| folio_i18n::tr!("quillcore-agent-not-object", tool = call.name.as_str()))
+    call.arguments.as_object().ok_or_else(|| format!("The arguments of \"{}\" must be a JSON object.", call.name))
 }
 
 /// Said under the answer when the model or server cannot take tools (the turn was retried without them).
@@ -147,11 +150,15 @@ pub struct TurnResult {
     pub changes: Vec<ChangeRef>,
 }
 
+/// The line the chat shows under a failed step. The tool's error is written for the model (English): it is shown as it
+/// is only when the interface is English; otherwise a short line in the interface language (the model explains the
+/// failure in its answer, in the user's language).
 fn error_message(content: &str) -> String {
-    serde_json::from_str::<Value>(content)
-        .ok()
-        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_else(|| folio_i18n::tr!("quillcore-errors-failed-generic"))
+    let detail = serde_json::from_str::<Value>(content).ok().and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string));
+    match detail {
+        Some(d) if folio_i18n::lang() == folio_i18n::Lang::En => d,
+        _ => folio_i18n::tr!("quillcore-errors-failed-generic"),
+    }
 }
 
 /// Run one turn with tools: ask the model; run the calls it makes (reads and changes through `host`; names outside
@@ -259,6 +266,8 @@ pub fn run_turn(
             if cancel.is_cancelled() {
                 return Err(LlmError::cancelled());
             }
+            // Old Spanish names and arguments (an old conversation, a model that remembers them) → today's.
+            let call = &crate::tools::normalized(call);
             // Quill's own: the registry and the web tools (offered only when the user turned the web on).
             let own = tools::find(&call.name).is_some() || crate::web::is_web(&call.name);
             let summary = if own { tools::describe_call(call) } else { host.describe(call).unwrap_or_else(|| call.name.clone()) };
@@ -272,9 +281,9 @@ pub fn run_turn(
             let mut out = if offered.contains(&call.name) {
                 host.call(call, taint)
             } else if own {
-                ToolOutcome::error(folio_i18n::tr!("quillcore-agent-unavailable", tool = call.name.as_str()))
+                ToolOutcome::error(format!("The tool \"{}\" is not available now.", call.name))
             } else {
-                ToolOutcome::error(folio_i18n::tr!("quillcore-agent-unknown-tool", tool = call.name.as_str()))
+                ToolOutcome::error(format!("There is no tool \"{}\". Use only the ones you are offered.", call.name))
             };
             // Renumber what the tool read after everything the turn already has.
             let offset = next_n - 1;

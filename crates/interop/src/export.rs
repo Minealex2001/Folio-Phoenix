@@ -1,6 +1,6 @@
 //! Export a page, a page with its subpages, or the whole notebook as Markdown, HTML or PDF, into a
 //! folder or a ZIP. The folder tree mirrors the page tree: a page with subpages is `Name.md` plus a
-//! folder `Name/` holding the subpages; attachments go to `adjuntos/` at the top.
+//! folder `Name/` holding the subpages; attachments go to `adjuntos/` (`attachments/` in English) at the top.
 //!
 //! Nothing is left half-written: a failed or cancelled export removes what it wrote (the ZIP is
 //! written under a temporary name and renamed at the end).
@@ -377,16 +377,18 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
         // File paths of the pages.
         let ids: std::collections::HashSet<&str> = picked.iter().map(|(e, _)| e.meta.id.as_str()).collect();
         let mut taken_by_dir: HashMap<Vec<String>, Taken> = HashMap::new();
+        // `adjuntos/` or `attachments/`, in the language of the interface at export time.
+        let att_dir = tr!("names-export-attachments");
         let mut root_taken = Taken::new();
-        root_taken.reserve("adjuntos");
+        root_taken.reserve(&att_dir);
         if single && !opts.zip {
-            // Next to the chosen file: never overwrite what is already in `adjuntos/`.
-            if let Ok(rd) = fs::read_dir(opts.dest.parent().unwrap_or(Path::new(".")).join("adjuntos")) {
+            // Next to the chosen file: never overwrite what is already in the attachments folder.
+            if let Ok(rd) = fs::read_dir(opts.dest.parent().unwrap_or(Path::new(".")).join(&att_dir)) {
                 let mut t = Taken::new();
                 for e in rd.flatten() {
                     t.reserve(&e.file_name().to_string_lossy());
                 }
-                taken_by_dir.insert(vec!["adjuntos".into()], t);
+                taken_by_dir.insert(vec![att_dir.clone()], t);
             }
         }
         taken_by_dir.insert(Vec::new(), root_taken);
@@ -424,8 +426,8 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
             by_v1: atts.iter().filter_map(|a| a.original_name.clone().map(|n| (n, a.hash.clone()))).collect(),
             by_hash: atts.into_iter().map(|a| (a.hash.clone(), a)).collect(),
             chosen: HashMap::new(),
-            taken: taken_by_dir.remove(&vec!["adjuntos".to_string()]).unwrap_or_default(),
-            dir: vec!["adjuntos".into()],
+            taken: taken_by_dir.remove(&vec![att_dir.clone()]).unwrap_or_default(),
+            dir: vec![att_dir.clone()],
         };
         let times = store.page_op_times().unwrap_or_default();
         let mut rep = ExportReport { output: output.clone(), ..Default::default() };

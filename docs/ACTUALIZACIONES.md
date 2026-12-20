@@ -28,7 +28,8 @@ interfaz), `crates/app/src/updates.rs` y `update_ui.rs` (Ajustes › Actualizaci
    no, se borra. El estado (descargando, lista, aplicándose) se guarda en `<datos>/updates/state.json` y
    sobrevive a un reinicio.
 5. **Antes de un formato de libreta nuevo**, Folio hace una copia de seguridad de **todas** las libretas
-   con el motor de copias de siempre, en `<carpeta de copias>/Antes de actualizar a <versión>`. Las
+   con el motor de copias de siempre, en `<carpeta de copias>/Antes de actualizar a <versión>` (`Before updating to <versión>` en una
+   instalación en inglés; ver «Idiomas» en `CLAUDE.md`). Las
    cifradas siguen cifradas (las que no están abiertas se copian «selladas», byte a byte). Si una sola
    falla, no se instala nada.
 6. **Aplicar** («Reiniciar para actualizar»). Nunca durante una reunión, una copia de seguridad o una

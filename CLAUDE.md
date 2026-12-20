@@ -143,8 +143,20 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `cargo test -p folio-i18n` comprueba que cada id existe en los dos idiomas con las mismas variables y que cada
   `tr!` del código existe. Un texto nuevo va siempre en los dos idiomas.
 - Lo que Folio escribe en la libreta (títulos por defecto, plantillas, «Hablante N», columnas) usa el idioma del
-  momento; el código que reconoce esos valores acepta los dos idiomas. Las instrucciones de Quill al modelo siguen
-  el idioma de la interfaz. El registro sigue en inglés. `FOLIO_LANG=es|en` fuerza el idioma (pruebas y capturas).
+  momento; el código que reconoce esos valores acepta los dos idiomas. El registro sigue en inglés. `FOLIO_LANG=es|en`
+  fuerza el idioma (pruebas y capturas).
+- Lo que solo lee el modelo (prompts, nombres y descripciones de herramientas, resultados y errores de herramientas) va
+  siempre en inglés, escrito en el código, no en `.ftl`; lo que el modelo escribe para el usuario sigue el idioma de la
+  interfaz o el de la pregunta. Las instrucciones de Quill al modelo están en inglés y le piden contestar en el idioma de
+  la pregunta (chat), en el del texto (editor) o, con «Write … in Spanish/English», en el de la interfaz (resúmenes,
+  recuerdos, títulos, hablantes). Los nombres de herramientas y argumentos en español de antes se siguen aceptando
+  (`folio_quill::tools::normalize_call`); los permisos guardados (`Action::id`) no cambian.
+- **Nombres fuera de la libreta** (dueño, 2026-12-20): las carpetas y entradas que Folio vuelve a buscar por su nombre (copias
+  de seguridad, «Antes de actualizar a …», «Antes del formato …», `informes/`, `sesion.json`, `vistos.json`, desbloqueo rápido en
+  el llavero de macOS, Windows Hello y Linux) siguen el **idioma de la instalación**, no el de la interfaz:
+  `folio_i18n::names_lang()` y `tr_name!` (`names.ftl`). Se fija al primer arranque en `settings.json` (`namesLanguage`): una
+  instalación que ya existía (tiene `settings.json` o `logs/`) se queda en español; una nueva toma el idioma del sistema. No
+  cambia nunca después. La carpeta de adjuntos de una exportación sigue el idioma de la interfaz. El informe de fallo, en español.
 - Las pruebas corren en español (nadie llama a `set_lang`): no llamar a `set_lang` en pruebas de otros crates; para
   probar inglés, `folio_i18n::tr_in(Lang::En, …)`.
 

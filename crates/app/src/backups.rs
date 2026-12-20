@@ -135,7 +135,7 @@ impl BackupPrefs {
     }
 }
 
-/// `Documents/Folio/Copias de seguridad` (`Documents/Folio Nightly/…` for Folio Nightly, which keeps
+/// `Documents/Folio/Copias de seguridad` or `…/Backups`, by the installation's [`folio_i18n::names_lang`] (`Documents/Folio Nightly/…` for Folio Nightly, which keeps
 /// everything apart from Folio) in the real Documents folder of the system, or `FOLIO_BACKUP_DIR`
 /// (tests: never the owner's Documents).
 pub fn default_folder() -> Option<PathBuf> {
@@ -146,7 +146,7 @@ pub fn default_folder() -> Option<PathBuf> {
     // `~/Documents` is what xdg-user-dirs itself would create (its `user-dirs.defaults`).
     dirs::document_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
-        .map(|d| d.join(crate::theme::app_name()).join("Copias de seguridad"))
+        .map(|d| d.join(crate::theme::app_name()).join(folio_i18n::tr_name!("names-backups")))
 }
 
 /// An automatic backup is due: on, and either none yet, or the interval has passed AND something changed.
@@ -193,7 +193,7 @@ pub fn every_label(minutes: u32) -> String {
 /// Folder of the copies made before a notebook changes format: `Antes del formato <to>` in the backups
 /// folder, or inside the notebook's own folder when there is no Documents folder.
 fn migration_backup_dir(db: &Path, to: i64) -> PathBuf {
-    let name = folio_i18n::tr!("data-backup-before-format", version = to);
+    let name = folio_i18n::tr_name!("names-before-format", version = to);
     match default_folder() {
         Some(root) => root.join(name),
         None => db.parent().unwrap_or(Path::new(".")).join(name),

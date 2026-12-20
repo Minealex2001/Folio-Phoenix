@@ -178,6 +178,9 @@ pub struct Settings {
     /// «Ahora no» of the screen that offers to put Folio in Applications (macOS) or in the apps menu (Linux):
     /// the version it was said for. It asks again when the version changes (`relocate.rs`).
     pub relocate_declined: Option<String>,
+    /// Language of the names of folders and keychain entries Folio finds again by name
+    /// (`folio_i18n::names_lang`), fixed the first time this installation starts: see [`names_language_at_start`].
+    pub names_language: Option<String>,
 }
 
 /// The week starts the user can pick, as weekday numbers (Monday = 0). The third text is Spanish and kept only for
@@ -260,6 +263,7 @@ impl Default for Settings {
             browser_search_server: None,
             language: None,
             relocate_declined: None,
+            names_language: None,
         }
     }
 }
@@ -295,6 +299,7 @@ impl Settings {
             "browserSearchServer": self.browser_search_server,
             "language": self.language,
             "relocateDeclined": self.relocate_declined,
+            "namesLanguage": self.names_language,
         })
     }
 
@@ -347,6 +352,11 @@ impl Settings {
             .and_then(folio_i18n::Lang::from_code)
             .map(|l| l.code().to_string());
         s.relocate_declined = v.get("relocateDeclined").and_then(Value::as_str).map(str::to_string).filter(|t| !t.is_empty());
+        s.names_language = v
+            .get("namesLanguage")
+            .and_then(Value::as_str)
+            .and_then(folio_i18n::Lang::from_code)
+            .map(|l| l.code().to_string());
         s
     }
 
@@ -405,6 +415,25 @@ pub fn system_appearance(a: gpui::WindowAppearance) -> Appearance {
         gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight => Appearance::Light,
         gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark => Appearance::Dark,
     }
+}
+
+/// The language of the names of folders and keychain entries (`folio_i18n::names_lang`) for the
+/// installation whose data folder is `dir`, written to `settings.json` the first time so it never
+/// changes. An installation from before English existed (it has a `settings.json` or a log already)
+/// keeps Spanish, so it finds its backups and quick-unlock entries; a new one takes `new_install`
+/// (the system's language, or `FOLIO_LANG`).
+pub fn names_language_at_start(dir: &Path, new_install: folio_i18n::Lang) -> folio_i18n::Lang {
+    let mut s = Settings::load(dir);
+    if let Some(l) = s.names_language.as_deref().and_then(folio_i18n::Lang::from_code) {
+        return l;
+    }
+    let existing = Settings::path(dir).exists() || dir.join(crate::crash::LOGS_DIR).exists();
+    let lang = if existing { folio_i18n::Lang::Es } else { new_install };
+    s.names_language = Some(lang.code().to_string());
+    if let Err(e) = s.save(dir) {
+        crate::diag::warn("startup: names language not saved", &[("error", crate::diag::err(&e))]);
+    }
+    lang
 }
 
 #[cfg(test)]
@@ -523,6 +552,31 @@ mod tests {
         let s = Settings { close_to_tray: false, minimize_to_tray: true, tray_notice_shown: true, ..def };
         assert_eq!(Settings::from_json(&s.to_json()), s);
         assert!(Settings::from_json(&json!({})).close_to_tray, "a file from before the setting keeps it on");
+    }
+
+    #[test]
+    fn names_language_follows_the_system_on_a_new_installation_and_never_changes() {
+        use folio_i18n::Lang;
+        // New installation (empty data folder): the system's language, written down.
+        let d = TempDir::new().unwrap();
+        assert_eq!(names_language_at_start(d.path(), Lang::En), Lang::En);
+        assert_eq!(Settings::load(d.path()).names_language.as_deref(), Some("en"));
+        // Later starts keep it, whatever the system or the interface says now.
+        assert_eq!(names_language_at_start(d.path(), Lang::Es), Lang::En);
+        let mut s = Settings::load(d.path());
+        s.language = Some("es".into());
+        s.save(d.path()).unwrap();
+        assert_eq!(names_language_at_start(d.path(), Lang::Es), Lang::En);
+
+        // An installation from before (settings.json without the field): Spanish, on any system.
+        let old = TempDir::new().unwrap();
+        std::fs::write(Settings::path(old.path()), br#"{"appearance":"dark"}"#).unwrap();
+        assert_eq!(names_language_at_start(old.path(), Lang::En), Lang::Es);
+        assert_eq!(Settings::load(old.path()).names_language.as_deref(), Some("es"));
+        // Only a log folder (settings never saved): also from before.
+        let logs_only = TempDir::new().unwrap();
+        std::fs::create_dir_all(logs_only.path().join(crate::crash::LOGS_DIR)).unwrap();
+        assert_eq!(names_language_at_start(logs_only.path(), Lang::En), Lang::Es);
     }
 
     #[test]

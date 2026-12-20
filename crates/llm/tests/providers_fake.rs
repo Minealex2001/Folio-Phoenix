@@ -118,7 +118,7 @@ fn constructor_and_models() {
 }
 
 fn tool_specs() -> Vec<ToolSpec> {
-    vec![ToolSpec { name: "buscar".into(), description: "Busca.".into(), parameters: serde_json::json!({"type":"object"}) }]
+    vec![ToolSpec { name: "search".into(), description: "Searches.".into(), parameters: serde_json::json!({"type":"object"}) }]
 }
 
 fn chat_with(p: &dyn ChatProvider, messages: Vec<Message>, tools: Vec<ToolSpec>) -> (Result<ChatDone, LlmError>, String) {
@@ -134,7 +134,7 @@ fn chat_with(p: &dyn ChatProvider, messages: Vec<Message>, tools: Vec<ToolSpec>)
 
 #[test]
 fn tool_script_calls_then_answers_with_the_result() {
-    let p = fake(r#"fake-tool:buscar:{"consulta":"Lisboa"}|listar"#);
+    let p = fake(r#"fake-tool:search:{"query":"Lisboa"}|list"#);
     let q = vec![Message::system("s"), Message::user("¿Cuándo sale el vuelo a Lisboa?")];
     // Round 1: both calls, in order, no text.
     let (r, text) = chat_with(p.as_ref(), q.clone(), tool_specs());
@@ -142,9 +142,9 @@ fn tool_script_calls_then_answers_with_the_result() {
     assert!(text.is_empty());
     assert_eq!(done.tool_calls.len(), 2);
     assert_eq!(done.tool_calls[0].id, "fake_r1_c1");
-    assert_eq!(done.tool_calls[0].name, "buscar");
-    assert_eq!(done.tool_calls[0].arguments, serde_json::json!({"consulta": "Lisboa"}));
-    assert_eq!((done.tool_calls[1].name.as_str(), &done.tool_calls[1].arguments), ("listar", &serde_json::json!({})));
+    assert_eq!(done.tool_calls[0].name, "search");
+    assert_eq!(done.tool_calls[0].arguments, serde_json::json!({"query": "Lisboa"}));
+    assert_eq!((done.tool_calls[1].name.as_str(), &done.tool_calls[1].arguments), ("list", &serde_json::json!({})));
     // Round 2: the result is a source, so the answer cites it.
     let mut h = q.clone();
     h.push(Message::assistant_calls("", done.tool_calls.clone()));
@@ -158,7 +158,7 @@ fn tool_script_calls_then_answers_with_the_result() {
     h.push(Message::assistant_calls("", done.tool_calls.clone()));
     h.push(Message::tool_result("fake_r1_c1", "Nada   encontrado"));
     let (_, text) = chat_with(p.as_ref(), h, tool_specs());
-    assert_eq!(text, "La herramienta «buscar» respondió: Nada encontrado.");
+    assert_eq!(text, "La herramienta «search» respondió: Nada encontrado.");
     // Without tools offered it just answers.
     let (r, _) = chat_with(p.as_ref(), q, Vec::new());
     assert!(r.unwrap().tool_calls.is_empty());
@@ -167,10 +167,10 @@ fn tool_script_calls_then_answers_with_the_result() {
 #[test]
 fn tool_scripts_badjson_loop_and_notools() {
     let q = vec![Message::user("hola")];
-    let done = chat_with(fake("fake-tool-badjson:buscar").as_ref(), q.clone(), tool_specs()).0.unwrap();
+    let done = chat_with(fake("fake-tool-badjson:search").as_ref(), q.clone(), tool_specs()).0.unwrap();
     assert!(!done.tool_calls[0].valid_json && done.tool_calls[0].arguments.is_null() && !done.tool_calls[0].raw.is_empty());
 
-    let p = fake("fake-tool-loop:buscar");
+    let p = fake("fake-tool-loop:search");
     let mut h = q.clone();
     for round in 1..=3 {
         let done = chat_with(p.as_ref(), h.clone(), tool_specs()).0.unwrap();
@@ -184,7 +184,7 @@ fn tool_scripts_badjson_loop_and_notools() {
     assert!(chat_with(p.as_ref(), q.clone(), Vec::new()).0.is_ok());
     assert_eq!(FakeScript::from_model("fake-error-tools"), FakeScript::Error(ErrorKind::ToolsUnsupported));
     assert_eq!(
-        FakeScript::from_model("FAKE-TOOL:buscar:{\"Q\":1}"),
-        FakeScript::Tools(vec![FakeCall::new("buscar", "{\"Q\":1}")])
+        FakeScript::from_model("FAKE-TOOL:search:{\"Q\":1}"),
+        FakeScript::Tools(vec![FakeCall::new("search", "{\"Q\":1}")])
     );
 }

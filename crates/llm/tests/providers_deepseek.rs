@@ -63,7 +63,7 @@ fn reasoning_if_a_server_sends_it_anyway() {
 
 #[test]
 fn tool_calls_and_history() {
-    let s = chunk(r#"{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_00_abc","type":"function","function":{"name":"buscar","arguments":"{\"consulta\":"}}]}"#, "null", "null")
+    let s = chunk(r#"{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_00_abc","type":"function","function":{"name":"search","arguments":"{\"query\":"}}]}"#, "null", "null")
         + &chunk(r#"{"tool_calls":[{"index":0,"function":{"arguments":" \"lanzamiento\"}"}}]}"#, "null", "null")
         + &chunk("{}", "\"tool_calls\"", USAGE)
         + "data: [DONE]\n\n";
@@ -72,9 +72,9 @@ fn tool_calls_and_history() {
     let done = run_req(p.as_ref(), &tools_request(), &CancelToken::new()).0.unwrap();
     assert_eq!(done.tool_calls.len(), 1);
     assert_eq!(done.tool_calls[0].id, "call_00_abc");
-    assert_eq!(done.tool_calls[0].arguments, json!({"consulta": "lanzamiento"}));
+    assert_eq!(done.tool_calls[0].arguments, json!({"query": "lanzamiento"}));
     let body = server.request(0).json();
-    assert_eq!(body["tools"][0]["function"]["name"], "buscar");
+    assert_eq!(body["tools"][0]["function"]["name"], "search");
     assert_eq!(body["thinking"]["type"], "disabled");
 
     let server = Server::start(vec![Reply::sse(&(chunk(r#"{"content":"ok"}"#, "\"stop\"", USAGE) + "data: [DONE]\n\n"))]);
