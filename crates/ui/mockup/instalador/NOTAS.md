@@ -16,8 +16,15 @@ desinstala.
   instalado («Actualizar», 0.1.0 → 0.2.0) · Opciones (carpeta, menú Inicio, escritorio, abrir al terminar) · Folio está
   abierto · Instalando (por bytes, con pasos) · Listo · Error (el porqué en una frase, «Reintentar», detalles plegados) ·
   Desinstalar · Desinstalando · Desinstalado.
-- **Ventana:** 720×470, sin marco del sistema, barra propia. A la izquierda, el paisaje de Inicio con el icono; el sol
-  sube con el progreso. Sigue el tema del sistema. Con «Reducir movimiento», sin desplazamientos ni brillo en la barra.
+- **Ventana:** 780×480, sin marco del sistema, barra propia. El paisaje de Inicio ocupa toda la ventana y las pantallas
+  van en una tarjeta a la derecha, como en el primer uso. El sol sube con el progreso. Sigue el tema del sistema. Con
+  «Reducir movimiento», sin desplazamientos ni brillo en la barra.
+- **Quill de guía** (dueño, 2026-12-20: «como en el onboarding»): la misma mascota y los mismos gestos que
+  `onboarding/quill.html`, de pie en la colina, con un bocadillo en cada paso. Frases escritas, ningún modelo en marcha.
+  Duerme al abrir y se despierta saludando; comenta los interruptores de Opciones; escribe con la pluma mientras copia,
+  busca con la lupa mientras instala los motores; «oops» si Folio está abierto o si falla; salta de contento al terminar
+  y dice que sigue dentro para crear la primera libreta (el primer uso empieza donde acaba el instalador). Al desinstalar
+  recuerda que las libretas se quedan y se duerme al final.
 - **Hace lo mismo que `tools/windows/folio.iss`:** para el usuario y sin administrador
   (`%LOCALAPPDATA%\Programs\Folio`), menú Inicio y escritorio opcional, entrada en Aplicaciones de Windows
   (`HKCU\…\Uninstall`), cerrar Folio antes de copiar (por la instancia única; si está grabando una reunión, espera), al
