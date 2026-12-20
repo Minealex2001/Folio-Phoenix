@@ -135,6 +135,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   eligió la segunda versión (`crates/ui/mockup/movil/index.html`): las cuatro secciones arriba y deslizables, árbol y panel de
   página como cajones, barra inferior de herramientas configurable (Árbol, Buscar, «+», Pestañas, Quill), paleta al tirar hacia
   abajo, barra del editor según el bloque. La primera (`v1.html`, cinco pestañas abajo) está descartada.
+  Tableta y lápiz (2026-12-20, propuesta sin validar): maqueta `crates/ui/mockup/tableta/` (horizontal = escritorio con los dedos,
+  vertical = riel de iconos, por debajo de ~700 px la del teléfono) y bloque «Dibujo» con lápiz en tableta y teléfono (también en
+  `movil/`, pantalla «Dibujo»); el motor de tinta de las maquetas está copiado en las dos y tiene que seguir igual. Detalle y
+  preguntas en el plan, § 6.
 - **Folio Cloud** (2026-12-20; plan en `docs/PLAN_FOLIO_CLOUD.md`, pagos en `docs/INVESTIGACION_PAGOS.md`). Decidido por el dueño:
   servidor nuevo en Rust (`folio-cloud`, SQLite, ligero) en `api.folio.com.es`; CRDT también para la estructura (base de la
   issue #59 primero); cuenta con **correo + passkey, sin QR**; **todo de extremo a extremo**, también las libretas sin
