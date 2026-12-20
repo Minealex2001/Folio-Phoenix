@@ -235,8 +235,8 @@ dueño). Se mide:
 - Deshacer local que no deshaga lo de otros.
 - Mover bloques y páginas a la vez desde dos sitios sin ciclos ni duplicados.
 
-**Resultado del spike (2026-12-20, `docs/INFORME_CRDT.md`, código en `tools/crdt-spike`): Loro**, pendiente de que lo firme
-el dueño en la #59. Es el único con lista movible y árbol con mover nativos; abre una página de 5.000 bloques en ~1,5 ms. En
+**Resultado del spike (2026-12-20, `docs/INFORME_CRDT.md`, código en `tools/crdt-spike`): Loro**, confirmado por el dueño
+el 2026-12-20 (comentario en la #59). Es el único con lista movible y árbol con mover nativos; abre una página de 5.000 bloques en ~1,5 ms. En
 contra: su estado guardado ocupa unas 4 veces lo de Automerge (sin probar otra disposición ni zstd) y suma ~4,4 MB al binario.
 Dos conclusiones cambian C1b:
 - **Las marcas en línea, como atributos del CRDT**, no como texto: tratando la cadena con marcas como texto plano, 3 de 6
@@ -1096,8 +1096,8 @@ interfaz.
 | **Después** | Tinta y Quill Cloud; P2P en red local | | |
 
 Notas:
-- **C0 hecho el 2026-12-20** (spike en `tools/crdt-spike`, informe en `docs/INFORME_CRDT.md`): Loro, a falta de que el dueño lo
-  firme en la #59.
+- **C0 hecho el 2026-12-20** (spike en `tools/crdt-spike`, informe en `docs/INFORME_CRDT.md`): Loro, confirmado por el dueño
+  (comentario en la #59). C1b en marcha.
 - **C1a hecho el 2026-12-20** (sin commit todavía), en `folio-store`:
   - `hlc.rs`: reloj lógico híbrido, guardado en kv `local.hlc`;
   - `roles.rs`: matriz y tabla método → acción;
