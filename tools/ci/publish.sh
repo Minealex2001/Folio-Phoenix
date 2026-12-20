@@ -4,7 +4,9 @@
 # (a nightly replaces the previous one); the rest add their files to it. The jobs run one at a time
 # (a queued concurrency group), so two of them never create or index at once.
 # Each one sums and indexes every installer on the release, its own and those already there.
-# Inputs (environment): CHANNEL, BASE, NIGHTLY_VERSION, FOLIO_UPDATE_SIGNING_KEY, GH_TOKEN,
+# A run of only some systems (SISTEMAS, release.yml) that replaces a nightly of an older commit keeps the
+# other systems' installers of that nightly; the update index lists only this version's (update-index.sh).
+# Inputs (environment): CHANNEL, BASE, NIGHTLY_VERSION, SISTEMAS, FOLIO_UPDATE_SIGNING_KEY, GH_TOKEN,
 # GITHUB_REPOSITORY, GITHUB_SHA; dist/ holds this system's installers. Needs full history and tags.
 set -eu
 
@@ -26,11 +28,20 @@ if [ "$NOW" != "$GITHUB_SHA" ]; then
     # The newest earlier v* tag behind this commit (beta or stable).
     PREV=$(git tag --list 'v*' --merged HEAD --sort=-v:refname | grep -vx "v$VERSION\(-beta\)\?" | head -n 1 || true)
   fi
+  KEPT=""
+  if [ "$CHANNEL" = nightly ] && [ -n "$NOW" ]; then
+    for s in windows macos linux; do
+      case "${SISTEMAS:-windows macos linux}" in *"$s"*) continue ;; esac
+      # https://cli.github.com/manual/gh_release_download
+      if gh release download nightly -D dist -p "*-$s-*" 2>/dev/null; then KEPT="$KEPT $s"; fi
+    done
+  fi
   N="$RUNNER_TEMP/notes.md"
   {
     echo "Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md."
     echo "Comprueba las descargas con \`SHA256SUMS\`."
     echo "Cada sistema se añade a esta versión cuando termina de compilarse: si falta el tuyo, aún no ha terminado."
+    [ -z "$KEPT" ] || echo "Sin compilar en esta versión, se quedan los de la Nightly anterior:$KEPT."
     echo
     if [ -n "$PREV" ] && [ "$CHANNEL" = nightly ]; then
       echo "## Cambios desde la Nightly anterior"
