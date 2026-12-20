@@ -16,7 +16,12 @@ Este documento es una propuesta: nada de lo que dice está hecho todavía. Lo de
 - **Relleno de tamaños** en lotes, instantáneas y adjuntos: sí (6.5).
 - **Dominio: `api.folio.com.es`.** La app antigua está retirada, todo el mundo avisado y las suscripciones canceladas.
 - **Autoalojable:** gratis para particulares y familias; las empresas pagan una licencia para alojarlo ellas (7.9).
-- **Planes:** Personal, Estudiante, Familiar y Teams (9.2).
+- **Planes:** nivel gratis, Personal, Estudiante, Familiar (la propietaria y 5 más, 6 cuentas) y Teams (9.2).
+- **Recuperar el acceso sin passkeys:** con un código al correo, o desde cualquier dispositivo que aún tenga la sesión abierta
+  (6.2).
+- **Autoalojado sin licencia:** como mucho 6 cuentas, las mismas que el plan Familiar (7.9).
+- **Audio de las reuniones:** se puede sincronizar, pero no se sube por defecto (6.6).
+- **Móvil: Android primero** (es el teléfono del dueño).
 - **Proveedor de pago:** sin decidir todavía.
 - **Móvil sin pagos:** en el teléfono no se puede ni pagar ni gestionar la suscripción. Se entra con la cuenta de Folio, se usa
   el plan pagado en la web o en el PC y solo se ve que se está suscrito (9.4).
@@ -452,13 +457,20 @@ Nada inventado.
     Bitwarden…).
   - Si el dispositivo nuevo no tiene ninguna, el propio sistema ofrece usar la del teléfono. Ese es el QR de FIDO que muestra el
     sistema; Folio no hace nada.
-- **Sin ninguna passkey a mano** (se perdió el teléfono, PC nuevo sin gestor):
-  1. Un código al correo permite registrar una passkey nueva en ese dispositivo.
-  2. Los demás dispositivos y el correo reciben el aviso «Se añadió una passkey nueva».
-  3. Se puede quitar desde cualquier dispositivo.
+- **Sin ninguna passkey a mano** (se perdió el teléfono, PC nuevo sin gestor). Decidido por el dueño el 2026-12-20: hay dos
+  vías.
+  - **Desde un dispositivo con la sesión abierta:**
+    1. En Ajustes › Folio Cloud › Passkeys, «Añadir passkey para otro dispositivo» da un código de un solo uso de corta
+       duración.
+    2. Ese código se escribe en el dispositivo nuevo, que registra allí su passkey.
 
-  Con esto, **quien controla el correo controla la cuenta**. No abre las libretas con contraseña (siguen necesitando la suya),
-  pero sí las que no la tienen. **[decide el dueño: ¿se permite recuperar por correo, o solo con otra passkey?]**
+    El código se escribe a mano, no se escanea.
+  - **Con un código al correo:** permite registrar una passkey nueva en ese dispositivo.
+
+  En las dos, los demás dispositivos y el correo reciben el aviso «Se añadió una passkey nueva», y se puede quitar desde
+  cualquiera. Con esto, **quien controla el correo controla la cuenta**: no abre las libretas con contraseña (siguen
+  necesitando la suya), pero sí las que no la tienen. Por eso el aviso es inmediato, y los códigos caducan pronto y tienen
+  intentos limitados.
 - **Sesiones:** un token opaco por dispositivo, guardado en el llavero. El servidor solo guarda su hash. Caduca a los 90 días
   sin uso y se puede cerrar desde «Dispositivos» en Ajustes › Folio Cloud.
 
@@ -566,7 +578,7 @@ Ampliado por el dueño el 2026-12-20: «memoria sí, los chats también, el índ
 | Índice de búsqueda (FTS) | No viaja: SQLite lo rellena solo al escribir las filas (es gratis). Bajar el de otro tardaría más que rehacerlo |
 | Ajustes «Solo esta libreta» | En el documento de la libreta |
 | Ajustes globales, estado de ventana, cachés, registros | No (son del dispositivo) |
-| Grabaciones de reuniones (audio) | Como adjuntos, si el usuario lo deja: «Subir el audio de las reuniones» **[decide el dueño: por defecto apagado, que pesa mucho]** |
+| Grabaciones de reuniones (audio) | Como adjuntos, con el interruptor «Subir el audio de las reuniones» (por libreta, **apagado por defecto**, decidido por el dueño). La transcripción y la página sí se sincronizan siempre |
 
 ### 6.7 Lo que ve el servidor (y lo que no)
 
@@ -800,13 +812,13 @@ Dos modos, como pide la #60:
     (`docs/AUTOALOJAR.md`, cuando toque).
   - **Empresas:** necesitan una **licencia de pago** para alojarlo ellas.
   - Cómo se nota en el binario (propuesta):
-    - sin licencia, el servidor funciona en «modo personal», con hasta N cuentas (por ejemplo, las de una familia) y sin
-      libretas de equipo;
+    - sin licencia, el servidor funciona en «modo personal», con **6 cuentas como máximo** (las mismas que el plan Familiar,
+      decidido por el dueño) y sin libretas de equipo;
     - con un fichero de licencia **firmado con una clave del dueño** (como las actualizaciones, verificado con la parte
       pública), se activan Teams y más cuentas.
 
     El código es visible, así que esto no impide a quien quiera saltárselo. La protección real es la licencia (texto legal,
-    que pone el dueño). **[decide el dueño: cuántas cuentas sin licencia y qué dice la licencia]**
+    que pone el dueño).
   - La app deja elegir el servidor en Ajustes › Folio Cloud («Servidor propio: dirección»). Por defecto, el de Folio.
   - Los pagos no existen en un servidor propio. Los planes los pone quien aloja, con `folio-cloud admin account grant`.
 
@@ -894,25 +906,21 @@ Basado en `docs/INVESTIGACION_PAGOS.md`.
 - Descuento a estudiantes del 40 % (Obsidian) o el 50 % (Anytype); la app antigua tenía un plan Estudiante.
 - Familia: Craft y la app antigua.
 
-### 9.2 Planes (decidido por el dueño el 2026-12-20: Personal, Estudiante, Familiar y Teams)
+### 9.2 Planes (decidido por el dueño el 2026-12-20: Gratis, Personal, Estudiante, Familiar y Teams)
 
 Qué entra en cada uno es una propuesta. Las cifras de espacio son las de la app antigua como punto de partida.
 
 | Plan | Para quién | Qué incluye (propuesta) |
 |---|---|---|
 | **Folio** (sin cuenta) | Todos | La app entera, con Quill local y reuniones. Copias a carpeta. Sincronización P2P en la red local cuando exista |
+| **Gratis** | Quien tenga cuenta | Sincronización entre sus dispositivos con poco espacio (la app antigua daba 500 MiB), historial de la nube corto, recibir libretas compartidas. Sin publicar ni copias en la nube **[decide el dueño: qué entra]** |
 | **Personal** | Una persona | Sincronización entre sus dispositivos, copias en Folio Cloud con retención, historial de la nube, publicar en la web, compartir libretas con otras cuentas. Espacio de partida: el de pago antiguo (5 GiB), ampliable |
 | **Estudiante** | Quien demuestre estudiar | Lo del Personal con descuento o más espacio (la app antigua daba 15 GiB; Obsidian rebaja un 40 %, Anytype un 50 %). Verificación por correo de la universidad, como la app antigua (dominios académicos, enlace de 24 h, cuatro años) |
-| **Familiar** | Hasta N cuentas de una casa | Lo del Personal para cada miembro, con espacio compartido o por persona; invitar por correo y salir de la familia, como antes |
+| **Familiar** | La propietaria y 5 más (6 cuentas) | Lo del Personal para cada miembro, con espacio compartido o por persona; invitar por correo y salir de la familia, como antes |
 | **Teams** | Trabajo y clase | Por **editor**; lectores gratis. Libretas de equipo con un dueño (la organización), roles dueño/editor/lector, rotación de claves al quitar a alguien, espacio por editor. También es la licencia que necesitan las empresas para autoalojar (7.9) |
 | **Tinta** (complemento) | Quien quiera Quill en la nube sin poner su clave | Gotas al mes con los planes de pago y tinteros que no caducan, como antes. Es lo único que procesa texto en claro (lo que el usuario envía a la IA), y va en un servicio aparte (9.5). Más adelante |
 
-Abierto **[decide el dueño]**:
-- ¿Hay un nivel gratuito con poco espacio? La app antigua daba 500 MiB, y Anytype y Notion tienen uno. Sin él, la cuenta
-  gratuita solo serviría para recibir libretas compartidas como lector.
-- ¿«Estudiante familiar» son dos planes o uno?
-- ¿Cuántas cuentas en Familiar?
-- Precios.
+Abierto **[decide el dueño]**: qué entra exactamente en cada uno (espacio, historial, publicar en el gratis o no) y los precios.
 
 Reglas:
 - **Nada de lo que hay en la app se bloquea por plan.** El plan cambia el espacio, el historial de la nube, las copias,
@@ -990,7 +998,7 @@ interfaz.
 | **C3** | Cuenta con correo y passkey (navegador del sistema), libretas en la nube con su contraseña, sincronizar las libretas propias entre escritorios, indicador y conflictos | El dueño sincroniza dos PC (o PC y portátil) con libretas de prueba; Linux y macOS «probado en CI» con el servidor de prueba | Sí: **beta de Folio Cloud en escritorio** |
 | **C4** | Copias en Folio Cloud con retención inmutable y restaurar | Simulacro en CI y a mano: copia → restaurar → igual | Sí |
 | **C5** | Web (según `PLAN_WEB_MOVIL.md`) como un dispositivo más | Editar en la web y verlo en escritorio al momento | Sí |
-| **C6** | Móvil (Android primero o iOS primero, **[decide el dueño]**) con avisos sin contenido | Editar en el teléfono sin conexión, reconectar, converge | Sí |
+| **C6** | Móvil: **Android primero** (decidido), luego iOS; avisos sin contenido | Editar en el teléfono sin conexión, reconectar, converge | Sí |
 | **C7** | Equipos: invitar, roles, quitar con rotación, presencia y cursores | Tres cuentas de prueba: un lector no puede editar ni con un cliente modificado (se rechaza en los demás) | Sí |
 | **C8** | Publicar: copia pública y enlace privado | Publicar, ver sin cuenta, despublicar | Sí |
 | **C9** | Planes y pagos (escritorio y web; luego tiendas) | Compra de prueba en modo test del proveedor; webhook cambia el plan | Sí |
@@ -1042,17 +1050,9 @@ Notas:
 
 ## 13. Preguntas para el dueño
 
-Las del primer borrador ya están contestadas (ver «Decisiones del dueño»). Quedan:
+Las de los dos primeros borradores ya están contestadas (ver «Decisiones del dueño»). Quedan:
 
-1. **Recuperar el acceso por correo** cuando no hay ninguna passkey a mano (6.2): ¿se permite (más cómodo; el correo pasa a
-   ser la llave de la cuenta) o solo con otra passkey (más seguro, pero si se pierden todas, se pierde la cuenta)?
-2. **Nivel gratuito:** ¿hay sincronización gratis con poco espacio, como la app antigua (500 MiB)?
-3. **Planes:** ¿«Estudiante familiar» son dos planes o uno? ¿Cuántas cuentas en Familiar? Precios.
-4. **Autoalojar sin licencia:** ¿cuántas cuentas como máximo en «modo personal»? El texto de la licencia para empresas lo pone
-   el dueño.
-5. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
+1. **Qué entra en cada plan y los precios** (espacio, historial, publicar en el gratis o no).
+2. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
    Squeezy). Mejor con su gestoría.
-6. **Audio de las reuniones en la nube:** ¿se sube (pesa mucho) o se queda solo en el dispositivo que grabó? Propuesta: apagado
-   por defecto, con un interruptor.
-7. **Móvil:** ¿Android o iOS primero?
-8. **La conversación con Muse:** si salió algo que no está en las issues #59 y #60, añadirlo aquí.
+3. **La conversación con Muse:** si salió algo que no está en las issues #59 y #60, añadirlo aquí.

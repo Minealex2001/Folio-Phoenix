@@ -139,9 +139,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   servidor nuevo en Rust (`folio-cloud`, SQLite, ligero) en `api.folio.com.es`; CRDT también para la estructura (base de la
   issue #59 primero); cuenta con **correo + passkey, sin QR**: en un dispositivo nuevo cada libreta con contraseña pide su
   contraseña (de extremo a extremo); las libretas sin contraseña van cifradas en el servidor y se avisa. Se sincronizan
-  memoria, chats e índice de Quill; relleno de tamaños; sincronizar con la libreta bloqueada (opcional). Planes Personal,
-  Estudiante, Familiar y Teams; **en el móvil no se paga ni se gestiona la suscripción**. Autoalojable gratis para
-  particulares y familias; las empresas, con licencia. Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
+  memoria, chats e índice de Quill (el audio de reuniones solo si se activa); relleno de tamaños; sincronizar con la libreta
+  bloqueada (opcional). Sin passkeys: código al correo o desde un dispositivo con sesión. Planes Gratis, Personal, Estudiante,
+  Familiar (6 cuentas) y Teams; **en el móvil no se paga ni se gestiona la suscripción**; Android primero. Autoalojable gratis
+  para particulares y familias (6 cuentas como máximo); las empresas, con licencia. Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
 - Imágenes de referencia iniciales: los PNG «Folio 2.0…» y «Panel Folio 2.0…» en `E:\Repositories\Folio\`.
 - La razón de la reescritura es que la app Flutter «no tenía alma»: el aspecto y el tacto importan.
 
