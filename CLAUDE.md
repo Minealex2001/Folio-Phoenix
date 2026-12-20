@@ -138,7 +138,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
 - **Folio Cloud** (2026-12-20; plan en `docs/PLAN_FOLIO_CLOUD.md`, pagos en `docs/INVESTIGACION_PAGOS.md`). Decidido por el dueño:
   servidor nuevo en Rust (`folio-cloud`, SQLite, ligero) en `api.folio.com.es`; CRDT también para la estructura (base de la
   issue #59 primero); cuenta con **correo + passkey, sin QR**; **todo de extremo a extremo**, también las libretas sin
-  contraseña: clave de cuenta que abren la passkey (PRF), la contraseña de cifrado (OPAQUE), la clave de recuperación o un
+  contraseña: clave de cuenta que abren la passkey (PRF), la contraseña de cifrado (OPAQUE, obligatoria al crear la cuenta), la clave de recuperación o un
   dispositivo con sesión (código + PAKE); el correo devuelve la cuenta, no las claves; las libretas con contraseña piden además
   la suya. El servidor nunca guarda una clave con la que pueda abrir nada. Se sincronizan
   memoria, chats e índice de Quill (el audio de reuniones solo si se activa); relleno de tamaños; sincronizar con la libreta

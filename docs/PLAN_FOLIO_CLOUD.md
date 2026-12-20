@@ -31,6 +31,7 @@ Este documento es una propuesta: nada de lo que dice está hecho todavía. Lo de
   diseño de claves: sección 6.
 - **Todo de extremo a extremo** (dueño, a la vista de Muse): también las libretas sin contraseña propia, cifradas con la passkey
   o la contraseña del usuario. El servidor nunca guarda una clave con la que pueda abrir nada (6.1 y 6.2).
+- **Contraseña de cifrado obligatoria** al crear la cuenta (6.2).
 
 Documentos relacionados:
 - `docs/PLAN_WEB_MOVIL.md`: la web y el móvil. Este documento sustituye su sección 3 («Lo primero: la sincronización») con más
@@ -477,8 +478,8 @@ La AK va guardada en el servidor, envuelta en **ranuras**, como hoy la DEK local
 
   La contraseña de cifrado **es obligatoria**. Hoy la PRF no está en todas partes: en Linux no hay passkeys del sistema y en
   Windows depende de la versión. Sin la contraseña, un usuario así no podría abrir sus libretas en un dispositivo nuevo. Si
-  el dispositivo tiene PRF, en el día a día nunca se pide la contraseña. **[decide el dueño: ¿obligatoria, o solo si el
-  primer dispositivo no tiene PRF?]**
+  el dispositivo tiene PRF, en el día a día nunca se pide la contraseña. **Decidido por el dueño el 2026-12-20:
+  obligatoria.**
 - **Entrar en un dispositivo nuevo:**
   1. Correo + passkey (autentica).
   2. Si esa passkey tiene PRF, abre su ranura y ya está.
@@ -1102,11 +1103,7 @@ Notas:
 
 Las de los dos primeros borradores ya están contestadas (ver «Decisiones del dueño»). Quedan:
 
-1. **Contraseña de cifrado de la cuenta:**
-   - **(a) Obligatoria al crear la cuenta** (recomendado): funciona en todos los sistemas.
-   - **(b) Solo si el primer dispositivo no tiene PRF.** Con (b), quien la salte y luego use Linux o un Windows sin la
-     actualización tendrá que usar la clave de recuperación o «Añadir otro dispositivo».
-2. **Qué entra en cada plan y los precios** (espacio, historial, publicar en el gratis o no).
-3. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
+1. **Qué entra en cada plan y los precios** (espacio, historial, publicar en el gratis o no).
+2. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
    Squeezy). Mejor con su gestoría.
-4. **La conversación con Muse:** si salió algo más que no está en las issues #59 y #60, añadirlo aquí.
+3. **La conversación con Muse:** si salió algo más que no está en las issues #59 y #60, añadirlo aquí.
