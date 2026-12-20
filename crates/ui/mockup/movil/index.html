@@ -196,6 +196,14 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;str
 .swipe .li{background:var(--surface);transform:translateX(-156px);animation:peek 2.6s var(--ease) 1}
 @keyframes peek{0%{transform:translateX(0)}35%,100%{transform:translateX(-156px)}}
 
+/* tablero */
+.board{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;margin:12px -18px 0;padding:4px 18px;scroll-snap-type:x mandatory}
+.col{flex:none;width:280px;scroll-snap-align:start;background:var(--sunken);border:1px solid var(--b-subtle);border-radius:16px;padding:10px}
+.col h4{margin:2px 4px 10px;font-size:13px;color:var(--t-2);display:flex;justify-content:space-between}
+.kc{background:var(--surface);border:1px solid var(--b-subtle);border-radius:12px;padding:10px 12px;margin-bottom:8px;transition:transform var(--slow) var(--spring),box-shadow var(--slow)}
+.kc .t1{font-size:14px;color:var(--t)}.kc .t2{display:flex;gap:6px;margin-top:8px}
+.kc.done .t1{color:var(--t-faint);text-decoration:line-through}
+.kc.held{transform:rotate(-2deg) scale(1.04);box-shadow:0 16px 30px -10px #000c,0 0 0 1px var(--ac)}
 /* calendario */
 .week{display:flex;justify-content:space-between;padding:10px 6px 0}
 .day{width:44px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:4px 0;color:var(--t-2);text-align:center}
@@ -407,6 +415,8 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;str
 .preview .nav{position:absolute!important}
 .ios .preview .nav{bottom:12px;left:12px;right:12px}
 .android .preview .nav{height:64px;padding:0 6px;bottom:0}
+mark{background:color-mix(in srgb,var(--ac) 30%,transparent);color:var(--t-strong);border-radius:3px;padding:0 1px}
+.cmd>span:not([style]){flex:1;min-width:0;text-align:left}
 /* desbloqueo */
 .unlock{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:0 32px 60px;text-align:center}
 .biglogo{width:76px;height:76px;border-radius:22px;background:var(--ac-soft);color:var(--ac);display:grid;place-items:center}
@@ -557,7 +567,7 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;str
   <b>Títulos</b><button data-serif="1" class="on">Serifa</button><button data-serif="0">Sans</button>
   <button id="calm">Reducir movimiento</button>
   <button id="gest">Ver gestos</button>
-  <a href="v1.html" style="color:var(--t-faint);margin-left:auto">Ver la primera versión</a>
+  <a href="v1.html" style="color:var(--t-faint);margin-left:auto">Primera versión (descartada)</a>
 </div>
 <div class="screens" id="screens"></div>
 <div class="cap" id="cap"></div>
@@ -580,6 +590,8 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;str
 </div>
 
 <div class="notes">
+  <h3>Estado</h3>
+  <ul><li><b>Elegida por el dueño el 2026-12-20</b> frente a la primera versión (cinco pestañas abajo), que queda en <code>v1.html</code> solo como referencia.</li></ul>
   <h3>Qué cambia respecto a la primera versión</h3>
   <ul>
     <li><b>Las cuatro secciones del escritorio arriba</b> (Inicio, Tareas, Calendario, Reuniones), como el menú de la barra lateral, y se pasa
@@ -618,16 +630,18 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;str
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const I=(n,c='i')=>`<svg class="${c}"><use href="#${n}"/></svg>`;
 const SECS=[['home','Inicio'],['tasks','Tareas'],['cal','Calendario'],['mic','Reuniones']];
-const S={screen:'main',sec:0,psec:0,drawer:null,sheet:null,done:new Set(['t3']),recording:false,secs:768,gest:false,tabIdx:0};
+const S={screen:'main',sec:0,psec:0,drawer:null,sheet:null,done:new Set(['t3']),recording:false,secs:768,gest:false,tabIdx:0,taskSeg:'today'};
 const TABS=[['🧭','Plan de viaje a Lisboa'],['📚','Lecturas 2027'],['🎙️','Pódcast de barrio']];
 const SCREENS=[
  ['unlock','Desbloqueo',{screen:'unlock'},'Libreta cifrada al abrir: Face ID en iPhone, huella en Android.'],
  ['inicio','Inicio',{screen:'main',sec:0},'Las cuatro secciones del escritorio arriba; arrastra el contenido de lado para pasar a Tareas. La barra de abajo es de herramientas.'],
  ['arbol','Árbol',{screen:'main',sec:0,drawer:'l'},'La barra lateral del escritorio, como cajón: arrastra desde el borde izquierdo o toca «Personal». Secciones, favoritas, papelera.'],
- ['paleta','Paleta',{screen:'main',sec:0,sheet:'palette'},'Tira hacia abajo desde arriba (o toca la lupa): comandos y páginas, como Ctrl+K. La acción de tirar se cambia en Ajustes.'],
+ ['paleta','Paleta',{screen:'main',sec:0,sheet:'palette'},'Tira hacia abajo desde arriba: comandos y páginas, como Ctrl+K. La acción de tirar se cambia en Ajustes.'],
+ ['buscar','Buscar',{screen:'main',sec:0,sheet:'search'},'La lupa de la barra: todo a la vez (páginas, tareas, eventos, reuniones, comandos) con el texto resaltado, y «Preguntar a Quill».'],
  ['nuevo','Nuevo',{screen:'main',sec:0,sheet:'fan'},'«+» abre el abanico: página, tarea, evento, grabar reunión. Mantenerlo crea una página al momento.'],
  ['captura','Captura',{screen:'main',sec:0,sheet:'capture'},'Tarea desde el abanico: Folio entiende la fecha al escribir.'],
- ['tareas','Tareas',{screen:'main',sec:1},'Segunda sección. Desliza una tarea: «Mañana» o «Hecha».'],
+ ['tareas','Tareas',{screen:'main',sec:1,taskSeg:'today'},'Segunda sección. Desliza una tarea: «Mañana» o «Hecha».'],
+ ['tablero','Tablero',{screen:'main',sec:1,taskSeg:'board'},'Tareas › Tablero: columnas que encajan al deslizar; mantén pulsada una tarjeta para moverla.'],
  ['calendario','Calendario',{screen:'main',sec:2},'Semana arriba y agenda del día, con «Unirse y grabar».'],
  ['reuniones','Reuniones',{screen:'main',sec:3},'Grabar reunión y las recientes con su estado.'],
  ['grabando','Grabando',{screen:'record'},'Solo micrófono. Al ocultarla queda la píldora encima de la barra (y en la isla en iOS).'],
@@ -646,14 +660,25 @@ const SCREENS=[
 
 const sb=os=>`<div class="sb"><span>9:41</span><span class="ic">${os==='android'?I('wifi')+I('sig')+I('batt'):I('sig')+I('wifi')+I('batt')}</span></div>`;
 function nav(){
-  return `<nav class="nav"><button class="nb" data-act="drawer" title="Árbol">${I('side')}</button><button class="nb" data-act="palette" title="Buscar">${I('search')}</button><button class="nb plus" data-act="fan" title="Nuevo">${I('plus')}</button><button class="nb" data-act="tabs" title="Pestañas">${I('tabsbox')}<span class="cnt">${TABS.length}</span></button><button class="nb q" data-act="quill" title="Quill">${I('quill')}</button></nav>`;
+  return `<nav class="nav"><button class="nb" data-act="drawer" title="Árbol">${I('side')}</button><button class="nb" data-act="search" title="Buscar">${I('search')}</button><button class="nb plus" data-act="fan" title="Nuevo">${I('plus')}</button><button class="nb" data-act="tabs" title="Pestañas">${I('tabsbox')}<span class="cnt">${TABS.length}</span></button><button class="nb q" data-act="quill" title="Quill">${I('quill')}</button></nav>`;
 }
 const recpill=()=>S.recording&&S.screen!=='record'?`<button class="recpill" data-go="record"><i></i>Revisión del trimestre<span class="rt">${fmt(S.secs)}</span></button>`:'';
 function task(id,t,m,p){const d=S.done.has(id);return `<div class="li ${d?'done':''}" data-task="${id}"><button class="ck">${I('check')}</button><div class="m"><div class="t1">${t}</div><div class="t2">${m}</div></div>${p?`<svg class="i ${p}" style="width:15px;height:15px"><use href="#flag"/></svg>`:''}</div>`}
 function heroSvg(){return `<svg viewBox="0 0 360 150" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9a86b"/><stop offset=".55" stop-color="#d78a6a"/><stop offset="1" stop-color="#8a6a7a"/></linearGradient></defs><rect width="360" height="150" fill="url(#sky)"/><circle cx="262" cy="78" r="24" fill="#ffd9a0"/><g class="cloud" opacity=".5"><ellipse cx="40" cy="38" rx="34" ry="8" fill="#fff"/><ellipse cx="60" cy="32" rx="20" ry="7" fill="#fff"/></g><path d="M0 110 Q60 80 120 100 T240 92 T360 100 V150 H0z" fill="#6a5a6e"/><path d="M0 128 Q90 100 170 120 T360 116 V150 H0z" fill="#3e4a3a"/><path d="M0 142 Q120 126 220 138 T360 134 V150 H0z" fill="#26301f"/></svg>`}
 const fmt=s=>`${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
 
+const segT=()=>`<div class="seg">${[['today','Hoy'],['next','Próximas'],['all','Todas'],['board','Tablero']].map(([k,l])=>`<button data-tseg="${k}" class="${S.taskSeg===k?'on':''}">${l}</button>`).join('')}</div>`;
 const P={
+board:()=>`<div class="pad">${segT()}<div class="board">
+  <div class="col"><h4>Por hacer <span>3</span></h4>
+   <div class="kc"><div class="t1">Escribir el guion del episodio 4</div><div class="t2"><span class="chip">${I('cal')}vie</span><span class="chip">Alta</span></div></div>
+   <div class="kc"><div class="t1">Pedir permiso a la asociación</div><div class="t2"><span class="chip">Media</span></div></div>
+   <div class="kc"><div class="t1">Comprar un segundo micrófono</div></div></div>
+  <div class="col"><h4>En curso <span>2</span></h4>
+   <div class="kc held"><div class="t1">Grabar la intro del episodio 3</div><div class="t2"><span class="chip ac">${I('cal')}hoy 20:00</span></div></div>
+   <div class="kc"><div class="t1">Editar la entrevista con Marta</div></div></div>
+  <div class="col"><h4>Hecho <span>2</span></h4><div class="kc done"><div class="t1">Elegir la música</div></div></div>
+ </div><div style="color:var(--t-faint);font-size:12px;margin:10px 4px">Tablero de «Pódcast de barrio» · mantén pulsada una tarjeta para moverla; cerca del borde, el tablero avanza solo</div></div>`,
 home:()=>`<div class="pad">
   <div class="hero">${heroSvg()}<div class="hi"><b>Buenas tardes</b><span>Sábado, 20 de diciembre</span></div></div>
   <div class="sec">Hoy <a>3 de 4</a></div>
@@ -663,7 +688,7 @@ home:()=>`<div class="pad">
     <div style="display:flex;gap:6px;margin-top:10px"><button class="btn pri sm" data-go="record">${I('mic')}Unirse y grabar</button><button class="btn sec2 sm">Nota previa</button></div></div></div>
   <div class="sec">Recientes</div>
   <div class="rec">${[['🧭','Plan de viaje a Lisboa','hace 2 h'],['📚','Lecturas 2027','ayer'],['🌱','Huerto del balcón','martes'],['🎙️','Entrevista con Marta','lunes']].map(([e,t,m])=>`<button class="card" data-go="page"><span class="em">${e}</span><span class="tt">${t}</span><span class="tm">${m}</span></button>`).join('')}</div></div>`,
-tasks:()=>`<div class="pad"><div class="seg"><button class="on">Hoy</button><button>Próximas</button><button>Todas</button><button>Tablero</button></div>
+tasks:()=>S.taskSeg==='board'?P.board():`<div class="pad">${segT()}
   <div class="grp">Atrasada</div><div class="list">${task('t0','Enviar la foto del contador del agua','Casa · jueves','pri-m')}</div>
   <div class="grp">Hoy</div><div class="list">${task('t1','Reservar el tranvía 28','Plan de viaje a Lisboa · 18:00','pri-h')}${task('t2','Devolver el libro a la biblioteca','Recados')}
   <div class="swipe"><div class="acts"><div class="a1">${I('sun')}Mañana</div><div class="a2">${I('check')}Hecha</div></div>${task('t4','Grabar la intro del episodio 3','Pódcast de barrio · 20:00','pri-l')}</div>${task('t3','Pagar la cuota del gimnasio','Casa')}</div>
@@ -797,6 +822,20 @@ palette:os=>`<div class="scrim" data-close></div><div class="top-sheet">
   <div class="grp">Páginas recientes</div>
   <button class="cmd" data-go="page"><span style="font-size:18px">🧭</span>Plan de viaje a Lisboa<small>hace 2 h</small></button><button class="cmd"><span style="font-size:18px">📚</span>Lecturas 2027<small>ayer</small></button>
   <div class="grab" style="margin:14px auto 0"></div></div>`,
+search:os=>`<div class="scrim" data-close></div><div class="top-sheet" style="max-height:88%;display:flex;flex-direction:column">
+  <div class="pfield" style="color:var(--t-strong)">${I('search')}lisboa<span class="caret"></span></div>
+  <div style="display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:10px 0 2px"><span class="chip ac">Todo</span><span class="chip">Páginas</span><span class="chip">Tareas</span><span class="chip">Eventos</span><span class="chip">Reuniones</span><span class="chip">Comandos</span></div>
+  <div style="overflow-y:auto;scrollbar-width:none">
+  <div class="grp">Páginas</div>
+  <button class="cmd" data-go="page"><span style="font-size:18px">🧭</span><span>Plan de viaje a <mark>Lisboa</mark></span><small>Viajes</small></button>
+  <button class="cmd"><span style="font-size:18px">🍲</span><span>Bacalhau à Brás <small style="margin:0;display:block">…la receta que nos dieron en <mark>Lisboa</mark>…</small></span></button>
+  <div class="grp">Tareas</div>
+  <button class="cmd">${I('tasks')}<span>Reservar el tranvía 28</span><small>hoy 18:00</small></button>
+  <div class="grp">Reuniones</div>
+  <button class="cmd">${I('mic')}<span>Entrevista con Marta <small style="margin:0;display:block">«…cuando estuve en <mark>Lisboa</mark>…» · 23:14</small></span></button>
+  <div class="grp">Preguntar</div>
+  <button class="cmd" data-sheet="quill">${I('quill')}<span>Preguntar a Quill sobre «lisboa»</span></button>
+  </div><div class="grab" style="margin:12px auto 0"></div></div>`,
 fan:os=>`<div class="scrim" data-close></div><div class="fan"><button data-sheet="capture">${I('mic')}Grabar reunión</button><button>${I('cal')}Evento</button><button data-sheet="capture">${I('tasks')}Tarea</button><button data-go="edit">${I('pageplus')}Página</button></div>`,
 capture:os=>`<div class="scrim" data-close></div><div class="sheet"><div class="grab"></div>
   <div class="seg" style="margin:0 0 12px"><button>Nota</button><button class="on">Tarea</button><button>Evento</button></div>
@@ -873,6 +912,7 @@ document.addEventListener('click',e=>{
   if(dragged){dragged=false;e.stopPropagation();return}
   const ck=e.target.closest('[data-task] .ck');
   if(ck){const id=ck.closest('[data-task]').dataset.task;S.done.has(id)?S.done.delete(id):S.done.add(id);$$(`[data-task="${id}"]`).forEach(r=>r.classList.toggle('done',S.done.has(id)));return}
+  const ts=e.target.closest('[data-tseg]');if(ts){S.taskSeg=ts.dataset.tseg;render(null);return}
   const sec=e.target.closest('[data-sec]');if(sec){S.sec=+sec.dataset.sec;render('tab');return}
   const tb=e.target.closest('[data-tab]');if(tb){S.tabIdx=+tb.dataset.tab;set({screen:'page'},'zoom');return}
   const sh=e.target.closest('[data-sheet]');if(sh){S.sheet=sh.dataset.sheet;S.drawer=null;render(null);return}
@@ -883,6 +923,7 @@ document.addEventListener('click',e=>{
     if(k==='drawer'){S.sheet=null;S.drawer='l';render(null)}
     else if(k==='panel'){S.drawer='r';render(null)}
     else if(k==='palette'){S.drawer=null;S.sheet='palette';render(null)}
+    else if(k==='search'){S.drawer=null;S.sheet='search';render(null)}
     else if(k==='fan'){S.drawer=null;S.sheet=S.sheet==='fan'?null:'fan';render(null)}
     else if(k==='tabs'){set({screen:'tabs'},'fade')}
     else if(k==='quill'){S.drawer=null;S.sheet='quill';render(null)}

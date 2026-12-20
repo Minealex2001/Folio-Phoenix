@@ -1,10 +1,12 @@
 # Folio en la web, Android e iOS: plan (borrador)
 
-Fecha: 2026-12-20. **Estado: propuesta para que el dueño decida.** Por ahora son maquetas y plan; la app no cambia.
+Fecha: 2026-12-20. **Estado: propuesta para que el dueño decida.** Por ahora son maquetas y plan; la app no cambia. Decidido hasta ahora: la
+maqueta móvil de la segunda versión (2026-12-20). La web «es Folio en el navegador» (dueño, 2026-12-20): sigue la app de
+escritorio, con más o menos funciones según lo que permita el navegador.
 
 Maquetas (se abren en el navegador, sin red):
 
-- Móvil: `crates/ui/mockup/movil/index.html` (segunda versión). Muestra iPhone y Android a la vez, con 21 pantallas que se
+- Móvil: `crates/ui/mockup/movil/index.html` (segunda versión). Muestra iPhone y Android a la vez, con 23 pantallas que se
   pueden tocar y arrastrar. La primera versión está en `v1.html`.
 - Web: `crates/ui/mockup/web/index.html`. Pantallas: entrar, Inicio, página, página publicada, tableta o ventana estrecha y
   sin conexión.
@@ -171,8 +173,8 @@ Leyenda: **Sí** · **Ver** (se ve bien y se navega, pero no se edita en esta ve
 
 ## 6. Decisiones de interfaz que proponen las maquetas
 
-**Móvil** (segunda versión, 2026-12-20, rehecha tras mirar Notion, Obsidian, Craft, Capacities y Anytype en móvil; la primera
-queda en `crates/ui/mockup/movil/v1.html`):
+**Móvil** (segunda versión, **elegida por el dueño el 2026-12-20**; rehecha tras mirar Notion, Obsidian, Craft, Capacities y
+Anytype en móvil; la primera, descartada, queda en `crates/ui/mockup/movil/v1.html` como referencia):
 
 - **Lo que se ha tomado de cada una:**
   - Notion (mayo de 2026, [notas de versión](https://www.notion.com/releases/2026-05-04)): las secciones van en pestañas arriba
@@ -303,8 +305,7 @@ las interfaces definidas antes.
 3. Web: ¿hacemos la prueba de GPUI en el navegador antes de decidir (recomendado), o prefieres ir directo a otra opción?
 4. Móvil: ¿te parece bien la propuesta (interfaz nativa con el aspecto de Folio sobre el núcleo de Rust), sabiendo que las
    pantallas se hacen dos veces?
-5. Móvil, segunda versión: ¿te convence el planteamiento (secciones arriba deslizables, árbol en cajón, barra de herramientas
-   configurable, paleta al tirar hacia abajo) frente a la primera (cinco pestañas abajo)?
+5. ~~Móvil: ¿segunda versión o primera?~~ Respondida el 2026-12-20: la segunda.
 6. Primera versión móvil: ¿te vale «la compañera» (texto editable, lo complejo solo a la vista) o hay algo que tiene que estar
    desde el primer día?
 7. ¿Qué teléfonos tienes para probar (iPhone, Android, iPad)?
