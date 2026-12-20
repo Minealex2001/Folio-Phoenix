@@ -59,7 +59,7 @@ pub struct OpenedNotebook {
 
 /// Open the store at `db` for reading (a separate connection from the writer's).
 pub fn open_reader(db: &Path) -> Result<Store> {
-    crate::keys::open_store(db, StoreOptions { synchronous: Synchronous::Normal, actor: "folio-reader".into(), cache_kib: 16 * 1024 })
+    crate::keys::open_store(db, StoreOptions { synchronous: Synchronous::Normal, actor: "folio-reader".into(), cache_kib: 16 * 1024, ..Default::default() })
 }
 
 /// The notebook is encrypted and has no key yet: the app shows the unlock screen for it.
@@ -124,7 +124,7 @@ fn create_notebook_impl(
     std::fs::create_dir_all(data)?;
     let info = notebooks::create(data, name.trim())?;
     let result = (|| -> Result<Option<folio_store::RecoveryKey>> {
-        let opts = StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024 };
+        let opts = StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024, ..Default::default() };
         let mut store = match password {
             None => Store::create(&info.db, opts)?,
             Some((pw, None)) => Store::create_encrypted(&info.db, opts, pw)?,
@@ -156,7 +156,7 @@ fn create_notebook_impl(
 }
 
 fn new_store(db: &Path) -> Result<Store> {
-    Store::create(db, StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024 })
+    Store::create(db, StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024, ..Default::default() })
 }
 
 /// Find the old-app vault whose display name is `name` (read-only).
@@ -225,7 +225,7 @@ pub fn import_old_notebook_with(
     let info = notebooks::create(data, &old.label())?;
     let encrypting = new_password.is_some();
     let result = (|| -> Result<folio_store::ImportReport> {
-        let opts = StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024 };
+        let opts = StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024, ..Default::default() };
         let mut store = match new_password {
             None => Store::create(&info.db, opts)?,
             Some((pw, None)) => Store::create_encrypted(&info.db, opts, pw)?,

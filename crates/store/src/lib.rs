@@ -9,16 +9,19 @@ mod bulk;
 mod calendar;
 pub mod crypto;
 pub mod history;
+pub mod hlc;
 pub mod links;
 pub mod order;
 pub mod queries;
 pub mod schema;
 pub mod search;
 pub mod readable;
+pub mod roles;
 pub mod synth;
 
 mod encrypted;
 mod meetings;
+mod members;
 mod pagemeta;
 mod quill;
 mod quill_memory;
@@ -39,6 +42,9 @@ pub use crypto::{
 pub use encrypted::{InjectedFailure, recover_conversion};
 pub use calendar::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 pub use meetings::{MeetingRow, PickPage};
+pub use members::Member;
+pub use roles::{Action, PermissionDenied, Role};
+pub use hlc::{Hlc, HlcStamp};
 pub use quill::{
     QUILL_ITEM_SEP, QUILL_MSG_CANCELLED, QUILL_MSG_DONE, QUILL_MSG_FAILED, QUILL_MSG_STREAMING, QUILL_SRC_EVENT, QUILL_SRC_ITEM, QUILL_SRC_PAGE,
     QuillChunk, QuillChunkRow, QuillConversation, QuillDirty, QuillEventSource, QuillHit, QuillMessage, QuillMessagePatch, QuillNewMessage,
@@ -50,7 +56,7 @@ pub use quill_memory::{
 };
 pub use voices::{LEARNING_MEETINGS, MeetingVoice, NameAs, Named, NewMeetingVoice, VOICE_KNOWN, VOICE_NAMED, VOICE_NEW, VOICE_PROPOSED, VOICE_SHORT, Voice, VoicesUndo};
 pub use search::{SearchHit, fts_query};
-pub use store::{MigrationBackupHook, set_migration_backup_hook, BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
+pub use store::{Actor, LOCAL_MEMBER, MigrationBackupHook, set_migration_backup_hook, BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
 pub use history::{
     BlockChange, PageDiff, PageSnapshot, PruneItem, PruneReport, Retention, RestoreReport, SnapshotInfo, SnapshotMeta,
     SnapshotReason, auto_snapshot_due, diff_blocks, plan_prune,

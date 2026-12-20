@@ -525,6 +525,28 @@ CREATE TABLE voice_meeting (
 CREATE INDEX voice_meeting_voice ON voice_meeting(voice_id);
 ";
 
+/// Version 11: who wrote each operation and when, in logical time (docs/PLAN_FOLIO_CLOUD.md 4.3, 4.4;
+/// issue #59). `ops` rows record the member, the device and a hybrid logical clock (`hlc.rs`); rows
+/// written before keep NULLs. `members` holds the notebook's members and roles; a notebook that is not
+/// shared has one, `local`, its owner. The device id and the clock live in `kv` (`local.device_id`,
+/// `local.hlc`), written by the store.
+const MEMBERS_AND_CLOCK: &str = "
+ALTER TABLE ops ADD COLUMN member TEXT;
+ALTER TABLE ops ADD COLUMN device TEXT;
+ALTER TABLE ops ADD COLUMN hlc TEXT;
+CREATE TABLE members (
+  member_id  TEXT PRIMARY KEY,          -- account id, or 'local' for the implicit owner
+  role       TEXT NOT NULL,             -- owner | editor | reader
+  name       TEXT,                      -- display name
+  sign_key   BLOB,                      -- account's Ed25519 public key (NULL for 'local')
+  added_by   TEXT,
+  added_at   INTEGER NOT NULL,
+  removed_at INTEGER                    -- NULL = active
+) WITHOUT ROWID;
+INSERT INTO members(member_id, role, name, sign_key, added_by, added_at, removed_at)
+  VALUES ('local', 'owner', NULL, NULL, NULL, CAST(strftime('%s','now') AS INTEGER) * 1000, NULL);
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -536,6 +558,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "quill", sql: QUILL },
     Migration { name: "quill_memory", sql: QUILL_MEMORY },
     Migration { name: "voices", sql: VOICES },
+    Migration { name: "members_and_clock", sql: MEMBERS_AND_CLOCK },
 ];
 
 pub fn latest_version() -> i64 {

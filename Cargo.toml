@@ -2,7 +2,8 @@
 resolver = "3"
 members = ["crates/core", "crates/log", "crates/i18n", "crates/app", "crates/store", "crates/ui", "crates/meeting", "crates/interop", "crates/formula", "crates/update", "crates/secrets", "crates/llm", "crates/llm-worker", "crates/quill", "crates/mcp", "crates/web", "tools/licenses", "tools/folio-sign", "tools/folio-icons", "crates/setup"]
 # The meeting worker (Whisper, C++ toolchain) is built on its own: `./x.ps1 worker`.
-exclude = ["crates/meeting-worker", "crates/audio", "vendor/cosmic-text"]
+# tools/crdt-spike: Folio Cloud C0, compares CRDT libraries on its own (own lockfile and target).
+exclude = ["crates/meeting-worker", "crates/audio", "vendor/cosmic-text", "tools/crdt-spike"]
 
 [workspace.package]
 version = "0.1.0"

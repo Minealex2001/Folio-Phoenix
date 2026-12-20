@@ -1,5 +1,6 @@
 //! `Store`: one SQLite file per notebook, one writer connection.
 
+use crate::roles::Action;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,16 +36,45 @@ impl Synchronous {
 #[derive(Clone, Debug)]
 pub struct StoreOptions {
     pub synchronous: Synchronous,
-    /// Written into every `ops` row.
+    /// Label of the program writing (`folio-app`, `folio-reader`…), written into every `ops` row
+    /// (`ops.actor`, kept for compatibility).
     pub actor: String,
     /// SQLite page cache, KiB.
     pub cache_kib: i64,
+    /// The member this handle acts as (`members.member_id`); its role decides what it may change
+    /// (`roles.rs`). `"local"` is the implicit owner of a notebook that is not shared.
+    pub member: String,
+    /// This device's id. `None`: the one kept in the notebook file (kv `local.device_id`), made once
+    /// per file. A restored backup gets a new one.
+    pub device: Option<String>,
 }
 
 impl Default for StoreOptions {
     fn default() -> Self {
-        Self { synchronous: Synchronous::Normal, actor: "local".into(), cache_kib: 32 * 1024 }
+        Self { synchronous: Synchronous::Normal, actor: "local".into(), cache_kib: 32 * 1024, member: LOCAL_MEMBER.into(), device: None }
     }
+}
+
+/// The member of a notebook that is not shared: its owner.
+pub const LOCAL_MEMBER: &str = "local";
+
+/// kv key of this file's device id (device-local, never synced, dropped by a restore).
+pub(crate) const KV_DEVICE_ID: &str = "local.device_id";
+
+/// Who changes the notebook: a member, on a device.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Actor {
+    pub member: String,
+    pub device: String,
+}
+
+/// What every `ops` row records about who wrote it.
+#[derive(Clone, Debug)]
+pub(crate) struct OpActor {
+    /// `ops.actor`: the program label.
+    pub app: String,
+    pub member: String,
+    pub device: String,
 }
 
 /// Called before an existing notebook is migrated to a newer format (`from` < `to`), with the
@@ -62,7 +92,9 @@ pub fn set_migration_backup_hook(hook: MigrationBackupHook) {
 pub struct Store {
     pub(crate) conn: Connection,
     pub(crate) path: PathBuf,
-    pub(crate) actor: String,
+    pub(crate) actor: OpActor,
+    /// Role of `actor.member` (`None`: not a member or removed); refreshed when members change.
+    pub(crate) role: Option<crate::roles::Role>,
     /// Number of local key rebalances performed by this handle (a rebalance
     /// re-keys a small window of blocks around the hot spot, never a whole page).
     pub rebalances: u64,
@@ -116,6 +148,11 @@ pub struct OpRecord {
     pub block_id: Option<String>,
     pub kind: String,
     pub payload: Option<String>,
+    /// Member, device and clock (`hlc.rs` encoding) of the row; `None` in rows written before
+    /// format 11.
+    pub member: Option<String>,
+    pub device: Option<String>,
+    pub hlc: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,18 +194,21 @@ pub(crate) fn iso8601_from_ms(t: i64) -> String {
     )
 }
 
+/// Append one row to `ops`, with the member, the device and a fresh HLC (persisted in the same
+/// transaction as the change).
 pub(crate) fn log_op(
     conn: &Connection,
-    actor: &str,
+    actor: &OpActor,
     page: Option<&str>,
     block: Option<&str>,
     kind: &str,
     payload: Option<&str>,
 ) -> Result<()> {
+    let hlc = crate::hlc::tick(conn)?;
     conn.prepare_cached(
-        "INSERT INTO ops(ts, actor, page_id, block_id, kind, payload) VALUES (?1,?2,?3,?4,?5,?6)",
+        "INSERT INTO ops(ts, actor, page_id, block_id, kind, payload, member, device, hlc) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     )?
-    .execute(params![now_ms(), actor, page, block, kind, payload])?;
+    .execute(params![now_ms(), actor.app, page, block, kind, payload, actor.member, actor.device, hlc.encode()])?;
     Ok(())
 }
 
@@ -206,6 +246,50 @@ pub(crate) fn sqlite_code(e: &anyhow::Error) -> folio_log::Value {
         }
     }
     folio_log::Value::Word("-")
+}
+
+/// Marker left next to a restored notebook (`backup.rs`): its device id must not be the original's.
+pub(crate) fn new_device_marker(db: &Path) -> PathBuf {
+    let mut s = db.as_os_str().to_owned();
+    s.push(".new-device");
+    PathBuf::from(s)
+}
+
+/// This file's device id: the kept one, or a new random one (also when the file was just restored
+/// from a backup, see [`new_device_marker`]).
+fn device_id(conn: &Connection, db: &Path) -> Result<String> {
+    let marker = new_device_marker(db);
+    let restored = marker.exists();
+    let kept: Option<Vec<u8>> = if restored {
+        None
+    } else {
+        conn.query_row("SELECT value FROM kv WHERE key = ?1", [KV_DEVICE_ID], |r| r.get(0)).optional()?
+    };
+    if let Some(id) = kept.and_then(|b| String::from_utf8(b).ok()).filter(|s| !s.is_empty()) {
+        return Ok(id);
+    }
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![KV_DEVICE_ID, id.as_bytes()])?;
+    if restored {
+        let _ = std::fs::remove_file(&marker);
+    }
+    folio_log::info("store: new device id for this notebook file", &[("restored", restored.into())]);
+    Ok(id)
+}
+
+fn op_from_row(r: &rusqlite::Row) -> rusqlite::Result<OpRecord> {
+    Ok(OpRecord {
+        id: r.get(0)?,
+        ts_ms: r.get(1)?,
+        actor: r.get(2)?,
+        page_id: r.get(3)?,
+        block_id: r.get(4)?,
+        kind: r.get(5)?,
+        payload: r.get(6)?,
+        member: r.get(7)?,
+        device: r.get(8)?,
+        hlc: r.get(9)?,
+    })
 }
 
 pub(crate) const BLOCK_COLS: &str = "id, kind, text, depth, checked, extra";
@@ -266,6 +350,7 @@ impl Store {
                             ("encrypted", encrypted.into()),
                             ("new", create.into()),
                             ("actor", folio_log::text(&actor)),
+                            ("role", folio_log::Value::Word(s.role.map_or("none", |r| r.as_str()))),
                             ("format", schema::stored_version(&s.conn).ok().into()),
                             ("pages", pages.into()),
                             ("blocks", blocks.into()),
@@ -336,10 +421,19 @@ impl Store {
             schema::migrate(&mut conn)?;
         }
         crate::links::ensure_links_schema(&conn)?;
+        let device = match &opts.device {
+            Some(d) => d.clone(),
+            None => {
+                let _one = MIGRATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                device_id(&conn, path)?
+            }
+        };
+        let role = crate::members::role_of(&conn, &opts.member)?;
         Ok(Self {
             conn,
             path: path.to_path_buf(),
-            actor: opts.actor.clone(),
+            actor: OpActor { app: opts.actor.clone(), member: opts.member.clone(), device },
+            role,
             rebalances: 0,
             rows_rekeyed: 0,
             hint: None,
@@ -358,8 +452,56 @@ impl Store {
         Ok(())
     }
 
+    /// Change the program label written into `ops.actor` (not the member: see [`StoreOptions::member`]).
     pub fn set_actor(&mut self, actor: impl Into<String>) {
-        self.actor = actor.into();
+        self.actor.app = actor.into();
+    }
+
+    /// The member and device this handle writes as.
+    pub fn actor(&self) -> Actor {
+        Actor { member: self.actor.member.clone(), device: self.actor.device.clone() }
+    }
+
+    /// The role of this handle's member (`None`: not a member of the notebook, or removed).
+    pub fn role(&self) -> Option<crate::roles::Role> {
+        self.role
+    }
+
+    /// May this handle's member do `action`?
+    pub fn may(&self, action: crate::roles::Action) -> bool {
+        crate::roles::allows_opt(self.role, action)
+    }
+
+    /// The permission check every writing method starts with (`roles.rs`). Nothing is written on refusal.
+    pub(crate) fn require(&self, action: crate::roles::Action) -> Result<()> {
+        if self.may(action) {
+            return Ok(());
+        }
+        folio_log::warn(
+            "store: permission denied",
+            &[("action", folio_log::Value::Word(action.as_str())), ("role", folio_log::Value::Word(self.role.map_or("none", |r| r.as_str())))],
+        );
+        Err(crate::roles::PermissionDenied { member: self.actor.member.clone(), action, role: self.role }.into())
+    }
+
+    /// Re-read this member's role (after the members table changed).
+    pub(crate) fn refresh_role(&mut self) -> Result<()> {
+        self.role = crate::members::role_of(&self.conn, &self.actor.member)?;
+        Ok(())
+    }
+
+    /// A new clock value of this device (persisted).
+    pub fn hlc_now(&mut self) -> Result<crate::hlc::HlcStamp> {
+        self.require(crate::roles::Action::LocalDevice)?;
+        let hlc = crate::hlc::tick(&self.conn)?;
+        Ok(crate::hlc::HlcStamp { hlc, device: self.actor.device.clone() })
+    }
+
+    /// Merge a clock value seen from another device: later local values come after it.
+    pub fn hlc_observe(&mut self, remote: &crate::hlc::HlcStamp) -> Result<crate::hlc::HlcStamp> {
+        self.require(crate::roles::Action::LocalDevice)?;
+        let hlc = crate::hlc::observe(&self.conn, remote.hlc)?;
+        Ok(crate::hlc::HlcStamp { hlc, device: self.actor.device.clone() })
     }
 
     /// Fold the WAL into the main file and truncate it.
@@ -446,6 +588,7 @@ impl Store {
     /// (Used by tests to inject failures halfway through a change.)
     #[doc(hidden)]
     pub fn run_in_tx<T>(&mut self, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+        self.require(Action::Edit)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let v = f(&tx)?;
         tx.commit()?;
@@ -539,6 +682,7 @@ impl Store {
     /// paragraph `<id>_b0`, appended last. In a notebook with sections, `None` means the first
     /// section (`sections.rs`).
     pub fn create_page(&mut self, parent: Option<&str>, title: &str) -> Result<PageMeta> {
+        self.require(Action::Edit)?;
         let first = if parent.is_none() { self.first_section()? } else { None };
         self.create_page_raw(parent.or(first.as_deref()), title)
     }
@@ -581,6 +725,7 @@ impl Store {
     /// Trash a page and its live subtree (same `trashedAt` for all). Returns
     /// the ids trashed, the requested page first.
     pub fn trash_page(&mut self, page_id: &str) -> Result<Vec<String>> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let state: Option<Option<String>> = tx
@@ -651,6 +796,7 @@ impl Store {
     /// Returns false if the block does not exist. Block ids are unique in the
     /// notebook, so exactly one row is addressed.
     pub fn update_block_text(&mut self, page_id: &str, block_id: &str, text: &str) -> Result<bool> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(seq) = block_seq(&tx, page_id, block_id)? else { return Ok(false) };
@@ -662,6 +808,7 @@ impl Store {
     /// Like [`Store::update_block_text`], addressing the row by `seq` (see
     /// [`Store::block_row`]). Returns false if there is no such row.
     pub fn update_block_text_row(&mut self, row: i64, text: &str) -> Result<bool> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some((page, id)) = row_ident(&tx, row)? else { return Ok(false) };
@@ -675,6 +822,7 @@ impl Store {
     /// fires when `text` is part of the patch. Returns false if the block does
     /// not exist (or the patch is empty).
     pub fn update_block_fields(&mut self, page_id: &str, block_id: &str, patch: &BlockPatch) -> Result<bool> {
+        self.require(Action::Edit)?;
         if patch_is_empty(patch) {
             return Ok(false);
         }
@@ -688,6 +836,7 @@ impl Store {
 
     /// Like [`Store::update_block_fields`], addressing the row by `seq`.
     pub fn update_block_fields_row(&mut self, row: i64, patch: &BlockPatch) -> Result<bool> {
+        self.require(Action::Edit)?;
         if patch_is_empty(patch) {
             return Ok(false);
         }
@@ -732,6 +881,7 @@ impl Store {
 
     /// Change a page's title (the FTS trigger keeps the title index in sync).
     pub fn rename_page(&mut self, page_id: &str, title: &str) -> Result<bool> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = tx
@@ -751,6 +901,7 @@ impl Store {
     /// `new_parent`. The new sort key lies between `after` and the next sibling; if the siblings'
     /// keys leave no room (equal or foreign keys), they are spread again in their current order.
     pub fn move_page(&mut self, page_id: &str, new_parent: Option<&str>, after: Option<&str>) -> Result<()> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let new_parent = new_parent.filter(|p| !p.is_empty());
         if after == Some(page_id) {
@@ -831,6 +982,7 @@ impl Store {
     /// Set (or, with `None` or an empty string, remove) a page's icon (the `emoji` column). Returns
     /// false if the page does not exist.
     pub fn set_page_icon(&mut self, page_id: &str, icon: Option<&str>) -> Result<bool> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let icon = icon.map(str::trim).filter(|i| !i.is_empty());
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -850,6 +1002,7 @@ impl Store {
     /// used it to clean up pages imported by older builds. The original id is
     /// kept in `v1_id`.
     pub fn repair_block_ids(&mut self, page_id: &str) -> Result<usize> {
+        self.require(Action::LocalDevice)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let rows: Vec<i64> = {
@@ -876,7 +1029,10 @@ impl Store {
             .optional()?)
     }
 
+    /// Write a kv entry. The check depends on the key (`roles::kv_action`): `local.` and `ui.` keys are
+    /// device state (always allowed), `settings.notebook…` is owner-only, the rest needs `Edit`.
     pub fn kv_set(&mut self, key: &str, value: &[u8]) -> Result<()> {
+        self.require(crate::roles::kv_action(key))?;
         self.conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![key, value])?;
         Ok(())
     }
@@ -892,6 +1048,7 @@ impl Store {
         next: Option<&str>,
         block: &Block,
     ) -> Result<Inserted> {
+        self.require(Action::Edit)?;
         let r = self.insert_block(page_id, prev, next, block)?;
         Ok(Inserted { rebalanced: r.rebalanced })
     }
@@ -904,6 +1061,7 @@ impl Store {
         next: Option<&str>,
         block: &Block,
     ) -> Result<InsertedBlock> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = if block.id.is_empty() {
@@ -941,6 +1099,7 @@ impl Store {
     }
 
     pub fn delete_block(&mut self, page_id: &str, block_id: &str) -> Result<bool> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(seq) = block_seq(&tx, page_id, block_id)? else { return Ok(false) };
@@ -951,6 +1110,7 @@ impl Store {
 
     /// Like [`Store::delete_block`], addressing the row by `seq`.
     pub fn delete_block_row(&mut self, row: i64) -> Result<bool> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some((page, id)) = row_ident(&tx, row)? else { return Ok(false) };
@@ -967,6 +1127,7 @@ impl Store {
         prev: Option<&str>,
         next: Option<&str>,
     ) -> Result<Inserted> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         if prev == Some(block_id) || next == Some(block_id) {
             bail!("cannot move a block relative to itself");
@@ -994,24 +1155,23 @@ impl Store {
 
     // ---------------------------------------------------------------- history
 
+    /// Every operation after `after_id` (0: all), oldest first.
+    pub fn ops_since(&self, after_id: i64) -> Result<Vec<OpRecord>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT id, ts, actor, page_id, block_id, kind, payload, member, device, hlc FROM ops WHERE id > ?1 ORDER BY id",
+        )?;
+        let v = st.query_map([after_id], op_from_row)?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
     /// Operations touching a page, newest first.
     pub fn page_history(&self, page_id: &str, limit: usize) -> Result<Vec<OpRecord>> {
         let mut st = self.conn.prepare_cached(
-            "SELECT id, ts, actor, page_id, block_id, kind, payload FROM ops
+            "SELECT id, ts, actor, page_id, block_id, kind, payload, member, device, hlc FROM ops
              WHERE page_id = ?1 ORDER BY id DESC LIMIT ?2",
         )?;
         let v = st
-            .query_map(params![page_id, limit as i64], |r| {
-                Ok(OpRecord {
-                    id: r.get(0)?,
-                    ts_ms: r.get(1)?,
-                    actor: r.get(2)?,
-                    page_id: r.get(3)?,
-                    block_id: r.get(4)?,
-                    kind: r.get(5)?,
-                    payload: r.get(6)?,
-                })
-            })?
+            .query_map(params![page_id, limit as i64], op_from_row)?
             .collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
@@ -1052,7 +1212,7 @@ pub(crate) fn fresh_block_id(page_id: &str) -> String {
     format!("{page_id}_r{}", uuid::Uuid::new_v4().simple())
 }
 
-fn update_text(tx: &Connection, actor: &str, seq: i64, page: &str, id: &str, text: &str) -> Result<()> {
+fn update_text(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, text: &str) -> Result<()> {
     tx.prepare_cached("UPDATE blocks SET text = ?1 WHERE seq = ?2")?.execute(params![text, seq])?;
     crate::links::process_dirty(tx)?;
     log_op(tx, actor, Some(page), Some(id), "block.text", Some(&serde_json::json!({ "text": text }).to_string()))
@@ -1062,7 +1222,7 @@ fn patch_is_empty(p: &BlockPatch) -> bool {
     p.text.is_none() && p.kind.is_none() && p.depth.is_none() && p.checked.is_none() && p.extra.is_none()
 }
 
-fn update_fields(tx: &Connection, actor: &str, seq: i64, page: &str, id: &str, patch: &BlockPatch) -> Result<()> {
+fn update_fields(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, patch: &BlockPatch) -> Result<()> {
     use rusqlite::types::Value as Sql;
     let mut sets: Vec<&str> = Vec::new();
     let mut vals: Vec<Sql> = Vec::new();
@@ -1098,7 +1258,7 @@ fn update_fields(tx: &Connection, actor: &str, seq: i64, page: &str, id: &str, p
     log_op(tx, actor, Some(page), Some(id), "block.update", Some(&payload))
 }
 
-fn delete_row(tx: &Connection, actor: &str, seq: i64, page: &str, id: &str) -> Result<()> {
+fn delete_row(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str) -> Result<()> {
     let old: Block = {
         let mut st = tx.prepare_cached(&format!("SELECT {BLOCK_COLS} FROM blocks WHERE seq = ?1"))?;
         let mut q = st.query([seq])?;
@@ -1192,7 +1352,7 @@ fn run_for(hint: &Option<Hint>, page: &str, lo: Option<&str>, hi: Option<&str>) 
 #[allow(clippy::too_many_arguments)]
 fn place_key(
     tx: &Connection,
-    actor: &str,
+    actor: &OpActor,
     page: &str,
     prev: Option<&str>,
     next: Option<&str>,
@@ -1248,7 +1408,7 @@ fn fetch_side(
 /// Returns the number of blocks re-keyed.
 fn rebalance_window(
     tx: &Connection,
-    actor: &str,
+    actor: &OpActor,
     page: &str,
     lo: Option<&str>,
     hi: Option<&str>,

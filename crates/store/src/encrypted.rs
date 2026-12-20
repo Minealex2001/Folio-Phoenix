@@ -33,6 +33,7 @@
 //! Only files that are blobs (64 hex characters) are carried over from the
 //! attachments directory; staging leftovers (`.tmp`) are dropped.
 
+use crate::roles::Action;
 use std::ffi::{c_int, c_void};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -710,12 +711,14 @@ impl Store {
     /// Change the password: re-wraps the data key (instant, whatever the notebook
     /// size; nothing is re-encrypted). Requires the current password; keeps the KDF parameters.
     pub fn change_password(&mut self, current: &str, new: &str) -> Result<()> {
+        self.require(Action::LocalDevice)?;
         let kdf = self.password_kdf()?;
         self.change_password_with(current, new, kdf)
     }
 
     /// [`Store::change_password`] with new KDF parameters (e.g. calibrated, or "hardened").
     pub fn change_password_with(&mut self, current: &str, new: &str, kdf: KdfParams) -> Result<()> {
+        self.require(Action::LocalDevice)?;
         self.verify_password(current)?;
         self.edit_header(|h, dek| {
             h.set_password_slot(dek, new, kdf, now_ms());
@@ -727,6 +730,7 @@ impl Store {
     /// recovery key after forgetting the password. The app must only offer this right after a
     /// successful [`Store::open_with_recovery_key`]. Keeps the KDF parameters.
     pub fn reset_password(&mut self, new: &str) -> Result<()> {
+        self.require(Action::LocalDevice)?;
         let kdf = self.password_kdf()?;
         self.edit_header(|h, dek| {
             h.set_password_slot(dek, new, kdf, now_ms());
@@ -736,17 +740,20 @@ impl Store {
 
     /// Re-wrap under stronger KDF parameters with the same password (the old app's "upgrade to hardened").
     pub fn upgrade_password_kdf(&mut self, password: &str, kdf: KdfParams) -> Result<()> {
+        self.require(Action::LocalDevice)?;
         self.change_password_with(password, password, kdf)
     }
 
     /// Create (or replace) the recovery key. Returns it: show it to the user ONCE;
     /// it cannot be shown again.
     pub fn add_recovery_key(&mut self) -> Result<RecoveryKey> {
+        self.require(Action::LocalDevice)?;
         self.edit_header(|h, dek| Ok(h.set_recovery_slot(dek, now_ms())))
     }
 
     /// Remove the recovery key; returns whether there was one.
     pub fn remove_recovery_key(&mut self) -> Result<bool> {
+        self.require(Action::LocalDevice)?;
         self.edit_header(|h, _| Ok(h.remove_kind(SlotKind::Recovery)))
     }
 
@@ -758,11 +765,13 @@ impl Store {
     /// Wrap with [`crypto::wrap_with_key`] using the OS-derived key and [`Store::data_key`];
     /// the store keeps the blob verbatim (authenticated by the header HMAC) and returns the slot id.
     pub fn add_external_slot(&mut self, label: &str, wrapped_blob: Vec<u8>) -> Result<u32> {
+        self.require(Action::LocalDevice)?;
         self.edit_header(|h, _| Ok(h.add_external_slot(label, wrapped_blob, now_ms())))
     }
 
     /// Remove a slot by id (e.g. when a passkey is revoked). The password slot cannot be removed.
     pub fn remove_slot(&mut self, id: u32) -> Result<()> {
+        self.require(Action::LocalDevice)?;
         self.edit_header(|h, _| {
             match h.slots.iter().find(|s| s.id == id) {
                 None => return Err(CryptoError::NoSuchSlot.into()),

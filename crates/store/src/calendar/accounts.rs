@@ -29,6 +29,7 @@
 //! or when a sync brings a server version different from the one the queued change was based on
 //! ([`Store::cal_apply_delta`]).
 
+use crate::roles::Action;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
@@ -237,6 +238,7 @@ impl Store {
 
     /// Create or update an account (provider, display, config, order; not its status).
     pub fn cal_put_account(&mut self, a: &Account, sort: i64) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         self.conn.execute(
             "INSERT INTO cal_accounts(id, provider, display, config, status, sort, created_at) VALUES (?1, ?2, ?3, ?4, 'ok', ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET provider = ?2, display = ?3, config = ?4, sort = ?5",
@@ -247,6 +249,7 @@ impl Store {
 
     /// Record how the account stands (`Reauth`: sign in again; the error, if any).
     pub fn cal_set_account_status(&mut self, id: &str, status: AccountStatus, error: Option<&str>) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         self.conn.execute("UPDATE cal_accounts SET status = ?2, last_error = ?3 WHERE id = ?1", params![id, status.as_str(), error])?;
         Ok(())
     }
@@ -254,6 +257,7 @@ impl Store {
     /// Remove an account with its sources, their cached items and their outbox (pending changes and
     /// conflicts), in one transaction. The secret is the caller's to delete (secrets API).
     pub fn cal_delete_account(&mut self, id: &str) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM cal_outbox WHERE source_id IN (SELECT id FROM cal_sources WHERE account_id = ?1)", [id])?;
         tx.execute("DELETE FROM cal_source_items WHERE source_id IN (SELECT id FROM cal_sources WHERE account_id = ?1)", [id])?;
@@ -268,6 +272,7 @@ impl Store {
     /// Create or update a source that is one calendar of an account. Its sync state is kept when
     /// the source already exists with the same `remote_id`, reset otherwise.
     pub fn cal_put_account_source(&mut self, s: &Source, account_id: &str, remote_id: &str) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO cal_sources(id, provider, name, config, color, visible, interval_min, sort, created_at, account_id, remote_id)
@@ -308,6 +313,7 @@ impl Store {
 
     /// Forget a source's sync state (the next sync is a full one).
     pub fn cal_reset_sync_state(&mut self, source_id: &str) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         self.conn.execute("UPDATE cal_sources SET sync_state = NULL WHERE id = ?1", [source_id])?;
         Ok(())
     }
@@ -329,6 +335,7 @@ impl Store {
     /// server also deleted is simply done. Items waiting to be created are never removed by a full
     /// sync.
     pub fn cal_apply_delta(&mut self, source_id: &str, delta: &Delta) -> Result<DeltaApplied> {
+        self.require(Action::ManageNotebookSettings)?;
         let tx = self.conn.transaction()?;
         let mut out = DeltaApplied::default();
         let pending: HashMap<String, OutboxEntry> = {
@@ -441,6 +448,7 @@ impl Store {
     /// item. An `Update`/`Delete` without an ETag gets the cached one. Returns the outbox row, or
     /// `None` when nothing is left to send (created and deleted before being sent).
     pub fn cal_local_change(&mut self, source_id: &str, op: WriteOp) -> Result<Option<i64>> {
+        self.require(Action::Edit)?;
         let tx = self.conn.transaction()?;
         let seq = local_change(&tx, source_id, op)?;
         tx.commit()?;
@@ -467,6 +475,7 @@ impl Store {
     /// and ETag and is `Synced`. If the item was changed again while `sent` was on its way, the row
     /// stays with the newer change, now based on what the server accepted.
     pub fn cal_outbox_done(&mut self, sent: &OutboxEntry, w: &Written) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         let tx = self.conn.transaction()?;
         let now: Option<OutboxEntry> = {
             let mut st = tx.prepare_cached(&format!("SELECT {OUTBOX_COLS} FROM cal_outbox WHERE seq = ?1"))?;
@@ -521,6 +530,7 @@ impl Store {
 
     /// Sending failed (no network, server error): count the attempt, keep the row, mark the item.
     pub fn cal_outbox_failed(&mut self, sent: &OutboxEntry, error: &str) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         let tx = self.conn.transaction()?;
         tx.execute("UPDATE cal_outbox SET attempts = attempts + 1, last_error = ?2 WHERE seq = ?1 AND attempts >= 0", params![sent.seq, error])?;
         set_item_sync(&tx, &sent.source_id, &sent.external_id, &SyncStatus::Failed(error.to_string()))?;
@@ -531,6 +541,7 @@ impl Store {
     /// The server refused `sent` because its version changed (`FetchErrorKind::Conflict`): the
     /// change is kept aside as a conflict; the next sync stores the server's version.
     pub fn cal_outbox_conflict(&mut self, sent: &OutboxEntry) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         let tx = self.conn.transaction()?;
         park(&tx, sent.seq)?;
         set_item_sync(&tx, &sent.source_id, &sent.external_id, &SyncStatus::Conflict)?;
@@ -542,6 +553,7 @@ impl Store {
 
     /// Forget a conflict: the server's version stays.
     pub fn cal_conflict_dismiss(&mut self, seq: i64) -> Result<()> {
+        self.require(Action::Edit)?;
         let tx = self.conn.transaction()?;
         let row: Option<(String, String)> = tx
             .query_row("SELECT source_id, external_id FROM cal_outbox WHERE seq = ?1 AND attempts < 0", [seq], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -558,6 +570,7 @@ impl Store {
     /// change (an edit of the server's copy; a create if the server deleted the item, with
     /// `new_id` as its id). Returns the new outbox row.
     pub fn cal_conflict_reapply(&mut self, seq: i64, new_id: &str) -> Result<Option<i64>> {
+        self.require(Action::Edit)?;
         let tx = self.conn.transaction()?;
         let row: Option<OutboxEntry> = {
             let mut st = tx.prepare_cached(&format!("SELECT {OUTBOX_COLS} FROM cal_outbox WHERE seq = ?1 AND attempts < 0"))?;

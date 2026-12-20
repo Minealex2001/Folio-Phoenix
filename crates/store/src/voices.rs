@@ -15,6 +15,7 @@
 //!
 //! The store never logs names: ids and counts only.
 
+use crate::roles::Action;
 use anyhow::{Result, bail};
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::{Value, json};
@@ -307,6 +308,7 @@ impl Store {
     /// named by itself (`known`) counts as heard in that voice (meetings, speech, last sample); its print is not
     /// averaged in until the user confirms or names it.
     pub fn voices_record_meeting(&mut self, meeting: &str, page: &str, rows: &[NewMeetingVoice]) -> Result<()> {
+        self.require(Action::Edit)?;
         let now = now_ms();
         // (one savepoint: undone as a whole if anything fails)
         self.conn.execute_batch("SAVEPOINT voices_record")?;
@@ -382,6 +384,7 @@ impl Store {
     /// averaged in (weighted by speech) and the meeting counts as heard; a name with no saved voice makes one. The
     /// last change can be undone with [`Store::voice_meeting_undo`].
     pub fn voice_meeting_name(&mut self, meeting: &str, speaker: &str, who: &NameAs) -> Result<Named> {
+        self.require(Action::Edit)?;
         let Some(row) = self.voice_meeting_row(meeting, speaker)? else { bail!("no such speaker") };
         let now = now_ms();
         self.conn.execute_batch("SAVEPOINT voices_name")?;
@@ -479,6 +482,7 @@ impl Store {
     /// again for it), the meeting stops counting in it, and the speaker is a new voice again with the engine's
     /// label (returned: the lines take it). The voice's print is not touched.
     pub fn voice_meeting_reject(&mut self, meeting: &str, speaker: &str) -> Result<String> {
+        self.require(Action::Edit)?;
         let Some(row) = self.voice_meeting_row(meeting, speaker)? else { bail!("no such speaker") };
         self.conn.execute_batch("SAVEPOINT voices_reject")?;
         let r = (|| -> Result<String> {
@@ -503,6 +507,7 @@ impl Store {
     /// Undo the last change of a speaker (naming, «Sí», «No»): the voices it changed come back as they were (one it
     /// made is removed). Returns the label the lines must take back, `None` when there was nothing to undo.
     pub fn voice_meeting_undo(&mut self, meeting: &str, speaker: &str) -> Result<Option<String>> {
+        self.require(Action::Edit)?;
         let s: Option<Option<String>> = self.conn.query_row("SELECT undo FROM voice_meeting WHERE meeting = ?1 AND speaker = ?2", params![meeting, speaker], |r| r.get(0)).optional()?;
         let Some(u) = s.flatten().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return Ok(None) };
         self.conn.execute_batch("SAVEPOINT voices_undo")?;
@@ -535,21 +540,25 @@ impl Store {
     /// The lines of a meeting changed label outside naming (merging two speakers, a turn moved): rows with label
     /// `old` follow.
     pub fn voice_meeting_relabel(&self, meeting: &str, old: &str, new: &str) -> Result<usize> {
+        self.require(Action::Edit)?;
         Ok(self.conn.execute("UPDATE voice_meeting SET label = ?3 WHERE meeting = ?1 AND label = ?2", params![meeting, old, new])?)
     }
 
     /// The meeting was deleted: its speakers' prints go too (saved voices stay).
     pub fn voices_delete_meeting(&self, meeting: &str) -> Result<usize> {
+        self.require(Action::Edit)?;
         Ok(self.conn.execute("DELETE FROM voice_meeting WHERE meeting = ?1", [meeting])?)
     }
 
     /// A meeting's audio was deleted: no saved voice plays its sample from it any more.
     pub fn voices_audio_gone(&self, meeting: &str) -> Result<usize> {
+        self.require(Action::Edit)?;
         Ok(self.conn.execute("UPDATE voices SET sample_from = NULL, sample_to = NULL WHERE last_meeting = ?1", [meeting])?)
     }
 
     /// Rename a saved voice (Ajustes): only future meetings use the new name; past ones keep theirs.
     pub fn voices_rename(&self, id: i64, name: &str) -> Result<bool> {
+        self.require(Action::Edit)?;
         let name = name.trim();
         if name.is_empty() {
             bail!("empty name");
@@ -573,6 +582,7 @@ impl Store {
     /// Merge `drop` into `keep` (the same person saved twice), which takes the name `name`: the prints are averaged
     /// by speech, the counts added, the most recent sample kept, and the meetings of `drop` point at `keep`.
     pub fn voices_merge(&mut self, keep: i64, drop: i64, name: &str) -> Result<VoicesUndo> {
+        self.require(Action::Edit)?;
         if keep == drop {
             bail!("the same voice");
         }
@@ -616,6 +626,7 @@ impl Store {
     /// Forget one voice: it is deleted, and so are the prints of the meetings it learnt from or named (their lines
     /// keep the names they have). [`Store::voices_restore`] brings it all back («Deshacer»).
     pub fn voices_forget(&mut self, id: i64) -> Result<VoicesUndo> {
+        self.require(Action::Edit)?;
         let undo = self.snapshot(&[id])?;
         self.conn.execute_batch("SAVEPOINT voices_forget")?;
         let r = (|| -> Result<()> {
@@ -629,6 +640,7 @@ impl Store {
 
     /// «Deshacer» of a merge or a forget.
     pub fn voices_restore(&mut self, undo: &VoicesUndo) -> Result<()> {
+        self.require(Action::Edit)?;
         self.conn.execute_batch("SAVEPOINT voices_restore")?;
         let r = (|| -> Result<()> {
             for v in &undo.voices {
@@ -648,6 +660,7 @@ impl Store {
 
     /// «Olvidar todas»: every saved voice and every meeting speaker's print of this notebook. No undo.
     pub fn voices_forget_all(&mut self) -> Result<(usize, usize)> {
+        self.require(Action::Edit)?;
         self.conn.execute_batch("SAVEPOINT voices_all")?;
         let r = (|| -> Result<(usize, usize)> {
             let v = self.conn.execute("DELETE FROM voices", [])?;

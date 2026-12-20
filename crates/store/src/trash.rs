@@ -2,6 +2,7 @@
 //! of an ISO-8601 UTC string, as the v1 format has it); this adds the purge
 //! after a retention period (30 days in the app).
 
+use crate::roles::Action;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -71,6 +72,7 @@ pub fn parse_iso8601_ms(s: &str) -> Option<i64> {
 impl Store {
     /// [`Store::purge_trash_at`] with the current time.
     pub fn purge_trash(&mut self, older_than: Duration) -> Result<PurgeReport> {
+        self.require(Action::DeleteForever)?;
         self.purge_trash_at(now_ms(), older_than)
     }
 
@@ -80,6 +82,7 @@ impl Store {
     /// Pages whose `trashed_at` is not an ISO-8601 string are never purged.
     /// Each page of a trashed subtree is judged by its own stamp (they share one).
     pub fn purge_trash_at(&mut self, now_ms: i64, older_than: Duration) -> Result<PurgeReport> {
+        self.require(Action::DeleteForever)?;
         let cutoff = now_ms.saturating_sub(older_than.as_millis().min(i64::MAX as u128) as i64);
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;

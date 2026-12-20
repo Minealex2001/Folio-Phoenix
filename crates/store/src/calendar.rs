@@ -8,6 +8,7 @@
 //!
 //! Writes go through the app's writer thread (`run_job`); reads use any connection.
 
+use crate::roles::Action;
 use anyhow::Result;
 use folio_core::calendar::{Calendar, ExternalItem, ItemData, ItemKind, OwnEvent, Source, SyncStatus};
 use rusqlite::{OptionalExtension, Row, params};
@@ -74,6 +75,7 @@ impl Store {
         if self.kv_get(SEEDED_KEY)?.is_some() {
             return Ok(());
         }
+        self.require(Action::Edit)?;
         let tx = self.conn.transaction()?;
         let now = now_ms();
         for (i, (id, name, color)) in [("cal_personal", "Personal", "info"), ("cal_trabajo", "Trabajo", "warning")].into_iter().enumerate() {
@@ -89,6 +91,7 @@ impl Store {
 
     /// Create or update a calendar.
     pub fn cal_put_calendar(&mut self, c: &Calendar) -> Result<()> {
+        self.require(Action::Edit)?;
         self.conn.execute(
             "INSERT INTO cal_calendars(id, name, color, visible, sort, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET name = ?2, color = ?3, visible = ?4, sort = ?5",
@@ -99,6 +102,7 @@ impl Store {
 
     /// Delete a calendar and every event in it.
     pub fn cal_delete_calendar(&mut self, id: &str) -> Result<()> {
+        self.require(Action::Edit)?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM cal_events WHERE calendar_id = ?1", [id])?;
         tx.execute("DELETE FROM cal_calendars WHERE id = ?1", [id])?;
@@ -110,6 +114,7 @@ impl Store {
 
     /// Create or update an own event.
     pub fn cal_put_event(&mut self, e: &OwnEvent) -> Result<()> {
+        self.require(Action::Edit)?;
         let (first, last) = bounds(&e.data);
         self.conn.execute(
             "INSERT INTO cal_events(id, calendar_id, first_day, last_day, data, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -121,6 +126,7 @@ impl Store {
 
     /// Delete an own event; true if it existed.
     pub fn cal_delete_event(&mut self, id: &str) -> Result<bool> {
+        self.require(Action::Edit)?;
         Ok(self.conn.execute("DELETE FROM cal_events WHERE id = ?1", [id])? > 0)
     }
 
@@ -172,6 +178,7 @@ impl Store {
 
     /// Create or update a subscription's settings (not its fetch status).
     pub fn cal_put_source(&mut self, s: &Source) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         self.conn.execute(
             "INSERT INTO cal_sources(id, provider, name, config, color, visible, interval_min, sort, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -183,6 +190,7 @@ impl Store {
 
     /// Delete a subscription, its cached items and its queued changes.
     pub fn cal_delete_source(&mut self, id: &str) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM cal_outbox WHERE source_id = ?1", [id])?;
         tx.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [id])?;
@@ -194,6 +202,7 @@ impl Store {
     /// Record the outcome of a fetch attempt: on success `ok_ms` is the new age of the copy and the
     /// error is cleared; on failure the copy (and its age) stay as they were.
     pub fn cal_set_source_status(&mut self, id: &str, attempt_ms: i64, ok_ms: Option<i64>, error: Option<&str>) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         self.conn.execute(
             "UPDATE cal_sources SET last_attempt_ms = ?2, last_ok_ms = COALESCE(?3, last_ok_ms), last_error = ?4 WHERE id = ?1",
             params![id, attempt_ms, ok_ms, error],
@@ -203,6 +212,7 @@ impl Store {
 
     /// Replace the cached items of a source by a fresh fetch, in one transaction.
     pub fn cal_replace_items(&mut self, source_id: &str, items: &[ExternalItem]) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [source_id])?;
         {

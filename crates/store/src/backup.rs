@@ -621,11 +621,14 @@ fn restore_backup_inner(path: &Path, dest_db: &Path, progress: Progress, cancel:
                 return Err(BackupError::Damaged(tr!("store-backup-d-integrity", error = ic.to_string())).into());
             }
         }
+        // A restored notebook is a new replica: it must not write as the original's device (the device
+        // id is in the file, encrypted in an encrypted one). The store makes a new one at the first open.
+        File::create(crate::store::new_device_marker(dest_db))?.sync_all()?;
         fs::rename(&tmp_db, dest_db)?;
         Ok(())
     })();
     if r.is_err() {
-        for p in [&tmp_db, &dest_db.to_path_buf(), &keys_path, &sfx(&tmp_db, "-journal")] {
+        for p in [&tmp_db, &dest_db.to_path_buf(), &keys_path, &sfx(&tmp_db, "-journal"), &crate::store::new_device_marker(dest_db)] {
             let _ = fs::remove_file(p);
         }
         let _ = fs::remove_dir_all(&att_dir);
@@ -823,6 +826,29 @@ mod tests {
             assert!(create_backup(&src(&db, None), &out, 2, "abierta", &none, &AtomicBool::new(false)).is_err());
         }
         drop(s);
+    }
+
+    /// A restored notebook is a new replica: a new device id (also in an encrypted one, where the restore
+    /// cannot read the file), kept from then on; the original keeps its own.
+    #[test]
+    fn restore_gives_a_new_device_id() {
+        for encrypted in [false, true] {
+            let d = TempDir::new().unwrap();
+            let (db, dek) = make(d.path(), encrypted);
+            let original = open(&db, dek.as_ref()).actor().device;
+            let out = d.path().join("out");
+            fs::create_dir_all(&out).unwrap();
+            let done = create_backup(&src(&db, dek.as_ref()), &out, 1, "d", &none, &AtomicBool::new(false)).unwrap();
+            let dest = d.path().join("restored").join("nb.db");
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            restore_backup(&done.path, &dest, &none, &AtomicBool::new(false)).unwrap();
+            assert!(crate::store::new_device_marker(&dest).exists());
+            let restored = open(&dest, dek.as_ref()).actor().device;
+            assert_ne!(restored, original, "encrypted: {encrypted}");
+            assert!(!crate::store::new_device_marker(&dest).exists(), "the marker is used once");
+            assert_eq!(open(&dest, dek.as_ref()).actor().device, restored, "kept after reopening");
+            assert_eq!(open(&db, dek.as_ref()).actor().device, original);
+        }
     }
 
     #[test]

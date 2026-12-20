@@ -120,7 +120,7 @@ fn seed_showcase_notebook() {
     let today = now.div_euclid(DAY_MS);
     let monday = today - (today + 3).rem_euclid(7);
     let at = |d: i64, h: i64, m: i64| (today + d) * DAY_MS + (h - 1) * 3_600_000 + m * 60_000; // Spain, winter
-    let opts = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 };
+    let opts = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024, ..Default::default() };
     let made = crate::opener::create_notebook_with(&dir, "Estudio Cometa", "leaf", None, false).unwrap();
     let mut st = crate::keys::open_store(&made.info.db, opts).unwrap();
 

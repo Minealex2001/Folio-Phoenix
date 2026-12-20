@@ -964,7 +964,7 @@ mod tests {
     #[test]
     fn seed_encrypted_file_notebook() {
         let (Ok(dir), Ok(file)) = (std::env::var("FOLIO_SEED_DIR"), std::env::var("FOLIO_SEED_FILE")) else { return };
-        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 };
+        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024, ..Default::default() };
         let made = crate::opener::create_notebook_with(
             Path::new(&dir),
             "Cifrada",

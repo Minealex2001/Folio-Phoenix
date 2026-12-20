@@ -28,6 +28,7 @@
 //! `interval` old. [`Store::maybe_auto_snapshot_at`] applies it (the caller
 //! passes the clock). [`plan_prune`] (pure) decides what retention deletes.
 
+use crate::roles::Action;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -442,7 +443,7 @@ fn latest_in(conn: &Connection, page_id: &str) -> Result<Option<(SnapshotInfo, V
 /// the latest snapshot's.
 fn create_in(
     conn: &Connection,
-    actor: &str,
+    actor: &crate::store::OpActor,
     page_id: &str,
     reason: SnapshotReason,
     label: Option<&str>,
@@ -578,6 +579,7 @@ pub(crate) fn sweep_unreferenced_chunks(conn: &Connection) -> Result<(usize, u64
 impl Store {
     /// Snapshot the page now, with an optional label.
     pub fn create_snapshot(&mut self, page_id: &str, reason: SnapshotReason, label: Option<&str>) -> Result<SnapshotInfo> {
+        self.require(Action::Edit)?;
         self.create_snapshot_at(page_id, reason, label, now_ms())
     }
 
@@ -589,6 +591,7 @@ impl Store {
         label: Option<&str>,
         now_ms: i64,
     ) -> Result<SnapshotInfo> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let info = create_in(&tx, &actor, page_id, reason, label, now_ms, false)?.expect("not skipped");
@@ -600,6 +603,7 @@ impl Store {
     /// operations newer than its last snapshot and that snapshot is at least
     /// `interval` old) and the content differs from the last snapshot.
     pub fn maybe_auto_snapshot_at(&mut self, page_id: &str, now_ms: i64, interval: Duration) -> Result<Option<SnapshotInfo>> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let last = latest_in(&tx, page_id)?.map(|(i, _)| i);
@@ -620,6 +624,7 @@ impl Store {
 
     /// [`Store::maybe_auto_snapshot_at`] with the current time.
     pub fn maybe_auto_snapshot(&mut self, page_id: &str, interval: Duration) -> Result<Option<SnapshotInfo>> {
+        self.require(Action::Edit)?;
         self.maybe_auto_snapshot_at(page_id, now_ms(), interval)
     }
 
@@ -642,15 +647,18 @@ impl Store {
     }
 
     pub fn set_snapshot_pinned(&mut self, id: i64, pinned: bool) -> Result<bool> {
+        self.require(Action::Edit)?;
         Ok(self.conn.execute("UPDATE snapshots SET pinned = ?2 WHERE id = ?1", params![id, pinned as i64])? > 0)
     }
 
     pub fn set_snapshot_label(&mut self, id: i64, label: Option<&str>) -> Result<bool> {
+        self.require(Action::Edit)?;
         Ok(self.conn.execute("UPDATE snapshots SET label = ?2 WHERE id = ?1", params![id, label])? > 0)
     }
 
     /// Delete one snapshot (and the chunks nothing else uses).
     pub fn delete_snapshot(&mut self, id: i64) -> Result<bool> {
+        self.require(Action::DeleteForever)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = tx.execute("DELETE FROM snapshots WHERE id = ?1", [id])?;
         if n > 0 {
@@ -687,10 +695,12 @@ impl Store {
     /// their neighbours (`order::spread_between`), or the whole page is re-spread
     /// if that would make keys longer than `MAX_KEY_LEN`.
     pub fn restore_snapshot(&mut self, id: i64) -> Result<RestoreReport> {
+        self.require(Action::Edit)?;
         self.restore_snapshot_at(id, now_ms())
     }
 
     pub fn restore_snapshot_at(&mut self, id: i64, now: i64) -> Result<RestoreReport> {
+        self.require(Action::Edit)?;
         let r = self.restore_snapshot_inner(id, now);
         match &r {
             Ok(x) => folio_log::info("history: version restored", &[("version", id.into()), ("inserted", x.inserted.into()), ("updated", x.updated.into()), ("deleted", x.deleted.into())]),
@@ -909,12 +919,14 @@ impl Store {
 
     /// [`Store::prune_snapshots_at`] with the current time.
     pub fn prune_snapshots(&mut self, page_id: Option<&str>, retention: &Retention) -> Result<PruneReport> {
+        self.require(Action::DeleteForever)?;
         self.prune_snapshots_at(page_id, now_ms(), retention)
     }
 
     /// Apply [`plan_prune`] to one page (or every page with `None`), then drop
     /// the chunks nothing references. One transaction.
     pub fn prune_snapshots_at(&mut self, page_id: Option<&str>, now_ms: i64, retention: &Retention) -> Result<PruneReport> {
+        self.require(Action::DeleteForever)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let pages: Vec<String> = match page_id {
             Some(p) => vec![p.to_string()],

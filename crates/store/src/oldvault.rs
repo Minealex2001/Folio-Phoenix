@@ -31,6 +31,7 @@
 //!   the main file fails, as the old app does. Password change rewraps the same DEK; there is no
 //!   recovery key for local notebooks.
 
+use crate::roles::Action;
 use folio_i18n::tr;
 
 use std::collections::HashMap;
@@ -533,6 +534,7 @@ impl Store {
     /// password). The old folder is only read; decrypted data goes nowhere but this store.
     /// A cancel returns [`Cancelled`] (pages rolled back); the caller removes the new notebook.
     pub fn import_old_vault(&mut self, v: &OldVault, key: Option<&OldKey>, progress: OldProgress) -> Result<ImportReport> {
+        self.require(Action::Edit)?;
         let t0 = Instant::now();
         folio_log::info("import: old-app notebook", &[("source", v.dir.as_path().into()), ("encrypted", v.encrypted.into()), ("format", folio_log::text(format!("{:?}", v.format)))]);
         let r = self.import_old_vault_inner(v, key, progress);

@@ -145,6 +145,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   bloqueada (opcional). Sin passkeys: código al correo o desde un dispositivo con sesión. Planes Gratis, Personal, Estudiante,
   Familiar (6 cuentas) y Teams; **en el móvil no se paga ni se gestiona la suscripción**; Android primero. Autoalojable gratis
   para particulares y familias (6 cuentas como máximo); las empresas, con licencia. Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
+  Empezado el 2026-12-20: C0 (spike de CRDT, `docs/INFORME_CRDT.md`: Loro; marcas en línea como atributos del CRDT, nunca como
+  texto; borrado suave) y C1a (`folio-store`: `hlc.rs`, `roles.rs`, `members.rs`, migración 11). **Toda escritura del almacén
+  comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar
+  `roles::tests::every_writing_method_checks`.
 - Imágenes de referencia iniciales: los PNG «Folio 2.0…» y «Panel Folio 2.0…» en `E:\Repositories\Folio\`.
 - La razón de la reescritura es que la app Flutter «no tenía alma»: el aspecto y el tacto importan.
 

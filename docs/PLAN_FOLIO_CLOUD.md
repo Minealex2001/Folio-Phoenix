@@ -235,7 +235,16 @@ dueño). Se mide:
 - Deshacer local que no deshaga lo de otros.
 - Mover bloques y páginas a la vez desde dos sitios sin ciclos ni duplicados.
 
-**Recomendación previa: Loro.** Es Rust nativo y tiene texto con formato, lista movible y **árbol con mover** (el árbol de
+**Resultado del spike (2026-12-20, `docs/INFORME_CRDT.md`, código en `tools/crdt-spike`): Loro**, pendiente de que lo firme
+el dueño en la #59. Es el único con lista movible y árbol con mover nativos; abre una página de 5.000 bloques en ~1,5 ms. En
+contra: su estado guardado ocupa unas 4 veces lo de Automerge (sin probar otra disposición ni zstd) y suma ~4,4 MB al binario.
+Dos conclusiones cambian C1b:
+- **Las marcas en línea, como atributos del CRDT**, no como texto: tratando la cadena con marcas como texto plano, 3 de 6
+  casos concurrentes la rompieron en las tres librerías. El almacén tiene que comparar (texto, marcas), no la cadena.
+- **Borrado suave**: quitar el bloque solo del orden y conservar su mapa. Así la edición hecha sin conexión sobrevive y el
+  choque «borrar contra editar» se detecta. Con borrado duro, las tres librerías pierden la edición sin avisar.
+
+Recomendación previa (antes del spike): Loro. Es Rust nativo y tiene texto con formato, lista movible y **árbol con mover** (el árbol de
 páginas de Folio). También tiene instantáneas poco profundas para no arrastrar todo el historial. Se queda como hipótesis
 hasta el spike.
 
@@ -261,9 +270,12 @@ La #59 pide CRDT para el texto y operaciones para lo demás. Propuesta concreta:
   - Las filas y tarjetas, como mapas con orden fraccional.
   - Las celdas de texto largo, como texto CRDT.
   - Cada base de datos o lienzo es su propio documento: no se carga un tablero entero para abrir una página.
-- **Lo que no se sincroniza nunca:** el índice de búsqueda (FTS), el índice y los vectores de Quill, las cachés y el estado de
-  la ventana. Se reconstruyen en cada dispositivo a partir de lo sincronizado. La memoria de Quill y las conversaciones son
-  una pregunta aparte (sección 13).
+- **Lo que no se sincroniza nunca:** el índice de búsqueda (FTS), las cachés y el estado de la ventana. Se reconstruyen en
+  cada dispositivo. La memoria, las conversaciones y el índice de Quill **sí** se sincronizan (decidido por el dueño, 6.6).
+- **El texto con marcas en línea es un riesgo** (revisión del 2026-12-20). Hoy el texto de un bloque es una cadena con las
+  marcas dentro (enlaces, menciones, formato). Si se trata como texto CRDT plano, dos ediciones a la vez pueden romper una
+  marca (uno pone un enlace a una palabra mientras otro la edita). El spike de C0 lo mide; si sale mal, las marcas pasan a
+  atributos del CRDT desde la primera etapa y la cadena con marcas queda solo como vista en SQLite.
 
 ¿Y el «registro de operaciones con fusión determinista»? Con Loro, la estructura también es CRDT (lista movible, árbol y
 mapas), y eso ya es una fusión determinista con IDs estables, reloj y lápidas. Escribir un segundo motor de operaciones para
@@ -588,7 +600,8 @@ firma:   Ed25519( clave del dispositivo, cabecera || cuerpo cifrado )
 - **Claves de dispositivo:**
   - Cada dispositivo crea al entrar un par Ed25519 y lo registra con su sesión.
   - La privada va en el llavero (en web, en IndexedDB como clave no exportable de WebCrypto cuando se pueda).
-  - La lista de dispositivos de un miembro va firmada por ese miembro con su MK, y los demás la comprueban.
+  - La lista de dispositivos de una cuenta va firmada con la Ed25519 de identidad de la cuenta (6.2), y los demás la
+    comprueban. No con la MK, que es de una sola libreta.
 - **Al recibir un lote, el cliente comprueba:**
   - que el dispositivo es de un miembro;
   - que ese miembro podía escribir en esa época (no es lector ni estaba expulsado);
@@ -614,6 +627,11 @@ Ampliado por el dueño el 2026-12-20: «memoria sí, los chats también, el índ
 | Ajustes «Solo esta libreta» | En el documento de la libreta |
 | Ajustes globales, estado de ventana, cachés, registros | No (son del dispositivo) |
 | Grabaciones de reuniones (audio) | Como adjuntos, con el interruptor «Subir el audio de las reuniones» (por libreta, **apagado por defecto**, decidido por el dueño). La transcripción y la página sí se sincronizan siempre |
+| Eventos de calendarios propios (`cal_events`, `cal_calendars`) | Documento CRDT (4.3) |
+| Suscripciones ICS y eventos bajados de cuentas (`cal_sources`, `cal_source_items`) | **[decide el dueño]** Propuesta: la suscripción sí (es un ajuste); los eventos bajados no, cada dispositivo los vuelve a bajar |
+| Cuentas de calendario y sus secretos (`cal_accounts`, `secrets`) | **[decide el dueño]** Propuesta: la cuenta sí, sin el secreto; cada dispositivo vuelve a iniciar sesión (como el llavero) |
+| Huellas de voz («Voces conocidas», `voices`) | **[decide el dueño]** Son datos biométricos. Propuesta: no se sincronizan por defecto; interruptor por libreta |
+| Deshacer de Quill (`quill_changes`) | No: es del dispositivo; el historial de páginas ya viaja con los cambios |
 
 ### 6.7 Lo que ve el servidor (y lo que no)
 
@@ -631,7 +649,7 @@ Amenazas que se aceptan y se dicen:
 - un servidor **activo y malicioso** podría:
   - colar claves públicas falsas al compartir. Se mitiga con la lista de miembros firmada y las huellas opcionales de 6.3;
   - servir una web modificada en el navegador (el problema de siempre del cifrado en páginas web). Las apps de escritorio y de
-    móvil no tienen ese problema, porque su código va firmado en la instalación;
+    móvil no tienen ese problema, porque su código va firmado en la instalación, siempre que no saquen la PRF por la página del servidor (ver 7.5);
 - quien controle el correo de alguien entra en su cuenta, pero **no** lee sus libretas (6.2).
 
 ---
@@ -701,7 +719,7 @@ CREATE TABLE link_codes (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, expires_
 CREATE TABLE email_codes (account_id TEXT, purpose TEXT, code_hash BLOB, expires_at INTEGER, tries INTEGER,
   PRIMARY KEY (account_id, purpose));                              -- verificar correo, recuperar passkey
 CREATE TABLE sessions (token_hash BLOB PRIMARY KEY, device_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
-CREATE TABLE notebooks (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, e2e INTEGER NOT NULL, -- 1 = con contraseña
+CREATE TABLE notebooks (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, own_password INTEGER NOT NULL, -- todas son E2E; 1 = NK envuelta con ranuras de contraseña (6.3)
   epoch INTEGER NOT NULL, bytes INTEGER NOT NULL, created_at INTEGER NOT NULL, deleted_at INTEGER);
 CREATE TABLE members (notebook_id TEXT, account_id TEXT, role TEXT NOT NULL, added_at INTEGER NOT NULL,
   member_pub BLOB,                                                 -- parte pública X25519 del miembro (MK)
@@ -789,6 +807,25 @@ CREATE TABLE entitlements (account_id TEXT, source TEXT,          -- 'stripe' | 
 Es el flujo de OAuth para apps nativas (RFC 8252). Evita escribir integraciones de WebAuthn por sistema: en Linux no hay
 passkeys del sistema, y en Windows y macOS habría que mantener dos API nativas. En móvil se usa la API del sistema (Credential
 Manager en Android, `ASAuthorization` en iOS).
+
+**Hueco de este flujo y cómo se cierra** (revisión del 2026-12-20). Para autenticar basta, pero para la **PRF** no:
+- El secreto PRF sale en el navegador, dentro de una página que sirve el propio servidor. Un servidor malicioso (o robado)
+  podría cambiar esa página y llevarse el secreto, y con él la ranura PRF de la AK. Es el problema de la web (6.7) colado en
+  el escritorio.
+- Tampoco puede viajar en la URL de vuelta a `127.0.0.1`: quedaría en el historial del navegador.
+
+Propuesta:
+1. **Windows y macOS:** WebAuthn nativo para la PRF donde el sistema lo ofrezca (`webauthn.dll` versión 8 en Windows 11;
+   `ASAuthorization` en macOS 15+). El navegador sigue sirviendo para autenticar.
+2. **Linux y donde no haya nativo:** en el escritorio no se usa la ranura PRF por el navegador; se abre la AK con la
+   contraseña de cifrado (OPAQUE, que nunca deja la contraseña en la página: el cálculo lo hace Folio) o con un dispositivo
+   con sesión.
+3. Si un día se acepta la PRF por el navegador, Folio manda en el `state` una clave pública X25519 de un solo uso y la página
+   devuelve el secreto **sellado para ella** por POST a `127.0.0.1`; y se dice en 6.7 que esa ranura confía en la página del
+   servidor como la web.
+
+Pendiente de confirmar en la documentación oficial de cada sistema al implementarlo (C3). **[decide el dueño]** si se acepta
+el punto 3.
 
 **Sesiones:**
 - Un token opaco por dispositivo, guardado en el llavero. En el servidor solo se guarda su hash.
@@ -1044,7 +1081,9 @@ interfaz.
 | Fase | Qué | Cómo se sabe que está | Visible |
 |---|---|---|---|
 | **C0** | Decisiones del dueño (sección 13) y spike de CRDT con informe | Informe con números de los tres candidatos; elección firmada en la #59 | No |
-| **C1** | Base local de la #59: documentos CRDT al lado de SQLite, HLC, actor, miembros y roles, choques de sentido; migración con copia previa | Pruebas de la #59 (mismo párrafo, borrar contra editar, permisos) y aleatorias de convergencia; la app funciona igual; libretas antiguas migran | No |
+| **C1a** | Base local de la #59, la parte que no depende del CRDT: id de dispositivo, HLC y miembro en `ops`, tabla `members`, matriz de roles comprobada en cada operación del almacén; migración con copia previa | Pruebas de permisos de la #59; la app funciona igual; libretas antiguas migran | No |
+| **C1b** | Documentos CRDT de páginas y de la libreta al lado de SQLite (vista materializada), choques de sentido | Pruebas de la #59 (mismo párrafo, borrar contra editar) y aleatorias de convergencia; la vista coincide con el CRDT tras cada cambio | No |
+| **C1c** | Bases de datos y lienzos como documentos CRDT propios (hoy son JSON en `blocks.extra`) | Mismas pruebas sobre filas, celdas y tarjetas | No |
 | **C2** | `folio-sync` + `folio-cloud` mínimo: lotes sellados y firmados, WebSocket, cursor, instantáneas, adjuntos; cuenta de desarrollo sin passkey (solo debug) | Prueba de integración en CI: dos clientes contra el servidor real editan, se cortan y convergen; prueba de carga con medición de memoria | No (solo con variable de entorno de prueba) |
 | **C3** | Cuenta con correo y passkey (navegador del sistema), libretas en la nube con su contraseña, sincronizar las libretas propias entre escritorios, indicador y conflictos | El dueño sincroniza dos PC (o PC y portátil) con libretas de prueba; Linux y macOS «probado en CI» con el servidor de prueba | Sí: **beta de Folio Cloud en escritorio** |
 | **C4** | Copias en Folio Cloud con retención inmutable y restaurar | Simulacro en CI y a mano: copia → restaurar → igual | Sí |
@@ -1057,7 +1096,21 @@ interfaz.
 | **Después** | Tinta y Quill Cloud; P2P en red local | | |
 
 Notas:
-- **C1 se puede empezar ya** y no depende de ninguna decisión de servidor. Es lo que pide la #59.
+- **C0 hecho el 2026-12-20** (spike en `tools/crdt-spike`, informe en `docs/INFORME_CRDT.md`): Loro, a falta de que el dueño lo
+  firme en la #59.
+- **C1a hecho el 2026-12-20** (sin commit todavía), en `folio-store`:
+  - `hlc.rs`: reloj lógico híbrido, guardado en kv `local.hlc`;
+  - `roles.rs`: matriz y tabla método → acción;
+  - `members.rs`: miembros, un solo dueño, pasar la propiedad, abandonar;
+  - migración 11 `members_and_clock`: `member`, `device` y `hlc` en `ops`, y la tabla `members` con `('local','owner')`;
+  - `StoreOptions.member` y `.device`; el id de dispositivo va en kv `local.device_id` y se renueva al restaurar una copia.
+  - Una prueba falla si un método público que escribe no comprueba el rol (137 métodos).
+  - `cargo test --workspace` en verde (2.102); probado en la app: libreta nueva, escribir y guardar, sin avisos de permiso.
+  - Pendiente para C2: poner tope a la hora de un reloj remoto adelantado (hoy `observe` acepta cualquiera); el rol se lee al
+    abrir y otra conexión abierta no ve un cambio de rol hasta reabrir; la sincronización de cuentas de calendario y la
+    limpieza automática (adjuntos, instantáneas, papelera) exigen dueño o editor, así que en una libreta compartida un lector
+    no las hará.
+  - Las claves `ui.*` de kv cuentan como del dispositivo, como `local.*`.
 - C2 y C3 son lo más largo. El orden de C4 a C8 se puede cambiar según lo que pida el dueño.
 - Los pagos (C9) van al final a propósito: primero tiene que funcionar lo que se va a cobrar.
 - **Reparto con subagentes** (como el resto del proyecto, `sonnet` por defecto y `opus` como máximo):
@@ -1107,3 +1160,8 @@ Las de los dos primeros borradores ya están contestadas (ver «Decisiones del d
 2. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
    Squeezy). Mejor con su gestoría.
 3. **La conversación con Muse:** si salió algo más que no está en las issues #59 y #60, añadirlo aquí.
+4. **Qué viaja de calendario y voces** (6.6): suscripciones ICS, cuentas de calendario (sin secretos) y huellas de voz.
+5. **Quill en libretas compartidas:** las conversaciones y la memoria van en la libreta. ¿Son de cada miembro (privadas,
+   cifradas solo para él) o de todos? Propuesta: las conversaciones, de cada miembro; la memoria sacada de las páginas, de
+   todos; la sacada de los chats, de quien chateó.
+6. **PRF por el navegador en escritorio** (7.5): ¿se acepta con la página del servidor, o solo nativo y contraseña?

@@ -42,6 +42,7 @@
 //! pin (page id `''`) so GC never deletes them behind the user's back.
 //! [`Store::export_v1`] writes them back under their v1 names.
 
+use crate::roles::Action;
 use std::fs::{self, File};
 use std::io::{Read, Seek, Write};
 
@@ -335,7 +336,7 @@ fn commit_staged(dir: &Path, st: &Staged) -> Result<bool> {
 #[allow(clippy::too_many_arguments)]
 fn register(
     conn: &Connection,
-    actor: &str,
+    actor: &crate::store::OpActor,
     hash: &str,
     size: u64,
     name: Option<&str>,
@@ -467,6 +468,13 @@ impl Store {
         original_name: Option<&str>,
         mime: Option<&str>,
     ) -> Result<AttachmentInfo> {
+        self.require(Action::Edit)?;
+        self.add_attachment_bytes_unchecked(bytes, original_name, mime)
+    }
+
+    /// [`Store::add_attachment_bytes`] without the permission check, for callers that checked their own
+    /// action (a Quill chat picture).
+    pub(crate) fn add_attachment_bytes_unchecked(&mut self, bytes: &[u8], original_name: Option<&str>, mime: Option<&str>) -> Result<AttachmentInfo> {
         let dir = self.attachments_dir();
         let r = (|| {
             let st = self.stage_src(&dir, &mut || Ok(Box::new(bytes)))?;
@@ -488,6 +496,7 @@ impl Store {
     /// Store the file at `path`, streaming (the file is never read whole into
     /// memory). The original name is the file's name.
     pub fn add_attachment_file(&mut self, path: &Path) -> Result<AttachmentInfo> {
+        self.require(Action::Edit)?;
         let dir = self.attachments_dir();
         let r = (|| {
             File::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -579,6 +588,12 @@ impl Store {
     /// Record that `block_id` on `page_id` uses the attachment (no-op if it
     /// already does). Errors if the attachment is unknown.
     pub fn add_attachment_ref(&mut self, hash: &str, page_id: &str, block_id: &str) -> Result<()> {
+        self.require(Action::Edit)?;
+        self.add_attachment_ref_unchecked(hash, page_id, block_id)
+    }
+
+    /// [`Store::add_attachment_ref`] without the permission check (see `add_attachment_bytes_unchecked`).
+    pub(crate) fn add_attachment_ref_unchecked(&mut self, hash: &str, page_id: &str, block_id: &str) -> Result<()> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !tx.prepare_cached("SELECT 1 FROM attachments WHERE hash = ?1")?.exists([hash])? {
             bail!("attachment {hash} is not in the store");
@@ -594,6 +609,7 @@ impl Store {
     /// Remove one reference. Returns false if it did not exist. The blob stays
     /// until [`Store::gc_attachments`] finds it unreferenced and old enough.
     pub fn remove_attachment_ref(&mut self, hash: &str, page_id: &str, block_id: &str) -> Result<bool> {
+        self.require(Action::Edit)?;
         let n = self.conn.execute(
             "DELETE FROM attachment_refs WHERE hash = ?1 AND page_id = ?2 AND block_id = ?3",
             params![hash, page_id, block_id],
@@ -603,6 +619,7 @@ impl Store {
 
     /// Remove every reference a block holds (e.g. when the block is deleted).
     pub fn remove_block_attachment_refs(&mut self, page_id: &str, block_id: &str) -> Result<usize> {
+        self.require(Action::Edit)?;
         Ok(self.conn.execute(
             "DELETE FROM attachment_refs WHERE page_id = ?1 AND block_id = ?2",
             params![page_id, block_id],
@@ -633,6 +650,7 @@ impl Store {
 
     /// [`Store::gc_attachments_at`] with the current time.
     pub fn gc_attachments(&mut self, grace: Duration) -> Result<GcReport> {
+        self.require(Action::DeleteForever)?;
         self.gc_attachments_at(now_ms(), grace)
     }
 
@@ -640,6 +658,7 @@ impl Store {
     /// `grace` (rows in one transaction, then the files), and stray files / staging
     /// leftovers older than `grace`. `now_ms` is the caller's clock.
     pub fn gc_attachments_at(&mut self, now_ms: i64, grace: Duration) -> Result<GcReport> {
+        self.require(Action::DeleteForever)?;
         let cutoff = now_ms.saturating_sub(grace.as_millis().min(i64::MAX as u128) as i64);
         let actor = self.actor.clone();
         let dir = self.attachments_dir();
@@ -750,6 +769,7 @@ impl Store {
     /// `import_v1` calls this after its own commit; failures there do not
     /// undo the page import (the summary is kept in kv `v1_attachment_import`).
     pub fn import_v1_attachments(&mut self, repo: &Path) -> Result<V1AttachmentReport> {
+        self.require(Action::Edit)?;
         let dir = self.attachments_dir();
         let actor = self.actor.clone();
         let mut rep = V1AttachmentReport::default();

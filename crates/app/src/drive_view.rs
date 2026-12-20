@@ -2208,7 +2208,7 @@ mod tests {
         if std::env::var("FOLIO_SEED_DRIVE").is_err() {
             return;
         }
-        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 };
+        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024, ..Default::default() };
         let made = crate::opener::create_notebook_with(Path::new(&dir), "Drive", "leaf", None, false).unwrap();
         let mut st = crate::keys::open_store(&made.info.db, opts()).unwrap();
         let pid = st.page_tree().unwrap()[0].meta.id.clone();

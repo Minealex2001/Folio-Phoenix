@@ -10,6 +10,7 @@
 //! Plus a few page lookups Quill's tools need (a page's row even when trashed, its live children, its path).
 //! Nothing here logs notebook text.
 
+use crate::roles::Action;
 use std::collections::HashSet;
 
 use anyhow::Result;
@@ -201,6 +202,7 @@ impl Store {
 
     /// Add a memory (empty text is refused).
     pub fn quill_memory_add(&mut self, m: &QuillNewMemory) -> Result<QuillMemory> {
+        self.require(Action::QuillData)?;
         let text = m.text.trim();
         anyhow::ensure!(!text.is_empty(), "empty memory");
         let now = now_ms();
@@ -234,6 +236,7 @@ impl Store {
     /// Not by the user (extraction): refused (false) if the memory was edited or deleted. The stored vector is
     /// dropped either way (it no longer matches the text). Returns whether the row changed.
     pub fn quill_memory_set_text(&mut self, id: i64, text: &str, by_user: bool) -> Result<bool> {
+        self.require(Action::QuillData)?;
         let text = text.trim();
         anyhow::ensure!(!text.is_empty(), "empty memory");
         let sql = if by_user {
@@ -246,30 +249,36 @@ impl Store {
 
     /// Record who extracted the latest text of a memory (after an update by extraction).
     pub fn quill_memory_set_origin(&mut self, id: i64, provider: Option<&str>, model: Option<&str>) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("UPDATE quill_memories SET provider = ?1, model = ?2 WHERE id = ?3", params![provider, model, id])? > 0)
     }
 
     /// Replace a memory's `extra` (its class and topic); `updated_at` does not change.
     pub fn quill_memory_set_extra(&mut self, id: i64, extra: &Map<String, Value>) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("UPDATE quill_memories SET extra = ?1 WHERE id = ?2", params![Value::Object(extra.clone()).to_string(), id])? > 0)
     }
 
     pub fn quill_memory_set_pinned(&mut self, id: i64, pinned: bool) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("UPDATE quill_memories SET pinned = ?1 WHERE id = ?2", params![pinned as i64, id])? > 0)
     }
 
     /// Soft delete (kept 30 days for the undo, never listed nor injected).
     pub fn quill_memory_delete(&mut self, id: i64) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("UPDATE quill_memories SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL", params![now_ms(), id])? > 0)
     }
 
     /// Undo a delete.
     pub fn quill_memory_undelete(&mut self, id: i64) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("UPDATE quill_memories SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL", [id])? > 0)
     }
 
     /// Drop memories deleted more than [`MEMORY_DELETED_KEEP_MS`] before `now_ms`. Returns how many.
     pub fn quill_memory_purge_deleted(&mut self, now_ms: i64) -> Result<usize> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("DELETE FROM quill_memories WHERE deleted_at IS NOT NULL AND deleted_at < ?1", [now_ms - MEMORY_DELETED_KEEP_MS])?)
     }
 
@@ -317,6 +326,7 @@ impl Store {
 
     /// Store the embedding of a memory's current text.
     pub fn quill_memory_set_vector(&mut self, id: i64, model: &str, v: &[f32]) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("UPDATE quill_memories SET vec_model = ?1, vec = ?2 WHERE id = ?3", params![model, vec_to_blob(v), id])? > 0)
     }
 
@@ -358,6 +368,7 @@ impl Store {
     }
 
     pub fn quill_learnt_set(&mut self, source_kind: &str, source_id: &str, hash: &str) -> Result<()> {
+        self.require(Action::QuillData)?;
         self.conn.execute(
             "INSERT INTO quill_learnt(source_kind, source_id, hash, learnt_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(source_kind, source_id) DO UPDATE SET hash = excluded.hash, learnt_at = excluded.learnt_at",
@@ -367,6 +378,7 @@ impl Store {
     }
 
     pub fn quill_learnt_forget(&mut self, source_kind: &str, source_id: &str) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("DELETE FROM quill_learnt WHERE source_kind = ?1 AND source_id = ?2", params![source_kind, source_id])? > 0)
     }
 
@@ -374,6 +386,7 @@ impl Store {
 
     /// Record a change (state `applied`). Returns its id.
     pub fn quill_change_insert(&mut self, c: &QuillNewChange) -> Result<i64> {
+        self.require(Action::QuillData)?;
         self.conn.execute(
             "INSERT INTO quill_changes(conversation_id, message_id, client, action, tool, page_id, summary, permission, undo, snapshot_id, state, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
@@ -415,12 +428,14 @@ impl Store {
 
     /// `applied` or `undone` (after an undo or a redo).
     pub fn quill_change_set_state(&mut self, id: i64, state: &str) -> Result<bool> {
+        self.require(Action::QuillData)?;
         anyhow::ensure!(state == CHANGE_APPLIED || state == CHANGE_UNDONE, "unknown change state");
         Ok(self.conn.execute("UPDATE quill_changes SET state = ?1 WHERE id = ?2", params![state, id])? > 0)
     }
 
     /// Undoing found a conflict: keep it (and the snapshot to look at, when there is one) so it shows again.
     pub fn quill_change_set_conflict(&mut self, id: i64, snapshot_id: Option<i64>) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute(
             "UPDATE quill_changes SET state = ?1, snapshot_id = COALESCE(?2, snapshot_id) WHERE id = ?3",
             params![CHANGE_CONFLICT, snapshot_id, id],
@@ -429,6 +444,7 @@ impl Store {
 
     /// Attach changes made before the turn's assistant message was stored to that message.
     pub fn quill_changes_set_message(&mut self, ids: &[i64], message_id: i64) -> Result<usize> {
+        self.require(Action::QuillData)?;
         let mut n = 0;
         for id in ids {
             n += self.conn.execute("UPDATE quill_changes SET message_id = ?1 WHERE id = ?2", params![message_id, id])?;
@@ -439,10 +455,12 @@ impl Store {
     // ------------------------------------------------------------------ MCP readable list
 
     pub fn quill_mcp_readable_add(&mut self, page_id: &str) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("INSERT OR IGNORE INTO quill_mcp_readable(page_id, added_at) VALUES (?1, ?2)", params![page_id, now_ms()])? > 0)
     }
 
     pub fn quill_mcp_readable_remove(&mut self, page_id: &str) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("DELETE FROM quill_mcp_readable WHERE page_id = ?1", [page_id])? > 0)
     }
 
@@ -454,6 +472,7 @@ impl Store {
     }
 
     pub fn quill_mcp_readable_clear(&mut self) -> Result<usize> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("DELETE FROM quill_mcp_readable", [])?)
     }
 

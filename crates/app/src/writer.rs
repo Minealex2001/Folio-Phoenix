@@ -204,7 +204,7 @@ impl WriterHandle {
         // With the remembered key for an unlocked encrypted notebook, a plain open otherwise.
         let store = crate::keys::open_store(
             path,
-            StoreOptions { synchronous: opts.synchronous, actor: opts.actor.clone(), cache_kib: 16 * 1024 },
+            StoreOptions { synchronous: opts.synchronous, actor: opts.actor.clone(), cache_kib: 16 * 1024, ..Default::default() },
         )?;
         let (tx, rx) = channel();
         let shared = Arc::new(Shared::default());

@@ -4,6 +4,7 @@
 //! functions into its `SecretStore` (folio-secrets) as the fallback when the OS has no keyring.
 //! Values are never logged and never appear in error messages.
 
+use crate::roles::Action;
 use anyhow::{Result, bail};
 use rusqlite::OptionalExtension;
 use zeroize::Zeroizing;
@@ -27,6 +28,7 @@ impl Store {
 
     /// Store or replace a secret. Fails when the notebook is not encrypted.
     pub fn secret_put(&mut self, key: &str, value: &[u8]) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         if !self.secrets_allowed() {
             bail!("secrets can only be stored in an encrypted notebook");
         }
@@ -40,6 +42,7 @@ impl Store {
 
     /// Remove a secret; a missing key is fine.
     pub fn secret_delete(&mut self, key: &str) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
         self.conn.execute("DELETE FROM secrets WHERE key = ?1", [key])?;
         Ok(())
     }

@@ -96,7 +96,7 @@ pub fn needs_password(e: &anyhow::Error) -> bool {
 }
 
 pub(crate) fn opts() -> StoreOptions {
-    StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 }
+    StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024, ..Default::default() }
 }
 
 /// Wall clock in milliseconds since the Unix epoch.

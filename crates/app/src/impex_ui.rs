@@ -530,7 +530,7 @@ impl ImpexView {
                         crate::paths::guard_not_old_app_data(&data).map_err(anyhow::Error::msg)?;
                         let info = crate::notebooks::create(&data, name.trim())?;
                         let res = (|| {
-                            let opts_s = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024 };
+                            let opts_s = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024, ..Default::default() };
                             let mut store = folio_store::Store::create(&info.db, opts_s)?;
                             let rep = folio_interop::import(&mut store, &opts, &p)?;
                             store.checkpoint()?;
@@ -1132,7 +1132,7 @@ impl ImpexView {
 }
 
 fn new_store(db: &std::path::Path) -> anyhow::Result<folio_store::Store> {
-    let opts = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024 };
+    let opts = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024, ..Default::default() };
     folio_store::Store::create(db, opts)
 }
 

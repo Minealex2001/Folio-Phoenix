@@ -2967,7 +2967,7 @@ mod tests {
         w.write(&buf).unwrap();
         w.finish().unwrap();
         let enc = std::env::var("FOLIO_SEED_ENCRYPTED").as_deref() == Ok("1");
-        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 };
+        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024, ..Default::default() };
         let made = crate::opener::create_notebook_with(&dir, "Reuniones", "leaf", enc.then(|| ("Prueba-Alfa-2026", folio_store::KdfParams::insecure_fast_for_tests())), false).unwrap();
         let mut st = crate::keys::open_store(&made.info.db, opts()).unwrap();
         let pid = st.page_tree().unwrap()[0].meta.id.clone();
