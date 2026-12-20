@@ -48,7 +48,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y
   actualízalo con cada entrega o decisión.
-- El dueño escribe en español: respóndele en español. La interfaz de la app está en español.
+- El dueño escribe en español: respóndele en español. La interfaz de la app está en **español e inglés** (ver «Idiomas»).
 
 ## Reglas de seguridad (no negociables)
 
@@ -132,6 +132,21 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   integraciones (pestaña Apps).
 - Imágenes de referencia iniciales: los PNG «Folio 2.0…» y «Panel Folio 2.0…» en `E:\Repositories\Folio\`.
 - La razón de la reescritura es que la app Flutter «no tenía alma»: el aspecto y el tacto importan.
+
+## Idiomas (dueño, 2026-12-20)
+
+- Español e inglés, a elegir en Ajustes › Apariencia › Idioma y en la bienvenida del primer uso; por defecto, el del
+  sistema (inglés si no es español). Cambia en caliente. Se guarda en `settings.json` (`language`).
+- **Ningún texto visible se escribe en el código**: todo sale de `crates/i18n/locales/{es,en}/<área>.ftl` (Fluent) con
+  `folio_i18n::tr!("id", var = x)` o `tr_static!`. Los ids de `<área>.ftl` empiezan por `<área>-`; `common.ftl` tiene
+  palabras compartidas, meses y días. Cantidades como números (plurales en Fluent); decimales con `folio_i18n::decimal`.
+  `cargo test -p folio-i18n` comprueba que cada id existe en los dos idiomas con las mismas variables y que cada
+  `tr!` del código existe. Un texto nuevo va siempre en los dos idiomas.
+- Lo que Folio escribe en la libreta (títulos por defecto, plantillas, «Hablante N», columnas) usa el idioma del
+  momento; el código que reconoce esos valores acepta los dos idiomas. Las instrucciones de Quill al modelo siguen
+  el idioma de la interfaz. El registro sigue en inglés. `FOLIO_LANG=es|en` fuerza el idioma (pruebas y capturas).
+- Las pruebas corren en español (nadie llama a `set_lang`): no llamar a `set_lang` en pruebas de otros crates; para
+  probar inglés, `folio_i18n::tr_in(Lang::En, …)`.
 
 ## Quill (asistente)
 
