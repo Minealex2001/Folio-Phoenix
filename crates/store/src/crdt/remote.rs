@@ -10,6 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use loro::{ExportMode, LoroDoc, VersionVector};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
+use super::ext;
 use super::io::{self, BRow, Loaded, PRow};
 use super::nb::{self, NbView};
 use super::page::{self, DocBlock, PageView};
@@ -28,6 +29,9 @@ pub enum ConflictKind {
     Block,
     /// A page deleted for ever on one device and changed on another.
     Page,
+    /// An item of a block's JSON document (a database row, property or view, a canvas node, edge,
+    /// stroke or group, a subtask…) deleted on one device and edited on another.
+    Item,
 }
 
 /// Something deleted on one device and edited on another: kept in the view until a person decides.
@@ -38,6 +42,9 @@ pub struct CrdtConflict {
     pub page_id: String,
     /// The block (`None` for a page).
     pub block_id: Option<String>,
+    /// For an item: its path in the block's document (`rows/<id>`, `nodes/<id>`,
+    /// `columns/0/blocks/<id>`…; `~1` stands for `/` and `~0` for `~` inside a key or id).
+    pub item: Option<String>,
     pub detected_at: i64,
 }
 
@@ -257,7 +264,7 @@ fn upsert_blocks(conn: &Connection, plan: &PagePlan) -> Result<usize> {
                     changed = true;
                 }
                 if !page::text_matches(&r.text, b) {
-                    conn.prepare_cached("UPDATE blocks SET text = ?3 WHERE page_id = ?1 AND id = ?2")?.execute(params![plan.page, b.id, b.text()])?;
+                    conn.prepare_cached("UPDATE blocks SET text = ?3 WHERE page_id = ?1 AND id = ?2")?.execute(params![plan.page, b.id, b.text_with(Some(&r.text))])?;
                     changed = true;
                 }
                 n += usize::from(changed);
@@ -291,11 +298,61 @@ fn upsert_blocks(conn: &Connection, plan: &PagePlan) -> Result<usize> {
         conn.prepare_cached("INSERT OR IGNORE INTO crdt_conflicts(kind, page_id, block_id, detected_at) VALUES ('block', ?1, ?2, ?3)")?
             .execute(params![plan.page, id, now_ms()])?;
     }
+    sync_item_conflicts(conn, &plan.page, &target)?;
     Ok(n)
+}
+
+/// The item conflicts listed for a page follow what its blocks' documents say (blocks whose own
+/// document is not here keep what is listed).
+fn sync_item_conflicts(conn: &Connection, page: &str, blocks: &[&DocBlock]) -> Result<()> {
+    let mut want: HashSet<String> = HashSet::new();
+    let mut unknown: HashSet<&str> = HashSet::new();
+    for b in blocks {
+        if b.json.is_none() && b.ext.is_some() {
+            unknown.insert(b.id.as_str());
+        }
+        for p in &b.items {
+            want.insert(super::item_key(&b.id, p));
+        }
+    }
+    let listed: Vec<String> = conn
+        .prepare_cached("SELECT block_id FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1")?
+        .query_map([page], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for l in &listed {
+        let block = l.split('\u{1f}').next().unwrap_or("");
+        if !want.contains(l) && !unknown.contains(block) {
+            conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1 AND block_id = ?2")?.execute(params![page, l])?;
+        }
+    }
+    for k in want {
+        conn.prepare_cached("INSERT OR IGNORE INTO crdt_conflicts(kind, page_id, block_id, detected_at) VALUES ('item', ?1, ?2, ?3)")?
+            .execute(params![page, k, now_ms()])?;
+    }
+    Ok(())
+}
+
+/// Read the own documents of the blocks of `view` that have one (from `done`, else the file).
+fn fill_ext(conn: &Connection, st: &mut super::CrdtState, done: &mut Vec<Loaded>, view: &mut PageView) -> Result<()> {
+    for b in view.in_order.iter_mut().chain(view.conflicts_out.iter_mut()) {
+        let Some(id) = b.ext.clone() else { continue };
+        if let Some(l) = done.iter().find(|l| l.id == id) {
+            b.fill_ext(&l.doc);
+            continue;
+        }
+        if let Some(l) = io::load(conn, &mut st.cache, &id, st.peer)? {
+            b.fill_ext(&l.doc);
+            done.push(l);
+        }
+    }
+    Ok(())
 }
 
 /// Delete a page's rows for ever (a remote purge with nothing to save).
 fn purge_page_rows(conn: &Connection, id: &str) -> Result<()> {
+    for b in io::block_ids(conn, id)? {
+        super::drop_block_docs(conn, &b)?;
+    }
     conn.prepare_cached("DELETE FROM blocks WHERE page_id = ?1")?.execute([id])?;
     conn.prepare_cached("DELETE FROM attachment_refs WHERE page_id = ?1")?.execute([id])?;
     if crate::history::purge_page_history(conn, id)? > 0 {
@@ -483,7 +540,21 @@ impl Store {
             None => VersionVector::default(),
         };
         let bytes = l.doc.export(ExportMode::updates(&from))?;
-        let env = envelope(&tx, &self.actor.member, &self.actor.device, vec![(doc_id.to_string(), bytes)])?;
+        let mut docs = vec![(doc_id.to_string(), bytes)];
+        // A page brings the own documents of its blocks, whole.
+        if doc_id.starts_with("page:") {
+            for id in ext_ids(&l.doc) {
+                let e = match done.iter().position(|x| x.id == id) {
+                    Some(i) => Some(done.remove(i)),
+                    None => super::ensure(&tx, &mut self.crdt, &id)?,
+                };
+                if let Some(e) = e {
+                    docs.push((id, e.doc.export(ExportMode::all_updates())?));
+                    done.push(e);
+                }
+            }
+        }
+        let env = envelope(&tx, &self.actor.member, &self.actor.device, docs)?;
         done.push(l);
         tx.commit()?;
         self.crdt.install(done);
@@ -507,8 +578,19 @@ impl Store {
                     None => continue,
                 },
             };
+            let more = if id.starts_with("page:") { ext_ids(&l.doc) } else { Vec::new() };
             docs.push((id, l.doc.export(ExportMode::all_updates())?));
             done.push(l);
+            for eid in more {
+                let e = match done.iter().position(|x| x.id == eid) {
+                    Some(i) => Some(done.remove(i)),
+                    None => super::ensure(&tx, &mut self.crdt, &eid)?,
+                };
+                if let Some(e) = e {
+                    docs.push((eid, e.doc.export(ExportMode::all_updates())?));
+                    done.push(e);
+                }
+            }
         }
         let env = envelope(&tx, &self.actor.member, &self.actor.device, docs)?;
         tx.commit()?;
@@ -525,6 +607,12 @@ impl Store {
     pub fn crdt_doc_ids(&self) -> Result<Vec<String>> {
         let v = self.conn.prepare("SELECT doc_id FROM crdt_docs ORDER BY doc_id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
+    }
+
+    /// How long the CRDT part of the last write took (diagnostics, tests).
+    #[doc(hidden)]
+    pub fn crdt_last_flush(&self) -> std::time::Duration {
+        self.crdt.last_flush
     }
 
     /// Entries and bytes in the outbox (diagnostics, tests).
@@ -578,8 +666,9 @@ impl Store {
         docs.sort_by_key(|(id, _)| (id != nb::DOC, id.clone()));
         let mut plans: Vec<PagePlan> = Vec::new();
         let mut nb_created: Vec<String> = Vec::new();
+        let mut ext_pages: Vec<String> = Vec::new();
         for (id, b) in docs {
-            if id != nb::DOC && !id.starts_with("page:") {
+            if id != nb::DOC && !id.starts_with("page:") && ext::parse_id(id).is_none() {
                 rep.rejected.push(id.clone());
                 continue;
             }
@@ -667,8 +756,31 @@ impl Store {
                 if io::page_row(&tx, pid)?.is_some() {
                     plans.push(PagePlan { page: pid.to_string(), view: PageView::read(&l.doc) });
                 }
+            } else if let Some((_, block)) = ext::parse_id(id) {
+                let page: Option<String> = tx.prepare_cached("SELECT page_id FROM blocks WHERE id = ?1")?.query_row([block], |r| r.get(0)).optional()?;
+                if let Some(p) = page {
+                    ext_pages.push(p);
+                }
             }
             done.push(l);
+        }
+        // Pages whose blocks' own documents changed (their page document may not have).
+        for pid in ext_pages {
+            if plans.iter().any(|p| p.page == pid) {
+                continue;
+            }
+            let id = page::doc_id(&pid);
+            let view = match done.iter().find(|l| l.id == id) {
+                Some(l) => Some(PageView::read(&l.doc)),
+                None => io::load(&tx, &mut st.cache, &id, st.peer)?.map(|l| {
+                    let v = PageView::read(&l.doc);
+                    done.push(l);
+                    v
+                }),
+            };
+            if let Some(view) = view {
+                plans.push(PagePlan { page: pid, view });
+            }
         }
         // Pages the notebook document just brought: their blocks, if their documents are here.
         for pid in nb_created {
@@ -687,6 +799,9 @@ impl Store {
             if let Some(view) = doc {
                 plans.push(PagePlan { page: pid, view });
             }
+        }
+        for p in &mut plans {
+            fill_ext(&tx, st, &mut done, &mut p.view)?;
         }
         for p in &plans {
             rep.rows_changed += delete_gone_blocks(&tx, p)?;
@@ -723,13 +838,15 @@ impl Store {
             .query_map([], |r| {
                 let kind: String = r.get(1)?;
                 let block: String = r.get(3)?;
-                Ok(CrdtConflict {
-                    id: r.get(0)?,
-                    kind: if kind == "page" { ConflictKind::Page } else { ConflictKind::Block },
-                    page_id: r.get(2)?,
-                    block_id: (!block.is_empty()).then_some(block),
-                    detected_at: r.get(4)?,
-                })
+                let (kind, block, item) = match kind.as_str() {
+                    "page" => (ConflictKind::Page, None, None),
+                    "item" => {
+                        let (b, i) = block.split_once('\u{1f}').unwrap_or((block.as_str(), ""));
+                        (ConflictKind::Item, Some(b.to_string()), Some(i.to_string()))
+                    }
+                    _ => (ConflictKind::Block, (!block.is_empty()).then_some(block), None),
+                };
+                Ok(CrdtConflict { id: r.get(0)?, kind, page_id: r.get(2)?, block_id: block, item, detected_at: r.get(4)? })
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(v)
@@ -748,7 +865,11 @@ impl Store {
         let mut done = super::flush(&tx, &mut self.crdt)?;
         let st = &mut self.crdt;
         tx.execute("DELETE FROM crdt_conflicts WHERE id = ?1", [id])?;
-        if kind == "page" {
+        if kind == "item" {
+            let (bid, path) = bid.split_once('\u{1f}').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((bid.clone(), String::new()));
+            resolve_item(&tx, st, &mut done, &pid, &bid, &path, how == Resolution::Keep)?;
+            log_op(&tx, &self.actor, Some(&pid), Some(&bid), "block.resolve_item", Some(&serde_json::json!({ "keep": how == Resolution::Keep }).to_string()))?;
+        } else if kind == "page" {
             match how {
                 Resolution::Keep => {
                     let mut l = match done.iter().position(|l| l.id == nb::DOC) {
@@ -805,18 +926,87 @@ impl Store {
             let Some(doc) = io::load_plain(&self.conn, &id)? else { continue };
             let mut vv: Vec<(u64, i32)> = doc.oplog_vv().iter().map(|(p, c)| (*p, *c)).collect();
             vv.sort();
-            let body = if id == nb::DOC {
+            let body = if let Some((shape, _)) = ext::parse_id(&id) {
+                serde_json::to_string(&super::json::read_root(&doc.get_map("root"), shape).value)?
+            } else if id == nb::DOC {
                 let v = NbView::read(&doc);
                 format!("{:?}", v.pages.iter().map(|p| (&p.id, &p.parent, &p.title, &p.emoji, &p.trashed, serde_json::to_string(&p.extra).unwrap_or_default())).collect::<Vec<_>>())
             } else {
                 let v = PageView::read(&doc);
                 format!(
                     "{:?}",
-                    v.in_order.iter().chain(&v.conflicts_out).map(|b| (&b.id, &b.kind, b.depth, b.checked, &b.content, serde_json::to_string(&b.extra).unwrap_or_default(), &b.deleted)).collect::<Vec<_>>()
+                    v.in_order
+                        .iter()
+                        .chain(&v.conflicts_out)
+                        .map(|b| (&b.id, &b.kind, b.depth, b.checked, &b.content, serde_json::to_string(&b.extra).unwrap_or_default(), &b.deleted, serde_json::to_string(&b.json).unwrap_or_default(), &b.ext, &b.items))
+                        .collect::<Vec<_>>()
                 )
             };
             out.insert(id, format!("{vv:?}|{}", io::hash_hex(&body)));
         }
         Ok(out)
     }
+}
+
+/// Ids of the own documents of a page document's blocks (live ones and those in conflict).
+fn ext_ids(doc: &LoroDoc) -> Vec<String> {
+    let v = PageView::read(doc);
+    v.in_order.iter().chain(&v.conflicts_out).filter_map(|b| b.ext.clone()).collect()
+}
+
+/// Settle an item conflict of block `bid` on page `pid` (see `json::resolve`), then write the block's
+/// text from its document.
+fn resolve_item(conn: &Connection, st: &mut super::CrdtState, done: &mut Vec<Loaded>, pid: &str, bid: &str, path: &str, keep: bool) -> Result<()> {
+    let did = page::doc_id(pid);
+    let mut l = match done.iter().position(|l| l.id == did) {
+        Some(i) => done.remove(i),
+        None => super::ensure(conn, st, &did)?.ok_or_else(|| anyhow!("no such page"))?,
+    };
+    let Some(m) = page::block_map(&l.doc, bid) else {
+        done.push(l);
+        return Ok(());
+    };
+    let hlc = crate::hlc::tick(conn)?.encode();
+    let b = DocBlock::read(bid, &m);
+    if let Some(eid) = b.ext.clone() {
+        let mut e = match done.iter().position(|x| x.id == eid) {
+            Some(i) => done.remove(i),
+            None => super::ensure(conn, st, &eid)?.ok_or_else(|| anyhow!("no such block document"))?,
+        };
+        if super::json::resolve(&e.doc.get_map("root"), path, keep, &hlc)? {
+            e.doc.commit();
+            m.insert("rev", ext::version_mark(&e.doc.oplog_vv()))?;
+        }
+        io::save_local(conn, &mut e)?;
+        done.push(e);
+    } else if let Some(loro::ValueOrContainer::Container(loro::Container::Map(jm))) = m.get("json") {
+        super::json::resolve(&jm, path, keep, &hlc)?;
+    }
+    io::save_local(conn, &mut l)?;
+    // The row shows the document again.
+    let mut b = DocBlock::read(bid, &m);
+    if let Some(eid) = b.ext.clone() {
+        if let Some(e) = done.iter().find(|x| x.id == eid) {
+            b.fill_ext(&e.doc);
+        }
+    }
+    if let Some(r) = io::block_row(conn, pid, bid)? {
+        if !page::text_matches(&r.text, &b) {
+            conn.prepare_cached("UPDATE blocks SET text = ?3 WHERE page_id = ?1 AND id = ?2")?.execute(params![pid, bid, b.text_with(Some(&r.text))])?;
+        }
+    }
+    let shown: Vec<&DocBlock> = vec![&b];
+    // Only this block's entries: the others of the page are not touched.
+    let listed: Vec<String> = conn
+        .prepare_cached("SELECT block_id FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1 AND substr(block_id, 1, length(?2) + 1) = ?2 || char(31)")?
+        .query_map(params![pid, bid], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let want: HashSet<String> = shown.iter().flat_map(|b| b.items.iter().map(|p| super::item_key(&b.id, p))).collect();
+    for k in listed {
+        if !want.contains(&k) {
+            conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1 AND block_id = ?2")?.execute(params![pid, k])?;
+        }
+    }
+    done.push(l);
+    Ok(())
 }

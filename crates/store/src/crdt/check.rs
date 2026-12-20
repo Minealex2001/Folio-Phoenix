@@ -76,7 +76,15 @@ impl Store {
                 }
                 continue;
             }
-            let view = PageView::read(&doc);
+            let mut view = PageView::read(&doc);
+            for b in view.in_order.iter_mut().chain(view.conflicts_out.iter_mut()) {
+                if let Some(eid) = b.ext.clone() {
+                    match io::load_plain(conn, &eid)? {
+                        Some(d) => b.fill_ext(&d),
+                        None => bad.push(format!("page {pid}: block {} has no document {eid}", b.id)),
+                    }
+                }
+            }
             let rows = io::block_rows(conn, pid)?;
             let rmap: HashMap<&str, &io::BRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
             let shown: Vec<&page::DocBlock> = view.in_order.iter().chain(&view.conflicts_out).collect();
@@ -116,6 +124,14 @@ impl Store {
             let want: HashSet<String> = view.conflict_ids().into_iter().collect();
             if listed != want {
                 bad.push(format!("page {pid}: conflict list differs from the document"));
+            }
+            let listed: HashSet<String> = conn
+                .prepare("SELECT block_id FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1")?
+                .query_map([pid], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let want: HashSet<String> = shown.iter().flat_map(|b| b.items.iter().map(|p| super::item_key(&b.id, p))).collect();
+            if listed != want {
+                bad.push(format!("page {pid}: item conflict list differs from the documents"));
             }
         }
         Ok(bad)

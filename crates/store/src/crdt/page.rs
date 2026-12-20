@@ -5,6 +5,11 @@
 //!   (text kind or not, see `text.rs`), `text` (LoroText with marks), one `x.<key>` entry per
 //!   top-level key of the block's `extra` (its JSON value), and, once deleted, `deleted` (HLC),
 //!   `seen` (fingerprint of the block as the deleter last saw it) and `prev` (the block before it).
+//! - A block whose text is a JSON document (C1c, `json.rs`): its `text` stays empty; the document is
+//!   either the `json` map here (tasks, boards, drives, columns…) or, for databases and canvases, its
+//!   own document named by `ext` (`db:<id>`, `canvas:<id>`), with `rev` (mark of that document's
+//!   version, written with every local change to it) so that deleting the block while its document
+//!   was edited elsewhere is a conflict like any other.
 //!
 //! Deleting is soft: the id leaves `order`, the map stays. A deleted block whose content no longer
 //! matches `seen` was edited somewhere the deleter had not seen: it is a conflict, and the view
@@ -16,7 +21,10 @@ use anyhow::Result;
 use loro::{LoroDoc, LoroMap, LoroMovableList, LoroText, LoroValue, ValueOrContainer};
 use serde_json::{Map, Value};
 
+use super::ext::{self, ExtSink};
+use super::fast::{self, ParseCache};
 use super::io::{self, BRow};
+use super::json::{self, Shape};
 use super::text::{self, Content};
 
 pub(crate) fn doc_id(page: &str) -> String {
@@ -148,6 +156,14 @@ pub(crate) struct DocBlock {
     pub deleted: Option<String>,
     pub seen: Option<String>,
     pub prev: Option<String>,
+    /// Structured blocks (C1c): the document read back (for a block with its own document, once
+    /// [`DocBlock::fill_ext`] has read it).
+    pub json: Option<Map<String, Value>>,
+    /// Its own document (`db:<id>`, `canvas:<id>`), and the mark of its version.
+    pub ext: Option<String>,
+    pub rev: Option<String>,
+    /// Items of the structured document in conflict (paths, see `json.rs`).
+    pub items: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,9 +180,18 @@ impl DocBlock {
     pub fn read(id: &str, m: &LoroMap) -> DocBlock {
         let rich = matches!(value(m, "rich"), LoroValue::Bool(true));
         let content = text_of(m).map(|t| Content::read(&t)).unwrap_or_else(|| Content::raw(""));
+        let kind = string(m, "kind").unwrap_or_default();
+        let ext = string(m, "ext");
+        let (json, items) = match (&ext, m.get("json")) {
+            (None, Some(ValueOrContainer::Container(loro::Container::Map(jm)))) => {
+                let r = json::read_root(&jm, Shape::of(&kind).unwrap_or(Shape::Generic));
+                (Some(r.value), r.conflicts)
+            }
+            _ => (None, Vec::new()),
+        };
         DocBlock {
             id: id.to_string(),
-            kind: string(m, "kind").unwrap_or_default(),
+            kind,
             depth: match value(m, "depth") {
                 LoroValue::I64(d) => d.max(0) as u32,
                 _ => 0,
@@ -181,7 +206,22 @@ impl DocBlock {
             deleted: string(m, "deleted"),
             seen: string(m, "seen"),
             prev: string(m, "prev"),
+            json,
+            rev: string(m, "rev"),
+            ext,
+            items,
         }
+    }
+
+    fn shape(&self) -> Shape {
+        Shape::of(&self.kind).unwrap_or(Shape::Generic)
+    }
+
+    /// Read the block's own document into `json` and `items`.
+    pub fn fill_ext(&mut self, doc: &LoroDoc) {
+        let r = json::read_root(&doc.get_map("root"), self.shape());
+        self.json = Some(r.value);
+        self.items = r.conflicts;
     }
 
     /// Fingerprint of what a person sees of the block (not its place, not the deletion fields).
@@ -196,8 +236,14 @@ impl DocBlock {
                 Some(text::V::S(s)) => s.clone(),
             }).collect::<Vec<_>>().join("\u{1}"))
             .collect();
-        let s = serde_json::json!([self.kind, self.depth, self.checked, self.rich, self.extra, self.content.plain, marks]).to_string();
-        io::hash_hex(&s)
+        let mut v = vec![serde_json::json!(self.kind), self.depth.into(), self.checked.into(), self.rich.into(), Value::Object(self.extra.clone()), self.content.plain.clone().into(), marks.into()];
+        // Text blocks keep the C1b fingerprint (documents of format 12 store it in `seen`).
+        if let Some(e) = &self.ext {
+            v.push(serde_json::json!(["ext", e, self.rev]));
+        } else if let Some(j) = &self.json {
+            v.push(serde_json::json!(["json", j]));
+        }
+        io::hash_hex(&Value::Array(v).to_string())
     }
 
     pub fn state(&self, in_order: bool) -> State {
@@ -211,7 +257,18 @@ impl DocBlock {
 
     /// The block string of this block.
     pub fn text(&self) -> String {
-        self.content.to_block_text(self.rich)
+        self.text_with(None)
+    }
+
+    /// The block string of this block, replacing `row` (the row's current text): a structured
+    /// document keeps the row's own view keys and key order; a block whose own document is not here
+    /// keeps the row's text.
+    pub fn text_with(&self, row: Option<&str>) -> String {
+        match (&self.json, &self.ext) {
+            (Some(v), _) => json::to_text(self.shape(), v, row),
+            (None, Some(_)) => row.unwrap_or("").to_string(),
+            _ => self.content.to_block_text(self.rich),
+        }
     }
 }
 
@@ -219,6 +276,13 @@ impl DocBlock {
 /// same runs (the editor may spell markup differently from `spans_to_inline`: the store keeps the
 /// editor's string for local writes).
 pub(crate) fn text_matches(view: &str, b: &DocBlock) -> bool {
+    if let Some(v) = &b.json {
+        return json::same(b.shape(), view, v);
+    }
+    if b.ext.is_some() {
+        // Its document is not here (yet): nothing to compare.
+        return true;
+    }
     if b.rich {
         folio_core::merge_spans(&folio_core::parse_inline(view)) == folio_core::merge_spans(&b.content.spans()) || view == b.text()
     } else {
@@ -226,29 +290,133 @@ pub(crate) fn text_matches(view: &str, b: &DocBlock) -> bool {
     }
 }
 
+/// What [`write_block`] did.
+pub(crate) struct Written {
+    /// The block map was created.
+    pub created: bool,
+    /// Conflicting items of its structured document settled by this write.
+    pub settled: Vec<String>,
+}
+
+fn drop_key(m: &LoroMap, k: &str) -> Result<()> {
+    if m.get(k).is_some() {
+        m.delete(k)?;
+    }
+    Ok(())
+}
+
 /// Write `row`'s fields into the block map (creating it if needed), changing only what differs.
-/// Returns true if the map was created.
-pub(crate) fn write_block(doc: &LoroDoc, row: &BRow) -> Result<bool> {
+/// `before`: the row's text before this write (structured documents: what changed is found by
+/// comparing it with the new text). `sink`: where blocks with their own document write it (`None`
+/// when building a page document: only the `ext` mark is written, the document is built apart).
+pub(crate) fn write_block(
+    doc: &LoroDoc,
+    row: &BRow,
+    sink: Option<&mut ExtSink>,
+    hlc: &mut dyn FnMut() -> Result<String>,
+    before: Option<&str>,
+    parsed: &mut ParseCache,
+) -> Result<Written> {
     let (m, created) = match block_map(doc, &row.id) {
         Some(m) => (m, false),
         None => (blocks(doc).insert_container(&row.id, LoroMap::new())?, true),
     };
+    let mut out = Written { created, settled: Vec::new() };
     set_if(&m, "kind", LoroValue::String(row.kind.clone().into()))?;
     set_if(&m, "depth", LoroValue::I64(row.depth as i64))?;
     set_if(&m, "checked", row.checked.map_or(LoroValue::Null, LoroValue::Bool))?;
-    let rich = text::is_rich_kind(&row.kind);
+    // A JSON document: read only what changed since the text before when its parse is at hand.
+    let shape = Shape::of(&row.kind);
+    let mut changes = None;
+    let mut base: Option<Map<String, Value>> = None;
+    let body = match shape {
+        None => None,
+        Some(_) => match before.and_then(|b| parsed.take(&row.id, b)) {
+            Some(prev) => match fast::diff(prev, &row.text) {
+                Ok((p, ch)) => {
+                    changes = Some(ch);
+                    Some(p)
+                }
+                Err(prev) => {
+                    base = Some(prev.value);
+                    fast::full(&row.text)
+                }
+            },
+            None => {
+                let p = fast::full(&row.text);
+                if p.is_some() {
+                    base = before.and_then(json::parse_doc);
+                }
+                p
+            }
+        },
+    };
+    let rich = body.is_none() && text::is_rich_kind(&row.kind);
     set_if(&m, "rich", LoroValue::Bool(rich))?;
     write_extra(&m, &row.extra)?;
-    let t = match text_of(&m) {
-        Some(t) => t,
-        None => m.insert_container("text", LoroText::new())?,
+    let prev_ext = string(&m, "ext");
+    let (Some(shape), Some(p)) = (shape, body) else {
+        // Text (or a JSON kind whose text is not a document this layer converts: kept as it is).
+        parsed.forget(&row.id);
+        drop_key(&m, "ext")?;
+        drop_key(&m, "rev")?;
+        drop_key(&m, "json")?;
+        let t = match text_of(&m) {
+            Some(t) => t,
+            None => m.insert_container("text", LoroText::new())?,
+        };
+        let want = Content::of_block_text(&row.text, rich);
+        // Same runs already (a different spelling of the same text): nothing to change.
+        if Content::read(&t) != want {
+            text::apply(&t, &want)?;
+        }
+        return Ok(out);
     };
-    let want = Content::of_block_text(&row.text, rich);
-    // Same runs already (a different spelling of the same text): nothing to change.
-    if Content::read(&t) != want {
-        text::apply(&t, &want)?;
+    // Structured: the text entry holds nothing.
+    if let Some(t) = text_of(&m) {
+        if !t.is_empty() {
+            text::apply(&t, &Content::raw(""))?;
+        }
     }
-    Ok(created)
+    // What the text before says describes the document only if it was this block's document then.
+    let write = |root: &LoroMap, trusted: bool, hlc: &mut dyn FnMut() -> Result<String>, changes: Option<Vec<fast::Change>>| -> Result<Vec<String>> {
+        let mut cx = json::Sync::new(shape, &p.value, hlc);
+        match (trusted, changes) {
+            (true, Some(ch)) => json::sync_changes(root, &p.value, ch, &mut cx)?,
+            (true, None) => json::sync_root(root, &p.value, base.as_ref(), &mut cx)?,
+            (false, _) => json::sync_root(root, &p.value, None, &mut cx)?,
+        }
+        Ok(cx.settled)
+    };
+    match ext::doc_id(shape, &row.id) {
+        Some(id) => {
+            drop_key(&m, "json")?;
+            let was = prev_ext.as_deref() == Some(id.as_str());
+            set_if(&m, "ext", LoroValue::String(id.clone().into()))?;
+            if let Some(sink) = sink {
+                let (i, seeded) = sink.get(&id, shape, before)?;
+                let l = &sink.docs[i];
+                let vv0 = l.doc.oplog_vv();
+                out.settled = write(&l.doc.get_map("root"), (was && !l.new) || seeded, &mut *hlc, changes)?;
+                l.doc.commit();
+                let vv = l.doc.oplog_vv();
+                if vv != vv0 || string(&m, "rev").is_none() {
+                    set_if(&m, "rev", LoroValue::String(ext::version_mark(&vv).into()))?;
+                }
+            }
+        }
+        None => {
+            drop_key(&m, "ext")?;
+            drop_key(&m, "rev")?;
+            let (jm, trusted) = match m.get("json") {
+                Some(ValueOrContainer::Container(loro::Container::Map(jm))) => (jm, true),
+                _ => (m.insert_container("json", LoroMap::new())?, false),
+            };
+            out.settled = write(&jm, trusted, &mut *hlc, changes)?;
+        }
+    }
+    parsed.put(&row.id, p);
+    Ok(out)
 }
 
 /// Remove every occurrence of `id` from `order`.
@@ -293,48 +461,7 @@ pub(crate) fn undelete(m: &LoroMap) -> Result<()> {
 /// the longest run already in the right relative order stays, everything else moves or is inserted
 /// right after its predecessor in `target`. Duplicated ids keep their first occurrence.
 pub(crate) fn reconcile_order(doc: &LoroDoc, target: &[String]) -> Result<()> {
-    let list = order(doc);
-    let mut cur = order_ids(doc);
-    // Drop duplicates (from the end, so indices stay valid).
-    let mut seen = HashSet::new();
-    let dups: Vec<usize> = cur.iter().enumerate().filter(|(_, id)| !seen.insert((*id).clone())).map(|(i, _)| i).collect();
-    for &i in dups.iter().rev() {
-        list.delete(i, 1)?;
-        cur.remove(i);
-    }
-    if cur.len() == target.len() && cur == target {
-        return Ok(());
-    }
-    let pos: HashMap<&str, usize> = target.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
-    let keep: HashSet<String> = {
-        let seq: Vec<(usize, &String)> = cur.iter().filter_map(|id| pos.get(id.as_str()).map(|&p| (p, id))).collect();
-        lis(&seq.iter().map(|(p, _)| *p).collect::<Vec<_>>()).into_iter().map(|i| seq[i].1.clone()).collect()
-    };
-    for (ti, id) in target.iter().enumerate() {
-        if keep.contains(id) {
-            continue;
-        }
-        let dest = if ti == 0 {
-            0
-        } else {
-            cur.iter().position(|x| *x == target[ti - 1]).map_or(0, |i| i + 1)
-        };
-        match cur.iter().position(|x| x == id) {
-            Some(j) => {
-                let to = if j < dest { dest - 1 } else { dest };
-                if j != to {
-                    list.mov(j, to)?;
-                    let v = cur.remove(j);
-                    cur.insert(to, v);
-                }
-            }
-            None => {
-                list.insert(dest, id.as_str())?;
-                cur.insert(dest, id.clone());
-            }
-        }
-    }
-    Ok(())
+    json::reconcile_list(&order(doc), target)
 }
 
 /// Indices of one longest strictly increasing subsequence of `a`.
@@ -376,10 +503,13 @@ pub(crate) fn genesis(page: &str, rows: &[BRow]) -> Result<LoroDoc> {
             .collect::<Vec<_>>(),
     )?;
     let doc = io::new_doc();
-    doc.set_peer_id(io::h64(&[b"folio-genesis-1", id.as_bytes(), canon.as_bytes()]))?;
+    // `-2` since C1c (JSON documents are built as structure, so the same rows make other operations).
+    doc.set_peer_id(io::h64(&[b"folio-genesis-2", id.as_bytes(), canon.as_bytes()]))?;
     let list = order(&doc);
+    // Building deletes nothing, so the clock is never read.
+    let mut clock = || -> Result<String> { Ok(String::new()) };
     for (i, r) in rows.iter().enumerate() {
-        write_block(&doc, r)?;
+        write_block(&doc, r, None, &mut clock, None, &mut ParseCache::default())?;
         list.insert(i, r.id.as_str())?;
     }
     doc.commit();

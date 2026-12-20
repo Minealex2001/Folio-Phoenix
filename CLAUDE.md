@@ -147,7 +147,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   para particulares y familias (6 cuentas como máximo); las empresas, con licencia. Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
   Empezado el 2026-12-20: C0 (spike de CRDT, `docs/INFORME_CRDT.md`: Loro; marcas en línea como atributos del CRDT, nunca como
   texto; borrado suave), C1a (`folio-store`: `hlc.rs`, `roles.rs`, `members.rs`, migración 11) y C1b
-  (`crates/store/src/crdt/`, migración 12: páginas y libreta como documentos Loro; SQLite sigue siendo lo que lee la app).
+  (`crates/store/src/crdt/`, migración 12: páginas y libreta como documentos Loro; SQLite sigue siendo lo que lee la app)
+  y C1c (bases de datos y lienzos como documentos propios `db:`/`canvas:`; tareas, tableros, columnas y tablas con JSON,
+  como mapas dentro de la página; tabla de tipos en `crdt/mod.rs`). Un tipo de bloque nuevo que guarde JSON en su texto
+  tiene que entrar en esa tabla, o dos dispositivos lo fusionarán letra a letra.
   Borrador de PR #78 (no se fusiona; enlazado a la #59). **Toda escritura del almacén
   comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar
   `roles::tests::every_writing_method_checks`.

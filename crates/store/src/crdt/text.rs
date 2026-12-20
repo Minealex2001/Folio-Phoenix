@@ -1,10 +1,11 @@
 //! Block text as CRDT text plus marks, and back.
 //!
-//! A block of a text kind (paragraph, headings, lists, quote, callout, toggle, task) keeps its text
+//! A block of a text kind (paragraph, headings, lists, quote, callout, toggle) keeps its text
 //! as a `LoroText` without any markup characters; the formatting lives in Loro's rich-text marks
 //! (`folio_core::parse_inline` reads the block string into runs, `folio_core::spans_to_inline`
-//! writes it back). Any other kind (code, Mermaid, equation, tables and the JSON payloads of
-//! databases, canvases…) keeps its text as is, without marks ("raw").
+//! writes it back). Kinds whose text is a JSON document (tasks, databases, canvases…) are structure
+//! (`json.rs`). Any other kind (code, Mermaid, equation, a JSON kind whose text does not read as
+//! JSON…) keeps its text as is, without marks ("raw").
 //!
 //! Marks:
 //! - `bold`, `italic`, `code`, `strike`, `underline`: `true`, expand after (typing at the end of a
@@ -43,7 +44,9 @@ pub(crate) fn styles() -> StyleConfigMap {
     m
 }
 
-/// Kinds whose `text` is Folio's Markdown-inline (the editor's `Kind::is_text`, its aliases, and tasks).
+/// Kinds whose `text` is Folio's Markdown-inline (the editor's `Kind::is_text` and its aliases). Not
+/// `task`: its text is a JSON document (C1b took it for inline text, which could rewrite it into
+/// invalid JSON on another device: the inline parser drops the backslash of `\"` and escapes `[`).
 pub(crate) fn is_rich_kind(kind: &str) -> bool {
     matches!(
         kind,
@@ -63,7 +66,6 @@ pub(crate) fn is_rich_kind(kind: &str) -> bool {
             | "quote"
             | "callout"
             | "toggle"
-            | "task"
     )
 }
 

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d3f99695c4142c0291d950ffdfa4e45f43e97c59fc0eee9af71b2d0114d155fe # shrinks to steps = [Do(0, AddRow { at: 33 }), Do(1, Cell { i: 29, prop: 0, v: 0 }), Do(0, DelRow { i: 53 }), Sync(1, 0), Do(0, MoveRow { i: 22, j: 8 })]

@@ -1083,7 +1083,7 @@ interfaz.
 | **C0** | Decisiones del dueño (sección 13) y spike de CRDT con informe | Informe con números de los tres candidatos; elección firmada en la #59 | No |
 | **C1a** | Base local de la #59, la parte que no depende del CRDT: id de dispositivo, HLC y miembro en `ops`, tabla `members`, matriz de roles comprobada en cada operación del almacén; migración con copia previa | Pruebas de permisos de la #59; la app funciona igual; libretas antiguas migran | No |
 | **C1b** | Documentos CRDT de páginas y de la libreta al lado de SQLite (vista materializada), choques de sentido | Pruebas de la #59 (mismo párrafo, borrar contra editar) y aleatorias de convergencia; la vista coincide con el CRDT tras cada cambio | No |
-| **C1c** | Bases de datos y lienzos como documentos CRDT propios (hoy son JSON en `blocks.extra`) | Mismas pruebas sobre filas, celdas y tarjetas | No |
+| **C1c** | Bases de datos y lienzos como documentos CRDT propios (antes, el JSON en el texto del bloque) | Mismas pruebas sobre filas, celdas y tarjetas | No |
 | **C2** | `folio-sync` + `folio-cloud` mínimo: lotes sellados y firmados, WebSocket, cursor, instantáneas, adjuntos; cuenta de desarrollo sin passkey (solo debug) | Prueba de integración en CI: dos clientes contra el servidor real editan, se cortan y convergen; prueba de carga con medición de memoria | No (solo con variable de entorno de prueba) |
 | **C3** | Cuenta con correo y passkey (navegador del sistema), libretas en la nube con su contraseña, sincronizar las libretas propias entre escritorios, indicador y conflictos | El dueño sincroniza dos PC (o PC y portátil) con libretas de prueba; Linux y macOS «probado en CI» con el servidor de prueba | Sí: **beta de Folio Cloud en escritorio** |
 | **C4** | Copias en Folio Cloud con retención inmutable y restaurar | Simulacro en CI y a mano: copia → restaurar → igual | Sí |
@@ -1098,7 +1098,7 @@ interfaz.
 Notas:
 - **C0 hecho el 2026-12-20** (spike en `tools/crdt-spike`, informe en `docs/INFORME_CRDT.md`): Loro, confirmado por el dueño
   (comentario en la #59). C1b en marcha.
-- **C1a hecho el 2026-12-20** (sin commit todavía), en `folio-store`:
+- **C1a hecho el 2026-12-20**, en `folio-store`:
   - `hlc.rs`: reloj lógico híbrido, guardado en kv `local.hlc`;
   - `roles.rs`: matriz y tabla método → acción;
   - `members.rs`: miembros, un solo dueño, pasar la propiedad, abandonar;
@@ -1136,6 +1136,35 @@ Notas:
     firmado todavía.
   - El formato sobre espacios no siempre se puede escribir en Markdown (`==[ ]()==`): se pierde al escribir, sin efecto
     visible; la prueba de ida y vuelta lo tiene en cuenta.
+- **C1c hecho el 2026-12-20**, en `crates/store/src/crdt/` (`json.rs`, `ext.rs`, `fast.rs`):
+  - Repaso de los tipos de bloque con JSON (tabla completa en el comentario de `crdt/mod.rs`): `database` y `canvas` tienen
+    documento propio (`db:<bloque>`, `canvas:<bloque>`); `task`, `kanban`, `drive`, `column_list`, `template_button`,
+    `pageEmbed` y `table` (el de JSON) van como mapa `json` dentro del documento de la página; código, ecuación, Mermaid y la
+    tabla antigua de barras siguen como texto. La página guarda del bloque el tipo, el sitio y el borrado.
+  - Fallo de C1b arreglado: las tareas (`task`) se leían como Markdown y, al llegar a otro dispositivo, `\"` perdía la barra
+    y `[` ganaba una: el JSON quedaba roto. Las tareas que C1b creó y nadie vuelve a escribir conservan su texto de antes en
+    la página hasta la primera escritura.
+  - Reglas: cada clave de un objeto gana la última escritura (también las desconocidas, que se conservan); las listas con
+    `id` (filas, columnas, vistas, tarjetas, flechas, trazos, grupos, subtareas…) son id → objeto más un orden movible:
+    dos filas añadidas a la vez se quedan las dos y reordenar converge sin duplicados. Se escriben como texto que se fusiona
+    las celdas de propiedades de texto, el texto de las tarjetas y título y descripción de las tareas; fechas, selecciones y
+    colores, último gana. Los puntos de un trazo, un solo valor. La cámara del lienzo y la vista activa de la base de datos
+    son de cada dispositivo y no se sincronizan.
+  - Borrar contra editar una fila, columna, vista, tarjeta o flecha: la fila vuelve y sale un conflicto nuevo de tipo `item`
+    en la misma tabla, que se resuelve con `resolve_conflict` (sin migración nueva). Una flecha cuya tarjeta ya no está no se
+    escribe en el texto; una base de datos nunca se queda sin columnas ni vistas. El texto que no es JSON se queda igual,
+    byte a byte. Las escrituras locales conservan la cadena del editor.
+  - Rendimiento (perfil de pruebas, PC del dueño): editar una celda en una base de datos de 5.000 filas (481 KB), 10 ms de
+    media por escritura completa del almacén (2,4 ms la parte del CRDT); mover una tarjeta en un lienzo de 2.000, 5 ms
+    (1,1 ms del CRDT); crear el documento la primera vez, 120 ms y 58 ms. Comparado: la misma escritura en un bloque de
+    código de ese tamaño, que sigue como texto (C1b), tarda 139 ms.
+  - Probado: 15 pruebas en `tests/crdt_structured.rs` (con una aleatoria de tres dispositivos, 48 casos en cada ejecución y
+    500 una vez) y una que convierte bloques hechos con C1b en dos dispositivos. `cargo test --workspace` en verde (2.147). En la app (Windows): una página sembrada con una base de datos y un lienzo;
+    editar celdas con el ratón crea el documento `db:`, el JSON se sigue leyendo y no hay conflictos. El lienzo no se editó con el
+    ratón (solo lo cubren las pruebas del almacén).
+  - Pendiente: una tarjeta que vuelve por un conflicto vuelve sin sus flechas si el que la borró también las borró; las listas
+    dentro de `extra` de las reuniones (marcadores) siguen siendo un solo valor; si dos dispositivos convierten a la vez un
+    bloque de C1b desde textos distintos, pueden quedar las dos versiones mezcladas.
 - C2 y C3 son lo más largo. El orden de C4 a C8 se puede cambiar según lo que pida el dueño.
 - Los pagos (C9) van al final a propósito: primero tiene que funcionar lo que se va a cobrar.
 - **Reparto con subagentes** (como el resto del proyecto, `sonnet` por defecto y `opus` como máximo):

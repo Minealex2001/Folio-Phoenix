@@ -1,4 +1,4 @@
-//! CRDT documents next to the SQLite tables (Folio Cloud C1b, `docs/PLAN_FOLIO_CLOUD.md` 4.3).
+//! CRDT documents next to the SQLite tables (Folio Cloud C1b and C1c, `docs/PLAN_FOLIO_CLOUD.md` 4.3).
 //!
 //! The tables `pages` and `blocks` stay what everything reads (search, Quill, links, the app): they
 //! are the materialized view. Beside them, Loro documents hold the same content as mergeable state,
@@ -8,6 +8,60 @@
 //! - `nb`: the tree of pages, with each page's title, icon, trash stamp and `extra` (`nb.rs`).
 //! - `page:<id>`: one per page: the block order (movable list) and one map per block, its text as
 //!   Loro rich text, inline formatting as marks, never as markup characters (`page.rs`, `text.rs`).
+//!
+//! - `db:<block id>` and `canvas:<block id>` (C1c): a database or canvas block's JSON as CRDT
+//!   structure (`ext.rs`, `json.rs`). The page document keeps the block's kind, place and soft
+//!   delete, plus `ext` (the id) and `rev` (a mark of the document's version, so a block-level
+//!   delete-vs-edit still sees the edit); its text entry stays empty.
+//!
+//! **JSON blocks** (C1c). Block kinds whose text is JSON, and what each becomes:
+//!
+//! | Kind | Text holds | In the CRDT |
+//! |---|---|---|
+//! | paragraph, headings, lists, quote, callout, toggle | inline Markdown | rich text with marks (C1b) |
+//! | `database` | properties, rows, views (with ids), activeViewId | own document `db:<id>` |
+//! | `canvas` | nodes, edges, strokes, groups (with ids), viewport | own document `canvas:<id>` |
+//! | `task` | title, description, subtasks, descriptionBlocks… | `json` map in the page (C1b read it as Markdown and broke `\"` and `[`: fixed) |
+//! | `kanban` | board config, `columns` with ids | `json` map in the page |
+//! | `drive` | `folders` and `entries` with ids | `json` map in the page |
+//! | `column_list` | `{"v":2,"columns":[{"blocks":[…]}]}` | `json` map (columns by position, their blocks by id) |
+//! | `template_button` | label and `blocks` with ids | `json` map in the page |
+//! | `pageEmbed` | a few keys | `json` map (each key last-writer-wins) |
+//! | `table` | `{"v":1,"cols","cells":[…]}`, or pipe text from old notebooks | `json` map (cells by position); pipe text stays text |
+//! | code, equation, mermaid | source | plain Loro text (C1b) |
+//! | `meeting_note` | transcript lines; metadata in `extra` | plain text + one entry per `extra` key (C1b) |
+//! | bookmark, file, image, embed… | title; the rest in `extra` | as C1b |
+//!
+//! Mapping (`json.rs`): an object is a Loro map, one entry per key, compared and set only when it
+//! differs (last writer wins per key, unknown keys included: they are kept as they come). Arrays
+//! of objects with unique string ids that the shape lists as collections (rows, properties, views,
+//! nodes, edges, strokes, groups, subtasks, columns, folders, entries, template blocks) become
+//! `{items: id → map, order: movable list}`: concurrent adds both stay, reorders converge without
+//! duplicates (the order list is reconciled with the fewest moves, `reconcile_list`). Other arrays
+//! are movable lists by position: same length, element by element; otherwise replaced whole.
+//! Strings are Loro text where people type (database cells of `text` properties, canvas node
+//! text, task titles and descriptions, template and column block text): concurrent typing merges;
+//! other strings (dates, selects, colors, urls) are scalars, last writer wins. Stroke points are
+//! one opaque value (merging two drawings' points makes a third line nobody drew).
+//! - Per device: canvas `viewportX/Y/Scale` and database `activeViewId` are never in the document;
+//!   each device keeps its own in its row text (the app rewrites the camera on every change).
+//! - Soft deletes: a removed row, property, view, node, edge… stays in `items` with a fingerprint
+//!   of what the deleter saw; if it was changed elsewhere it comes back and a conflict of kind
+//!   `item` is listed (`crdt_conflicts.block_id` = `<block>\u{1f}<path>`, e.g. `rows/<id>`), kept
+//!   or deleted with `resolve_conflict` like a block. No new migration.
+//! - A database never ends without properties or views (the app could not read it): if both sides
+//!   delete the last ones, the one deleted last comes back. Edges whose node is gone are not
+//!   written into the text (and group children lists drop gone nodes), so `CanvasData::parse`
+//!   accepts the merge; they leave the document at the next local write.
+//! - Text that does not parse as a JSON object (or holds numbers Loro cannot keep, keys starting
+//!   with NUL) stays plain Loro text, exactly as before C1c.
+//! - Local writes keep the editor's exact string; remote changes write the shape's canonical text
+//!   with the key order of the row before (`order_like`).
+//! - Speed: the parse of the last text written is kept for a few blocks (`fast.rs`); the next text
+//!   is compared span by span and only the changed rows or nodes are parsed and synced.
+//! - First write after C1b: a C1b page document holds these blocks' JSON as text; the first write
+//!   builds the block's own document from the text before it (content-derived peer, so two
+//!   devices converting the same text build the same genesis) and empties the page's text entry.
 //!
 //! **Lazy creation.** The migration only adds tables. A document is built from the rows the first
 //! time its page (or the notebook) is written or exported. It is built from the rows as they were
@@ -56,7 +110,10 @@
 //!   not an owner or editor; authors are known by the peer → member/device map (`crdt_peers`).
 //!   Signatures come in C2.
 
+pub(crate) mod ext;
+pub(crate) mod fast;
 pub(crate) mod io;
+pub(crate) mod json;
 pub(crate) mod nb;
 pub(crate) mod page;
 mod remote;
@@ -79,13 +136,17 @@ pub(crate) struct CrdtState {
     pub device: String,
     pub cache: Cache,
     peer_recorded: bool,
+    /// The last parse of the JSON texts of a few blocks (see `fast.rs`).
+    pub parsed: fast::ParseCache,
+    /// How long the last write's CRDT part took (diagnostics, tests).
+    pub last_flush: std::time::Duration,
     /// Where the last block was placed (page, position): the next one is usually right after it.
     place_hint: Option<(String, usize)>,
 }
 
 impl CrdtState {
     pub fn new(member: &str, device: &str) -> CrdtState {
-        CrdtState { peer: io::device_peer(device), member: member.to_string(), device: device.to_string(), cache: Cache::default(), peer_recorded: false, place_hint: None }
+        CrdtState { peer: io::device_peer(device), member: member.to_string(), device: device.to_string(), cache: Cache::default(), peer_recorded: false, parsed: fast::ParseCache::default(), last_flush: std::time::Duration::ZERO, place_hint: None }
     }
 
     fn install(&mut self, docs: Vec<Loaded>) {
@@ -129,7 +190,9 @@ fn flush_guarded(tx: &mut Transaction<'_>, st: &mut CrdtState) -> Vec<Loaded> {
             return Vec::new();
         }
     };
-    match flush(&sp, st) {
+    let res = flush(&sp, st);
+    st.last_flush = t0.elapsed();
+    match res {
         Ok(v) => match sp.commit() {
             Ok(()) => {
                 if t0.elapsed() >= std::time::Duration::from_millis(50) {
@@ -139,12 +202,14 @@ fn flush_guarded(tx: &mut Transaction<'_>, st: &mut CrdtState) -> Vec<Loaded> {
             }
             Err(e) => {
                 st.cache.clear();
+                st.parsed.clear();
                 folio_log::error("crdt: could not save the documents; changes stay pending", &[("error", folio_log::text(format!("{e}")))]);
                 Vec::new()
             }
         },
         Err(e) => {
             st.cache.clear();
+            st.parsed.clear();
             folio_log::error("crdt: could not turn the rows into CRDT changes; they stay pending", &[("error", folio_log::err(&e))]);
             Vec::new() // dropping `sp` rolls the savepoint back
         }
@@ -212,7 +277,10 @@ pub(crate) fn flush(conn: &Connection, st: &mut CrdtState) -> Result<Vec<Loaded>
     }
     for pid in io::dirty_block_pages(conn)? {
         if io::page_row(conn, &pid)?.is_none() {
-            // The page is gone for ever: its document goes too.
+            // The page is gone for ever: its document goes too, and those of its blocks.
+            for d in io::dirty_blocks(conn, &pid)? {
+                drop_block_docs(conn, &d.id)?;
+            }
             io::drop_doc(conn, &page::doc_id(&pid))?;
             conn.prepare_cached("DELETE FROM crdt_conflicts WHERE page_id = ?1")?.execute([&pid])?;
             io::clear_dirty_blocks(conn, &pid)?;
@@ -220,12 +288,37 @@ pub(crate) fn flush(conn: &Connection, st: &mut CrdtState) -> Result<Vec<Loaded>
         }
         let dirty = io::dirty_blocks(conn, &pid)?;
         let mut l = load_or_build_page(conn, st, &pid, &dirty)?;
-        flush_page(&l.doc, conn, &pid, &dirty, &mut hlc, &mut st.place_hint)?;
+        let mut sink = ext::ExtSink::new(conn, st.peer, &mut st.cache);
+        flush_page(&l.doc, conn, &pid, &dirty, &mut hlc, &mut st.place_hint, &mut sink, &mut st.parsed)?;
+        let ext_docs = sink.save()?;
         io::save_local(conn, &mut l)?;
         io::clear_dirty_blocks(conn, &pid)?;
         done.push(l);
+        done.extend(ext_docs);
     }
     Ok(done)
+}
+
+/// Forget the own documents a block may have (its page was deleted for ever).
+pub(crate) fn drop_block_docs(conn: &Connection, block: &str) -> Result<()> {
+    for shape in [json::Shape::Database, json::Shape::Canvas] {
+        if let Some(id) = ext::doc_id(shape, block) {
+            io::drop_doc(conn, &id)?;
+        }
+    }
+    Ok(())
+}
+
+/// The `block_id` column of an item conflict: the block and the item's path, joined by U+001F.
+pub(crate) fn item_key(block: &str, path: &str) -> String {
+    format!("{block}\u{1f}{path}")
+}
+
+/// Forget the item conflicts listed for a block (it was deleted).
+pub(crate) fn clear_item_conflicts(conn: &Connection, page: &str, block: &str) -> Result<()> {
+    conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1 AND substr(block_id, 1, length(?2) + 1) = ?2 || char(31)")?
+        .execute(rusqlite::params![page, block])?;
+    Ok(())
 }
 
 /// Apply the touched rows of one page to its document.
@@ -236,6 +329,8 @@ fn flush_page(
     dirty: &[io::DirtyBlock],
     hlc: &mut dyn FnMut() -> Result<String>,
     hint: &mut Option<(String, usize)>,
+    sink: &mut ext::ExtSink,
+    parsed: &mut fast::ParseCache,
 ) -> Result<()> {
     let mut added: HashSet<String> = HashSet::new();
     // Rows whose place may have changed: (ord, id).
@@ -243,7 +338,12 @@ fn flush_page(
     for d in dirty {
         match io::block_row(conn, pid, &d.id)? {
             Some(r) => {
-                let mut add = page::write_block(doc, &r)?;
+                let w = page::write_block(doc, &r, Some(&mut *sink), &mut *hlc, d.before.as_ref().map(|b| b.text.as_str()), parsed)?;
+                for path in &w.settled {
+                    conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1 AND block_id = ?2")?
+                        .execute(rusqlite::params![pid, item_key(&r.id, path)])?;
+                }
+                let mut add = w.created;
                 if let Some(m) = page::block_map(doc, &r.id) {
                     let b = page::DocBlock::read(&r.id, &m);
                     if b.deleted.is_some() && b.state(false) == page::State::Gone {
@@ -270,6 +370,7 @@ fn flush_page(
                         page::soft_delete(doc, &d.id, &hlc()?)?;
                         conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'block' AND page_id = ?1 AND block_id = ?2")?
                             .execute(rusqlite::params![pid, d.id])?;
+                        clear_item_conflicts(conn, pid, &d.id)?;
                     }
                 }
             }
@@ -381,6 +482,10 @@ pub(crate) fn ensure(conn: &Connection, st: &mut CrdtState, id: &str) -> Result<
     if let Some(l) = io::load(conn, &mut st.cache, id, st.peer)? {
         return Ok(Some(l));
     }
+    if ext::parse_id(id).is_some() {
+        st.record_peer(conn)?;
+        return ext::ensure(conn, &mut st.cache, st.peer, id);
+    }
     let doc = if id == nb::DOC {
         nb::genesis(&io::page_rows(conn)?)?
     } else {
@@ -396,4 +501,108 @@ pub(crate) fn ensure(conn: &Connection, st: &mut CrdtState, id: &str) -> Result<
     let mut l = Loaded { id: id.to_string(), doc, generation: 0, new: true, vv_before };
     io::save_local(conn, &mut l)?;
     Ok(Some(l))
+}
+
+#[cfg(test)]
+mod c1b_tests {
+    //! A notebook whose page documents were made by C1b (the JSON of a database, a canvas or a
+    //! task held as plain text in the page document) turns into the C1c layout on the first write
+    //! of each block, on every device, without changing what the blocks say.
+
+    use loro::{LoroText, LoroValue};
+    use serde_json::{Value, json};
+
+    use super::{io, page};
+    use crate::{Store, StoreOptions, Synchronous};
+    use folio_core::Block;
+
+    fn store(dir: &tempfile::TempDir, name: &str) -> Store {
+        let o = StoreOptions { synchronous: Synchronous::Off, device: Some(name.into()), ..Default::default() };
+        Store::create(dir.path().join(format!("{name}.db")), o).unwrap()
+    }
+
+    fn block(id: &str, kind: &str, text: &str) -> Block {
+        Block { id: id.into(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: Default::default() }
+    }
+
+    fn text(s: &Store, page: &str, id: &str) -> String {
+        s.load_blocks(page).unwrap().into_iter().find(|b| b.id == id).unwrap().text
+    }
+
+    /// Rewrite the page document of `s` as C1b left it: every JSON block's text as plain text in
+    /// the page document, no document of its own.
+    fn make_c1b(s: &mut Store, page: &str) {
+        let conn = &s.conn;
+        let mut l = io::load(conn, &mut io::Cache::default(), &page::doc_id(page), 7).unwrap().unwrap();
+        for r in io::block_rows(conn, page).unwrap() {
+            let Some(m) = page::block_map(&l.doc, &r.id) else { continue };
+            if !matches!(m.get("ext"), Some(_)) && !matches!(m.get("json"), Some(_)) {
+                continue;
+            }
+            for k in ["ext", "rev", "json"] {
+                if m.get(k).is_some() {
+                    m.delete(k).unwrap();
+                }
+            }
+            m.insert("rich", LoroValue::Bool(false)).unwrap();
+            let t = match page::text_of(&m) {
+                Some(t) => t,
+                None => m.insert_container("text", LoroText::new()).unwrap(),
+            };
+            t.insert(0, &r.text).unwrap();
+            for id in [format!("db:{}", r.id), format!("canvas:{}", r.id)] {
+                conn.execute("DELETE FROM crdt_docs WHERE doc_id = ?1", [&id]).unwrap();
+                conn.execute("DELETE FROM crdt_heads WHERE doc_id = ?1", [&id]).unwrap();
+            }
+        }
+        io::save_local(conn, &mut l).unwrap();
+        s.crdt.cache.clear();
+        s.crdt.parsed.clear();
+    }
+
+    #[test]
+    fn c1b_json_blocks_convert_on_first_write_on_both_devices() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut a = store(&dir, "a");
+        let mut b = store(&dir, "b");
+        let pid = a.create_page(None, "P").unwrap().id;
+        let mut db = folio_core::database::Database::empty();
+        db.rows = vec![folio_core::database::Row::new("r1"), folio_core::database::Row::new("r2")];
+        let db_text = db.encode();
+        let task = r#"{"v":4,"title":"say \"hi\" [now]","status":"todo"}"#;
+        a.insert_block(&pid, None, None, &block("db", "database", &db_text)).unwrap();
+        a.insert_block(&pid, Some("db"), None, &block("tk", "task", task)).unwrap();
+        make_c1b(&mut a, &pid);
+        assert!(a.check_crdt_consistency().unwrap().is_empty());
+        assert!(!a.crdt_doc_ids().unwrap().iter().any(|d| d.starts_with("db:")));
+        b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+        assert_eq!(text(&b, &pid, "db"), db_text, "the C1b text arrives as it was");
+        assert_eq!(text(&b, &pid, "tk"), task);
+        // Both devices write a different cell of the old block.
+        let mut da = db.clone();
+        da.rows[0].values.insert("p_title".into(), json!("from a"));
+        a.update_block_text(&pid, "db", &da.encode()).unwrap();
+        let mut dbb = db.clone();
+        dbb.rows[1].values.insert("p_title".into(), json!("from b"));
+        b.update_block_text(&pid, "db", &dbb.encode()).unwrap();
+        let mut tb: Value = serde_json::from_str(task).unwrap();
+        tb["status"] = json!("done");
+        b.update_block_text(&pid, "tk", &tb.to_string()).unwrap();
+        assert!(a.crdt_doc_ids().unwrap().contains(&"db:db".to_string()));
+        for _ in 0..2 {
+            b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+            a.crdt_import(&b.crdt_export_all().unwrap()).unwrap();
+        }
+        for s in [&a, &b] {
+            let d = folio_core::database::Database::parse(&text(s, &pid, "db")).unwrap();
+            assert_eq!(d.rows.len(), 2);
+            assert_eq!(d.row("r1").unwrap().values.get("p_title"), Some(&json!("from a")));
+            assert_eq!(d.row("r2").unwrap().values.get("p_title"), Some(&json!("from b")));
+            let t: Value = serde_json::from_str(&text(s, &pid, "tk")).unwrap();
+            assert_eq!(t["title"], json!("say \"hi\" [now]"));
+            assert_eq!(t["status"], json!("done"));
+            assert!(s.check_crdt_consistency().unwrap().is_empty(), "{:?}", s.check_crdt_consistency().unwrap());
+        }
+        assert_eq!(a.crdt_digest().unwrap(), b.crdt_digest().unwrap());
+    }
 }
