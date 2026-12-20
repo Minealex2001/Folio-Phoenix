@@ -165,6 +165,8 @@ pub struct Settings {
     pub browser_search: Option<String>,
     /// The user's SearXNG address, when that is the browser search engine.
     pub browser_search_server: Option<String>,
+    /// Interface language chosen by the user (`"es"`, `"en"`); `None`: the system's (`folio_i18n::resolve`).
+    pub language: Option<String>,
 }
 
 /// The week starts the user can pick, as weekday numbers (Monday = 0).
@@ -235,6 +237,7 @@ impl Default for Settings {
             home: Default::default(),
             browser_search: None,
             browser_search_server: None,
+            language: None,
         }
     }
 }
@@ -268,6 +271,7 @@ impl Settings {
             "homeHeader": self.home.to_json(),
             "browserSearch": self.browser_search,
             "browserSearchServer": self.browser_search_server,
+            "language": self.language,
         })
     }
 
@@ -314,6 +318,11 @@ impl Settings {
         s.browser_search_server = v.get("browserSearchServer").and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
         s.browser_search = v.get("browserSearch").and_then(Value::as_str).filter(|e| folio_web::engines::BrowserEngine::from_id(e).is_some()).map(str::to_string);
         s.first_run = v.get("onboarding").and_then(FirstRunMark::from_json);
+        s.language = v
+            .get("language")
+            .and_then(Value::as_str)
+            .and_then(folio_i18n::Lang::from_code)
+            .map(|l| l.code().to_string());
         s
     }
 

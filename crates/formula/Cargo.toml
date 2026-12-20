@@ -8,6 +8,7 @@ publish = false
 # No GPUI: the app rasterizes on a background thread, the exporters (HTML, PDF) take the SVG.
 
 [dependencies]
+folio-i18n.workspace = true
 # RaTeX: KaTeX-compatible maths layout in pure Rust (lexer, parser, layout, SVG with the KaTeX
 # fonts embedded as outlines). MIT. https://github.com/erweixin/RaTeX
 ratex-parser = "0.1.16"

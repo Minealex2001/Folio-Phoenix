@@ -415,6 +415,15 @@ impl SettingsView {
             crate::prefs::NAV_LAYOUTS.iter().position(|(l, ..)| *l == s.nav).unwrap_or(0),
         )
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.nav = crate::prefs::NAV_LAYOUTS[i.min(1)].0, cx)));
+        // Interface language: the system's (named, so the user sees what it resolves to) or a fixed one.
+        let mut langs: Vec<(SharedString, Option<IconName>)> =
+            vec![(folio_i18n::tr!("language-system", name = folio_i18n::system_lang().native_name()).into(), Some(IconName::Monitor))];
+        langs.extend(folio_i18n::Lang::ALL.iter().map(|l| (SharedString::from(l.native_name()), None)));
+        let lang_now = s.language.as_deref().and_then(folio_i18n::Lang::from_code);
+        let lang_sel = lang_now.and_then(|l| folio_i18n::Lang::ALL.iter().position(|x| *x == l)).map_or(0, |i| i + 1);
+        let language = Segmented::new("set-language", langs, lang_sel).on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
+            this.change(|s| s.language = i.checked_sub(1).and_then(|i| folio_i18n::Lang::ALL.get(i)).map(|l| l.code().to_string()), cx)
+        }));
         let motion = Switch::new("set-motion", s.reduce_motion)
             .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.reduce_motion = v, cx)));
         let home = Button::new("set-home-header", "Personalizar…").outline().sm().disabled(!self.nb.has_notebook).on_click(cx.listener(|this, _, _, cx| {
@@ -424,6 +433,7 @@ impl SettingsView {
         SettingsSection::new("Apariencia")
             .child(
                 SettingsGroup::new()
+                    .row(SettingsRow::new(folio_i18n::tr!("language-title")).description(folio_i18n::tr!("language-detail")).control(language))
                     .row(SettingsRow::new("Tema").description(crate::wording::theme_setting_note()).control(theme))
                     .row(SettingsRow::new("Color de acento").description("Resalta la selección, los enlaces y los botones principales.").control(swatches))
                     .row(SettingsRow::new("Fuente de los títulos").description("Con serifa se parece a un libro; sin ella, a una app.").control(font))

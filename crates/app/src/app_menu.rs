@@ -468,7 +468,7 @@ pub struct AppMenu {
     /// When a click outside closed it: the click on «≡» that closes it must not open it again.
     pub(crate) dismissed: Option<Instant>,
     /// macOS: the state the menu bar shows, and the notebook it listed the notebooks for.
-    shown: Option<State>,
+    pub(crate) shown: Option<State>,
     listed_for: Option<(Option<String>, SharedString)>,
 }
 

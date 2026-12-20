@@ -403,6 +403,14 @@ fn main() {
     }
     // Where the public models live (Quill's engine, Whisper, «Origen de los modelos»), known from the start
     // and not only once the meetings engine has been found.
+    // The interface language, before any text is made (tray, menus, first window). `FOLIO_LANG=en|es`
+    // overrides the setting (tests and screenshots).
+    {
+        let stored = settings_dir.as_deref().map(prefs::Settings::load).and_then(|s| s.language);
+        let forced = std::env::var("FOLIO_LANG").ok();
+        folio_i18n::set_lang(folio_i18n::resolve(forced.as_deref().or(stored.as_deref())));
+        diag::info("startup: language", &[("lang", diag::text(folio_i18n::lang().code()))]);
+    }
     if let Some(dir) = settings_dir.as_deref() {
         meeting_models::init(dir);
     }

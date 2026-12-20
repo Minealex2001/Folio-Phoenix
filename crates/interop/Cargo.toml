@@ -8,6 +8,7 @@ publish = false
 # No GPUI: the app calls it from a background thread (export: a read connection; import: the writer).
 
 [dependencies]
+folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 folio-core.workspace = true

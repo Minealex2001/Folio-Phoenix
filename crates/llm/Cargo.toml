@@ -7,6 +7,7 @@ publish = false
 description = "Quill's model providers: embedded engine (llama-server via folio-llm-worker), Ollama, LM Studio, OpenAI, Anthropic, Gemini"
 
 [dependencies]
+folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 serde.workspace = true

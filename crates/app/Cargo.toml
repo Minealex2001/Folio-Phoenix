@@ -9,6 +9,7 @@ name = "folio"
 path = "src/main.rs"
 
 [dependencies]
+folio-i18n.workspace = true
 folio-core.workspace = true
 # The log (re-exported as `crate::diag`).
 folio-log.workspace = true

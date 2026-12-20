@@ -1449,9 +1449,24 @@ impl FolioApp {
             crate::diag::error("settings: could not save the settings", &[("error", crate::diag::err(&e))]);
         }
         let week_start = s.week_start;
+        let language_changed = s.language != self.settings.language;
         self.settings = s;
+        if language_changed {
+            self.language_changed(cx);
+        }
         self.push_week_start(week_start, cx);
         cx.notify();
+    }
+
+    /// The interface language was changed in Ajustes (or in the first use): texts are read again on the
+    /// next render of every window; the menus and the tray are rebuilt with the new words.
+    pub(crate) fn language_changed(&mut self, cx: &mut Context<Self>) {
+        let lang = folio_i18n::resolve(self.settings.language.as_deref());
+        folio_i18n::set_lang(lang);
+        crate::diag::info("settings: language", &[("lang", crate::diag::text(lang.code()))]);
+        // The menu bar (macOS) and the Dock menu are only set again when their state changes.
+        self.app_menu.shown = None;
+        cx.refresh_windows();
     }
 
     // -- sidebar keyboard -------------------------------------------------------------------
