@@ -51,6 +51,8 @@ TARGET="${CARGO_TARGET_DIR:-target}"
 
 cargo build $FLAG -p folio-app
 if [ "$WORKER" = 1 ]; then
+    # sherpa-onnx's prebuilt libraries live outside the worker's target dir; after a restored cache (issue #64)
+    sh tools/ci/sherpa-prebuilt.sh "$TARGET/worker"
     cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --no-default-features --features metal --target-dir "$TARGET/worker"
 fi
 if [ "$LLM" = 1 ]; then
