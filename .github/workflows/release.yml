@@ -439,8 +439,12 @@ jobs:
             crates/meeting-worker -> ../../target/worker
       - name: Build
         run: cargo build --release -p folio-app
+      # sherpa-onnx's prebuilt libraries are downloaded to target/sherpa-onnx-prebuilt, outside target/worker, and
+      # rust-cache does not keep them: after a restored cache its build script must run again (issue #64).
       - name: Meeting worker (Vulkan)
-        run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --target-dir target/worker
+        run: |
+          tools/ci/sherpa-prebuilt.sh target/worker
+          cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --target-dir target/worker
       - name: Icons
         run: cargo run --release -p folio-icons -- dist/icons
       # Quill's engine: folio-llm-worker and the official llama-server build (Vulkan) pinned in
