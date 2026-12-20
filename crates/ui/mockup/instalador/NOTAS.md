@@ -68,6 +68,19 @@ desinstala.
   solo; Ajustes › Actualizaciones lo vuelve a ofrecer.
 - Todo esto, «solo compila» hasta que el dueño lo pruebe en su Mac.
 
+## macOS y Linux con Quill (dueño, 2026-12-20: «falta Quill, falta esa ayuda»)
+
+Windows queda aprobado. macOS y Linux pasan a tener la misma presencia de Quill:
+
+- **DMG:** Quill dibujado en la colina, quieto (el fondo es una imagen), con su bocadillo en los dos idiomas: «Arrastra
+  Folio a Aplicaciones y nos vemos dentro». Los iconos suben para dejarle sitio.
+- **Primer arranque de Folio fuera de su sitio** (macOS desde el DMG o Descargas; Linux, AppImage suelto): la misma
+  escena que el instalador de Windows (paisaje a toda la ventana, Quill en la colina con bocadillos y gestos, tarjeta a
+  la derecha, selector de idioma en la barra). Quill duerme y se despierta, escribe mientras se mueve o se añade al
+  menú, sube el sol, salta al terminar y «Empezar» lleva al primer uso. «Ahora no»: gesto de «uy» y aviso de que se lo
+  recordará en Ajustes. Pantallas: macOS Mover · Ya hay uno · Moviendo · Listo · Ahora no; Linux Añadir · Añadiendo ·
+  Añadido · Ahora no.
+
 ## Linux: AppImage y «Añadir a las aplicaciones»
 
 El AppImage no tiene instalador. Propuesta (2026-12-20, para que Linux tenga su parte en los dos idiomas): en el primer

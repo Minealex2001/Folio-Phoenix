@@ -142,12 +142,16 @@ h2{font:600 26px/1.15 var(--serif);letter-spacing:-.01em;margin:0 0 8px;color:va
 .mbar .t{position:absolute;left:0;right:0;text-align:center;pointer-events:none;display:flex;justify-content:center;align-items:center;gap:6px}
 .mbar .t .disk{width:14px;height:14px;border-radius:3px;background:linear-gradient(#ddd,#999)}
 /* fondo del DMG: una imagen fija (no sigue el tema) */
-.dmg{position:relative;height:400px;overflow:hidden;background:#141513;color:#ecebe5}
+.dmg{position:relative;height:420px;overflow:hidden;background:#141513;color:#ecebe5}
 .dmg svg.land{position:absolute;inset:0;width:100%;height:100%}
-.dmg .head{position:absolute;left:0;right:0;top:34px;text-align:center}
+.dmg .head{position:absolute;left:0;right:0;top:28px;text-align:center}
 .dmg .head b{display:block;font:600 30px/1.1 'Folio Serif',Georgia,serif;color:#f4f3ed;letter-spacing:-.01em}
+.dq{position:absolute;left:44px;top:238px;width:96px;height:96px;z-index:1}.dq svg{width:100%;height:100%}
+.static .q-pen,.static .q-lupa,.static .q-phones,.static .q-lines,.static .q-zz,.static .q-happy,.static .q-closed{display:none}
+.dsay{position:absolute;left:150px;top:250px;max-width:330px;border-radius:14px 14px 14px 4px;background:#232421;border:1px solid #3b3c36;padding:8px 13px;font:500 14px/1.35 'Folio Serif',Georgia,serif;color:#f4f3ed;box-shadow:0 8px 24px #0006}
+.dsay span{display:block;margin-top:2px;font:12px/1.35 var(--sans);color:#b4b5ab}
 .dmg .head span{display:block;margin-top:6px;font-size:13.5px;color:#c9cac0}.dmg .head .en2{margin-top:2px;font-size:12px;color:#9fa096}
-.dmg .ico{position:absolute;top:150px;width:128px;text-align:center;font:12px -apple-system,var(--sans);color:#fff;text-shadow:0 1px 2px #000;cursor:grab;user-select:none}
+.dmg .ico{position:absolute;top:96px;width:128px;text-align:center;font:12px -apple-system,var(--sans);color:#fff;text-shadow:0 1px 2px #000;cursor:grab;user-select:none}
 .dmg .ico .im{width:104px;height:104px;margin:0 auto 6px;display:grid;place-items:center}
 .dmg #appIco{left:118px;z-index:3;transition:transform calc(900ms*var(--m)) cubic-bezier(.5,0,.3,1),opacity var(--slow)}
 .dmg #appIco .im{border-radius:24px;background:#1b1c19;box-shadow:inset 0 0 0 2px #33342f,0 10px 24px #000a}
@@ -155,7 +159,7 @@ h2{font:600 26px/1.15 var(--serif);letter-spacing:-.01em;margin:0 0 8px;color:va
 .dmg #appsIco{right:118px}
 .dmg #appsIco .im svg{width:104px;height:104px;transition:transform var(--slow) var(--emph)}
 .dmg #appsIco.hot .im svg{transform:scale(1.1)}
-.dmg .arrow{position:absolute;left:240px;top:170px;width:180px;height:60px}
+.dmg .arrow{position:absolute;left:240px;top:116px;width:180px;height:60px}
 .dmg .arrow path{fill:none;stroke:#a9c06a;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:6 8;animation:dash calc(1.2s*var(--m)) linear infinite}
 .dmg .arrow path.tip{stroke-dasharray:none;animation:none}
 @keyframes dash{to{stroke-dashoffset:-28}}
@@ -165,11 +169,11 @@ h2{font:600 26px/1.15 var(--serif);letter-spacing:-.01em;margin:0 0 8px;color:va
 .copy.on{opacity:1;transform:none}
 .copy .pb{height:5px;border-radius:4px;background:#444;margin-top:8px;overflow:hidden}.copy .pb i{display:block;height:100%;width:0;background:#3a82f7;transition:width calc(1400ms*var(--m)) linear}
 /* Folio en el Mac: aviso «Mover a Aplicaciones» */
-.fwin{width:860px;height:520px;border-radius:12px;overflow:hidden;background:var(--win);color:var(--t);box-shadow:0 30px 90px #000b,0 0 0 .5px #000a;position:relative}
-.fwin .ftabs{height:38px;display:flex;align-items:center;gap:8px;padding-left:12px;background:var(--chrome);border-bottom:1px solid var(--b0)}
-.fwin .ftabs .tl{display:flex;gap:8px;margin-right:14px}.fwin .ftabs .tl i{width:12px;height:12px;border-radius:50%;display:block}
+.fwin{width:780px;height:480px;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;background:var(--win);color:var(--t);box-shadow:0 30px 90px #000b,0 0 0 .5px #000a;position:relative}
+.fwin .ftabs{position:relative;flex:none;height:38px;display:flex;align-items:center;gap:8px;padding-left:12px;background:var(--chrome);border-bottom:1px solid var(--b0)}
+.fwin .ftabs .tl{display:flex;gap:8px;margin-right:14px;position:absolute}.fwin .ftabs .tl i{width:12px;height:12px;border-radius:50%;display:block}
 .fwin .ftabs .tl i:nth-child(1){background:#ff5f57}.fwin .ftabs .tl i:nth-child(2){background:#febc2e}.fwin .ftabs .tl i:nth-child(3){background:#28c840}
-.fwin .lctl{display:none}.fwin.lnx .tl{display:none}.fwin.lnx .lctl{display:flex;gap:14px;margin-left:auto;margin-right:14px;order:2}.fwin.lnx .lctl i{width:12px;height:12px;border-radius:50%;background:var(--b2);display:block}.fwin.lnx .ftabs{padding-left:8px}
+.ftitle{flex:1;text-align:center;font-size:12.5px;color:var(--t2);font-weight:600}.fwin.lnx .ftitle{text-align:left;padding-left:6px}.fwin .lctl{display:none}.fwin.lnx .tl{display:none}.fwin.lnx .lctl{display:flex;gap:14px;margin-right:14px}.fwin.lnx .lctl i{width:12px;height:12px;border-radius:50%;background:var(--b2);display:block}.fwin.lnx .ftabs{padding-left:8px}
 .fwin .ftabs .tab{height:28px;padding:0 12px;border-radius:8px 8px 0 0;background:var(--bg);display:flex;align-items:center;font-size:12.5px;color:var(--t2);margin-top:10px}
 .fwin .ghost{position:absolute;inset:38px 0 0;display:flex}
 .fwin .ghost .side{width:200px;background:var(--chrome);border-right:1px solid var(--b0);padding:16px 12px}
@@ -181,12 +185,12 @@ h2{font:600 26px/1.15 var(--serif);letter-spacing:-.01em;margin:0 0 8px;color:va
 @keyframes fade{from{opacity:0}}
 .mv{width:440px;background:var(--surface);border:1px solid var(--b);border-radius:16px;box-shadow:var(--shadow);padding:24px 24px 18px;animation:up calc(560ms*var(--m)) var(--out) backwards}
 @keyframes up{from{opacity:0;transform:translateY(20px) scale(.98)}}
-.mv .pair{display:flex;align-items:center;justify-content:center;gap:14px;margin-bottom:18px}
-.mv .pair .a{width:56px;height:56px;border-radius:14px;background:#1b1c19;box-shadow:inset 0 0 0 1.5px #33342f;display:grid;place-items:center}
-.mv .pair .a .i{width:30px;height:30px;color:#a9c06a;stroke-width:1.7}
-.mv .pair .arr{width:60px;height:16px;color:var(--ac)}
-.mv .pair .arr path{stroke-dasharray:5 6;animation:dash calc(1.2s*var(--m)) linear infinite}
-.mv .pair svg.apps{width:58px;height:58px}.mv .pair .menu{width:56px;height:56px;border-radius:14px;background:var(--chip);display:grid;place-items:center;color:var(--t2)}.mv .pair .menu .i{width:28px;height:28px}
+.mv .pair,.card .pair{display:flex;align-items:center;gap:14px;margin-bottom:16px}
+.card .pair .a{width:56px;height:56px;border-radius:14px;background:#1b1c19;box-shadow:inset 0 0 0 1.5px #33342f;display:grid;place-items:center}
+.card .pair .a .i{width:30px;height:30px;color:#a9c06a;stroke-width:1.7}
+.card .pair .arr{width:60px;height:16px;color:var(--ac)}
+.card .pair .arr path{stroke-dasharray:5 6;animation:dash calc(1.2s*var(--m)) linear infinite}
+.card .pair svg.apps{width:58px;height:58px}.card .pair .menu{width:56px;height:56px;border-radius:14px;background:var(--chip);display:grid;place-items:center;color:var(--t2)}.card .pair .menu .i{width:28px;height:28px}
 .mv .pair.go .a{animation:hop calc(900ms*var(--m)) var(--out) forwards}
 @keyframes hop{50%{transform:translate(40px,-14px)}to{transform:translateX(80px) scale(.5);opacity:0}}
 .mv h2{text-align:center;font-size:23px}
@@ -251,12 +255,14 @@ h2{font:600 26px/1.15 var(--serif);letter-spacing:-.01em;margin:0 0 8px;color:va
       <defs><linearGradient id="dsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2533"/><stop offset=".7" stop-color="#2f3b48"/></linearGradient></defs>
       <rect width="660" height="400" fill="url(#dsky)"/>
       <g fill="#fff" opacity=".55"><circle cx="70" cy="40" r="1"/><circle cx="150" cy="80" r="1.2"/><circle cx="560" cy="50" r="1"/><circle cx="610" cy="110" r="1.2"/><circle cx="480" cy="28" r=".9"/><circle cx="250" cy="22" r=".9"/></g>
-      <circle cx="330" cy="318" r="22" fill="#f1d79b" opacity=".85"/><circle cx="330" cy="318" r="48" fill="#f1d79b" opacity=".08"/>
+      <circle cx="560" cy="80" r="16" fill="#f1d79b" opacity=".85"/><circle cx="560" cy="80" r="34" fill="#f1d79b" opacity=".08"/>
       <path d="M0 318 C140 290 260 312 380 322 S580 300 660 296 V400 H0Z" fill="#2a3324"/>
       <path d="M0 352 C160 330 330 350 660 338 V400 H0Z" fill="#202819"/>
       <path d="M0 384 C200 368 400 386 660 374 V400 H0Z" fill="#171c13"/>
     </svg>
-    <div class="head"><b class="mName">Folio</b><span>Arrastra Folio a la carpeta Aplicaciones</span><span class="en2">Drag Folio to the Applications folder</span></div>
+    <div class="head"><b class="mName">Folio</b></div>
+    <div class="dq"><svg class="quill static" id="dquill"></svg></div>
+    <div class="dsay">Arrastra Folio a Aplicaciones y nos vemos dentro.<span>Drag Folio to Applications and see you inside.</span></div>
     <svg class="arrow" viewBox="0 0 180 60"><path d="M8 40 C60 4 120 4 166 36"/><path class="tip" d="M154 24 L168 37 L150 42"/></svg>
     <div class="ico" id="appIco"><div class="im"><svg class="i"><use href="#leaf"/></svg></div><span class="mName">Folio</span></div>
     <div class="ico" id="appsIco"><div class="im"><svg viewBox="0 0 104 104"><use href="#appsFolder"/></svg></div><span data-en="Applications">Aplicaciones</span></div>
@@ -264,15 +270,27 @@ h2{font:600 26px/1.15 var(--serif);letter-spacing:-.01em;margin:0 0 8px;color:va
     <div class="fine">0.2.0 · acceso anticipado · early access</div>
   </div>
 </div>
-<div class="cap">La ventana del DMG es de Finder: solo se diseñan el fondo, la posición de los iconos, el tamaño y el icono del disco. El fondo es una sola imagen fija para todos (no sigue el tema ni el idioma y no tiene enlaces), por eso lleva la frase en los dos idiomas; el nombre de la carpeta y la ventana de copia los traduce macOS. Arrastra el icono de Folio a Aplicaciones o pulsa <button class="lnk" onclick="dmgDrop()">simular arrastre</button>.</div>
+<div class="cap">La ventana del DMG es de Finder: solo se diseñan el fondo, la posición de los iconos, el tamaño y el icono del disco. El fondo es una sola imagen fija para todos (no sigue el tema ni el idioma y no tiene enlaces), por eso Quill va dibujado quieto, en la colina, y su bocadillo lleva la frase en los dos idiomas; el nombre de la carpeta y la ventana de copia los traduce macOS. Arrastra el icono de Folio a Aplicaciones o pulsa <button class="lnk" onclick="dmgDrop()">simular arrastre</button>.</div>
 </div>
 
 <div id="mMove" hidden>
 <div class="th" id="MT">
 <div class="fwin" id="fwin">
-  <div class="ftabs"><div class="tl"><i></i><i></i><i></i></div><div class="lctl"><i></i><i></i><i></i></div><div class="tab" data-en="Home">Inicio</div></div>
-  <div class="ghost"><div class="side"><i style="width:70%"></i><i></i><i style="width:60%"></i><i style="width:80%"></i><i></i></div><div class="main"><i style="width:40%;height:22px"></i><i></i><i style="width:85%"></i><i style="width:70%"></i></div></div>
-  <div class="dim"><div class="mv" id="mv"></div></div>
+  <div class="ftabs"><div class="tl"><i></i><i></i><i></i></div><span class="ftitle"><span class="mName">Folio</span></span><button class="langb" id="langb2" title="Idioma / Language"><svg class="i"><use href="#langs"/></svg><span id="langl2">Español</span></button><div class="lctl"><i></i><i></i><i></i></div></div>
+  <div class="wbody">
+    <svg class="land" viewBox="0 0 780 444" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="sky2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--sky1)"/><stop offset="1" stop-color="var(--sky2)"/></linearGradient></defs>
+      <rect width="780" height="444" fill="url(#sky2)"/>
+      <g class="stars" fill="#fff"><circle cx="40" cy="40" r="1"/><circle cx="120" cy="90" r="1.2"/><circle cx="210" cy="30" r=".9"/><circle cx="300" cy="70" r="1.1"/><circle cx="80" cy="150" r=".8"/><circle cx="250" cy="140" r="1"/></g>
+      <g class="sun" id="sun2"><circle cx="300" cy="330" r="24" fill="var(--sun)" opacity=".9"/><circle cx="300" cy="330" r="46" fill="var(--sun)" opacity=".12"/></g>
+      <path d="M0 300 C90 292 200 300 290 314 S520 290 780 296 V444 H0Z" fill="var(--hill1)"/>
+      <path d="M0 350 C140 330 300 352 780 334 V444 H0Z" fill="var(--hill2)"/>
+      <path d="M0 396 C200 380 420 398 780 384 V444 H0Z" fill="var(--hill3)"/>
+    </svg>
+    <div class="say off" id="say2" role="status" aria-live="polite"></div>
+    <div class="qwrap"><svg class="quill" id="guide2" aria-label="Quill"></svg></div>
+    <div class="card"><div class="pane" id="mPane"></div></div>
+  </div>
 </div>
 </div>
 <div class="cap" id="mCap"></div>
@@ -576,10 +594,12 @@ function progressHtml(kind){const u=kind==='uninstall';return `<h2>${u?L('Desins
   <div class="grow"></div>
   <div class="foot"><small>${u?'':L('Puedes seguir con otras cosas; te avisamos al terminar.',"You can get on with other things; we'll let you know when it's done.")}</small>${u?'':`<button class="btn gh" onclick="cancelInst()">${L('Cancelar','Cancel')}</button>`}</div>`}
 
-const sayEl=$('#say'),guide=new Mascot($('#guide'));
+const sayEl=$('#say'),guide=new Mascot($('#guide')),say2=$('#say2'),guide2=new Mascot($('#guide2'));
+const dq=new Mascot($('#dquill'));ALL.splice(ALL.indexOf(dq),1);
+const cur=()=>S.sys==='win'?{el:sayEl,g:guide}:{el:say2,g:guide2};
 const escq=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function speak(t){sayEl.classList.add('off');clearTimeout(S.sayT);S.sayT=setTimeout(()=>{sayEl.innerHTML=t.split(' ').map((w,i)=>`<span style="--k:${i}">${escq(w)} </span>`).join('');sayEl.classList.remove('off')},REDUCE?0:140)}
-function qsay(q){if(!q)return;guide.set(q.m);if(q.shot)guide.play(q.shot);speak(q.t)}
+function speak(t){const sayEl=cur().el;sayEl.classList.add('off');clearTimeout(S.sayT);S.sayT=setTimeout(()=>{sayEl.innerHTML=t.split(' ').map((w,i)=>`<span style="--k:${i}">${escq(w)} </span>`).join('');sayEl.classList.remove('off')},REDUCE?0:140)}
+function qsay(q){if(!q)return;const g=cur().g;g.set(q.m);if(q.shot)g.play(q.shot);speak(q.t)}
 let last=now();(function frame(){const T=now(),dt=clamp(T-last,.001,.05);last=T;for(const m of ALL)if(m.svg.isConnected)update(m,T,Math.min(dt,.033));requestAnimationFrame(frame)})();
 function wtitle(){const u=S.scr.startsWith('u')&&S.scr!=='update';$('#wTitle').textContent=(u?L('Desinstalar ','Uninstall '):L('Instalar ','Install '))+title()}
 function go(id,d=1,talk=true){clearInterval(S.timer);S.scr=id;const w=WIN[id];
@@ -602,40 +622,62 @@ function lic(o){$('#lic').classList.toggle('open',o);if(o)speak(L('La letra pequ
 
 /* ---- idioma ---- */
 function applyStatic(){document.querySelectorAll('[data-en]').forEach(e=>{if(!e.dataset.es)e.dataset.es=e.textContent;e.textContent=S.lang==='en'?e.dataset.en:e.dataset.es});
- $('#langl').textContent=S.lang==='en'?'English':'Español';document.documentElement.lang=S.lang}
+ $('#langl').textContent=$('#langl2').textContent=S.lang==='en'?'English':'Español';document.documentElement.lang=S.lang}
 function setLang(v,talk){S.lang=v;applyStatic();[...$('#slang').children].forEach(x=>x.classList.toggle('on',x.dataset.v===v));
  if(S.sys==='win'){go(S.scr,1,false);if(S.scr==='progress'||S.scr==='uprogress'){}if(talk){guide.play('happy');speak(L('Vale, en español.','Sure, English it is.'))}}
- else if(S.sys==='mac'){if(!$('#mMove').hidden)mgo(S.mScr)}else lgo(S.lScr)}
-$('#langb').onclick=()=>setLang(S.lang==='en'?'es':'en',true);
+ else{const f=S.sys==='mac'?mgo:lgo;if(S.sys==='linux'||!$('#mMove').hidden){f(S.sys==='mac'?S.mScr:S.lScr,1,false);if(talk){guide2.play('happy');speak(L('Vale, en español.','Sure, English it is.'))}}}}
+$('#langb').onclick=$('#langb2').onclick=()=>setLang(S.lang==='en'?'es':'en',true);
 
-/* ---- macOS ---- */
-const pairApps=(goCls='')=>`<div class="pair ${goCls}"><div class="a"><svg class="i"><use href="#leaf"/></svg></div><svg class="arr" viewBox="0 0 60 16"><path d="M2 8h50" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M46 3l6 5-6 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+/* ---- macOS y Linux: la ventana de Folio en su primer arranque, con Quill como en Windows ---- */
+const arrow=`<svg class="arr" viewBox="0 0 60 16"><path d="M2 8h50" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M46 3l6 5-6 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const pairApps=(c='')=>`<div class="pair ${c}"><div class="a"><svg class="i"><use href="#leaf"/></svg></div>${arrow}<svg class="apps" viewBox="0 0 104 104"><use href="#appsFolder"/></svg></div>`;
+const pairMenu=(c='')=>`<div class="pair ${c}"><div class="a"><svg class="i"><use href="#leaf"/></svg></div>${arrow}<div class="menu">${ico('grid')}</div></div>`;
 const MAC={
- move:{t:'Mover a Aplicaciones',cap:'Folio, en el primer arranque, ve que se abre desde el DMG (o desde Descargas) y lo ofrece, en el idioma de Folio (el del sistema la primera vez). «Ahora no» deja usarlo, pero avisa de que desde ahí no se actualiza solo.',
-  html:()=>`${pairApps()}<svg class="apps" viewBox="0 0 104 104"><use href="#appsFolder"/></svg></div>
-  <h2>${L(`Pon ${title()} en Aplicaciones`,`Put ${title()} in Applications`)}</h2>
-  <p>${L('Lo estás abriendo desde la imagen de disco. En Aplicaciones se actualiza solo y lo encuentras en el Launchpad y en Spotlight.',"You're opening it from the disk image. In Applications it updates itself and you'll find it in Launchpad and Spotlight.")}</p>
-  <div class="row"><button class="btn gh" onclick="mgo('later')">${L('Ahora no','Not now')}</button><button class="btn pri" onclick="mgo('moving')">${L('Mover a Aplicaciones','Move to Applications')} ${ico('arR','go-r')}</button></div>`},
- replace:{t:'Ya hay uno en Aplicaciones',cap:'Si en Aplicaciones ya hay un Folio más antiguo, se sustituye. Si el de Aplicaciones es más nuevo, el botón es «Abrir el de Aplicaciones».',
-  html:()=>`${pairApps()}<svg class="apps" viewBox="0 0 104 104"><use href="#appsFolder"/></svg></div>
+ move:{t:'Mover a Aplicaciones',
+  q:()=>({m:'idle',shot:'hello',t:L('¡Hola! Soy Quill. Antes de empezar, pongámonos en Aplicaciones: así me actualizo solo.',"Hi! I'm Quill. Before we start, let's move into Applications: that way I keep myself up to date.")}),
+  cap:'Es lo primero que ve quien abre Folio desde el DMG (o desde Descargas): el mismo paisaje y el mismo Quill que el instalador de Windows, y justo después empieza el primer uso con él. Va en el idioma del sistema y se cambia arriba a la derecha. «Ahora no» deja usarlo, pero avisa de que desde ahí no se actualiza solo.',
+  html:()=>`${pairApps()}
+  <h1>${L(`Pon ${title()} en Aplicaciones`,`Put ${title()} in Applications`)}</h1>
+  <p class="lead">${L('Lo estás abriendo desde la imagen de disco. En Aplicaciones se actualiza solo y lo encuentras en el Launchpad y en Spotlight.',"You're opening it from the disk image. In Applications it updates itself and you'll find it in Launchpad and Spotlight.")}</p>
+  <div class="facts"><div>${ico('shield')} ${L('Tus libretas se quedan en tu equipo','Your notebooks stay on your computer')}</div></div>
+  <div class="grow"></div>
+  <div class="foot"><small></small><button class="btn gh" onclick="mgo('later')">${L('Ahora no','Not now')}</button><button class="btn pri" onclick="mgo('moving')">${L('Mover a Aplicaciones','Move to Applications')} ${ico('arR','go-r')}</button></div>`},
+ replace:{t:'Ya hay uno en Aplicaciones',
+  q:()=>({m:'idle',shot:'hello',t:L('Ya había un Folio más antiguo en Aplicaciones. Lo cambio por este; tus libretas, ni las toco.',"There's an older Folio in Applications. I'll swap it for this one; I won't touch your notebooks.")}),
+  cap:'Si en Aplicaciones ya hay un Folio más antiguo, se sustituye. Si el de Aplicaciones es más nuevo, el botón es «Abrir el de Aplicaciones».',
+  html:()=>`${pairApps()}
+  <span class="chip ac">${ico('refresh')} ${L('En Aplicaciones','In Applications')}: 0.1.0 → 0.2.0</span>
   <h2>${L(`Ya tienes ${title()} en Aplicaciones`,`You already have ${title()} in Applications`)}</h2>
-  <p>${L('Allí está la versión 0.1.0. Esta es la 0.2.0.','Version 0.1.0 is there. This one is 0.2.0.')}</p>
   <div class="callout">${ico('shield')}<div>${L('Se sustituye solo el programa. Tus libretas y tus ajustes no se tocan.','Only the program is replaced. Your notebooks and settings are left alone.')}</div></div>
-  <div class="row"><button class="btn gh" onclick="mgo('later')">${L('Ahora no','Not now')}</button><button class="btn pri" onclick="mgo('moving')">${L('Sustituir y abrir','Replace and open')} ${ico('arR','go-r')}</button></div>`},
- moving:{t:'Moviendo',cap:'Copia con el mismo cambio atómico que usa el actualizador, vuelve a abrir Folio desde Aplicaciones y expulsa el disco.',
-  html:()=>`${pairApps('go')}<svg class="apps" viewBox="0 0 104 104"><use href="#appsFolder"/></svg></div>
+  <div class="grow"></div>
+  <div class="foot"><small></small><button class="btn gh" onclick="mgo('later')">${L('Ahora no','Not now')}</button><button class="btn pri" onclick="mgo('moving')">${L('Sustituir y abrir','Replace and open')} ${ico('arR','go-r')}</button></div>`},
+ moving:{t:'Moviendo',
+  q:()=>({m:'writing',t:L('Me mudo… Al terminar expulso el disco, que ya no hace falta.',"Moving in… When I'm done I'll eject the disk, we won't need it.")}),
+  cap:'Copia con el mismo cambio atómico que usa el actualizador, vuelve a abrir Folio desde Aplicaciones y expulsa el disco. Quill escribe mientras tanto y el sol sube.',
+  html:()=>`${pairApps('go')}
   <h2>${L('Moviendo a Aplicaciones…','Moving to Applications…')}</h2>
   <div class="bar"><i id="mbar"></i></div>
-  <p id="mmsg">${L(`Copiando ${title()}…`,`Copying ${title()}…`)}</p>`},
- later:{t:'Ahora no',cap:'Se recuerda «Ahora no» por versión; no vuelve a preguntar en cada arranque. Ajustes › Actualizaciones repite el aviso mientras siga fuera de Aplicaciones.',
+  <p class="lead" id="mmsg">${L(`Copiando ${title()}…`,`Copying ${title()}…`)}</p>`},
+ moved:{t:'Listo',
+  q:()=>({m:'idle',shot:'happy',t:L('¡Ya estoy en casa! Ahora, tu primera libreta.',"I'm home! Now, your first notebook.")}),
+  cap:'Folio se ha vuelto a abrir desde Aplicaciones y el disco está expulsado. «Empezar» lleva a la bienvenida del primer uso, con Quill.',
+  html:()=>`<div class="big-ok">${ico('check')}</div>
+  <h2>${L(`${title()} está en Aplicaciones`,`${title()} is in Applications`)}</h2>
+  <p class="lead">${L('Se actualizará solo. El disco ya está expulsado; puedes borrar el fichero que descargaste.','It will keep itself up to date. The disk has been ejected; you can delete the file you downloaded.')}</p>
+  <div class="grow"></div>
+  <div class="foot"><small></small><button class="btn pri">${L('Empezar','Get started')} ${ico('arR','go-r')}</button></div>`},
+ later:{t:'Ahora no',
+  q:()=>({m:'idle',shot:'oops',t:L('Vale, pero desde aquí no puedo actualizarme. Te lo recordaré en Ajustes.',"Fine, but I can't update myself from here. I'll remind you in Settings.")}),
+  cap:'Se recuerda «Ahora no» por versión; no vuelve a preguntar en cada arranque. Ajustes › Actualizaciones repite el aviso mientras siga fuera de Aplicaciones.',
   html:()=>`<h2>${L('De acuerdo','All right')}</h2>
-  <p>${L(`Puedes usar ${title()} desde aquí, pero no se actualizará solo. Lo puedes mover cuando quieras desde Ajustes › Actualizaciones.`,`You can use ${title()} from here, but it won't update itself. You can move it any time from Settings › Updates.`)}</p>
-  <div class="row"><button class="btn gh" onclick="mgo('move',-1)">${ico('arL','go-l')} ${L('Volver','Back')}</button><button class="btn pri">${L('Entendido','Got it')}</button></div>`}
+  <p class="lead">${L(`Puedes usar ${title()} desde aquí, pero no se actualizará solo. Lo puedes mover cuando quieras desde Ajustes › Actualizaciones.`,`You can use ${title()} from here, but it won't update itself. You can move it any time from Settings › Updates.`)}</p>
+  <div class="grow"></div>
+  <div class="foot"><button class="btn gh" onclick="mgo('move',-1)">${ico('arL','go-l')} ${L('Volver','Back')}</button><small></small><button class="btn pri">${L('Empezar','Get started')} ${ico('arR','go-r')}</button></div>`}
 };
-function bump(){const mv=$('#mv');mv.style.animation='none';mv.offsetHeight;mv.style.animation='';return mv}
-function mgo(id){S.mScr=id;$('#fwin').classList.remove('lnx');bump().innerHTML=MAC[id].html();$('#mCap').textContent=MAC[id].cap;$('#pick').value='m:'+id;
- if(id==='moving'){let p=0;clearInterval(S.timer);S.timer=setInterval(()=>{p=Math.min(1,p+.03);const b=$('#mbar');if(!b)return clearInterval(S.timer);b.style.setProperty('--p',p);
-  if(p>.7)$('#mmsg').textContent=L('Volviendo a abrir desde Aplicaciones y expulsando el disco…','Reopening from Applications and ejecting the disk…');if(p>=1)clearInterval(S.timer)},60)}}
+function appShow(id,d,html,cap,q,pick){$('#mPane').innerHTML=`<div class="scr enter" style="--dir:${d}">${html}</div>`;$('#mCap').textContent=cap;$('#pick').value=pick;$('#sun2').style.transform=`translateY(${id==='moved'||id==='done'?-170:0}px)`;qsay(q)}
+function mgo(id,d=1,talk=true){S.mScr=id;clearInterval(S.timer);$('#fwin').classList.remove('lnx');const w=MAC[id];appShow(id,d,w.html(),w.cap,talk?w.q():null,'m:'+id);
+ if(id==='moving'){let p=0;S.timer=setInterval(()=>{p=Math.min(1,p+(S.reduce?.08:.02));const b=$('#mbar');if(!b)return clearInterval(S.timer);b.style.setProperty('--p',p);$('#sun2').style.transform=`translateY(${-170*p}px)`;
+  if(p>.7)$('#mmsg').textContent=L('Volviendo a abrir desde Aplicaciones y expulsando el disco…','Reopening from Applications and ejecting the disk…');if(p>=1){clearInterval(S.timer);setTimeout(()=>mgo('moved'),400)}},60)}}
 function dmgDrop(){const a=$('#appIco');a.style.transform='translate(296px,0) scale(.6)';a.style.opacity='.0';$('#appsIco').classList.add('hot');
  setTimeout(()=>{$('#appsIco').classList.remove('hot');$('#copy').classList.add('on');requestAnimationFrame(()=>$('#copyBar').style.width='100%')},S.reduce?10:900);
  setTimeout(()=>{$('#copy').classList.remove('on');$('#copyBar').style.width='0';a.style.transition='none';a.style.transform='';a.style.opacity='';a.offsetHeight;a.style.transition=''},S.reduce?600:3200)}
@@ -643,28 +685,44 @@ function dmgDrop(){const a=$('#appIco');a.style.transform='translate(296px,0) sc
  a.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-sx,dy=e.clientY-sy;a.style.transform=`translate(${dx}px,${dy}px)`;$('#appsIco').classList.toggle('hot',dx>230&&Math.abs(dy)<80)});
  a.addEventListener('pointerup',e=>{drag=false;a.style.transition='';const hot=$('#appsIco').classList.contains('hot');if(hot)dmgDrop();else a.style.transform=''})})();
 
-/* ---- Linux: el AppImage no tiene instalador; Folio lo ofrece en el primer arranque ---- */
-const pairMenu=(goCls='')=>`<div class="pair ${goCls}"><div class="a"><svg class="i"><use href="#leaf"/></svg></div><svg class="arr" viewBox="0 0 60 16"><path d="M2 8h50" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M46 3l6 5-6 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><div class="menu">${ico('grid')}</div></div>`;
+/* Linux: el AppImage no tiene instalador; Folio lo ofrece en su primer arranque */
 const LNX={
- integrate:{t:'Añadir a las aplicaciones',cap:'Linux no tiene instalador: el AppImage se abre tal cual. En el primer arranque, Folio ofrece guardarse en ~/Applications y aparecer en el menú (fichero .desktop con el nombre y la descripción en español e inglés, icono y tipo .foliobackup). Va en el idioma de Folio (el del sistema la primera vez).',
+ integrate:{t:'Añadir a las aplicaciones',
+  q:()=>({m:'idle',shot:'hello',t:L('¡Hola! Soy Quill. Si me añades a tus aplicaciones, me encuentras en el menú y me actualizo solo.',"Hi! I'm Quill. Add me to your apps and you'll find me in the menu, and I'll keep myself up to date.")}),
+  cap:'Linux no tiene instalador: el AppImage se abre tal cual. En su primer arranque, Folio ofrece guardarse en ~/Applications y aparecer en el menú (.desktop con nombre y descripción en español e inglés, icono y tipo .foliobackup). Mismo paisaje y mismo Quill que en Windows, y luego el primer uso.',
   html:()=>`${pairMenu()}
-  <h2>${L(`Añade ${title()} a tus aplicaciones`,`Add ${title()} to your apps`)}</h2>
-  <p>${L('Lo estás abriendo como AppImage. Si lo añades, aparece en el menú de aplicaciones, abre los ficheros .foliobackup y se actualiza solo en su sitio.',"You're running it as an AppImage. Add it and it shows up in your app menu, opens .foliobackup files and updates itself in place.")}</p>
-  <div class="callout">${ico('folder')}<div>${L('Se guarda en tu carpeta personal, en ~/Applications. No pide contraseña.',"It goes in your home folder, in ~/Applications. No password needed.")}</div></div>
-  <div class="row"><button class="btn gh" onclick="lgo('later')">${L('Ahora no','Not now')}</button><button class="btn pri" onclick="lgo('done')">${L('Añadir a las aplicaciones','Add to apps')} ${ico('arR','go-r')}</button></div>`},
- done:{t:'Añadido',cap:'Folio se vuelve a abrir desde ~/Applications. El fichero descargado se puede borrar.',
+  <h1>${L(`Añade ${title()} a tus aplicaciones`,`Add ${title()} to your apps`)}</h1>
+  <p class="lead">${L('Lo estás abriendo como AppImage. Si lo añades, aparece en el menú, abre los ficheros .foliobackup y se actualiza solo en su sitio.',"You're running it as an AppImage. Add it and it shows up in your menu, opens .foliobackup files and updates itself in place.")}</p>
+  <div class="facts"><div>${ico('folder')} ${L('Se guarda en ~/Applications, sin contraseña','Goes in ~/Applications, no password needed')}</div><div>${ico('shield')} ${L('Tus libretas se quedan en tu equipo','Your notebooks stay on your computer')}</div></div>
+  <div class="grow"></div>
+  <div class="foot"><small></small><button class="btn gh" onclick="lgo('later')">${L('Ahora no','Not now')}</button><button class="btn pri" onclick="lgo('adding')">${L('Añadir a las aplicaciones','Add to apps')} ${ico('arR','go-r')}</button></div>`},
+ adding:{t:'Añadiendo',
+  q:()=>({m:'writing',t:L('Me apunto en el menú…','Putting myself in the menu…')}),
+  cap:'Copia el AppImage, escribe el .desktop y el icono, y vuelve a abrirse desde su sitio nuevo.',
   html:()=>`${pairMenu('go')}
+  <h2>${L('Añadiendo a las aplicaciones…','Adding to your apps…')}</h2>
+  <div class="bar"><i id="lbar"></i></div>`},
+ done:{t:'Añadido',
+  q:()=>({m:'idle',shot:'happy',t:L('¡Ya estoy en el menú! Ahora, tu primera libreta.',"I'm in the menu! Now, your first notebook.")}),
+  cap:'Folio se ha vuelto a abrir desde ~/Applications. «Empezar» lleva a la bienvenida del primer uso, con Quill.',
+  html:()=>`<div class="big-ok">${ico('check')}</div>
   <h2>${L(`${title()} ya está en tus aplicaciones`,`${title()} is now in your apps`)}</h2>
-  <p>${L('Búscalo en el menú como cualquier otra. Ya puedes borrar el fichero que descargaste.','Find it in the menu like any other app. You can delete the file you downloaded.')}</p>
-  <div class="row"><button class="btn pri">${L('Entendido','Got it')}</button></div>`},
- later:{t:'Ahora no',cap:'Como en macOS: se recuerda por versión y Ajustes › Actualizaciones lo vuelve a ofrecer.',
+  <p class="lead">${L('Búscalo en el menú como cualquier otra. Ya puedes borrar el fichero que descargaste.','Find it in the menu like any other app. You can delete the file you downloaded.')}</p>
+  <div class="grow"></div>
+  <div class="foot"><small></small><button class="btn pri">${L('Empezar','Get started')} ${ico('arR','go-r')}</button></div>`},
+ later:{t:'Ahora no',
+  q:()=>({m:'idle',shot:'oops',t:L('Vale. No saldré en el menú, pero te lo recordaré en Ajustes.',"Fine. I won't be in the menu, but I'll remind you in Settings.")}),
+  cap:'Como en macOS: se recuerda por versión y Ajustes › Actualizaciones lo vuelve a ofrecer.',
   html:()=>`<h2>${L('De acuerdo','All right')}</h2>
-  <p>${L(`Puedes usar ${title()} así; no aparecerá en el menú. Lo puedes añadir cuando quieras desde Ajustes › Actualizaciones.`,`You can use ${title()} like this; it won't appear in the menu. You can add it any time from Settings › Updates.`)}</p>
-  <div class="row"><button class="btn gh" onclick="lgo('integrate',-1)">${ico('arL','go-l')} ${L('Volver','Back')}</button><button class="btn pri">${L('Entendido','Got it')}</button></div>`}
+  <p class="lead">${L(`Puedes usar ${title()} así; no aparecerá en el menú. Lo puedes añadir cuando quieras desde Ajustes › Actualizaciones.`,`You can use ${title()} like this; it won't appear in the menu. You can add it any time from Settings › Updates.`)}</p>
+  <div class="grow"></div>
+  <div class="foot"><button class="btn gh" onclick="lgo('integrate',-1)">${ico('arL','go-l')} ${L('Volver','Back')}</button><small></small><button class="btn pri">${L('Empezar','Get started')} ${ico('arR','go-r')}</button></div>`}
 };
-function lgo(id){S.lScr=id;$('#fwin').classList.add('lnx');bump().innerHTML=LNX[id].html();$('#mCap').textContent=LNX[id].cap;$('#pick').value='l:'+id}
+function lgo(id,d=1,talk=true){S.lScr=id;clearInterval(S.timer);$('#fwin').classList.add('lnx');const w=LNX[id];appShow(id,d,w.html(),w.cap,talk?w.q():null,'l:'+id);
+ if(id==='adding'){let p=0;S.timer=setInterval(()=>{p=Math.min(1,p+(S.reduce?.08:.025));const b=$('#lbar');if(!b)return clearInterval(S.timer);b.style.setProperty('--p',p);$('#sun2').style.transform=`translateY(${-170*p}px)`;if(p>=1){clearInterval(S.timer);setTimeout(()=>lgo('done'),400)}},60)}}
 
 function mshow(which){$('#mDmg').hidden=which!=='dmg';$('#mMove').hidden=which==='dmg';if(which==='dmg')$('#pick').value='m:dmg';else mgo(which)}
+function wake2(f,id){f(id,1,false);guide2.set('sleeping');clearTimeout(S.sayT);say2.classList.add('off');setTimeout(()=>{const o=S.sys==='mac'?MAC:LNX;const sc=S.sys==='mac'?S.mScr:S.lScr;if(sc===id)qsay(o[id].q())},REDUCE?0:1300)}
 
 /* ---- tira ---- */
 function fillPick(){const p=$('#pick');p.innerHTML=S.sys==='win'?Object.entries(WIN).map(([k,v])=>`<option value="w:${k}">${v.t}</option>`).join('')
@@ -673,14 +731,14 @@ function fillPick(){const p=$('#pick');p.innerHTML=S.sys==='win'?Object.entries(
 $('#pick').onchange=e=>{const [s,k]=e.target.value.split(':');if(s==='w'){S.prev=k==='update'?'old':'none';go(k)}else if(s==='m')mshow(k);else lgo(k)};
 function seg(id,f){$(id).onclick=e=>{const b=e.target.closest('button');if(!b)return;[...$(id).children].forEach(x=>x.classList.toggle('on',x===b));f(b.dataset.v)}}
 seg('#sys',v=>{S.sys=v;$('#W').hidden=v!=='win';$('#wCap').hidden=v!=='win';$('#M').hidden=v==='win';fillPick();
- if(v==='win')go(S.scr);else if(v==='mac')mshow('dmg');else{$('#mDmg').hidden=true;$('#mMove').hidden=false;lgo('integrate')}});
+ if(v==='win')go(S.scr);else if(v==='mac')mshow('dmg');else{$('#mDmg').hidden=true;$('#mMove').hidden=false;wake2(lgo,'integrate')}});
 seg('#slang',v=>setLang(v,false));
 seg('#theme',v=>{S.theme=v;document.querySelectorAll('.th').forEach(t=>t.classList.toggle('light',v==='light'));$('#stage').classList.toggle('lightbg',v==='light')});
 seg('#ed',v=>{S.ed=v;document.querySelectorAll('.nOnly').forEach(x=>x.hidden=v!=='nightly');document.querySelectorAll('.mName').forEach(x=>x.textContent=title());
- if(S.sys==='win')go(S.scr);else if(S.sys==='mac'){if(!$('#mMove').hidden)mgo(S.mScr)}else lgo(S.lScr)});
+ if(S.sys==='win')go(S.scr,1,false);else if(S.sys==='mac'){if(!$('#mMove').hidden)mgo(S.mScr,1,false)}else lgo(S.lScr,1,false)});
 $('#rm').onchange=e=>{S.reduce=e.target.checked;REDUCE=S.reduce;document.body.classList.toggle('still',S.reduce);document.documentElement.style.setProperty('--m',S.reduce?.001:1)};
 function wake(){guide.set('sleeping');clearTimeout(S.sayT);sayEl.classList.add('off');setTimeout(()=>S.scr==='welcome'&&qsay(WIN.welcome.q()),REDUCE?0:1300)}
-function restart(){S.prev='none';if(S.sys==='win'){go('welcome',1,false);wake()}else if(S.sys==='mac')mshow('dmg');else lgo('integrate')}
+function restart(){S.prev='none';if(S.sys==='win'){go('welcome',1,false);wake()}else if(S.sys==='mac')mshow('dmg');else wake2(lgo,'integrate')}
 $('#restart').onclick=restart;
 /* el idioma de partida es el del sistema: inglés si no es español (como Folio) */
 S.lang=/^es/i.test(navigator.language||'')?'es':'en';
