@@ -7,6 +7,23 @@ con el AppImage.
 La maqueta es un solo fichero, sin red. Arriba, controles de la maqueta: sistema, pantalla, tema, edición (Folio o
 Nightly) y «Reducir movimiento».
 
+## Idiomas (dueño, 2026-12-20)
+
+Todo el instalador, en español e inglés, en los tres sistemas, como Folio (rama `claude/jolly-curie-h3qnhv`,
+`folio-i18n` con Fluent).
+
+- **Idioma de partida:** el del sistema; inglés si no es español (`Lang::from_code`, el mismo criterio que Folio).
+- **Windows:** selector de idioma en la barra del instalador; al cambiarlo, Quill lo comenta. Los textos salen de
+  `folio-i18n` (un área nueva, `installer.ftl`, en `es` y `en`). Al terminar una instalación nueva, el idioma elegido
+  se deja como idioma inicial de Folio (`settings.json`, `language`) si Folio aún no tenía uno, para que el primer uso
+  empiece en ese idioma. Al actualizar o desinstalar, el instalador usa el idioma que ya tiene Folio. Los detalles
+  técnicos de un error van en inglés, como el registro.
+- **macOS:** el fondo del DMG es una sola imagen para todos (Finder no cambia el fondo por idioma), así que lleva la
+  frase en los dos idiomas. El nombre de la carpeta Aplicaciones y la ventana de copia los traduce macOS.
+  «Mover a Aplicaciones» va en el idioma de Folio. `Info.plist` declara `es` y `en` (`CFBundleLocalizations`).
+- **Linux:** el `.desktop` lleva `Name`/`Comment` en inglés y `Comment[es]` en español, y la ficha de
+  `folio.metainfo.xml` igual. «Añadir a las aplicaciones» va en el idioma de Folio.
+
 ## Windows: `folio-setup`
 
 Un ejecutable con GPUI y `folio-ui`, con lo que se instala comprimido dentro. El mismo programa instala, actualiza y
@@ -51,6 +68,9 @@ desinstala.
   solo; Ajustes › Actualizaciones lo vuelve a ofrecer.
 - Todo esto, «solo compila» hasta que el dueño lo pruebe en su Mac.
 
-## Linux
+## Linux: AppImage y «Añadir a las aplicaciones»
 
-Sin cambios: el AppImage. (Se podría ofrecer «Añadir al menú de aplicaciones» en el primer arranque; no está pedido.)
+El AppImage no tiene instalador. Propuesta (2026-12-20, para que Linux tenga su parte en los dos idiomas): en el primer
+arranque desde un AppImage suelto, Folio ofrece guardarse en `~/Applications` y aparecer en el menú (`.desktop`, icono
+y tipo `.foliobackup`, que ya registra hoy al arrancar). «Ahora no» se recuerda por versión y Ajustes › Actualizaciones
+lo vuelve a ofrecer. «Solo compila» hasta probarlo en un escritorio real.
