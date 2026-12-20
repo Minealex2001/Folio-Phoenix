@@ -653,7 +653,7 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
   navegador si la prueba sale bien; móvil con interfaz nativa sobre el núcleo de Rust.
 - **Folio Cloud** (2026-12-20): plan en `docs/PLAN_FOLIO_CLOUD.md` e investigación de pagos en `docs/INVESTIGACION_PAGOS.md`.
   Decidido por el dueño el mismo día (lista al principio del plan): servidor nuevo en Rust en `api.folio.com.es`, CRDT
-  también para la estructura, correo + passkey sin QR, planes Personal/Estudiante/Familiar/Teams, sin pagos en el móvil,
+  también para la estructura, correo + passkey sin QR, todo de extremo a extremo (también sin contraseña), planes Personal/Estudiante/Familiar/Teams, sin pagos en el móvil,
   autoalojable (empresas con licencia). Fases C0–C10, con la base de la issue #59 primero; preguntas abiertas al final.
 
 ## Decisiones del 2026-12-10 (tarde): Kanban y vista de grafo

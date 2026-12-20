@@ -18,7 +18,7 @@ Este documento es una propuesta: nada de lo que dice está hecho todavía. Lo de
 - **Autoalojable:** gratis para particulares y familias; las empresas pagan una licencia para alojarlo ellas (7.9).
 - **Planes:** nivel gratis, Personal, Estudiante, Familiar (la propietaria y 5 más, 6 cuentas) y Teams (9.2).
 - **Recuperar el acceso sin passkeys:** con un código al correo, o desde cualquier dispositivo que aún tenga la sesión abierta
-  (6.2).
+  (6.2). El correo devuelve la cuenta, no las claves.
 - **Autoalojado sin licencia:** como mucho 6 cuentas, las mismas que el plan Familiar (7.9).
 - **Audio de las reuniones:** se puede sincronizar, pero no se sube por defecto (6.6).
 - **Móvil: Android primero** (es el teléfono del dueño).
@@ -29,6 +29,8 @@ Este documento es una propuesta: nada de lo que dice está hecho todavía. Lo de
 - **Sin QR para enlazar dispositivos.** Para entrar bastan el correo y la passkey; cada libreta con contraseña pide su
   contraseña y nada más. Con un PC y un Mac no hay con qué escanear, y fuera de casa uno se quedaría sin Folio. Cambia el
   diseño de claves: sección 6.
+- **Todo de extremo a extremo** (dueño, a la vista de Muse): también las libretas sin contraseña propia, cifradas con la passkey
+  o la contraseña del usuario. El servidor nunca guarda una clave con la que pueda abrir nada (6.1 y 6.2).
 
 Documentos relacionados:
 - `docs/PLAN_WEB_MOVIL.md`: la web y el móvil. Este documento sustituye su sección 3 («Lo primero: la sincronización») con más
@@ -46,15 +48,16 @@ Documentos relacionados:
 1. **La libreta local sigue mandando.** La nube es un relevo cifrado, no la fuente de verdad (#60).
 2. **Un solo binario en Rust** (`folio-cloud`) con SQLite y los ficheros cifrados en disco o en un almacén S3. Cabe en un
    servidor pequeño. Sin Java, sin PostgreSQL obligatorio, sin MinIO, sin colas aparte.
-3. **El servidor no puede leer las libretas con contraseña** (de extremo a extremo). Las libretas sin contraseña van cifradas
-   en el servidor, pero no de extremo a extremo, y se dice. Los permisos se comprueban dos veces: el servidor no deja
+3. **El servidor no puede leer ninguna libreta.** Todo va de extremo a extremo: las libretas sin contraseña propia con la
+   clave de la cuenta (que sale de la passkey o de la contraseña de cifrado) y las que tienen contraseña, además, con la suya.
+   Los permisos se comprueban dos veces: el servidor no deja
    escribir a un lector, y los demás dispositivos rechazan cambios sin una firma válida de un miembro con permiso.
 4. **Sincronización por cambios pequeños, no por instantáneas:** CRDT para el texto y también para la estructura, con una capa
    de choques de sentido (#59, decidido). Va por una sola conexión WebSocket por dispositivo, con sondeo de respaldo y puesta al día desde un
    cursor.
 5. **Cuenta con correo y passkey** (#60, sin QR). En escritorio, la passkey se usa en el navegador del sistema; en el móvil,
-   la del propio sistema. Autenticar no es descifrar: en un dispositivo nuevo, cada libreta con contraseña pide **su
-   contraseña** (o su clave de recuperación), como en local.
+   la del propio sistema. Autenticar no es descifrar: la passkey (con PRF) o la contraseña de cifrado (con OPAQUE) abren la
+   clave de la cuenta, y cada libreta con contraseña pide además **la suya**, como en local.
 6. **Lo primero es la base de la #59** en el modelo de datos local (CRDT, IDs, reloj, roles), sin servidor. Después, el motor
    `folio-sync` y el relevo. Después, la cuenta y la sincronización de las libretas propias en escritorio. Luego la web y el
    móvil, los equipos y, por último, publicar.
@@ -406,75 +409,104 @@ folio-sync
 
 ## 6. Cifrado y claves
 
-> **Cambio del 2026-12-20 (dueño): sin QR.** Para entrar en un dispositivo nuevo basta con el **correo y la passkey**. Después, cada
-> libreta **con contraseña** pide su contraseña, como ya pasa en local, y nada más. El QR desaparece porque no sirve en la vida
-> real:
-> - con un PC y un Mac, ¿con qué se escanea?;
-> - si se cierra la sesión fuera de casa, no se podría volver a entrar hasta volver.
+> **Cambios del 2026-12-20 (dueño):**
+> - **Sin QR.** Para entrar en un dispositivo nuevo bastan el correo y la passkey. Con un PC y un Mac no hay con qué escanear,
+>   y fuera de casa uno se quedaría sin Folio.
+> - **Todas las libretas van cifradas de extremo a extremo**, también las que no tienen contraseña propia. Se cifran con la
+>   passkey o la contraseña del usuario. El servidor nunca guarda una clave con la que pueda abrir nada. «Tiene que ser súper
+>   seguro.»
 >
-> Esto sustituye lo que decía la #60 sobre el enrolado por QR. Abajo está qué cambia en la seguridad y por qué sigue siendo
-> razonable.
+> Esto sustituye lo que decía la #60 sobre el enrolado por QR y lo que decía el borrador anterior sobre cifrar en el
+> servidor las libretas sin contraseña.
 
-Todo con construcciones estándar que ya usa Folio (XChaCha20-Poly1305, HKDF-SHA256, Argon2id) o muy habituales:
+Todo con construcciones estándar y crates conocidos:
+- XChaCha20-Poly1305, HKDF-SHA256 y Argon2id, que ya usa Folio;
 - X25519 / HPKE (RFC 9180) para envolver una clave a un destinatario;
-- Ed25519 para firmar.
+- Ed25519 para firmar;
+- **OPAQUE** (RFC 9807, julio de 2025; crate `opaque-ke`, auditado por NCC Group) para las contraseñas;
+- la extensión **PRF** de WebAuthn para sacar una clave de la passkey.
 
 Nada inventado.
 
 **Sin revisión externa** (no hay presupuesto, dueño, 2026-12-20). Lo que se hace en su lugar:
-- solo crates conocidos y mantenidos (los RustCrypto que ya usa Folio, `hpke`, `ed25519-dalek`);
+- solo crates mantenidos y, donde existe, auditados (`opaque-ke`), además de los RustCrypto que ya usa Folio;
 - este diseño escrito y público en el repositorio;
-- vectores de prueba y pruebas aleatorias (*fuzzing*) del formato de lotes y sobres;
-- nunca cifrado propio a mano;
-- avisar en la interfaz de lo que no se protege.
+- vectores de prueba de las RFC;
+- pruebas aleatorias (*fuzzing*) del formato de lotes y sobres;
+- nada de cifrado hecho a mano.
 
-### 6.1 Las dos clases de libreta en la nube
+### 6.1 La regla: el servidor no puede abrir nada
 
-| | **Libreta con contraseña** | **Libreta sin contraseña** |
+| | **Libreta sin contraseña propia** | **Libreta con contraseña propia** |
 |---|---|---|
-| En el disco de cada dispositivo | Cifrada (SQLCipher), como hoy | Sin cifrar, como hoy |
-| En Folio Cloud | **Cifrada de extremo a extremo**: el servidor guarda bytes que no puede abrir | **Cifrada en el servidor** con una clave del servidor: protegida si roban el disco o el almacén, pero Folio Cloud podría leerla |
-| Para abrirla en un dispositivo nuevo | Correo + passkey, y la **contraseña de la libreta** (o su clave de recuperación) | Correo + passkey |
-| Si se olvida la contraseña | Clave de recuperación de la libreta (la de siempre). Sin ninguna de las dos, no hay forma de recuperarla | No aplica |
+| En el disco de cada dispositivo | Sin cifrar, como hoy | Cifrada (SQLCipher), como hoy |
+| En Folio Cloud | **De extremo a extremo**, con la **clave de la cuenta** (6.2) | **De extremo a extremo**, con **su contraseña** (6.3); la clave de la cuenta no basta |
+| En un dispositivo nuevo | Correo + passkey; la clave de la cuenta sale de la passkey o de la contraseña de cifrado (6.2) | Lo mismo, y además la contraseña de la libreta (o su clave de recuperación) |
+| Quién puede leerla | Solo los dispositivos del usuario | Solo quien sepa la contraseña de la libreta |
 
-- La interfaz lo dice claro:
-  - al activar la sincronización de una libreta sin contraseña: «Esta libreta no tiene contraseña: en Folio Cloud va cifrada,
-    pero no de extremo a extremo. Ponle contraseña si quieres que solo tú puedas leerla»;
-  - un botón lleva a «Poner contraseña».
-- «Cifrada» sigue viniendo preseleccionada en el primer uso. La mayoría de libretas serán de la primera clase.
-- *(Más adelante, opcional)*: en los dispositivos cuya passkey admite la extensión PRF de WebAuthn, una libreta sin contraseña
-  también podría ir de extremo a extremo con una clave sacada de la passkey. No se hace de entrada, por dos razones:
-  - el soporte es desigual entre sistemas y navegadores;
-  - perder la passkey sería perder la libreta.
+- El servidor guarda bytes cifrados, sobres cerrados y los registros de OPAQUE. **Ninguno le sirve para descifrar**, ni
+  aunque lo roben entero.
+- Lo único que sale en claro es lo que el usuario publica a propósito en la web (7.6), con aviso.
 
-### 6.2 Cuenta: correo + passkey
+### 6.2 La clave de la cuenta (AK)
 
-- **Crear cuenta:**
+Cada cuenta tiene una **clave de cuenta AK**:
+- aleatoria, de 256 bits;
+- creada en el primer dispositivo, al crear la cuenta;
+- que **nunca sale en claro del dispositivo**.
+
+Con ella se abren:
+- las claves de las libretas sin contraseña propia;
+- la privada del **par de identidad de la cuenta** (X25519 + Ed25519), que sirve para recibir libretas compartidas y para
+  firmar la lista de dispositivos.
+
+La AK va guardada en el servidor, envuelta en **ranuras**, como hoy la DEK local en su libreta:
+
+| Ranura | Cómo se abre | Dónde funciona |
+|---|---|---|
+| **Passkey (PRF)** | La passkey da un secreto (extensión PRF de WebAuthn) del que sale, con HKDF, la clave que envuelve la AK. Hay una ranura por passkey | Android (Gestor de contraseñas de Google, estable), iOS 18.4+ y macOS 15+ (llavero de iCloud), Windows 11 24H2/25H2 con la actualización de febrero de 2026 (API de WebAuthn versión 8) y llaves físicas con `hmac-secret`. Hay que confirmarlo en la documentación oficial al implementarlo. Las passkeys sincronizadas llevan el mismo PRF a los otros dispositivos de su ecosistema |
+| **Contraseña de cifrado** | La escribe el usuario. Con **OPAQUE**, el servidor no guarda nada con lo que se pueda probar contraseñas sin conexión: para cada intento hace falta hablar con el servidor, que limita los intentos. De OPAQUE sale una `export_key` que envuelve la AK | Todos los sistemas, también Linux y navegadores sin PRF |
+| **Clave de recuperación de la cuenta** | 8 grupos de 4 caracteres (el formato de las libretas), mostrada una vez | Todos |
+| **Este dispositivo** | La AK en el llavero del sistema de cada dispositivo con la sesión abierta | El dispositivo; en el día a día no se pide nada |
+
+- **Crear la cuenta:**
   1. Correo verificado con un código.
-  2. Primera passkey.
-- **Entrar en un dispositivo nuevo:** correo + passkey.
-  - Las passkeys suelen viajar solas entre dispositivos (llavero de iCloud, Gestor de contraseñas de Google, 1Password,
-    Bitwarden…).
-  - Si el dispositivo nuevo no tiene ninguna, el propio sistema ofrece usar la del teléfono. Ese es el QR de FIDO que muestra el
-    sistema; Folio no hace nada.
-- **Sin ninguna passkey a mano** (se perdió el teléfono, PC nuevo sin gestor). Decidido por el dueño el 2026-12-20: hay dos
-  vías.
-  - **Desde un dispositivo con la sesión abierta:**
-    1. En Ajustes › Folio Cloud › Passkeys, «Añadir passkey para otro dispositivo» da un código de un solo uso de corta
-       duración.
-    2. Ese código se escribe en el dispositivo nuevo, que registra allí su passkey.
+  2. Passkey.
+  3. Contraseña de cifrado.
+  4. Clave de recuperación, que se puede saltar solo tras un aviso serio, como en el primer uso.
 
-    El código se escribe a mano, no se escanea.
-  - **Con un código al correo:** permite registrar una passkey nueva en ese dispositivo.
+  La contraseña de cifrado **es obligatoria**. Hoy la PRF no está en todas partes: en Linux no hay passkeys del sistema y en
+  Windows depende de la versión. Sin la contraseña, un usuario así no podría abrir sus libretas en un dispositivo nuevo. Si
+  el dispositivo tiene PRF, en el día a día nunca se pide la contraseña. **[decide el dueño: ¿obligatoria, o solo si el
+  primer dispositivo no tiene PRF?]**
+- **Entrar en un dispositivo nuevo:**
+  1. Correo + passkey (autentica).
+  2. Si esa passkey tiene PRF, abre su ranura y ya está.
+  3. Si no, se pide la contraseña de cifrado o la clave de recuperación.
+  4. La AK queda en el llavero de ese dispositivo.
+- **Desde un dispositivo con la sesión abierta** (decidido por el dueño, sin QR):
+  1. En Ajustes › Folio Cloud › Passkeys, «Añadir otro dispositivo» da un **código para escribir a mano**: 4 letras que
+     identifican el intento y 8 que son el secreto.
+  2. Los dos dispositivos hacen un **PAKE** (SPAKE2 o CPace) con el secreto. El servidor solo reenvía mensajes y no puede
+     probar códigos sin conexión.
+  3. El dispositivo de siempre envuelve la AK para el nuevo.
 
-  En las dos, los demás dispositivos y el correo reciben el aviso «Se añadió una passkey nueva», y se puede quitar desde
-  cualquiera. Con esto, **quien controla el correo controla la cuenta**: no abre las libretas con contraseña (siguen
-  necesitando la suya), pero sí las que no la tienen. Por eso el aviso es inmediato, y los códigos caducan pronto y tienen
-  intentos limitados.
+  Sirve también cuando se han perdido todas las passkeys: el dispositivo nuevo registra una passkey y recibe la AK a la vez.
+- **Con un código al correo** (decidido por el dueño):
+  - Permite **entrar en la cuenta** y registrar una passkey nueva.
+  - **No da la AK.** Después hace falta la contraseña de cifrado, la clave de recuperación o un dispositivo con sesión.
+  - Si no hay ninguna de las tres, la cuenta sigue siendo del usuario, pero lo que hay en la nube no se puede leer. Las copias
+    locales de cada dispositivo siguen intactas, y se pueden volver a subir con una AK nueva.
+  - Es el precio del extremo a extremo, y la interfaz lo dice antes de crear la cuenta.
+- **Avisos:** cualquier passkey, dispositivo o ranura nueva avisa a los demás dispositivos y al correo, y se puede quitar
+  desde cualquiera.
+- **Cambiar la contraseña de cifrado** vuelve a hacer la ranura de OPAQUE. La AK no cambia.
 - **Sesiones:** un token opaco por dispositivo, guardado en el llavero. El servidor solo guarda su hash. Caduca a los 90 días
-  sin uso y se puede cerrar desde «Dispositivos» en Ajustes › Folio Cloud.
+  sin uso. «Cerrar sesión» borra también la AK del llavero.
+- **Por qué no solo la passkey:** el propio coeditor de la especificación de WebAuthn avisa de que una clave sacada solo de
+  la passkey se pierde si se pierde la passkey. Por eso la PRF es una ranura más, nunca la única.
 
-### 6.3 Claves de una libreta con contraseña
+### 6.3 Libretas con contraseña propia
 
 - **La DEK local no sale del dispositivo**, como hoy. Cada dispositivo cifra su copia con su propia DEK.
 - Para la nube, cada libreta tiene una **clave de libreta NK** por **época** (e = 1, 2, 3…), aleatoria de 256 bits. De ella
@@ -488,8 +520,9 @@ Nada inventado.
 - **Cada miembro tiene un par X25519 propio para esa libreta** (MK):
   - La parte pública está en el servidor.
   - La privada va guardada en el servidor envuelta en **ranuras**, exactamente como la DEK local hoy:
-    - ranura de contraseña: Argon2id → KEK → XChaCha20-Poly1305;
-    - ranura de clave de recuperación.
+    - ranura de contraseña: con **OPAQUE**, como la contraseña de cifrado de la cuenta (6.2), para que quien robe la base no
+      pueda probar contraseñas sin conexión;
+    - ranura de clave de recuperación de la libreta.
   - Las NK de cada época van envueltas para la parte pública de cada miembro (HPKE).
 - **Abrir en un dispositivo nuevo:**
   1. Entrar con correo y passkey.
@@ -515,14 +548,14 @@ Nada inventado.
   - Guarda la privada del miembro en el llavero del sistema, como el desbloqueo rápido.
   - Así el dispositivo baja y sube cambios aunque la libreta esté bloqueada en pantalla.
 
-**Lo que se acepta y se dice:**
-- La ranura de contraseña está en el servidor. Quien robe el servidor puede **probar contraseñas sin conexión** contra ella.
-  Argon2id con los parámetros de Folio (64 MiB, ≥3 pasadas, calibrados) lo hace caro, pero una contraseña débil cae.
-- Por eso:
-  - al activar la nube en una libreta con contraseña corta, se avisa;
-  - la clave de recuperación (152 bits) nunca cae por fuerza bruta.
-
-  Es lo mismo que pasaba con las copias cifradas de la app antigua.
+**Fuerza bruta:**
+- Con OPAQUE, la base del servidor sola no sirve para probar contraseñas. Haría falta además la clave OPRF del servidor, que
+  vive aparte, en el gestor de secretos del alojamiento.
+- En línea, el servidor limita los intentos por cuenta y por libreta.
+- Si roban las dos cosas a la vez, una contraseña débil sigue cayendo. Por eso:
+  - el cliente pasa la contraseña por Argon2id antes de OPAQUE (la «función de estiramiento» que prevé la RFC);
+  - se avisa de las contraseñas cortas;
+  - la clave de recuperación (152 bits) no cae nunca por fuerza bruta.
 - **Claves públicas sin QR.** Al no haber QR ni comparación de códigos, un servidor malicioso podría colar una parte pública
   falsa al invitar o al rotar. Mitigaciones:
   - la lista de miembros y sus partes públicas va **firmada por el dueño** dentro del documento de la libreta, y los clientes la
@@ -530,17 +563,18 @@ Nada inventado.
   - cada miembro ve una «huella» corta de cada compañero en «Compartir» y puede compararla si quiere (opcional, nunca
     obligatorio).
 
-### 6.4 Libreta sin contraseña
+### 6.4 Libretas sin contraseña propia
 
-- Se sincroniza igual: lotes, instantáneas y adjuntos. La única diferencia es que la NK se guarda envuelta con una **clave
-  maestra del servidor**, que vive en el gestor de secretos del alojamiento y nunca en la base ni en el repositorio.
-- Los lotes siguen firmados por el dispositivo, igual que en una libreta con contraseña.
-- **Poner contraseña después** convierte la libreta en una de la clase 6.3:
-  - se crea una época nueva con NK nueva y ranuras de contraseña;
-  - el servidor borra su sobre de la NK anterior;
-  - lo anterior sigue cifrado con la NK vieja, que el servidor sí conocía. Para cerrar del todo, se vuelve a subir la libreta
-    entera cifrada con la NK nueva y se borran los lotes viejos. La interfaz ofrece hacerlo («Volver a cifrar todo en la
-    nube»).
+- Igual que una con contraseña (NK por épocas, lotes sellados y firmados), pero la NK va envuelta **para el par de identidad
+  de la cuenta** (HPKE), cuya privada abre la AK.
+- No se pide nada más que entrar en la cuenta.
+- **Compartida con otros:** la NK se envuelve para la identidad de cada miembro. Cada uno la abre con su propia AK.
+- **Poner contraseña después:**
+  1. Se crea una época nueva con una NK nueva, envuelta solo con las ranuras de contraseña de los miembros (6.3).
+  2. Se borran los sobres de la NK anterior.
+  3. Para que la AK ya no abra nada de la libreta, se ofrece «Volver a cifrar todo en la nube»: sube la libreta entera con la
+     NK nueva y borra los lotes viejos.
+- **Quitar la contraseña** hace lo contrario. Pide confirmación y la contraseña actual.
 
 ### 6.5 Sellar y firmar un lote
 
@@ -582,19 +616,22 @@ Ampliado por el dueño el 2026-12-20: «memoria sí, los chats también, el índ
 
 ### 6.7 Lo que ve el servidor (y lo que no)
 
-| Ve | No ve (libretas con contraseña) |
+| Ve | No ve |
 |---|---|
-| Correo, passkeys (clave pública), dispositivos y sesiones | Títulos, texto, adjuntos, chats, memoria, índice |
-| Qué cuentas son miembros de qué libreta y con qué rol | Las NK ni las privadas de los miembros (solo sobres y ranuras cerrados) |
-| Cuándo y cuánto sube cada dispositivo (con relleno) | Contraseñas (nunca salen del dispositivo) |
-| **Todo el contenido de las libretas sin contraseña** (cifrado con su clave) | — |
-| Lo publicado a propósito, en claro (sección 7.6) | — |
+| Correo, passkeys (clave pública), dispositivos y sesiones | Títulos, texto, adjuntos, chats, memoria e índice de **ninguna** libreta |
+| Qué cuentas son miembros de qué libreta y con qué rol | La AK, las NK, ni las privadas de identidad o de miembro (solo sobres cerrados) |
+| Cuándo y cuánto sube cada dispositivo (con relleno) | Contraseñas (con OPAQUE ni siquiera le llegan) |
+| Registros de OPAQUE (no sirven para probar contraseñas sin el servidor) | — |
+| Lo publicado a propósito, en claro (7.6) | — |
 
 Amenazas que se aceptan y se dicen:
-- el servidor puede negar servicio;
-- puede ver el grafo social (quién comparte con quién);
-- con el servidor robado se puede probar contraseñas contra las ranuras (6.3);
-- quien controle el correo de alguien puede entrar en su cuenta si se permite recuperar por correo (6.2).
+- el servidor puede negar servicio (no reenviar, borrar);
+- puede ver el grafo social: quién comparte con quién;
+- un servidor **activo y malicioso** podría:
+  - colar claves públicas falsas al compartir. Se mitiga con la lista de miembros firmada y las huellas opcionales de 6.3;
+  - servir una web modificada en el navegador (el problema de siempre del cifrado en páginas web). Las apps de escritorio y de
+    móvil no tienen ese problema, porque su código va firmado en la instalación;
+- quien controle el correo de alguien entra en su cuenta, pero **no** lee sus libretas (6.2).
 
 ---
 
@@ -647,13 +684,19 @@ No se ponen precios de alojamiento en este documento: cambian y se miran al cont
 ```sql
 CREATE TABLE accounts (
   id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, email TEXT NOT NULL UNIQUE, email_verified INTEGER NOT NULL,
-  display_name TEXT,
+  display_name TEXT, identity_x25519 BLOB NOT NULL, identity_ed25519 BLOB NOT NULL,  -- partes públicas de la cuenta
   plan TEXT NOT NULL DEFAULT 'free', delete_after INTEGER          -- borrado con 30 días de gracia
 );
 CREATE TABLE passkeys (cred_id BLOB PRIMARY KEY, account_id TEXT NOT NULL, public_key BLOB NOT NULL,
   sign_count INTEGER NOT NULL, prf INTEGER NOT NULL, created_at INTEGER NOT NULL, last_used INTEGER);
 CREATE TABLE devices (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, ed25519 BLOB NOT NULL,
   label TEXT, created_at INTEGER NOT NULL, revoked_at INTEGER, last_seen INTEGER);
+CREATE TABLE account_slots (account_id TEXT, slot TEXT,         -- 'prf:<cred_id>' | 'opaque' | 'recovery'
+  blob BLOB NOT NULL, PRIMARY KEY (account_id, slot));            -- AK envuelta; nunca la AK en claro (6.2)
+CREATE TABLE opaque_records (owner TEXT PRIMARY KEY,             -- 'acct:<id>' | 'nb:<id>:<cuenta>'
+  record BLOB NOT NULL, failed INTEGER NOT NULL DEFAULT 0, locked_until INTEGER);  -- registro OPAQUE (RFC 9807)
+CREATE TABLE link_codes (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, expires_at INTEGER NOT NULL,
+  tries INTEGER NOT NULL);                                         -- «Añadir otro dispositivo» (PAKE, 6.2)
 CREATE TABLE email_codes (account_id TEXT, purpose TEXT, code_hash BLOB, expires_at INTEGER, tries INTEGER,
   PRIMARY KEY (account_id, purpose));                              -- verificar correo, recuperar passkey
 CREATE TABLE sessions (token_hash BLOB PRIMARY KEY, device_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
@@ -664,7 +707,7 @@ CREATE TABLE members (notebook_id TEXT, account_id TEXT, role TEXT NOT NULL, add
   PRIMARY KEY (notebook_id, account_id));
 CREATE TABLE member_slots (notebook_id TEXT, account_id TEXT, slot TEXT, -- 'password' | 'recovery'
   blob BLOB NOT NULL, PRIMARY KEY (notebook_id, account_id, slot));       -- privada del miembro, envuelta (6.3)
-CREATE TABLE notebook_key_envelopes (notebook_id TEXT, epoch INTEGER, recipient TEXT, -- id de cuenta | 'server'
+CREATE TABLE notebook_key_envelopes (notebook_id TEXT, epoch INTEGER, recipient TEXT, -- id de cuenta (HPKE a su identidad o a su MK)
   blob BLOB NOT NULL, PRIMARY KEY (notebook_id, epoch, recipient));
 CREATE TABLE batches (notebook_id TEXT, seq INTEGER, device_id TEXT NOT NULL, epoch INTEGER NOT NULL,
   received_at INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (notebook_id, seq)) WITHOUT ROWID;
@@ -698,7 +741,10 @@ CREATE TABLE entitlements (account_id TEXT, source TEXT,          -- 'stripe' | 
 | Ruta | Para qué |
 |---|---|
 | `GET /status` | Estado del servicio (como `/api/folio/status`) |
-| `POST /auth/email/{start,verify}` | Código al correo: crear cuenta o recuperar el acceso (6.2) |
+| `POST /auth/email/{start,verify}` | Código al correo: crear cuenta o recuperar el acceso (6.2); no da claves |
+| `POST /opaque/{register,login}/{start,finish}` | Contraseña de cifrado de la cuenta y de cada libreta (OPAQUE) |
+| `GET/PUT /account/slots` | Ranuras de la AK (PRF, OPAQUE, recuperación) |
+| `POST /link/{create,join}` + mensajes por `/ws` | «Añadir otro dispositivo» con código y PAKE |
 | `POST /auth/passkey/register/{start,finish}` | Crear cuenta o añadir passkey |
 | `POST /auth/passkey/login/{start,finish}` | Entrar, devuelve sesión del dispositivo |
 | `GET /auth/desktop?state&challenge` | Inicio de sesión desde escritorio por el navegador (abajo) |
@@ -771,8 +817,7 @@ Dos modos, como pide la #60:
 
 - El cliente sube el `.foliobackup` que ya genera (`crates/store/src/backup.rs`).
   - Si la libreta tiene contraseña, la copia ya va cifrada con ella.
-  - Si no la tiene, se cifra con su NK, como el resto de su sincronización: en el servidor, pero no de extremo a extremo
-    (6.4).
+  - Si no la tiene, se cifra con su NK, que solo abre la clave de la cuenta: también de extremo a extremo (6.4).
 - **Inmutables durante la retención:** el servidor no ofrece borrar antes de `locked_until`. Además, el *bucket* usa bloqueo
   de objetos (S3 Object Lock en modo *governance* / *compliance*, o lo equivalente del proveedor), y ni con la API se borra
   antes.
@@ -829,17 +874,18 @@ Dos modos, como pide la #60:
 ### 8.1 Escritorio (lo primero)
 
 - **Ajustes › Folio Cloud.** Sustituye el «Próximamente» del primer uso y de Ajustes. Contiene:
-  - entrar con correo y passkey;
+  - entrar con correo y passkey (crear cuenta: passkey, contraseña de cifrado y clave de recuperación);
   - servidor: el de Folio o uno propio (7.9);
   - plan y espacio;
-  - passkeys y dispositivos (con «Quitar»);
+  - passkeys y dispositivos (con «Quitar»), y «Añadir otro dispositivo» (código para escribir);
+  - contraseña de cifrado (cambiar) y clave de recuperación de la cuenta (volver a generar);
   - «Sincronizar con la libreta bloqueada»;
   - copias en la nube;
   - lo publicado;
   - privacidad (descargar mis datos, borrar cuenta).
 - **Por libreta:** «Sincronizar esta libreta», un interruptor con la marca «Solo esta libreta». Se guarda en
-  `settings.notebook`, como los demás ajustes por libreta. En una libreta sin contraseña, al activarlo, el aviso de 6.1 y
-  «Poner contraseña».
+  `settings.notebook`, como los demás ajustes por libreta. No hay avisos de «no cifrada»: todas van de extremo a extremo.
+  Una libreta con contraseña pide la suya la primera vez en cada dispositivo.
 - **Libretas de la cuenta en un dispositivo nuevo:**
   - tras entrar, una lista «En Folio Cloud» con las libretas de la cuenta y las compartidas;
   - abrir una con contraseña pide su contraseña (o la clave de recuperación);
@@ -863,10 +909,13 @@ Dos modos, como pide la #60:
 
 - Lo que dice `PLAN_WEB_MOVIL.md`: Folio de escritorio en el navegador (GPUI en wasm si el spike sale bien).
 - **La web es un dispositivo más.**
-  - Entra con correo y passkey.
-  - Abre cada libreta con su contraseña.
+  - Entra con correo y passkey. La clave de la cuenta sale de la PRF de la passkey o de la contraseña de cifrado.
+  - Abre cada libreta con contraseña con la suya.
   - Guarda su copia local en OPFS, cifrada con su propia DEK.
-- **Modo «ordenador ajeno»:** no guarda nada al cerrar la pestaña y pide la contraseña de cada libreta cada vez.
+- **Modo «ordenador ajeno»:** no guarda nada al cerrar la pestaña y pide las contraseñas cada vez.
+- La web tiene el límite de siempre del cifrado en un navegador: depende del código que sirve el servidor (6.7). Por eso la web
+  se sirve con integridad de subrecursos (SRI) y una versión firmada que las apps pueden comprobar. Para lo más delicado, la
+  recomendación es la app de escritorio.
 - La web estática (HTML, wasm) se sirve desde un CDN o desde el mismo `folio-cloud`. El servidor solo da la API.
 - Lo que la web no puede hacer está en `PLAN_WEB_MOVIL.md`: reuniones con audio del sistema, motor local de Quill pesado, etc.
 
@@ -884,8 +933,9 @@ Dos modos, como pide la #60:
   - Encaja con `BGTaskScheduler` (iOS) y `WorkManager` (Android).
 - **Adjuntos en el móvil:** se bajan cuando se abren, salvo «Bajar todo» o «Solo con wifi».
 - **Espacio:** el móvil puede tener solo algunas libretas.
-- **Entrar:** correo y passkey del sistema (Credential Manager en Android, `ASAuthorization` en iOS). Luego, la contraseña de
-  cada libreta cifrada que se quiera tener en el teléfono.
+- **Entrar:** correo y passkey del sistema (Credential Manager en Android, `ASAuthorization` en iOS), con PRF para abrir la
+  clave de la cuenta sin escribir nada. Luego, la contraseña de cada libreta con contraseña que se quiera tener en el
+  teléfono.
 - **Cobro en el móvil:** ver la sección 9.4.
 
 ---
@@ -1034,11 +1084,11 @@ Notas:
 | El cambio a CRDT en el almacén rompe algo del editor o de la búsqueda | SQLite sigue como vista; migración con copia previa; pruebas que comparan la vista con el CRDT tras cada cambio |
 | El CRDT crece sin control | Instantáneas poco profundas y compactación (7.4); medir en el spike |
 | Errores de criptografía (sin revisión externa) | Construcciones estándar, crates conocidos, diseño público, vectores de prueba y *fuzzing*, nada hecho a mano |
-| Perder la contraseña y la clave de recuperación = perder la libreta en la nube | Aviso serio al crear la clave (como en el primer uso); la copia local sigue en cada dispositivo |
-| Fuerza bruta de contraseñas débiles si roban el servidor | Argon2id fuerte, aviso de contraseña corta al activar la nube, clave de recuperación de 152 bits |
-| Quien controla el correo entra en la cuenta | Recuperación por correo con aviso a todos los dispositivos; las libretas con contraseña siguen cerradas (6.2) |
-| Las libretas sin contraseña las podría leer Folio Cloud | Se dice al activar la sincronización y se ofrece poner contraseña (6.1) |
-| Passkeys desiguales entre sistemas | Escritorio por el navegador del sistema (RFC 8252); recuperación por correo |
+| Perder passkeys, contraseña de cifrado, clave de recuperación y todos los dispositivos = no poder leer la nube | Varias ranuras (6.2), aviso serio al crear la cuenta; las copias locales siguen y se pueden volver a subir |
+| Fuerza bruta de contraseñas si roban el servidor | OPAQUE (la base sola no basta), Argon2id antes de OPAQUE, límite de intentos, aviso de contraseña corta, clave de recuperación de 152 bits |
+| Quien controla el correo entra en la cuenta | Aviso a todos los dispositivos; el correo no da la clave de la cuenta, así que no lee nada (6.2) |
+| PRF desigual entre sistemas | La PRF es una ranura más; la contraseña de cifrado funciona en todos |
+| Web servida por el servidor | SRI y versión firmada; apps de escritorio y móvil como vía recomendada (6.7, 8.2) |
 | Apple pide compra integrada | Se decide si pasa; el servidor ya admite derechos de `apple`/`google` (9.4) |
 | Avisos móviles dependen de Apple y Google | Solo despiertan; sin avisos, sincroniza al abrir |
 | Un solo servidor es un punto único | Local primero: si cae, nadie pierde nada; Litestream para levantar otro en minutos |
@@ -1052,7 +1102,11 @@ Notas:
 
 Las de los dos primeros borradores ya están contestadas (ver «Decisiones del dueño»). Quedan:
 
-1. **Qué entra en cada plan y los precios** (espacio, historial, publicar en el gratis o no).
-2. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
+1. **Contraseña de cifrado de la cuenta:**
+   - **(a) Obligatoria al crear la cuenta** (recomendado): funciona en todos los sistemas.
+   - **(b) Solo si el primer dispositivo no tiene PRF.** Con (b), quien la salte y luego use Linux o un Windows sin la
+     actualización tendrá que usar la clave de recuperación o «Añadir otro dispositivo».
+2. **Qué entra en cada plan y los precios** (espacio, historial, publicar en el gratis o no).
+3. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
    Squeezy). Mejor con su gestoría.
-3. **La conversación con Muse:** si salió algo que no está en las issues #59 y #60, añadirlo aquí.
+4. **La conversación con Muse:** si salió algo más que no está en las issues #59 y #60, añadirlo aquí.
