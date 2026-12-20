@@ -1,6 +1,6 @@
 # Folio Nightly para Windows, hecha en este PC: lo mismo que el job `windows` de .github/workflows/release.yml
 # (folio.exe con FOLIO_CHANNEL=nightly, trabajador de reuniones con Vulkan, motor de Quill, iconos e instalador
-# de Inno Setup), sin firmar y sin publicar nada.
+# propio `folio-setup`, docs/INSTALADOR.md), sin firmar y sin publicar nada.
 #
 #   pwsh -NoProfile -File tools\windows\nightly.ps1             # deja el instalador en target\nightly
 #   pwsh -NoProfile -File tools\windows\nightly.ps1 -Instalar   # y además lo instala (sin preguntas) y lo comprueba
@@ -13,8 +13,8 @@
 # Folio Nightly es otra app (crates/update/src/channel.rs): se instala en %LOCALAPPDATA%\Programs\Folio Nightly,
 # con sus propios datos (FolioNightly). No toca Folio ni FolioDev.
 #
-# Necesita lo mismo que ./x.ps1 (Visual Studio C++, CMake, Vulkan SDK) e Inno Setup 6; si falta Inno Setup, lo
-# instala con winget en el ámbito del usuario (fuente oficial, sin administrador).
+# Necesita lo mismo que ./x.ps1 (Visual Studio C++, CMake, Vulkan SDK). Ya no hace falta Inno Setup ni winget:
+# el instalador lo hace el propio `folio-setup` (crates/setup).
 [CmdletBinding()]
 param(
     [switch]$Instalar,
@@ -46,27 +46,13 @@ if (git status --porcelain --untracked-files=no) {
     Write-Warning "Hay cambios sin confirmar: entran en esta compilación aunque la versión diga $commit."
 }
 
-# -- Inno Setup 6 --
-function Buscar-Iscc {
-    foreach ($d in "${env:ProgramFiles(x86)}\Inno Setup 6", "$env:ProgramFiles\Inno Setup 6", "$env:LOCALAPPDATA\Programs\Inno Setup 6") {
-        if (Test-Path "$d\ISCC.exe") { return "$d\ISCC.exe" }
-    }
-}
-$iscc = Buscar-Iscc
-if (-not $iscc) {
-    Paso "Instalando Inno Setup 6 para este usuario (winget, JRSoftware.InnoSetup)"
-    winget install --id JRSoftware.InnoSetup --exact --scope user --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-    $iscc = Buscar-Iscc
-    if (-not $iscc) { Falla "Inno Setup 6 no quedó instalado. Instálalo desde https://jrsoftware.org/isdl.php y vuelve a ejecutar." }
-}
-
 # -- compilar, con la identidad de Nightly (crates/app/build.rs y crates/update) --
 $env:FOLIO_CHANNEL = "nightly"
 $env:FOLIO_VERSION = $version
 Paso "Compilando folio.exe (release, Nightly)"
 X build --release -p folio-app
-Paso "Iconos"
-X run --release -q -p folio-icons -- "$out\icons"
+Paso "Instalador (folio-setup, Nightly)"
+X build --release -p folio-setup
 Paso "Trabajador de reuniones (Vulkan)"
 X worker
 Paso "Motor de Quill (llama-server)"
@@ -81,31 +67,35 @@ foreach ($f in "folio.exe", "folio-meeting-worker.exe", "sherpa-onnx-c-api.dll",
     Copy-Item "target\release\$f" $stage
 }
 Copy-Item -Recurse target\release\llama "$stage\llama"
+Copy-Item LICENSE "$stage\LICENSE.txt"
+Copy-Item THIRD-PARTY-NOTICES.md $stage
 $vi = (Get-Item "$stage\folio.exe").VersionInfo
 if ($vi.ProductVersion -ne $version -or $vi.ProductName -ne "Folio Nightly") {
     Falla "folio.exe dice «$($vi.ProductName) $($vi.ProductVersion)»: no es una Nightly $version"
 }
 
-# -- instalador --
-Paso "Instalador (Inno Setup)"
-& $iscc /Q "/DAppVersion=$version" "/DFileVersion=$numeric" "/DSourceDir=$stage" "/DIconFile=$out\icons\folio.ico" `
-    "/DChannel=nightly" "/DOutputName=$base-windows-x64-setup" "/O$out" tools\windows\folio.iss
-if ($LASTEXITCODE -ne 0) { Falla "ISCC terminó con $LASTEXITCODE" }
+# -- instalador: folio-setup.exe + lo preparado como carga útil (docs/INSTALADOR.md) --
+Paso "Empaquetando el instalador"
+New-Item -ItemType Directory -Force $out | Out-Null
 $setup = Join-Path $out "$base-windows-x64-setup.exe"
+& "target\release\folio-setup.exe" --pack $stage --out $setup
+if ($LASTEXITCODE -ne 0) { Falla "folio-setup --pack terminó con $LASTEXITCODE" }
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
 Write-Host "Instalador: $setup ($([math]::Round((Get-Item $setup).Length / 1MB)) MB)" -ForegroundColor Green
 Write-Host "SHA-256:    $hash"
-Write-Host "Sin firmar: Windows avisará de editor desconocido."
+Write-Host "Sin firmar: Windows avisará de editor desconocido (docs/FIRMA.md)."
 
 if (-not $Instalar) { Write-Host "`nListo en $([int]$reloj.Elapsed.TotalMinutes) min."; exit 0 }
 
-# -- instalar y comprobar, como «Check the installer» de release.yml (sin desinstalar) --
+# -- instalar y comprobar, como «Check the installer» de release.yml (sin desinstalar; se quita con
+#    "$env:LOCALAPPDATA\Programs\Folio Nightly\uninstall.exe") --
 Paso "Instalando Folio Nightly"
 $dir = "$env:LOCALAPPDATA\Programs\Folio Nightly"
 $log = Join-Path $out "setup.log"
-$p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/LOG=`"$log`"" -Wait -PassThru
+$p = Start-Process $setup -ArgumentList "--silent", "--log", "`"$log`"" -Wait -PassThru
 if ($p.ExitCode -ne 0) { Falla "el instalador terminó con $($p.ExitCode) (registro: $log)" }
 $instalado = (Get-Item "$dir\folio.exe").VersionInfo.ProductVersion
+foreach ($f in "uninstall.exe", "install.json") { if (-not (Test-Path "$dir\$f")) { Falla "falta $dir\$f" } }
 if ($instalado -ne $version) { Falla "en $dir hay folio.exe $instalado, no $version" }
 $status = & "$dir\folio-meeting-worker.exe" --status
 if ($status -notmatch '"gpu_backend":"vulkan"') { Write-Warning "el trabajador de reuniones no dice Vulkan: $status" }

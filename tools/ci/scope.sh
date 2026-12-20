@@ -30,7 +30,12 @@ case "$systems" in ""|todo|todos|all) systems="" ;; esac
 # The workspace's packages (no network: --no-deps).
 known=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(" ".join(p["name"] for p in json.load(sys.stdin)["packages"]))')
 # Packages whose tests run on macOS and Linux (the rest only build there; Windows runs every test).
-pure="folio-core folio-store folio-update folio-sign folio-secrets folio-llm folio-llm-worker folio-quill"
+# folio-setup (the Windows installer: payload, undo, uninstall against a fake system) is tested on the three.
+# Names that are not a package of the workspace are dropped, so this list may run ahead of the code.
+pure=""
+for p in folio-core folio-store folio-update folio-sign folio-secrets folio-llm folio-llm-worker folio-quill folio-setup; do
+  if printf ' %s ' "$known" | grep -q " $p "; then pure="$pure $p"; fi
+done
 
 if [ -z "$pkgs" ]; then
   all=true; cargo_args="--workspace"; app=true

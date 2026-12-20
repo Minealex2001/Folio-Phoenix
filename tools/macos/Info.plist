@@ -20,6 +20,14 @@
     <string>@BUILD@</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>es</string>
+    <!-- Folio is in Spanish and English (folio-i18n). CFBundleLocalizations lists the languages the app
+         supports, so macOS offers them in the app's language settings and Finder knows them:
+         https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundlelocalizations -->
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>es</string>
+        <string>en</string>
+    </array>
     <key>LSMinimumSystemVersion</key>
     <string>11.0</string>
     <key>NSHighResolutionCapable</key>

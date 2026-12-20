@@ -1,0 +1,63 @@
+[package]
+name = "folio-setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Folio's own Windows installer: install, update and uninstall with Folio's interface and Quill (docs/INSTALADOR.md)."
+
+[[bin]]
+name = "folio-setup"
+path = "src/main.rs"
+
+[dependencies]
+folio-i18n.workspace = true
+# Folio's log (crates/log): read its crate comment before adding an entry. In English, no user data.
+folio-log.workspace = true
+folio-ui = { path = "../ui" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+# The payload: a tar stream (already in the tree). MIT OR Apache-2.0.
+tar = { version = "0.4", default-features = false }
+# compressed with zstd (already in the tree). MIT.
+zstd = { version = "0.14", default-features = false, features = ["zstdmt"] }
+# SHA-256 of the payload (the same sha2 folio-store and folio-update use). MIT OR Apache-2.0.
+sha2 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+# Registry, known folders, processes, disk space, «Efectos de animación». The same windows-sys folio-app uses.
+# MIT OR Apache-2.0.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# Shortcuts: COM's IShellLinkW + IPersistFile (windows-sys has no COM interfaces). The same windows crate
+# folio-app uses. MIT OR Apache-2.0.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+
+# GPUI's Linux backend comes without a display server unless the app asks for one (only for FOLIO_SETUP_FAKE).
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+
+[build-dependencies]
+embed-resource = "3"
+folio-icons = { path = "../../tools/folio-icons" }
+
+[dev-dependencies]
+tempfile = "3"
+# The identity constants here must match Folio's own (crates/update/src/channel.rs).
+folio-update = { path = "../update" }

@@ -40,11 +40,16 @@ pub struct Security {
     pub idle: IdleTracker,
     pub saved: Option<SavedSession>,
     pub settings: Option<Entity<SettingsView>>,
-    settings_sub: Option<Subscription>,
+    pub(crate) settings_sub: Option<Subscription>,
     pub dialog: Option<Entity<SecDialog>>,
     dialog_sub: Option<Subscription>,
     pub onboarding: Option<Entity<Onboarding>>,
     onboarding_sub: Option<Subscription>,
+    /// «Mover a Aplicaciones» / «Añadir a las aplicaciones» over the window at startup (`relocate_ui.rs`).
+    pub relocate: Option<Entity<crate::relocate_ui::RelocateView>>,
+    pub(crate) relocate_sub: Option<Subscription>,
+    /// This copy is out of its place (`relocate::candidate`): Ajustes › Actualizaciones offers the move again.
+    pub relocate_candidate: Option<crate::relocate::Candidate>,
     /// «Primera semana» (see `first_week.rs`).
     pub first_week: crate::first_week::FirstWeek,
     /// Event reminders (see `cal_alarms.rs`).
@@ -80,6 +85,9 @@ impl Security {
             dialog_sub: None,
             onboarding: None,
             onboarding_sub: None,
+            relocate: None,
+            relocate_sub: None,
+            relocate_candidate: None,
             first_week: Default::default(),
             alarms: Default::default(),
             integ: None,
@@ -731,6 +739,10 @@ impl FolioApp {
             out.push(v.clone().into_any_element());
         }
         if let Some(v) = &self.sec.peek {
+            out.push(v.clone().into_any_element());
+        }
+        // The screens of a move (macOS, Linux) come before everything else at startup and cover the window.
+        if let Some(v) = &self.sec.relocate {
             out.push(v.clone().into_any_element());
         }
         // Over everything: it says nothing about the notebook, so it may show over the lock screen.

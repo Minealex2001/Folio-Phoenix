@@ -2,10 +2,11 @@
 //! it stays open without write sharing from that check until the installer has started, so it
 //! cannot be swapped in between.
 //!
-//! - Windows: the Inno Setup installer runs silently for this user (`/VERYSILENT /SUPPRESSMSGBOXES
-//!   /NORESTART /CLOSEAPPLICATIONS`, https://jrsoftware.org/ishelp/topic_setupcmdline.htm) with
-//!   `/FOLIORELAUNCH=1`, which `tools/windows/folio.iss` reads with `{param:FOLIORELAUNCH|0}`
-//!   (https://jrsoftware.org/ishelp/topic_consts.htm) to start Folio again when it is done. Folio quits.
+//! - Windows: Folio's own installer (`crates/setup`, docs/INSTALADOR.md) runs silently for this user
+//!   with `--silent --relaunch`: it asks the running Folio to quit (`folio --quit-running`), copies the
+//!   new files and starts `folio.exe --updated` when it is done. Folio quits. The installer also
+//!   understands the options of the Inno Setup one that earlier versions sent
+//!   (`/VERYSILENT … /FOLIORELAUNCH=1`), so an old Folio can update to a build made with it.
 //! - macOS: the new `Folio.app` (a ZIP in the index) is unpacked next to the running one, its bundle
 //!   id checked, and the two folders swapped in one step (`renamex_np(RENAME_SWAP)`); the old one is
 //!   deleted and Folio starts again once this process has exited.
@@ -31,7 +32,8 @@ use crate::state::Target;
 /// How this copy of Folio was installed, i.e. whether and how it can replace itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallKind {
-    /// Installed by the Inno Setup installer (its uninstaller sits next to `folio.exe`).
+    /// Installed by Folio's installer (`install.json` and `uninstall.exe` sit next to `folio.exe`) or by the
+    /// Inno Setup one that came before it (`unins000.exe`).
     WindowsInstaller { app_dir: PathBuf },
     /// Running from inside a `.app` bundle.
     MacBundle { app: PathBuf },
@@ -56,10 +58,16 @@ pub fn detect_install() -> InstallKind {
     detect_install_from(&exe, std::env::var_os("APPIMAGE").map(PathBuf::from))
 }
 
+/// Whether `dir` (the folder of `folio.exe`) was made by an installer: Folio's own leaves `install.json` and
+/// `uninstall.exe` (docs/INSTALADOR.md); the Inno Setup one of earlier versions left `unins000.exe`.
+pub fn is_installer_dir(dir: &Path) -> bool {
+    (dir.join("install.json").is_file() && dir.join("uninstall.exe").is_file()) || dir.join("unins000.exe").is_file()
+}
+
 pub fn detect_install_from(exe: &Path, appimage: Option<PathBuf>) -> InstallKind {
     if cfg!(windows) {
         let dir = exe.parent().unwrap_or(Path::new("."));
-        return if dir.join("unins000.exe").is_file() {
+        return if is_installer_dir(dir) {
             InstallKind::WindowsInstaller { app_dir: dir.to_path_buf() }
         } else {
             InstallKind::Unsupported(tr!("store-update-why-not-installer"))
@@ -406,7 +414,7 @@ mod windows {
         if side {
             // The other app's installer, with its window: a new install the person sees.
         } else {
-            cmd.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FOLIORELAUNCH=1"]);
+            cmd.args(["--silent", "--relaunch"]);
         }
         let child = cmd.spawn().map_err(|e| {
             folio_log::error("update: could not launch the installer", &[("error", folio_log::err(&e))]);
@@ -547,8 +555,26 @@ mod tests {
         }
         if cfg!(windows) {
             assert!(matches!(detect_install_from(&exe, None), InstallKind::Unsupported(_)));
-            fs::write(d.path().join("unins000.exe"), b"").unwrap();
+            // Folio's installer needs both files; one alone is not enough.
+            fs::write(d.path().join("install.json"), b"{}").unwrap();
+            assert!(matches!(detect_install_from(&exe, None), InstallKind::Unsupported(_)));
+            fs::write(d.path().join("uninstall.exe"), b"").unwrap();
             assert!(matches!(detect_install_from(&exe, None), InstallKind::WindowsInstaller { .. }));
         }
+    }
+
+    #[test]
+    fn installer_dir_is_recognised_on_every_system() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!is_installer_dir(d.path()));
+        fs::write(d.path().join("install.json"), b"{}").unwrap();
+        assert!(!is_installer_dir(d.path()));
+        fs::write(d.path().join("uninstall.exe"), b"").unwrap();
+        assert!(is_installer_dir(d.path()));
+        // The Inno Setup installer of earlier versions.
+        let old = tempfile::tempdir().unwrap();
+        assert!(!is_installer_dir(old.path()));
+        fs::write(old.path().join("unins000.exe"), b"").unwrap();
+        assert!(is_installer_dir(old.path()));
     }
 }

@@ -1,7 +1,9 @@
 [Desktop Entry]
+# Localized values: Key[lang]=value, https://specifications.freedesktop.org/desktop-entry-spec/latest/localized-keys.html
 Type=Application
 Name=Folio
-Comment=Notas, tareas, calendario y reuniones
+Comment=Notes, tasks, calendar and meetings
+Comment[es]=Notas, tareas, calendario y reuniones
 Exec=folio %f
 Icon=folio
 Terminal=false

@@ -16,6 +16,8 @@ mod backup_ui;
 mod updates;
 mod update_ui;
 mod file_assoc;
+mod relocate;
+mod relocate_ui;
 mod autostart;
 mod wording;
 mod instance;
@@ -222,7 +224,12 @@ const USAGE: &str = "usage: folio [--notebook ID_OR_NAME] [--open-largest] [--da
   folio --autostart on|off|status        start Folio with the session or not (as in Ajustes), print the
                                          state and quit (exit code 1 if it is not what was asked)
   folio --bench-open [N]                 in-memory synthetic page of N blocks (default 10000): print load and
-                                         first-frame times (`bench-open:` line on stderr) and quit";
+                                         first-frame times (`bench-open:` line on stderr) and quit
+  folio --quit-running [--data-dir DIR]  ask the Folio of that data folder to quit and wait: exit code 0 when it
+                                         closed or none was running, 3 when it refused (a meeting is recording, a
+                                         backup, an import or an export is running), 1 when it did not answer
+  folio --wait-pid PID                   wait (up to 30 s) for that process to end before claiming the data folder
+                                         (the copy that takes over after «Mover a Aplicaciones» / the installer)";
 
 fn parse_args() -> Result<(Startup, Option<PathBuf>), String> {
     let mut args = std::env::args().skip(1).peekable();
@@ -266,6 +273,15 @@ fn parse_args() -> Result<(Startup, Option<PathBuf>), String> {
             "--background" => {}
             // Passed by the relauncher after an update (macOS and Linux); the start itself tells.
             "--updated" => {}
+            // Read by `main` (`quit_running_command`, `wait_pid_arg`) and `relocate::arrival`.
+            "--quit-running" | "--relocated" => {}
+            "--wait-pid" => {
+                let v = args.next().ok_or("--wait-pid needs a process id")?;
+                v.parse::<u32>().map_err(|_| format!("invalid process id: {v}"))?;
+            }
+            "--eject" => {
+                args.next().ok_or("--eject needs a path")?;
+            }
             "--data-dir" => data_dir = Some(PathBuf::from(args.next().ok_or("--data-dir needs a directory")?)),
             "-h" | "--help" => return Err(USAGE.into()),
             // A backup file (double-clicked in the file manager, or given by hand): the restore flow opens.
@@ -333,6 +349,35 @@ fn autostart_command() -> Option<i32> {
     Some(if want.is_some_and(|w| w != now) { 1 } else { 0 })
 }
 
+/// `folio --quit-running [--data-dir DIR]`: asks the running Folio of that data folder to quit and waits for it
+/// (the Windows installer and the copy that takes over use it). `None` when not asked.
+fn quit_running_command() -> Option<i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.iter().any(|a| a == "--quit-running") {
+        return None;
+    }
+    let dir = args.iter().position(|a| a == "--data-dir").and_then(|j| args.get(j + 1)).map(PathBuf::from).or_else(|| paths::data_dir().ok());
+    let Some(dir) = dir else {
+        eprintln!("--quit-running: no data folder");
+        return Some(1);
+    };
+    let q = instance::quit_running(&instance::key_for(&dir), std::time::Duration::from_secs(30));
+    println!("quit-running: {}", match q {
+        instance::Quit::NotRunning => "not running",
+        instance::Quit::Closed => "closed",
+        instance::Quit::Busy => "busy",
+        instance::Quit::Failed => "no answer",
+    });
+    Some(q.exit_code())
+}
+
+/// `--wait-pid PID`, when given (`parse_args` already checked the number).
+fn wait_pid_arg() -> Option<u32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let i = args.iter().position(|a| a == "--wait-pid")?;
+    args.get(i + 1)?.parse().ok()
+}
+
 /// When the process started: the startup times of the log count from here.
 pub static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
@@ -347,6 +392,9 @@ fn main() {
     if let Some(code) = autostart_command() {
         std::process::exit(code);
     }
+    if let Some(code) = quit_running_command() {
+        std::process::exit(code);
+    }
     let (startup, open_backup) = match parse_args() {
         Ok(s) => s,
         Err(e) => {
@@ -355,6 +403,13 @@ fn main() {
         }
     };
 
+    // A copy that takes over (after «Mover a Aplicaciones» or an installer): the old process quits first, so the
+    // data folder is free to claim. Bounded: a process that never ends must not keep Folio from opening.
+    if let Some(pid) = wait_pid_arg()
+        && !instance::wait_for_exit(pid, std::time::Duration::from_secs(30))
+    {
+        eprintln!("[folio] process {pid} did not end in 30 s; going on");
+    }
     let settings_dir = startup.data_dir.clone().or_else(|| paths::data_dir().ok());
     let background = std::env::args().any(|a| a == "--background");
     // One Folio per data folder: a second start shows the running one and exits. Its other arguments
@@ -372,8 +427,11 @@ fn main() {
     if let (Some(dir), Some(_)) = (settings_dir.as_deref(), _instance_guard.as_ref()) {
         // The language of folder and keychain-entry names, fixed per installation (before the log
         // folder exists: an existing log is how an old installation is told apart).
+        // A new installation takes the language chosen in the installer (`install.json`), as the interface does below.
         let forced = std::env::var("FOLIO_LANG").ok();
-        folio_i18n::set_names_lang(prefs::names_language_at_start(dir, folio_i18n::resolve(forced.as_deref())));
+        let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
+        let installer = relocate::language_to_store(None, exe_dir.as_deref());
+        folio_i18n::set_names_lang(prefs::names_language_at_start(dir, folio_i18n::resolve(forced.as_deref().or(installer))));
         crash::init(dir);
         // Warnings of gpui, wgpu, reqwest… reach the log (scrubbed like the rest).
         diag::install_log_bridge();
@@ -410,7 +468,20 @@ fn main() {
     // The interface language, before any text is made (tray, menus, first window). `FOLIO_LANG=en|es`
     // overrides the setting (tests and screenshots).
     {
-        let stored = settings_dir.as_deref().map(prefs::Settings::load).and_then(|s| s.language);
+        let mut stored = settings_dir.as_deref().map(prefs::Settings::load).and_then(|s| s.language);
+        // The language chosen in the installer (`install.json` next to the executable) is the initial one when none is stored.
+        let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
+        if let (Some(code), Some(dir)) = (relocate::language_to_store(stored.as_deref(), exe_dir.as_deref()), settings_dir.as_deref()) {
+            let mut s = prefs::Settings::load(dir);
+            s.language = Some(code.to_string());
+            match s.save(dir) {
+                Ok(()) => {
+                    diag::info("startup: language taken from install.json", &[("lang", diag::text(code))]);
+                    stored = Some(code.to_string());
+                }
+                Err(e) => diag::warn("startup: could not store the language of install.json", &[("error", diag::err(&e))]),
+            }
+        }
         let forced = std::env::var("FOLIO_LANG").ok();
         folio_i18n::set_lang(folio_i18n::resolve(forced.as_deref().or(stored.as_deref())));
         diag::info("startup: language", &[("lang", diag::text(folio_i18n::lang().code())), ("names", diag::text(folio_i18n::names_lang().code()))]);
@@ -426,6 +497,8 @@ fn main() {
     // Double-clicking a backup in Explorer opens Folio on it (Windows; see file_assoc.rs for the others).
     // Never during cargo test: this is the real program only.
     std::thread::spawn(file_assoc::ensure_registered);
+    // Started by «Mover a Aplicaciones» from a disk image: this copy ejects the disk (macOS; nothing elsewhere).
+    relocate::after_arrival(&relocate::arrival());
     // shell::hooks: Dock reopen, and files macOS hands to the running app (they reach file_assoc's queue).
     shell::hooks(gpui_platform::application().with_assets(folio_ui::Assets)).run(move |cx: &mut App| {
         // Tokens first (they register the bundled fonts); the Theme adapter follows them.

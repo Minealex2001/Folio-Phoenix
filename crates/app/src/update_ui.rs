@@ -139,6 +139,19 @@ impl SettingsView {
             ),
         );
 
+        // -- out of its place: «Mover a Aplicaciones» (macOS) / «Añadir a las aplicaciones» (Linux) --
+        if let Some((title, detail)) = p.relocate.clone() {
+            let button = Button::new("set-upd-relocate", title.clone()).icon(IconName::ArrowRight).on_click(Self::emit_update(cx, UpdateAction::MoveToPlace));
+            col = col.child(slide_in(
+                div().w_full().child(SettingsGroup::new().row(SettingsRow::new(title).description(detail).control(button))),
+                replay_id("upd-relocate", 0),
+                t,
+                Edge::Top,
+                px(6.),
+                t.motion_base,
+            ));
+        }
+
         // -- the new version --
         if let Some(section) = self.release_section(&p, t, cx) {
             col = col.child(slide_in(div().w_full().child(section), replay_id("upd-stage", p.stage.key()), t, Edge::Top, px(6.), t.motion_base));
