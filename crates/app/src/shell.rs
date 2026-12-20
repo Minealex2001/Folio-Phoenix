@@ -139,7 +139,7 @@ fn run(c: Cmd, cx: &mut App) {
     let Some(main) = cx.try_global::<Shell>().map(|s| s.main) else { return };
     crate::diag::info(
         "tray: menu or icon action",
-        &[("action", match c { Cmd::Show => "show", Cmd::Search => "search", Cmd::NewMeeting => "new meeting", Cmd::Lock => "lock", Cmd::StopRecording => "stop recording", Cmd::Quit => "quit" }.into())],
+        &[("action", match c { Cmd::Show => "show", Cmd::Search => "search", Cmd::NewMeeting => "new meeting", Cmd::Lock => "lock", Cmd::StopRecording => "stop recording", Cmd::Quit => "quit", Cmd::QuitIfIdle => "quit if idle" }.into())],
     );
     match c {
         Cmd::Show => show_main(cx),
@@ -158,6 +158,15 @@ fn run(c: Cmd, cx: &mut App) {
             main.update(cx, |app, _, cx| app.meet_live_cmd(LiveCmd::Stop, cx)).ok();
         }
         Cmd::Quit => request_quit(cx),
+        Cmd::QuitIfIdle => {
+            // Not through `request_quit`: that one asks about a meeting, and nobody is looking at the window.
+            let busy = main.update(cx, |app, _, cx| app.update_busy(cx).reason().is_some()).unwrap_or(false);
+            crate::diag::info("shutdown: asked to quit from outside", &[("refused_busy", busy.into())]);
+            crate::instance::answer_quit(!busy);
+            if !busy {
+                quit_now(cx);
+            }
+        }
     }
 }
 

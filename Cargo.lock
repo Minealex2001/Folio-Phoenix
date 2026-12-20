@@ -2307,6 +2307,7 @@ dependencies = [
 name = "folio-icons"
 version = "0.1.0"
 dependencies = [
+ "folio-ui",
  "resvg",
  "tiny-skia",
 ]
@@ -2449,6 +2450,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-setup"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "embed-resource",
+ "folio-i18n",
+ "folio-icons",
+ "folio-log",
+ "folio-ui",
+ "folio-update",
+ "gpui",
+ "gpui_platform",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
+ "zstd",
+]
+
+[[package]]
 name = "folio-sign"
 version = "0.1.0"
 dependencies = [
@@ -2495,6 +2519,9 @@ dependencies = [
  "folio-i18n",
  "gpui",
  "gpui_platform",
+ "image",
+ "resvg",
+ "smallvec",
 ]
 
 [[package]]

@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use folio_ui::{Appearance, tokens};
+use crate::{Appearance, tokens};
 use gpui::prelude::*;
 use gpui::{App, Bounds, Context, Corners, Global, Pixels, Point, RenderImage, Window, WindowId, canvas, div, px};
 

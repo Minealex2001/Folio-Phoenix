@@ -427,6 +427,8 @@ pub enum UpdateAction {
     Cancel,
     /// «Reiniciar para actualizar» / «Instalar Folio Nightly».
     Apply,
+    /// «Mover a Aplicaciones» / «Añadir a las aplicaciones» (`relocate_ui.rs`).
+    MoveToPlace,
 }
 
 /// A snapshot of everything the pane shows.
@@ -454,6 +456,9 @@ pub struct UpdatePane {
     /// What must finish before applying.
     pub busy_reason: Option<&'static str>,
     pub just_updated: Option<String>,
+    /// This copy is out of its place (macOS: not in Applications; Linux: a loose AppImage): the title and the
+    /// detail of the row that offers to move it (`relocate_ui.rs`).
+    pub relocate: Option<(String, String)>,
 }
 
 // ------------------------------------------------------------------ the app
@@ -543,6 +548,7 @@ impl FolioApp {
             },
             busy_reason: self.update_busy(cx).reason(),
             just_updated: self.upd.just_updated.clone(),
+            relocate: self.relocate_entry(),
             download_page: matches!(u.blocker(), Some(UpdateError::NoReleaseKey)),
             blocker,
         })
@@ -567,6 +573,10 @@ impl FolioApp {
     }
 
     pub(crate) fn update_action(&mut self, a: UpdateAction, cx: &mut Context<Self>) {
+        if matches!(a, UpdateAction::MoveToPlace) {
+            self.relocate_from_settings(cx);
+            return;
+        }
         let Some(u) = self.updater() else { return };
         match a {
             UpdateAction::SetChannel(c) => {
@@ -594,6 +604,7 @@ impl FolioApp {
                 }
             }
             UpdateAction::Apply => self.update_apply(cx),
+            UpdateAction::MoveToPlace => {}
         }
         self.push_update_pane(cx);
         cx.notify();

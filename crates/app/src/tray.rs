@@ -20,6 +20,10 @@ pub enum Cmd {
     Lock,
     StopRecording,
     Quit,
+    /// `folio --quit-running` (the installer, or a copy that takes over): quit unless something that must
+    /// not be cut is running (a meeting, a backup, an import or export). The answer goes to
+    /// `instance::answer_quit`.
+    QuitIfIdle,
 }
 
 /// The icon's callback message (`lParam` low word: `NIN_SELECT`, `NIN_KEYSELECT`, `WM_CONTEXTMENU`...).
@@ -28,6 +32,13 @@ pub const WM_TRAY: u32 = 0x8000 + 1; // WM_APP + 1
 /// A second launch asks the running Folio to show its window.
 #[cfg(windows)]
 pub const WM_FOLIO_SHOW: u32 = 0x8000 + 2;
+/// `folio --quit-running`: asks the running Folio to quit (answer: `WM_FOLIO_QUIT_STATUS`).
+#[cfg(windows)]
+pub const WM_FOLIO_QUIT: u32 = 0x8000 + 3;
+/// Reads the answer to `WM_FOLIO_QUIT`: 0 not yet, 1 closing, 2 refused (busy). It is a separate message
+/// because the window procedure only queues the command; the app answers from its own turn.
+#[cfg(windows)]
+pub const WM_FOLIO_QUIT_STATUS: u32 = 0x8000 + 4;
 
 // Menu ids (tests post them as WM_COMMAND).
 pub const ID_OPEN: usize = 1001;
@@ -301,6 +312,12 @@ mod win {
                 send(Cmd::Show);
                 0
             }
+            WM_FOLIO_QUIT => {
+                crate::instance::begin_quit_request();
+                send(Cmd::QuitIfIdle);
+                0
+            }
+            WM_FOLIO_QUIT_STATUS => crate::instance::quit_answer_code() as LRESULT,
             // A second launch hands over a backup file to open (see `instance::signal_running`).
             WM_COPYDATA => {
                 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;

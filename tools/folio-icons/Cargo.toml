@@ -12,6 +12,14 @@ description = "Turns Folio's one icon source (assets/icon/folio.svg) into .ico, 
 resvg = { version = "0.49", default-features = false }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "png-format"] }
 
+# `dmg-background` (the macOS disk image's picture, tools/macos/dmg.sh) draws Quill with `folio_ui::mascot` and
+# text with Folio's own fonts. It is a feature so that the other uses of this crate (the app's build script, the
+# tray icon) do not pull in gpui.
+folio-ui = { path = "../../crates/ui", optional = true }
+
+[features]
+dmg = ["dep:folio-ui", "resvg/text"]
+
 [[bin]]
 name = "folio-icons"
 path = "src/main.rs"

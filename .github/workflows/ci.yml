@@ -5,6 +5,8 @@ name: CI
 # built on request: Actions > CI > Run workflow > "worker".
 # To test only some packages or systems ("paquetes", "sistemas" when run by hand, or [ci: core store] and
 # [ci-sistemas: linux] in the commit message outside master), see tools/ci/scope.sh.
+# folio-setup (the Windows installer, crates/setup) is one more package of the workspace: it builds and
+# tests on the three systems like the rest (its tests run against a fake system, docs/INSTALADOR.md).
 
 on:
   push:
@@ -286,6 +288,19 @@ jobs:
         run: |
           if [ -n "$PURE_ARGS" ]; then cargo test $PURE_ARGS; fi
           if [ "$APP" = true ]; then cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS; fi
+      # The macOS disk image's background (Quill on the hill, in both languages) is drawn by folio-icons; it needs
+      # no Mac, so a mistake shows here and not in the Release. The pictures are kept to look at.
+      - name: DMG background picture
+        if: needs.scope.outputs.app == 'true'
+        run: |
+          cargo test -p folio-icons --features dmg
+          cargo run -q -p folio-icons --features dmg -- dmg-background "$RUNNER_TEMP/dmg-background"
+      - uses: actions/upload-artifact@v7
+        if: needs.scope.outputs.app == 'true'
+        with:
+          name: dmg-background
+          path: ${{ runner.temp }}/dmg-background
+          retention-days: 14
       # On a virtual X display (software Vulkan): as on macOS, plus --background really withdraws the window
       # and a second launch maps it again (tools/ci/smoke.sh).
       - name: Smoke test

@@ -13,6 +13,9 @@
 
 use std::path::Path;
 
+#[cfg(feature = "dmg")]
+pub mod dmg;
+
 /// The source image, compiled in so a change to it rebuilds whatever uses this crate.
 pub const SOURCE: &str = include_str!("../../../assets/icon/folio.svg");
 

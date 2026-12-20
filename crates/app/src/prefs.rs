@@ -175,6 +175,9 @@ pub struct Settings {
     pub browser_search_server: Option<String>,
     /// Interface language chosen by the user (`"es"`, `"en"`); `None`: the system's (`folio_i18n::resolve`).
     pub language: Option<String>,
+    /// «Ahora no» of the screen that offers to put Folio in Applications (macOS) or in the apps menu (Linux):
+    /// the version it was said for. It asks again when the version changes (`relocate.rs`).
+    pub relocate_declined: Option<String>,
     /// Language of the names of folders and keychain entries Folio finds again by name
     /// (`folio_i18n::names_lang`), fixed the first time this installation starts: see [`names_language_at_start`].
     pub names_language: Option<String>,
@@ -259,6 +262,7 @@ impl Default for Settings {
             browser_search: None,
             browser_search_server: None,
             language: None,
+            relocate_declined: None,
             names_language: None,
         }
     }
@@ -294,6 +298,7 @@ impl Settings {
             "browserSearch": self.browser_search,
             "browserSearchServer": self.browser_search_server,
             "language": self.language,
+            "relocateDeclined": self.relocate_declined,
             "namesLanguage": self.names_language,
         })
     }
@@ -346,6 +351,7 @@ impl Settings {
             .and_then(Value::as_str)
             .and_then(folio_i18n::Lang::from_code)
             .map(|l| l.code().to_string());
+        s.relocate_declined = v.get("relocateDeclined").and_then(Value::as_str).map(str::to_string).filter(|t| !t.is_empty());
         s.names_language = v
             .get("namesLanguage")
             .and_then(Value::as_str)

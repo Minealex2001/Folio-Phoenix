@@ -1,5 +1,6 @@
 # Signs Windows files with Authenticode (docs/FIRMA.md). The release workflow calls it for folio.exe, the
-# meeting worker and its DLLs, and Inno Setup calls it (sign tool "folio") for Setup and its uninstaller.
+# meeting worker and its DLLs, then for folio-setup.exe (before packing) and for the packed installer
+# (folio-setup.exe + payload). uninstall.exe is that same program, copied at install time.
 #   pwsh -NoProfile -File tools\windows\sign.ps1 <file> [<file> ...]
 # Which method depends on the secrets present (both absent: it says so and signs nothing, exit 0):
 #   - A certificate file: WINDOWS_CERT_PFX (the .pfx, base64) and WINDOWS_CERT_PASSWORD.

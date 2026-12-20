@@ -1833,3 +1833,26 @@ idiomas con ARB; con Fluent añadir otro es añadir una carpeta `locales/<códig
   Sin probar: Windows y macOS (solo CI), el resto de pantallas en inglés con datos reales, longitudes de texto en
   inglés en todos los diálogos, el trabajador de reuniones (no se compiló aquí).
 
+## Instalador propio en Windows y DMG con diseño en macOS (2026-12-20, maqueta aprobada e implementada)
+
+- Decidido por el dueño: en Windows, fuera Inno Setup; un instalador propio con la interfaz de Folio (`folio-setup`,
+  GPUI y `folio-ui`) que instala, actualiza en silencio para el actualizador y desinstala. En macOS, nada de instalador
+  propio: DMG con fondo y colocación propios, y «Mover a Aplicaciones» dentro de Folio en el primer arranque. Linux, igual.
+- Maqueta y detalle: `crates/ui/mockup/instalador/` (`index.html`, `NOTAS.md`). No se escribe código hasta que el dueño
+  la valide.
+
+**Implementado (2026-12-20, rama `claude/exciting-faraday-3mzfo2`; contrato en `docs/INSTALADOR.md`).** El dueño aprobó
+las tres maquetas («Me gustan todos»).
+
+- Escena compartida `folio_ui::guide`: paisaje, Quill en la colina, bocadillo y tarjeta. La mascota pasa a `folio_ui::mascot`.
+  El sol y la luna van entre el bocadillo y la tarjeta (`Landscape::sky_lane`). Probado en Linux bajo Xvfb.
+- Windows: `crates/setup` (`folio-setup`), que instala, actualiza, desinstala y retira la instalación de Inno.
+  - Acepta las opciones de Inno, así que se actualiza desde versiones ya instaladas.
+  - Lleva Folio pegado al final del `.exe` y lo encuentra aunque esté firmado.
+  - Flujo y pruebas con el sistema simulado (`FOLIO_SETUP_FAKE`) en Linux. La parte de Windows es «solo compila»
+    (enlaza con mingw). Lo prueba de verdad el paso «Check the installer» de `release.yml`.
+- macOS: DMG con dmgbuild y fondo dibujado por `folio-icons dmg-background` («sin probar»: lo hace la CI de macOS con
+  `[instalador-mac]`). «Mover a Aplicaciones» dentro de Folio: «solo compila».
+- Linux: «Añadir a las aplicaciones», probado bajo Xvfb en español. Inglés, «Ahora no» y «Ya hay uno» sin probar en la app.
+- Pendiente: pedir que se cierre una copia antigua abierta en Aplicaciones antes de cambiarla, y refrescar
+  `X-Folio-Version` del `.desktop` cuando el actualizador cambia el AppImage en su sitio.
