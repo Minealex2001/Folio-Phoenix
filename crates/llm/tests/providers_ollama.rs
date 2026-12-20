@@ -61,7 +61,7 @@ fn base_url_without_v1_works_too() {
 fn tool_call_and_the_way_back_with_tool_name() {
     let server = Server::start(vec![
         Reply::ndjson(&[
-            r#"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"buscar","arguments":{"consulta":"plan"}}}]},"done":false}"#,
+            r#"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"search","arguments":{"query":"plan"}}}]},"done":false}"#,
             r#"{"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":5,"eval_count":2}"#,
         ]),
         Reply::ndjson(&[r#"{"message":{"role":"assistant","content":"Listo"},"done":false}"#, DONE]),
@@ -73,10 +73,10 @@ fn tool_call_and_the_way_back_with_tool_name() {
     assert_eq!(done.tool_calls.len(), 1);
     let call = done.tool_calls[0].clone();
     assert!(call.id.starts_with("call_") && call.valid_json);
-    assert_eq!((call.name.as_str(), &call.arguments), ("buscar", &serde_json::json!({"consulta":"plan"})));
+    assert_eq!((call.name.as_str(), &call.arguments), ("search", &serde_json::json!({"query":"plan"})));
     let b0 = server.request(0).json();
     assert_eq!(b0["tools"][0]["type"], "function");
-    assert_eq!(b0["tools"][0]["function"]["name"], "buscar");
+    assert_eq!(b0["tools"][0]["function"]["name"], "search");
 
     req.messages.push(Message::assistant_calls("", vec![call.clone()]));
     req.messages.push(Message::tool_result(call.id.clone(), "{\"hits\":1}"));
@@ -84,9 +84,9 @@ fn tool_call_and_the_way_back_with_tool_name() {
     r.unwrap();
     assert_eq!(text, "Listo");
     let m = server.request(1).json()["messages"].clone();
-    assert_eq!(m[2]["tool_calls"][0]["function"]["name"], "buscar");
-    assert_eq!(m[2]["tool_calls"][0]["function"]["arguments"], serde_json::json!({"consulta":"plan"}));
-    assert_eq!(m[3], serde_json::json!({"role":"tool","tool_name":"buscar","content":"{\"hits\":1}"}));
+    assert_eq!(m[2]["tool_calls"][0]["function"]["name"], "search");
+    assert_eq!(m[2]["tool_calls"][0]["function"]["arguments"], serde_json::json!({"query":"plan"}));
+    assert_eq!(m[3], serde_json::json!({"role":"tool","tool_name":"search","content":"{\"hits\":1}"}));
 }
 
 #[test]

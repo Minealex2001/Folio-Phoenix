@@ -271,7 +271,7 @@ pub fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dy
     let provider = make_provider(setup, engine, &cancel, step)?;
     step(&tr!("quillset-backend-waiting"));
     let req = folio_llm::ChatRequest {
-        messages: vec![folio_llm::Message::system(tr!("quillset-backend-test-system")), folio_llm::Message::user(tr!("quillset-backend-test-user"))],
+        messages: vec![folio_llm::Message::system("Answer with a single word."), folio_llm::Message::user(tr!("quillset-backend-test-user"))],
         max_tokens: 16,
         temperature: 0.0,
         ..Default::default()

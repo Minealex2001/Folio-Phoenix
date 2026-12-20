@@ -53,7 +53,7 @@ impl SecureStore for Keyring {
         let key = Zeroizing::new(random_bytes::<32>());
         block_on(async {
             let k = keyring().await?;
-            k.create_item(&folio_i18n::tr!("data-security-quick-keyring-item"), &attrs(namespace(), reference), &key[..], true)
+            k.create_item(&folio_i18n::tr_name!("names-quick-unlock-keyring-item"), &attrs(namespace(), reference), &key[..], true)
                 .await
                 .map_err(fail)
         })?;

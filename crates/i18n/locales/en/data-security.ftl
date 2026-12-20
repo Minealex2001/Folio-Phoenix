@@ -8,7 +8,6 @@ data-security-strength-strong = Strong
 
 data-security-quick-none-why = This system has no secure store that Folio knows how to use.
 data-security-quick-keyring-error = The system keyring returned an error: { $error }
-data-security-quick-keyring-item = Folio: quick unlock for a notebook
 data-security-quick-mac-verify-failed = macOS couldn't verify that it's you: { $text }
 data-security-quick-mac-keychain-error = The macOS keychain returned an error: { $error }
 data-security-quick-hello-status = { $error } (status { $status })

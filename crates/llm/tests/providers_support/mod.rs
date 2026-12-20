@@ -210,16 +210,16 @@ pub fn request() -> ChatRequest {
     }
 }
 
-/// Two tools: `buscar` (one required string) and `listar` (no parameters).
+/// Two tools: `search` (one required string) and `list` (no parameters).
 pub fn tools() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
-            name: "buscar".into(),
+            name: "search".into(),
             description: "Busca en la libreta.".into(),
-            parameters: serde_json::json!({"type":"object","properties":{"consulta":{"type":"string","description":"Qué buscar"}},"required":["consulta"]}),
+            parameters: serde_json::json!({"type":"object","properties":{"query":{"type":"string","description":"What to search for"}},"required":["query"]}),
         },
         ToolSpec {
-            name: "listar".into(),
+            name: "list".into(),
             description: "Lista las páginas.".into(),
             parameters: serde_json::json!({"type":"object","properties":{}}),
         },

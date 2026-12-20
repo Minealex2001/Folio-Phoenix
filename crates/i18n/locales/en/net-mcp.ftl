@@ -66,5 +66,3 @@ net-mcp-page-ok-text = You can go back to Folio now. You can close this tab.
 net-mcp-page-failed-title = Sign-in didn’t complete
 net-mcp-page-failed-text = Go back to Folio to try again.
 net-mcp-page-other = This address is only used for signing in.
-net-mcp-denied-this-app = this app
-net-mcp-denied = The Folio user hasn’t allowed { $who } to use this notebook. Approve it in Folio and try again.

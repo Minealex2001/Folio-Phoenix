@@ -66,5 +66,3 @@ net-mcp-page-ok-text = Ya puedes volver a Folio. Esta pestaña se puede cerrar.
 net-mcp-page-failed-title = No se inició sesión
 net-mcp-page-failed-text = Vuelve a Folio para intentarlo de nuevo.
 net-mcp-page-other = Esta dirección solo sirve para iniciar sesión.
-net-mcp-denied-this-app = esta app
-net-mcp-denied = El usuario de Folio no ha permitido que { $who } use esta libreta. Apruébalo en Folio y vuelve a intentarlo.

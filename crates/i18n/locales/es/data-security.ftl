@@ -8,7 +8,6 @@ data-security-strength-strong = Fuerte
 
 data-security-quick-none-why = Este sistema no tiene un almacén seguro que Folio sepa usar.
 data-security-quick-keyring-error = El llavero del sistema respondió con un error: { $error }
-data-security-quick-keyring-item = Folio: desbloqueo rápido de una libreta
 data-security-quick-mac-verify-failed = macOS no pudo comprobar que eres tú: { $text }
 data-security-quick-mac-keychain-error = El llavero de macOS respondió con un error: { $error }
 data-security-quick-hello-status = { $error } (estado { $status })

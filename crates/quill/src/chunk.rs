@@ -151,24 +151,30 @@ pub fn day_es(day: i64) -> String {
 pub fn day_loc(day: i64) -> String {
     match folio_i18n::lang() {
         folio_i18n::Lang::Es => day_es(day),
-        folio_i18n::Lang::En => {
-            const WD: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-            const MO: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-            let (y, m, d) = civil_from_days(day);
-            format!("{}, {} {d}, {y}", WD[weekday(day) as usize % 7], MO[(m as usize).clamp(1, 12) - 1])
-        }
+        folio_i18n::Lang::En => day_en(day),
     }
+}
+
+const MONTHS_EN: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/// «Monday, December 14, 2026»: what the model reads (its instructions and the tools' results are English).
+pub fn day_en(day: i64) -> String {
+    const WD: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    let (y, m, d) = civil_from_days(day);
+    format!("{}, {} {d}, {y}", WD[weekday(day) as usize % 7], MONTHS_EN[(m as usize).clamp(1, 12) - 1])
+}
+
+/// «March 3, 2025»: a day without its weekday, for the model.
+pub fn date_en(day: i64) -> String {
+    let (y, m, d) = civil_from_days(day);
+    format!("{} {d}, {y}", MONTHS_EN[(m as usize).clamp(1, 12) - 1])
 }
 
 /// [`date_es`] in the interface language («March 3, 2025» in English).
 pub fn date_loc(day: i64) -> String {
     match folio_i18n::lang() {
         folio_i18n::Lang::Es => date_es(day),
-        folio_i18n::Lang::En => {
-            const MO: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-            let (y, m, d) = civil_from_days(day);
-            format!("{} {d}, {y}", MO[(m as usize).clamp(1, 12) - 1])
-        }
+        folio_i18n::Lang::En => date_en(day),
     }
 }
 

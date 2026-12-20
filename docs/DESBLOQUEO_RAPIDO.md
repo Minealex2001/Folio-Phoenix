@@ -47,7 +47,7 @@ ID que aparece solo al abrir la ventana enseña a aceptar avisos sin pensar.
 ## Windows: Windows Hello
 
 **Cómo.** `KeyCredentialManager.RequestCreateAsync` crea en el TPM (o en software si no hay TPM) un par
-de claves RSA de Hello llamado `<identidad>/desbloqueo-rapido/<referencia>`. Para obtener la clave de
+de claves RSA de Hello llamado `<identidad>/desbloqueo-rapido/<referencia>` (`<identidad>/quick-unlock/<referencia>` en una instalación en inglés). Para obtener la clave de
 envoltura, Folio pide a Hello que firme un reto fijo (`KeyCredential.RequestSignAsync`): Windows pide
 rostro, huella o PIN y firma con la clave privada, que nunca sale del TPM. La clave de envoltura es
 `SHA-256("folio-quick-unlock/hello-signature/v1" ‖ firma)`.
@@ -87,7 +87,7 @@ Estado: **solo compila** (CI de Windows). Nadie lo ha visto funcionar. Pasos par
 ## macOS: Touch ID o la contraseña del Mac
 
 **Cómo.** La clave de envoltura es un elemento «contraseña genérica» del llavero de inicio de sesión
-(servicio `<identidad> desbloqueo rápido`, cuenta = referencia), creado con la API SecItem. Antes de
+(servicio `<identidad> desbloqueo rápido`, o `<identidad> quick unlock` en una instalación en inglés; cuenta = referencia), creado con la API SecItem. Antes de
 crearlo y antes de leerlo, Folio pide `LAContext.evaluatePolicy(.deviceOwnerAuthentication)`: Touch ID
 (o un Apple Watch emparejado) y, si no hay o falla, la contraseña del Mac.
 

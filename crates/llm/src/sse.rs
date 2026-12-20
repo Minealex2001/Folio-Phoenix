@@ -723,11 +723,11 @@ mod tests {
 
     #[test]
     fn tool_call_arguments() {
-        let ok = tool_call("a".into(), "buscar".into(), "{\"q\":\"x\"}".into());
+        let ok = tool_call("a".into(), "search".into(), "{\"q\":\"x\"}".into());
         assert!(ok.valid_json && ok.arguments["q"] == "x");
-        let empty = tool_call("b".into(), "listar".into(), " ".into());
+        let empty = tool_call("b".into(), "list".into(), " ".into());
         assert!(empty.valid_json && empty.arguments == serde_json::json!({}));
-        let bad = tool_call("c".into(), "buscar".into(), "{\"q\": ".into());
+        let bad = tool_call("c".into(), "search".into(), "{\"q\": ".into());
         assert!(!bad.valid_json && bad.arguments.is_null() && bad.raw == "{\"q\": ");
         assert_eq!(arguments_text(&bad), "{}");
         assert_ne!(generated_call_id(), generated_call_id());

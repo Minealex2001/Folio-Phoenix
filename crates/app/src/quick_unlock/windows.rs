@@ -27,7 +27,7 @@ pub fn store() -> &'static dyn SecureStore {
 }
 
 fn name(reference: &str) -> HSTRING {
-    HSTRING::from(format!("{}/desbloqueo-rapido/{reference}", namespace()))
+    HSTRING::from(folio_i18n::tr_name!("names-quick-unlock-win", ns = namespace(), reference = reference))
 }
 
 fn os_error(e: windows::core::Error) -> QuickError {

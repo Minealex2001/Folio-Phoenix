@@ -32,7 +32,7 @@ pub struct AskOptions {
     /// rule 4 says it may use them and that Folio asks first ([`crate::prompt::agent_tools_rule`]).
     pub agent_tools: bool,
     /// With `agent_tools`: the agent also has Quill's own tools (served by Folio, [`crate::prompt::AGENT_SERVER`]), so
-    /// rule 4 is [`crate::prompt::agent_folio_rule`] and the sources carry their ids (`pagina=…`, `bloque=…`).
+    /// rule 4 is [`crate::prompt::agent_folio_rule`] and the sources carry their ids (`page=…`, `block=…`).
     pub agent_folio: bool,
     /// Let the provider search the web by itself in this turn (`ChatRequest::native_web_search`; Claude, the fake).
     pub native_web_search: bool,
@@ -210,7 +210,7 @@ pub fn postprocess(raw: &str, sources: &[Source]) -> (String, Vec<Citation>, boo
             let inner = &after[..e];
             // Digits, or a made-up marker for the profile («[perfil]», «[memoria]»), which is dropped.
             let word = inner.trim().to_lowercase();
-            let made_up = word.starts_with("perfil") || word.starts_with("memoria") || word == "recuerdo";
+            let made_up = word.starts_with("perfil") || word.starts_with("memoria") || word == "recuerdo" || word.starts_with("profile") || word == "memory";
             let ok = made_up || (!inner.trim().is_empty() && inner.chars().all(|c| c.is_ascii_digit() || c == ',' || c == ' ' || c == ';'));
             // `[2](url)` is a Markdown link, not a citation.
             let link = after[e + 1..].starts_with('(');
@@ -268,7 +268,7 @@ fn fold(s: &str) -> String {
 /// The answer says Quill's «no lo sé» (punctuation, case and accents aside).
 pub fn is_unknown(text: &str) -> bool {
     let t = fold(text);
-    [UNKNOWN.to_string(), crate::prompt::unknown(), folio_i18n::tr_in(folio_i18n::Lang::En, "quillcore-prompt-unknown", None)].iter().any(|raw| {
+    [UNKNOWN.to_string(), crate::prompt::unknown(), crate::prompt::UNKNOWN_EN.to_string()].iter().any(|raw| {
         let u = fold(raw);
         t == u || (t.starts_with(&u) && t.len() < u.len() + 40)
     })
@@ -393,14 +393,14 @@ mod tests {
         let a = answer_with_more(&p, "¿y?", &[], &[src(1)], 20_000, &opts, &|| vec![src(2)], &CancelToken::new(), &mut |_| {}).unwrap();
         assert_eq!(a.citations.iter().map(|c| c.n).collect::<Vec<_>>(), vec![1, 2]);
         let m = p.0.lock().unwrap().clone();
-        assert!(m[0].content.contains("folioquill-leer_pagina") && !m[0].content.contains("Solo puedes leer"));
-        assert!(m.last().unwrap().content.contains("pagina=\"p1\""), "{}", m.last().unwrap().content);
+        assert!(m[0].content.contains("folioquill-read_page") && !m[0].content.contains("You can only read"));
+        assert!(m.last().unwrap().content.contains("page=\"p1\""), "{}", m.last().unwrap().content);
         // without Folio's tools: no ids, rule 4 says it cannot change the notebook, a read it did not make is not cited
         let opts = AskOptions { agent_tools: true, ..AskOptions::default() };
         let a = answer_with(&p, "¿y?", &[], &[src(1)], 20_000, &opts, &CancelToken::new(), &mut |_| {}).unwrap();
         assert_eq!(a.citations.len(), 1);
         let m = p.0.lock().unwrap().clone();
-        assert!(m[0].content.contains("no puedes crear") && !m.last().unwrap().content.contains("pagina="));
+        assert!(m[0].content.contains("you cannot create") && !m.last().unwrap().content.contains("page="));
     }
 
     #[test]
@@ -412,6 +412,7 @@ mod tests {
         assert!(!postprocess("Sí, el lunes [1].", &[src(1)]).2);
         // «no lo sé» with an invented source number is still «no lo sé»
         assert!(postprocess("No lo sé: la libreta no lo dice. [4]", &[src(1)]).2);
+        assert!(is_unknown("I don't know: the notebook doesn't say."));
     }
 
     #[test]

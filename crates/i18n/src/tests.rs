@@ -197,7 +197,7 @@ fn workspace_sources() -> Vec<PathBuf> {
 fn used_ids(src: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     for (n, line) in src.lines().enumerate() {
-        for pat in ["tr!(\"", "tr_static!(\"", "i18n::tr(\"", "tr_static(\""] {
+        for pat in ["tr!(\"", "tr_static!(\"", "tr_name!(\"", "i18n::tr(\"", "tr_static(\""] {
             let mut rest = line;
             while let Some(i) = rest.find(pat) {
                 let after = &rest[i + pat.len()..];
@@ -232,4 +232,16 @@ fn every_id_used_in_the_code_exists() {
         }
     }
     assert!(missing.is_empty(), "{} id(s) used but not in the .ftl files:\n{}", missing.len(), missing.join("\n"));
+}
+
+#[test]
+fn names_follow_the_installation_not_the_interface() {
+    // Default (installations from before English existed): Spanish.
+    assert_eq!(crate::names_lang(), Lang::Es);
+    assert_eq!(crate::tr_name!("names-backups"), "Copias de seguridad");
+    assert_eq!(crate::tr_in(Lang::En, "names-backups", None), "Backups");
+    let mut args = crate::__FluentArgs::new();
+    args.set("version", crate::__arg("1.2.0"));
+    assert_eq!(crate::tr_in(Lang::En, "names-before-update", Some(&args)), "Before updating to 1.2.0");
+    assert_eq!(crate::tr_in(Lang::Es, "names-before-update", Some(&args)), "Antes de actualizar a 1.2.0");
 }

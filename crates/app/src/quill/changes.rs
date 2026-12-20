@@ -540,9 +540,12 @@ impl QuillHub {
                     })?;
                     let ctx = UndoCtx { snapshot_id: row.snapshot_id, appearance };
                     let o = if redo { actions::redo(s, &u, &ctx) } else { actions::undo(s, &u, &ctx) }.inspect_err(|e| {
-                        // the message is Spanish for the user and may name a page: its size only
+                        // the message may name a page: its size only
                         crate::diag::warn(if redo { "quill: could not redo a change" } else { "quill: could not undo a change" }, &[("change", id.into()), ("action", crate::diag::text(&row.action)), ("message_chars", e.chars().count().into())]);
-                    })?;
+                    })
+                    // the actions' errors are written in English (they also reach the model): the detail
+                    // only in an English interface, a translated line otherwise
+                    .map_err(|e| if folio_i18n::lang() == folio_i18n::Lang::En { e } else if redo { tr!("quillui-ctx-toast-redo-failed") } else { tr!("quillui-ctx-toast-undo-failed") })?;
                     if let UndoOutcome::Conflict { snapshot_id, .. } = &o {
                         // kept, so reopening the conversation explains it again with «Ver historial»
                         s.quill_change_set_conflict(id, *snapshot_id).map_err(|e| {

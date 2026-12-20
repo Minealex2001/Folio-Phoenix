@@ -290,9 +290,10 @@ fn approve(shared: &Shared, client: &ClientInfo) -> bool {
     ok
 }
 
+/// What the client (and its model) reads: in English, like every tool answer.
 fn denied_message(client: &ClientInfo) -> String {
-    let who = if client.name.is_empty() { folio_i18n::tr!("net-mcp-denied-this-app") } else { format!("«{}»", client.name) };
-    folio_i18n::tr!("net-mcp-denied", who = who.as_str())
+    let who = if client.name.is_empty() { "this app".to_string() } else { format!("\"{}\"", client.name) };
+    format!("The Folio user has not allowed {who} to use this notebook. Approve it in Folio and try again.")
 }
 
 fn tool_json(t: &ToolDescriptor, with_title: bool) -> Value {

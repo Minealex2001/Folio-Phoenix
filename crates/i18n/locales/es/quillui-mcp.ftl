@@ -1,20 +1,7 @@
 # Quill: interfaz.
 
-quillui-mcp-err-no-notebook = No hay ninguna libreta abierta en Folio. Pide al usuario que abra una y vuelve a intentarlo.
-quillui-mcp-err-locked = La libreta de Folio está bloqueada. Pide al usuario que la desbloquee en Folio y vuelve a intentarlo.
-quillui-mcp-err-timeout = El usuario no respondió en Folio en 2 minutos, así que no se hizo nada. Si hace falta, pídeselo de nuevo.
-quillui-mcp-err-client = El usuario no ha permitido a esta app usar Folio. Puede cambiarlo en Ajustes › Quill e IA › Conectar otras apps.
-quillui-mcp-err-memory = La memoria de Quill no se comparte con otras apps.
 quillui-mcp-nameless = app sin nombre
 quillui-mcp-token-save-failed = No se pudo guardar el token de acceso.
-quillui-mcp-no-open-page = El usuario no tiene ninguna página abierta ahora (está en Inicio, Tareas, Calendario o Reuniones).
-quillui-mcp-open-failed = No se pudo abrir la libreta.
-quillui-mcp-read-denied = El usuario no ha dejado a esta app leer «{ $title }».
-quillui-mcp-change-failed = No se pudo hacer el cambio: { $error }
-quillui-mcp-change-timeout = Folio no pudo hacer el cambio a tiempo. Vuelve a intentarlo.
-quillui-mcp-refused-once = El usuario no ha permitido este cambio ({ $action }). No lo repitas; dile qué querías hacer.
-quillui-mcp-refused = El usuario no permite a esta app «{ $action }» en Folio. No lo intentes; puede cambiarlo en Ajustes › Quill e IA › Conectar otras apps.
-quillui-mcp-no-tool = No existe la herramienta «{ $name }».
 quillui-mcp-new-token = Token nuevo. Copia otra vez la configuración en tus apps.
 quillui-mcp-ask-client = «{ $label }» quiere usar Folio.
 quillui-mcp-ask-read = «{ $client }» quiere leer una página.

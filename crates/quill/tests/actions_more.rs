@@ -90,7 +90,7 @@ fn read(s: &Store, name: &str, args: Value) -> folio_quill::agent::ToolOutcome {
 fn move_blocks_apply_undo_redo_and_conflict() {
     let (_d, mut s) = store();
     let (p, ids) = page(&mut s, None, "Orden", &[blk("paragraph", "A"), blk("paragraph", "B"), blk("paragraph", "C"), blk("paragraph", "D")]);
-    let (plan, a) = plan_apply(&mut s, tools::T_MOVER_BLOQUES, json!({"bloques": [ids[2]], "despues_de": "principio"}));
+    let (plan, a) = plan_apply(&mut s, tools::T_MOVE_BLOCKS, json!({"blocks": [ids[2]], "after": "start"}));
     assert_eq!(plan.action, Action::EditPage);
     assert_eq!(plan.summary, "Mover 1 bloque al principio de «Orden»");
     match &plan.preview {
@@ -109,7 +109,7 @@ fn move_blocks_apply_undo_redo_and_conflict() {
     assert_eq!(texts(&s, &p), ["paragraph:C", "paragraph:A", "paragraph:B", "paragraph:D"]);
 
     // several blocks after another one, in the order given
-    let (_, b) = plan_apply(&mut s, tools::T_MOVER_BLOQUES, json!({"bloques": [ids[0], ids[1]], "despues_de": ids[3]}));
+    let (_, b) = plan_apply(&mut s, tools::T_MOVE_BLOCKS, json!({"blocks": [ids[0], ids[1]], "after": ids[3]}));
     assert_eq!(texts(&s, &p), ["paragraph:C", "paragraph:D", "paragraph:A", "paragraph:B"]);
     done(actions::undo(&mut s, &b.undo, &uctx(&b)).unwrap());
     assert_eq!(texts(&s, &p), ["paragraph:C", "paragraph:A", "paragraph:B", "paragraph:D"]);
@@ -121,16 +121,16 @@ fn move_blocks_apply_undo_redo_and_conflict() {
     conflict(actions::undo(&mut s, &b.undo, &uctx(&b)).unwrap());
     assert_eq!(texts(&s, &p), before);
 
-    assert!(plan_err(&s, tools::T_MOVER_BLOQUES, json!({"bloques": [ids[0]], "despues_de": ids[0]})).contains("no puede ser uno de los bloques"));
-    assert!(plan_err(&s, tools::T_MOVER_BLOQUES, json!({"bloques": [], "despues_de": "final"})).contains("bloques"));
-    assert!(plan_err(&s, tools::T_MOVER_BLOQUES, json!({"bloques": [ids[0]], "despues_de": "arriba"})).contains("despues_de"));
+    assert!(plan_err(&s, tools::T_MOVE_BLOCKS, json!({"blocks": [ids[0]], "after": ids[0]})).contains("cannot be one of the blocks"));
+    assert!(plan_err(&s, tools::T_MOVE_BLOCKS, json!({"blocks": [], "after": "end"})).contains("blocks"));
+    assert!(plan_err(&s, tools::T_MOVE_BLOCKS, json!({"blocks": [ids[0]], "after": "above"})).contains("\"after\""));
 }
 
 #[test]
 fn block_kind_changes_and_undoes() {
     let (_d, mut s) = store();
     let (p, ids) = page(&mut s, None, "Tipos", &[blk("paragraph", "Objetivos"), blk("paragraph", "Llamar")]);
-    let (plan, a) = plan_apply(&mut s, tools::T_CAMBIAR_TIPO_BLOQUE, json!({"bloque": ids[0], "tipo": "titulo1"}));
+    let (plan, a) = plan_apply(&mut s, tools::T_SET_BLOCK_TYPE, json!({"block": ids[0], "type": "heading1"}));
     assert_eq!(plan.action, Action::EditPage);
     match &plan.preview {
         Preview::Blocks { changes, .. } => assert!(changes[0].after.as_deref().is_some_and(|a| a.ends_with("· Objetivos") && a != changes[0].before.as_deref().unwrap_or("")), "{changes:?}"),
@@ -143,12 +143,12 @@ fn block_kind_changes_and_undoes() {
     assert_eq!(texts(&s, &p)[0], "h1:Objetivos");
 
     // a checkbox starts unchecked
-    plan_apply(&mut s, tools::T_CAMBIAR_TIPO_BLOQUE, json!({"bloque": ids[1], "tipo": "casilla"}));
+    plan_apply(&mut s, tools::T_SET_BLOCK_TYPE, json!({"block": ids[1], "type": "checkbox"}));
     let b = s.load_blocks(&p).unwrap().into_iter().nth(1).unwrap();
     assert_eq!((b.kind.as_str(), b.checked), ("todo", Some(false)));
 
-    assert!(plan_err(&s, tools::T_CAMBIAR_TIPO_BLOQUE, json!({"bloque": ids[0], "tipo": "titulo1"})).contains("ya es"));
-    assert!(plan_err(&s, tools::T_CAMBIAR_TIPO_BLOQUE, json!({"bloque": ids[0], "tipo": "tabla"})).contains("Tipo desconocido"));
+    assert!(plan_err(&s, tools::T_SET_BLOCK_TYPE, json!({"block": ids[0], "type": "heading1"})).contains("already of that type"));
+    assert!(plan_err(&s, tools::T_SET_BLOCK_TYPE, json!({"block": ids[0], "type": "tabla"})).contains("Unknown type"));
 }
 
 // ------------------------------------------------------------------ pages
@@ -160,14 +160,14 @@ fn restore_page_from_the_trash() {
     let (child, _) = page(&mut s, Some(&parent), "Tareas del proyecto", &[]);
     s.trash_page(&parent).unwrap();
 
-    let r = read(&s, tools::T_LISTAR_PAPELERA, json!({}));
-    assert!(r.ok && r.content.contains(&format!("Proyecto (id: {parent})")) && r.content.contains("con 1 subpágina"), "{}", r.content);
+    let r = read(&s, tools::T_LIST_TRASH, json!({}));
+    assert!(r.ok && r.content.contains(&format!("Proyecto (id: {parent})")) && r.content.contains("with 1 subpage"), "{}", r.content);
     assert!(!r.content.contains("Tareas del proyecto (id:"), "only what was trashed by itself");
 
     // a page that went with its parent: restore the parent
-    assert!(plan_err(&s, tools::T_RESTAURAR_PAGINA, json!({"pagina": child})).contains("Proyecto"));
+    assert!(plan_err(&s, tools::T_RESTORE_PAGE, json!({"page": child})).contains("Proyecto"));
 
-    let (plan, a) = plan_apply(&mut s, tools::T_RESTAURAR_PAGINA, json!({"pagina": parent}));
+    let (plan, a) = plan_apply(&mut s, tools::T_RESTORE_PAGE, json!({"page": parent}));
     assert_eq!(plan.action, Action::Trash);
     assert!(matches!(&plan.preview, Preview::Move { from, .. } if from == &vec!["Papelera".to_string()]));
     assert!(a.tree_changed);
@@ -176,15 +176,15 @@ fn restore_page_from_the_trash() {
     assert!(s.quill_page_info(&parent).unwrap().unwrap().trashed);
     done(actions::redo(&mut s, &a.undo, &uctx(&a)).unwrap());
     assert!(!s.quill_page_info(&parent).unwrap().unwrap().trashed);
-    assert!(plan_err(&s, tools::T_RESTAURAR_PAGINA, json!({"pagina": parent})).contains("no está en la papelera"));
-    assert!(read(&s, tools::T_LISTAR_PAPELERA, json!({})).content.contains("vacía"));
+    assert!(plan_err(&s, tools::T_RESTORE_PAGE, json!({"page": parent})).contains("not in the Trash"));
+    assert!(read(&s, tools::T_LIST_TRASH, json!({})).content.contains("empty"));
 }
 
 #[test]
 fn page_header_fields() {
     let (_d, mut s) = store();
     let (p, _) = page(&mut s, None, "Viaje", &[]);
-    let (plan, a) = plan_apply(&mut s, tools::T_CAMBIAR_PROPIEDADES, json!({"pagina": "Viaje", "descripcion": "Lisboa en marzo", "anadir_etiquetas": ["viajes", "2027"], "ancho_completo": true}));
+    let (plan, a) = plan_apply(&mut s, tools::T_SET_PAGE_PROPERTIES, json!({"page": "Viaje", "description": "Lisboa en marzo", "add_tags": ["viajes", "2027"], "full_width": true}));
     assert_eq!(plan.action, Action::OrganizePages);
     match &plan.preview {
         Preview::Icon { after: Some(after), .. } => assert!(after.contains("Descripción: Lisboa en marzo") && after.contains("Etiquetas: viajes, 2027"), "{after}"),
@@ -201,11 +201,11 @@ fn page_header_fields() {
     done(actions::redo(&mut s, &a.undo, &uctx(&a)).unwrap());
 
     // removing a tag (any case) and nothing to do
-    plan_apply(&mut s, tools::T_CAMBIAR_PROPIEDADES, json!({"pagina": p, "quitar_etiquetas": ["VIAJES"]}));
+    plan_apply(&mut s, tools::T_SET_PAGE_PROPERTIES, json!({"page": p, "remove_tags": ["VIAJES"]}));
     assert_eq!(s.page_meta(&p).unwrap().unwrap().extra.get("tags"), Some(&json!(["2027"])));
-    assert!(plan_err(&s, tools::T_CAMBIAR_PROPIEDADES, json!({"pagina": p, "descripcion": "Lisboa en marzo"})).contains("ya está así"));
-    assert!(plan_err(&s, tools::T_CAMBIAR_PROPIEDADES, json!({"pagina": p})).contains("No has dicho"));
-    assert!(plan_err(&s, tools::T_CAMBIAR_PROPIEDADES, json!({"pagina": p, "propiedades": [{"nombre": "Estado", "valor": "Hecho"}]})).contains("no tiene"));
+    assert!(plan_err(&s, tools::T_SET_PAGE_PROPERTIES, json!({"page": p, "description": "Lisboa en marzo"})).contains("already like that"));
+    assert!(plan_err(&s, tools::T_SET_PAGE_PROPERTIES, json!({"page": p})).contains("You did not say"));
+    assert!(plan_err(&s, tools::T_SET_PAGE_PROPERTIES, json!({"page": p, "properties": [{"name": "Estado", "value": "Hecho"}]})).contains("has no propert"));
 
     // the user edits the description afterwards: undo refuses
     s.set_page_field(&p, "description", Some(json!("Oporto"))).unwrap();
@@ -220,10 +220,10 @@ fn restore_a_version_and_read_the_history() {
     let v = s.create_snapshot(&p, SnapshotReason::Manual, Some("Antes de revisar")).unwrap();
     s.update_block_text(&p, &ids[0], "Versión dos").unwrap();
 
-    let r = read(&s, tools::T_HISTORIAL_PAGINA, json!({"pagina": "Acta"}));
-    assert!(r.ok && r.content.contains(&format!("versión {}", v.id)) && r.content.contains("guardada a mano") && r.content.contains("«Antes de revisar»"), "{}", r.content);
+    let r = read(&s, tools::T_PAGE_HISTORY, json!({"page": "Acta"}));
+    assert!(r.ok && r.content.contains(&format!("version {}", v.id)) && r.content.contains("saved by hand") && r.content.contains("\"Antes de revisar\""), "{}", r.content);
 
-    let (plan, a) = plan_apply(&mut s, tools::T_RESTAURAR_VERSION, json!({"version": v.id}));
+    let (plan, a) = plan_apply(&mut s, tools::T_RESTORE_VERSION, json!({"version": v.id}));
     assert_eq!(plan.action, Action::EditPage);
     match &plan.preview {
         Preview::Blocks { changes, .. } => {
@@ -242,7 +242,7 @@ fn restore_a_version_and_read_the_history() {
     s.update_block_text(&p, &id, "Versión tres").unwrap();
     conflict(actions::undo(&mut s, &a.undo, &uctx(&a)).unwrap());
     assert_eq!(texts(&s, &p), ["paragraph:Versión tres"]);
-    assert!(plan_err(&s, tools::T_RESTAURAR_VERSION, json!({"version": 99999})).len() > 3);
+    assert!(plan_err(&s, tools::T_RESTORE_VERSION, json!({"version": 99999})).len() > 3);
 }
 
 #[test]
@@ -254,9 +254,9 @@ fn links_and_calendars_reads_and_hidden_pages() {
     let first = s.load_blocks(&a).unwrap()[0].id.clone();
     s.update_block_text(&a, &first, &a_link).unwrap();
 
-    let r = read(&s, tools::T_ENLACES_PAGINA, json!({"pagina": b}));
+    let r = read(&s, tools::T_PAGE_LINKS, json!({"page": b}));
     assert!(r.ok && r.content.contains(&format!("Índice (id: {a})")), "{}", r.content);
-    let r = read(&s, tools::T_ENLACES_PAGINA, json!({"pagina": a}));
+    let r = read(&s, tools::T_PAGE_LINKS, json!({"page": a}));
     assert!(r.content.contains(&format!("Ideas (id: {b})")), "{}", r.content);
     assert!(!r.content.contains("Mira"), "no block text");
 
@@ -275,8 +275,8 @@ fn links_and_calendars_reads_and_hidden_pages() {
         sort: 0,
     })
     .unwrap();
-    let r = read(&s, tools::T_LISTAR_CALENDARIOS, json!({}));
-    assert!(r.content.contains("Trabajo (id: cal_trabajo)") && r.content.contains("Equipo (id: src1) · cuenta CalDAV"), "{}", r.content);
+    let r = read(&s, tools::T_LIST_CALENDARS, json!({}));
+    assert!(r.content.contains("Trabajo (id: cal_trabajo)") && r.content.contains("Equipo (id: src1) · CalDAV account"), "{}", r.content);
 
     // an MCP client limited to some pages reads neither the links nor the history of others
     let cancel = CancelToken::new();
@@ -284,10 +284,10 @@ fn links_and_calendars_reads_and_hidden_pages() {
     let f = move |p: &str| p == allowed;
     let mut c = ReadCtx::new(0, &cancel);
     c.can_read = Some(&f);
-    assert!(!run_read(&s, &call(tools::T_ENLACES_PAGINA, json!({"pagina": b})), &c).ok);
-    assert!(!run_read(&s, &call(tools::T_HISTORIAL_PAGINA, json!({"pagina": b})), &c).ok);
-    assert!(run_read(&s, &call(tools::T_HISTORIAL_PAGINA, json!({"pagina": a})), &c).ok);
-    assert_eq!(folio_quill::read_tools::pages_targeted(&s, &call(tools::T_HISTORIAL_PAGINA, json!({"pagina": "Ideas"}))), vec![b]);
+    assert!(!run_read(&s, &call(tools::T_PAGE_LINKS, json!({"page": b})), &c).ok);
+    assert!(!run_read(&s, &call(tools::T_PAGE_HISTORY, json!({"page": b})), &c).ok);
+    assert!(run_read(&s, &call(tools::T_PAGE_HISTORY, json!({"page": a})), &c).ok);
+    assert_eq!(folio_quill::read_tools::pages_targeted(&s, &call(tools::T_PAGE_HISTORY, json!({"page": "Ideas"}))), vec![b]);
 }
 
 // ------------------------------------------------------------------ calendar
@@ -296,12 +296,12 @@ fn links_and_calendars_reads_and_hidden_pages() {
 fn events_create_edit_delete_with_undo() {
     let (_d, mut s) = store();
     s.cal_ensure_defaults().unwrap();
-    let (plan, a) = plan_apply(&mut s, tools::T_CREAR_EVENTO, json!({"titulo": "Dentista", "fecha": "2026-12-16", "hora_inicio": "09:00", "hora_fin": "10:30", "calendario": "trabajo", "lugar": "Centro"}));
+    let (plan, a) = plan_apply(&mut s, tools::T_CREATE_EVENT, json!({"title": "Dentista", "date": "2026-12-16", "start_time": "09:00", "end_time": "10:30", "calendar": "trabajo", "location": "Centro"}));
     assert_eq!(plan.action, Action::Calendar);
     assert_eq!(plan.summary, "Crear el evento «Dentista» en «Trabajo»");
     assert!(a.page_id.is_none() && !a.tree_changed);
     let v: Value = serde_json::from_str(&a.for_model).unwrap();
-    let id = v["eventos"][0].as_str().unwrap().to_string();
+    let id = v["events"][0].as_str().unwrap().to_string();
     let ev = s.cal_get_event(&id).unwrap().unwrap();
     let day = days_from_civil(2026, 12, 16);
     assert_eq!(ev.calendar_id, "cal_trabajo");
@@ -314,7 +314,7 @@ fn events_create_edit_delete_with_undo() {
     assert!(s.cal_get_event(&id).unwrap().is_some());
 
     // edit: the title and the hour (the length stays)
-    let (_, e) = plan_apply(&mut s, tools::T_EDITAR_EVENTO, json!({"evento": id, "titulo": "Dentista (revisión)", "hora_inicio": "11:00"}));
+    let (_, e) = plan_apply(&mut s, tools::T_EDIT_EVENT, json!({"event": id, "title": "Dentista (revisión)", "start_time": "11:00"}));
     let ev = s.cal_get_event(&id).unwrap().unwrap();
     assert_eq!(ev.data.title, "Dentista (revisión)");
     assert_eq!(ev.data.start, When::Floating(Wall::new(day, 11 * 60)));
@@ -330,23 +330,23 @@ fn events_create_edit_delete_with_undo() {
     assert_eq!(s.cal_get_event(&id).unwrap().unwrap().data.title, "Otra cosa");
 
     // delete, and undo brings it back as it was
-    let (plan, d) = plan_apply(&mut s, tools::T_BORRAR_EVENTO, json!({"evento": id}));
+    let (plan, d) = plan_apply(&mut s, tools::T_DELETE_EVENT, json!({"event": id}));
     assert!(matches!(&plan.preview, Preview::Icon { after: Some(x), .. } if x == "Borrado"));
     assert!(s.cal_get_event(&id).unwrap().is_none());
     done(actions::undo(&mut s, &d.undo, &uctx(&d)).unwrap());
     assert_eq!(s.cal_get_event(&id).unwrap(), Some(mine));
 
     // all-day event over several days
-    let (_, a2) = plan_apply(&mut s, tools::T_CREAR_EVENTO, json!({"titulo": "Congreso", "fecha": "2026-12-20", "fecha_fin": "2026-12-22"}));
+    let (_, a2) = plan_apply(&mut s, tools::T_CREATE_EVENT, json!({"title": "Congreso", "date": "2026-12-20", "end_date": "2026-12-22"}));
     let v: Value = serde_json::from_str(&a2.for_model).unwrap();
-    let ev = s.cal_get_event(v["eventos"][0].as_str().unwrap()).unwrap().unwrap();
+    let ev = s.cal_get_event(v["events"][0].as_str().unwrap()).unwrap().unwrap();
     assert_eq!(ev.data.start, When::Date(days_from_civil(2026, 12, 20)));
     assert_eq!(ev.calendar_id, "cal_personal", "the first visible calendar by default");
 
-    assert!(plan_err(&s, tools::T_CREAR_EVENTO, json!({"fecha": "2026-12-16"})).contains("titulo"));
-    assert!(plan_err(&s, tools::T_CREAR_EVENTO, json!({"titulo": "x", "fecha": "2026-12-16", "hora_inicio": "10:00", "hora_fin": "09:00"})).contains("después"));
-    assert!(plan_err(&s, tools::T_CREAR_EVENTO, json!({"titulo": "x", "fecha": "mañana"})).contains("AAAA-MM-DD"));
-    assert!(plan_err(&s, tools::T_EDITAR_EVENTO, json!({"evento": "no-existe", "titulo": "x"})).contains("No existe"));
+    assert!(plan_err(&s, tools::T_CREATE_EVENT, json!({"date": "2026-12-16"})).contains("title"));
+    assert!(plan_err(&s, tools::T_CREATE_EVENT, json!({"title": "x", "date": "2026-12-16", "start_time": "10:00", "end_time": "09:00"})).contains("after"));
+    assert!(plan_err(&s, tools::T_CREATE_EVENT, json!({"title": "x", "date": "mañana"})).contains("YYYY-MM-DD"));
+    assert!(plan_err(&s, tools::T_EDIT_EVENT, json!({"event": "no-existe", "title": "x"})).contains("does not exist"));
 }
 
 #[test]
@@ -359,12 +359,12 @@ fn recurring_events_need_a_scope() {
     let ev = OwnEvent { id: "ev_semana".into(), calendar_id: "cal_trabajo".into(), data };
     s.cal_put_event(&ev).unwrap();
 
-    assert!(plan_err(&s, tools::T_EDITAR_EVENTO, json!({"evento": ev.id, "titulo": "x"})).contains("alcance"));
-    assert!(plan_err(&s, tools::T_BORRAR_EVENTO, json!({"evento": ev.id, "alcance": "solo_esta"})).contains("repeticion"));
-    assert!(plan_err(&s, tools::T_BORRAR_EVENTO, json!({"evento": ev.id, "alcance": "solo_esta", "repeticion": "2026-12-24"})).contains("no se repite"));
+    assert!(plan_err(&s, tools::T_EDIT_EVENT, json!({"event": ev.id, "title": "x"})).contains("scope"));
+    assert!(plan_err(&s, tools::T_DELETE_EVENT, json!({"event": ev.id, "scope": "this_one"})).contains("occurrence"));
+    assert!(plan_err(&s, tools::T_DELETE_EVENT, json!({"event": ev.id, "scope": "this_one", "occurrence": "2026-12-24"})).contains("does not repeat"));
 
     // only one occurrence: the series stays, without that day
-    let (plan, d) = plan_apply(&mut s, tools::T_BORRAR_EVENTO, json!({"evento": ev.id, "alcance": "solo_esta", "repeticion": "2026-12-23"}));
+    let (plan, d) = plan_apply(&mut s, tools::T_DELETE_EVENT, json!({"event": ev.id, "scope": "this_one", "occurrence": "2026-12-23"}));
     assert!(plan.summary.ends_with("(solo esa vez)"), "{}", plan.summary);
     let now = s.cal_get_event(&ev.id).unwrap().expect("the series is still there");
     assert_ne!(now, ev);
@@ -372,15 +372,15 @@ fn recurring_events_need_a_scope() {
     assert_eq!(s.cal_get_event(&ev.id).unwrap(), Some(ev.clone()));
 
     // the whole series
-    let (_, e) = plan_apply(&mut s, tools::T_EDITAR_EVENTO, json!({"evento": ev.id, "alcance": "serie", "titulo": "Reunión del equipo"}));
+    let (_, e) = plan_apply(&mut s, tools::T_EDIT_EVENT, json!({"event": ev.id, "scope": "series", "title": "Reunión del equipo"}));
     assert_eq!(s.cal_get_event(&ev.id).unwrap().unwrap().data.title, "Reunión del equipo");
     done(actions::undo(&mut s, &e.undo, &uctx(&e)).unwrap());
     assert_eq!(s.cal_get_event(&ev.id).unwrap(), Some(ev));
 
     // created repeating
-    let (_, c) = plan_apply(&mut s, tools::T_CREAR_EVENTO, json!({"titulo": "Gimnasio", "fecha": "2026-12-14", "hora_inicio": "19:00", "repetir": "laborables"}));
+    let (_, c) = plan_apply(&mut s, tools::T_CREATE_EVENT, json!({"title": "Gimnasio", "date": "2026-12-14", "start_time": "19:00", "repeat": "weekdays"}));
     let v: Value = serde_json::from_str(&c.for_model).unwrap();
-    assert!(s.cal_get_event(v["eventos"][0].as_str().unwrap()).unwrap().unwrap().data.rrule.is_some());
+    assert!(s.cal_get_event(v["events"][0].as_str().unwrap()).unwrap().unwrap().data.rrule.is_some());
 }
 
 #[test]
@@ -401,8 +401,8 @@ fn account_calendars_are_refused() {
         sort: 0,
     })
     .unwrap();
-    let e = plan_err(&s, tools::T_CREAR_EVENTO, json!({"titulo": "x", "fecha": "2026-12-16", "calendario": "Equipo"}));
-    assert!(e.contains("cuenta"), "{e}");
-    let e = plan_err(&s, tools::T_CREAR_EVENTO, json!({"titulo": "x", "fecha": "2026-12-16", "calendario": "No existe"}));
-    assert!(e.contains("listar_calendarios"), "{e}");
+    let e = plan_err(&s, tools::T_CREATE_EVENT, json!({"title": "x", "date": "2026-12-16", "calendar": "Equipo"}));
+    assert!(e.contains("account"), "{e}");
+    let e = plan_err(&s, tools::T_CREATE_EVENT, json!({"title": "x", "date": "2026-12-16", "calendar": "No existe"}));
+    assert!(e.contains("list_calendars"), "{e}");
 }
