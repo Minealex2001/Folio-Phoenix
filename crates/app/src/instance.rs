@@ -257,7 +257,7 @@ pub fn quit_answer_code() -> u8 {
 
 /// Queue the command for the UI thread and wait for its answer (`Some(true)` closing, `Some(false)`
 /// refused, `None` no answer in time).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(unix)]
 fn request_quit(wait: Duration) -> Option<bool> {
     begin_quit_request();
     crate::tray::post(crate::tray::Cmd::QuitIfIdle);

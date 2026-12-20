@@ -285,7 +285,7 @@ mod tests {
         let name = icon_name();
         let id = super::super::super::file_assoc::linux::desktop_id(&super::super::super::file_assoc::prog_id());
         let text = std::fs::read_to_string(root.join("share/applications").join(&id)).unwrap();
-        assert!(text.contains("Comment[es]=") && text.contains(&dest.display().to_string()));
+        assert!(text.contains("Comment[es]=") && text.contains(&super::super::super::file_assoc::linux::exec(&dest)));
         for n in ICON_SIZES {
             let p = root.join(format!("share/icons/hicolor/{n}x{n}/apps/{name}.png"));
             let b = std::fs::read(&p).unwrap();
