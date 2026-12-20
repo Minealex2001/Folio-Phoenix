@@ -443,6 +443,10 @@ quillset-set-index-paused = { $count ->
     [one] { $count } fragmento. En pausa mientras se graba una reunión.
     *[other] { $count } fragmentos. En pausa mientras se graba una reunión.
     }
+quillset-set-index-pc-paused = { $count ->
+    [one] { $count } fragmento. El significado espera: el equipo está ocupado con otro programa.
+    *[other] { $count } fragmentos. El significado espera: el equipo está ocupado con otro programa.
+    }
 quillset-set-index-pending = { $count ->
     [one] { $count } fragmento · faltan { $pending } elementos por leer.
     *[other] { $count } fragmentos · faltan { $pending } elementos por leer.

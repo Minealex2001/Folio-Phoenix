@@ -12,8 +12,10 @@
 //!   present) and whose page has been quiet for 2 minutes (the speakers may still be relabelled after stopping).
 //!
 //! Only sources edited in the last three days are looked at, so switching memory on in an old notebook does
-//! not send years of notes to a model at once. Nothing runs while a meeting records, with Quill off, or without
-//! a model. Per-source switches live in Quill's preferences ([`MemoryPrefs`]); with a cloud provider, notes and
+//! not send years of notes to a model at once. Nothing runs while a meeting records, with Quill off, without
+//! a model, or while the computer is busy with something else (`crate::pc_load`: a game, a render, a program at full
+//! screen…): then the pass in progress is cancelled (it is repeated later), Folio's engine lets go of the graphics
+//! card, and learning goes on once the computer has been calm for a while. Per-source switches live in Quill's preferences ([`MemoryPrefs`]); with a cloud provider, notes and
 //! meetings stay off until the user accepts that their text goes to that provider (accepted per provider).
 //!
 //! Nothing with notebook text is logged: only counts, sizes, ids and source kinds. The log says why a look learnt
@@ -21,7 +23,8 @@
 //!
 //! Debug-only test hook: `FOLIO_QUILL_LEARN_FAST=1` shortens the waits to seconds (chat 5 s, note 10 s,
 //! meeting 2 s, a look every 2 s). With `FOLIO_QUILL_FAKE` the model is a deterministic stand-in
-//! ([`FakeExtractor`]) that turns each sentence of the text into a memory.
+//! ([`FakeExtractor`]) that turns each sentence of the text into a memory; `FOLIO_QUILL_FAKE_LEARN_MS` sets how long
+//! each of its answers takes (300 ms by default; cancelling cuts it short).
 
 use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
@@ -372,7 +375,12 @@ impl ChatProvider for FakeExtractor {
         "fake"
     }
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
-        std::thread::sleep(Duration::from_millis(300));
+        // `FOLIO_QUILL_FAKE_LEARN_MS` (debug): a slower pass, to see «aprendiendo» and cancel one halfway.
+        let ms = super::service::debug_env("FOLIO_QUILL_FAKE_LEARN_MS").and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(300);
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) && !cancel.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         if cancel.is_cancelled() {
             return Err(LlmError::cancelled());
         }
@@ -440,6 +448,8 @@ pub struct Learnt {
 enum LearnMsg {
     Busy(bool),
     Learnt(Learnt),
+    /// The computer became busy with something else, or calm again (`crate::pc_load`).
+    Pc(Option<crate::pc_load::Busy>),
 }
 
 #[derive(Default)]
@@ -455,6 +465,10 @@ struct SharedState {
 struct Shared {
     stop: AtomicBool,
     recording: AtomicBool,
+    /// The computer is busy with something else (`crate::pc_load`).
+    pc_busy: AtomicBool,
+    /// The watcher gave its first verdict: until then nothing is learnt (a game may already be running).
+    pc_known: AtomicBool,
     state: Mutex<SharedState>,
 }
 
@@ -487,6 +501,12 @@ pub struct Learner {
     db: Option<PathBuf>,
     shared: Option<Arc<Shared>>,
     task: Option<Task<()>>,
+    /// Watches how busy the computer is while the learner lives.
+    pc_watch: Option<crate::pc_load::Watcher>,
+    /// The computer is busy with something else: learning (and the index's vectors) wait. The memory screen says so.
+    pub pc_busy: Option<crate::pc_load::Busy>,
+    /// The watcher gave its first verdict.
+    pub pc_known: bool,
     /// Learning right now (Ajustes and the memory screen say so).
     pub busy: bool,
     /// Per conversation, what was learnt from it in this session.
@@ -503,8 +523,17 @@ impl Learner {
             s.cancel_running();
         }
         self.task = None;
+        self.pc_watch = None;
+        self.pc_busy = None;
+        self.pc_known = false;
         self.db = None;
         self.busy = false;
+    }
+
+    /// Heavy background work (the index's vectors) waits: the computer is busy, or its first reading is still to
+    /// come. `false` while the learner does not run (Quill off: the index then makes no vectors anyway).
+    pub fn pc_hold(&self) -> bool {
+        self.shared.is_some() && (!self.pc_known || self.pc_busy.is_some())
     }
 
     /// The notice of a conversation, if Quill learnt from it.
@@ -528,15 +557,20 @@ impl QuillHub {
             self.learner.stop();
             self.learner.notices.clear();
             self.learner.elsewhere = None;
+            self.pc_pause_index(false);
             return;
         };
         if self.learner.db.as_ref() != Some(&nb.db) {
             self.learner.stop();
             self.learner.notices.clear();
             self.learner.elsewhere = None;
-            let shared = Arc::new(Shared { stop: AtomicBool::new(false), recording: AtomicBool::new(self.recording), state: Mutex::new(SharedState::default()) });
+            let shared = Arc::new(Shared { stop: AtomicBool::new(false), recording: AtomicBool::new(self.recording), pc_busy: AtomicBool::new(false), pc_known: AtomicBool::new(false), state: Mutex::new(SharedState::default()) });
             let (tx, mut rx) = unbounded::<LearnMsg>();
             let engine = self.engine.handle();
+            let (eng_w, tx_w) = (engine.clone(), tx.clone());
+            self.learner.pc_watch = Some(crate::pc_load::Watcher::start(Arc::new(move || eng_w.working()), move |b| {
+                let _ = tx_w.unbounded_send(LearnMsg::Pc(b));
+            }));
             let (s2, db, writer) = (shared.clone(), nb.db.clone(), nb.writer.clone());
             std::thread::Builder::new().name("folio-quill-learn".into()).spawn(move || learn_loop(db, writer, engine, s2, tx)).ok();
             let task = cx.spawn(async move |this, cx| {
@@ -549,6 +583,8 @@ impl QuillHub {
             self.learner.db = Some(nb.db.clone());
             self.learner.shared = Some(shared);
             self.learner.task = Some(task);
+            // The index's vectors wait for the first reading too.
+            self.pc_pause_index(true);
         }
         if let Some(s) = &self.learner.shared {
             let was = s.recording.swap(self.recording, Ordering::SeqCst);
@@ -590,7 +626,30 @@ impl QuillHub {
 
     fn on_learn_msg(&mut self, msg: LearnMsg, cx: &mut Context<Self>) {
         match msg {
-            LearnMsg::Busy(b) => self.learner.busy = b,
+            LearnMsg::Busy(b) => {
+                if self.learner.busy != b {
+                    self.learner.busy = b;
+                    cx.emit(super::service::QuillEvent::LearnStatus);
+                }
+            }
+            LearnMsg::Pc(b) => {
+                self.learner.pc_busy = b;
+                self.learner.pc_known = true;
+                cx.emit(super::service::QuillEvent::LearnStatus);
+                if let Some(s) = &self.learner.shared {
+                    s.pc_busy.store(b.is_some(), Ordering::SeqCst);
+                    s.pc_known.store(true, Ordering::SeqCst);
+                    if b.is_some() {
+                        s.cancel_running();
+                    }
+                }
+                self.pc_pause_index(b.is_some());
+                if b.is_some() {
+                    // Give the graphics card's memory back to the other program.
+                    let h = self.engine.handle();
+                    std::thread::Builder::new().name("folio-quill-yield".into()).spawn(move || h.unload_when_idle()).ok();
+                }
+            }
             LearnMsg::Learnt(l) => {
                 let n = l.report.learnt();
                 crate::diag::info(
@@ -731,6 +790,14 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             crate::diag::debug("quill: memory: not learning now, a meeting is recording", &[]);
             continue;
         }
+        if !shared.pc_known.load(Ordering::SeqCst) {
+            crate::diag::debug("quill: memory: waiting for the first reading of how busy the computer is", &[]);
+            continue;
+        }
+        if shared.pc_busy.load(Ordering::SeqCst) {
+            crate::diag::debug("quill: memory: not learning now, the computer is busy with something else", &[]);
+            continue;
+        }
         let Some(cfg) = cfg else {
             crate::diag::debug("quill: memory: not learning, no configuration", &[("reason", crate::diag::text(shared.lock().why_off))]);
             continue;
@@ -789,7 +856,7 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
         }
         let mut provider: Option<Box<dyn ChatProvider>> = None;
         for c in due.into_iter().take(MAX_PER_LOOK) {
-            if shared.stop.load(Ordering::SeqCst) || shared.recording.load(Ordering::SeqCst) {
+            if shared.stop.load(Ordering::SeqCst) || shared.recording.load(Ordering::SeqCst) || shared.pc_busy.load(Ordering::SeqCst) {
                 break;
             }
             // The switches may have changed while the previous source was learnt.

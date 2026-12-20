@@ -378,7 +378,8 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   `FOLIO_TEST_DOCS=1` (pruebas de `folio-llm` contra las páginas oficiales de contexto y precios),
   `FOLIO_QUILL_FAKE_MODELS` (un guion por pregunta; guiones `fake-tool:<nombre>[:<json>]|…`, `fake-tool-badjson:`,
   `fake-tool-loop:`, `fake-notools`, `fake-error-tools`), `FOLIO_QUILL_FAKE_TAINT`, `FOLIO_QUILL_FAKE_CONTEXT=<tokens>` (contexto del modelo falso, para llegar a la compactación en pocas preguntas), `FOLIO_QUILL_LEARN_FAST=1`
-  (aprender en segundos), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
+  (aprender en segundos), `FOLIO_QUILL_FAKE_LEARN_MS` (lo que tarda cada pasada del aprendizaje falso), `FOLIO_TEST_PC_BUSY=<fichero>` (debug: el equipo cuenta como ocupado mientras exista el fichero y la memoria de Quill
+  se pausa; `pc_load.rs`), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
   servidor de imitación), `FOLIO_TEST_NO_KEYRING=1`, `FOLIO_TEST_PASTE_TEXT=<fichero>`, `FOLIO_TEST_AREA_DRAFT`,
   `FOLIO_TEST_OEMBED=http://127.0.0.1:<puerto>` (solo debug: las consultas oEmbed de la vista previa de `embed`/`spotify` van a `/youtube`, `/vimeo` y `/spotify` de un servidor local; ver `embed_preview.rs`),
   `FOLIO_TEST_ONENOTE_DIR=<carpeta>` (muestras públicas de OneNote para `onenote_samples_from_env`), `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),

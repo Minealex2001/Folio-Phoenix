@@ -68,6 +68,17 @@ struct Inner {
     /// Chat providers alive (a question being answered, learning, a summary): while any is, a new context level waits
     /// for the next load so nothing in progress is cut (llama-server restarts to change `-c`).
     in_use: Arc<std::sync::atomic::AtomicUsize>,
+    /// Other work on the engine right now (the index computing vectors): see [`EngineHandle::working`].
+    other_work: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Held while some work runs on the engine outside a chat provider (the index's vectors).
+pub struct WorkGuard(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for WorkGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Shared with Quill's threads. Cheap to clone.
@@ -196,6 +207,39 @@ impl EngineHandle {
                 e.touch(Slot::Chat);
             }
         }
+    }
+
+    /// Something computes on Folio's engine right now (a question, learning, a summary, the index's vectors): for
+    /// `pc_load`, whose whole-card readings then say nothing about other programs.
+    pub fn working(&self) -> bool {
+        let g = self.lock();
+        g.in_use.load(std::sync::atomic::Ordering::SeqCst) > 0 || g.other_work.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
+    /// Counts as [`working`](Self::working) while the guard lives.
+    pub fn work_guard(&self) -> WorkGuard {
+        let c = self.lock().other_work.clone();
+        c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        WorkGuard(c)
+    }
+
+    /// The computer is busy with something else (`pc_load`): free the models once nothing uses them, so the other
+    /// program gets the graphics card's memory back. Waits a few seconds for cancelled work to end; a question the
+    /// user is being answered keeps the model (it unloads by itself when idle). Blocking: call it off the UI thread.
+    pub fn unload_when_idle(&self) {
+        let loaded = self.lock().engine.as_ref().is_some_and(|e| e.endpoint(Slot::Chat).is_some() || e.endpoint(Slot::Embed).is_some());
+        if !loaded {
+            return;
+        }
+        for _ in 0..30 {
+            if !self.working() {
+                crate::diag::info("quill: engine let go, the computer is busy", &[]);
+                self.unload();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        crate::diag::info("quill: engine kept, a question is being answered", &[]);
     }
 
     /// Free the models now (blocking: the worker is told).

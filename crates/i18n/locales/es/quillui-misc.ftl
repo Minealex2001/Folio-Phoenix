@@ -77,7 +77,6 @@ quillui-misc-conv-loading = Cargando…
 quillui-misc-conv-none = Aún no hay conversaciones guardadas.
 quillui-misc-conv-no-match = Ninguna conversación se llama así.
 quillui-misc-conv-answering = Contestando…
-quillui-misc-conv-saved-in = Se guardan dentro de «{ $name }» y viajan con ella. Los chats temporales, no.
 quillui-misc-title-temporary = Chat temporal
 quillui-misc-title-new = Conversación nueva
 quillui-misc-temp-label = Temporal
