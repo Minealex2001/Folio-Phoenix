@@ -1789,3 +1789,11 @@ Pedido por el dueño: la misma ventana en los tres sistemas y usar la barra de m
   «+», ← y F11. **Sin probar** (el dueño pidió parar las pruebas; las hará otro agente): arrastrar, doble clic, clic
   derecho, el menú de «Ajustar», Aero Snap, botones atenuados sin foco, el «≡» con ratón y teclado (F10, que no se cuelen
   teclas al editor), Edición › Copiar sobre el editor. macOS y Linux: «solo compila» (alto de los semáforos estimado).
+
+## Instalador propio en Windows y DMG con diseño en macOS (2026-12-20, maqueta pendiente de validar)
+
+- Decidido por el dueño: en Windows, fuera Inno Setup; un instalador propio con la interfaz de Folio (`folio-setup`,
+  GPUI y `folio-ui`) que instala, actualiza en silencio para el actualizador y desinstala. En macOS, nada de instalador
+  propio: DMG con fondo y colocación propios, y «Mover a Aplicaciones» dentro de Folio en el primer arranque. Linux, igual.
+- Maqueta y detalle: `crates/ui/mockup/instalador/` (`index.html`, `NOTAS.md`). No se escribe código hasta que el dueño
+  la valide.
