@@ -4,7 +4,8 @@ Fecha: 2026-12-20. **Estado: propuesta para que el dueño decida.** Por ahora so
 
 Maquetas (se abren en el navegador, sin red):
 
-- Móvil: `crates/ui/mockup/movil/index.html`. Muestra iPhone y Android a la vez, con 15 pantallas que se pueden tocar.
+- Móvil: `crates/ui/mockup/movil/index.html` (segunda versión). Muestra iPhone y Android a la vez, con 21 pantallas que se
+  pueden tocar y arrastrar. La primera versión está en `v1.html`.
 - Web: `crates/ui/mockup/web/index.html`. Pantallas: entrar, Inicio, página, página publicada, tableta o ventana estrecha y
   sin conexión.
 
@@ -170,23 +171,46 @@ Leyenda: **Sí** · **Ver** (se ve bien y se navega, pero no se edita en esta ve
 
 ## 6. Decisiones de interfaz que proponen las maquetas
 
-**Móvil:**
+**Móvil** (segunda versión, 2026-12-20, rehecha tras mirar Notion, Obsidian, Craft, Capacities y Anytype en móvil; la primera
+queda en `crates/ui/mockup/movil/v1.html`):
 
-- **Cinco pestañas:** Inicio · Páginas · Tareas · Calendario · Reuniones.
-  - El escritorio tiene cuatro en el menú y el árbol en la barra lateral. En el teléfono no hay barra lateral, así que el árbol
-    pasa a la pestaña «Páginas».
-  - Cambiar de libreta: la píldora de arriba en Inicio y Páginas.
-- **Quill en un solo sitio:** el botón flotante, como en escritorio.
-  - Se abre en hoja y se agranda a pantalla completa. Es siempre la misma conversación, y la página abierta es el contexto.
+- **Lo que se ha tomado de cada una:**
+  - Notion (mayo de 2026, [notas de versión](https://www.notion.com/releases/2026-05-04)): las secciones van en pestañas arriba
+    y se cambia de una a otra deslizando.
+  - Obsidian (móvil 1.16.1, [registro de cambios](https://obsidian.md/changelog/2026-12-09-mobile-v1.16.1)):
+    - barra inferior con los botones que elige el usuario;
+    - deslizar por la barra cambia de pestaña;
+    - tirar hacia abajo abre la paleta;
+    - barra del editor configurable y que cambia según el bloque;
+    - cajones laterales y selector de pestañas en tarjetas.
+  - Craft ([gestos](https://support.craft.do/en/introduction/mobile-features/gestures)): deslizar sobre un bloque lo
+    selecciona o, con el cursor dentro, lo sangra; círculos para elegir varios; mantener pulsado para el menú.
+  - Capacities y Anytype: el contenido delante y pocos botones. El móvil es compañero del escritorio, no una copia.
+- **Las cuatro secciones del escritorio arriba** (Inicio · Tareas · Calendario · Reuniones), deslizables, con una sola marca
+  que se desliza. Desaparece la pestaña «Páginas».
+- **El árbol es la barra lateral, como cajón izquierdo.** Se abre desde el borde o con el botón de la libreta.
+- **El panel derecho de la página es el cajón derecho:** Esquema, Historial, Enlaces y Grafo.
+- **Barra inferior de herramientas:** Árbol · Buscar · Nuevo · Pestañas · Quill.
+  - Se elige y se ordena en Ajustes › Barras y gestos.
+  - Deslizar por ella cambia de pestaña.
+- **Pestañas como en escritorio:** el número de abiertas en la barra y un selector en tarjetas.
+- **Tirar hacia abajo abre la paleta** (lo de Ctrl+K). La acción se puede cambiar.
+- **«+» abre un abanico:** página, tarea, evento o grabar reunión. Mantenerlo crea una página al momento. La tarea abre la
+  captura rápida, que entiende las fechas.
+- **Quill en un solo sitio:** el último botón de la barra (el escritorio ya permite ponerlo «al pie de la barra»).
+  - Se abre en hoja que se agranda, con la página como contexto.
   - Las acciones piden permiso con los tres botones de siempre.
-- **«+» abre la captura rápida y la lupa abre la búsqueda**, en la cabecera de cada pestaña.
-- **Tocar el texto edita.** No hay «modo edición» como en Flutter.
-  - Encima del teclado va una barra con: bloques «/», formato, casilla, @, imagen, deshacer, Quill y bajar teclado.
-  - Al editar se ocultan las pestañas.
+- **La reunión en curso tiene sitio fijo:** una píldora encima de la barra y, en iOS, la isla.
+- **Editor:**
+  - Tocar el texto edita.
+  - La barra encima del teclado añade botones según el bloque (en una lista, sangrar y quitar sangría; en una tabla, filas y
+    columnas). Se desliza para ver más y se configura en Ajustes.
+  - «+» abre todos los bloques del registro de extensiones, con buscador.
+  - Deslizar sobre un bloque lo selecciona, con una barra de acciones abajo.
+  - Mantener pulsado lo levanta para arrastrarlo y abre su menú, con «Copiar enlace al bloque».
 - **Cada sistema con sus costumbres:**
-  - iOS: títulos grandes, «‹ Atrás» con nombre y barra de pestañas flotante (iOS 26).
-  - Android: barra superior, flecha atrás, barra de navegación con píldora y botón flotante cuadrado-redondeado.
-  - En los dos, una sola marca que se desliza en la barra de pestañas, como en la barra lateral del escritorio.
+  - iOS: barra de cristal flotante y «‹».
+  - Android: barra inferior fija, botón «+» cuadrado-redondeado y atrás del sistema.
 - **Grabar reunión:**
   - Solo micrófono, y la pantalla lo dice.
   - Al salir de la app sigue grabando, con una Actividad en directo en iOS y un aviso fijo en Android.
@@ -194,9 +218,8 @@ Leyenda: **Sí** · **Ver** (se ve bien y se navega, pero no se edita en esta ve
 - **Fuera de la app:**
   - Widget «Hoy».
   - Aviso de reunión con «Unirse y grabar».
-  - «Guardar en Folio» desde el menú Compartir, como página con el artículo o como marcador.
-  - Con la libreta bloqueada, el widget y los avisos no enseñan títulos («3 tareas», «Ocupado»), como el calendario de
-    escritorio con la libreta bloqueada.
+  - «Guardar en Folio» desde el menú Compartir.
+  - Con la libreta bloqueada, el widget y los avisos no enseñan títulos.
 
 **Web:**
 
@@ -280,8 +303,8 @@ las interfaces definidas antes.
 3. Web: ¿hacemos la prueba de GPUI en el navegador antes de decidir (recomendado), o prefieres ir directo a otra opción?
 4. Móvil: ¿te parece bien la propuesta (interfaz nativa con el aspecto de Folio sobre el núcleo de Rust), sabiendo que las
    pantallas se hacen dos veces?
-5. Pestañas en el móvil: ¿cinco (con «Páginas») como en la maqueta, o prefieres las cuatro del escritorio y el árbol dentro de
-   Inicio?
+5. Móvil, segunda versión: ¿te convence el planteamiento (secciones arriba deslizables, árbol en cajón, barra de herramientas
+   configurable, paleta al tirar hacia abajo) frente a la primera (cinco pestañas abajo)?
 6. Primera versión móvil: ¿te vale «la compañera» (texto editable, lo complejo solo a la vista) o hay algo que tiene que estar
    desde el primer día?
 7. ¿Qué teléfonos tienes para probar (iPhone, Android, iPad)?
