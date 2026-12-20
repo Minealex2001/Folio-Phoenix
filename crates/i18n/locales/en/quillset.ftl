@@ -443,6 +443,10 @@ quillset-set-index-paused = { $count ->
     [one] { $count } excerpt. Paused while a meeting is being recorded.
     *[other] { $count } excerpts. Paused while a meeting is being recorded.
     }
+quillset-set-index-pc-paused = { $count ->
+    [one] { $count } excerpt. Meaning search waits: your computer is busy with another program.
+    *[other] { $count } excerpts. Meaning search waits: your computer is busy with another program.
+    }
 quillset-set-index-pending = { $count ->
     [one] { $count } excerpt · { $pending } items left to read.
     *[other] { $count } excerpts · { $pending } items left to read.

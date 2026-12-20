@@ -30,6 +30,8 @@ pub const MAX_QUESTION: usize = 4000;
 
 /// What the hub asks of the app.
 pub enum QuillEvent {
+    /// The memory started or stopped learning, or paused for a busy computer: the status bar says so (chrome.rs).
+    LearnStatus,
     /// Open a cited passage: the page at the exact block.
     OpenBlock { page_id: String, block_id: Option<String> },
     /// Open a cited calendar event.
@@ -206,6 +208,8 @@ pub struct IndexView {
     pub pending: usize,
     pub vectors: usize,
     pub paused: bool,
+    /// The vectors wait: the computer is busy with something else (`crate::pc_load`; words are still indexed).
+    pub pc_paused: bool,
     pub running: bool,
     pub error: Option<String>,
 }
@@ -233,6 +237,8 @@ enum AskMsg {
 struct Indexer {
     stop: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
+    /// No vectors while the computer is busy with something else (set by the learner's watcher, learn.rs).
+    pc_pause: Arc<AtomicBool>,
     _task: Task<()>,
 }
 
@@ -1583,14 +1589,15 @@ impl QuillHub {
         let Some(nb) = self.nb.clone() else { return };
         let stop = Arc::new(AtomicBool::new(false));
         let pause = Arc::new(AtomicBool::new(self.recording));
+        let pc_pause = Arc::new(AtomicBool::new(self.learner.pc_hold()));
         let (tx, mut rx) = unbounded::<backend::IndexReport>();
-        let (s2, p2) = (stop.clone(), pause.clone());
+        let (s2, p2, pc2) = (stop.clone(), pause.clone(), pc_pause.clone());
         // Vectors only with Quill on: for the MCP server alone, words (no model is loaded for it).
         let embed = self.prefs.local_embeddings && self.prefs.enabled;
         let engine = self.engine.handle();
         std::thread::Builder::new()
             .name("folio-quill-index".into())
-            .spawn(move || backend::index_loop(nb.db, nb.writer, embed, engine, s2, p2, tx))
+            .spawn(move || backend::index_loop(nb.db, nb.writer, embed, engine, s2, p2, pc2, tx))
             .ok();
         let task = cx.spawn(async move |this, cx| {
             while let Some(r) = rx.next().await {
@@ -1608,8 +1615,17 @@ impl QuillHub {
                 }
             }
         });
-        self.indexer = Some(Indexer { stop, pause, _task: task });
+        self.indexer = Some(Indexer { stop, pause, pc_pause, _task: task });
         self.index.paused = self.recording;
+        self.index.pc_paused = self.learner.pc_hold();
+    }
+
+    /// The computer became busy with something else (`true`) or calm again: the index's vectors wait (learn.rs).
+    pub(crate) fn pc_pause_index(&mut self, on: bool) {
+        if let Some(ix) = &self.indexer {
+            ix.pc_pause.store(on, Ordering::SeqCst);
+        }
+        self.index.pc_paused = on;
     }
 
     fn stop_indexer(&mut self) {
@@ -1623,7 +1639,7 @@ impl QuillHub {
     pub fn rebuild_index(&mut self, cx: &mut Context<Self>) {
         let Some(nb) = self.nb.clone() else { return };
         self.stop_indexer();
-        self.index = IndexView { paused: self.recording, ..Default::default() };
+        self.index = IndexView { paused: self.recording, pc_paused: self.learner.pc_hold(), ..Default::default() };
         let task = cx.background_spawn(async move { backend::rebuild_index(&nb.writer) });
         cx.spawn(async move |this, cx| {
             let res = task.await;

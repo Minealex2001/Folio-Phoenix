@@ -830,7 +830,13 @@ impl QuillHub {
                 .text_color(t.text_faint)
                 .child(Icon::new(IconName::Brain).size(t.icon_xs).color(t.text_faint))
                 .child(tr!("quillui-memory-count", count = total));
-            if self.learner.busy {
+            if self.learner.pc_busy.is_some() {
+                s = s.child(div().flex_1()).child(folio_ui::motion::fade_in(
+                    div().flex().items_center().gap(t.space_1).child(Icon::new(IconName::Pause).size(t.icon_xs).color(t.text_faint)).child(tr!("quillui-memory-paused-busy")),
+                    "quill-mem-pc-paused",
+                    &t,
+                ));
+            } else if self.learner.busy {
                 s = s.child(div().flex_1()).child(super::setup::busy_line(&t, folio_i18n::tr_static!("quillui-memory-learning")).text_size(t.text_xs));
             }
             s

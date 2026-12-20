@@ -2255,6 +2255,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "smallvec",
+ "sysinfo",
  "tempfile",
  "tray-icon",
  "unicode-segmentation",

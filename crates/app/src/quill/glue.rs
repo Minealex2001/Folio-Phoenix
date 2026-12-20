@@ -32,6 +32,7 @@ impl FolioApp {
                 self.quill_open_page_at(page_id, None, cx);
             }
             QuillEvent::OpenEvent { event_id } => self.quill_open_event(event_id.clone(), cx),
+            QuillEvent::LearnStatus => cx.notify(),
             QuillEvent::GoFull => {
                 // memory agent: «Abrir Quill › Memoria» from Ajustes; Ajustes would stay over the screen.
                 self.sec.settings = None;

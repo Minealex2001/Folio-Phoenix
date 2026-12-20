@@ -1050,8 +1050,11 @@ pub struct IndexReport {
 
 /// The indexer of one notebook: small steps through the notebook's writer (so it never fights the
 /// editor's saves), the embedding model run between them with nothing locked; paused while a meeting
-/// records; idle when there is nothing to do. Ends when `stop` is set. Nothing leaves the computer.
-pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: EngineHandle, stop: Arc<AtomicBool>, pause: Arc<AtomicBool>, tx: UnboundedSender<IndexReport>) {
+/// records; no vectors while the computer is busy with something else (`pc_pause`, `crate::pc_load`: the words are
+/// still indexed, the embedding model is not used); idle when there is nothing to do. Ends when `stop` is set.
+/// Nothing leaves the computer.
+#[allow(clippy::too_many_arguments)]
+pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: EngineHandle, stop: Arc<AtomicBool>, pause: Arc<AtomicBool>, pc_pause: Arc<AtomicBool>, tx: UnboundedSender<IndexReport>) {
     let report = |r: IndexReport| {
         let _ = tx.unbounded_send(r);
     };
@@ -1065,6 +1068,9 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
     // `embed_store` (marked, not retried).
     let mut embed_failures: u32 = 0;
     let mut embed_retry_at = Instant::now();
+    // The embedding model last seen, so the vector count stays right while the computer is busy (no model asked).
+    let mut model_seen: Option<String> = None;
+    let mut was_pc_paused = false;
     while !stop.load(Ordering::SeqCst) {
         let paused = pause.load(Ordering::SeqCst);
         if paused != was_paused {
@@ -1076,7 +1082,16 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
             sleep_unless(&stop, Duration::from_millis(500));
             continue;
         }
-        let embedder = if embed { engine.embedder() } else { None };
+        let pc_paused = pc_pause.load(Ordering::SeqCst);
+        if pc_paused != was_pc_paused {
+            crate::diag::info(if pc_paused { "quill: index vectors paused (computer busy)" } else { "quill: index vectors resumed" }, &[]);
+            was_pc_paused = pc_paused;
+        }
+        let embedder = if embed && !pc_paused { engine.embedder() } else { None };
+        if let Some(e) = &embedder {
+            model_seen = Some(e.model_id().to_string());
+        }
+        let seen = model_seen.clone();
         let step = (|| -> Result<(bool, IndexReport)> {
             if first {
                 let ix = indexer.clone();
@@ -1088,6 +1103,7 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
             if let Some(e) = embedder.as_deref().filter(|_| Instant::now() >= embed_retry_at) {
                 let model = e.model_id().to_string();
                 if let Some(j) = job(&writer, move |s| folio_quill::index::embed_fetch(s, &model, 16))? {
+                    let _working = engine.work_guard();
                     // A failing embedding model only costs the meaning search: full text still works.
                     match folio_quill::index::embed_compute(&j, e, &cancel) {
                         Ok(v) => {
@@ -1107,7 +1123,7 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
                     }
                 }
             }
-            let stats = open_reader(&db)?.quill_stats(embedder.as_deref().map(|e| e.model_id()))?;
+            let stats = open_reader(&db)?.quill_stats(embedder.as_deref().map(|e| e.model_id()).or(if embed { seen.as_deref() } else { None }))?;
             let busy = rep.sources > 0 || embedded > 0;
             Ok((busy, IndexReport { chunks: stats.chunks as usize, pending: stats.dirty as usize, vectors: stats.vectorised as usize, running: busy, error: None }))
         })();
@@ -1234,7 +1250,7 @@ mod tests {
         let (stop, pause) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(true)));
         let (tx, rx) = futures::channel::mpsc::unbounded::<IndexReport>();
         let (db, w, s2, p2) = (info.db.clone(), writer.clone(), stop.clone(), pause.clone());
-        let th = std::thread::spawn(move || index_loop(db, w, false, EngineHandle::default(), s2, p2, tx));
+        let th = std::thread::spawn(move || index_loop(db, w, false, EngineHandle::default(), s2, p2, Arc::new(AtomicBool::new(false)), tx));
         let mut rx = rx;
         // recording: nothing is indexed and nothing is reported
         std::thread::sleep(Duration::from_millis(1500));

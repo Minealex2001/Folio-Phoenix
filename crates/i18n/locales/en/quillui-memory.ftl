@@ -61,6 +61,7 @@ quillui-memory-count = { $count ->
        *[other] { $count } memories
     }
 quillui-memory-learning = Quill is learning…
+quillui-memory-paused-busy = Learning is paused: your computer is busy with another program.
 quillui-memory-results = { $count ->
         [one] 1 result
        *[other] { $count } results
