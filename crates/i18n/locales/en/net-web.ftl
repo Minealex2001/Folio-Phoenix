@@ -80,3 +80,7 @@ net-web-net-searxng-json = your SearXNG server doesn’t have the JSON format en
 net-web-net-engine-slow = the search engine took too long
 net-web-net-engine-cannot = couldn’t connect to the search engine
 net-web-net-engine-garbled = the search engine replied with something that can’t be understood
+net-web-group-label-free = No key
+net-web-group-hint-free = Free, no account.
+net-web-name-basic = Basic search
+net-web-blurb-basic = Wikipedia and Marginalia.

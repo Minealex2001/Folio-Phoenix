@@ -62,6 +62,8 @@ pub struct WebSettings {
     note: Option<(bool, String)>,
     /// Bumped when the engine changes (replays the key panel's entrance).
     epoch: usize,
+    /// «Comprobar de nuevo» of Gemini's search: running (`None` inside) or its result.
+    gemini_check: Option<Option<Result<(), String>>>,
     /// The engine dropdown, where it opens and where its button was drawn.
     menu: Presence,
     menu_pos: gpui::Point<gpui::Pixels>,
@@ -113,7 +115,7 @@ impl WebSettings {
         ];
         let url = hub.read(cx).prefs.web.searxng_url.clone();
         f_url.update(cx, |f, cx| f.set_value(&url, cx));
-        Self { hub, f_key, f_url, keys: HashMap::new(), keys_loading: false, test: None, note: None, epoch: 0, menu: Presence::new(false), menu_pos: Default::default(), hi: 1, menu_focus: cx.focus_handle(), menu_scroll: gpui::ScrollHandle::new(), at: Default::default(), _subs: subs }
+        Self { hub, f_key, f_url, keys: HashMap::new(), keys_loading: false, test: None, note: None, epoch: 0, gemini_check: None, menu: Presence::new(false), menu_pos: Default::default(), hi: 1, menu_focus: cx.focus_handle(), menu_scroll: gpui::ScrollHandle::new(), at: Default::default(), _subs: subs }
     }
 
     fn prefs(&self, cx: &App) -> WebPrefs {
@@ -226,6 +228,70 @@ impl WebSettings {
         .detach();
     }
 
+    /// The chat's Gemini connection, when «La búsqueda de tu proveedor» means Google through Gemini.
+    fn gemini_setup(&self, cx: &App) -> Option<super::backend::ProviderSetup> {
+        let prefs = &self.hub.read(cx).prefs;
+        super::backend::ProviderSetup::from_prefs(prefs).filter(|s| s.kind == folio_llm::ProviderKind::Gemini)
+    }
+
+    /// Google refused that connection's searches (web_tools::is_no_grounding).
+    fn gemini_refused(&self, cx: &App) -> bool {
+        self.gemini_setup(cx).is_some_and(|s| web_tools::search_refused(&s.key.id))
+    }
+
+    /// «Comprobar de nuevo»: one grounded search with the chat's Gemini connection.
+    fn recheck_gemini(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.gemini_setup(cx) else { return };
+        self.gemini_check = Some(None);
+        cx.notify();
+        let task = cx.background_spawn(async move { web_tools::recheck_search(&setup) });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |this, cx| {
+                this.gemini_check = Some(Some(r));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Under «La búsqueda de tu proveedor» with Gemini, once Google refused the key: why, and «Comprobar de nuevo».
+    fn gemini_details(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.gemini_setup(cx)?;
+        // only once Google refused the key (or while/after «Comprobar de nuevo»): the dropdown's line says the rest
+        if !self.gemini_refused(cx) && self.gemini_check.is_none() {
+            return None;
+        }
+        let mut col = div().flex().flex_col().gap(t.space_2);
+        // the reason, unless «Comprobar de nuevo» is saying it (or that it works now)
+        if self.gemini_refused(cx) && !matches!(self.gemini_check, Some(Some(_))) {
+            let (icon, color, text) = (IconName::CircleAlert, t.danger_text, tr!("quillset-web-gemini-no-grounding"));
+            col = col.child(div().flex().items_start().gap(t.space_1_5).text_size(t.text_xs).text_color(color).line_height(relative(t.line_normal)).child(div().pt(px(1.)).child(Icon::new(icon).size(t.icon_xs).color(color))).child(div().flex_1().min_w_0().child(text)));
+        }
+        let running = matches!(self.gemini_check, Some(None));
+        let mut buttons = div().flex().flex_wrap().items_center().gap(t.space_1_5);
+        buttons = buttons.child(
+            Button::new("quill-web-gemini-check", tr!("quillset-webset-gemini-recheck"))
+                .sm()
+                .outline()
+                .icon(IconName::RefreshCw)
+                .disabled(running)
+                .on_click(cx.listener(|this, _, _, cx| this.recheck_gemini(cx))),
+        );
+        buttons = buttons.child(Button::new("quill-web-gemini-billing", tr!("quillset-webset-gemini-billing-open")).sm().ghost().icon(IconName::ExternalLink).on_click(|_, _, cx| crate::kinds::open_url(cx, "https://aistudio.google.com/docs/pricing")));
+        col = col.child(buttons);
+        if let Some(check) = &self.gemini_check {
+            let (icon, color, text, n) = match check {
+                None => (IconName::LoaderCircle, t.text_faint, tr!("quillset-webset-testing"), 0),
+                Some(Ok(())) => (IconName::CircleCheck, t.accent_text, tr!("quillset-webset-gemini-works"), 1),
+                Some(Err(m)) => (IconName::CircleAlert, t.danger_text, m.clone(), 2),
+            };
+            col = col.child(fade_in(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(color).child(Icon::new(icon).size(t.icon_xs).color(color)).child(text), replay_id("quill-web-gemini-res", self.epoch * 3 + n), t));
+        }
+        Some(slide_in(col, replay_id("quill-web-gemini", self.epoch), t, Edge::Top, px(4.), t.motion_base).into_any_element())
+    }
+
     // -- drawing
 
     /// The name, small line and whether it can be chosen (the provider's search needs a provider that has one).
@@ -233,8 +299,11 @@ impl WebSettings {
         match choice {
             Choice::Engine(e) => (e.name().into(), engine_line(e), true),
             Choice::ReadOnly => (tr!("quillset-webset-read-only"), tr!("quillset-webset-read-only-desc"), true),
-            Choice::Provider => match self.hub.read(cx).prefs.provider.and_then(web_tools::native_name) {
-                Some(n) => (tr!("quillset-webset-provider-search"), tr!("quillset-webset-no-extra-key", name = n), true),
+            Choice::Provider => match self.hub.read(cx).prefs.provider.and_then(|k| web_tools::native_name(k).map(|n| (k, n))) {
+                // Google Search through Gemini is not in the Gemini API's free tier (web_tools::grounded_error)
+                Some((folio_llm::ProviderKind::Gemini, _)) if self.gemini_refused(cx) => (tr!("quillset-webset-provider-search"), tr!("quillset-webset-gemini-refused"), true),
+                Some((folio_llm::ProviderKind::Gemini, n)) => (tr!("quillset-webset-provider-search"), tr!("quillset-webset-gemini-billing", name = n), true),
+                Some((_, n)) => (tr!("quillset-webset-provider-search"), tr!("quillset-webset-no-extra-key", name = n), true),
                 None => (tr!("quillset-webset-provider-search"), tr!("quillset-webset-provider-no-search"), false),
             },
         }
@@ -246,6 +315,8 @@ impl WebSettings {
         let c = t.text_muted;
         let icon = move |name: IconName| Icon::new(name).size(px(side - 2.)).color(c).into_any_element();
         match choice {
+            // two services, no logo of its own
+            Choice::Engine(Engine::Basic) => icon(IconName::Search),
             Choice::Engine(e) => {
                 let (letters, colour) = e.mark();
                 let size = t.text_2xs;
@@ -467,6 +538,9 @@ impl WebSettings {
                 let url = engine.signup_url();
                 buttons = buttons.child(Button::new("quill-web-signup", tr!("quillset-webset-get-key")).sm().ghost().icon(IconName::ExternalLink).on_click(move |_, _, cx| crate::kinds::open_url(cx, url)));
             }
+            Needs::Nothing => {
+                buttons = buttons.child(Button::new("quill-web-test", tr!("quillset-webset-test")).sm().outline().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.run_test(cx))));
+            }
             Needs::Url => {
                 col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-webset-searxng-hint")));
                 col = col.child(div().max_w(px(420.)).child(self.f_url.clone()));
@@ -521,6 +595,8 @@ impl Render for WebSettings {
             .control(div().child(self.trigger(on, &t, cx)));
         if on && let Some(e) = prefs.engine() {
             row = row.below(self.details(e, &t, cx));
+        } else if on && prefs.provider_search() && let Some(d) = self.gemini_details(&t, cx) {
+            row = row.below(d);
         }
         let engines = SettingsGroup::new().row(row);
         let menu = self.menu(&t, cx);

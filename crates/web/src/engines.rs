@@ -9,6 +9,8 @@
 /// How the engines are grouped in Ajustes, in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Group {
+    /// Free and without an account: «Búsqueda básica» (Wikipedia and Marginalia).
+    Free,
     /// Run from the European Union (or Europe), with their own index.
     Europe,
     /// Privacy first: no tracking of searches, or your own server.
@@ -18,10 +20,11 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 3] = [Group::Europe, Group::Private, Group::General];
+    pub const ALL: [Group; 4] = [Group::Free, Group::Europe, Group::Private, Group::General];
 
     pub fn label(self) -> &'static str {
         match self {
+            Group::Free => folio_i18n::tr_static!("net-web-group-label-free"),
             Group::Europe => folio_i18n::tr_static!("net-web-group-label-europe"),
             Group::Private => folio_i18n::tr_static!("net-web-group-label-private"),
             Group::General => folio_i18n::tr_static!("net-web-group-label-general"),
@@ -30,6 +33,7 @@ impl Group {
 
     pub fn hint(self) -> &'static str {
         match self {
+            Group::Free => folio_i18n::tr_static!("net-web-group-hint-free"),
             Group::Europe => folio_i18n::tr_static!("net-web-group-hint-europe"),
             Group::Private => folio_i18n::tr_static!("net-web-group-hint-private"),
             Group::General => folio_i18n::tr_static!("net-web-group-hint-general"),
@@ -44,11 +48,16 @@ pub enum Needs {
     Key,
     /// The address of the user's own server; no key.
     Url,
+    /// Nothing: «Búsqueda básica» works as it comes.
+    Nothing,
 }
 
 /// One engine of the catalogue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Engine {
+    /// «Búsqueda básica»: Wikipedia (MediaWiki's API, no key) and Marginalia (its API with the shared `public` key),
+    /// together. Chosen by the owner on 2026-12-20 so that nobody needs a key or a server to search.
+    Basic,
     Staan,
     Mojeek,
     Linkup,
@@ -62,7 +71,8 @@ pub enum Engine {
 }
 
 impl Engine {
-    pub const ALL: [Engine; 10] = [
+    pub const ALL: [Engine; 11] = [
+        Engine::Basic,
         Engine::Staan,
         Engine::Mojeek,
         Engine::Linkup,
@@ -78,6 +88,7 @@ impl Engine {
     /// Stable id (preferences, keychain entry `quill/web/<id>`, log).
     pub fn id(self) -> &'static str {
         match self {
+            Engine::Basic => "basic",
             Engine::Staan => "staan",
             Engine::Mojeek => "mojeek",
             Engine::Linkup => "linkup",
@@ -98,6 +109,7 @@ impl Engine {
     /// Name shown in Ajustes and in «Buscó en la web con …».
     pub fn name(self) -> &'static str {
         match self {
+            Engine::Basic => folio_i18n::tr_static!("net-web-name-basic"),
             Engine::Staan => folio_i18n::tr_static!("net-web-name-staan"),
             Engine::Mojeek => "Mojeek",
             Engine::Linkup => "Linkup",
@@ -113,6 +125,7 @@ impl Engine {
 
     pub fn group(self) -> Group {
         match self {
+            Engine::Basic => Group::Free,
             Engine::Staan | Engine::Mojeek => Group::Europe,
             Engine::Brave | Engine::Kagi | Engine::Searxng => Group::Private,
             Engine::Linkup | Engine::Tavily | Engine::Exa | Engine::Perplexity | Engine::You => Group::General,
@@ -124,8 +137,8 @@ impl Engine {
         match self {
             Engine::Staan => folio_i18n::tr_static!("net-web-country-france-germany"),
             Engine::Mojeek => folio_i18n::tr_static!("net-web-country-uk"),
-            // Its legal pages could not be read to confirm where it is run from.
-            Engine::Linkup => "",
+            // Its legal pages could not be read to confirm where it is run from; Basic mixes two services.
+            Engine::Linkup | Engine::Basic => "",
             Engine::Searxng => folio_i18n::tr_static!("net-web-country-yours"),
             Engine::Brave | Engine::Kagi | Engine::Tavily | Engine::Exa | Engine::Perplexity | Engine::You => folio_i18n::tr_static!("net-web-country-us"),
         }
@@ -137,12 +150,17 @@ impl Engine {
     }
 
     pub fn needs(self) -> Needs {
-        if self == Engine::Searxng { Needs::Url } else { Needs::Key }
+        match self {
+            Engine::Searxng => Needs::Url,
+            Engine::Basic => Needs::Nothing,
+            _ => Needs::Key,
+        }
     }
 
     /// One short line on what it is (Spanish).
     pub fn blurb(self) -> &'static str {
         match self {
+            Engine::Basic => folio_i18n::tr_static!("net-web-blurb-basic"),
             Engine::Staan => folio_i18n::tr_static!("net-web-blurb-staan"),
             Engine::Mojeek => folio_i18n::tr_static!("net-web-blurb-own-index"),
             Engine::Linkup => folio_i18n::tr_static!("net-web-blurb-linkup"),
@@ -159,6 +177,7 @@ impl Engine {
     /// Where the user gets a key (opened in the system browser).
     pub fn signup_url(self) -> &'static str {
         match self {
+            Engine::Basic => "https://about.marginalia-search.com/article/api/",
             Engine::Staan => "https://staan.ai",
             Engine::Mojeek => "https://www.mojeek.com/services/search/web-search-api/",
             Engine::Linkup => "https://app.linkup.so",
@@ -180,6 +199,7 @@ impl Engine {
     /// Two letters and a colour, only while a logo can't be drawn.
     pub fn mark(self) -> (&'static str, u32) {
         match self {
+            Engine::Basic => ("W", 0x5b6470),
             Engine::Staan => ("St", 0x2f7d6d),
             Engine::Mojeek => ("Mj", 0x7a8f3a),
             Engine::Linkup => ("Li", 0x4a5fc1),

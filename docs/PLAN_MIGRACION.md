@@ -1671,6 +1671,27 @@ como en los navegadores; listas largas no, desplegables.
 Sin verificar: buscadores y Gemini/Claude con claves reales; libreta cifrada con imágenes; «Reducir movimiento»;
 cancelar un guardado (no se puede todavía); macOS y Linux solo compilan.
 
+**Gemini y la búsqueda de Google (2026-12-20).** El dueño vio que con Gemini la búsqueda fallaba siempre y que Quill buscaba antes de
+cada pregunta. Causa: la búsqueda de Google por Gemini no está en el plan gratuito de la API («Not available» en
+<https://aistudio.google.com/docs/pricing>; 2.5 Flash-Lite tendría 500 al día, sin confirmar); una clave gratuita recibe al instante un 429 «You
+exceeded your current quota». Cambios: la búsqueda de Gemini es ahora `web_search` (una petición aparte, solo cuando el modelo la
+pide; antes se lanzaba en cada pregunta), con `read_web` después como con cualquier buscador; un 429 de cuota se explica al usuario y
+marca esa conexión (en memoria, hasta cerrar Folio) para no ofrecer la búsqueda; Ajustes › Quill › Web lo dice y tiene «Comprobar de
+nuevo» (`web_tools::is_no_grounding`, `recheck_search`). Las reglas del modelo piden decidir antes si hace falta buscar. La API no
+permite preguntar el plan de una clave: solo se sabe cuando Google contesta. Sin probar en la app con una clave real.
+
+**Búsqueda básica, sin clave (2026-12-20).** El dueño quiere que se pueda buscar sin clave ni servidor propio. Investigado: no hay
+opción buena, gratis y sin clave (SearXNG lee buscadores por detrás y no se puede incluir en Folio; las instancias públicas suelen
+cerrar el JSON). Elegido por el dueño: «Búsqueda básica» (grupo «Sin clave», `Engine::Basic`, `Needs::Nothing`) = Wikipedia en el
+idioma de Folio (API de MediaWiki, User-Agent con la dirección del repositorio, peticiones en serie) + Marginalia (`api2`, cabecera
+`API-Key: public`). Se avisó al dueño de que la clave `public` es «para probar», comparte límite con todo el mundo y sus resultados
+son CC-BY-NC-SA 4.0 (no comercial); la quiso igualmente. Si una de las dos falla, valen los resultados de la otra; si fallan las
+dos, Quill dice por qué. Probado en la app (Windows): una pregunta con el proveedor falso busca y cita es.wikipedia.org; «Probar» en
+Ajustes da resultados; el 2026-12-20 Marginalia contestaba 429 «Daily Limit Exceeded» con la clave pública. Siguiente paso
+propuesto: pedir a Marginalia una clave para Folio y, con Folio Cloud, una búsqueda con cuota por cuenta (permiso escrito del
+proveedor antes: Brave no lo permite sin plan a medida).
+
+
 ## Editor y ventana: zen, historial, pegar Markdown, embeds, bloquear página y matemáticas en línea (2026-12-16, rama `claude/editor-zen-historial`)
 
 - **Modo zen** (F11 o menú «…» › «Modo zen»): solo la página, a 740 px y centrada, con pantalla completa del sistema
