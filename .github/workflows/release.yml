@@ -12,6 +12,11 @@ name: Release
 #     index) as soon as its build finishes; the first creates the release. If macOS never gets a machine,
 #     Macs simply stay on the previous version of the channel.
 #
+# Only some systems (by hand, "Sistemas": e.g. "windows" when only Windows failed): the others are not built.
+# On the same commit as the channel's release, the new installers are added to it. On a newer commit, a
+# nightly keeps the other systems' installers from the previous one (tools/ci/publish.sh); the update index
+# only lists the new ones, so those systems are not offered an update that is not there.
+#
 # The version comes from one place, the workspace Cargo.toml: installer file names, the release title,
 # Info.plist, folio.exe's version resource (crates/app/build.rs) and Setup's own version.
 # Code signing (docs/FIRMA.md) runs only when its secrets exist; without them every signing step says so
@@ -34,6 +39,10 @@ on:
         type: choice
         options: [nightly, beta, stable]
         default: nightly
+      sistemas:
+        description: "Sistemas: windows macos linux, o «todo»"
+        type: string
+        default: "todo"
 
 permissions:
   contents: read
@@ -49,6 +58,9 @@ env:
   # Baked into the binaries (crates/update/src/channel.rs): nightly is a separate app with its own data.
   # Schedule and cloud/** pushes have no input, so they are nightly.
   FOLIO_CHANNEL: ${{ inputs.channel || 'nightly' }}
+  # Which systems this run builds (schedule and pushes: all of them); tools/ci/publish.sh reads it. The jobs'
+  # `if` cannot read `env` (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability).
+  SISTEMAS: ${{ (!inputs.sistemas || inputs.sistemas == 'todo') && 'windows macos linux' || inputs.sistemas }}
 
 jobs:
   # Names and version shared by the three builds and the publish job, computed once.
@@ -95,6 +107,7 @@ jobs:
 
   windows:
     needs: meta
+    if: (!inputs.sistemas || inputs.sistemas == 'todo' || contains(inputs.sistemas, 'windows'))
     runs-on: windows-latest
     env:
       FOLIO_VERSION: ${{ needs.meta.outputs.version }}
@@ -203,8 +216,9 @@ jobs:
           Copy-Item LICENSE dist\stage\LICENSE.txt
           Copy-Item THIRD-PARTY-NOTICES.md dist\stage
           $out = "dist\$env:BASE-windows-x64-setup.exe"
-          & target\release\folio-setup.exe --pack dist\stage --out $out
-          if ($LASTEXITCODE -ne 0) { Write-Error "folio-setup --pack exited with $LASTEXITCODE"; exit 1 }
+          # folio-setup is a GUI-subsystem program: `&` would not wait for it (and leave $LASTEXITCODE empty).
+          $p = Start-Process target\release\folio-setup.exe -ArgumentList "--pack", "`"dist\stage`"", "--out", "`"$out`"" -NoNewWindow -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "folio-setup --pack exited with $($p.ExitCode)"; exit 1 }
           Get-Item $out | Format-Table Name, Length
       - name: Sign the installer
         if: env.WINDOWS_CERT_PFX != '' || env.AZURE_CLIENT_SECRET != ''
@@ -349,7 +363,7 @@ jobs:
 
   macos:
     needs: meta
-    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[instalador-mac]')
+    if: (!inputs.sistemas || inputs.sistemas == 'todo' || contains(inputs.sistemas, 'macos')) && (github.event_name != 'push' || contains(github.event.head_commit.message, '[instalador-mac]'))
     runs-on: macos-latest
     timeout-minutes: 120
     env:
@@ -490,6 +504,7 @@ jobs:
 
   linux:
     needs: meta
+    if: (!inputs.sistemas || inputs.sistemas == 'todo' || contains(inputs.sistemas, 'linux'))
     runs-on: ubuntu-latest
     env:
       FOLIO_VERSION: ${{ needs.meta.outputs.version }}
@@ -593,7 +608,7 @@ jobs:
   # hold this up; each publish job sums whatever the release holds).
   checksums:
     needs: [meta, windows, linux]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (needs.windows.result != 'skipped' || needs.linux.result != 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7

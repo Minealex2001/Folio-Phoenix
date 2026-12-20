@@ -332,6 +332,8 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   (`publish-<sistema>` → `tools/ci/publish.sh`, uno a la vez con `queue: max`; el primero crea la versión), y en `cloud/**` solo se hace el instalador de macOS si el
   commit dice `[instalador-mac]` (la CI sigue compilando y probando macOS). Un job atascado se relanza con
   `gh run rerun <id> --failed`.
+  Release de solo algunos sistemas (dueño, 2026-12-20): Actions › Release › Run workflow con «Sistemas» (`windows`,
+  `macos linux`…). Sobre un commit nuevo, la Nightly conserva los instaladores de los otros sistemas de la anterior.
 - Caché de GitHub (2026-12-14): 10 GB por repositorio y se borra lo más viejo. Solo `master` guarda caché
   (`save-if`); las demás ramas leen la suya. La CI compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
   sherpa-onnx descarga sus librerías a `target/sherpa-onnx-prebuilt`, fuera de `target/worker`, y la caché no las

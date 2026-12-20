@@ -78,8 +78,9 @@ if ($vi.ProductVersion -ne $version -or $vi.ProductName -ne "Folio Nightly") {
 Paso "Empaquetando el instalador"
 New-Item -ItemType Directory -Force $out | Out-Null
 $setup = Join-Path $out "$base-windows-x64-setup.exe"
-& "target\release\folio-setup.exe" --pack $stage --out $setup
-if ($LASTEXITCODE -ne 0) { Falla "folio-setup --pack terminó con $LASTEXITCODE" }
+# folio-setup es un programa de ventana: con `&` PowerShell no lo espera (y $LASTEXITCODE queda vacío).
+$p = Start-Process "target\release\folio-setup.exe" -ArgumentList "--pack", "`"$stage`"", "--out", "`"$setup`"" -NoNewWindow -Wait -PassThru
+if ($p.ExitCode -ne 0) { Falla "folio-setup --pack terminó con $($p.ExitCode)" }
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
 Write-Host "Instalador: $setup ($([math]::Round((Get-Item $setup).Length / 1MB)) MB)" -ForegroundColor Green
 Write-Host "SHA-256:    $hash"
