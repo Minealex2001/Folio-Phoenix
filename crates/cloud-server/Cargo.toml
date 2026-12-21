@@ -1,0 +1,42 @@
+[package]
+name = "folio-cloud"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Folio Cloud server (C2: sealed batches, WebSocket, snapshots, attachments, dev accounts)."
+
+[lib]
+name = "folio_cloud"
+path = "src/lib.rs"
+
+[[bin]]
+name = "folio-cloud"
+path = "src/main.rs"
+
+[dependencies]
+folio-cloud-proto = { path = "../cloud-proto" }
+# Folio's log (crates/log): read its crate comment before adding an entry.
+folio-log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+# HTTP and WebSocket. MIT.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+# The runtime (already in the tree). MIT.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# Same features as folio-store, so the workspace builds SQLite once (a database without a key is plain
+# SQLite). MIT.
+rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
+sha2 = "0.11"
+getrandom = "0.4"
+uuid = { version = "1", features = ["v4", "serde"] }
+# Resident memory for GET /status (load test, admin). MIT OR Apache-2.0.
+memory-stats = "1"
+
+[dev-dependencies]
+folio-sync = { path = "../sync" }
+folio-store = { path = "../store" }
+folio-core.workspace = true
+tempfile = "3"
+ureq = { version = "3", default-features = false }

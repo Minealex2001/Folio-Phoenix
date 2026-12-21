@@ -835,7 +835,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 | todos |
 | folio | fs_extra | 1.3.0 | MIT | todos |
 | folio | glob | 0.3.4 | MIT OR Apache-2.0 | linux |
-| folio | itertools | 0.10.5 | MIT/Apache-2.0 | linux |
 | folio | jobserver | 0.1.35 | MIT OR Apache-2.0 | todos |
 | folio | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | linux |
 | folio | nom | 7.1.3 | MIT | linux |
@@ -904,35 +903,88 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 
 | Binario | Crate | Versión | Licencia | Sistemas |
 |---|---|---|---|---|
+| folio | axum | 0.8.9 | MIT | todos |
+| folio | axum-core | 0.5.6 | MIT | todos |
+| folio | block-buffer | 0.10.4 | MIT OR Apache-2.0 | todos |
+| folio | ciborium | 0.2.2 | Apache-2.0 | todos |
+| folio | ciborium-io | 0.2.2 | Apache-2.0 | todos |
+| folio | ciborium-ll | 0.2.2 | Apache-2.0 | todos |
+| folio | cpufeatures | 0.2.17 | MIT OR Apache-2.0 | todos |
+| folio | crypto-common | 0.1.7 | MIT OR Apache-2.0 | todos |
+| folio | data-encoding | 2.11.1 | MIT | todos |
+| folio | digest | 0.10.7 | MIT OR Apache-2.0 | todos |
 | folio | filetime | 0.2.30 | MIT/Apache-2.0 | todos |
+| folio | generic-array | 0.14.7 | MIT | todos |
+| folio | http-body-util | 0.1.5 | MIT | todos |
+| folio | httpdate | 1.0.4 | MIT OR Apache-2.0 | todos |
+| folio | hyper | 1.13.1 | MIT | todos |
+| folio | hyper-util | 0.1.22 | MIT | todos |
+| folio | matchit | 0.8.4 | MIT AND BSD-3-Clause | todos |
+| folio | memory-stats | 1.2.0 | MIT OR Apache-2.0 | todos |
+| folio | mime | 0.3.18 | MIT OR Apache-2.0 | todos |
+| folio | mio | 1.2.5 | MIT | todos |
 | folio | proptest | 1.12.0 | MIT OR Apache-2.0 | todos |
 | folio | quick-error | 1.2.3 | MIT/Apache-2.0 | todos |
 | folio | rand_xorshift | 0.5.0 | MIT OR Apache-2.0 | todos |
 | folio | rusty-fork | 0.3.1 | MIT/Apache-2.0 | todos |
+| folio | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | todos |
+| folio | sha1 | 0.10.7 | MIT OR Apache-2.0 | todos |
+| folio | sync_wrapper | 1.0.3 | Apache-2.0 | todos |
 | folio | tar | 0.4.46 | MIT OR Apache-2.0 | todos |
+| folio | tokio | 1.54.1 | MIT | todos |
+| folio | tokio-macros | 2.7.2 | MIT | todos |
+| folio | tokio-tungstenite | 0.28.0 | MIT | todos |
+| folio | tokio-tungstenite | 0.29.0 | MIT | todos |
+| folio | tower | 0.5.3 | MIT | todos |
+| folio | tower-layer | 0.3.3 | MIT | todos |
+| folio | tower-service | 0.3.3 | MIT | todos |
+| folio | tungstenite | 0.28.0 | MIT OR Apache-2.0 | todos |
+| folio | tungstenite | 0.29.0 | MIT OR Apache-2.0 | todos |
 | folio | unarray | 0.1.4 | MIT OR Apache-2.0 | todos |
+| folio | utf-8 | 0.7.6 | MIT OR Apache-2.0 | todos |
 | folio | wait-timeout | 0.2.1 | MIT/Apache-2.0 | todos |
+| folio | windows-sys | 0.52.0 | MIT OR Apache-2.0 | windows |
+| folio | windows-targets | 0.52.6 | MIT OR Apache-2.0 | windows |
+| folio | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio | zstd | 0.14.5 | BSD-3-Clause | todos |
 | folio | zstd-safe | 8.4.0 | BSD-3-Clause | todos |
 | folio | zstd-sys | 2.2.0+zstd.1.6.0 | BSD-3-Clause AND BSD-2-Clause | todos |
 | folio-llm-worker | annotate-snippets | 0.11.5 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | anstyle | 1.0.14 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | autocfg | 1.5.1 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | axum | 0.8.9 | MIT | todos |
+| folio-llm-worker | axum-core | 0.5.6 | MIT | todos |
 | folio-llm-worker | bindgen | 0.72.1 | BSD-3-Clause | linux |
+| folio-llm-worker | block-buffer | 0.10.4 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | cc | 1.13.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | cexpr | 0.6.0 | Apache-2.0/MIT | linux |
 | folio-llm-worker | cfg-expr | 0.20.11 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | cfg_aliases | 0.2.2 | MIT | linux, macos |
+| folio-llm-worker | ciborium | 0.2.2 | Apache-2.0 | todos |
+| folio-llm-worker | ciborium-io | 0.2.2 | Apache-2.0 | todos |
+| folio-llm-worker | ciborium-ll | 0.2.2 | Apache-2.0 | todos |
 | folio-llm-worker | clang-sys | 1.9.1 | Apache-2.0 | linux |
 | folio-llm-worker | cmake | 0.1.58 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | cpufeatures | 0.2.17 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | crypto-common | 0.1.7 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | data-encoding | 2.11.1 | MIT | todos |
+| folio-llm-worker | digest | 0.10.7 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | embed-resource | 3.0.12 | MIT | todos |
 | folio-llm-worker | filetime | 0.2.30 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | fs_extra | 1.3.0 | MIT | todos |
+| folio-llm-worker | generic-array | 0.14.7 | MIT | todos |
 | folio-llm-worker | glob | 0.3.4 | MIT OR Apache-2.0 | linux |
-| folio-llm-worker | itertools | 0.10.5 | MIT/Apache-2.0 | linux |
+| folio-llm-worker | http-body-util | 0.1.5 | MIT | todos |
+| folio-llm-worker | httpdate | 1.0.4 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | hyper | 1.13.1 | MIT | todos |
+| folio-llm-worker | hyper-util | 0.1.22 | MIT | todos |
 | folio-llm-worker | jobserver | 0.1.35 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | matchit | 0.8.4 | MIT AND BSD-3-Clause | todos |
+| folio-llm-worker | memory-stats | 1.2.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | mime | 0.3.18 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | linux |
+| folio-llm-worker | mio | 1.2.5 | MIT | todos |
 | folio-llm-worker | nom | 7.1.3 | MIT | linux |
 | folio-llm-worker | openssl-src | 300.6.1+3.6.3 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | phf_codegen | 0.14.0 | MIT | todos |
@@ -942,22 +994,38 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | rand_xorshift | 0.5.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | rustc_version | 0.4.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | rusty-fork | 0.3.1 | MIT/Apache-2.0 | todos |
+| folio-llm-worker | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | sha1 | 0.10.7 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | shlex | 1.3.0 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | shlex | 2.0.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | string_cache_codegen | 0.11.2 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | sync_wrapper | 1.0.3 | Apache-2.0 | todos |
 | folio-llm-worker | system-deps | 7.0.8 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | tar | 0.4.46 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | linux |
+| folio-llm-worker | tokio | 1.54.1 | MIT | todos |
+| folio-llm-worker | tokio-macros | 2.7.2 | MIT | todos |
+| folio-llm-worker | tokio-tungstenite | 0.28.0 | MIT | todos |
+| folio-llm-worker | tokio-tungstenite | 0.29.0 | MIT | todos |
 | folio-llm-worker | toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | tower | 0.5.3 | MIT | todos |
+| folio-llm-worker | tower-layer | 0.3.3 | MIT | todos |
+| folio-llm-worker | tower-service | 0.3.3 | MIT | todos |
+| folio-llm-worker | tungstenite | 0.28.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | tungstenite | 0.29.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | unarray | 0.1.4 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | utf-8 | 0.7.6 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | vcpkg | 0.2.15 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | version-compare | 0.2.1 | MIT | linux |
 | folio-llm-worker | version_check | 0.9.5 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | vswhom | 0.1.0 | MIT | todos |
 | folio-llm-worker | vswhom-sys | 0.1.3 | MIT | todos |
 | folio-llm-worker | wait-timeout | 0.2.1 | MIT/Apache-2.0 | todos |
+| folio-llm-worker | windows-sys | 0.52.0 | MIT OR Apache-2.0 | windows |
+| folio-llm-worker | windows-targets | 0.52.6 | MIT OR Apache-2.0 | windows |
+| folio-llm-worker | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio-llm-worker | winreg | 0.56.0 | MIT | todos |
 | folio-llm-worker | zstd | 0.14.5 | BSD-3-Clause | todos |
 | folio-llm-worker | zstd-safe | 8.4.0 | BSD-3-Clause | todos |

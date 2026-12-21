@@ -117,10 +117,12 @@ pub(crate) mod json;
 pub(crate) mod nb;
 pub(crate) mod page;
 mod remote;
+mod sync;
 pub(crate) mod text;
 mod check;
 
-pub use remote::{ConflictKind, CrdtConflict, CrdtImportReport, Resolution};
+pub use remote::{ConflictKind, CrdtConflict, CrdtImportReport, Resolution, crdt_envelope_sender};
+pub use sync::{OutboxBatch, OutboxPending, RosterEntry};
 
 use std::collections::HashSet;
 

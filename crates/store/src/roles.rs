@@ -94,6 +94,13 @@
 //!   `upgrade_password_kdf`, `add_recovery_key`, `remove_recovery_key`, `add_external_slot`,
 //!   `remove_slot`
 //! - store.rs: `repair_block_ids`, `kv_set` of a key starting with `local.` or `ui.`, `hlc_now`, `hlc_observe`
+//! - crdt/sync.rs (Folio Cloud C2): `sync_outbox_acked` (this device's outbox mark),
+//!   `sync_apply_roster` (the server's members list; C3 checks the owner's signature on it),
+//!   `sync_put_attachment` (keeping an attachment a synced block already points at)
+//!
+//! **Read** (everyone, though they write CRDT bookkeeping, like `crdt_export`): crdt/sync.rs
+//! `sync_build_missing`, `sync_snapshot`; crdt/remote.rs `crdt_export`, `crdt_export_all`,
+//! `crdt_import` (remote changes by authors without write rights are refused inside).
 //!
 //! **No check** (change nothing in the file): `set_actor`, `set_key_jitter` (this handle only);
 //! `checkpoint`, `set_synchronous` (`&self`, storage only). Not `Store` methods, so not checked:
@@ -284,6 +291,7 @@ mod tests {
             ("calendar.rs", include_str!("calendar.rs")),
             ("calendar/accounts.rs", include_str!("calendar/accounts.rs")),
             ("crdt/remote.rs", include_str!("crdt/remote.rs")),
+            ("crdt/sync.rs", include_str!("crdt/sync.rs")),
             ("encrypted.rs", include_str!("encrypted.rs")),
             ("history.rs", include_str!("history.rs")),
             ("links.rs", include_str!("links.rs")),

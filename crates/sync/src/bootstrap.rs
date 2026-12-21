@@ -1,0 +1,78 @@
+//! Putting a notebook in the cloud, and getting it on a new device.
+//!
+//! - [`publish`]: a local notebook goes to the cloud. It is registered with this account as owner,
+//!   the members table follows the server's roster (`local` becomes the account), and its whole
+//!   content is uploaded as the first snapshot (covering seq 0). Changes after that travel as
+//!   batches. The outbox written so far is in the snapshot, so it is marked sent.
+//! - [`join`]: a device builds a fresh local notebook from the server: the latest whole-notebook
+//!   snapshot, then the batches after it, until it reaches the server's head. Then
+//!   `Engine::attach` keeps it in sync.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result, bail};
+use folio_cloud_proto::wire::WHOLE_NOTEBOOK;
+use folio_cloud_proto::{Kind, NotebookKeys, Uuid, seal};
+use folio_store::{Store, StoreOptions};
+
+use crate::device::Device;
+use crate::engine::{Ctx, EngineConfig, KV_NOTEBOOK, Nb, NotebookSync, blocking};
+use crate::transport::Transport;
+
+/// Register `ns` on the server (this account as owner) and upload its first snapshot.
+pub async fn publish<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, ns: NotebookSync) -> Result<()> {
+    let ctx = Ctx { t, device, account: cfg.account, cfg };
+    t.create_notebook(ns.notebook).await.context("registering the notebook")?;
+    let mut nb = Nb::load(ns, true).await?;
+    nb.refresh_roster(&ctx).await?;
+    let (env, max_seq) = blocking(&nb.store, |s| s.sync_snapshot()).await?;
+    let keys = nb.keys.clone();
+    let dev = device.clone();
+    let n = env.len();
+    let sealed = tokio::task::spawn_blocking(move || seal::seal(Kind::Snapshot, &keys, dev.signer(), 0, WHOLE_NOTEBOOK.as_bytes(), &env))
+        .await?
+        .map_err(|e| anyhow::anyhow!("sealing: {e}"))?;
+    t.put_snapshot(nb.id, WHOLE_NOTEBOOK, sealed).await.context("uploading the first snapshot")?;
+    let id = nb.id.to_string();
+    blocking(&nb.store, move |s| {
+        s.sync_outbox_acked(max_seq)?;
+        s.kv_set(KV_NOTEBOOK, id.as_bytes())
+    })
+    .await?;
+    folio_log::info("sync: notebook published", &[("notebook", folio_log::text(nb.id.to_string())), ("bytes", n.into())]);
+    Ok(())
+}
+
+/// Build a fresh local notebook at `path` from the server. `opts.device` is set to this device; the
+/// store starts as the implicit owner `local` and the server's roster turns it into this account,
+/// with the role the roster gives it.
+pub async fn join<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, notebook: Uuid, keys: NotebookKeys, path: &Path, mut opts: StoreOptions) -> Result<Arc<Mutex<Store>>> {
+    let ctx = Ctx { t, device, account: cfg.account, cfg };
+    opts.device = Some(device.id().to_string());
+    let p = path.to_path_buf();
+    let store = tokio::task::spawn_blocking(move || Store::create(&p, opts)).await??;
+    let store = Arc::new(Mutex::new(store));
+    let mut nb = Nb::load(NotebookSync { notebook, keys, store: store.clone() }, true).await?;
+    nb.refresh_roster(&ctx).await?;
+    nb.resync_from_snapshot(&ctx).await?;
+    loop {
+        let page = t.batches_after(notebook, nb.cursor).await?;
+        if page.compacted_upto > nb.cursor {
+            bail!("the server compacted batches the snapshot does not cover");
+        }
+        let n = page.batches.len();
+        for b in page.batches {
+            nb.apply_batch(&ctx, b.seq, b.sealed).await?;
+        }
+        nb.persist().await?;
+        if n == 0 || nb.cursor >= page.head {
+            break;
+        }
+    }
+    // The kv marks and the members table are written even when nothing came.
+    let id = notebook.to_string();
+    blocking(&store, move |s| s.kv_set(KV_NOTEBOOK, id.as_bytes())).await?;
+    folio_log::info("sync: notebook joined", &[("notebook", folio_log::text(notebook.to_string())), ("cursor", (nb.cursor as i64).into())]);
+    Ok(store)
+}

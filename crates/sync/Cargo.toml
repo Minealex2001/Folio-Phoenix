@@ -1,0 +1,27 @@
+[package]
+name = "folio-sync"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Folio Cloud sync engine without UI: outbox, sealed batches, WebSocket, snapshots, attachments."
+
+[dependencies]
+folio-cloud-proto = { path = "../cloud-proto" }
+folio-store = { path = "../store" }
+# Folio's log (crates/log): read its crate comment before adding an entry.
+folio-log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# The WebSocket client (C2: plain ws:// to the dev server; TLS comes with C3). MIT.
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
+# HTTP calls, blocking on a helper thread: the same ureq the rest of Folio uses.
+ureq = { version = "3", default-features = false }
+sha2 = "0.11"
+getrandom = "0.4"
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"

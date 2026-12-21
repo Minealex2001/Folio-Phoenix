@@ -44,7 +44,7 @@ pub use encrypted::{InjectedFailure, recover_conversion};
 pub use calendar::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 pub use meetings::{MeetingRow, PickPage};
 pub use members::Member;
-pub use crdt::{ConflictKind, CrdtConflict, CrdtImportReport, Resolution};
+pub use crdt::{ConflictKind, CrdtConflict, CrdtImportReport, OutboxBatch, OutboxPending, Resolution, RosterEntry, crdt_envelope_sender};
 pub use roles::{Action, PermissionDenied, Role};
 pub use hlc::{Hlc, HlcStamp};
 pub use quill::{

@@ -151,6 +151,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   y C1c (bases de datos y lienzos como documentos propios `db:`/`canvas:`; tareas, tableros, columnas y tablas con JSON,
   como mapas dentro de la página; tabla de tipos en `crdt/mod.rs`). Un tipo de bloque nuevo que guarde JSON en su texto
   tiene que entrar en esa tabla, o dos dispositivos lo fusionarán letra a letra.
+  C2a (2026-12-21): `crates/cloud-proto` (formato de los lotes, sellado y claves; sin tokio ni ficheros), `crates/cloud-server`
+  (binario `folio-cloud`; cuenta de desarrollo solo con `--dev`) y `crates/sync` (`folio-sync`, sin interfaz). Cómo arrancarlo y
+  probarlo: `docs/FOLIO_CLOUD_DESARROLLO.md`.
   Borrador de PR #78 (no se fusiona; enlazado a la #59). **Toda escritura del almacén
   comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar
   `roles::tests::every_writing_method_checks`.

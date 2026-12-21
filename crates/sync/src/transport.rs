@@ -1,0 +1,418 @@
+//! How the engine reaches the server: [`Transport`]. The WebSocket is handed to the engine as a pair
+//! of channels ([`Channels`]), so the engine does not care whether frames travel over a socket
+//! ([`WsTransport`]) or stay in memory ([`MemoryTransport`], for tests). A P2P transport on the local
+//! network would be a third implementation (later).
+//!
+//! C2 speaks plain `ws://` and `http://` (the dev server on 127.0.0.1); TLS (`wss://`, `https://`,
+//! behind Caddy) comes with C3.
+
+use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+use folio_cloud_proto::Uuid;
+use folio_cloud_proto::wire::{self, ApiError, BatchPage, ClientMsg, Limits, Reject, Roster, ServerMsg, StoredBatch};
+use futures_util::{SinkExt as _, StreamExt as _};
+use tokio::sync::mpsc;
+
+/// The two directions of one connection.
+pub struct Channels {
+    pub tx: mpsc::Sender<ClientMsg>,
+    pub rx: mpsc::Receiver<ServerMsg>,
+}
+
+/// A refusal from the server, typed (inside the `anyhow::Error` of a transport call).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rejected(pub Reject);
+
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "server refused: {}", self.0)
+    }
+}
+
+impl std::error::Error for Rejected {}
+
+pub trait Transport: Send + Sync + 'static {
+    /// Open the device's WebSocket. The engine sends `hello` itself.
+    fn connect(&self) -> impl Future<Output = Result<Channels>> + Send;
+    /// Register a notebook with this device's account as its owner (idempotent for the owner).
+    fn create_notebook(&self, notebook: Uuid) -> impl Future<Output = Result<()>> + Send;
+    fn roster(&self, notebook: Uuid) -> impl Future<Output = Result<Roster>> + Send;
+    /// Polling fallback: batches after `after`.
+    fn batches_after(&self, notebook: Uuid, after: u64) -> impl Future<Output = Result<BatchPage>> + Send;
+    fn get_snapshot(&self, notebook: Uuid, doc_key: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
+    fn put_snapshot(&self, notebook: Uuid, doc_key: &str, sealed: Vec<u8>) -> impl Future<Output = Result<()>> + Send;
+    fn get_blob(&self, notebook: Uuid, blob: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
+    fn put_blob(&self, notebook: Uuid, blob: &str, sealed: Vec<u8>) -> impl Future<Output = Result<()>> + Send;
+}
+
+// ------------------------------------------------------------------ real
+
+/// The server over WebSocket and HTTP. `base`: `http://host:port`.
+#[derive(Clone)]
+pub struct WsTransport {
+    base: String,
+    session: String,
+    agent: ureq::Agent,
+}
+
+/// Biggest HTTP body read (a snapshot): what the server allows plus room.
+const MAX_HTTP_BODY: u64 = 600 * 1024 * 1024;
+
+impl WsTransport {
+    pub fn new(base: &str, session: &str) -> WsTransport {
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .proxy(None)
+            .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")))
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_recv_response(Some(Duration::from_secs(120)))
+            .build()
+            .new_agent();
+        WsTransport { base: base.trim_end_matches('/').to_string(), session: session.to_string(), agent }
+    }
+
+    /// `POST /dev/login` of a server started with `--dev`: an account for `email` and a session for
+    /// this device. Returns (account, session).
+    pub async fn dev_login(base: &str, email: &str, device: &crate::Device, label: &str) -> Result<(Uuid, String)> {
+        let t = WsTransport::new(base, "");
+        let body = serde_json::to_vec(&wire::DevLogin { email: email.into(), device: device.id(), label: label.into(), public_key: device.public_key_hex() })?;
+        let (status, bytes) = t.call("POST", "/dev/login", Some(("application/json", body)), false).await?;
+        if status != 200 {
+            bail!("dev login failed: {}", error_text(status, &bytes));
+        }
+        let s: wire::DevSession = serde_json::from_slice(&bytes).context("dev login answer")?;
+        Ok((s.account, s.session))
+    }
+
+    /// `POST /dev/notebooks/{id}/members` (owner, `--dev` server): add an account by email.
+    pub async fn dev_add_member(&self, notebook: Uuid, email: &str, role: wire::Role) -> Result<()> {
+        let body = serde_json::to_vec(&wire::DevAddMember { email: email.into(), role })?;
+        let (status, bytes) = self.call("POST", &format!("/dev/notebooks/{notebook}/members"), Some(("application/json", body)), true).await?;
+        if status != 200 {
+            bail!("adding a member failed: {}", error_text(status, &bytes));
+        }
+        Ok(())
+    }
+
+    async fn call(&self, method: &'static str, path: &str, body: Option<(&'static str, Vec<u8>)>, auth: bool) -> Result<(u16, Vec<u8>)> {
+        let url = format!("{}{}", self.base, path);
+        let agent = self.agent.clone();
+        let token = auth.then(|| format!("Bearer {}", self.session));
+        tokio::task::spawn_blocking(move || -> Result<(u16, Vec<u8>)> {
+            let resp = match (method, body) {
+                ("GET", _) => {
+                    let mut r = agent.get(&url);
+                    if let Some(t) = &token {
+                        r = r.header("Authorization", t);
+                    }
+                    r.call()
+                }
+                (m, b) => {
+                    let mut r = if m == "PUT" { agent.put(&url) } else { agent.post(&url) };
+                    if let Some(t) = &token {
+                        r = r.header("Authorization", t);
+                    }
+                    let (ct, bytes) = b.unwrap_or(("application/octet-stream", Vec::new()));
+                    r.header("Content-Type", ct).send(bytes)
+                }
+            }
+            .map_err(|e| anyhow!("{method} {path_only}: {e}", path_only = url.rsplit_once("//").map_or(url.as_str(), |x| x.1)))?;
+            let status = resp.status().as_u16();
+            let bytes = resp.into_body().with_config().limit(MAX_HTTP_BODY).read_to_vec()?;
+            Ok((status, bytes))
+        })
+        .await
+        .context("HTTP task")?
+    }
+
+    /// Turn a non-200 answer into an error, typed when the server sent a refusal.
+    fn check(status: u16, bytes: &[u8]) -> Result<()> {
+        if status == 200 {
+            return Ok(());
+        }
+        if let Ok(e) = serde_json::from_slice::<ApiError>(bytes) {
+            if let Some(r) = e.reject {
+                return Err(Rejected(r).into());
+            }
+        }
+        Err(anyhow!("server answered {}", error_text(status, bytes)))
+    }
+}
+
+fn error_text(status: u16, bytes: &[u8]) -> String {
+    match serde_json::from_slice::<ApiError>(bytes) {
+        Ok(e) => format!("{status}: {}", e.message),
+        Err(_) => format!("{status}"),
+    }
+}
+
+impl Transport for WsTransport {
+    async fn connect(&self) -> Result<Channels> {
+        let url = format!("{}/ws", self.base.replacen("http://", "ws://", 1).replacen("https://", "wss://", 1));
+        let mut cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+        cfg.max_message_size = Some(MAX_HTTP_BODY as usize);
+        let (ws, _) = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async_with_config(url, Some(cfg), true))
+            .await
+            .context("connecting timed out")??;
+        let (mut sink, mut stream) = ws.split();
+        let (to_server, mut from_engine) = mpsc::channel::<ClientMsg>(256);
+        let (to_engine, from_server) = mpsc::channel::<ServerMsg>(1024);
+        tokio::spawn(async move {
+            use tokio_tungstenite::tungstenite::Message;
+            loop {
+                tokio::select! {
+                    m = from_engine.recv() => match m {
+                        Some(m) => {
+                            if sink.send(Message::Binary(wire::encode(&m).into())).await.is_err() {
+                                break;
+                            }
+                        }
+                        None => break,
+                    },
+                    f = stream.next() => match f {
+                        Some(Ok(Message::Binary(b))) => match wire::decode::<ServerMsg>(&b) {
+                            Ok(m) => {
+                                if to_engine.send(m).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                folio_log::warn("sync: server frame refused", &[("error", folio_log::text(e.to_string()))]);
+                                break;
+                            }
+                        },
+                        Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                        Some(Ok(_)) => {}
+                    },
+                }
+            }
+            let _ = sink.close().await;
+        });
+        Ok(Channels { tx: to_server, rx: from_server })
+    }
+
+    async fn create_notebook(&self, notebook: Uuid) -> Result<()> {
+        let body = serde_json::to_vec(&serde_json::json!({ "id": notebook }))?;
+        let (s, b) = self.call("POST", "/notebooks", Some(("application/json", body)), true).await?;
+        Self::check(s, &b)
+    }
+
+    async fn roster(&self, notebook: Uuid) -> Result<Roster> {
+        let (s, b) = self.call("GET", &format!("/notebooks/{notebook}/roster"), None, true).await?;
+        Self::check(s, &b)?;
+        Ok(wire::decode(&b)?)
+    }
+
+    async fn batches_after(&self, notebook: Uuid, after: u64) -> Result<BatchPage> {
+        let (s, b) = self.call("GET", &format!("/notebooks/{notebook}/batches?after={after}"), None, true).await?;
+        Self::check(s, &b)?;
+        Ok(wire::decode(&b)?)
+    }
+
+    async fn get_snapshot(&self, notebook: Uuid, doc_key: &str) -> Result<Option<Vec<u8>>> {
+        let (s, b) = self.call("GET", &format!("/notebooks/{notebook}/snapshots/{doc_key}"), None, true).await?;
+        if s == 404 && serde_json::from_slice::<ApiError>(&b).is_ok_and(|e| e.reject.is_none()) {
+            return Ok(None);
+        }
+        Self::check(s, &b)?;
+        Ok(Some(b))
+    }
+
+    async fn put_snapshot(&self, notebook: Uuid, doc_key: &str, sealed: Vec<u8>) -> Result<()> {
+        let (s, b) = self.call("PUT", &format!("/notebooks/{notebook}/snapshots/{doc_key}"), Some(("application/octet-stream", sealed)), true).await?;
+        Self::check(s, &b)
+    }
+
+    async fn get_blob(&self, notebook: Uuid, blob: &str) -> Result<Option<Vec<u8>>> {
+        let (s, b) = self.call("GET", &format!("/blobs/{notebook}/{blob}"), None, true).await?;
+        if s == 404 && serde_json::from_slice::<ApiError>(&b).is_ok_and(|e| e.reject.is_none()) {
+            return Ok(None);
+        }
+        Self::check(s, &b)?;
+        Ok(Some(b))
+    }
+
+    async fn put_blob(&self, notebook: Uuid, blob: &str, sealed: Vec<u8>) -> Result<()> {
+        let (s, b) = self.call("PUT", &format!("/blobs/{notebook}/{blob}"), Some(("application/octet-stream", sealed)), true).await?;
+        Self::check(s, &b)
+    }
+}
+
+// ------------------------------------------------------------------ in memory
+
+/// A tiny in-memory relay for tests of the engine without a server: it assigns seqs, stores
+/// batches, snapshots and blobs, acknowledges and forwards. It checks nothing (no signatures, no
+/// roles, no limits): the real checks are the server's, tested against `folio-cloud` itself.
+#[derive(Clone, Default)]
+pub struct MemoryHub {
+    inner: Arc<Mutex<HubState>>,
+}
+
+#[derive(Default)]
+struct HubState {
+    roster: HashMap<Uuid, Roster>,
+    batches: HashMap<Uuid, Vec<StoredBatch>>,
+    snapshots: HashMap<(Uuid, String), Vec<u8>>,
+    blobs: HashMap<(Uuid, String), Vec<u8>>,
+    conns: BTreeMap<u64, mpsc::Sender<ServerMsg>>,
+    subs: HashMap<Uuid, Vec<u64>>,
+    next: u64,
+    online: bool,
+}
+
+impl MemoryHub {
+    pub fn new() -> MemoryHub {
+        let h = MemoryHub::default();
+        h.inner.lock().unwrap().online = true;
+        h
+    }
+
+    /// The notebook's roster (whoever the test says).
+    pub fn set_roster(&self, roster: Roster) {
+        self.inner.lock().unwrap().roster.insert(roster.notebook, roster);
+    }
+
+    /// A transport of one account on this hub.
+    pub fn transport(&self, account: Uuid) -> MemoryTransport {
+        MemoryTransport { hub: self.clone(), account }
+    }
+
+    /// Cut every connection, and refuse new ones while `online` is false.
+    pub fn set_online(&self, online: bool) {
+        let mut s = self.inner.lock().unwrap();
+        s.online = online;
+        if !online {
+            s.conns.clear();
+            s.subs.clear();
+        }
+    }
+
+    pub fn head(&self, notebook: Uuid) -> u64 {
+        self.inner.lock().unwrap().batches.get(&notebook).and_then(|v| v.last()).map_or(0, |b| b.seq)
+    }
+}
+
+#[derive(Clone)]
+pub struct MemoryTransport {
+    hub: MemoryHub,
+    account: Uuid,
+}
+
+impl Transport for MemoryTransport {
+    async fn connect(&self) -> Result<Channels> {
+        let (to_server, mut from_engine) = mpsc::channel::<ClientMsg>(256);
+        let (to_engine, from_server) = mpsc::channel::<ServerMsg>(4096);
+        let id = {
+            let mut s = self.hub.inner.lock().unwrap();
+            if !s.online {
+                bail!("memory hub is offline");
+            }
+            s.next += 1;
+            let id = s.next;
+            s.conns.insert(id, to_engine.clone());
+            id
+        };
+        let hub = self.hub.clone();
+        let account = self.account;
+        tokio::spawn(async move {
+            while let Some(m) = from_engine.recv().await {
+                let out: Vec<(u64, ServerMsg)> = {
+                    let mut s = hub.inner.lock().unwrap();
+                    if !s.conns.contains_key(&id) {
+                        break;
+                    }
+                    s.handle(id, account, m)
+                };
+                for (to, msg) in out {
+                    let tx = hub.inner.lock().unwrap().conns.get(&to).cloned();
+                    if let Some(tx) = tx {
+                        let _ = tx.send(msg).await;
+                    }
+                }
+            }
+            hub.inner.lock().unwrap().conns.remove(&id);
+        });
+        Ok(Channels { tx: to_server, rx: from_server })
+    }
+
+    async fn create_notebook(&self, _notebook: Uuid) -> Result<()> {
+        Ok(())
+    }
+
+    async fn roster(&self, notebook: Uuid) -> Result<Roster> {
+        self.hub.inner.lock().unwrap().roster.get(&notebook).cloned().ok_or_else(|| Rejected(Reject::UnknownNotebook).into())
+    }
+
+    async fn batches_after(&self, notebook: Uuid, after: u64) -> Result<BatchPage> {
+        let s = self.hub.inner.lock().unwrap();
+        let all = s.batches.get(&notebook).cloned().unwrap_or_default();
+        let head = all.last().map_or(0, |b| b.seq);
+        Ok(BatchPage { batches: all.into_iter().filter(|b| b.seq > after).collect(), head, compacted_upto: 0 })
+    }
+
+    async fn get_snapshot(&self, notebook: Uuid, doc_key: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.hub.inner.lock().unwrap().snapshots.get(&(notebook, doc_key.to_string())).cloned())
+    }
+
+    async fn put_snapshot(&self, notebook: Uuid, doc_key: &str, sealed: Vec<u8>) -> Result<()> {
+        self.hub.inner.lock().unwrap().snapshots.insert((notebook, doc_key.to_string()), sealed);
+        Ok(())
+    }
+
+    async fn get_blob(&self, notebook: Uuid, blob: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.hub.inner.lock().unwrap().blobs.get(&(notebook, blob.to_string())).cloned())
+    }
+
+    async fn put_blob(&self, notebook: Uuid, blob: &str, sealed: Vec<u8>) -> Result<()> {
+        self.hub.inner.lock().unwrap().blobs.insert((notebook, blob.to_string()), sealed);
+        Ok(())
+    }
+}
+
+impl HubState {
+    fn handle(&mut self, conn: u64, account: Uuid, m: ClientMsg) -> Vec<(u64, ServerMsg)> {
+        let mut out = Vec::new();
+        match m {
+            ClientMsg::Hello { subs, .. } => {
+                out.push((conn, ServerMsg::Welcome { minor: wire::PROTO_MINOR, account, server_time_ms: folio_log::now_ms(), limits: memory_limits() }));
+                self.subscribe(conn, subs, &mut out);
+            }
+            ClientMsg::Subscribe { subs } => self.subscribe(conn, subs, &mut out),
+            ClientMsg::Push { notebook, batch } => {
+                let counter = folio_cloud_proto::seal::parse(&batch).map(|p| p.header.counter).unwrap_or(0);
+                let v = self.batches.entry(notebook).or_default();
+                let seq = v.last().map_or(0, |b| b.seq) + 1;
+                v.push(StoredBatch { seq, sealed: batch.clone() });
+                out.push((conn, ServerMsg::Ack { notebook, counter, seq }));
+                for c in self.subs.get(&notebook).cloned().unwrap_or_default() {
+                    if c != conn {
+                        out.push((c, ServerMsg::Batch { notebook, seq, batch: batch.clone() }));
+                    }
+                }
+            }
+            ClientMsg::Ping { nonce } => out.push((conn, ServerMsg::Pong { nonce })),
+            ClientMsg::Pong { .. } | ClientMsg::Presence { .. } => {}
+        }
+        out
+    }
+
+    fn subscribe(&mut self, conn: u64, subs: Vec<wire::Sub>, out: &mut Vec<(u64, ServerMsg)>) {
+        for s in subs {
+            self.subs.entry(s.notebook).or_default().push(conn);
+            let mut last = s.cursor;
+            for b in self.batches.get(&s.notebook).into_iter().flatten().filter(|b| b.seq > s.cursor) {
+                last = b.seq;
+                out.push((conn, ServerMsg::Batch { notebook: s.notebook, seq: b.seq, batch: b.sealed.clone() }));
+            }
+            out.push((conn, ServerMsg::CaughtUp { notebook: s.notebook, seq: last }));
+        }
+    }
+}
+
+fn memory_limits() -> Limits {
+    Limits { max_batch_bytes: 4 * 1024 * 1024, max_snapshot_bytes: 512 * 1024 * 1024, max_blob_bytes: 64 * 1024 * 1024, batches_per_sec: 1000, quota_bytes: u64::MAX }
+}

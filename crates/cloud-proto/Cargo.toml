@@ -1,0 +1,26 @@
+[package]
+name = "folio-cloud-proto"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Folio Cloud wire types and sealing, shared by the server and the sync engine (no I/O, no tokio)."
+
+[dependencies]
+serde.workspace = true
+# Ids of accounts, devices and notebooks (16 bytes on the wire). Apache-2.0 OR MIT.
+uuid = { version = "1", features = ["v4", "serde"] }
+# CBOR (RFC 8949) for the WebSocket frames and the binary HTTP bodies (see wire.rs). Apache-2.0.
+ciborium = "0.2"
+# Byte strings as CBOR byte strings, not arrays of integers (already in the tree). MIT OR Apache-2.0.
+serde_bytes = "0.11"
+# Sealing (docs/PLAN_FOLIO_CLOUD.md 6.5): the same RustCrypto crates folio-store uses.
+chacha20poly1305 = "0.11"
+hkdf = "0.13"
+hmac = "0.13"
+sha2 = "0.11"
+# Device signatures (the same crate folio-update uses). BSD-3-Clause.
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+# zstd before padding (the same crate folio-setup uses). MIT.
+zstd = { version = "0.14", default-features = false }
+getrandom = "0.4"
+zeroize = { version = "1", features = ["derive"] }

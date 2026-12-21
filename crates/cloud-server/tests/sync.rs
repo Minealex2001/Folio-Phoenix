@@ -1,0 +1,313 @@
+//! Folio Cloud C2a end to end: the real `folio-cloud` binary on 127.0.0.1, devices made of a
+//! `folio-store` notebook and the `folio-sync` engine.
+
+mod common;
+
+use std::time::Duration;
+
+use common::*;
+use folio_cloud_proto::wire::{self, ClientMsg, Reject, Role, ServerMsg};
+use folio_cloud_proto::{Kind, Uuid, seal};
+use folio_core::canvas::{CanvasData, Node, NodeType};
+use folio_core::database::{Database, Row};
+use folio_sync::Transport as _;
+
+const T: Duration = Duration::from_secs(60);
+
+fn text_of(c: &Client, page: &str, id: &str) -> String {
+    c.read(|s| s.load_blocks(page).unwrap().into_iter().find(|b| b.id == id).map(|b| b.text).unwrap_or_default())
+}
+
+fn row(id: &str, title: &str) -> Row {
+    let mut r = Row::new(id);
+    r.values.insert("p_title".into(), title.into());
+    r
+}
+
+fn sample_db() -> Database {
+    let mut d = Database::empty();
+    d.rows = vec![row("r1", "first"), row("r2", "second")];
+    d
+}
+
+fn node(id: &str, x: f64, text: &str) -> Node {
+    let mut n = Node::new(id, NodeType::Text);
+    n.x = x;
+    n.text = text.into();
+    n
+}
+
+fn sample_cv() -> CanvasData {
+    let mut d = CanvasData::default();
+    d.nodes = vec![node("n1", 0., "one"), node("n2", 300., "two")];
+    d
+}
+
+fn edit_db(c: &Client, page: &str, f: impl FnOnce(&mut Database)) {
+    let mut d = Database::parse(&text_of(c, page, "db")).unwrap();
+    f(&mut d);
+    c.edit(|s| s.update_block_text(page, "db", &d.encode()).unwrap());
+}
+
+fn edit_cv(c: &Client, page: &str, f: impl FnOnce(&mut CanvasData)) {
+    let mut d = CanvasData::parse(&text_of(c, page, "cv")).unwrap();
+    f(&mut d);
+    c.edit(|s| s.update_block_text(page, "cv", &d.encode()).unwrap());
+}
+
+/// A owns a published notebook with one page (a paragraph, a database, a canvas); B joins as editor.
+async fn two_devices(srv: &Server) -> (Client, Client, Uuid, folio_cloud_proto::NotebookKeys, [u8; 32], String) {
+    let mut a = Client::login(srv, "a@example.test", "a").await;
+    let mut b = Client::login(srv, "b@example.test", "b").await;
+    let nb = Uuid::new_v4();
+    let (keys, secret) = keys_for(nb);
+    a.create_local();
+    let page = a.edit(|s| {
+        let page = s.create_page(None, "Shared").unwrap().id;
+        s.delete_block(&page, &format!("{page}_b0")).unwrap();
+        s.insert_block(&page, None, None, &block("p1", "paragraph", "hello world")).unwrap();
+        s.insert_block(&page, Some("p1"), None, &block("db", "database", &sample_db().encode())).unwrap();
+        s.insert_block(&page, Some("db"), None, &block("cv", "canvas", &sample_cv().encode())).unwrap();
+        page
+    });
+    a.publish(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+    a.add_member(nb, &b, Role::Editor).await;
+    b.join(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+    assert_eq!(text_of(&b, &page, "p1"), "hello world", "the joining device got the page from the snapshot");
+    a.start(nb, keys).await;
+    b.start(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+    (a, b, nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1), secret, page)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_and_offline_edits_converge() {
+    let srv = Server::start(&[]);
+    let (a, b, nb, _keys, _secret, page) = two_devices(&srv).await;
+    converge(&[&a, &b], nb, T).await;
+
+    // Both edit at once: text, blocks, a database and a canvas, and B adds a page.
+    a.edit(|s| s.update_block_text(&page, "p1", "hello brave world").unwrap());
+    b.edit(|s| s.insert_block(&page, Some("p1"), None, &block("p2", "paragraph", "from b")).unwrap());
+    edit_db(&a, &page, |d| d.rows[0].values.insert("p_title".into(), "first, by a".into()).map(|_| ()).unwrap_or(()));
+    edit_db(&b, &page, |d| d.rows.push(row("r3", "third, by b")));
+    edit_cv(&a, &page, |d| d.nodes[0].x = 42.);
+    edit_cv(&b, &page, |d| d.nodes[1].text = "two, by b".into());
+    let p_b = b.edit(|s| s.create_page(None, "B's page").unwrap().id);
+    converge(&[&a, &b], nb, T).await;
+    assert_eq!(text_of(&a, &page, "p1"), "hello brave world");
+    assert_eq!(text_of(&a, &page, "p2"), "from b");
+    let db = Database::parse(&text_of(&a, &page, "db")).unwrap();
+    let ids: Vec<&str> = db.rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["r1", "r2", "r3"]);
+    assert_eq!(db.rows[0].values.get("p_title").and_then(|v| v.as_str()), Some("first, by a"));
+    let cv = CanvasData::parse(&text_of(&b, &page, "cv")).unwrap();
+    assert_eq!((cv.nodes[0].x, cv.nodes[1].text.as_str()), (42., "two, by b"));
+    assert!(a.read(|s| s.page_tree().unwrap().iter().any(|e| e.meta.id == p_b)));
+
+    // B goes offline; both keep editing; A deletes the block B is editing (a conflict).
+    b.engine().set_online(false);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    a.edit(|s| s.update_block_text(&page, "p1", "hello brave new world").unwrap());
+    a.edit(|s| s.delete_block(&page, "p2").unwrap());
+    edit_db(&a, &page, |d| d.rows.retain(|r| r.id != "r2"));
+    b.edit(|s| s.update_block_text(&page, "p2", "from b, edited offline").unwrap());
+    edit_cv(&b, &page, |d| d.nodes.push(node("n3", 600., "three, offline")));
+    b.edit(|s| s.rename_page(&p_b, "B's page, renamed offline").unwrap());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(text_of(&a, &page, "p2"), "", "nothing reached A while B was offline");
+    b.engine().set_online(true);
+    converge(&[&a, &b], nb, T).await;
+    assert_eq!(text_of(&b, &page, "p1"), "hello brave new world");
+    assert_eq!(text_of(&a, &page, "p2"), "from b, edited offline", "the edited block is kept until someone decides");
+    for c in [&a, &b] {
+        let conflicts = c.read(|s| s.crdt_conflicts().unwrap());
+        assert_eq!(conflicts.len(), 1, "{}: the delete-versus-edit is a conflict on both devices", c.name);
+        assert_eq!(conflicts[0].block_id.as_deref(), Some("p2"));
+        assert!(c.read(|s| s.check_crdt_consistency().unwrap()).is_empty());
+    }
+    let cv = CanvasData::parse(&text_of(&a, &page, "cv")).unwrap();
+    assert_eq!(cv.nodes.len(), 3);
+    let db = Database::parse(&text_of(&b, &page, "db")).unwrap();
+    assert_eq!(db.rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["r1", "r3"]);
+    for c in [a, b] {
+        c.engine.unwrap().stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reader_receives_but_cannot_push() {
+    let srv = Server::start(&[]);
+    let mut a = Client::login(&srv, "owner@example.test", "a").await;
+    let mut r = Client::login(&srv, "reader@example.test", "r").await;
+    let nb = Uuid::new_v4();
+    let (_, secret) = keys_for(nb);
+    let keys = || folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1);
+    a.create_local();
+    let page = a.edit(|s| s.create_page(None, "Read me").unwrap().id);
+    a.publish(nb, keys()).await;
+    a.add_member(nb, &r, Role::Reader).await;
+    r.join(nb, keys()).await;
+    a.start(nb, keys()).await;
+    r.start(nb, keys()).await;
+    a.edit(|s| s.insert_block(&page, None, None, &block("x", "paragraph", "for everyone")).unwrap());
+    converge(&[&a, &r], nb, T).await;
+    assert_eq!(text_of(&r, &page, "x"), "for everyone");
+    assert!(r.edit(|s| s.update_block_text(&page, "x", "mine").is_err()), "the reader's own store refuses");
+
+    // A reader's device pushing anyway (a modified client) is refused by the server.
+    let ch = r.t.connect().await.unwrap();
+    let (tx, mut rx) = (ch.tx, ch.rx);
+    tx.send(ClientMsg::Hello { minor: wire::PROTO_MINOR, device: r.device.id(), session: r.session.clone(), subs: vec![] }).await.unwrap();
+    assert!(matches!(rx.recv().await, Some(ServerMsg::Welcome { .. })));
+    let counter = r.device.next_counter().unwrap();
+    let sealed = seal::seal(Kind::Batch, &keys(), r.device.signer(), counter, &[], b"anything").unwrap();
+    tx.send(ClientMsg::Push { notebook: nb, batch: sealed }).await.unwrap();
+    match tokio::time::timeout(T, rx.recv()).await.unwrap() {
+        Some(ServerMsg::Rejected { reason: Reject::ReadOnly, counter: c, .. }) => assert_eq!(c, counter),
+        other => panic!("expected read_only, got {other:?}"),
+    }
+    // And a batch signed by another device than the session's.
+    let other = folio_cloud_proto::SigningKeyPair::generate(Uuid::new_v4());
+    let sealed = seal::seal(Kind::Batch, &keys(), &other, 1, &[], b"anything").unwrap();
+    tx.send(ClientMsg::Push { notebook: nb, batch: sealed }).await.unwrap();
+    match tokio::time::timeout(T, rx.recv()).await.unwrap() {
+        Some(ServerMsg::Rejected { reason: Reject::WrongDevice, .. }) => {}
+        other => panic!("expected wrong_device, got {other:?}"),
+    }
+    let head = a.t.batches_after(nb, 0).await.unwrap().head;
+    assert_eq!(head, 1, "only A's batch is stored");
+    for c in [a, r] {
+        c.engine.unwrap().stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attachment_round_trips() {
+    let srv = Server::start(&[]);
+    let (a, b, nb, _keys, _secret, page) = two_devices(&srv).await;
+    converge(&[&a, &b], nb, T).await;
+    // Content zstd cannot shrink (xorshift), so the sealed size shows the padding tier.
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    let content: Vec<u8> = (0..300_000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect();
+    let hash = a.edit(|s| {
+        let info = s.add_attachment_bytes(&content, Some("picture.png"), Some("image/png")).unwrap();
+        let mut extra = serde_json::Map::new();
+        extra.insert("src".into(), serde_json::Value::String(info.v1_relative_path()));
+        s.insert_block(&page, Some("cv"), None, &folio_core::Block { id: "img".into(), kind: "image".into(), text: String::new(), depth: 0, checked: None, extra }).unwrap();
+        info.hash
+    });
+    converge(&[&a, &b], nb, T).await;
+    wait_until(T, "the attachment on B", || b.read(|s| s.attachment_info(&hash).unwrap().is_some())).await;
+    assert_eq!(b.read(|s| s.read_attachment(&hash).unwrap()), content);
+    let info = b.read(|s| s.attachment_info(&hash).unwrap().unwrap());
+    assert_eq!((info.original_name.as_deref(), info.mime.as_str()), (Some("picture.png"), "image/png"));
+    // The server stores it padded and sealed: its size reveals only the 64 KiB tier.
+    let blobs = srv.dir.path().join("blobs");
+    let sizes: Vec<u64> = walk(&blobs).into_iter().filter_map(|p| std::fs::metadata(&p).ok().map(|m| m.len())).collect();
+    // Padded to 5 × 64 KiB, plus the header, the tag and the signature.
+    assert!(sizes.iter().any(|n| *n > 5 * 64 * 1024 && *n < 5 * 64 * 1024 + 1024), "a sealed blob in a 64 KiB tier: {sizes:?}");
+    for c in [a, b] {
+        c.engine.unwrap().stop().await;
+    }
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compaction_then_third_device_joins_and_late_device_resyncs() {
+    let srv = Server::start(&["--snapshot-every", "5", "--retention-secs", "0", "--compact-every-secs", "1"]);
+    let (a, b, nb, _keys, secret, page) = two_devices(&srv).await;
+    converge(&[&a, &b], nb, T).await;
+
+    // B goes away; A writes enough batches for snapshots and compaction.
+    b.engine().set_online(false);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    for i in 0..20 {
+        a.edit(|s| s.update_block_text(&page, "p1", &format!("hello world {i}")).unwrap());
+        tokio::time::sleep(Duration::from_millis(90)).await;
+    }
+    b.edit(|s| s.insert_block(&page, None, None, &block("late", "paragraph", "written by b while away")).unwrap());
+    wait_until(T, "A's batches out", || a.read(|s| s.sync_outbox_pending().unwrap().entries) == 0).await;
+    let t = a.t.clone();
+    let mut compacted = 0;
+    for _ in 0..200 {
+        compacted = t.batches_after(nb, 0).await.unwrap().compacted_upto;
+        if compacted > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(compacted > 1, "the server compacted old batches (compacted_upto = {compacted})");
+
+    // A third device joins from the snapshot plus the batches after it.
+    let mut c = Client::login(&srv, "c@example.test", "c").await;
+    a.add_member(nb, &c, Role::Editor).await;
+    c.join(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+    assert_eq!(text_of(&c, &page, "p1"), "hello world 19");
+    c.start(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+
+    // B comes back with a cursor older than the server's history: it takes the snapshot.
+    b.engine().set_online(true);
+    converge(&[&a, &b, &c], nb, T).await;
+    assert_eq!(text_of(&b, &page, "p1"), "hello world 19");
+    assert_eq!(text_of(&c, &page, "late"), "written by b while away");
+
+    // Three devices editing at once.
+    a.edit(|s| s.insert_block(&page, None, None, &block("ta", "paragraph", "a")).unwrap());
+    b.edit(|s| s.insert_block(&page, None, None, &block("tb", "paragraph", "b")).unwrap());
+    c.edit(|s| s.insert_block(&page, None, None, &block("tc", "paragraph", "c")).unwrap());
+    edit_db(&c, &page, |d| d.rows.push(row("rc", "by c")));
+    edit_cv(&b, &page, |d| d.nodes[0].text = "one, by b".into());
+    converge(&[&a, &b, &c], nb, T).await;
+    for cl in [&a, &b, &c] {
+        let ids: Vec<String> = cl.read(|s| s.load_blocks(&page).unwrap().into_iter().map(|b| b.id).collect());
+        for want in ["ta", "tb", "tc", "late", "p1", "db", "cv"] {
+            assert!(ids.iter().any(|i| i == want), "{}: {want} missing from {ids:?}", cl.name);
+        }
+    }
+    for cl in [a, b, c] {
+        cl.engine.unwrap().stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn engine_restart_resumes_from_its_cursor() {
+    let srv = Server::start(&[]);
+    let (a, mut b, nb, _keys, secret, page) = two_devices(&srv).await;
+    converge(&[&a, &b], nb, T).await;
+    b.engine.take().unwrap().stop().await;
+    a.edit(|s| s.update_block_text(&page, "p1", "while b was closed").unwrap());
+    b.edit(|s| s.insert_block(&page, None, None, &block("closed", "paragraph", "b, closed")).unwrap());
+    // B's process restarts: the store is opened again from disk, as the account's member (since
+    // the roster was applied, `local` no longer exists in its members table).
+    drop(b.store.take());
+    let mut o = b.opts();
+    o.member = b.account.to_string();
+    let reopened = folio_store::Store::open(b.store_path(), o).unwrap();
+    b.store = Some(std::sync::Arc::new(std::sync::Mutex::new(reopened)));
+    b.start(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+    converge(&[&a, &b], nb, T).await;
+    for c in [a, b] {
+        c.engine.unwrap().stop().await;
+    }
+}

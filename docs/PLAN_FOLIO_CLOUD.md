@@ -1160,11 +1160,56 @@ Notas:
     código de ese tamaño, que sigue como texto (C1b), tarda 139 ms.
   - Probado: 15 pruebas en `tests/crdt_structured.rs` (con una aleatoria de tres dispositivos, 48 casos en cada ejecución y
     500 una vez) y una que convierte bloques hechos con C1b en dos dispositivos. `cargo test --workspace` en verde (2.147). En la app (Windows): una página sembrada con una base de datos y un lienzo;
-    editar celdas con el ratón crea el documento `db:`, el JSON se sigue leyendo y no hay conflictos. El lienzo no se editó con el
-    ratón (solo lo cubren las pruebas del almacén).
+    editar celdas con el ratón crea el documento `db:`, el JSON se sigue leyendo y no hay conflictos. Lienzo (2026-12-21): mover un nodo con el
+    ratón a pantalla completa crea el documento `canvas:` y guarda la posición, con la flecha intacta. Editar el texto de un nodo
+    no se probó en la app (el guion no hace doble clic).
+  - La prueba de rendimiento pone el límite de 16 ms a la parte CRDT (2–4 ms); el recorrido entero, que reescribe en SQLite el
+    texto completo del bloque (481 KB) y depende de la máquina, solo tiene un tope amplio de 60 ms.
   - Pendiente: una tarjeta que vuelve por un conflicto vuelve sin sus flechas si el que la borró también las borró; las listas
     dentro de `extra` de las reuniones (marcadores) siguen siendo un solo valor; si dos dispositivos convierten a la vez un
     bloque de C1b desde textos distintos, pueden quedar las dos versiones mezcladas.
+- **C2a hecho el 2026-12-21** (sin interfaz; cómo arrancarlo y probarlo en `docs/FOLIO_CLOUD_DESARROLLO.md`):
+  - `crates/cloud-proto` (`folio-cloud-proto`, sin tokio ni ficheros: sirve para web y móvil): mensajes de 7.5 en **CBOR**
+    (`ciborium`) con un byte de versión mayor delante de cada trama y cuerpo binario; una mayor desconocida se rechaza, los
+    campos nuevos se ignoran (versiones menores). CBOR y no postcard: es un estándar (RFC 8949) con bibliotecas en Kotlin,
+    Swift y JS, y se describe solo. Lo pequeño de control (entrar, crear libreta, errores) va en JSON.
+  - Sellado (6.5): cabecera binaria fija (tipo, época, libreta, dispositivo, contador, tamaño con relleno, nonce y un campo
+    auxiliar) como datos asociados de XChaCha20-Poly1305 sobre relleno(zstd(cambios)); firma Ed25519 del dispositivo sobre
+    cabecera ‖ cifrado. Relleno: 256 B, 1, 4 y 16 KiB y luego múltiplos de 16 KiB; instantáneas y adjuntos, de 64 KiB.
+    Contador por dispositivo que nunca se repite (se guarda antes de usarlo) y se comprueba al recibir. Claves de la
+    libreta por HKDF-SHA256 de un secreto de libreta, con la libreta y la época en `info`: lotes, instantáneas, adjuntos y,
+    del de adjuntos, la del HMAC que da el id de un adjunto (`HMAC(clave, sha256)`). Las entrega quien llama (cómo llega el
+    secreto a cada dispositivo es C3).
+  - `crates/cloud-server` (binario `folio-cloud`: tokio, axum, SQLite en WAL): tablas de 7.3 que hacen falta en C2
+    (cuentas, dispositivos, sesiones, libretas, miembros, lotes, contadores, instantáneas, blobs), `BlobStore` con
+    implementación en disco, cuenta de desarrollo solo con `--dev` (lo dicen `--help` y el registro). Comprueba firma,
+    dispositivo de la sesión, época, contador y que la cuenta pueda escribir; asigna `seq`, guarda, confirma y reenvía (en
+    orden de `seq`). Nunca descifra. Límites con tipo (lote, ritmo por cuenta, cuota de momento fija), `GET …/batches?after=`
+    de respaldo, instantáneas, `need_snapshot`, compactación por retención y adjuntos con tope de tamaño.
+  - **Cambio sobre el plan:** la instantánea es de toda la libreta (`doc_key = "*"`), no por documento: para compactar por
+    documento el servidor tendría que saber qué documentos toca cada lote, y eso descubre la forma de las páginas.
+  - `crates/sync` (`folio-sync`): `Transport` (WebSocket + HTTP real y relé en memoria), cola de salida agrupada unos 300 ms,
+    sellada y marcada como enviada solo tras la confirmación; recibir verifica (dispositivo de la lista de miembros,
+    puede escribir, firma, contador, remitente del sobre igual a la cuenta del dispositivo) y pasa a `crdt_import`; cursor
+    en kv `local.sync.*`; reconexión con espera creciente y azar; sube la instantánea si se la piden y toma la del
+    servidor si su cursor es anterior a lo compactado; publicar y unirse (`bootstrap.rs`); adjuntos por id en los dos
+    sentidos; estado para la barra futura; una conexión por dispositivo y varias libretas. Claves del dispositivo en
+    `<datos>/cloud/device.json` detrás de `DeviceKeyStore` (el llavero llega en C3).
+  - `folio-store` (`crdt/sync.rs`): cola de salida por lotes y su confirmación, instantánea de toda la libreta, aplicar la
+    lista de miembros del servidor (el `local` implícito pasa a ser la cuenta) y adjuntos que faltan. Un documento vacío
+    creado para recibir un cambio remoto ya no deja una entrada en la cola (un lector la tendría para siempre).
+  - Probado: 12 pruebas de `folio-cloud-proto`, 3 de `folio-sync`, 1 de `folio-cloud` y 5 de integración contra el binario
+    real en 127.0.0.1 con dos y tres dispositivos (lista en el documento de desarrollo); ocho ejecuciones seguidas sin fallos.
+    Carga (PC del dueño, Ryzen 7 9700X, 32 GB, Windows 11, cliente y servidor en la misma máquina, compilación release):
+    1.000 conexiones en 50 libretas, 1.000 lotes por segundo guardados y 19.300 reenvíos por segundo, 164 MiB de memoria del
+    servidor, latencia de reenvío p50 6,9 ms y p99 70 ms. La CI corre las pruebas en los tres sistemas.
+    `cargo test --workspace`: 2.171 en verde y una roja, `crdt_structured::performance_of_a_cell_edit…` (editar una celda tarda
+    16-17 ms de media en esta copia y la prueba pide menos de 16); da lo mismo con el cambio de C2a en `io.rs` quitado, así
+    que no viene de aquí.
+  - Pendiente: un solo cambio mayor que el tope de lote (4 MiB) no se puede enviar; quitar un miembro hace que se rechacen
+    sus cambios antiguos que vengan dentro de un documento (el almacén mira el rol de hoy, no el de cada época); la lista de
+    miembros se cree al servidor (C3 la firma); sin TLS; zstd es C (para wasm); la libreta, una vez publicada, se abre con
+    `StoreOptions.member` = la cuenta.
 - C2 y C3 son lo más largo. El orden de C4 a C8 se puede cambiar según lo que pida el dueño.
 - Los pagos (C9) van al final a propósito: primero tiene que funcionar lo que se va a cobrar.
 - **Reparto con subagentes** (como el resto del proyecto, `sonnet` por defecto y `opus` como máximo):

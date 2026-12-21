@@ -135,11 +135,18 @@ pub(crate) fn save_local(conn: &Connection, l: &mut Loaded) -> Result<usize> {
     let vv = l.doc.oplog_vv();
     if l.new {
         let snapshot = l.doc.export(ExportMode::Snapshot)?;
-        let all = l.doc.export(ExportMode::all_updates())?;
-        let n = all.len();
-        conn.prepare_cached("INSERT INTO sync_outbox(doc_id, change, created_at) VALUES (?1, ?2, ?3)")?
-            .execute(params![l.id, all, now])?;
-        let seq = conn.last_insert_rowid();
+        // An empty document (one about to receive a remote import) has nothing to send: no
+        // outbox entry, or a read-only member would keep one it can never push (C2).
+        let (n, seq) = if l.doc.len_ops() == 0 {
+            let seq: i64 = conn.prepare_cached("SELECT COALESCE(MAX(seq), 0) FROM sync_outbox")?.query_row([], |r| r.get(0))?;
+            (0, seq)
+        } else {
+            let all = l.doc.export(ExportMode::all_updates())?;
+            let n = all.len();
+            conn.prepare_cached("INSERT INTO sync_outbox(doc_id, change, created_at) VALUES (?1, ?2, ?3)")?
+                .execute(params![l.id, all, now])?;
+            (n, conn.last_insert_rowid())
+        };
         let v = vv.encode();
         conn.prepare_cached("INSERT INTO crdt_docs(doc_id, snapshot, version, updated_at, snapshot_seq) VALUES (?1, ?2, ?3, ?4, ?5)")?
             .execute(params![l.id, snapshot, v, now, seq])?;

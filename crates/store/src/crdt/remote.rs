@@ -76,9 +76,9 @@ pub struct CrdtImportReport {
 
 // ------------------------------------------------------------------ envelope
 
-struct Envelope {
-    member: String,
-    device: String,
+pub(super) struct Envelope {
+    pub(super) member: String,
+    pub(super) device: String,
     hlc: String,
     peers: Vec<(u64, String, String)>,
     docs: Vec<(String, Vec<u8>)>,
@@ -109,7 +109,7 @@ impl Envelope {
         o
     }
 
-    fn decode(b: &[u8]) -> Result<Envelope> {
+    pub(super) fn decode(b: &[u8]) -> Result<Envelope> {
         struct R<'a>(&'a [u8]);
         impl<'a> R<'a> {
             fn take(&mut self, n: usize) -> Result<&'a [u8]> {
@@ -151,6 +151,13 @@ impl Envelope {
         }
         Ok(Envelope { member, device, hlc, peers, docs })
     }
+}
+
+/// The member and device that sent an envelope (bytes of [`Store::crdt_export`]), without
+/// importing it: the sync engine checks them against the device that signed the batch.
+pub fn crdt_envelope_sender(bytes: &[u8]) -> Result<(String, String)> {
+    let e = Envelope::decode(bytes)?;
+    Ok((e.member, e.device))
 }
 
 /// Peers with changes in a Loro update.
@@ -502,7 +509,7 @@ fn assign_sort_keys(kids: &[String], have: &HashMap<String, String>, plain: &Has
 // ------------------------------------------------------------------ Store API
 
 /// The envelope of `docs`, sent by `member` on `device`.
-fn envelope(conn: &Connection, member: &str, device: &str, docs: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>> {
+pub(super) fn envelope(conn: &Connection, member: &str, device: &str, docs: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>> {
         let mut peers: Vec<(u64, String, String)> = Vec::new();
         let wanted: HashSet<u64> = docs.iter().flat_map(|(_, b)| authors(b).unwrap_or_default()).collect();
         for (p, m, d) in io::all_peers(conn)? {
@@ -949,7 +956,7 @@ impl Store {
 }
 
 /// Ids of the own documents of a page document's blocks (live ones and those in conflict).
-fn ext_ids(doc: &LoroDoc) -> Vec<String> {
+pub(super) fn ext_ids(doc: &LoroDoc) -> Vec<String> {
     let v = PageView::read(doc);
     v.in_order.iter().chain(&v.conflicts_out).filter_map(|b| b.ext.clone()).collect()
 }

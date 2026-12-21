@@ -1,0 +1,978 @@
+//! The sync loop: one connection per device, several notebooks on it.
+//!
+//! For each notebook ([`NotebookSync`]):
+//! - **Up.** Every tick, if the outbox has changes and the oldest is at least `batch_delay` old
+//!   (~300 ms of typing in one batch), the attachments they point at are uploaded, then the
+//!   changes are sealed with a fresh device counter and pushed. One batch is in flight at a time;
+//!   the outbox is marked sent only after the server's `ack` (a batch not acknowledged is pushed
+//!   again, sealed the same, after a reconnection: the server recognises the counter).
+//! - **Down.** Each batch is checked (device in the roster, may write, signature, counter above the
+//!   last one of that device, the envelope's sender is the device's account), opened and given to
+//!   `Store::crdt_import`, which checks the authors' roles, the clock and the conflicts. The cursor
+//!   (the last contiguous seq handled) is kept in the store's kv `local.sync.cursor`.
+//! - **Snapshots.** On `need_snapshot`, a writer uploads the whole notebook sealed with the snapshot
+//!   key, covering up to its cursor. On `cursor_too_old` the device takes that snapshot and goes on
+//!   from there.
+//! - Reconnects with exponential backoff and jitter, then resumes from the cursors.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, bail};
+use folio_cloud_proto::seal::{self, Counters};
+use folio_cloud_proto::wire::{self, ClientMsg, Limits, Reject, Role, Roster, ServerMsg, Sub, WHOLE_NOTEBOOK};
+use folio_cloud_proto::{Kind, NotebookKeys, Uuid};
+use folio_store::{RosterEntry, Store};
+use sha2::Digest as _;
+use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::device::Device;
+use crate::transport::{Channels, Rejected, Transport};
+
+pub(crate) const KV_NOTEBOOK: &str = "local.sync.notebook";
+const KV_CURSOR: &str = "local.sync.cursor";
+const KV_COUNTERS: &str = "local.sync.counters";
+const KV_BLOB_UP: &str = "local.sync.blob.";
+
+/// Largest content opened from a batch, a snapshot or an attachment.
+const MAX_BATCH_PLAIN: usize = 256 * 1024 * 1024;
+const MAX_SNAPSHOT_PLAIN: usize = 2 * 1024 * 1024 * 1024 - 1;
+const MAX_BLOB_PLAIN: usize = 512 * 1024 * 1024;
+
+/// A notebook to keep in sync: its id on the server, its keys and its store.
+pub struct NotebookSync {
+    pub notebook: Uuid,
+    pub keys: NotebookKeys,
+    pub store: Arc<Mutex<Store>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EngineConfig {
+    pub account: Uuid,
+    pub session: String,
+    /// Changes wait this long for more before they go out as one batch.
+    pub batch_delay: Duration,
+    pub tick: Duration,
+    /// Changes per batch (before sealing).
+    pub max_change_bytes: usize,
+    pub backoff_min: Duration,
+    pub backoff_max: Duration,
+    /// How often the engine builds unbuilt documents and retries missing attachments.
+    pub maintenance_every: Duration,
+}
+
+impl EngineConfig {
+    pub fn new(account: Uuid, session: &str) -> EngineConfig {
+        EngineConfig {
+            account,
+            session: session.to_string(),
+            batch_delay: Duration::from_millis(300),
+            tick: Duration::from_millis(100),
+            max_change_bytes: 1024 * 1024,
+            backoff_min: Duration::from_millis(250),
+            backoff_max: Duration::from_secs(15),
+            maintenance_every: Duration::from_secs(2),
+        }
+    }
+}
+
+/// What a future status bar shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyncState {
+    /// Connecting, or catching up after connecting.
+    Connecting,
+    UpToDate,
+    Uploading { changes: usize },
+    Offline { since_ms: i64 },
+    Error { reason: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotebookStatus {
+    pub cursor: u64,
+    pub pending_changes: usize,
+    pub caught_up: bool,
+    pub conflicts: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncStatus {
+    pub state: SyncState,
+    pub conflicts: usize,
+    pub notebooks: BTreeMap<Uuid, NotebookStatus>,
+}
+
+enum Cmd {
+    Attach(NotebookSync, oneshot::Sender<Result<()>>),
+    Nudge,
+    SetOnline(bool),
+    Stop,
+}
+
+/// The running engine. Dropping it stops it.
+pub struct Engine {
+    cmd: mpsc::UnboundedSender<Cmd>,
+    status: watch::Receiver<SyncStatus>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Engine {
+    pub fn start<T: Transport>(transport: T, device: Arc<Device>, cfg: EngineConfig) -> Engine {
+        let (cmd, rx) = mpsc::unbounded_channel();
+        let (status_tx, status) = watch::channel(SyncStatus { state: SyncState::Connecting, conflicts: 0, notebooks: BTreeMap::new() });
+        let core = Core { t: Arc::new(transport), device, cfg, nbs: Vec::new(), limits: None, online: true, offline_since: None, error: None, status_tx, stopping: false };
+        let task = tokio::spawn(core.run(rx));
+        Engine { cmd, status, task: Some(task) }
+    }
+
+    /// Start syncing a notebook (published or joined before, see `bootstrap`).
+    pub async fn attach(&self, nb: NotebookSync) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd.send(Cmd::Attach(nb, tx)).map_err(|_| anyhow!("the sync engine stopped"))?;
+        rx.await.map_err(|_| anyhow!("the sync engine stopped"))?
+    }
+
+    pub fn status(&self) -> watch::Receiver<SyncStatus> {
+        self.status.clone()
+    }
+
+    /// Local changes were just written: look at the outbox now instead of at the next tick.
+    pub fn nudge(&self) {
+        let _ = self.cmd.send(Cmd::Nudge);
+    }
+
+    /// Go offline (drop the connection, do not reconnect) or back online.
+    pub fn set_online(&self, online: bool) {
+        let _ = self.cmd.send(Cmd::SetOnline(online));
+    }
+
+    pub async fn stop(mut self) {
+        let _ = self.cmd.send(Cmd::Stop);
+        if let Some(t) = self.task.take() {
+            let _ = t.await;
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = self.cmd.send(Cmd::Stop);
+    }
+}
+
+/// What notebook-level work needs from the engine.
+pub(crate) struct Ctx<'a, T> {
+    pub t: &'a T,
+    pub device: &'a Arc<Device>,
+    pub account: Uuid,
+    pub cfg: &'a EngineConfig,
+}
+
+/// Run `f` on the store, on a blocking thread.
+pub(crate) async fn blocking<R: Send + 'static>(store: &Arc<Mutex<Store>>, f: impl FnOnce(&mut Store) -> Result<R> + Send + 'static) -> Result<R> {
+    let s = store.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut g = s.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut g)
+    })
+    .await
+    .context("store task")?
+}
+
+async fn seal_blocking(kind: Kind, keys: Arc<NotebookKeys>, device: Arc<Device>, counter: u64, aux: Vec<u8>, plain: Vec<u8>) -> Result<Vec<u8>> {
+    tokio::task::spawn_blocking(move || seal::seal(kind, &keys, device.signer(), counter, &aux, &plain).map_err(|e| anyhow!("sealing: {e}")))
+        .await
+        .context("seal task")?
+}
+
+fn store_role(r: Role) -> folio_store::Role {
+    match r {
+        Role::Owner => folio_store::Role::Owner,
+        Role::Editor => folio_store::Role::Editor,
+        Role::Reader => folio_store::Role::Reader,
+    }
+}
+
+/// An attachment's plaintext: `meta_len (u16 BE) || meta JSON {name, mime} || content`.
+pub(crate) fn encode_attachment(name: Option<&str>, mime: &str, content: &[u8]) -> Vec<u8> {
+    let meta = serde_json::to_vec(&serde_json::json!({ "name": name, "mime": mime })).expect("json");
+    let mut out = Vec::with_capacity(2 + meta.len() + content.len());
+    out.extend_from_slice(&(meta.len() as u16).to_be_bytes());
+    out.extend_from_slice(&meta);
+    out.extend_from_slice(content);
+    out
+}
+
+pub(crate) fn decode_attachment(b: &[u8]) -> Result<(Option<String>, Option<String>, &[u8])> {
+    if b.len() < 2 {
+        bail!("attachment too short");
+    }
+    let n = u16::from_be_bytes([b[0], b[1]]) as usize;
+    let meta: serde_json::Value = serde_json::from_slice(b.get(2..2 + n).context("attachment meta truncated")?)?;
+    let s = |k: &str| meta.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    Ok((s("name"), s("mime"), &b[2 + n..]))
+}
+
+fn sha256_of_hex(h: &str) -> Option<[u8; 32]> {
+    if h.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(h.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(out)
+}
+
+struct InFlight {
+    counter: u64,
+    upto_seq: i64,
+    sealed: Vec<u8>,
+    sent: bool,
+}
+
+/// A checked and opened sealed object.
+pub(crate) enum Opened {
+    /// One of this device's own batches (it already has the changes).
+    Own,
+    Plain { device: Uuid, counter: u64, plain: Vec<u8> },
+}
+
+/// One notebook's sync state.
+pub(crate) struct Nb {
+    pub id: Uuid,
+    pub keys: Arc<NotebookKeys>,
+    pub store: Arc<Mutex<Store>>,
+    pub cursor: u64,
+    seen: BTreeSet<u64>,
+    counters: Counters,
+    roster: Option<Roster>,
+    in_flight: Option<InFlight>,
+    subscribed: bool,
+    caught_up: bool,
+    pending: usize,
+    conflicts: usize,
+    error: Option<String>,
+    blocked_until: Option<Instant>,
+    last_maint: Option<Instant>,
+    want_blobs: bool,
+    dirty: bool,
+}
+
+impl Nb {
+    /// Load the sync state kept in the store. `expect_id`: the store must belong to this notebook.
+    pub(crate) async fn load(ns: NotebookSync, fresh: bool) -> Result<Nb> {
+        let id = ns.notebook;
+        let (kv_nb, cursor, counters, conflicts) = blocking(&ns.store, |s| {
+            let get = |k: &str| -> Result<Option<String>> { Ok(s.kv_get(k)?.and_then(|v| String::from_utf8(v).ok())) };
+            Ok((get(KV_NOTEBOOK)?, get(KV_CURSOR)?.and_then(|c| c.parse::<u64>().ok()).unwrap_or(0), get(KV_COUNTERS)?.unwrap_or_default(), s.crdt_conflicts()?.len()))
+        })
+        .await?;
+        match kv_nb {
+            Some(n) if n == id.to_string() => {}
+            Some(_) => bail!("this notebook file is synced with another cloud notebook"),
+            None if fresh => {}
+            None => bail!("this notebook was never published or joined"),
+        }
+        if ns.keys.notebook != id {
+            bail!("the keys are for another notebook");
+        }
+        Ok(Nb {
+            id,
+            keys: Arc::new(ns.keys),
+            store: ns.store,
+            cursor,
+            seen: BTreeSet::new(),
+            counters: Counters::decode(&counters),
+            roster: None,
+            in_flight: None,
+            subscribed: false,
+            caught_up: false,
+            pending: 0,
+            conflicts,
+            error: None,
+            blocked_until: None,
+            last_maint: None,
+            want_blobs: true,
+            dirty: false,
+        })
+    }
+
+    fn may_write(&self, account: Uuid) -> bool {
+        self.roster.as_ref().and_then(|r| r.members.iter().find(|m| m.account == account)).is_some_and(|m| m.role.may_write())
+    }
+
+    pub(crate) async fn persist(&mut self) -> Result<()> {
+        if !self.dirty {
+            return Ok(());
+        }
+        let (id, cursor, counters) = (self.id.to_string(), self.cursor.to_string(), self.counters.encode());
+        blocking(&self.store, move |s| {
+            s.kv_set(KV_NOTEBOOK, id.as_bytes())?;
+            s.kv_set(KV_CURSOR, cursor.as_bytes())?;
+            s.kv_set(KV_COUNTERS, counters.as_bytes())
+        })
+        .await?;
+        self.dirty = false;
+        Ok(())
+    }
+
+    fn mark_seen(&mut self, seq: u64) {
+        if seq <= self.cursor {
+            return;
+        }
+        self.seen.insert(seq);
+        while self.seen.remove(&(self.cursor + 1)) {
+            self.cursor += 1;
+        }
+        self.dirty = true;
+    }
+
+    /// Fetch the roster and make the store's members list follow it.
+    pub(crate) async fn refresh_roster<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
+        let r = ctx.t.roster(self.id).await?;
+        let entries: Vec<RosterEntry> = r.members.iter().map(|m| RosterEntry { member: m.account.to_string(), role: store_role(m.role) }).collect();
+        let me = ctx.account.to_string();
+        let member = blocking(&self.store, move |s| {
+            s.sync_apply_roster(&me, &entries)?;
+            Ok(s.actor().member)
+        })
+        .await?;
+        if member != ctx.account.to_string() {
+            bail!("the notebook store writes as another member; open it as the account");
+        }
+        self.roster = Some(r);
+        Ok(())
+    }
+
+    /// Check a sealed object against the roster and open it.
+    pub(crate) async fn check_and_open<T: Transport>(&mut self, ctx: &Ctx<'_, T>, sealed: &[u8], kind: Kind, max: usize) -> Result<Opened, String> {
+        let p = seal::parse(sealed).map_err(|e| e.to_string())?;
+        let h = p.header.clone();
+        if h.kind != kind || h.notebook != self.id {
+            return Err("sealed for another kind or notebook".into());
+        }
+        if kind == Kind::Batch && h.device == ctx.device.id() {
+            return Ok(Opened::Own);
+        }
+        let known = |r: &Option<Roster>| r.as_ref().and_then(|r| r.device(&h.device).map(|(m, k)| (m.account, m.role, k)));
+        let mut who = known(&self.roster);
+        if who.is_none() {
+            // A device added since the roster was fetched.
+            if let Err(e) = self.refresh_roster(ctx).await {
+                return Err(format!("roster unavailable: {e}"));
+            }
+            who = known(&self.roster);
+        }
+        let Some((account, role, key)) = who else { return Err("sealed by a device that is not a member's".into()) };
+        if !role.may_write() && kind != Kind::Attachment {
+            return Err("sealed by a member who may only read".into());
+        }
+        p.verify(&key).map_err(|e| e.to_string())?;
+        let plain = p.open(&self.keys, max).map_err(|e| e.to_string())?;
+        if kind != Kind::Attachment {
+            match folio_store::crdt_envelope_sender(&plain) {
+                Ok((member, _)) if member == account.to_string() => {}
+                Ok(_) => return Err("the changes claim another sender than the signing device's account".into()),
+                Err(e) => return Err(format!("changes do not parse: {e}")),
+            }
+        }
+        Ok(Opened::Plain { device: h.device, counter: h.counter, plain })
+    }
+
+    /// Handle batch `seq`: verify, open, import (or refuse), and advance the cursor. An `Err` is a
+    /// local failure (the store): the batch is not counted as handled and comes again.
+    pub(crate) async fn apply_batch<T: Transport>(&mut self, ctx: &Ctx<'_, T>, seq: u64, sealed: Vec<u8>) -> Result<()> {
+        if seq <= self.cursor || self.seen.contains(&seq) {
+            return Ok(());
+        }
+        match self.check_and_open(ctx, &sealed, Kind::Batch, MAX_BATCH_PLAIN).await {
+            Ok(Opened::Own) => {}
+            Ok(Opened::Plain { device, counter, plain }) => match self.counters.check(device, counter) {
+                Err(r) => folio_log::warn("sync: batch refused", &[("seq", (seq as i64).into()), ("reason", folio_log::text(r.to_string()))]),
+                Ok(()) => {
+                    let n = plain.len();
+                    let rep = blocking(&self.store, move |s| s.crdt_import(&plain)).await?;
+                    if !rep.rejected.is_empty() {
+                        folio_log::warn("sync: documents refused by the store", &[("seq", (seq as i64).into()), ("docs", rep.rejected.len().into())]);
+                    }
+                    if rep.pending {
+                        folio_log::warn("sync: changes waiting for earlier ones", &[("seq", (seq as i64).into())]);
+                    }
+                    self.conflicts = rep.conflicts;
+                    self.want_blobs = true;
+                    folio_log::debug("sync: batch applied", &[("seq", (seq as i64).into()), ("bytes", n.into()), ("rows", rep.rows_changed.into())]);
+                }
+            },
+            Err(reason) => folio_log::warn("sync: batch refused", &[("seq", (seq as i64).into()), ("reason", folio_log::text(reason))]),
+        }
+        self.mark_seen(seq);
+        Ok(())
+    }
+
+    /// Take the whole-notebook snapshot from the server and go on from what it covers.
+    pub(crate) async fn resync_from_snapshot<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<bool> {
+        let Some(sealed) = ctx.t.get_snapshot(self.id, WHOLE_NOTEBOOK).await? else { return Ok(false) };
+        let upto = seal::parse(&sealed).map_err(|e| anyhow!("snapshot: {e}"))?.header.counter;
+        match self.check_and_open(ctx, &sealed, Kind::Snapshot, MAX_SNAPSHOT_PLAIN).await {
+            Ok(Opened::Plain { plain, .. }) => {
+                let rep = blocking(&self.store, move |s| s.crdt_import(&plain)).await?;
+                self.conflicts = rep.conflicts;
+                self.want_blobs = true;
+                if upto > self.cursor {
+                    self.cursor = upto;
+                    self.seen.retain(|s| *s > upto);
+                    while self.seen.remove(&(self.cursor + 1)) {
+                        self.cursor += 1;
+                    }
+                }
+                self.dirty = true;
+                folio_log::info("sync: snapshot applied", &[("notebook", folio_log::text(self.id.to_string())), ("upto", (upto as i64).into()), ("docs", rep.docs.into())]);
+                Ok(true)
+            }
+            Ok(Opened::Own) => Ok(false),
+            Err(reason) => bail!("the snapshot was refused: {reason}"),
+        }
+    }
+
+    /// Seal and upload a whole-notebook snapshot covering up to the cursor.
+    async fn upload_snapshot<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
+        let upto = self.cursor;
+        let (env, _) = blocking(&self.store, |s| s.sync_snapshot()).await?;
+        let sealed = seal_blocking(Kind::Snapshot, self.keys.clone(), ctx.device.clone(), upto, WHOLE_NOTEBOOK.as_bytes().to_vec(), env).await?;
+        let n = sealed.len();
+        match ctx.t.put_snapshot(self.id, WHOLE_NOTEBOOK, sealed).await {
+            Ok(()) => folio_log::info("sync: snapshot uploaded", &[("notebook", folio_log::text(self.id.to_string())), ("upto", (upto as i64).into()), ("bytes", n.into())]),
+            Err(e) if e.downcast_ref::<Rejected>().is_some_and(|r| matches!(r.0, Reject::StaleSnapshot { .. })) => {}
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+
+    /// Upload the attachments the notebook points at that the server does not have from here.
+    async fn upload_attachments<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
+        let todo: Vec<String> = blocking(&self.store, |s| {
+            let mut v = Vec::new();
+            for h in s.sync_attachments_referenced()? {
+                if s.attachment_info(&h)?.is_some() && s.kv_get(&format!("{KV_BLOB_UP}{h}"))?.is_none() {
+                    v.push(h);
+                }
+            }
+            Ok(v)
+        })
+        .await?;
+        for h in todo {
+            let Some(sha) = sha256_of_hex(&h) else { continue };
+            let h2 = h.clone();
+            let plain = blocking(&self.store, move |s| {
+                let info = s.attachment_info(&h2)?.context("attachment vanished")?;
+                let bytes = s.read_attachment(&h2)?;
+                Ok(encode_attachment(info.original_name.as_deref(), &info.mime, &bytes))
+            })
+            .await?;
+            let blob = self.keys.blob_id(&sha);
+            let sealed = seal_blocking(Kind::Attachment, self.keys.clone(), ctx.device.clone(), 0, blob.as_bytes().to_vec(), plain).await?;
+            let n = sealed.len();
+            ctx.t.put_blob(self.id, &blob, sealed).await?;
+            let key = format!("{KV_BLOB_UP}{h}");
+            blocking(&self.store, move |s| s.kv_set(&key, b"1")).await?;
+            folio_log::debug("sync: attachment uploaded", &[("bytes", n.into())]);
+        }
+        Ok(())
+    }
+
+    /// Fetch attachments the blocks point at and this device does not have.
+    async fn download_attachments<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
+        let missing: Vec<String> = blocking(&self.store, |s| {
+            let mut v = Vec::new();
+            for h in s.sync_attachments_referenced()? {
+                if s.attachment_info(&h)?.is_none() {
+                    v.push(h);
+                }
+            }
+            Ok(v)
+        })
+        .await?;
+        let mut still = false;
+        for h in missing {
+            let Some(sha) = sha256_of_hex(&h) else { continue };
+            let blob = self.keys.blob_id(&sha);
+            let Some(sealed) = ctx.t.get_blob(self.id, &blob).await? else {
+                still = true;
+                continue;
+            };
+            let plain = match self.check_and_open(ctx, &sealed, Kind::Attachment, MAX_BLOB_PLAIN).await {
+                Ok(Opened::Plain { plain, .. }) => plain,
+                Ok(Opened::Own) => continue,
+                Err(reason) => {
+                    folio_log::warn("sync: attachment refused", &[("reason", folio_log::text(reason))]);
+                    continue;
+                }
+            };
+            let (name, mime, content) = decode_attachment(&plain)?;
+            if sha2::Sha256::digest(content).as_slice() != sha {
+                folio_log::warn("sync: attachment content does not match its hash", &[]);
+                continue;
+            }
+            let content = content.to_vec();
+            let n = content.len();
+            blocking(&self.store, move |s| s.sync_put_attachment(&content, name.as_deref(), mime.as_deref())).await?;
+            let key = format!("{KV_BLOB_UP}{h}");
+            blocking(&self.store, move |s| s.kv_set(&key, b"1")).await?;
+            folio_log::debug("sync: attachment downloaded", &[("bytes", n.into())]);
+        }
+        self.want_blobs = still;
+        Ok(())
+    }
+
+    /// Push the next batch if one is due.
+    async fn maybe_push<T: Transport>(&mut self, ctx: &Ctx<'_, T>, tx: &mpsc::Sender<ClientMsg>, limits: &Limits) -> Result<()> {
+        if !self.subscribed || !self.may_write(ctx.account) {
+            return Ok(());
+        }
+        if let Some(b) = self.blocked_until {
+            if Instant::now() < b {
+                return Ok(());
+            }
+            self.blocked_until = None;
+        }
+        if let Some(f) = &mut self.in_flight {
+            if !f.sent {
+                tx.send(ClientMsg::Push { notebook: self.id, batch: f.sealed.clone() }).await.map_err(|_| anyhow!("connection closed"))?;
+                f.sent = true;
+            }
+            return Ok(());
+        }
+        if self.last_maint.is_none_or(|t| t.elapsed() >= ctx.cfg.maintenance_every) {
+            self.last_maint = Some(Instant::now());
+            blocking(&self.store, |s| s.sync_build_missing()).await?;
+            if self.want_blobs {
+                if let Err(e) = self.download_attachments(ctx).await {
+                    folio_log::warn("sync: attachment download failed", &[("error", folio_log::err(&e))]);
+                }
+            }
+        }
+        let p = blocking(&self.store, |s| s.sync_outbox_pending()).await?;
+        self.pending = p.entries;
+        if p.entries == 0 {
+            return Ok(());
+        }
+        if let Some(o) = p.oldest_ms {
+            if folio_log::now_ms() - o < ctx.cfg.batch_delay.as_millis() as i64 {
+                return Ok(());
+            }
+        }
+        self.upload_attachments(ctx).await?;
+        let max = ctx.cfg.max_change_bytes.min((limits.max_batch_bytes / 2) as usize).max(1);
+        let Some(b) = blocking(&self.store, move |s| s.sync_outbox_batch(max)).await? else { return Ok(()) };
+        let counter = ctx.device.next_counter()?;
+        let sealed = seal_blocking(Kind::Batch, self.keys.clone(), ctx.device.clone(), counter, Vec::new(), b.envelope).await?;
+        if sealed.len() as u64 > limits.max_batch_bytes {
+            self.error = Some(format!("a change of {} bytes is larger than the server's batch limit", sealed.len()));
+            self.blocked_until = Some(Instant::now() + Duration::from_secs(60));
+            return Ok(());
+        }
+        tx.send(ClientMsg::Push { notebook: self.id, batch: sealed.clone() }).await.map_err(|_| anyhow!("connection closed"))?;
+        folio_log::debug("sync: batch pushed", &[("entries", b.entries.into()), ("bytes", sealed.len().into()), ("counter", (counter as i64).into())]);
+        self.in_flight = Some(InFlight { counter, upto_seq: b.upto_seq, sealed, sent: true });
+        Ok(())
+    }
+
+    fn status(&self) -> NotebookStatus {
+        NotebookStatus {
+            cursor: self.cursor,
+            pending_changes: self.pending.max(usize::from(self.in_flight.is_some())),
+            caught_up: self.caught_up,
+            conflicts: self.conflicts,
+            error: self.error.clone(),
+        }
+    }
+}
+
+struct Core<T: Transport> {
+    t: Arc<T>,
+    device: Arc<Device>,
+    cfg: EngineConfig,
+    nbs: Vec<Nb>,
+    limits: Option<Limits>,
+    online: bool,
+    offline_since: Option<i64>,
+    error: Option<String>,
+    status_tx: watch::Sender<SyncStatus>,
+    stopping: bool,
+}
+
+fn jitter(d: Duration) -> Duration {
+    let mut b = [0u8; 2];
+    let _ = getrandom::fill(&mut b);
+    let f = 0.5 + (u16::from_le_bytes(b) as f64 / u16::MAX as f64);
+    d.mul_f64(f)
+}
+
+impl<T: Transport> Core<T> {
+    async fn run(mut self, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
+        let mut backoff = self.cfg.backoff_min;
+        loop {
+            if self.stopping {
+                break;
+            }
+            if !self.online || self.nbs.is_empty() {
+                self.publish();
+                match cmds.recv().await {
+                    Some(c) => self.command(c, None).await,
+                    None => break,
+                }
+                continue;
+            }
+            match self.serve(&mut cmds).await {
+                Ok(true) => backoff = self.cfg.backoff_min,
+                Ok(false) => {}
+                Err(e) => {
+                    folio_log::info("sync: connection lost", &[("error", folio_log::err(&e))]);
+                    self.error = Some(e.to_string());
+                }
+            }
+            for nb in &mut self.nbs {
+                nb.subscribed = false;
+                nb.caught_up = false;
+                if let Some(f) = &mut nb.in_flight {
+                    f.sent = false;
+                }
+            }
+            if self.offline_since.is_none() {
+                self.offline_since = Some(folio_log::now_ms());
+            }
+            self.publish();
+            if self.stopping || !self.online {
+                continue;
+            }
+            let wait = jitter(backoff);
+            backoff = (backoff * 2).min(self.cfg.backoff_max);
+            let sleep = tokio::time::sleep(wait);
+            tokio::pin!(sleep);
+            loop {
+                tokio::select! {
+                    _ = &mut sleep => break,
+                    c = cmds.recv() => match c {
+                        Some(c) => self.command(c, None).await,
+                        None => { self.stopping = true; break; }
+                    },
+                }
+                if self.stopping || !self.online {
+                    break;
+                }
+            }
+        }
+        for nb in &mut self.nbs {
+            let _ = nb.persist().await;
+        }
+    }
+
+    fn ctx(&self) -> Ctx<'_, T> {
+        Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg }
+    }
+
+    async fn command(&mut self, c: Cmd, tx: Option<&mpsc::Sender<ClientMsg>>) {
+        match c {
+            Cmd::Attach(ns, reply) => {
+                let r = self.attach(ns, tx).await;
+                let _ = reply.send(r);
+            }
+            Cmd::Nudge => {}
+            Cmd::SetOnline(o) => self.online = o,
+            Cmd::Stop => self.stopping = true,
+        }
+    }
+
+    async fn attach(&mut self, ns: NotebookSync, tx: Option<&mpsc::Sender<ClientMsg>>) -> Result<()> {
+        if self.nbs.iter().any(|n| n.id == ns.notebook) {
+            bail!("notebook already attached");
+        }
+        let mut nb = Nb::load(ns, false).await?;
+        if let Some(tx) = tx {
+            nb.refresh_roster(&self.ctx()).await?;
+            tx.send(ClientMsg::Subscribe { subs: vec![Sub { notebook: nb.id, cursor: nb.cursor }] }).await.map_err(|_| anyhow!("connection closed"))?;
+            nb.subscribed = true;
+        }
+        self.nbs.push(nb);
+        self.publish();
+        Ok(())
+    }
+
+    /// One connection, until it drops (`Err`), the engine stops or goes offline (`Ok(false)`).
+    /// `Ok(true)`: it had been up (reset the backoff).
+    async fn serve(&mut self, cmds: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<bool> {
+        self.publish();
+        let Channels { tx, mut rx } = self.t.connect().await?;
+        {
+            let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg };
+            for nb in &mut self.nbs {
+                if let Err(e) = nb.refresh_roster(&ctx).await {
+                    nb.error = Some(format!("roster: {e}"));
+                }
+            }
+        }
+        let subs = self.nbs.iter().map(|n| Sub { notebook: n.id, cursor: n.cursor }).collect();
+        tx.send(ClientMsg::Hello { minor: wire::PROTO_MINOR, device: self.device.id(), session: self.cfg.session.clone(), subs }).await.map_err(|_| anyhow!("connection closed"))?;
+        let welcome = tokio::time::timeout(Duration::from_secs(15), rx.recv()).await.context("no welcome from the server")?;
+        match welcome {
+            Some(ServerMsg::Welcome { limits, .. }) => self.limits = Some(limits),
+            Some(ServerMsg::Error { code, message }) => bail!("server refused the connection: {code:?}: {message}"),
+            Some(_) => bail!("the server did not start with welcome"),
+            None => bail!("connection closed before welcome"),
+        }
+        self.offline_since = None;
+        self.error = None;
+        for nb in &mut self.nbs {
+            nb.subscribed = true;
+        }
+        folio_log::info("sync: connected", &[("notebooks", self.nbs.len().into())]);
+        self.publish();
+        let mut tick = tokio::time::interval(self.cfg.tick);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                m = rx.recv() => match m {
+                    Some(m) => self.on_msg(m, &tx).await?,
+                    None => bail!("connection closed"),
+                },
+                c = cmds.recv() => {
+                    match c {
+                        Some(c) => self.command(c, Some(&tx)).await,
+                        None => self.stopping = true,
+                    }
+                    if self.stopping || !self.online {
+                        return Ok(false);
+                    }
+                    self.push_all(&tx).await?;
+                },
+                _ = tick.tick() => self.push_all(&tx).await?,
+            }
+            self.publish();
+        }
+    }
+
+    async fn push_all(&mut self, tx: &mpsc::Sender<ClientMsg>) -> Result<()> {
+        let limits = self.limits.clone().unwrap_or(Limits { max_batch_bytes: 4 << 20, max_snapshot_bytes: 512 << 20, max_blob_bytes: 64 << 20, batches_per_sec: 50, quota_bytes: u64::MAX });
+        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg };
+        for nb in &mut self.nbs {
+            nb.maybe_push(&ctx, tx, &limits).await?;
+            nb.persist().await?;
+        }
+        Ok(())
+    }
+
+    async fn on_msg(&mut self, m: ServerMsg, tx: &mpsc::Sender<ClientMsg>) -> Result<()> {
+        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg };
+        let find = |nbs: &mut Vec<Nb>, id: Uuid| nbs.iter_mut().position(|n| n.id == id);
+        match m {
+            ServerMsg::Batch { notebook, seq, batch } => {
+                if let Some(i) = find(&mut self.nbs, notebook) {
+                    self.nbs[i].apply_batch(&ctx, seq, batch).await?;
+                    self.nbs[i].persist().await?;
+                }
+            }
+            ServerMsg::Ack { notebook, counter, seq } => {
+                if let Some(i) = find(&mut self.nbs, notebook) {
+                    let nb = &mut self.nbs[i];
+                    if nb.in_flight.as_ref().is_some_and(|f| f.counter == counter) {
+                        let f = nb.in_flight.take().expect("checked");
+                        let upto = f.upto_seq;
+                        blocking(&nb.store, move |s| s.sync_outbox_acked(upto)).await?;
+                        nb.mark_seen(seq);
+                        nb.error = None;
+                        nb.persist().await?;
+                        let limits = self.limits.clone().expect("welcome came first");
+                        nb.maybe_push(&ctx, tx, &limits).await?;
+                    }
+                }
+            }
+            ServerMsg::Rejected { notebook, counter, reason } => {
+                if let Some(i) = find(&mut self.nbs, notebook) {
+                    let nb = &mut self.nbs[i];
+                    if !nb.in_flight.as_ref().is_some_and(|f| f.counter == counter) {
+                        return Ok(());
+                    }
+                    folio_log::warn("sync: push refused", &[("notebook", folio_log::text(notebook.to_string())), ("reason", folio_log::text(reason.to_string()))]);
+                    let now = Instant::now();
+                    match &reason {
+                        Reject::RateLimited { retry_after_ms } => {
+                            nb.blocked_until = Some(now + Duration::from_millis(*retry_after_ms));
+                            if let Some(f) = &mut nb.in_flight {
+                                f.sent = false;
+                            }
+                        }
+                        Reject::CounterReplay { last } => {
+                            // The server saw higher counters from this device (a restored device file).
+                            self.device.skip_past(*last)?;
+                            nb.in_flight = None;
+                        }
+                        _ => {
+                            nb.error = Some(reason.to_string());
+                            nb.blocked_until = Some(now + Duration::from_secs(30));
+                            if let Some(f) = &mut nb.in_flight {
+                                f.sent = false;
+                            }
+                        }
+                    }
+                }
+            }
+            ServerMsg::CaughtUp { notebook, .. } => {
+                if let Some(i) = find(&mut self.nbs, notebook) {
+                    self.nbs[i].caught_up = true;
+                }
+            }
+            ServerMsg::CursorTooOld { notebook, .. } => {
+                if let Some(i) = find(&mut self.nbs, notebook) {
+                    let nb = &mut self.nbs[i];
+                    folio_log::info("sync: cursor older than the server's history; taking the snapshot", &[("notebook", folio_log::text(notebook.to_string())), ("cursor", (nb.cursor as i64).into())]);
+                    if !nb.resync_from_snapshot(&ctx).await? {
+                        nb.error = Some("the server has no snapshot to catch up from".into());
+                        return Ok(());
+                    }
+                    nb.persist().await?;
+                    tx.send(ClientMsg::Subscribe { subs: vec![Sub { notebook, cursor: nb.cursor }] }).await.map_err(|_| anyhow!("connection closed"))?;
+                }
+            }
+            ServerMsg::NeedSnapshot { notebook, doc_key, .. } => {
+                if doc_key == WHOLE_NOTEBOOK {
+                    if let Some(i) = find(&mut self.nbs, notebook) {
+                        let nb = &mut self.nbs[i];
+                        if nb.may_write(self.cfg.account) {
+                            if let Err(e) = nb.upload_snapshot(&ctx).await {
+                                folio_log::warn("sync: snapshot upload failed", &[("error", folio_log::err(&e))]);
+                            }
+                        }
+                    }
+                }
+            }
+            ServerMsg::MemberChanged { notebook } => {
+                if let Some(i) = find(&mut self.nbs, notebook) {
+                    if let Err(e) = self.nbs[i].refresh_roster(&ctx).await {
+                        self.nbs[i].error = Some(format!("roster: {e}"));
+                    } else {
+                        self.nbs[i].blocked_until = None;
+                    }
+                }
+            }
+            ServerMsg::SubscribeRefused { notebook, reason } => {
+                if let Some(i) = find(&mut self.nbs, notebook) {
+                    self.nbs[i].error = Some(reason.to_string());
+                    self.nbs[i].subscribed = false;
+                }
+            }
+            ServerMsg::Ping { nonce } => {
+                let _ = tx.send(ClientMsg::Pong { nonce }).await;
+            }
+            ServerMsg::Error { code, message } => bail!("server error {code:?}: {message}"),
+            ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } | ServerMsg::Presence { .. } | ServerMsg::KeysChanged { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn publish(&self) {
+        let notebooks: BTreeMap<Uuid, NotebookStatus> = self.nbs.iter().map(|n| (n.id, n.status())).collect();
+        let conflicts = notebooks.values().map(|n| n.conflicts).sum();
+        let connected = self.offline_since.is_none() && self.limits.is_some() && self.nbs.iter().any(|n| n.subscribed);
+        let state = if !self.online || (!connected && self.offline_since.is_some()) {
+            SyncState::Offline { since_ms: self.offline_since.unwrap_or_else(folio_log::now_ms) }
+        } else if let Some(e) = notebooks.values().find_map(|n| n.error.clone()).or_else(|| self.error.clone()) {
+            SyncState::Error { reason: e }
+        } else if notebooks.values().any(|n| n.pending_changes > 0) {
+            SyncState::Uploading { changes: notebooks.values().map(|n| n.pending_changes).sum() }
+        } else if connected && notebooks.values().all(|n| n.caught_up) {
+            SyncState::UpToDate
+        } else {
+            SyncState::Connecting
+        };
+        let st = SyncStatus { state, conflicts, notebooks };
+        self.status_tx.send_if_modified(|old| {
+            if *old != st {
+                *old = st;
+                true
+            } else {
+                false
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::FileKeyStore;
+    use crate::transport::MemoryHub;
+    use folio_cloud_proto::wire::{RosterDevice, RosterMember};
+    use folio_store::{StoreOptions, Synchronous};
+
+    fn device(dir: &std::path::Path) -> Arc<Device> {
+        Arc::new(Device::load_or_create(Box::new(FileKeyStore::in_data_dir(dir))).unwrap())
+    }
+
+    fn cfg(account: Uuid) -> EngineConfig {
+        let mut c = EngineConfig::new(account, "");
+        c.batch_delay = Duration::from_millis(20);
+        c.tick = Duration::from_millis(10);
+        c.maintenance_every = Duration::from_millis(50);
+        c
+    }
+
+    fn text(s: &Arc<Mutex<Store>>, page: &str) -> String {
+        s.lock().unwrap().load_blocks(page).unwrap().into_iter().map(|b| b.text).collect::<Vec<_>>().join("|")
+    }
+
+    /// The engine against the in-memory relay: publish, join, edit on both sides, converge.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_devices_over_the_memory_hub() {
+        let dir = tempfile::tempdir().unwrap();
+        let (da, db) = (device(&dir.path().join("a")), device(&dir.path().join("b")));
+        let (acc_a, acc_b, nb) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let hub = MemoryHub::new();
+        let member = |account, role, d: &Arc<Device>| RosterMember { account, role, devices: vec![RosterDevice { id: d.id(), public_key: d.public_key().to_vec() }] };
+        hub.set_roster(Roster { notebook: nb, epoch: 1, members: vec![member(acc_a, Role::Owner, &da), member(acc_b, Role::Editor, &db)] });
+        let secret = NotebookKeys::random_secret();
+        let keys = || NotebookKeys::derive(&secret, nb, 1);
+        let opts = |d: &Arc<Device>| StoreOptions { synchronous: Synchronous::Off, device: Some(d.id().to_string()), ..Default::default() };
+
+        let sa = Arc::new(Mutex::new(Store::create(dir.path().join("a.db"), opts(&da)).unwrap()));
+        let page = sa.lock().unwrap().create_page(None, "P").unwrap().id;
+        let (ta, tb) = (hub.transport(acc_a), hub.transport(acc_b));
+        crate::bootstrap::publish(&ta, &da, &cfg(acc_a), NotebookSync { notebook: nb, keys: keys(), store: sa.clone() }).await.unwrap();
+        let sb = crate::bootstrap::join(&tb, &db, &cfg(acc_b), nb, keys(), &dir.path().join("b.db"), opts(&db)).await.unwrap();
+        assert_eq!(sb.lock().unwrap().page_tree().unwrap().len(), 1);
+
+        let ea = Engine::start(ta, da.clone(), cfg(acc_a));
+        let eb = Engine::start(tb, db.clone(), cfg(acc_b));
+        ea.attach(NotebookSync { notebook: nb, keys: keys(), store: sa.clone() }).await.unwrap();
+        eb.attach(NotebookSync { notebook: nb, keys: keys(), store: sb.clone() }).await.unwrap();
+        let b0 = format!("{page}_b0");
+        sa.lock().unwrap().update_block_text(&page, &b0, "from a").unwrap();
+        ea.nudge();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while text(&sb, &page) != "from a" {
+            assert!(Instant::now() < deadline, "B never got A's change");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        sb.lock().unwrap().update_block_text(&page, &b0, "from a, then b").unwrap();
+        eb.nudge();
+        while text(&sa, &page) != "from a, then b" {
+            assert!(Instant::now() < deadline, "A never got B's change");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(hub.head(nb), 2, "one batch each");
+        let st = eb.status().borrow().clone();
+        assert_eq!(st.notebooks[&nb].cursor, 2);
+        ea.stop().await;
+        eb.stop().await;
+    }
+
+    #[test]
+    fn attachment_plaintext_round_trips() {
+        let p = encode_attachment(Some("a.png"), "image/png", b"xyz");
+        let (n, m, c) = decode_attachment(&p).unwrap();
+        assert_eq!((n.as_deref(), m.as_deref(), c), (Some("a.png"), Some("image/png"), &b"xyz"[..]));
+        assert!(decode_attachment(&[0]).is_err());
+    }
+}
