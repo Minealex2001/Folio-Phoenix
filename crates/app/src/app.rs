@@ -754,6 +754,7 @@ impl FolioApp {
                 self.writer = Some(n.writer);
                 self.quill_notebook(cx);
                 self.start_cal_sync(cx);
+                self.cloud_dev_opened(n.data_dir.clone(), cx);
                 if let Some(open) = n.panel_open {
                     self.panel = Presence::new(open);
                 }
@@ -792,6 +793,7 @@ impl FolioApp {
 
     /// Write everything out and close the open notebook (the window is left empty).
     pub(crate) fn close_notebook(&mut self, cx: &mut Context<Self>) {
+        crate::cloud_dev::stop();
         // Quill lets go of the notebook (its indexer and conversation) before the writer shuts down.
         self.quill.hub.update(cx, |h, cx| h.set_notebook(None, cx));
         self.bk.prefs = None;

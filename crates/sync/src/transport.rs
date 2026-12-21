@@ -88,6 +88,13 @@ impl WsTransport {
         Ok((s.account, s.session))
     }
 
+    /// Whether the server still knows this session (`false`: log in again; a dev server started
+    /// with a fresh data folder forgets every session). Any authenticated call answers 401 then.
+    pub async fn session_valid(&self) -> Result<bool> {
+        let (status, _) = self.call("GET", &format!("/notebooks/{}/roster", Uuid::nil()), None, true).await?;
+        Ok(status != 401)
+    }
+
     /// `POST /dev/notebooks/{id}/members` (owner, `--dev` server): add an account by email.
     pub async fn dev_add_member(&self, notebook: Uuid, email: &str, role: wire::Role) -> Result<()> {
         let body = serde_json::to_vec(&wire::DevAddMember { email: email.into(), role })?;

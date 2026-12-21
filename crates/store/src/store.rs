@@ -61,6 +61,11 @@ pub const LOCAL_MEMBER: &str = "local";
 /// kv key of this file's device id (device-local, never synced, dropped by a restore).
 pub(crate) const KV_DEVICE_ID: &str = "local.device_id";
 
+/// kv key of the member this file's handles act as once the notebook is in Folio Cloud (the account
+/// id, written by [`Store::sync_apply_roster`]; device-local, never synced). A handle opened with
+/// the default member ([`LOCAL_MEMBER`]) acts as it, so the app's many opens need not know.
+pub const KV_SYNC_MEMBER: &str = "local.sync.member";
+
 /// Who changes the notebook: a member, on a device.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Actor {
@@ -273,6 +278,14 @@ fn device_id(conn: &Connection, db: &Path) -> Result<String> {
     let id = uuid::Uuid::new_v4().simple().to_string();
     conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![KV_DEVICE_ID, id.as_bytes()])?;
     if restored {
+        // A restored copy is a new notebook, not the cloud one it came from: its link (cloud id,
+        // cursor, counters, acknowledged outbox, uploaded attachments) goes. The member it acts as
+        // stays: the `members` table no longer has `local` (the first roster renamed it), so without
+        // it the copy could not be edited.
+        let n = conn.execute("DELETE FROM kv WHERE key LIKE 'local.sync.%' AND key <> ?1", [KV_SYNC_MEMBER])?;
+        if n > 0 {
+            folio_log::info("store: restored copy unlinked from the cloud", &[("keys", n.into())]);
+        }
         let _ = std::fs::remove_file(&marker);
     }
     folio_log::info("store: new device id for this notebook file", &[("restored", restored.into())]);
@@ -430,6 +443,13 @@ impl Store {
                 device_id(&conn, path)?
             }
         };
+        let mut opts = opts;
+        if opts.member == LOCAL_MEMBER {
+            let kept: Option<Vec<u8>> = conn.query_row("SELECT value FROM kv WHERE key = ?1", [KV_SYNC_MEMBER], |r| r.get(0)).optional()?;
+            if let Some(m) = kept.and_then(|b| String::from_utf8(b).ok()).filter(|m| !m.is_empty()) {
+                opts.member = m;
+            }
+        }
         let role = crate::members::role_of(&conn, &opts.member)?;
         let crdt = crate::crdt::CrdtState::new(&opts.member, &device);
         Ok(Self {

@@ -4,7 +4,7 @@
 //! The bytes are an envelope: the sender (member, device, clock), the peer → member/device map
 //! of the authors it knows, and one Loro update per document.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow, bail};
 use loro::{ExportMode, LoroDoc, VersionVector};
@@ -72,6 +72,12 @@ pub struct CrdtImportReport {
     pub pending: bool,
     /// The sender's clock was too far ahead and was clamped.
     pub clock_clamped: bool,
+    /// Pages whose rows changed (their `pages` row, or blocks inserted, changed, moved or deleted;
+    /// a database or canvas document counts for the page of its block): what a view showing one of
+    /// them has to read again. Pages deleted for ever are in it too.
+    pub pages: BTreeSet<String>,
+    /// The page tree changed (a page created, deleted, moved, renamed, re-iconed or trashed).
+    pub tree: bool,
 }
 
 // ------------------------------------------------------------------ envelope
@@ -403,8 +409,9 @@ fn purge_saw_all(conn: &Connection, doc: &LoroDoc, page: &str) -> Result<bool> {
 }
 
 /// Bring the `pages` rows in line with the notebook document after an import. `before`: pages
-/// live in the document before the import. Returns (rows changed, pages created).
-fn materialize_nb(conn: &Connection, doc: &LoroDoc, before: &HashSet<String>) -> Result<(usize, Vec<String>)> {
+/// live in the document before the import. Returns (rows changed, pages created); the ids of the
+/// pages whose rows changed go into `touched`.
+fn materialize_nb(conn: &Connection, doc: &LoroDoc, before: &HashSet<String>, touched: &mut BTreeSet<String>) -> Result<(usize, Vec<String>)> {
     let view = NbView::read(doc);
     let alive = view.ids();
     let rows = io::page_rows(conn)?;
@@ -423,6 +430,7 @@ fn materialize_nb(conn: &Connection, doc: &LoroDoc, before: &HashSet<String>) ->
         }
         if purge_saw_all(conn, doc, &r.id)? {
             purge_page_rows(conn, &r.id)?;
+            touched.insert(r.id.clone());
             n += 1;
         } else {
             conn.prepare_cached("INSERT OR IGNORE INTO crdt_conflicts(kind, page_id, block_id, detected_at) VALUES ('page', ?1, '', ?2)")?
@@ -453,6 +461,7 @@ fn materialize_nb(conn: &Connection, doc: &LoroDoc, before: &HashSet<String>) ->
                 conn.prepare_cached("INSERT INTO pages(id, parent_id, sort_key, title, emoji, trashed_at, extra) VALUES (?1,?2,?3,?4,?5,?6,?7)")?
                     .execute(params![p.id, p.parent, key, p.title, p.emoji, p.trashed, extra])?;
                 created.push(p.id.clone());
+                touched.insert(p.id.clone());
                 n += 1;
             }
             Some(r) => {
@@ -474,6 +483,9 @@ fn materialize_nb(conn: &Connection, doc: &LoroDoc, before: &HashSet<String>) ->
                     conn.prepare_cached("UPDATE pages SET emoji = ?2, trashed_at = ?3, extra = ?4 WHERE id = ?1")?
                         .execute(params![p.id, p.emoji, p.trashed, extra])?;
                     changed = true;
+                }
+                if changed {
+                    touched.insert(p.id.clone());
                 }
                 n += usize::from(changed);
             }
@@ -756,8 +768,9 @@ impl Store {
             io::save_remote(&tx, &mut l)?;
             rep.docs += 1;
             if id == nb::DOC {
-                let (n, created) = materialize_nb(&tx, &l.doc, &before)?;
+                let (n, created) = materialize_nb(&tx, &l.doc, &before, &mut rep.pages)?;
                 rep.rows_changed += n;
+                rep.tree |= n > 0;
                 nb_created = created;
             } else if let Some(pid) = id.strip_prefix("page:") {
                 if io::page_row(&tx, pid)?.is_some() {
@@ -811,10 +824,18 @@ impl Store {
             fill_ext(&tx, st, &mut done, &mut p.view)?;
         }
         for p in &plans {
-            rep.rows_changed += delete_gone_blocks(&tx, p)?;
+            let n = delete_gone_blocks(&tx, p)?;
+            if n > 0 {
+                rep.pages.insert(p.page.clone());
+            }
+            rep.rows_changed += n;
         }
         for p in &plans {
-            rep.rows_changed += upsert_blocks(&tx, p)?;
+            let n = upsert_blocks(&tx, p)?;
+            if n > 0 {
+                rep.pages.insert(p.page.clone());
+            }
+            rep.rows_changed += n;
             log_op(&tx, &self.actor, Some(&p.page), None, "sync.import", Some(&serde_json::json!({ "device": env.device }).to_string()))?;
         }
         crate::links::process_dirty(&tx)?;

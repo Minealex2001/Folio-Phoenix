@@ -1,7 +1,8 @@
-# Folio Cloud: desarrollo (fase C2a)
+# Folio Cloud: desarrollo (fases C2a y C2b)
 
 Cómo arrancar el servidor de desarrollo, cómo correr las pruebas y dónde queda cada cosa. El plan está en
-`docs/PLAN_FOLIO_CLOUD.md`; esto es solo la parte práctica. Todavía no hay interfaz: la app no usa nada de esto.
+`docs/PLAN_FOLIO_CLOUD.md`; esto es solo la parte práctica. Todavía no hay interfaz: la app solo lo usa en compilaciones
+de depuración y detrás de variables de entorno (C2b, al final).
 
 ## Las piezas
 
@@ -49,8 +50,11 @@ En el dispositivo, `folio-sync` guarda:
 - En la propia libreta (kv, nunca se sincroniza): `local.sync.notebook`, `local.sync.cursor`, `local.sync.counters`,
   `local.sync.outbox_acked` y `local.sync.blob.<hash>`.
 
-Después de publicar o unirse, la libreta trabaja como el miembro de la cuenta: hay que abrirla con
-`StoreOptions.member = <id de cuenta>` (el miembro implícito `local` ya no existe en su tabla).
+Después de publicar o unirse, la libreta trabaja como el miembro de la cuenta (el miembro implícito `local` ya no existe
+en su tabla). El primer roster lo apunta en `local.sync.member` (del dispositivo, nunca se sincroniza) y toda conexión
+abierta con el miembro por defecto (`StoreOptions::default()`, lo que usa la app) trabaja ya como la cuenta. Una copia
+restaurada pierde el enlace con la nube (`local.sync.notebook`, cursor, contadores…) pero conserva ese miembro, porque sin
+él no se podría editar.
 
 ## Pruebas
 
@@ -82,3 +86,82 @@ Unos 1.000 clientes WebSocket (20 dispositivos por libreta), cada uno envía un 
 otro de la misma libreta) en p50 y p99, y lotes guardados y reenvíos por segundo. Se ajusta con `FOLIO_LOAD_CLIENTS`,
 `FOLIO_LOAD_PER_NOTEBOOK`, `FOLIO_LOAD_EVERY_MS` y `FOLIO_LOAD_SECS`. En Linux y macOS, antes, `ulimit -n 8192`. Cliente y
 servidor van en la misma máquina, así que los números son una cota de lo que aguanta, no una medición de producción.
+
+## C2b: dos Folio sincronizando
+
+Dos ventanas de Folio en el mismo PC, cada una con su carpeta de datos y la misma cuenta de desarrollo (dos dispositivos
+de la misma persona), mantienen una libreta igual a través de un `folio-cloud --dev` local. **Solo en compilaciones de
+depuración**: en una de publicación las variables no se leen. Sin interfaz (el indicador de sincronización es C3).
+
+### Variables
+
+| Variable | Qué hace |
+|---|---|
+| `FOLIO_SYNC_DEV=http://127.0.0.1:8787` | Lo enciende: la dirección del servidor de desarrollo. |
+| `FOLIO_SYNC_EMAIL` | La cuenta de desarrollo (por defecto `dev@folio.test`). El mismo correo en las dos ventanas = una persona con dos dispositivos. |
+| `FOLIO_SYNC_SECRET` | La frase de la que salen las claves de cada libreta (por defecto `folio-dev`). Tiene que ser la misma en las dos. |
+| `FOLIO_SYNC_JOIN=<id de libreta en la nube>` | Al arrancar, abre la libreta local unida a esa libreta de la nube; si no hay ninguna, la crea desde el servidor («Libreta sincronizada»). |
+
+**Inseguro a propósito.** La clave de la libreta es SHA-256(`folio-dev-notebook-secret-v1\0` ‖ frase ‖ `\0` ‖ id de la
+libreta), y el id viaja en claro: quien sepa la frase abre todas las libretas hechas así. Sustituye al reparto de claves
+de C3 (sobres HPKE, OPAQUE, PRF de la passkey) y desaparece con él (`crates/sync/src/dev.rs`).
+
+### Qué hace la app (`crates/app/src/cloud_dev.rs`)
+
+- Al abrir una libreta (antes de abrir su lector y su escritor): si no está en la nube, la publica con un id nuevo, lo
+  escribe en el registro (`sync: notebook published`) y en `<datos>/cloud/last-published.txt`.
+- Con la libreta ya en la ventana, arranca un motor (`folio-sync`) con su propia conexión al almacén. Cerrar, cambiar de
+  libreta o bloquearla lo para.
+- Lo que llega de la otra ventana: recarga el árbol si cambió, y si cambió la página abierta la vuelve a abrir donde
+  estaba, pero no mientras se escribe en ella: espera a que lleve un segundo quieta y el escritor haya guardado.
+- La sesión se guarda en `<datos>/cloud/account.json` junto a `device.json`; si el servidor ya no la conoce (por
+  ejemplo, otra carpeta de datos del servidor), entra otra vez.
+
+### Probarlo con dos ventanas
+
+En PowerShell, desde la raíz de `Octavo`:
+
+```powershell
+pwsh -NoProfile -File ./x.ps1 build -p folio-app -p folio-cloud
+$base = Join-Path $env:TEMP 'folio-c2b'
+New-Item -ItemType Directory -Force "$base\server", "$base\a", "$base\b" | Out-Null
+
+# 1. El servidor (deja la ventana abierta; escribe «listening on 127.0.0.1:8787»)
+$srv = Start-Process .\target\debug\folio-cloud.exe -ArgumentList '--dev', '--data-dir', "$base\server" -PassThru
+
+# 2. Ventana A: crea una libreta (FOLIO_AUTO_NOTEBOOK) y la publica
+$env:FOLIO_SYNC_DEV = 'http://127.0.0.1:8787'
+$env:FOLIO_AUTO_NOTEBOOK = '1'
+$a = Start-Process .\target\debug\folio.exe -ArgumentList '--data-dir', "$base\a" -PassThru
+# Unos segundos después:
+$id = (Get-Content "$base\a\cloud\last-published.txt").Trim()
+
+# 3. Ventana B: se une a esa libreta
+Remove-Item Env:FOLIO_AUTO_NOTEBOOK
+$env:FOLIO_SYNC_JOIN = $id
+$b = Start-Process .\target\debug\folio.exe -ArgumentList '--data-dir', "$base\b" -PassThru
+Remove-Item Env:FOLIO_SYNC_JOIN, Env:FOLIO_SYNC_DEV
+
+# Al acabar: cerrar las dos ventanas y el servidor (solo estos PID) y borrar las carpetas
+Stop-Process -Id $srv.Id
+Remove-Item -Recurse -Force $base
+```
+
+Qué se espera: B abre «Libreta sincronizada» con las páginas de A. Escribir en una página de A aparece en B en
+alrededor de un segundo (300 ms del escritor, 150 ms del motor, el servidor, 300 ms para juntar cambios en la otra
+ventana); si B tiene esa página abierta y nadie escribe en ella, se recarga en su sitio. Crear, renombrar, mover o
+mandar a la papelera una página se ve en el árbol de la otra. Lo mismo de B hacia A. Los registros de cada ventana
+(`<datos>\logs`) dicen `sync: engine started`, `sync: batch pushed`, `crdt: changes imported` y
+`sync: remote changes shown`. Volver a abrir A o B sigue desde donde estaba (cursor y sesión guardados).
+
+### Límites conocidos
+
+- **Escribir a la vez en el mismo bloque.** El escritor guarda el texto entero del bloque; el almacén lo convierte en un
+  diff contra lo que tiene. Si B escribe en un bloque mientras le llega un cambio de A en ese mismo bloque (B aún no ha
+  recargado la página porque estaba escribiendo), al guardar B el texto que tiene en pantalla se borra lo que A había
+  añadido en ese bloque. En bloques distintos de la misma página no pasa. Arreglo en C3: aplicar los cambios remotos
+  dentro del editor abierto en vez de recargar la página.
+- Recargar la página quita el cursor de donde estaba (el desplazamiento se conserva).
+- Sin indicador de estado ni de conflictos en pantalla (C3); los conflictos se guardan como en C1 y C2a.
+- Las claves salen de una frase compartida (ver arriba): solo para probar en local.
+- macOS y Linux: «solo compila» (el código no tiene nada propio de Windows, pero no se ha probado en ellos).

@@ -22,7 +22,7 @@ use crate::transport::Transport;
 
 /// Register `ns` on the server (this account as owner) and upload its first snapshot.
 pub async fn publish<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, ns: NotebookSync) -> Result<()> {
-    let ctx = Ctx { t, device, account: cfg.account, cfg };
+    let ctx = Ctx { t, device, account: cfg.account, cfg, events: None };
     t.create_notebook(ns.notebook).await.context("registering the notebook")?;
     let mut nb = Nb::load(ns, true).await?;
     nb.refresh_roster(&ctx).await?;
@@ -44,12 +44,16 @@ pub async fn publish<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConf
     Ok(())
 }
 
-/// Build a fresh local notebook at `path` from the server. `opts.device` is set to this device; the
-/// store starts as the implicit owner `local` and the server's roster turns it into this account,
-/// with the role the roster gives it.
-pub async fn join<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, notebook: Uuid, keys: NotebookKeys, path: &Path, mut opts: StoreOptions) -> Result<Arc<Mutex<Store>>> {
-    let ctx = Ctx { t, device, account: cfg.account, cfg };
-    opts.device = Some(device.id().to_string());
+/// Build a fresh local notebook at `path` from the server. The store starts as the implicit owner
+/// `local` and the server's roster turns it into this account, with the role the roster gives it
+/// (kv `local.sync.member`: later handles opened with the default member act as the account).
+///
+/// `opts.device` is used as given: `None` (the app) makes the file keep its own device id in kv
+/// `local.device_id`, the one every later handle opened with `None` uses too, so all handles of the
+/// file write as one device (one CRDT peer). The store's device id is not the sync device's id:
+/// the server knows the sync device (it signs the batches), the store's id names the CRDT peer.
+pub async fn join<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, notebook: Uuid, keys: NotebookKeys, path: &Path, opts: StoreOptions) -> Result<Arc<Mutex<Store>>> {
+    let ctx = Ctx { t, device, account: cfg.account, cfg, events: None };
     let p = path.to_path_buf();
     let store = tokio::task::spawn_blocking(move || Store::create(&p, opts)).await??;
     let store = Arc::new(Mutex::new(store));

@@ -325,6 +325,7 @@ impl FolioApp {
 
     /// Write everything queued, then close the writer and the read connection (the key stays).
     pub(crate) fn release_connections(&mut self, cx: &mut Context<Self>) {
+        crate::cloud_dev::stop();
         if let Some(w) = self.writer_global.borrow_mut().take() {
             w.shutdown(Duration::from_secs(15));
         }

@@ -58,7 +58,7 @@ pub use quill_memory::{
 };
 pub use voices::{LEARNING_MEETINGS, MeetingVoice, NameAs, Named, NewMeetingVoice, VOICE_KNOWN, VOICE_NAMED, VOICE_NEW, VOICE_PROPOSED, VOICE_SHORT, Voice, VoicesUndo};
 pub use search::{SearchHit, fts_query};
-pub use store::{Actor, LOCAL_MEMBER, MigrationBackupHook, set_migration_backup_hook, BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
+pub use store::{Actor, KV_SYNC_MEMBER, LOCAL_MEMBER, MigrationBackupHook, set_migration_backup_hook, BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
 pub use history::{
     BlockChange, PageDiff, PageSnapshot, PruneItem, PruneReport, Retention, RestoreReport, SnapshotInfo, SnapshotMeta,
     SnapshotReason, auto_snapshot_due, diff_blocks, plan_prune,

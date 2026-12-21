@@ -58,3 +58,5 @@ data-notebooks-trash-confirm-empty = { $count ->
         [one] { $count } page will be permanently deleted from the Trash, with its versions. This can't be undone.
        *[other] { $count } pages will be permanently deleted from the Trash, with their versions. This can't be undone.
     }
+
+data-notebooks-synced-name = Synced notebook

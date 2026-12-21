@@ -348,6 +348,9 @@ pub struct PageView {
     pub(crate) stats_ready: bool,
     pub(crate) stats_dirty: bool,
     pub(crate) last_change: Instant,
+    /// When the person last changed the content (typing, structure…; never a load): a page changed
+    /// by another device is not reloaded under someone typing (`cloud_dev.rs`).
+    pub(crate) last_edit: Option<Instant>,
     /// Ancestors of the page for the breadcrumb, root first.
     pub(crate) crumbs: Vec<(String, SharedString)>,
     /// Scroll position to restore once the blocks are in (tab switch).
@@ -525,6 +528,7 @@ impl PageView {
             stats_ready: false,
             stats_dirty: false,
             last_change: Instant::now(),
+            last_edit: None,
             crumbs: Vec::new(),
             restore_scroll: None,
             ext: crate::page_ext::PageExt::new(),
@@ -577,6 +581,7 @@ impl PageView {
         self.ext.k.boards_dirty = true;
         self.ext.db.dirty = true;
         self.last_change = Instant::now();
+        self.last_edit = Some(self.last_change);
         self.touch_edited();
         self.send_changes();
         // Embeds of this page elsewhere (a page card on a canvas…) read it again.

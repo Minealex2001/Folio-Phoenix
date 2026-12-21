@@ -154,6 +154,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   C2a (2026-12-21): `crates/cloud-proto` (formato de los lotes, sellado y claves; sin tokio ni ficheros), `crates/cloud-server`
   (binario `folio-cloud`; cuenta de desarrollo solo con `--dev`) y `crates/sync` (`folio-sync`, sin interfaz). Cómo arrancarlo y
   probarlo: `docs/FOLIO_CLOUD_DESARROLLO.md`.
+  C2b (2026-12-21): dos Folio sincronizando en la app, solo en depuración con `FOLIO_SYNC_DEV` / `FOLIO_SYNC_JOIN`
+  (`crates/app/src/cloud_dev.rs`); probado con dos ventanas. Mismo documento.
   Borrador de PR #78 (no se fusiona; enlazado a la #59). **Toda escritura del almacén
   comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar
   `roles::tests::every_writing_method_checks`.

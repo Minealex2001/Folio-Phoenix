@@ -1203,13 +1203,31 @@ Notas:
     Carga (PC del dueño, Ryzen 7 9700X, 32 GB, Windows 11, cliente y servidor en la misma máquina, compilación release):
     1.000 conexiones en 50 libretas, 1.000 lotes por segundo guardados y 19.300 reenvíos por segundo, 164 MiB de memoria del
     servidor, latencia de reenvío p50 6,9 ms y p99 70 ms. La CI corre las pruebas en los tres sistemas.
-    `cargo test --workspace`: 2.171 en verde y una roja, `crdt_structured::performance_of_a_cell_edit…` (editar una celda tarda
-    16-17 ms de media en esta copia y la prueba pide menos de 16); da lo mismo con el cambio de C2a en `io.rs` quitado, así
-    que no viene de aquí.
+    `cargo test --workspace`: 2.172 en verde, ninguna roja (la prueba de rendimiento de C1c ahora pone el tope de 16 ms
+    solo al paso CRDT; ver la nota de C1c). CI parcial (`core store cloud-proto cloud sync`) en verde en Windows, macOS y
+    Linux el 2026-12-21.
   - Pendiente: un solo cambio mayor que el tope de lote (4 MiB) no se puede enviar; quitar un miembro hace que se rechacen
     sus cambios antiguos que vengan dentro de un documento (el almacén mira el rol de hoy, no el de cada época); la lista de
     miembros se cree al servidor (C3 la firma); sin TLS; zstd es C (para wasm); la libreta, una vez publicada, se abre con
     `StoreOptions.member` = la cuenta.
+- **C2b hecho el 2026-12-21** (solo en compilaciones de depuración, con `FOLIO_SYNC_DEV`; cómo probarlo en
+  `docs/FOLIO_CLOUD_DESARROLLO.md`, «C2b: dos Folio sincronizando»):
+  - `crates/app/src/cloud_dev.rs`: al abrir una libreta la publica (o, con `FOLIO_SYNC_JOIN`, se une a una de la nube en una
+    libreta nueva) y arranca el motor; lo para al cerrarla o bloquearla. Los cambios remotos recargan el árbol y, si tocan la
+    página abierta, la vuelven a abrir cuando lleva 1 s sin escribirse y todo está guardado. Sin interfaz (el indicador es C3).
+  - `folio-sync`: `SyncEvent::Applied` (páginas tocadas y si cambió el árbol), `dev.rs` (cuenta de desarrollo con la sesión en
+    `<datos>/cloud/account.json`; clave de libreta sacada de una frase, **insegura y solo de desarrollo**, la sustituye C3).
+  - `folio-store`: kv `local.sync.member` (quién es este dispositivo en la libreta; abrir con el miembro por defecto actúa como
+    él, así que el resto de la app no cambia). Restaurar una copia quita el enlace con la nube y conserva el miembro. Todas las
+    conexiones de un fichero usan el mismo id de dispositivo (`join` ya no lo cambia).
+  - Probado en la app (dos ventanas en Windows contra `folio-cloud --dev`): escribir en A sale en B en menos de un segundo, y al
+    revés; una página nueva con su título en B aparece en el árbol de A; con el servidor parado A sigue escribiendo y, al
+    volver el servidor, se reconecta y B lo recibe. Sin errores en los registros. `dev_flow.rs` hace lo mismo sin ventanas
+    contra el servidor real. `cargo test --workspace`: 2.178 en verde.
+  - Pendiente (C3): si los dos escriben a la vez en el mismo bloque, el que sigue escribiendo borra lo que llegó del otro en
+    ese bloque (el editor guarda el texto entero del bloque; hay que aplicar los cambios remotos dentro del editor vivo);
+    recargar la página pierde el cursor (no el desplazamiento); sin probar: bloquear y desbloquear una libreta cifrada con la
+    sincronización activa. macOS y Linux «solo compila».
 - C2 y C3 son lo más largo. El orden de C4 a C8 se puede cambiar según lo que pida el dueño.
 - Los pagos (C9) van al final a propósito: primero tiene que funcionar lo que se va a cobrar.
 - **Reparto con subagentes** (como el resto del proyecto, `sonnet` por defecto y `opus` como máximo):

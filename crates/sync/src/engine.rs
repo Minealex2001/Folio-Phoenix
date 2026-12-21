@@ -14,6 +14,8 @@
 //!   key, covering up to its cursor. On `cursor_too_old` the device takes that snapshot and goes on
 //!   from there.
 //! - Reconnects with exponential backoff and jitter, then resumes from the cursors.
+//! - **Events.** [`Engine::events`]: which pages of which notebook other devices' changes touched
+//!   ([`SyncEvent`]), so a UI can read them again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -25,7 +27,7 @@ use folio_cloud_proto::wire::{self, ClientMsg, Limits, Reject, Role, Roster, Ser
 use folio_cloud_proto::{Kind, NotebookKeys, Uuid};
 use folio_store::{RosterEntry, Store};
 use sha2::Digest as _;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::device::Device;
 use crate::transport::{Channels, Rejected, Transport};
@@ -104,6 +106,19 @@ pub struct SyncStatus {
     pub notebooks: BTreeMap<Uuid, NotebookStatus>,
 }
 
+/// What changed in a store because of other devices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyncEvent {
+    /// Remote changes (a batch, or the snapshot taken to catch up) were written into the notebook's
+    /// store. `pages`: pages whose rows changed (all pages after a snapshot); `tree`: the page tree
+    /// changed (a page added, deleted, moved, renamed…; always after a snapshot).
+    Applied { notebook: Uuid, pages: BTreeSet<String>, tree: bool },
+}
+
+/// How many events wait for a slow receiver before it is told it lagged (`RecvError::Lagged`: it
+/// should then read everything again).
+const EVENTS_BUFFER: usize = 256;
+
 enum Cmd {
     Attach(NotebookSync, oneshot::Sender<Result<()>>),
     Nudge,
@@ -115,6 +130,7 @@ enum Cmd {
 pub struct Engine {
     cmd: mpsc::UnboundedSender<Cmd>,
     status: watch::Receiver<SyncStatus>,
+    events: broadcast::Sender<SyncEvent>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -122,9 +138,10 @@ impl Engine {
     pub fn start<T: Transport>(transport: T, device: Arc<Device>, cfg: EngineConfig) -> Engine {
         let (cmd, rx) = mpsc::unbounded_channel();
         let (status_tx, status) = watch::channel(SyncStatus { state: SyncState::Connecting, conflicts: 0, notebooks: BTreeMap::new() });
-        let core = Core { t: Arc::new(transport), device, cfg, nbs: Vec::new(), limits: None, online: true, offline_since: None, error: None, status_tx, stopping: false };
+        let (events, _) = broadcast::channel(EVENTS_BUFFER);
+        let core = Core { t: Arc::new(transport), device, cfg, nbs: Vec::new(), limits: None, online: true, offline_since: None, error: None, status_tx, events: events.clone(), stopping: false };
         let task = tokio::spawn(core.run(rx));
-        Engine { cmd, status, task: Some(task) }
+        Engine { cmd, status, events, task: Some(task) }
     }
 
     /// Start syncing a notebook (published or joined before, see `bootstrap`).
@@ -136,6 +153,12 @@ impl Engine {
 
     pub fn status(&self) -> watch::Receiver<SyncStatus> {
         self.status.clone()
+    }
+
+    /// Events from now on. The receiver ends (`RecvError::Closed`) when the engine stops; it does
+    /// not need a tokio runtime to wait on.
+    pub fn events(&self) -> broadcast::Receiver<SyncEvent> {
+        self.events.subscribe()
     }
 
     /// Local changes were just written: look at the outbox now instead of at the next tick.
@@ -168,6 +191,17 @@ pub(crate) struct Ctx<'a, T> {
     pub device: &'a Arc<Device>,
     pub account: Uuid,
     pub cfg: &'a EngineConfig,
+    /// Where [`SyncEvent`]s go (`None`: bootstrap, nobody listens yet).
+    pub events: Option<&'a broadcast::Sender<SyncEvent>>,
+}
+
+impl<T> Ctx<'_, T> {
+    fn emit(&self, ev: SyncEvent) {
+        if let Some(tx) = self.events {
+            // No receiver is not an error.
+            let _ = tx.send(ev);
+        }
+    }
 }
 
 /// Run `f` on the store, on a blocking thread.
@@ -403,6 +437,9 @@ impl Nb {
                     }
                     self.conflicts = rep.conflicts;
                     self.want_blobs = true;
+                    if rep.tree || !rep.pages.is_empty() {
+                        ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree });
+                    }
                     folio_log::debug("sync: batch applied", &[("seq", (seq as i64).into()), ("bytes", n.into()), ("rows", rep.rows_changed.into())]);
                 }
             },
@@ -418,7 +455,14 @@ impl Nb {
         let upto = seal::parse(&sealed).map_err(|e| anyhow!("snapshot: {e}"))?.header.counter;
         match self.check_and_open(ctx, &sealed, Kind::Snapshot, MAX_SNAPSHOT_PLAIN).await {
             Ok(Opened::Plain { plain, .. }) => {
-                let rep = blocking(&self.store, move |s| s.crdt_import(&plain)).await?;
+                let (rep, mut pages) = blocking(&self.store, move |s| {
+                    let rep = s.crdt_import(&plain)?;
+                    let all: BTreeSet<String> = s.page_tree()?.into_iter().map(|e| e.meta.id).collect();
+                    Ok((rep, all))
+                })
+                .await?;
+                pages.extend(rep.pages.iter().cloned());
+                ctx.emit(SyncEvent::Applied { notebook: self.id, pages, tree: true });
                 self.conflicts = rep.conflicts;
                 self.want_blobs = true;
                 if upto > self.cursor {
@@ -601,6 +645,7 @@ struct Core<T: Transport> {
     offline_since: Option<i64>,
     error: Option<String>,
     status_tx: watch::Sender<SyncStatus>,
+    events: broadcast::Sender<SyncEvent>,
     stopping: bool,
 }
 
@@ -671,7 +716,7 @@ impl<T: Transport> Core<T> {
     }
 
     fn ctx(&self) -> Ctx<'_, T> {
-        Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg }
+        Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events) }
     }
 
     async fn command(&mut self, c: Cmd, tx: Option<&mpsc::Sender<ClientMsg>>) {
@@ -707,7 +752,7 @@ impl<T: Transport> Core<T> {
         self.publish();
         let Channels { tx, mut rx } = self.t.connect().await?;
         {
-            let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg };
+            let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events) };
             for nb in &mut self.nbs {
                 if let Err(e) = nb.refresh_roster(&ctx).await {
                     nb.error = Some(format!("roster: {e}"));
@@ -756,7 +801,7 @@ impl<T: Transport> Core<T> {
 
     async fn push_all(&mut self, tx: &mpsc::Sender<ClientMsg>) -> Result<()> {
         let limits = self.limits.clone().unwrap_or(Limits { max_batch_bytes: 4 << 20, max_snapshot_bytes: 512 << 20, max_blob_bytes: 64 << 20, batches_per_sec: 50, quota_bytes: u64::MAX });
-        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg };
+        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events) };
         for nb in &mut self.nbs {
             nb.maybe_push(&ctx, tx, &limits).await?;
             nb.persist().await?;
@@ -765,7 +810,7 @@ impl<T: Transport> Core<T> {
     }
 
     async fn on_msg(&mut self, m: ServerMsg, tx: &mpsc::Sender<ClientMsg>) -> Result<()> {
-        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg };
+        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events) };
         let find = |nbs: &mut Vec<Nb>, id: Uuid| nbs.iter_mut().position(|n| n.id == id);
         match m {
             ServerMsg::Batch { notebook, seq, batch } => {
@@ -945,6 +990,7 @@ mod tests {
 
         let ea = Engine::start(ta, da.clone(), cfg(acc_a));
         let eb = Engine::start(tb, db.clone(), cfg(acc_b));
+        let mut events_b = eb.events();
         ea.attach(NotebookSync { notebook: nb, keys: keys(), store: sa.clone() }).await.unwrap();
         eb.attach(NotebookSync { notebook: nb, keys: keys(), store: sb.clone() }).await.unwrap();
         let b0 = format!("{page}_b0");
@@ -955,15 +1001,30 @@ mod tests {
             assert!(Instant::now() < deadline, "B never got A's change");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        // B was told which page changed (typing: not a tree change).
+        let ev = tokio::time::timeout(Duration::from_secs(5), events_b.recv()).await.expect("an event").unwrap();
+        assert_eq!(ev, SyncEvent::Applied { notebook: nb, pages: BTreeSet::from([page.clone()]), tree: false });
+        // A new page on A: a tree change on B.
+        let p2 = sa.lock().unwrap().create_page(None, "Second").unwrap().id;
+        ea.nudge();
+        let ev = loop {
+            let ev = tokio::time::timeout(Duration::from_secs(10), events_b.recv()).await.expect("an event for the new page").unwrap();
+            let SyncEvent::Applied { tree, ref pages, .. } = ev;
+            if tree && pages.contains(&p2) {
+                break ev;
+            }
+        };
+        let SyncEvent::Applied { notebook, .. } = ev;
+        assert_eq!(notebook, nb);
         sb.lock().unwrap().update_block_text(&page, &b0, "from a, then b").unwrap();
         eb.nudge();
         while text(&sa, &page) != "from a, then b" {
             assert!(Instant::now() < deadline, "A never got B's change");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert_eq!(hub.head(nb), 2, "one batch each");
+        assert_eq!(hub.head(nb), 3, "two batches from A, one from B");
         let st = eb.status().borrow().clone();
-        assert_eq!(st.notebooks[&nb].cursor, 2);
+        assert_eq!(st.notebooks[&nb].cursor, 3);
         ea.stop().await;
         eb.stop().await;
     }

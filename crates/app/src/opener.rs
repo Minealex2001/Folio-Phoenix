@@ -315,7 +315,8 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
     crate::diag::debug("notebook: notebooks found", &[("notebooks", existing.len().into()), ("data", data.as_path().into())]);
     let info = match &startup.source {
         Source::Stress(_) => bail!("stress mode has no notebook"),
-        Source::MostRecent => match existing.first() {
+        // FOLIO_SYNC_JOIN (debug builds, cloud_dev.rs): the notebook built from the server.
+        Source::MostRecent => match crate::cloud_dev::joined_notebook(&data, &existing).as_ref().or(existing.first()) {
             Some(n) => n.clone(),
             // First run: the app shows the create-notebook flow (the old behaviour of silently
             // making a notebook stays available for scripts and tests through the environment).
@@ -345,6 +346,9 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
         return Err(NeedsPassword { info }.into());
     }
     notebooks::touch(&info);
+    // FOLIO_SYNC_DEV (debug builds): into the cloud before the connections below open, so they act
+    // as the account (cloud_dev.rs).
+    crate::cloud_dev::publish_if_needed(&data, &info);
 
     let t1 = Instant::now();
     let reader = open_reader(&info.db)?;

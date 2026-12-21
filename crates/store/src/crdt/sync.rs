@@ -13,7 +13,8 @@
 //! **Members.** In C2 the server's roster is the truth (C3 signs it): [`Store::sync_apply_roster`]
 //! makes the `members` table say the same. A notebook made here before it went to the cloud has
 //! the implicit owner `local`; the first roster renames it to this device's account (in
-//! `crdt_peers` too, so this device's old changes are attributed to the account).
+//! `crdt_peers` too, so this device's old changes are attributed to the account), and kv
+//! `local.sync.member` remembers it: later handles opened with the default member act as the account.
 
 use std::collections::HashSet;
 
@@ -23,7 +24,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use super::remote::{envelope, ext_ids};
 use crate::Store;
 use crate::roles::{Action, Role};
-use crate::store::{LOCAL_MEMBER, log_op, now_ms};
+use crate::store::{KV_SYNC_MEMBER, LOCAL_MEMBER, log_op, now_ms};
 
 /// kv key of the last outbox seq the server acknowledged (device-local).
 pub(crate) const KV_OUTBOX_ACKED: &str = "local.sync.outbox_acked";
@@ -241,6 +242,11 @@ impl Store {
         if changed {
             log_op(&tx, &actor, None, None, "member.sync", Some(&serde_json::json!({ "members": roster.len(), "renamed_local": renamed }).to_string()))?;
         }
+        // This handle now acts as the account: so does every later handle opened with the default
+        // member (`Store::open*`, `KV_SYNC_MEMBER`).
+        if actor.member == me || (renamed && actor.member == LOCAL_MEMBER) {
+            tx.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![KV_SYNC_MEMBER, me.as_bytes()])?;
+        }
         tx.commit()?;
         if renamed && self.actor.member == LOCAL_MEMBER {
             self.actor.member = me.to_string();
@@ -325,6 +331,8 @@ mod tests {
         let mut b = store(&dir, "b", crate::LOCAL_MEMBER);
         let rep = b.crdt_import(&b1.envelope).unwrap();
         assert!(rep.rejected.is_empty());
+        assert!(rep.tree, "a new page is a tree change");
+        assert_eq!(rep.pages.iter().cloned().collect::<Vec<_>>(), vec![page.clone()]);
         assert_eq!(b.load_blocks(&page).unwrap()[0].text, "hello");
         assert_eq!(crate::crdt_envelope_sender(&b1.envelope).unwrap(), (crate::LOCAL_MEMBER.to_string(), "a".to_string()));
         a.sync_outbox_acked(b1.upto_seq).unwrap();
@@ -334,8 +342,13 @@ mod tests {
         a.update_block_text(&page, &format!("{page}_b0"), "hello world").unwrap();
         let b2 = a.sync_outbox_batch(1 << 20).unwrap().unwrap();
         assert_eq!(b2.entries, 1);
-        b.crdt_import(&b2.envelope).unwrap();
+        let rep = b.crdt_import(&b2.envelope).unwrap();
         assert_eq!(b.load_blocks(&page).unwrap()[0].text, "hello world");
+        assert!(!rep.tree, "typing is not a tree change");
+        assert!(rep.pages.contains(&page));
+        // The same changes again: nothing to read again.
+        let rep = b.crdt_import(&b2.envelope).unwrap();
+        assert!(rep.pages.is_empty() && !rep.tree, "{rep:?}");
         assert!(a.check_crdt_consistency().unwrap().is_empty());
     }
 
@@ -364,6 +377,52 @@ mod tests {
         r.sync_apply_roster("acc-r", &roster(&[("acc-a", Role::Owner), ("acc-r", Role::Reader)])).unwrap();
         assert_eq!(r.role(), Some(Role::Reader));
         assert!(r.create_page(None, "no").is_err());
+    }
+
+    /// After the first roster, a handle opened with the default member acts as the account (the app
+    /// opens its writer and readers that way); a restored copy keeps acting as it but loses the link.
+    #[test]
+    fn published_notebook_reopens_as_the_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.db");
+        let opts = || StoreOptions { synchronous: Synchronous::Off, ..Default::default() };
+        let mut a = Store::create(&path, opts()).unwrap();
+        a.create_page(None, "P").unwrap();
+        assert_eq!(a.kv_get(crate::KV_SYNC_MEMBER).unwrap(), None);
+        a.sync_apply_roster("acc-a", &roster(&[("acc-a", Role::Owner)])).unwrap();
+        a.kv_set("local.sync.notebook", b"nb-1").unwrap();
+        a.kv_set("local.sync.cursor", b"7").unwrap();
+        assert_eq!(a.kv_get(crate::KV_SYNC_MEMBER).unwrap().as_deref(), Some(&b"acc-a"[..]));
+        let device = a.actor().device;
+        drop(a);
+        let mut b = Store::open(&path, opts()).unwrap();
+        assert_eq!(b.actor().member, "acc-a");
+        assert_eq!(b.actor().device, device, "one device id per file");
+        assert_eq!(b.role(), Some(Role::Owner));
+        b.create_page(None, "still editable").unwrap();
+        // Another explicit member is not overridden.
+        drop(b);
+        let r = Store::open(&path, StoreOptions { member: "acc-r".into(), ..opts() }).unwrap();
+        assert_eq!(r.actor().member, "acc-r");
+        assert_eq!(r.role(), None);
+        drop(r);
+        // A restore (the marker `backup.rs` leaves): new device, no cloud link, same member.
+        std::fs::File::create(crate::store::new_device_marker(&path)).unwrap();
+        let c = Store::open(&path, opts()).unwrap();
+        assert_ne!(c.actor().device, device);
+        assert_eq!(c.kv_get("local.sync.notebook").unwrap(), None);
+        assert_eq!(c.kv_get("local.sync.cursor").unwrap(), None);
+        assert_eq!(c.actor().member, "acc-a");
+        assert_eq!(c.role(), Some(Role::Owner));
+    }
+
+    /// A handle acting as another member than the roster's `me` leaves the mark alone.
+    #[test]
+    fn roster_mark_only_for_this_handles_member() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = store(&dir, "r", "acc-r");
+        r.sync_apply_roster("acc-x", &roster(&[("acc-a", Role::Owner), ("acc-r", Role::Reader)])).unwrap();
+        assert_eq!(r.kv_get(crate::KV_SYNC_MEMBER).unwrap(), None);
     }
 
     #[test]
