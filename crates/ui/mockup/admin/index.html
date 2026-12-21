@@ -306,19 +306,19 @@ const ME = 'yo@ejemplo.com', FULL = 40000, INVITE_DAYS = 14, GRACE = 30;
 const ACC = [ // correo, minutos desde la última conexión, equipos, libretas (MB), adjuntos (MB), límite (MB), estado
   ['ana@ejemplo.com', 0, [['Portátil', 'laptop', 0], ['Teléfono', 'smartphone', 190], ['Sobremesa', 'monitor', 2900]], [212, 48, 9], 880, 5000],
   ['bruno@ejemplo.com', 4, [['Sobremesa', 'monitor', 4]], [640, 77], 3700, 5000],
-  ['carla@ejemplo.com', 26, [['Portátil', 'laptop', 26], ['Trabajo', 'monitor', 300]], [96, 31, 18, 4], 412, 5000],
-  ['diego@ejemplo.com', 95, [['Portátil', 'laptop', 95]], [44], 0, 5000],
+  ['carla@ejemplo.com', 26, [['Portátil', 'laptop', 26], ['Trabajo', 'monitor', 300]], [96, 31, 18, 4], 412, 1000],
+  ['diego@ejemplo.com', 95, [['Portátil', 'laptop', 95]], [44], 0, 1000],
   ['elena@ejemplo.com', 0, [['Sobremesa', 'monitor', 0], ['Portátil', 'laptop', 60]], [388, 120], 2300, 10000],
-  ['fran@ejemplo.com', 1500, [['Portátil', 'laptop', 1500]], [12, 6], 35, 5000],
-  ['gema@ejemplo.com', 7300, [['Sobremesa', 'monitor', 7300]], [71], 120, 5000, 'suspended'],
+  ['fran@ejemplo.com', 1500, [['Portátil', 'laptop', 1500]], [12, 6], 35, 1000],
+  ['gema@ejemplo.com', 7300, [['Sobremesa', 'monitor', 7300]], [71], 120, 1000, 'suspended'],
   ['hugo@ejemplo.com', 12, [['Portátil', 'laptop', 12], ['Teléfono', 'smartphone', 12]], [150, 22], 640, 1000],
-  ['un.correo.bastante.largo.de.prueba@departamento.ejemplo.com', 3000, [['Portátil', 'laptop', 3000]], [18], 7, 5000],
+  ['un.correo.bastante.largo.de.prueba@departamento.ejemplo.com', 3000, [['Portátil', 'laptop', 3000]], [18], 7, 1000],
   ['yo@ejemplo.com', 0, [['Sobremesa', 'monitor', 0], ['Portátil', 'laptop', 1400], ['Teléfono', 'smartphone', 45]], [510, 230, 88, 14, 3], 1450, 25000],
 ];
 function seedAccounts() {
   return ACC.map((a, i) => ({id: 'c' + (i + 1), email: a[0], last: NOW - a[1] * MIN, on: a[1] === 0, since: NOW - (20 - i) * DAY,
     devices: a[2].map((d, j) => ({id: 'd' + j, name: d[0], icon: d[1], last: NOW - d[2] * MIN})),
-    books: a[3].map((mb, j) => ({mb, last: NOW - (a[1] + j * 2100) * MIN})), files: a[4], limit: a[5], state: a[6] || 'active', del: 0}));
+    books: a[3].map((mb, j) => ({mb, last: NOW - (a[1] + j * 2100) * MIN})), files: a[4], limit: a[5], own: a[5] !== 1000, state: a[6] || 'active', del: 0}));
 }
 const seedInvites = () => [
   {id: 'i1', email: 'irene@ejemplo.com', at: NOW - 3 * 60 * MIN, st: 'sent'}, {id: 'i2', email: 'javier@ejemplo.com', at: NOW - 2 * DAY, st: 'sent'},
@@ -337,7 +337,7 @@ const seedBackups = () => [0, 1, 2, 3, 4, 5, 6, 7].map(i => ({at: NOW - (3 * 60 
 
 const S = {
   route: 'home', arg: '', data: 'ok', bad: new Set(), theme: 'dark', reduce: matchMedia('(prefers-reduced-motion:reduce)').matches,
-  accounts: seedAccounts(), invites: seedInvites(), log: seedLog(), errors: seedErrors(), backups: seedBackups(), keep: 30,
+  accounts: seedAccounts(), invites: seedInvites(), log: seedLog(), errors: seedErrors(), backups: seedBackups(), keep: 30, def: 1000,
   open: false, invF: 0, accF: 0, logF: 0, q: '', sort: 'last', desc: true, openErr: '', checked: NOW - MIN, checking: false, backing: 0, mailing: false, mailTries: 0,
   passkeys: [{id: 'p1', name: 'Windows Hello', at: NOW - 20 * DAY}], lic: 'ok', band: 10, ver: 1, major: false,
   code: newCode(), step: 'code', gateErr: '', busy: false,
@@ -419,7 +419,8 @@ const V = {
     const A = accs();
     return top_('Cuentas', '', '') + guard(6, () => {
       const c = f => A.filter(f).length;
-      return `<div class="tools"><label class="field">${ic('search')}<span class="sr">Buscar por correo</span><input id="q" placeholder="Buscar por correo" value="${esc(S.q)}" autocomplete="off" spellcheck="false">${`<button class="ib" id="qx" data-act="clearQ" aria-label="Borrar la búsqueda" ${S.q ? '' : 'hidden style="display:none"'}>${ic('x', 14)}</button>`}</label>
+      return grp([row('Espacio por cuenta', 'Menos las que tienen su propio límite.', `<button class="select" id="defB" data-act="defMenu" aria-haspopup="menu" aria-label="Espacio por cuenta: ${size(S.def)}">${size(S.def)}${ic('chevron-down', 14)}</button>`, {icon: 'hard-drive'})])
+        + `<div class="tools"><label class="field">${ic('search')}<span class="sr">Buscar por correo</span><input id="q" placeholder="Buscar por correo" value="${esc(S.q)}" autocomplete="off" spellcheck="false">${`<button class="ib" id="qx" data-act="clearQ" aria-label="Borrar la búsqueda" ${S.q ? '' : 'hidden style="display:none"'}>${ic('x', 14)}</button>`}</label>
         <button class="select phone" data-act="sortMenu" id="sortB" aria-haspopup="menu">${SORT[S.sort]}${ic('chevron-down', 14)}</button></div>`
       + seg('accF', [['Todas', A.length], ['Activas', c(a => a.state === 'active' && !a.del)], ['Suspendidas', c(a => a.state === 'suspended')], ['Cerca del límite', c(near)]], S.accF)
       + `<div id="alist">${V.alist()}</div>`; });
@@ -651,7 +652,7 @@ const ACT = {
       const i = $('#lg', d), ok = $('#ok', d), num = () => +i.value.replace(',', '.');
       const upd = () => { const n = num(), good = n > 0 && n * 1000 <= FULL; ok.disabled = !good; $('.field', d).classList.toggle('bad', !good); $('#lm', d).textContent = !(n > 0) ? 'Escribe un número.' : n * 1000 > FULL ? `El disco tiene ${size(FULL)}.` : n * 1000 < u ? 'Ya ocupa más. No subirá nada nuevo, pero no se borra nada.' : ''; };
       i.oninput = upd; i.onkeydown = e => { if (e.key === 'Enter' && !ok.disabled) ok.click(); }; $$('[data-g]', d).forEach(b => b.onclick = () => { i.value = b.dataset.g; upd(); }); ok.onclick = () => c(Math.round(num() * 1000)); i.select(); });
-    if (!v || v === a.limit) return; const old = a.limit; a.limit = v; act('acc', 'hard-drive', `Cambió el límite de ${a.email} a ${size(v)}`); render(); toast(`Límite: ${size(v)}`, {undo: () => { a.limit = old; act('acc', 'undo-2', `Cambió el límite de ${a.email} a ${size(old)}`); }}); },
+    if (!v || v === a.limit) return; const old = a.limit, own = a.own; a.limit = v; a.own = v !== S.def; act('acc', 'hard-drive', `Cambió el límite de ${a.email} a ${size(v)}`); render(); toast(`Límite: ${size(v)}`, {undo: () => { a.limit = old; a.own = own; act('acc', 'undo-2', `Cambió el límite de ${a.email} a ${size(old)}`); }}); },
   async kick(x) { const [id, d] = x.split(':'), a = A_(id), dv = a.devices.find(v => v.id === d);
     if (!await confirm_({icon: 'log-out', title: `¿Cerrar la sesión de «${esc(dv.name)}»?`, text: 'Tendrá que entrar otra vez. Sus libretas siguen en el equipo.', ok: 'Cerrar sesión'})) return;
     await fold(d); a.devices = a.devices.filter(v => v !== dv); act('acc', 'log-out', `Cerró una sesión de ${a.email}`); render(); toast('Sesión cerrada'); },
@@ -665,6 +666,9 @@ const ACT = {
       body: `<div class="lines"><div>${ic('x')}<span>Se pierde su copia en el servidor: ${pl(n, '{n} libreta', '{n} libretas')}, ${size(used(a))}.</span></div><div>${ic('x')}<span>Lo que comparte deja de sincronizarse.</span></div><div class="keep">${ic('check')}<span>Lo que hay en sus equipos no se toca.</span></div></div>`})) return;
     a.del = end; a.devices = []; act('acc', 'trash-2', `Borró la cuenta de ${a.email}`); render(); toast(`Se borra el ${date(end, 1)}`); $('#main').scrollTo({top: 0, behavior: S.reduce ? 'auto' : 'smooth'}); },
   async undelete(id) { const a = A_(id); await fold('del'); a.del = 0; act('acc', 'undo-2', `Canceló el borrado de ${a.email}`); render(); toast('Borrado cancelado. Tendrá que entrar otra vez.'); },
+  defMenu(_, b) { showMenu(b, [500, 1000, 2000, 5000, 10000].map(k => ({k, t: size(k), on: S.def === k})), i => { if (i.k === S.def) return;
+    const old = S.def, set = v => { S.def = v; accs().forEach(a => { if (!a.own) a.limit = v; }); act('acc', 'hard-drive', `Cambió el espacio por cuenta a ${size(v)}`); render(); };
+    set(i.k); toast(`Espacio por cuenta: ${size(i.k)}`, {undo: () => set(old)}); }); },
   async backup() { if (S.backing) return; S.backing = 4; render();
     while (S.backing < 100) { await wait(170); S.backing = Math.min(100, S.backing + 7 + Math.random() * 7); const b = $('#bk i'); if (b) b.style.width = S.backing + '%'; }
     S.backing = 0; if (S.bad.has('backup')) { await fold('b-backup'); S.backups = S.backups.filter(b => b.at <= NOW - 3.5 * DAY); S.bad.delete('backup'); }

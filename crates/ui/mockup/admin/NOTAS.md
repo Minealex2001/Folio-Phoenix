@@ -24,7 +24,8 @@ de licencia y de tema. Lo que lleva borde discontinuo tampoco es del panel.
 
 - El título del Resumen es el estado: «Todo bien» o «Hay 3 cosas que mirar», y cada una lleva su botón.
 - Las invitaciones caducan a los 14 días. Si el correo no sale, quedan «Sin enviar» y salen solas al arreglarlo.
-- Límite de espacio de 5 GB por cuenta en la beta; «cerca del límite» es a partir del 80 %.
+- **Decidido por el dueño:** 1 GB por cuenta en la beta, a cambiar en Cuentas › «Espacio por cuenta». Vale para todas las que no tienen
+  un límite propio; «cerca del límite» es a partir del 80 %.
 - Las libretas salen como «Libreta 1», «Libreta 2», con tamaño y fecha. No se enseña quién comparte con quién, aunque el servidor lo ve.
 - Copia cada noche, guardando las últimas 30 (o 14, o 7). Bajar el número borra copias y pide la passkey.
 - Quitar una invitación o cambiar un límite se puede deshacer; borrar una cuenta pide la passkey y se cancela durante 30 días.
@@ -36,8 +37,8 @@ de licencia y de tema. Lo que lleva borde discontinuo tampoco es del panel.
 ## Preguntas para el dueño
 
 1. **¿Dónde van las copias del servidor?** Fuera de su disco (si se rompe, se perderían también). Falta elegir el sitio.
-2. **¿Cuánto espacio por cuenta en la beta?** Puesto 5 GB.
-3. **¿Quieres un aviso por correo** cuando algo vaya mal, para no tener que entrar a mirar? Si falla el correo, haría falta otra vía.
+2. ~~¿Cuánto espacio por cuenta en la beta?~~ 1 GB, configurable en el panel (dueño, 2026-12-21).
+3. ~~¿Un aviso por correo cuando algo vaya mal?~~ Sí (dueño, 2026-12-21); además se ve en el Resumen, por si falla el correo.
 4. **¿La contraseña del correo se cambia en el panel** o solo en la configuración del servidor? Puesto lo segundo, más seguro.
 5. **¿Los nombres de los equipos se ven en el panel?** El servidor los guarda; pueden llevar el nombre de la persona.
 6. **Al borrar una cuenta que comparte libretas,** ¿dejan de sincronizarse para los demás o se avisa antes para pasarlas a otro?

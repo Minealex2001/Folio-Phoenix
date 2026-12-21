@@ -875,6 +875,9 @@ Para la beta cerrada (maqueta aprobada por el dueño el 2026-12-21, `crates/ui/m
 - **Invitaciones:** añadir y quitar correos. Solo un correo invitado puede crear cuenta. Un interruptor abre el registro a todos.
 - **Cuentas:** correo, alta, última conexión, número de dispositivos y de libretas, espacio y límite. Suspender, cerrar sus
   sesiones, cambiar el límite y borrar (con los días de gracia).
+- **Espacio por cuenta:** 1 GB en la beta, **configurable en el panel** (decidido por el dueño el 2026-12-21). El cambio vale para todas las
+  cuentas sin un límite propio.
+- **Avisos al administrador por correo** cuando algo falla (decidido por el dueño), y siempre también en el panel.
 - **Servidor:** disco, conexiones, versión, últimos errores y la última copia.
 - **Nunca** enseña títulos ni contenido, ni puede recuperar una contraseña: el servidor no tiene las claves.
 
@@ -1324,7 +1327,7 @@ Notas:
   un equipo con sesión» (SPAKE2, crate `spake2`, sin auditoría independiente). Detalle en `docs/FOLIO_CLOUD_CRIPTO.md`.
   - Probado con un autenticador por software y con la página en Chrome y Edge sin ventana. Windows Hello, sin probar (lo prueba el
     dueño); macOS nativo, sin hacer (pide app firmada con dominio asociado): usa la página, como Linux.
-  - Por confirmar por el dueño: el RP ID `folio.com.es`, que no se puede cambiar sin perder las passkeys.
+  - **RP ID: `folio.com.es`** (confirmado por el dueño el 2026-12-21). No se puede cambiar sin perder las passkeys.
   - Para C3d: aviso por correo al añadir una passkey y límites por IP detrás de Caddy.
 - C2 y C3 son lo más largo. El orden de C4 a C8 se puede cambiar según lo que pida el dueño.
 - Los pagos (C9) van al final a propósito: primero tiene que funcionar lo que se va a cobrar.
