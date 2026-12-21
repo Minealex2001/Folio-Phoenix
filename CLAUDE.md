@@ -144,7 +144,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   memoria, chats e índice de Quill (el audio de reuniones solo si se activa); relleno de tamaños; sincronizar con la libreta
   bloqueada (opcional). Sin passkeys: código al correo o desde un dispositivo con sesión. Planes Gratis, Personal, Estudiante,
   Familiar (6 cuentas) y Teams; **en el móvil no se paga ni se gestiona la suscripción**; Android primero. Autoalojable gratis
-  para particulares y familias (6 cuentas como máximo); las empresas, con licencia. Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
+  para particulares y familias (6 cuentas como máximo); las empresas, con licencia única por versión mayor (editores ilimitados, parches 12 meses tras la siguiente; 2026-12-21). Propuesta
+  de planes y precios en el plan, 9.2 (Familiar, después del lanzamiento). Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
   Empezado el 2026-12-20: C0 (spike de CRDT, `docs/INFORME_CRDT.md`: Loro; marcas en línea como atributos del CRDT, nunca como
   texto; borrado suave), C1a (`folio-store`: `hlc.rs`, `roles.rs`, `members.rs`, migración 11) y C1b
   (`crates/store/src/crdt/`, migración 12: páginas y libreta como documentos Loro; SQLite sigue siendo lo que lee la app)

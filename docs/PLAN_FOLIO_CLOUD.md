@@ -15,8 +15,10 @@ Este documento es una propuesta: nada de lo que dice está hecho todavía. Lo de
   tiempo en rehacer cosas» (6.6).
 - **Relleno de tamaños** en lotes, instantáneas y adjuntos: sí (6.5).
 - **Dominio: `api.folio.com.es`.** La app antigua está retirada, todo el mundo avisado y las suscripciones canceladas.
-- **Autoalojable:** gratis para particulares y familias; las empresas pagan una licencia para alojarlo ellas (7.9).
-- **Planes:** nivel gratis, Personal, Estudiante, Familiar (la propietaria y 5 más, 6 cuentas) y Teams (9.2).
+- **Autoalojable:** gratis para particulares y familias; las empresas pagan una licencia única por versión mayor, con editores
+  ilimitados (2026-12-21, 7.9).
+- **Planes:** nivel gratis, Personal, Estudiante, Familiar (la propietaria y 5 más, 6 cuentas) y Teams (9.2). Propuesta del
+  2026-12-21: Estudiante es Personal con descuento y Familiar no sale en el lanzamiento.
 - **Recuperar el acceso sin passkeys:** con un código al correo, o desde cualquier dispositivo que aún tenga la sesión abierta
   (6.2). El correo devuelve la cuenta, no las claves.
 - **Autoalojado sin licencia:** como mucho 6 cuentas, las mismas que el plan Familiar (7.9).
@@ -67,7 +69,7 @@ Documentos relacionados:
 8. **Publicar en la web:** una copia publicada explícita (sale del cifrado, con aviso) o un enlace privado con la clave en el
    fragmento de la URL. Nunca la libreta viva.
 9. **Modelo de pago parecido a Obsidian y Anytype:** la app entera es gratis y se paga el servicio. Planes Personal,
-   Estudiante, Familiar y Teams; IA en la nube aparte, con «tinta» que no caduca. En el móvil no se vende nada.
+   Estudiante y Teams (Familiar, más adelante); IA en la nube aparte, con «tinta» que no caduca. En el móvil no se vende nada.
 10. **Lo que hacía el servidor Spring** se aprovecha como lista de funciones y de reglas, no como código: no se adapta,
     se sustituye. Ver la sección 2.
 
@@ -894,15 +896,27 @@ Dos modos, como pide la #60:
 - **Autoalojable** (decidido por el dueño el 2026-12-20):
   - **Particulares y familias:** gratis. El mismo binario y la misma imagen, con un `docker-compose.yml` de ejemplo y una guía
     (`docs/AUTOALOJAR.md`, cuando toque).
-  - **Empresas:** necesitan una **licencia de pago** para alojarlo ellas.
+  - **Empresas (Teams autoalojado, decidido por el dueño el 2026-12-21):** licencia **única por versión mayor**, sin
+    suscripción y sin cobrar por editor.
+    - Precio de ejemplo del dueño: **200 €** por Folio Cloud 1.0. Incluye todas las 1.x y **editores ilimitados**.
+    - La 2.0 es una licencia nueva; quien viene de la 1.x paga la mitad o menos.
+    - **Parches de seguridad gratis**, también para la versión mayor anterior durante **12 meses** desde que sale la siguiente.
+      Después se puede seguir usando para siempre, sin parches.
+    - El soporte con respuesta garantizada, si se ofrece, se cobra aparte.
   - Cómo se nota en el binario (propuesta):
-    - sin licencia, el servidor funciona en «modo personal», con **6 cuentas como máximo** (las mismas que el plan Familiar,
-      decidido por el dueño) y sin libretas de equipo;
-    - con un fichero de licencia **firmado con una clave del dueño** (como las actualizaciones, verificado con la parte
-      pública), se activan Teams y más cuentas.
+    - sin licencia, «modo personal»: **6 cuentas como máximo** (decidido por el dueño) y sin libretas de equipo;
+    - con un fichero de licencia **firmado con una clave del dueño** (como las actualizaciones) se activan Teams y más
+      cuentas. El fichero lleva la versión mayor que cubre. Se verifica en local: sin servidor de activación ni llamadas a casa.
 
     El código es visible, así que esto no impide a quien quiera saltárselo. La protección real es la licencia (texto legal,
     que pone el dueño).
+  - A tener en cuenta:
+    - **Versión mayor del servidor y del protocolo son cosas distintas.** La app se actualiza sola y el servidor de una empresa
+      no: la app tiene que seguir hablando con las versiones mayores que aún tienen soporte, y decir con claridad cuándo un
+      servidor es demasiado antiguo. Hay que negociar la versión del protocolo al conectar antes de vender la primera licencia.
+    - Un parche de seguridad de la 1.x no puede exigir una licencia de la 2.x.
+  - Abierto **[decide el dueño]**: precio único o bandas por tamaño (hasta 10, hasta 50, ilimitado, de buena fe); cortesía para
+    quien compre la 1.x en los 6 meses anteriores a la 2.0; si cubre una organización con sus filiales o una instalación.
   - La app deja elegir el servidor en Ajustes › Folio Cloud («Servidor propio: dirección»). Por defecto, el de Folio.
   - Los pagos no existen en un servidor propio. Los planes los pone quien aloja, con `folio-cloud admin account grant`.
 
@@ -995,30 +1009,36 @@ Basado en `docs/INVESTIGACION_PAGOS.md`.
 - Descuento a estudiantes del 40 % (Obsidian) o el 50 % (Anytype); la app antigua tenía un plan Estudiante.
 - Familia: Craft y la app antigua.
 
-### 9.2 Planes (decidido por el dueño el 2026-12-20: Gratis, Personal, Estudiante, Familiar y Teams)
+### 9.2 Planes
 
-Qué entra en cada uno es una propuesta. Las cifras de espacio son las de la app antigua como punto de partida.
+Los nombres los decidió el dueño el 2026-12-20. El contenido y los precios son una **propuesta de Muse** que el dueño pasó el
+2026-12-21; los precios son orientativos. Lo decidido por el dueño se indica.
 
-| Plan | Para quién | Qué incluye (propuesta) |
+| Plan | Precio orientativo | Qué incluye |
 |---|---|---|
-| **Folio** (sin cuenta) | Todos | La app entera, con Quill local y reuniones. Copias a carpeta. Sincronización P2P en la red local cuando exista |
-| **Gratis** | Quien tenga cuenta | Sincronización entre sus dispositivos con poco espacio (la app antigua daba 500 MiB), historial de la nube corto, recibir libretas compartidas. Sin publicar ni copias en la nube **[decide el dueño: qué entra]** |
-| **Personal** | Una persona | Sincronización entre sus dispositivos, copias en Folio Cloud con retención, historial de la nube, publicar en la web, compartir libretas con otras cuentas. Espacio de partida: el de pago antiguo (5 GiB), ampliable |
-| **Estudiante** | Quien demuestre estudiar | Lo del Personal con descuento o más espacio (la app antigua daba 15 GiB; Obsidian rebaja un 40 %, Anytype un 50 %). Verificación por correo de la universidad, como la app antigua (dominios académicos, enlace de 24 h, cuatro años) |
-| **Familiar** | La propietaria y 5 más (6 cuentas) | Lo del Personal para cada miembro, con espacio compartido o por persona; invitar por correo y salir de la familia, como antes |
-| **Teams** | Trabajo y clase | Por **editor**; lectores gratis. Libretas de equipo con un dueño (la organización), roles dueño/editor/lector, rotación de claves al quitar a alguien, espacio por editor. También es la licencia que necesitan las empresas para autoalojar (7.9) |
-| **Tinta** (complemento) | Quien quiera Quill en la nube sin poner su clave | Gotas al mes con los planes de pago y tinteros que no caducan, como antes. Es lo único que procesa texto en claro (lo que el usuario envía a la IA), y va en un servicio aparte (9.5). Más adelante |
+| **Folio** (sin cuenta) | Gratis | La app entera: Quill local o con claves propias, reuniones, copias a carpeta. Sincronización P2P en la red local cuando exista. Sin Folio Cloud |
+| **Gratis** (con cuenta) | Gratis | Sincronización de extremo a extremo; 250-500 MiB; historial de la nube corto (unos 7 días); recibir libretas compartidas. **Sin copias en la nube y sin publicar** |
+| **Personal** | 6 €/mes pagando anual, 8 €/mes mensual | Unos 10 GiB contando adjuntos y copias; copias en Folio Cloud con retención inmutable; historial largo; publicar en la web; compartir libretas propias |
+| **Estudiante** | 3 €/mes pagando anual | Es Personal con descuento: mismas funciones y espacio. Correo universitario, verificado de nuevo cada año. Al dejar de serlo pasa a Personal sin migrar nada |
+| **Teams** (en la nube) | 8 € por editor/mes pagando anual, 10 € mensual | Libretas de equipo con un dueño (la organización), roles, rotación de claves al quitar a alguien, bolsa de espacio común que suma cada editor, quitar a alguien de todas las libretas a la vez y registro de actividad básico. Sin SSO ni auditoría completa |
+| **Personal autoalojado** | Gratis (**dueño**) | 7.9 |
+| **Teams autoalojado** | Licencia única por versión mayor; ejemplo, 200 € (**dueño**) | 7.9 |
 
-Abierto **[decide el dueño]**: qué entra exactamente en cada uno (espacio, historial, publicar en el gratis o no) y los precios.
+**Más adelante, no en el lanzamiento** (propuesta):
+- **Familiar:** la propietaria y 5 más (6 cuentas), 12 €/mes pagando anual, espacio compartido. Cuando haya demanda.
+- **Tinta:** Quill en la nube sin clave propia, como complemento; gotas en los planes de pago y tinteros que no caducan (9.5).
+- **Empresa:** SSO, auditoría completa y consola de administración, si Teams crece hacia ahí.
 
 Reglas:
-- **Nada de lo que hay en la app se bloquea por plan.** El plan cambia el espacio, el historial de la nube, las copias,
-  publicar y los equipos.
-- Al pasarse de espacio no se borra nada. Se deja de subir, se avisa y se ofrece podar o ampliar, como Obsidian.
-- Bajar de plan no borra:
-  - lo que se pase de cuota queda en solo lectura en la nube durante un tiempo;
-  - lo local no se toca nunca.
-- Precios en el catálogo del servidor (como antes), nunca en el código ni en los `.ftl`.
+- **Nada de lo que hay en la app se bloquea por plan.** Se paga el servicio: espacio, historial de la nube, copias, publicar,
+  compartir y equipos.
+- **Dispositivos ilimitados en todos los planes. Lectores e invitados, siempre gratis.**
+- Al pasarse de espacio no se borra nada. Se deja de subir, se avisa y se ofrece podar o ampliar.
+- Bajar de plan nunca borra ni bloquea lo local: la nube pasa a solo lectura durante un tiempo.
+- Precios en el catálogo del servidor, nunca en el código ni en los `.ftl`.
+
+Por concretar antes de C9: cuánto dura la nube en solo lectura y qué pasa después; el espacio de una libreta compartida cuenta
+para su dueño (propuesta), para que quien la recibe con el plan Gratis pueda editarla; espacio que suma cada editor de Teams.
 
 ### 9.3 Cobro en escritorio y web
 
@@ -1293,7 +1313,8 @@ Notas:
 
 Las de los dos primeros borradores ya están contestadas (ver «Decisiones del dueño»). Quedan:
 
-1. **Qué entra en cada plan y los precios** (espacio, historial, publicar en el gratis o no).
+1. **Confirmar la propuesta de planes y precios** del 2026-12-21 (9.2), dejar Familiar para después, y lo abierto de la licencia
+   de empresa (7.9): bandas por tamaño, cortesía antes de la 2.0 y qué cubre.
 2. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
    Squeezy). Mejor con su gestoría.
 3. **La conversación con Muse:** si salió algo más que no está en las issues #59 y #60, añadirlo aquí.

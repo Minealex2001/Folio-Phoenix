@@ -830,7 +830,7 @@ CLOUD.account = () => {
   afterPane = () => {};
   return section('Cuenta', group([
     row(esc(S.email), 'Plan Gratis', btn('Cerrar sesión…', {v: 'out', act: 'signOut'}), {lead: `<span class="avatar">${S.email[0].toUpperCase()}</span>`}),
-    row('Espacio', '1,2 GB de 5 GB', '', {below: `<div class="bar"><i style="width:24%"></i></div>`}),
+    row('Espacio', '120 MB de 500 MB', '', {below: `<div class="bar"><i style="width:24%"></i></div>`}),
   ])) + section('Esta libreta', group([syncRow('cloud')])) +
   section('Libretas', group([row('En Folio Cloud', `${S.cloud.length} libretas en tu cuenta`, btn('Ver…', {v: 'out', act: 'cloudList'}))]));
 };
