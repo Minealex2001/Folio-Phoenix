@@ -3,8 +3,9 @@
 //! ([`WsTransport`]) or stay in memory ([`MemoryTransport`], for tests). A P2P transport on the local
 //! network would be a third implementation (later).
 //!
-//! C2 speaks plain `ws://` and `http://` (the dev server on 127.0.0.1); TLS (`wss://`, `https://`,
-//! behind Caddy) comes with C3.
+//! It speaks plain `ws://` and `http://` (the dev server on 127.0.0.1); TLS (`wss://`, `https://`,
+//! behind Caddy) is C3d. The account routes (codes, OPAQUE, account keys) are [`WsTransport`]
+//! methods used by `account.rs`; the engine needs only the [`Transport`] trait.
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -13,7 +14,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::Uuid;
-use folio_cloud_proto::wire::{self, ApiError, BatchPage, ClientMsg, Limits, Reject, Roster, ServerMsg, StoredBatch};
+use folio_cloud_proto::api::{CreateNotebook, MemberKeys, PutRoster, RosterBundle, SignedDevices};
+use folio_cloud_proto::wire::{self, ApiError, BatchPage, ClientMsg, Limits, Reject, ServerMsg, StoredBatch};
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::mpsc;
 
@@ -38,9 +40,14 @@ impl std::error::Error for Rejected {}
 pub trait Transport: Send + Sync + 'static {
     /// Open the device's WebSocket. The engine sends `hello` itself.
     fn connect(&self) -> impl Future<Output = Result<Channels>> + Send;
-    /// Register a notebook with this device's account as its owner (idempotent for the owner).
-    fn create_notebook(&self, notebook: Uuid) -> impl Future<Output = Result<()>> + Send;
-    fn roster(&self, notebook: Uuid) -> impl Future<Output = Result<Roster>> + Send;
+    /// Register a notebook with its first signed roster and envelopes (this account as owner).
+    fn create_notebook(&self, req: CreateNotebook) -> impl Future<Output = Result<()>> + Send;
+    /// The signed roster, handovers and device lists (to be verified by the caller).
+    fn roster(&self, notebook: Uuid) -> impl Future<Output = Result<RosterBundle>> + Send;
+    /// A new roster version (owner), with a new epoch's envelopes when it starts one.
+    fn put_roster(&self, notebook: Uuid, req: PutRoster) -> impl Future<Output = Result<()>> + Send;
+    /// This account's envelopes and member-key slots of the notebook.
+    fn member_keys(&self, notebook: Uuid) -> impl Future<Output = Result<MemberKeys>> + Send;
     /// Polling fallback: batches after `after`.
     fn batches_after(&self, notebook: Uuid, after: u64) -> impl Future<Output = Result<BatchPage>> + Send;
     fn get_snapshot(&self, notebook: Uuid, doc_key: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
@@ -75,37 +82,32 @@ impl WsTransport {
         WsTransport { base: base.trim_end_matches('/').to_string(), session: session.to_string(), agent }
     }
 
-    /// `POST /dev/login` of a server started with `--dev`: an account for `email` and a session for
-    /// this device. Returns (account, session).
-    pub async fn dev_login(base: &str, email: &str, device: &crate::Device, label: &str) -> Result<(Uuid, String)> {
-        let t = WsTransport::new(base, "");
-        let body = serde_json::to_vec(&wire::DevLogin { email: email.into(), device: device.id(), label: label.into(), public_key: device.public_key_hex() })?;
-        let (status, bytes) = t.call("POST", "/dev/login", Some(("application/json", body)), false).await?;
-        if status != 200 {
-            bail!("dev login failed: {}", error_text(status, &bytes));
-        }
-        let s: wire::DevSession = serde_json::from_slice(&bytes).context("dev login answer")?;
-        Ok((s.account, s.session))
-    }
-
     /// Whether the server still knows this session (`false`: log in again; a dev server started
     /// with a fresh data folder forgets every session). Any authenticated call answers 401 then.
     pub async fn session_valid(&self) -> Result<bool> {
-        let (status, _) = self.call("GET", &format!("/notebooks/{}/roster", Uuid::nil()), None, true).await?;
+        let (status, _) = self.call("GET", "/account/keys", None, true).await?;
         Ok(status != 401)
     }
 
-    /// `POST /dev/notebooks/{id}/members` (owner, `--dev` server): add an account by email.
-    pub async fn dev_add_member(&self, notebook: Uuid, email: &str, role: wire::Role) -> Result<()> {
-        let body = serde_json::to_vec(&wire::DevAddMember { email: email.into(), role })?;
-        let (status, bytes) = self.call("POST", &format!("/dev/notebooks/{notebook}/members"), Some(("application/json", body)), true).await?;
-        if status != 200 {
-            bail!("adding a member failed: {}", error_text(status, &bytes));
+    /// A CBOR call: `body` encoded with the version byte; a 200 answer decoded as `R`
+    /// (`()` for an empty answer). Other answers are errors (typed refusals when the server sends one).
+    pub(crate) async fn cbor<B: serde::Serialize, R: serde::de::DeserializeOwned>(&self, method: &'static str, path: &str, body: Option<&B>, auth: bool) -> Result<R> {
+        let (s, b) = self.cbor_raw(method, path, body, auth).await?;
+        Self::check(s, &b)?;
+        if b.is_empty() {
+            // `()` decodes from CBOR null.
+            return Ok(wire::decode(&[wire::PROTO_MAJOR, 0xf6])?);
         }
-        Ok(())
+        Ok(wire::decode(&b)?)
     }
 
-    async fn call(&self, method: &'static str, path: &str, body: Option<(&'static str, Vec<u8>)>, auth: bool) -> Result<(u16, Vec<u8>)> {
+    /// Like [`WsTransport::cbor`], returning the status and the raw answer.
+    pub(crate) async fn cbor_raw<B: serde::Serialize>(&self, method: &'static str, path: &str, body: Option<&B>, auth: bool) -> Result<(u16, Vec<u8>)> {
+        let body = body.map(|b| ("application/cbor", wire::encode(b)));
+        self.call(method, path, body, auth).await
+    }
+
+    pub(crate) async fn call(&self, method: &'static str, path: &str, body: Option<(&'static str, Vec<u8>)>, auth: bool) -> Result<(u16, Vec<u8>)> {
         let url = format!("{}{}", self.base, path);
         let agent = self.agent.clone();
         let token = auth.then(|| format!("Bearer {}", self.session));
@@ -113,6 +115,13 @@ impl WsTransport {
             let resp = match (method, body) {
                 ("GET", _) => {
                     let mut r = agent.get(&url);
+                    if let Some(t) = &token {
+                        r = r.header("Authorization", t);
+                    }
+                    r.call()
+                }
+                ("DELETE", _) => {
+                    let mut r = agent.delete(&url);
                     if let Some(t) = &token {
                         r = r.header("Authorization", t);
                     }
@@ -137,7 +146,7 @@ impl WsTransport {
     }
 
     /// Turn a non-200 answer into an error, typed when the server sent a refusal.
-    fn check(status: u16, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn check(status: u16, bytes: &[u8]) -> Result<()> {
         if status == 200 {
             return Ok(());
         }
@@ -146,8 +155,28 @@ impl WsTransport {
                 return Err(Rejected(r).into());
             }
         }
-        Err(anyhow!("server answered {}", error_text(status, bytes)))
+        Err(HttpError { status, message: error_text(status, bytes) }.into())
     }
+}
+
+/// A non-200 answer without a typed refusal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpError {
+    pub status: u16,
+    pub message: String,
+}
+
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "server answered {}", self.message)
+    }
+}
+
+impl std::error::Error for HttpError {}
+
+/// The HTTP status of an error from a transport call, if it was an HTTP refusal.
+pub fn http_status(e: &anyhow::Error) -> Option<u16> {
+    e.downcast_ref::<HttpError>().map(|h| h.status)
 }
 
 fn error_text(status: u16, bytes: &[u8]) -> String {
@@ -202,16 +231,20 @@ impl Transport for WsTransport {
         Ok(Channels { tx: to_server, rx: from_server })
     }
 
-    async fn create_notebook(&self, notebook: Uuid) -> Result<()> {
-        let body = serde_json::to_vec(&serde_json::json!({ "id": notebook }))?;
-        let (s, b) = self.call("POST", "/notebooks", Some(("application/json", body)), true).await?;
-        Self::check(s, &b)
+    async fn create_notebook(&self, req: CreateNotebook) -> Result<()> {
+        self.cbor("POST", "/notebooks", Some(&req), true).await
     }
 
-    async fn roster(&self, notebook: Uuid) -> Result<Roster> {
-        let (s, b) = self.call("GET", &format!("/notebooks/{notebook}/roster"), None, true).await?;
-        Self::check(s, &b)?;
-        Ok(wire::decode(&b)?)
+    async fn roster(&self, notebook: Uuid) -> Result<RosterBundle> {
+        self.cbor::<(), _>("GET", &format!("/notebooks/{notebook}/roster"), None, true).await
+    }
+
+    async fn put_roster(&self, notebook: Uuid, req: PutRoster) -> Result<()> {
+        self.cbor("PUT", &format!("/notebooks/{notebook}/roster"), Some(&req), true).await
+    }
+
+    async fn member_keys(&self, notebook: Uuid) -> Result<MemberKeys> {
+        self.cbor::<(), _>("GET", &format!("/notebooks/{notebook}/keys"), None, true).await
     }
 
     async fn batches_after(&self, notebook: Uuid, after: u64) -> Result<BatchPage> {
@@ -252,8 +285,9 @@ impl Transport for WsTransport {
 // ------------------------------------------------------------------ in memory
 
 /// A tiny in-memory relay for tests of the engine without a server: it assigns seqs, stores
-/// batches, snapshots and blobs, acknowledges and forwards. It checks nothing (no signatures, no
-/// roles, no limits): the real checks are the server's, tested against `folio-cloud` itself.
+/// batches, snapshots, blobs, rosters, device lists and envelopes, acknowledges and forwards. It
+/// checks nothing (no signatures, no roles, no limits): the real checks are the server's, tested
+/// against `folio-cloud` itself, and the clients' (which verify what it hands them).
 #[derive(Clone, Default)]
 pub struct MemoryHub {
     inner: Arc<Mutex<HubState>>,
@@ -261,7 +295,8 @@ pub struct MemoryHub {
 
 #[derive(Default)]
 struct HubState {
-    roster: HashMap<Uuid, Roster>,
+    rosters: HashMap<Uuid, (Vec<u8>, Vec<(Uuid, u32, Vec<u8>)>)>,
+    device_lists: HashMap<Uuid, Vec<u8>>,
     batches: HashMap<Uuid, Vec<StoredBatch>>,
     snapshots: HashMap<(Uuid, String), Vec<u8>>,
     blobs: HashMap<(Uuid, String), Vec<u8>>,
@@ -278,9 +313,9 @@ impl MemoryHub {
         h
     }
 
-    /// The notebook's roster (whoever the test says).
-    pub fn set_roster(&self, roster: Roster) {
-        self.inner.lock().unwrap().roster.insert(roster.notebook, roster);
+    /// An account's signed device list.
+    pub fn set_device_list(&self, account: Uuid, signed: Vec<u8>) {
+        self.inner.lock().unwrap().device_lists.insert(account, signed);
     }
 
     /// A transport of one account on this hub.
@@ -346,12 +381,33 @@ impl Transport for MemoryTransport {
         Ok(Channels { tx: to_server, rx: from_server })
     }
 
-    async fn create_notebook(&self, _notebook: Uuid) -> Result<()> {
+    async fn create_notebook(&self, req: CreateNotebook) -> Result<()> {
+        let env = req.envelopes.into_iter().map(|e| (e.account, e.epoch, e.sealed)).collect();
+        self.hub.inner.lock().unwrap().rosters.insert(req.notebook, (req.roster, env));
         Ok(())
     }
 
-    async fn roster(&self, notebook: Uuid) -> Result<Roster> {
-        self.hub.inner.lock().unwrap().roster.get(&notebook).cloned().ok_or_else(|| Rejected(Reject::UnknownNotebook).into())
+    async fn roster(&self, notebook: Uuid) -> Result<RosterBundle> {
+        let s = self.hub.inner.lock().unwrap();
+        let (roster, _) = s.rosters.get(&notebook).cloned().ok_or(Rejected(Reject::UnknownNotebook))?;
+        let devices = s.device_lists.iter().map(|(a, d)| SignedDevices { account: *a, signed: d.clone() }).collect();
+        let head = s.batches.get(&notebook).and_then(|v| v.last()).map_or(0, |b| b.seq);
+        Ok(RosterBundle { roster, handovers: Vec::new(), devices, head })
+    }
+
+    async fn put_roster(&self, notebook: Uuid, req: PutRoster) -> Result<()> {
+        let mut s = self.hub.inner.lock().unwrap();
+        let e = s.rosters.get_mut(&notebook).ok_or(Rejected(Reject::UnknownNotebook))?;
+        e.0 = req.roster;
+        e.1.extend(req.envelopes.into_iter().map(|e| (e.account, e.epoch, e.sealed)));
+        Ok(())
+    }
+
+    async fn member_keys(&self, notebook: Uuid) -> Result<MemberKeys> {
+        let s = self.hub.inner.lock().unwrap();
+        let (_, env) = s.rosters.get(&notebook).ok_or(Rejected(Reject::UnknownNotebook))?;
+        let envelopes = env.iter().filter(|e| e.0 == self.account).map(|e| folio_cloud_proto::api::EnvelopeOut { epoch: e.1, sealed: e.2.clone() }).collect();
+        Ok(MemberKeys { own_password: false, envelopes, slots: Vec::new() })
     }
 
     async fn batches_after(&self, notebook: Uuid, after: u64) -> Result<BatchPage> {

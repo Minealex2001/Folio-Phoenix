@@ -1,0 +1,589 @@
+//! Account and key routes (docs/PLAN_FOLIO_CLOUD.md 7.5, docs/FOLIO_CLOUD_CRIPTO.md; bodies in
+//! `folio_cloud_proto::api`, all CBOR):
+//!
+//! - email codes: 8 digits, kept as an HMAC with the server's code key, 10 minutes, 5 tries, a few
+//!   per address and per IP address per hour. A code signs a device in; it never gives keys.
+//! - OPAQUE: register and log in for the account (`acct:<id>`) or for a notebook's own password
+//!   (`nb:<notebook>:<account>`). Every login start counts as a failure until it finishes well;
+//!   after 5 the record locks (15 min, doubling). Replacing an existing record needs a successful
+//!   login of the same record on this session in the last 10 minutes (or, for the account, the
+//!   account-key proof after a recovery-key sign-in).
+//! - account keys, slots, signed device list; notebooks with a signed roster and envelopes.
+//!
+//! What the server checks is only what keeps it consistent (sizes, versions, signatures against
+//! keys it stores); clients check everything again and trust nothing from here unsigned.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::body::Bytes;
+use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use folio_cloud_proto::account::{DeviceList, SlotKind};
+use folio_cloud_proto::api::{
+    AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, DevCode, EmailStart, EmailVerify, MemberKeys, OpaqueFinish, OpaqueReply, OpaqueScope,
+    OpaqueStart, PutDeviceList, PutRoster, PutSlots, Reauth, RosterBundle, SessionInfo, SignedDevices, Slot,
+};
+use folio_cloud_proto::crypto::{WRAP_OVERHEAD, ct_eq, hex};
+use folio_cloud_proto::opaque;
+use folio_cloud_proto::roster::{ENVELOPE_LEN, MAX_MEMBERS, OwnerPin, Roster};
+use folio_cloud_proto::wire::{self, Reject, Role};
+use folio_cloud_proto::Uuid;
+use hmac::{KeyInit as _, Mac as _};
+use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
+use zeroize::Zeroizing;
+
+use crate::App;
+use crate::db::{Authed, CodeCheck, LoginGate};
+use crate::http::{HttpErr, Res, auth, cbor, plain};
+use crate::hub::Fwd;
+
+/// How long a started OPAQUE login waits for its finish.
+const LOGIN_WAIT: Duration = Duration::from_secs(120);
+/// How long a proven password (or account key) lets this session replace its record.
+const REAUTH: Duration = Duration::from_secs(600);
+const MAX_SLOTS: usize = 4;
+
+pub(crate) struct PendingLogin {
+    owner: String,
+    token_hash: Vec<u8>,
+    state: Zeroizing<Vec<u8>>,
+    until: Instant,
+}
+
+impl PendingLogin {
+    pub(crate) fn expired(&self) -> bool {
+        self.until <= Instant::now()
+    }
+}
+
+fn body<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, HttpErr> {
+    wire::decode(b).map_err(|e| plain(StatusCode::BAD_REQUEST, &format!("bad request body: {e}")))
+}
+
+fn normalize_email(e: &str) -> Option<String> {
+    let e = e.trim().to_lowercase();
+    (e.len() <= folio_cloud_proto::api::MAX_EMAIL && e.contains('@') && !e.starts_with('@') && !e.ends_with('@') && !e.chars().any(char::is_whitespace)).then_some(e)
+}
+
+/// A short hash of an address for the log (never the address).
+fn email_tag(email: &str) -> String {
+    hex(&Sha256::digest(email.as_bytes())[..6])
+}
+
+fn code_hash(app: &App, email: &str, code: &str) -> Vec<u8> {
+    let mut m = <hmac::Hmac<Sha256>>::new_from_slice(&app.setup.code_key[..]).expect("HMAC takes any key length");
+    m.update(email.as_bytes());
+    m.update(&[0]);
+    m.update(code.as_bytes());
+    m.finalize().into_bytes().to_vec()
+}
+
+fn new_code() -> String {
+    // Uniform over 10^8 (rejection sampling of a u32).
+    loop {
+        let r = u32::from_be_bytes(*folio_cloud_proto::crypto::random::<4>());
+        if r < 4_200_000_000 {
+            return format!("{:08}", r % 100_000_000);
+        }
+    }
+}
+
+/// Count a send against `key`'s hourly limit; false if over it.
+fn under_limit(app: &App, key: String, per_hour: u32) -> bool {
+    let mut m = app.code_sends.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let v = m.entry(key).or_default();
+    v.retain(|t| now.duration_since(*t) < Duration::from_secs(3600));
+    if v.len() >= per_hour as usize {
+        return false;
+    }
+    v.push(now);
+    true
+}
+
+fn reauth_key(token_hash: &[u8], owner: &str) -> String {
+    format!("reauth:{}:{owner}", hex(token_hash))
+}
+
+fn grant_reauth(app: &App, token_hash: &[u8], owner: &str) {
+    app.code_sends.lock().unwrap_or_else(|e| e.into_inner()).insert(reauth_key(token_hash, owner), vec![Instant::now()]);
+}
+
+fn has_reauth(app: &App, token_hash: &[u8], owner: &str) -> bool {
+    app.code_sends.lock().unwrap_or_else(|e| e.into_inner()).get(&reauth_key(token_hash, owner)).and_then(|v| v.first()).is_some_and(|t| t.elapsed() < REAUTH)
+}
+
+fn owner_of_scope(who: &Authed, scope: OpaqueScope) -> String {
+    match scope {
+        OpaqueScope::Account => opaque::owner_account(who.account),
+        OpaqueScope::Notebook(nb) => opaque::owner_notebook(nb, who.account),
+    }
+}
+
+async fn ready(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
+    let who = auth(app, headers).await?;
+    if !who.ready {
+        return Err(plain(StatusCode::FORBIDDEN, "the account has no keys yet (finish the setup first)"));
+    }
+    Ok(who)
+}
+
+fn check_slots(slots: &[Slot]) -> Result<(), HttpErr> {
+    if slots.len() > MAX_SLOTS || slots.iter().any(|s| s.wrapped.len() != WRAP_OVERHEAD + 32) {
+        return Err(plain(StatusCode::BAD_REQUEST, "bad slot"));
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ email codes
+
+pub async fn email_start(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, b: Bytes) -> Res {
+    let req: EmailStart = body(&b)?;
+    let email = normalize_email(&req.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;
+    if !under_limit(&app, format!("ip:{}", peer.ip()), app.cfg.codes_per_ip_hour) || !under_limit(&app, format!("email:{email}"), app.cfg.codes_per_email_hour) {
+        folio_log::warn("auth: code send rate-limited", &[("email", folio_log::text(email_tag(&email)))]);
+        return Err(HttpErr::from(Reject::RateLimited { retry_after_ms: 3_600_000 }));
+    }
+    let code = Zeroizing::new(new_code());
+    let h = code_hash(&app, &email, &code);
+    let ttl = app.cfg.code_ttl.as_millis() as i64;
+    let e2 = email.clone();
+    app.db(move |db| db.put_code(&e2, &h, ttl)).await?;
+    let (mailer, e3, c3) = (app.mailer.clone(), email.clone(), code.clone());
+    let sent = tokio::task::spawn_blocking(move || mailer.send_code(&e3, &c3)).await.map_err(|e| anyhow::anyhow!("mail task: {e}"))?;
+    if let Err(e) = sent {
+        folio_log::error("auth: sending the code failed", &[("email", folio_log::text(email_tag(&email))), ("error", folio_log::err(&e))]);
+        return Err(plain(StatusCode::BAD_GATEWAY, "the code could not be sent"));
+    }
+    folio_log::info("auth: code sent", &[("email", folio_log::text(email_tag(&email)))]);
+    Ok(StatusCode::OK.into_response())
+}
+
+pub async fn email_verify(State(app): State<Arc<App>>, b: Bytes) -> Res {
+    let req: EmailVerify = body(&b)?;
+    let email = normalize_email(&req.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;
+    let code: String = req.code.chars().filter(char::is_ascii_digit).collect();
+    let h = code_hash(&app, &email, &code);
+    let tries = app.cfg.code_tries;
+    let label: String = req.label.chars().take(64).collect();
+    let (device, key) = (req.device, req.device_key);
+    let e2 = email.clone();
+    let out = app
+        .db(move |db| {
+            match db.check_code(&e2, &h, tries)? {
+                CodeCheck::Ok => {}
+                CodeCheck::Wrong => return Ok(Err(plain(StatusCode::UNAUTHORIZED, "wrong code"))),
+                CodeCheck::Gone => return Ok(Err(plain(StatusCode::GONE, "no valid code: ask for a new one"))),
+            }
+            let (account, created) = db.account_for_email(&e2)?;
+            if !db.register_device(account, device, &key, &label)? {
+                return Ok(Err(plain(StatusCode::CONFLICT, "device id belongs to another account or key")));
+            }
+            let session = db.new_session(device)?;
+            let state = if db.account_ready(account)? { AccountState::Ready } else { AccountState::New };
+            Ok(Ok((SessionInfo { account, device, session, state }, created)))
+        })
+        .await?;
+    let (info, created) = match out {
+        Ok(v) => v,
+        Err(e) => {
+            folio_log::warn("auth: code refused", &[("email", folio_log::text(email_tag(&email))), ("status", (e.0.as_u16() as i64).into())]);
+            return Err(e);
+        }
+    };
+    folio_log::info(
+        "auth: device signed in",
+        &[("account", folio_log::text(info.account.to_string())), ("device", folio_log::text(info.device.to_string())), ("new_account", created.into())],
+    );
+    Ok(cbor(wire::encode(&info)))
+}
+
+pub async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
+    let who = auth(&app, &headers).await?;
+    let h = who.token_hash.clone();
+    app.db(move |db| db.delete_session(&h)).await?;
+    Ok(StatusCode::OK.into_response())
+}
+
+pub async fn dev_last_code(State(app): State<Arc<App>>, Query(q): Query<EmailQuery>) -> Res {
+    let email = normalize_email(&q.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;
+    match app.mailer.last_code(&email) {
+        Some(code) => Ok(axum::Json(DevCode { code }).into_response()),
+        None => Err(plain(StatusCode::NOT_FOUND, "no code sent to that address")),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct EmailQuery {
+    email: String,
+}
+
+// ------------------------------------------------------------------ OPAQUE
+
+async fn may_replace(app: &Arc<App>, who: &Authed, owner: &str) -> Result<(), HttpErr> {
+    let o = owner.to_string();
+    let exists = app.db(move |db| Ok(db.opaque_record(&o)?.is_some())).await?;
+    if exists && !has_reauth(app, &who.token_hash, owner) {
+        return Err(plain(StatusCode::FORBIDDEN, "a password is registered: log in with it first"));
+    }
+    Ok(())
+}
+
+pub async fn register_start(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = auth(&app, &headers).await?;
+    let req: OpaqueStart = body(&b)?;
+    let owner = owner_of_scope(&who, req.scope);
+    may_replace(&app, &who, &owner).await?;
+    let message = app.setup.opaque.register_start(&owner, &req.message).map_err(|_| plain(StatusCode::BAD_REQUEST, "bad OPAQUE message"))?;
+    Ok(cbor(wire::encode(&OpaqueReply { login: None, message })))
+}
+
+pub async fn register_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = auth(&app, &headers).await?;
+    let req: OpaqueFinish = body(&b)?;
+    let owner = owner_of_scope(&who, req.scope);
+    may_replace(&app, &who, &owner).await?;
+    let record = opaque::server_register_finish(&req.message).map_err(|_| plain(StatusCode::BAD_REQUEST, "bad OPAQUE message"))?;
+    let o = owner.clone();
+    app.db(move |db| db.put_opaque_record(&o, &record)).await?;
+    // The new password counts as proven for this session (so its slot can be put right after).
+    grant_reauth(&app, &who.token_hash, &owner);
+    folio_log::info("auth: password registered", &[("account", folio_log::text(who.account.to_string())), ("scope", folio_log::text(scope_tag(req.scope)))]);
+    Ok(StatusCode::OK.into_response())
+}
+
+fn scope_tag(s: OpaqueScope) -> String {
+    match s {
+        OpaqueScope::Account => "account".into(),
+        OpaqueScope::Notebook(nb) => format!("notebook {nb}"),
+    }
+}
+
+pub async fn login_start(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = auth(&app, &headers).await?;
+    let req: OpaqueStart = body(&b)?;
+    let owner = owner_of_scope(&who, req.scope);
+    let o = owner.clone();
+    let (gate, record) = app.db(move |db| Ok((db.login_attempt(&o)?, db.opaque_record(&o)?))).await?;
+    if let LoginGate::LockedFor { ms } = gate {
+        folio_log::warn("auth: password login locked", &[("account", folio_log::text(who.account.to_string())), ("ms", ms.into())]);
+        return Err(HttpErr::from(Reject::RateLimited { retry_after_ms: ms as u64 }));
+    }
+    let (message, state) = app.setup.opaque.login_start(&owner, record.as_deref(), &req.message).map_err(|_| plain(StatusCode::BAD_REQUEST, "bad OPAQUE message"))?;
+    let id = Uuid::new_v4();
+    {
+        let mut m = app.logins.lock().unwrap_or_else(|e| e.into_inner());
+        m.retain(|_, p| p.until > Instant::now());
+        if m.len() > 100_000 {
+            return Err(HttpErr::from(Reject::RateLimited { retry_after_ms: 1000 }));
+        }
+        m.insert(id, PendingLogin { owner, token_hash: who.token_hash.clone(), state, until: Instant::now() + LOGIN_WAIT });
+    }
+    Ok(cbor(wire::encode(&OpaqueReply { login: Some(id), message })))
+}
+
+pub async fn login_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = auth(&app, &headers).await?;
+    let req: OpaqueFinish = body(&b)?;
+    let owner = owner_of_scope(&who, req.scope);
+    let pending = req.login.and_then(|id| app.logins.lock().unwrap_or_else(|e| e.into_inner()).remove(&id));
+    let Some(p) = pending.filter(|p| p.owner == owner && p.token_hash == who.token_hash && p.until > Instant::now()) else {
+        return Err(plain(StatusCode::BAD_REQUEST, "no such login in progress"));
+    };
+    if opaque::server_login_finish(&owner, &p.state, &req.message).is_err() {
+        folio_log::warn("auth: password login failed", &[("account", folio_log::text(who.account.to_string())), ("scope", folio_log::text(scope_tag(req.scope)))]);
+        return Err(plain(StatusCode::UNAUTHORIZED, "wrong password"));
+    }
+    let o = owner.clone();
+    app.db(move |db| db.login_succeeded(&o)).await?;
+    grant_reauth(&app, &who.token_hash, &owner);
+    folio_log::info("auth: password login", &[("account", folio_log::text(who.account.to_string())), ("scope", folio_log::text(scope_tag(req.scope)))]);
+    Ok(StatusCode::OK.into_response())
+}
+
+// ------------------------------------------------------------------ account keys and devices
+
+pub async fn account_setup(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = auth(&app, &headers).await?;
+    let req: AccountSetup = body(&b)?;
+    check_slots(&req.slots)?;
+    if !req.slots.iter().any(|s| s.kind == SlotKind::Opaque) {
+        return Err(plain(StatusCode::BAD_REQUEST, "the encryption password's slot is required"));
+    }
+    if req.sealed_identity.len() != WRAP_OVERHEAD + 64 {
+        return Err(plain(StatusCode::BAD_REQUEST, "bad sealed identity"));
+    }
+    let list = DeviceList::verify(&req.device_list, who.account, &req.identity.ed25519).map_err(|_| plain(StatusCode::BAD_REQUEST, "device list does not verify"))?;
+    if list.device(&who.device).is_none_or(|d| d.ed25519 != who.device_key) {
+        return Err(plain(StatusCode::BAD_REQUEST, "the device list must hold this device"));
+    }
+    let owner = opaque::owner_account(who.account);
+    let proof_hash = Sha256::digest(req.ak_proof).to_vec();
+    let acc = who.account;
+    let done = app
+        .db(move |db| {
+            if db.opaque_record(&owner)?.is_none() {
+                return Ok(Err(plain(StatusCode::BAD_REQUEST, "register the encryption password first")));
+            }
+            if !db.setup_account(acc, &req.identity, &req.sealed_identity, &req.device_list, list.version, &proof_hash)? {
+                return Ok(Err(plain(StatusCode::CONFLICT, "the account has its keys already")));
+            }
+            db.put_account_slots(acc, &req.slots)?;
+            Ok(Ok(()))
+        })
+        .await?;
+    done?;
+    folio_log::info("auth: account keys set up", &[("account", folio_log::text(who.account.to_string()))]);
+    Ok(StatusCode::OK.into_response())
+}
+
+pub async fn account_keys(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
+    let who = ready(&app, &headers).await?;
+    let acc = who.account;
+    let out = app.db(move |db| Ok(db.account_keys(acc)?.map(|k| (k, db.account_slots(acc))))).await?;
+    let Some(((identity, sealed_identity, device_list), slots)) = out else { return Err(plain(StatusCode::NOT_FOUND, "no keys")) };
+    Ok(cbor(wire::encode(&AccountKeys { account: acc, identity, sealed_identity, slots: slots?, device_list })))
+}
+
+pub async fn reauth(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: Reauth = body(&b)?;
+    let acc = who.account;
+    let stored = app.db(move |db| db.ak_proof_hash(acc)).await?;
+    let given = Sha256::digest(req.ak_proof);
+    if !stored.is_some_and(|s| ct_eq(&s, &given)) {
+        folio_log::warn("auth: account key proof refused", &[("account", folio_log::text(acc.to_string()))]);
+        return Err(plain(StatusCode::UNAUTHORIZED, "wrong account key"));
+    }
+    grant_reauth(&app, &who.token_hash, &opaque::owner_account(acc));
+    Ok(StatusCode::OK.into_response())
+}
+
+pub async fn put_account_slots(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: PutSlots = body(&b)?;
+    check_slots(&req.slots)?;
+    if !has_reauth(&app, &who.token_hash, &opaque::owner_account(who.account)) {
+        return Err(plain(StatusCode::FORBIDDEN, "log in with the encryption password first"));
+    }
+    let acc = who.account;
+    app.db(move |db| db.put_account_slots(acc, &req.slots)).await?;
+    folio_log::info("auth: account slots replaced", &[("account", folio_log::text(acc.to_string()))]);
+    Ok(StatusCode::OK.into_response())
+}
+
+pub async fn put_device_list(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: PutDeviceList = body(&b)?;
+    let acc = who.account;
+    let notebooks = app
+        .db(move |db| {
+            let Some(identity) = db.identity_of(acc)? else { return Ok(Err(plain(StatusCode::NOT_FOUND, "no keys"))) };
+            let list = match DeviceList::verify(&req.signed, acc, &identity.ed25519) {
+                Ok(l) => l,
+                Err(_) => return Ok(Err(plain(StatusCode::BAD_REQUEST, "device list does not verify"))),
+            };
+            if list.version != db.device_list_version(acc)? + 1 {
+                return Ok(Err(plain(StatusCode::CONFLICT, "device list version is not the next one")));
+            }
+            db.put_device_list(acc, &req.signed, list.version)?;
+            Ok(Ok(db.notebook_ids_of(acc)?))
+        })
+        .await??;
+    folio_log::info("auth: device list updated", &[("account", folio_log::text(acc.to_string()))]);
+    for nb in notebooks {
+        app.hub.forward(nb, 0, Fwd::MemberChanged { notebook: nb });
+    }
+    Ok(StatusCode::OK.into_response())
+}
+
+pub async fn revoke_device(State(app): State<Arc<App>>, headers: HeaderMap, Path(device): Path<Uuid>) -> Res {
+    let who = ready(&app, &headers).await?;
+    let acc = who.account;
+    let ok = app.db(move |db| db.revoke_device(acc, device)).await?;
+    if !ok {
+        return Err(plain(StatusCode::NOT_FOUND, "no such device"));
+    }
+    folio_log::info("auth: device revoked", &[("account", folio_log::text(acc.to_string())), ("device", folio_log::text(device.to_string()))]);
+    Ok(StatusCode::OK.into_response())
+}
+
+pub async fn lookup(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<EmailQuery>) -> Res {
+    ready(&app, &headers).await?;
+    let email = normalize_email(&q.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;
+    let card = app
+        .db(move |db| {
+            let Some(acc) = db.account_by_email(&email)? else { return Ok(None) };
+            Ok(db.identity_of(acc)?.map(|identity| AccountCard { account: acc, identity }))
+        })
+        .await?;
+    match card {
+        Some(c) => Ok(cbor(wire::encode(&c))),
+        None => Err(plain(StatusCode::NOT_FOUND, "no account with keys at that address")),
+    }
+}
+
+// ------------------------------------------------------------------ notebooks: roster and keys
+
+fn envelopes_ok(r: &Roster, env: &[folio_cloud_proto::api::EnvelopePut], epoch: u32) -> Result<Vec<(Uuid, u32, Vec<u8>)>, HttpErr> {
+    if env.len() > MAX_MEMBERS {
+        return Err(plain(StatusCode::BAD_REQUEST, "too many envelopes"));
+    }
+    let mut out = Vec::new();
+    for e in env {
+        if e.epoch != epoch || e.sealed.len() != ENVELOPE_LEN || r.member(&e.account).and_then(|m| m.role_at(epoch)).is_none() {
+            return Err(plain(StatusCode::BAD_REQUEST, "envelope for a non-member, another epoch, or of the wrong size"));
+        }
+        out.push((e.account, e.epoch, e.sealed.clone()));
+    }
+    // A new epoch: every current member gets its key.
+    for m in r.current_members() {
+        if !out.iter().any(|(a, _, _)| *a == m.account) {
+            return Err(plain(StatusCode::BAD_REQUEST, "a member has no envelope for the epoch"));
+        }
+    }
+    Ok(out)
+}
+
+pub async fn create_notebook(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: CreateNotebook = body(&b)?;
+    check_slots(&req.slots)?;
+    let acc = who.account;
+    let id = req.notebook;
+    let res = app
+        .db(move |db| {
+            let Some(identity) = db.identity_of(acc)? else { return Ok(Err(plain(StatusCode::NOT_FOUND, "no keys"))) };
+            let pin = OwnerPin { account: acc, ed25519: identity.ed25519, version: 0 };
+            let r = match Roster::verify(&req.roster, id, Some(&pin), &[]) {
+                Ok((r, _)) => r,
+                Err(e) => return Ok(Err(plain(StatusCode::BAD_REQUEST, &format!("roster: {e}")))),
+            };
+            if r.version != 1 || r.owner != acc || r.epoch() != 1 || r.members.len() != 1 || r.members[0].identity != identity {
+                return Ok(Err(plain(StatusCode::BAD_REQUEST, "a new notebook's roster is version 1, epoch 1, with its owner alone")));
+            }
+            if r.own_password != !req.slots.is_empty() {
+                return Ok(Err(plain(StatusCode::BAD_REQUEST, "own-password notebooks carry the owner's member-key slots (and only they)")));
+            }
+            if r.own_password && db.opaque_record(&opaque::owner_notebook(id, acc))?.is_none() {
+                return Ok(Err(plain(StatusCode::BAD_REQUEST, "register the notebook's password first")));
+            }
+            let env = match envelopes_ok(&r, &req.envelopes, 1) {
+                Ok(e) => e,
+                Err(e) => return Ok(Err(e)),
+            };
+            if !db.create_notebook(id, &r, &req.roster, &env, &req.slots)? {
+                return Ok(Err(plain(StatusCode::CONFLICT, "notebook id taken")));
+            }
+            Ok(Ok(r.own_password))
+        })
+        .await??;
+    folio_log::info("cloud: notebook registered", &[("notebook", folio_log::text(id.to_string())), ("own_password", res.into())]);
+    Ok(StatusCode::OK.into_response())
+}
+
+pub async fn get_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Res {
+    let who = ready(&app, &headers).await?;
+    let acc = who.account;
+    let bundle = app
+        .db(move |db| {
+            if let Err(r) = crate::check_member(db, id, acc) {
+                return Ok(Err(HttpErr::from(r)));
+            }
+            let Some((roster, _, handovers)) = db.roster(id)? else { return Ok(Err(HttpErr::from(Reject::UnknownNotebook))) };
+            let accounts: Vec<Uuid> = Roster::peek(&roster).map(|(_, r)| r.members.iter().map(|m| m.account).collect()).unwrap_or_default();
+            let devices = db.device_lists(&accounts)?.into_iter().map(|(account, signed)| SignedDevices { account, signed }).collect();
+            let head = db.notebook(id)?.unwrap_or_default().head;
+            Ok(Ok(RosterBundle { roster, handovers: handovers.into_iter().map(serde_bytes::ByteBuf::from).collect(), devices, head }))
+        })
+        .await??;
+    Ok(cbor(wire::encode(&bundle)))
+}
+
+pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: PutRoster = body(&b)?;
+    let acc = who.account;
+    let (epoch_changed, epoch) = app
+        .db(move |db| {
+            let Some(owner) = db.owner_of(id)? else { return Ok(Err(HttpErr::from(Reject::UnknownNotebook))) };
+            if owner != acc {
+                return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner changes the roster")));
+            }
+            let (Some(identity), Some((_, version, _)), Some(nb)) = (db.identity_of(owner)?, db.roster(id)?, db.notebook(id)?) else {
+                return Ok(Err(HttpErr::from(Reject::UnknownNotebook)));
+            };
+            let pin = OwnerPin { account: owner, ed25519: identity.ed25519, version };
+            let r = match Roster::verify(&req.roster, id, Some(&pin), &[]) {
+                Ok((r, _)) => r,
+                Err(e) => return Ok(Err(plain(StatusCode::BAD_REQUEST, &format!("roster: {e}")))),
+            };
+            if r.own_password != db.own_password(id)? {
+                return Ok(Err(plain(StatusCode::BAD_REQUEST, "a notebook does not change between own password and none")));
+            }
+            let changed = r.epoch() != nb.epoch;
+            let env = if changed {
+                match envelopes_ok(&r, &req.envelopes, r.epoch()) {
+                    Ok(e) => e,
+                    Err(e) => return Ok(Err(e)),
+                }
+            } else {
+                // Envelopes for members added now: the current epoch's key and, so they can read the
+                // history, the keys of earlier epochs.
+                if req.envelopes.iter().any(|e| e.epoch > nb.epoch || r.epoch_info(e.epoch).is_none() || e.sealed.len() != ENVELOPE_LEN || r.member(&e.account).and_then(|m| m.role_now(&r)).is_none()) {
+                    return Ok(Err(plain(StatusCode::BAD_REQUEST, "bad envelope")));
+                }
+                req.envelopes.iter().map(|e| (e.account, e.epoch, e.sealed.clone())).collect()
+            };
+            if !db.put_roster(id, &r, &req.roster, r.owner != owner, &env)? {
+                return Ok(Err(plain(StatusCode::CONFLICT, "the notebook moved on (another roster, or a batch arrived): fetch it and try again")));
+            }
+            Ok(Ok((changed, r.epoch())))
+        })
+        .await??;
+    folio_log::info("cloud: roster updated", &[("notebook", folio_log::text(id.to_string())), ("epoch", (epoch as i64).into()), ("new_epoch", epoch_changed.into())]);
+    app.hub.forward(id, 0, Fwd::MemberChanged { notebook: id });
+    if epoch_changed {
+        app.hub.forward(id, 0, Fwd::KeysChanged { notebook: id, epoch });
+    }
+    Ok(StatusCode::OK.into_response())
+}
+
+pub async fn member_keys(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Res {
+    let who = ready(&app, &headers).await?;
+    let acc = who.account;
+    let keys = app
+        .db(move |db| {
+            if let Err(r) = crate::check_member(db, id, acc) {
+                return Ok(Err(HttpErr::from(r)));
+            }
+            Ok(Ok(MemberKeys { own_password: db.own_password(id)?, envelopes: db.envelopes_for(id, acc)?, slots: db.member_slots(id, acc)? }))
+        })
+        .await??;
+    Ok(cbor(wire::encode(&keys)))
+}
+
+pub async fn put_member_slots(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: PutSlots = body(&b)?;
+    check_slots(&req.slots)?;
+    let acc = who.account;
+    let proven = has_reauth(&app, &who.token_hash, &opaque::owner_notebook(id, acc));
+    app.db(move |db| {
+        match crate::check_member(db, id, acc) {
+            Err(r) => return Ok(Err(HttpErr::from(r))),
+            Ok(Role::Owner | Role::Editor | Role::Reader) => {}
+        }
+        if !db.member_slots(id, acc)?.is_empty() && !proven {
+            return Ok(Err(plain(StatusCode::FORBIDDEN, "log in with the notebook's password first")));
+        }
+        db.put_member_slots(id, acc, &req.slots)?;
+        Ok(Ok(()))
+    })
+    .await??;
+    Ok(StatusCode::OK.into_response())
+}

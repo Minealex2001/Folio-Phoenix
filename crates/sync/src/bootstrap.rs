@@ -1,8 +1,8 @@
 //! Putting a notebook in the cloud, and getting it on a new device.
 //!
-//! - [`publish`]: a local notebook goes to the cloud. It is registered with this account as owner,
-//!   the members table follows the server's roster (`local` becomes the account), and its whole
-//!   content is uploaded as the first snapshot (covering seq 0). Changes after that travel as
+//! - [`publish`]: a local notebook goes to the cloud. It is registered with its first signed roster
+//!   and the owner's envelope (built by `account.rs`), the members table follows the roster (`local`
+//!   becomes the account), and its whole content is uploaded as the first snapshot (covering seq 0). Changes after that travel as
 //!   batches. The outbox written so far is in the snapshot, so it is marked sent.
 //! - [`join`]: a device builds a fresh local notebook from the server: the latest whole-notebook
 //!   snapshot, then the batches after it, until it reaches the server's head. Then
@@ -13,21 +13,26 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::wire::WHOLE_NOTEBOOK;
-use folio_cloud_proto::{Kind, NotebookKeys, Uuid, seal};
+use folio_cloud_proto::api::CreateNotebook;
+use folio_cloud_proto::{Kind, Uuid, seal};
 use folio_store::{Store, StoreOptions};
 
 use crate::device::Device;
-use crate::engine::{Ctx, EngineConfig, KV_NOTEBOOK, Nb, NotebookSync, blocking};
+use crate::engine::{Ctx, EngineConfig, KV_NOTEBOOK, Nb, NotebookAccess, NotebookSync, blocking};
 use crate::transport::Transport;
 
-/// Register `ns` on the server (this account as owner) and upload its first snapshot.
-pub async fn publish<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, ns: NotebookSync) -> Result<()> {
+/// Register `ns` on the server with `create` (its signed roster and envelopes) and upload its first
+/// snapshot.
+pub async fn publish<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, ns: NotebookSync, create: CreateNotebook) -> Result<()> {
     let ctx = Ctx { t, device, account: cfg.account, cfg, events: None };
-    t.create_notebook(ns.notebook).await.context("registering the notebook")?;
+    if create.notebook != ns.notebook {
+        bail!("the roster is for another notebook");
+    }
+    t.create_notebook(create).await.context("registering the notebook")?;
     let mut nb = Nb::load(ns, true).await?;
     nb.refresh_roster(&ctx).await?;
     let (env, max_seq) = blocking(&nb.store, |s| s.sync_snapshot()).await?;
-    let keys = nb.keys.clone();
+    let keys = nb.current_keys().context("no notebook key after publishing")?;
     let dev = device.clone();
     let n = env.len();
     let sealed = tokio::task::spawn_blocking(move || seal::seal(Kind::Snapshot, &keys, dev.signer(), 0, WHOLE_NOTEBOOK.as_bytes(), &env))
@@ -52,12 +57,12 @@ pub async fn publish<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConf
 /// `local.device_id`, the one every later handle opened with `None` uses too, so all handles of the
 /// file write as one device (one CRDT peer). The store's device id is not the sync device's id:
 /// the server knows the sync device (it signs the batches), the store's id names the CRDT peer.
-pub async fn join<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, notebook: Uuid, keys: NotebookKeys, path: &Path, opts: StoreOptions) -> Result<Arc<Mutex<Store>>> {
+pub async fn join<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, notebook: Uuid, access: NotebookAccess, path: &Path, opts: StoreOptions) -> Result<Arc<Mutex<Store>>> {
     let ctx = Ctx { t, device, account: cfg.account, cfg, events: None };
     let p = path.to_path_buf();
     let store = tokio::task::spawn_blocking(move || Store::create(&p, opts)).await??;
     let store = Arc::new(Mutex::new(store));
-    let mut nb = Nb::load(NotebookSync { notebook, keys, store: store.clone() }, true).await?;
+    let mut nb = Nb::load(NotebookSync { notebook, access, store: store.clone() }, true).await?;
     nb.refresh_roster(&ctx).await?;
     nb.resync_from_snapshot(&ctx).await?;
     loop {

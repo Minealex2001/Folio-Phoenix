@@ -1,0 +1,381 @@
+//! The account's keys (docs/PLAN_FOLIO_CLOUD.md 6.2; formats in docs/FOLIO_CLOUD_CRIPTO.md):
+//!
+//! - the **account key** AK: 32 random bytes made on the first device, never sent in clear;
+//! - **slots**: a 32-byte secret (the AK, or a member key's private half, `roster.rs`) wrapped with
+//!   a key from an OPAQUE export key or from a recovery key. The AD names the slot, its kind and its
+//!   owner, so a slot moved to another account, notebook or kind does not open;
+//! - the account **identity**: an X25519 pair (HPKE: notebook keys are sealed to it) and an Ed25519
+//!   pair (signs the device list and, for an owner, the notebook rosters). The private halves are
+//!   sealed with a key derived from the AK and kept on the server; the public halves are public;
+//! - the **device list**: the devices of the account and their Ed25519 keys, versioned and signed by
+//!   the identity. The server stores it and cannot add a device to it.
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::crypto::{self, Ed25519Pair, KeyError, X25519Pair};
+use crate::opaque::ExportKey;
+use crate::recovery::RecoveryKey;
+
+const AK_SALT: &[u8] = b"folio-cloud/account-key/v1";
+const IDENTITY_AD: &[u8] = b"folio-cloud/identity/v1\0";
+const SLOT_AD: &[u8] = b"folio-cloud/slot/v1\0";
+const OPAQUE_WRAP_SALT: &[u8] = b"folio-cloud/opaque-wrap/v1";
+const DEVICE_LIST_CTX: &[u8] = b"folio-cloud/device-list/v1\0";
+/// Largest signed device list accepted.
+pub const MAX_DEVICE_LIST: usize = 64 * 1024;
+/// Most devices in a list.
+pub const MAX_DEVICES: usize = 256;
+
+/// The account key. Wiped on drop.
+#[derive(Clone)]
+pub struct AccountKey(Zeroizing<[u8; 32]>);
+
+impl AccountKey {
+    pub fn generate() -> AccountKey {
+        AccountKey(crypto::random::<32>())
+    }
+
+    pub fn from_bytes(b: &[u8; 32]) -> AccountKey {
+        AccountKey(Zeroizing::new(*b))
+    }
+
+    pub fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// A value that proves the AK to the server without revealing it (the server keeps its SHA-256):
+    /// a device that opened the AK with the recovery key uses it to register a new password.
+    pub fn proof(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
+        crypto::hkdf32(&self.0[..], AK_SALT, &[b"proof", account.as_bytes()])
+    }
+
+    fn identity_key(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
+        crypto::hkdf32(&self.0[..], AK_SALT, &[b"identity", account.as_bytes()])
+    }
+}
+
+impl std::fmt::Debug for AccountKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AccountKey(..)")
+    }
+}
+
+/// What a slot keeps: the account key or a member key's private half.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    AccountKey,
+    MemberKey,
+}
+
+impl Purpose {
+    fn label(self) -> &'static [u8] {
+        match self {
+            Purpose::AccountKey => b"account-key",
+            Purpose::MemberKey => b"member-key",
+        }
+    }
+}
+
+/// How a slot opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SlotKind {
+    Opaque,
+    Recovery,
+}
+
+impl SlotKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SlotKind::Opaque => "opaque",
+            SlotKind::Recovery => "recovery",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<SlotKind> {
+        match s {
+            "opaque" => Some(SlotKind::Opaque),
+            "recovery" => Some(SlotKind::Recovery),
+            _ => None,
+        }
+    }
+}
+
+fn slot_ad(purpose: Purpose, kind: SlotKind, owner: &str) -> Vec<u8> {
+    [SLOT_AD, purpose.label(), b"\0", kind.as_str().as_bytes(), b"\0", owner.as_bytes()].concat()
+}
+
+fn opaque_slot_key(export: &ExportKey, purpose: Purpose, owner: &str) -> Zeroizing<[u8; 32]> {
+    crypto::hkdf32(&export[..], OPAQUE_WRAP_SALT, &[purpose.label(), b"\0", owner.as_bytes()])
+}
+
+fn recovery_slot_key(rk: &RecoveryKey, purpose: Purpose, owner: &str) -> Zeroizing<[u8; 32]> {
+    rk.wrap_key(&[purpose.label(), b"\0", owner.as_bytes()])
+}
+
+/// Wrap `secret` in an OPAQUE slot of `owner` (the OPAQUE record's owner string).
+pub fn seal_opaque_slot(export: &ExportKey, purpose: Purpose, owner: &str, secret: &[u8; 32]) -> Vec<u8> {
+    crypto::wrap(&opaque_slot_key(export, purpose, owner), &slot_ad(purpose, SlotKind::Opaque, owner), secret)
+}
+
+pub fn open_opaque_slot(export: &ExportKey, purpose: Purpose, owner: &str, slot: &[u8]) -> Result<Zeroizing<[u8; 32]>, KeyError> {
+    crypto::unwrap32(&opaque_slot_key(export, purpose, owner), &slot_ad(purpose, SlotKind::Opaque, owner), slot)
+}
+
+pub fn seal_recovery_slot(rk: &RecoveryKey, purpose: Purpose, owner: &str, secret: &[u8; 32]) -> Vec<u8> {
+    crypto::wrap(&recovery_slot_key(rk, purpose, owner), &slot_ad(purpose, SlotKind::Recovery, owner), secret)
+}
+
+pub fn open_recovery_slot(rk: &RecoveryKey, purpose: Purpose, owner: &str, slot: &[u8]) -> Result<Zeroizing<[u8; 32]>, KeyError> {
+    crypto::unwrap32(&recovery_slot_key(rk, purpose, owner), &slot_ad(purpose, SlotKind::Recovery, owner), slot)
+}
+
+/// The public halves of an account identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdentityPublic {
+    #[serde(with = "serde_bytes")]
+    pub x25519: [u8; 32],
+    #[serde(with = "serde_bytes")]
+    pub ed25519: [u8; 32],
+}
+
+impl IdentityPublic {
+    /// A short fingerprint people can compare (C7 shows it in «Compartir»).
+    pub fn fingerprint(&self) -> String {
+        use sha2::Digest as _;
+        let h = sha2::Sha256::new().chain_update(b"folio-cloud/fingerprint/v1").chain_update(self.x25519).chain_update(self.ed25519).finalize();
+        crypto::hex(&h[..8])
+    }
+}
+
+/// An account identity with its private halves (only on the account's devices, opened with the AK).
+pub struct Identity {
+    pub x25519: X25519Pair,
+    pub ed25519: Ed25519Pair,
+}
+
+impl std::fmt::Debug for Identity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Identity").field("x25519", &self.x25519).field("ed25519", &self.ed25519).finish()
+    }
+}
+
+impl Identity {
+    pub fn generate() -> Identity {
+        Identity { x25519: X25519Pair::generate(), ed25519: Ed25519Pair::generate() }
+    }
+
+    pub fn public(&self) -> IdentityPublic {
+        IdentityPublic { x25519: self.x25519.public(), ed25519: self.ed25519.public() }
+    }
+
+    /// The private halves sealed with the AK (`x25519 secret || ed25519 seed`, 64 bytes).
+    pub fn seal(&self, ak: &AccountKey, account: Uuid) -> Vec<u8> {
+        let mut plain = Zeroizing::new([0u8; 64]);
+        plain[..32].copy_from_slice(self.x25519.secret());
+        plain[32..].copy_from_slice(&self.ed25519.seed()[..]);
+        crypto::wrap(&ak.identity_key(account), &[IDENTITY_AD, account.as_bytes()].concat(), &plain[..])
+    }
+
+    /// Open the sealed identity and check it is the one whose public halves are `expected` (what the
+    /// server lists for the account): a server that swapped the public keys is caught here.
+    pub fn open(ak: &AccountKey, account: Uuid, sealed: &[u8], expected: &IdentityPublic) -> Result<Identity, KeyError> {
+        let plain = crypto::unwrap(&ak.identity_key(account), &[IDENTITY_AD, account.as_bytes()].concat(), sealed, 64)?;
+        let x: [u8; 32] = plain[..32].try_into().expect("32 bytes");
+        let e: [u8; 32] = plain[32..].try_into().expect("32 bytes");
+        let id = Identity { x25519: X25519Pair::from_secret(&x)?, ed25519: Ed25519Pair::from_seed(&e) };
+        if id.public() != *expected {
+            return Err(KeyError::Signature);
+        }
+        Ok(id)
+    }
+}
+
+/// One device in the signed list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedDevice {
+    pub id: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub ed25519: [u8; 32],
+    pub added_ms: i64,
+}
+
+/// The devices of an account, signed by its identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceList {
+    pub account: Uuid,
+    /// Grows by one with each change; clients refuse a version older than one they have seen.
+    pub version: u64,
+    pub devices: Vec<ListedDevice>,
+}
+
+/// A signed document: the CBOR body as signed, and the signature over it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Signed {
+    #[serde(with = "serde_bytes")]
+    pub body: Vec<u8>,
+    pub signer: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub sig: Vec<u8>,
+}
+
+pub(crate) fn to_cbor<T: Serialize>(v: &T) -> Vec<u8> {
+    let mut out = Vec::new();
+    ciborium::into_writer(v, &mut out).expect("CBOR into a Vec cannot fail");
+    out
+}
+
+pub(crate) fn from_cbor<T: serde::de::DeserializeOwned>(b: &[u8], max: usize) -> Result<T, KeyError> {
+    if b.len() > max {
+        return Err(KeyError::Malformed);
+    }
+    ciborium::from_reader(b).map_err(|_| KeyError::Malformed)
+}
+
+impl DeviceList {
+    pub fn device(&self, id: &Uuid) -> Option<&ListedDevice> {
+        self.devices.iter().find(|d| d.id == *id)
+    }
+
+    /// This list plus `device` (or with its key replaced), one version up.
+    pub fn with_device(&self, id: Uuid, ed25519: [u8; 32], now_ms: i64) -> DeviceList {
+        let mut l = self.clone();
+        l.version += 1;
+        l.devices.retain(|d| d.id != id);
+        l.devices.push(ListedDevice { id, ed25519, added_ms: now_ms });
+        l
+    }
+
+    /// This list without `device`, one version up.
+    pub fn without_device(&self, id: &Uuid) -> DeviceList {
+        let mut l = self.clone();
+        l.version += 1;
+        l.devices.retain(|d| d.id != *id);
+        l
+    }
+
+    pub fn sign(&self, identity: &Ed25519Pair) -> Vec<u8> {
+        let body = to_cbor(self);
+        let sig = identity.sign(DEVICE_LIST_CTX, &body).to_vec();
+        to_cbor(&Signed { body, signer: self.account, sig })
+    }
+
+    /// Check a signed list against the account's identity key and open it.
+    pub fn verify(signed: &[u8], account: Uuid, identity_ed25519: &[u8; 32]) -> Result<DeviceList, KeyError> {
+        let s: Signed = from_cbor(signed, MAX_DEVICE_LIST)?;
+        if s.signer != account {
+            return Err(KeyError::Signature);
+        }
+        crypto::verify(identity_ed25519, DEVICE_LIST_CTX, &s.body, &s.sig)?;
+        let l: DeviceList = from_cbor(&s.body, MAX_DEVICE_LIST)?;
+        if l.account != account || l.devices.len() > MAX_DEVICES || l.version == 0 {
+            return Err(KeyError::Malformed);
+        }
+        let mut ids: Vec<Uuid> = l.devices.iter().map(|d| d.id).collect();
+        ids.sort();
+        ids.dedup();
+        if ids.len() != l.devices.len() {
+            return Err(KeyError::Malformed);
+        }
+        Ok(l)
+    }
+
+    /// The version of a signed list without checking it (the server, to order updates; clients
+    /// always [`DeviceList::verify`]).
+    pub fn peek_version(signed: &[u8]) -> Result<(Uuid, u64), KeyError> {
+        let s: Signed = from_cbor(signed, MAX_DEVICE_LIST)?;
+        let l: DeviceList = from_cbor(&s.body, MAX_DEVICE_LIST)?;
+        Ok((l.account, l.version))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn slots_open_only_in_their_place() {
+        let (a, b) = (Uuid::from_bytes([1; 16]), Uuid::from_bytes([2; 16]));
+        let oa = crate::opaque::owner_account(a);
+        let ob = crate::opaque::owner_account(b);
+        let ek: ExportKey = Zeroizing::new(*crypto::random::<64>());
+        let ak = AccountKey::generate();
+        let s = seal_opaque_slot(&ek, Purpose::AccountKey, &oa, ak.bytes());
+        assert_eq!(*open_opaque_slot(&ek, Purpose::AccountKey, &oa, &s).unwrap(), *ak.bytes());
+        assert_eq!(open_opaque_slot(&ek, Purpose::AccountKey, &ob, &s).unwrap_err(), KeyError::Open, "another owner");
+        assert_eq!(open_opaque_slot(&ek, Purpose::MemberKey, &oa, &s).unwrap_err(), KeyError::Open, "another purpose");
+        let other: ExportKey = Zeroizing::new(*crypto::random::<64>());
+        assert_eq!(open_opaque_slot(&other, Purpose::AccountKey, &oa, &s).unwrap_err(), KeyError::Open, "another export key");
+        let rk = RecoveryKey::generate();
+        let r = seal_recovery_slot(&rk, Purpose::AccountKey, &oa, ak.bytes());
+        assert_eq!(*open_recovery_slot(&rk, Purpose::AccountKey, &oa, &r).unwrap(), *ak.bytes());
+        assert_eq!(open_recovery_slot(&RecoveryKey::generate(), Purpose::AccountKey, &oa, &r).unwrap_err(), KeyError::Open);
+        // A recovery slot is not an OPAQUE slot.
+        assert!(open_opaque_slot(&ek, Purpose::AccountKey, &oa, &r).is_err());
+    }
+
+    #[test]
+    fn identity_seal_and_swap_detection() {
+        let acc = Uuid::from_bytes([3; 16]);
+        let ak = AccountKey::generate();
+        let id = Identity::generate();
+        let sealed = id.seal(&ak, acc);
+        let back = Identity::open(&ak, acc, &sealed, &id.public()).unwrap();
+        assert_eq!(back.public(), id.public());
+        assert_eq!(Identity::open(&AccountKey::generate(), acc, &sealed, &id.public()).unwrap_err(), KeyError::Open);
+        assert_eq!(Identity::open(&ak, Uuid::from_bytes([4; 16]), &sealed, &id.public()).unwrap_err(), KeyError::Open);
+        // The server lists other public keys: refused.
+        assert_eq!(Identity::open(&ak, acc, &sealed, &Identity::generate().public()).unwrap_err(), KeyError::Signature);
+        assert_eq!(id.public().fingerprint().len(), 16);
+    }
+
+    #[test]
+    fn device_list_signature() {
+        let acc = Uuid::from_bytes([3; 16]);
+        let id = Identity::generate();
+        let l = DeviceList { account: acc, version: 1, devices: vec![] }.with_device(Uuid::from_bytes([9; 16]), [1; 32], 5);
+        assert_eq!(l.version, 2);
+        let s = l.sign(&id.ed25519);
+        assert_eq!(DeviceList::verify(&s, acc, &id.public().ed25519).unwrap(), l);
+        assert_eq!(DeviceList::peek_version(&s).unwrap(), (acc, 2));
+        assert_eq!(DeviceList::verify(&s, acc, &Identity::generate().public().ed25519).unwrap_err(), KeyError::Signature);
+        assert_eq!(DeviceList::verify(&s, Uuid::from_bytes([4; 16]), &id.public().ed25519).unwrap_err(), KeyError::Signature);
+        // A list the server edited (a device added) no longer verifies.
+        let mut forged: Signed = from_cbor(&s, MAX_DEVICE_LIST).unwrap();
+        forged.body = to_cbor(&l.with_device(Uuid::from_bytes([8; 16]), [2; 32], 6));
+        assert_eq!(DeviceList::verify(&to_cbor(&forged), acc, &id.public().ed25519).unwrap_err(), KeyError::Signature);
+        assert!(DeviceList::verify(&vec![0u8; MAX_DEVICE_LIST + 1], acc, &id.public().ed25519).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn parsers_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..2048)) {
+            let k = [7u8; 32];
+            let _ = DeviceList::verify(&bytes, Uuid::nil(), &k);
+            let _ = DeviceList::peek_version(&bytes);
+            let ak = AccountKey::from_bytes(&k);
+            let _ = Identity::open(&ak, Uuid::nil(), &bytes, &IdentityPublic { x25519: k, ed25519: k });
+            let ek: ExportKey = Zeroizing::new([1u8; 64]);
+            let _ = open_opaque_slot(&ek, Purpose::AccountKey, "acct:x", &bytes);
+        }
+
+        #[test]
+        fn flipped_bits_are_refused(i in 0usize..10_000, bit in 0u8..8) {
+            let acc = Uuid::from_bytes([3; 16]);
+            let id = Identity::generate();
+            let l = DeviceList { account: acc, version: 1, devices: vec![ListedDevice { id: acc, ed25519: [1; 32], added_ms: 0 }] };
+            let s = l.sign(&id.ed25519);
+            let mut t = s.clone();
+            let i = i % t.len();
+            t[i] ^= 1 << bit;
+            // Refused, or (a CBOR byte string read as an equal text string) the very same list.
+            match DeviceList::verify(&t, acc, &id.public().ed25519) {
+                Ok(got) => prop_assert_eq!(got, l),
+                Err(_) => {}
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-//! `folio-cloud`, the Folio Cloud server (docs/PLAN_FOLIO_CLOUD.md 7; phase C2).
+//! `folio-cloud`, the Folio Cloud server (docs/PLAN_FOLIO_CLOUD.md 7; phases C2–C3a).
 //!
 //! It stores and forwards what devices seal and never opens any of it: it checks the header of
 //! each sealed object, the device's signature, and that the device's account may write in the
@@ -7,20 +7,29 @@
 //! it delete old batches after a retention time without reading them. Attachments are sealed blobs
 //! addressed by an HMAC id.
 //!
-//! - `db.rs`: SQLite (WAL), the C2 subset of 7.3.
+//! Accounts (C3a, docs/FOLIO_CLOUD_CRIPTO.md): a code sent by email signs a device in (it never
+//! gives keys); the encryption password is an OPAQUE registration; the account's keys, member keys
+//! and notebook keys are stored only wrapped or sealed to keys the server does not have. Rosters and
+//! device lists are signed by the accounts; the server stores them and cannot forge them.
+//!
+//! - `db.rs`: SQLite (WAL), 7.3 without passkeys and plans.
 //! - `blob.rs`: [`blob::BlobStore`] with a local-disk implementation (S3 later).
-//! - `http.rs`: the HTTP API (7.5) and the dev account routes.
+//! - `http.rs`: notebooks, batches, snapshots, attachments; `account.rs`: codes, OPAQUE, account
+//!   keys, devices, rosters and envelopes.
+//! - `mail.rs`: sending the codes; `setup_key.rs`: the server's own secrets, outside the database.
 //! - `ws.rs`: one WebSocket per device, subscribed to several notebooks.
 //! - `hub.rs`: who is subscribed to what, for forwarding.
 //!
-//! **Dev accounts.** Only with `--dev`: `POST /dev/login` makes an account from an email (no passkey,
-//! no code) and a session for a device, and `POST /dev/notebooks/{id}/members` adds a member. Without
-//! `--dev` these routes do not exist. Passkeys, OPAQUE, email codes and invites are C3/C7.
+//! **Development mode** (`--dev`): codes are not mailed but kept for `GET /dev/last-code?email=`.
+//! Without `--dev` that route does not exist and `--smtp-host` is required.
 
+mod account;
 pub mod blob;
 pub mod db;
 mod http;
 mod hub;
+pub mod mail;
+pub mod setup_key;
 mod ws;
 
 use std::collections::HashMap;
@@ -41,8 +50,18 @@ pub use db::Db;
 pub struct Config {
     pub listen: SocketAddr,
     pub data_dir: PathBuf,
-    /// Dev accounts without passkey (`/dev/*` routes). Never on a public server.
+    /// Development mode: codes are kept for `GET /dev/last-code` instead of mailed. Never on a
+    /// public server.
     pub dev: bool,
+    /// The server's own secrets (default `<data-dir>/server-setup.key`).
+    pub setup_key: Option<PathBuf>,
+    /// How long an email code lasts, and how many tries it allows.
+    pub code_ttl: Duration,
+    pub code_tries: i64,
+    /// Codes sent per address and per client IP address, per hour.
+    pub codes_per_email_hour: u32,
+    pub codes_per_ip_hour: u32,
+    pub smtp: Option<mail::SmtpConfig>,
     pub max_batch_bytes: u64,
     pub max_snapshot_bytes: u64,
     pub max_blob_bytes: u64,
@@ -65,6 +84,12 @@ impl Config {
             listen: "127.0.0.1:8787".parse().expect("valid address"),
             data_dir,
             dev: false,
+            setup_key: None,
+            code_ttl: Duration::from_secs(600),
+            code_tries: 5,
+            codes_per_email_hour: 5,
+            codes_per_ip_hour: 30,
+            smtp: None,
             max_batch_bytes: 4 * 1024 * 1024,
             max_snapshot_bytes: 512 * 1024 * 1024,
             max_blob_bytes: 64 * 1024 * 1024,
@@ -97,6 +122,12 @@ pub struct App {
     connections: AtomicU64,
     rate: Mutex<HashMap<Uuid, (f64, Instant)>>,
     snapshot_asked: Mutex<HashMap<Uuid, u64>>,
+    pub(crate) setup: setup_key::SetupKey,
+    pub(crate) mailer: Arc<dyn mail::Mailer>,
+    /// OPAQUE logins between start and finish: id → (owner, session hash, server state, expiry).
+    pub(crate) logins: Mutex<HashMap<Uuid, account::PendingLogin>>,
+    /// When codes were sent, per address and per IP address (for the hourly limits).
+    pub(crate) code_sends: Mutex<HashMap<String, Vec<Instant>>>,
 }
 
 impl App {
@@ -104,6 +135,12 @@ impl App {
         std::fs::create_dir_all(&cfg.data_dir).with_context(|| format!("creating {}", cfg.data_dir.display()))?;
         let db = Db::open(&cfg.data_dir.join("folio-cloud.db"))?;
         let blobs = Arc::new(blob::DiskBlobStore::new(cfg.data_dir.join("blobs"))?);
+        let setup = setup_key::SetupKey::load_or_create(&cfg.setup_key.clone().unwrap_or_else(|| cfg.data_dir.join("server-setup.key")))?;
+        let mailer: Arc<dyn mail::Mailer> = match (&cfg.smtp, cfg.dev) {
+            (Some(s), _) => Arc::new(mail::SmtpMailer::new(s)?),
+            (None, true) => Arc::new(mail::DevMailer::default()),
+            (None, false) => anyhow::bail!("no way to send sign-in codes: give --smtp-host and --mail-from (or --dev for development)"),
+        };
         Ok(Arc::new(App {
             cfg,
             db: Mutex::new(db),
@@ -112,6 +149,10 @@ impl App {
             connections: AtomicU64::new(0),
             rate: Mutex::new(HashMap::new()),
             snapshot_asked: Mutex::new(HashMap::new()),
+            setup,
+            mailer,
+            logins: Mutex::new(HashMap::new()),
+            code_sends: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -191,6 +232,9 @@ pub(crate) fn check_sealed(
     if h.device != who.device {
         return Err(Reject::WrongDevice);
     }
+    if !who.ready {
+        return Err(Reject::NotMember);
+    }
     let nb = db.notebook(notebook).map_err(internal)?.ok_or(Reject::UnknownNotebook)?;
     match db.role(notebook, who.account).map_err(internal)? {
         None => return Err(Reject::NotMember),
@@ -225,6 +269,9 @@ pub fn compact_once(app: &App) -> Result<usize> {
     let cutoff = db::now_ms() - app.cfg.retention.as_millis() as i64;
     let mut db = app.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut total = 0;
+    db.purge_codes()?;
+    app.code_sends.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, v| v.iter().any(|t| t.elapsed() < Duration::from_secs(3600)));
+    app.logins.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, p| !p.expired());
     for (nb, upto) in db.compactable(folio_cloud_proto::wire::WHOLE_NOTEBOOK)? {
         let (n, mark) = db.compact(nb, upto, cutoff)?;
         if n > 0 {
@@ -241,8 +288,8 @@ pub async fn serve(cfg: Config) -> Result<()> {
     let addr = listener.local_addr()?;
     let app = App::new(cfg)?;
     if app.cfg.dev {
-        folio_log::warn("cloud: dev accounts enabled (no passkey); never use this on a public server", &[]);
-        eprintln!("folio-cloud: --dev: accounts without passkey are enabled (/dev/login). Never use this on a public server.");
+        folio_log::warn("cloud: development mode: sign-in codes are readable at /dev/last-code; never use this on a public server", &[]);
+        eprintln!("folio-cloud: --dev: sign-in codes are not mailed but readable at GET /dev/last-code. Never use this on a public server.");
     }
     folio_log::info("cloud: listening", &[("address", folio_log::text(addr.to_string())), ("dev", app.cfg.dev.into())]);
     println!("listening on {addr}");
@@ -265,7 +312,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
         });
     }
     let router = http::router(app);
-    axum::serve(listener, router)
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

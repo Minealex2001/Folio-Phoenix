@@ -1,9 +1,10 @@
 //! This device's identity for Folio Cloud: an id, an Ed25519 key pair and the batch counter.
 //!
-//! **C2 keeps them in a file** (`<data dir>/cloud/device.json`, [`FileKeyStore`]) behind the
-//! [`DeviceKeyStore`] trait; C3 moves the private key to the system keychain (Windows Credential
-//! Manager, macOS Keychain, Secret Service) behind the same trait. The counter is written before
-//! each use, so it never repeats, even after a crash.
+//! Behind the [`DeviceKeyStore`] trait: [`SecretKeyStore`] keeps the private key in the system
+//! keychain (Windows Credential Manager, macOS Keychain, Secret Service, through `folio-secrets`)
+//! and the id and counter in `<data dir>/cloud/device.json`; [`FileKeyStore`] keeps everything in
+//! that file (tests only). The counter is written before each use, so it never repeats, even after a
+//! crash.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -28,7 +29,8 @@ pub trait DeviceKeyStore: Send + Sync {
     fn save(&self, rec: &DeviceRecord) -> Result<()>;
 }
 
-/// The device record in a JSON file (C2 only: see the module comment). Written atomically.
+/// The device record in a JSON file, key included (tests only: see the module comment). Written
+/// atomically.
 pub struct FileKeyStore {
     path: PathBuf,
 }
@@ -37,6 +39,8 @@ pub struct FileKeyStore {
 struct FileFormat {
     format: u32,
     device: Uuid,
+    /// Format 1: the key in the file. Format 2: empty, the key is in the keychain.
+    #[serde(default)]
     seed: String,
     counter: u64,
 }
@@ -76,16 +80,31 @@ impl DeviceKeyStore for FileKeyStore {
         };
         let f: FileFormat = serde_json::from_str(&text).context("the device file does not parse")?;
         if f.format != 1 {
-            bail!("device file format {} is not supported", f.format);
+            bail!("device file format {} is not supported here", f.format);
         }
         let seed = Zeroizing::new(unhex32(&f.seed).context("the device key is malformed")?);
         Ok(Some(DeviceRecord { device: f.device, seed, counter: f.counter }))
     }
 
     fn save(&self, rec: &DeviceRecord) -> Result<()> {
+        self.write(&FileFormat { format: 1, device: rec.device, seed: hex(&rec.seed[..]), counter: rec.counter })
+    }
+}
+
+impl FileKeyStore {
+    fn read_any(&self) -> Result<Option<FileFormat>> {
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(t) => Zeroizing::new(t),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", self.path.display())),
+        };
+        Ok(Some(serde_json::from_str(&text).context("the device file does not parse")?))
+    }
+
+    fn write(&self, f: &FileFormat) -> Result<()> {
         let dir = self.path.parent().context("device file has no folder")?;
         std::fs::create_dir_all(dir)?;
-        let body = Zeroizing::new(serde_json::to_string(&FileFormat { format: 1, device: rec.device, seed: hex(&rec.seed[..]), counter: rec.counter })?);
+        let body = Zeroizing::new(serde_json::to_string(f)?);
         let tmp = dir.join(format!(".device-{}.tmp", Uuid::new_v4().simple()));
         {
             use std::io::Write as _;
@@ -105,6 +124,44 @@ impl DeviceKeyStore for FileKeyStore {
             return Err(e).with_context(|| format!("writing {}", self.path.display()));
         }
         Ok(())
+    }
+}
+
+/// The private key in the keychain (`folio-cloud/device/<id>`), the id and counter in
+/// `<data dir>/cloud/device.json` (format 2).
+pub struct SecretKeyStore {
+    file: FileKeyStore,
+    secrets: std::sync::Arc<dyn folio_secrets::SecretStore>,
+    /// The key was written to the keychain by this process (counter saves do not touch it again).
+    saved_key: Mutex<Option<Uuid>>,
+}
+
+impl SecretKeyStore {
+    pub fn in_data_dir(data_dir: &Path, secrets: std::sync::Arc<dyn folio_secrets::SecretStore>) -> SecretKeyStore {
+        SecretKeyStore { file: FileKeyStore::in_data_dir(data_dir), secrets, saved_key: Mutex::new(None) }
+    }
+}
+
+impl DeviceKeyStore for SecretKeyStore {
+    fn load(&self) -> Result<Option<DeviceRecord>> {
+        let Some(f) = self.file.read_any()? else { return Ok(None) };
+        if f.format != 2 {
+            bail!("device file format {} is not supported here", f.format);
+        }
+        let key = self.secrets.get(&crate::secrets::device_key(f.device)).map_err(|e| anyhow::anyhow!("keychain: {e}"))?;
+        let Some(key) = key else { bail!("this device's key is missing from the keychain") };
+        let seed: [u8; 32] = key.as_slice().try_into().context("the device key is malformed")?;
+        *self.saved_key.lock().unwrap_or_else(|e| e.into_inner()) = Some(f.device);
+        Ok(Some(DeviceRecord { device: f.device, seed: Zeroizing::new(seed), counter: f.counter }))
+    }
+
+    fn save(&self, rec: &DeviceRecord) -> Result<()> {
+        let mut saved = self.saved_key.lock().unwrap_or_else(|e| e.into_inner());
+        if *saved != Some(rec.device) {
+            self.secrets.put(&crate::secrets::device_key(rec.device), &rec.seed[..]).map_err(|e| anyhow::anyhow!("keychain: {e}"))?;
+            *saved = Some(rec.device);
+        }
+        self.file.write(&FileFormat { format: 2, device: rec.device, seed: String::new(), counter: rec.counter })
     }
 }
 
@@ -187,5 +244,23 @@ mod tests {
         assert_eq!(d.next_counter().unwrap(), 11);
         d.skip_past(5).unwrap();
         assert_eq!(d.next_counter().unwrap(), 12);
+    }
+
+    #[test]
+    fn keychain_store_keeps_the_key_out_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets: std::sync::Arc<dyn folio_secrets::SecretStore> = std::sync::Arc::new(folio_secrets::MemoryStore::new());
+        let d = Device::load_or_create(Box::new(SecretKeyStore::in_data_dir(dir.path(), secrets.clone()))).unwrap();
+        let (id, pk) = (d.id(), d.public_key());
+        assert_eq!(d.next_counter().unwrap(), 1);
+        drop(d);
+        let file = std::fs::read_to_string(dir.path().join("cloud").join("device.json")).unwrap();
+        assert!(file.contains("\"seed\":\"\""), "no key in the file");
+        let d = Device::load_or_create(Box::new(SecretKeyStore::in_data_dir(dir.path(), secrets.clone()))).unwrap();
+        assert_eq!((d.id(), d.public_key()), (id, pk));
+        assert_eq!(d.next_counter().unwrap(), 2);
+        // Without the keychain entry the device does not load (it never silently makes a new key).
+        secrets.delete(&crate::secrets::device_key(id)).unwrap();
+        assert!(Device::load_or_create(Box::new(SecretKeyStore::in_data_dir(dir.path(), secrets))).is_err());
     }
 }

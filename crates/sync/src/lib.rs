@@ -1,27 +1,34 @@
 //! `folio-sync`: Folio Cloud's sync engine on the device, without UI (docs/PLAN_FOLIO_CLOUD.md 5;
-//! phase C2). The app uses it only behind debug-only variables (C2b, `dev`).
+//! phases C2–C3). The app uses it only behind debug-only variables (`dev`).
 //!
-//! - [`device`]: this device's id, Ed25519 key and batch counter (a file in C2, the keychain in C3).
+//! - [`account`]: the account on this device (sign-in code, OPAQUE password, recovery key, account
+//!   key, identity, signed device list) and the notebooks' keys (signed rosters, epochs, envelopes).
+//! - [`secrets`]: where the secrets live (the system keychain; a file only in tests).
+//! - [`device`]: this device's id, Ed25519 key (keychain) and batch counter.
 //! - [`transport`]: [`Transport`], with the real WebSocket + HTTP one and an in-memory one for tests.
 //! - [`engine`]: the loop (outbox → sealed batches → push → ack; batches → verify → open →
-//!   `Store::crdt_import`; cursor; snapshots; reconnects; status for a future status bar).
+//!   `Store::crdt_import_with`, all checked against the signed roster and device lists; cursor;
+//!   snapshots; reconnects; status for a future status bar).
 //! - [`bootstrap`]: put a local notebook in the cloud ([`bootstrap::publish`]) and build it on a new
 //!   device from the server ([`bootstrap::join`]).
-//! - [`dev`]: the app's development wiring (dev account, session cache, insecure passphrase keys).
+//! - [`dev`]: the app's development wiring (sign-in code read from a `--dev` server).
 //!
 //! **Portability boundary.** The protocol and the crypto are in `folio-cloud-proto` (no tokio, no
 //! files). This crate is the desktop side: tokio, sockets, SQLite through `folio-store`. A web or
 //! mobile client reuses `folio-cloud-proto` and writes its own equivalent of this crate.
 //!
-//! **Keys.** In C2 the caller hands in each notebook's [`folio_cloud_proto::NotebookKeys`]; how the
-//! notebook secret reaches each device (HPKE envelopes, OPAQUE, passkey PRF) is C3.
+//! **Keys.** Formats and labels are in docs/FOLIO_CLOUD_CRIPTO.md. Passkeys (PRF) are C3b and adding
+//! a device with a code from another device (PAKE) C3c.
 
+pub mod account;
 pub mod bootstrap;
 pub mod dev;
 pub mod device;
 pub mod engine;
+pub mod secrets;
 pub mod transport;
 
-pub use device::{Device, DeviceKeyStore, FileKeyStore};
-pub use engine::{Engine, EngineConfig, NotebookStatus, NotebookSync, SyncEvent, SyncState, SyncStatus};
-pub use transport::{MemoryHub, MemoryTransport, Rejected, Transport, WsTransport};
+pub use account::{Account, AccountError, Place, Unlock};
+pub use device::{Device, DeviceKeyStore, FileKeyStore, SecretKeyStore};
+pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookSync, SyncEvent, SyncState, SyncStatus};
+pub use transport::{HttpError, MemoryHub, MemoryTransport, Rejected, Transport, WsTransport, http_status};

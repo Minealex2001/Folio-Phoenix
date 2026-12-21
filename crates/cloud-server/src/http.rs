@@ -1,19 +1,18 @@
-//! The HTTP API (docs/PLAN_FOLIO_CLOUD.md 7.5), C2 subset:
+//! The HTTP API (docs/PLAN_FOLIO_CLOUD.md 7.5):
 //!
 //! | Route | |
 //! |---|---|
 //! | `GET /status` | service status (JSON) |
 //! | `GET /ws` | the device's WebSocket (`ws.rs`) |
-//! | `POST /notebooks` | `{ "id": … }`: register a notebook, the caller as owner (JSON) |
 //! | `GET /notebooks` | the caller's notebooks with role and head (JSON) |
-//! | `GET /notebooks/{id}/roster` | members and their devices' public keys (CBOR) |
 //! | `GET /notebooks/{id}/batches?after=N&limit=M` | polling fallback (CBOR [`BatchPage`]) |
 //! | `PUT/GET /notebooks/{id}/snapshots/{doc_key}` | the latest sealed snapshot of a document |
 //! | `PUT/GET /blobs/{notebook}/{blob}` | sealed attachments |
-//! | `POST /dev/login`, `POST /dev/notebooks/{id}/members` | only with `--dev` |
+//! | account, OPAQUE, roster and key routes | `account.rs` (table in `folio_cloud_proto::api`) |
+//! | `GET /dev/last-code?email=` | only with `--dev` (JSON) |
 //!
-//! Every route but `/status` and `/dev/login` needs `Authorization: Bearer <session>`. Errors are
-//! JSON [`ApiError`] with the typed refusal when there is one.
+//! Every route but `/status`, `/auth/email/*` and `/dev/*` needs `Authorization: Bearer <session>`.
+//! Errors are JSON [`ApiError`] with the typed refusal when there is one.
 
 use std::sync::Arc;
 
@@ -22,16 +21,16 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
-use folio_cloud_proto::wire::{self, ApiError, BatchPage, DevAddMember, DevLogin, DevSession, Reject, Status};
+use axum::routing::{delete, get, post, put};
+use folio_cloud_proto::wire::{self, ApiError, BatchPage, Reject, Status};
 use folio_cloud_proto::{Kind, Uuid};
 use serde::Deserialize;
 
 use crate::App;
+use crate::account as acct;
 use crate::db::Authed;
-use crate::hub::Fwd;
 
-pub struct HttpErr(StatusCode, ApiError);
+pub struct HttpErr(pub StatusCode, pub ApiError);
 
 impl IntoResponse for HttpErr {
     fn into_response(self) -> Response {
@@ -62,11 +61,11 @@ impl From<anyhow::Error> for HttpErr {
     }
 }
 
-fn plain(status: StatusCode, message: &str) -> HttpErr {
+pub(crate) fn plain(status: StatusCode, message: &str) -> HttpErr {
     HttpErr(status, ApiError { reject: None, message: message.into() })
 }
 
-fn cbor(bytes: Vec<u8>) -> Response {
+pub(crate) fn cbor(bytes: Vec<u8>) -> Response {
     ([(header::CONTENT_TYPE, "application/cbor")], bytes).into_response()
 }
 
@@ -74,20 +73,36 @@ fn octets(bytes: Vec<u8>) -> Response {
     ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
 }
 
-type Res = Result<Response, HttpErr>;
+pub(crate) type Res = Result<Response, HttpErr>;
 
 pub fn router(app: Arc<App>) -> Router {
     let limit = app.cfg.max_snapshot_bytes.max(app.cfg.max_blob_bytes) as usize + 64 * 1024;
     let mut r = Router::new()
         .route("/status", get(status))
         .route("/ws", get(ws))
-        .route("/notebooks", post(create_notebook).get(list_notebooks))
-        .route("/notebooks/{id}/roster", get(roster))
+        .route("/auth/email/start", post(acct::email_start))
+        .route("/auth/email/verify", post(acct::email_verify))
+        .route("/auth/logout", post(acct::logout))
+        .route("/opaque/register/start", post(acct::register_start))
+        .route("/opaque/register/finish", post(acct::register_finish))
+        .route("/opaque/login/start", post(acct::login_start))
+        .route("/opaque/login/finish", post(acct::login_finish))
+        .route("/account/setup", put(acct::account_setup))
+        .route("/account/keys", get(acct::account_keys))
+        .route("/account/reauth", post(acct::reauth))
+        .route("/account/slots", put(acct::put_account_slots))
+        .route("/account/devices", put(acct::put_device_list))
+        .route("/devices/{id}", delete(acct::revoke_device))
+        .route("/accounts/lookup", get(acct::lookup))
+        .route("/notebooks", post(acct::create_notebook).get(list_notebooks))
+        .route("/notebooks/{id}/roster", get(acct::get_roster).put(acct::put_roster))
+        .route("/notebooks/{id}/keys", get(acct::member_keys))
+        .route("/notebooks/{id}/slots", put(acct::put_member_slots))
         .route("/notebooks/{id}/batches", get(batches))
         .route("/notebooks/{id}/snapshots/{doc_key}", put(put_snapshot).get(get_snapshot))
         .route("/blobs/{notebook}/{blob}", put(put_blob).get(get_blob));
     if app.cfg.dev {
-        r = r.route("/dev/login", post(dev_login)).route("/dev/notebooks/{id}/members", post(dev_add_member));
+        r = r.route("/dev/last-code", get(acct::dev_last_code));
     }
     r.layer(DefaultBodyLimit::max(limit)).with_state(app)
 }
@@ -100,6 +115,15 @@ pub(crate) async fn auth(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, 
         .ok_or_else(|| plain(StatusCode::UNAUTHORIZED, "missing session"))?
         .to_string();
     app.db(move |db| db.session(&token)).await?.ok_or_else(|| plain(StatusCode::UNAUTHORIZED, "unknown or expired session"))
+}
+
+/// [`auth`] for routes that need the account's keys set up.
+async fn auth_ready(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
+    let who = auth(app, headers).await?;
+    if !who.ready {
+        return Err(plain(StatusCode::FORBIDDEN, "the account has no keys yet (finish the setup first)"));
+    }
+    Ok(who)
 }
 
 async fn status(State(app): State<Arc<App>>) -> Response {
@@ -120,39 +144,11 @@ async fn ws(State(app): State<Arc<App>>, up: WebSocketUpgrade) -> Response {
     up.max_message_size(max).max_frame_size(max).on_upgrade(move |socket| crate::ws::run(app, socket))
 }
 
-#[derive(Deserialize)]
-struct CreateNotebook {
-    id: Uuid,
-}
-
-async fn create_notebook(State(app): State<Arc<App>>, headers: HeaderMap, axum::Json(req): axum::Json<CreateNotebook>) -> Res {
-    let who = auth(&app, &headers).await?;
-    let ok = app.db(move |db| db.create_notebook(req.id, who.account)).await?;
-    if !ok {
-        return Err(plain(StatusCode::CONFLICT, "notebook id taken"));
-    }
-    folio_log::info("cloud: notebook registered", &[("notebook", folio_log::text(req.id.to_string()))]);
-    Ok(StatusCode::OK.into_response())
-}
-
 async fn list_notebooks(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
-    let who = auth(&app, &headers).await?;
+    let who = auth_ready(&app, &headers).await?;
     let v = app.db(move |db| db.notebooks_of(who.account)).await?;
     let out: Vec<serde_json::Value> = v.into_iter().map(|(id, role, head)| serde_json::json!({ "id": id, "role": role, "head": head })).collect();
     Ok(axum::Json(out).into_response())
-}
-
-async fn roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Res {
-    let who = auth(&app, &headers).await?;
-    let r = app
-        .db(move |db| {
-            if let Err(r) = crate::check_member(db, id, who.account) {
-                return Ok(Err(r));
-            }
-            Ok(Ok(db.roster(id)?))
-        })
-        .await??;
-    Ok(cbor(wire::encode(&r.ok_or(Reject::UnknownNotebook)?)))
 }
 
 #[derive(Deserialize)]
@@ -162,7 +158,7 @@ struct After {
 }
 
 async fn batches(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, Query(q): Query<After>) -> Res {
-    let who = auth(&app, &headers).await?;
+    let who = auth_ready(&app, &headers).await?;
     let after = q.after.unwrap_or(0);
     let limit = q.limit.unwrap_or(500).clamp(1, 2000);
     let page = app
@@ -188,7 +184,7 @@ fn doc_key_hex(k: &str) -> String {
 }
 
 async fn put_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, doc_key)): Path<(Uuid, String)>, body: Bytes) -> Res {
-    let who = auth(&app, &headers).await?;
+    let who = auth_ready(&app, &headers).await?;
     if !valid_doc_key(&doc_key) {
         return Err(plain(StatusCode::BAD_REQUEST, "invalid document key"));
     }
@@ -222,7 +218,7 @@ async fn put_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id,
 }
 
 async fn get_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, doc_key)): Path<(Uuid, String)>) -> Res {
-    let who = auth(&app, &headers).await?;
+    let who = auth_ready(&app, &headers).await?;
     let app2 = app.clone();
     let got = app
         .db(move |db| {
@@ -240,7 +236,7 @@ async fn get_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id,
 }
 
 async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blob)): Path<(Uuid, String)>, body: Bytes) -> Res {
-    let who = auth(&app, &headers).await?;
+    let who = auth_ready(&app, &headers).await?;
     if !folio_cloud_proto::keys::is_blob_id(&blob) {
         return Err(plain(StatusCode::BAD_REQUEST, "invalid blob id"));
     }
@@ -266,7 +262,7 @@ async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blo
 }
 
 async fn get_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blob)): Path<(Uuid, String)>) -> Res {
-    let who = auth(&app, &headers).await?;
+    let who = auth_ready(&app, &headers).await?;
     if !folio_cloud_proto::keys::is_blob_id(&blob) {
         return Err(plain(StatusCode::BAD_REQUEST, "invalid blob id"));
     }
@@ -286,63 +282,4 @@ async fn get_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blo
         Some(b) => Ok(octets(b)),
         None => Err(plain(StatusCode::NOT_FOUND, "no such attachment")),
     }
-}
-
-fn hex32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(s.get(i * 2..i * 2 + 2)?, 16).ok()?;
-    }
-    Some(out)
-}
-
-fn normalize_email(e: &str) -> Option<String> {
-    let e = e.trim().to_lowercase();
-    (e.len() <= 254 && e.contains('@') && !e.starts_with('@') && !e.ends_with('@')).then_some(e)
-}
-
-async fn dev_login(State(app): State<Arc<App>>, axum::Json(req): axum::Json<DevLogin>) -> Res {
-    let email = normalize_email(&req.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;
-    let key = hex32(&req.public_key).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid public key"))?;
-    let label: String = req.label.chars().take(64).collect();
-    let device = req.device;
-    let (session, account, notebooks) = app
-        .db(move |db| {
-            let (account, _) = db.account_for_email(&email)?;
-            if !db.register_device(account, device, &key, &label)? {
-                return Ok(Err(plain(StatusCode::CONFLICT, "device id belongs to another account or key")));
-            }
-            Ok(Ok((db.new_session(device)?, account, db.notebook_ids_of(account)?)))
-        })
-        .await??;
-    folio_log::info("cloud: dev login", &[("account", folio_log::text(account.to_string())), ("device", folio_log::text(device.to_string()))]);
-    // A new device of a member: its key goes into the roster of the account's notebooks.
-    for nb in notebooks {
-        app.hub.forward(nb, 0, Fwd::MemberChanged { notebook: nb });
-    }
-    Ok(axum::Json(DevSession { account, device, session }).into_response())
-}
-
-async fn dev_add_member(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, axum::Json(req): axum::Json<DevAddMember>) -> Res {
-    let who = auth(&app, &headers).await?;
-    let email = normalize_email(&req.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;
-    let role = req.role;
-    app.db(move |db| {
-        match crate::check_member(db, id, who.account) {
-            Err(r) => return Ok(Err(HttpErr::from(r))),
-            Ok(r) if r != wire::Role::Owner => return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner adds members"))),
-            Ok(_) => {}
-        }
-        let Some(account) = db.account_by_email(&email)? else { return Ok(Err(plain(StatusCode::NOT_FOUND, "no account with that email"))) };
-        if !db.set_member(id, account, role)? {
-            return Ok(Err(plain(StatusCode::BAD_REQUEST, "the owner's role does not change here")));
-        }
-        Ok(Ok(()))
-    })
-    .await??;
-    app.hub.forward(id, 0, Fwd::MemberChanged { notebook: id });
-    Ok(StatusCode::OK.into_response())
 }

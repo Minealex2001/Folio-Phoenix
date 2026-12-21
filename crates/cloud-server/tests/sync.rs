@@ -1,5 +1,5 @@
-//! Folio Cloud C2a end to end: the real `folio-cloud` binary on 127.0.0.1, devices made of a
-//! `folio-store` notebook and the `folio-sync` engine.
+//! Folio Cloud end to end: the real `folio-cloud` binary on 127.0.0.1, devices made of a real
+//! account, a `folio-store` notebook and the `folio-sync` engine, with the real notebook keys.
 
 mod common;
 
@@ -56,11 +56,9 @@ fn edit_cv(c: &Client, page: &str, f: impl FnOnce(&mut CanvasData)) {
 }
 
 /// A owns a published notebook with one page (a paragraph, a database, a canvas); B joins as editor.
-async fn two_devices(srv: &Server) -> (Client, Client, Uuid, folio_cloud_proto::NotebookKeys, [u8; 32], String) {
-    let mut a = Client::login(srv, "a@example.test", "a").await;
-    let mut b = Client::login(srv, "b@example.test", "b").await;
-    let nb = Uuid::new_v4();
-    let (keys, secret) = keys_for(nb);
+async fn two_devices(srv: &Server) -> (Client, Client, Uuid, String) {
+    let mut a = Client::signup(srv, "a@example.test", "a").await;
+    let mut b = Client::signup(srv, "b@example.test", "b").await;
     a.create_local();
     let page = a.edit(|s| {
         let page = s.create_page(None, "Shared").unwrap().id;
@@ -70,19 +68,19 @@ async fn two_devices(srv: &Server) -> (Client, Client, Uuid, folio_cloud_proto::
         s.insert_block(&page, Some("db"), None, &block("cv", "canvas", &sample_cv().encode())).unwrap();
         page
     });
-    a.publish(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+    let nb = a.publish().await;
     a.add_member(nb, &b, Role::Editor).await;
-    b.join(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+    b.join(nb).await;
     assert_eq!(text_of(&b, &page, "p1"), "hello world", "the joining device got the page from the snapshot");
-    a.start(nb, keys).await;
-    b.start(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
-    (a, b, nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1), secret, page)
+    a.start(nb).await;
+    b.start(nb).await;
+    (a, b, nb, page)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_and_offline_edits_converge() {
     let srv = Server::start(&[]);
-    let (a, b, nb, _keys, _secret, page) = two_devices(&srv).await;
+    let (a, b, nb, page) = two_devices(&srv).await;
     converge(&[&a, &b], nb, T).await;
 
     // Both edit at once: text, blocks, a database and a canvas, and B adds a page.
@@ -137,18 +135,17 @@ async fn concurrent_and_offline_edits_converge() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reader_receives_but_cannot_push() {
     let srv = Server::start(&[]);
-    let mut a = Client::login(&srv, "owner@example.test", "a").await;
-    let mut r = Client::login(&srv, "reader@example.test", "r").await;
-    let nb = Uuid::new_v4();
-    let (_, secret) = keys_for(nb);
-    let keys = || folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1);
+    let mut a = Client::signup(&srv, "owner@example.test", "a").await;
+    let mut r = Client::signup(&srv, "reader@example.test", "r").await;
     a.create_local();
     let page = a.edit(|s| s.create_page(None, "Read me").unwrap().id);
-    a.publish(nb, keys()).await;
+    let nb = a.publish().await;
     a.add_member(nb, &r, Role::Reader).await;
-    r.join(nb, keys()).await;
-    a.start(nb, keys()).await;
-    r.start(nb, keys()).await;
+    r.join(nb).await;
+    a.start(nb).await;
+    r.start(nb).await;
+    let k = notebook_keys(&r, nb, 1).await;
+    let keys = || k.clone();
     a.edit(|s| s.insert_block(&page, None, None, &block("x", "paragraph", "for everyone")).unwrap());
     converge(&[&a, &r], nb, T).await;
     assert_eq!(text_of(&r, &page, "x"), "for everyone");
@@ -184,7 +181,7 @@ async fn reader_receives_but_cannot_push() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn attachment_round_trips() {
     let srv = Server::start(&[]);
-    let (a, b, nb, _keys, _secret, page) = two_devices(&srv).await;
+    let (a, b, nb, page) = two_devices(&srv).await;
     converge(&[&a, &b], nb, T).await;
     // Content zstd cannot shrink (xorshift), so the sealed size shows the padding tier.
     let mut x = 0x2545_f491_4f6c_dd1du64;
@@ -236,7 +233,7 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn compaction_then_third_device_joins_and_late_device_resyncs() {
     let srv = Server::start(&["--snapshot-every", "5", "--retention-secs", "0", "--compact-every-secs", "1"]);
-    let (a, b, nb, _keys, secret, page) = two_devices(&srv).await;
+    let (a, b, nb, page) = two_devices(&srv).await;
     converge(&[&a, &b], nb, T).await;
 
     // B goes away; A writes enough batches for snapshots and compaction.
@@ -260,11 +257,11 @@ async fn compaction_then_third_device_joins_and_late_device_resyncs() {
     assert!(compacted > 1, "the server compacted old batches (compacted_upto = {compacted})");
 
     // A third device joins from the snapshot plus the batches after it.
-    let mut c = Client::login(&srv, "c@example.test", "c").await;
+    let mut c = Client::signup(&srv, "c@example.test", "c").await;
     a.add_member(nb, &c, Role::Editor).await;
-    c.join(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+    c.join(nb).await;
     assert_eq!(text_of(&c, &page, "p1"), "hello world 19");
-    c.start(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+    c.start(nb).await;
 
     // B comes back with a cursor older than the server's history: it takes the snapshot.
     b.engine().set_online(true);
@@ -293,7 +290,7 @@ async fn compaction_then_third_device_joins_and_late_device_resyncs() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn engine_restart_resumes_from_its_cursor() {
     let srv = Server::start(&[]);
-    let (a, mut b, nb, _keys, secret, page) = two_devices(&srv).await;
+    let (a, mut b, nb, page) = two_devices(&srv).await;
     converge(&[&a, &b], nb, T).await;
     b.engine.take().unwrap().stop().await;
     a.edit(|s| s.update_block_text(&page, "p1", "while b was closed").unwrap());
@@ -305,7 +302,7 @@ async fn engine_restart_resumes_from_its_cursor() {
     o.member = b.account.to_string();
     let reopened = folio_store::Store::open(b.store_path(), o).unwrap();
     b.store = Some(std::sync::Arc::new(std::sync::Mutex::new(reopened)));
-    b.start(nb, folio_cloud_proto::NotebookKeys::derive(&secret, nb, 1)).await;
+    b.start(nb).await;
     converge(&[&a, &b], nb, T).await;
     for c in [a, b] {
         c.engine.unwrap().stop().await;

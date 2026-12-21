@@ -6,10 +6,18 @@
 //!   changes are sealed with a fresh device counter and pushed. One batch is in flight at a time;
 //!   the outbox is marked sent only after the server's `ack` (a batch not acknowledged is pushed
 //!   again, sealed the same, after a reconnection: the server recognises the counter).
-//! - **Down.** Each batch is checked (device in the roster, may write, signature, counter above the
-//!   last one of that device, the envelope's sender is the device's account), opened and given to
-//!   `Store::crdt_import`, which checks the authors' roles, the clock and the conflicts. The cursor
-//!   (the last contiguous seq handled) is kept in the store's kv `local.sync.cursor`.
+//! - **Down.** Each batch is checked against the **signed** roster and device lists (the device is
+//!   in the signed list of an account that could write in the batch's key epoch, the batch's seq is
+//!   inside that epoch's window, the signature, the counter above the last one of that device, the
+//!   envelope's sender is the device's account), opened with that epoch's key and given to
+//!   `Store::crdt_import_with`, which checks the authors against the writers of that epoch, the
+//!   clock and the conflicts. The cursor (the last contiguous seq handled) is kept in the store's
+//!   kv `local.sync.cursor`.
+//! - **Keys.** The roster is verified with the owner pinned on first sight (kv `local.sync.owner`)
+//!   and each member's device list with that member's identity key (versions pinned in
+//!   `local.sync.devices.<account>`, so the server cannot roll them back). Each epoch's notebook key
+//!   comes from this account's envelope, opened with [`NotebookAccess`] and checked against the
+//!   roster's commitment; keys stay in memory.
 //! - **Snapshots.** On `need_snapshot`, a writer uploads the whole notebook sealed with the snapshot
 //!   key, covering up to its cursor. On `cursor_too_old` the device takes that snapshot and goes on
 //!   from there.
@@ -23,9 +31,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::seal::{self, Counters};
-use folio_cloud_proto::wire::{self, ClientMsg, Limits, Reject, Role, Roster, ServerMsg, Sub, WHOLE_NOTEBOOK};
+use std::collections::{HashMap, HashSet};
+
+use folio_cloud_proto::account::DeviceList;
+use folio_cloud_proto::crypto::X25519Pair;
+use folio_cloud_proto::roster::{self, OwnerPin, Recipient, Roster};
+use folio_cloud_proto::wire::{self, ClientMsg, Limits, Reject, Role, ServerMsg, Sub, WHOLE_NOTEBOOK};
 use folio_cloud_proto::{Kind, NotebookKeys, Uuid};
-use folio_store::{RosterEntry, Store};
+use folio_store::{ImportAuth, RosterEntry, Store};
 use sha2::Digest as _;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
@@ -36,17 +49,50 @@ pub(crate) const KV_NOTEBOOK: &str = "local.sync.notebook";
 const KV_CURSOR: &str = "local.sync.cursor";
 const KV_COUNTERS: &str = "local.sync.counters";
 const KV_BLOB_UP: &str = "local.sync.blob.";
+const KV_OWNER: &str = "local.sync.owner";
+const KV_DEVICES: &str = "local.sync.devices.";
 
 /// Largest content opened from a batch, a snapshot or an attachment.
 const MAX_BATCH_PLAIN: usize = 256 * 1024 * 1024;
 const MAX_SNAPSHOT_PLAIN: usize = 2 * 1024 * 1024 * 1024 - 1;
 const MAX_BLOB_PLAIN: usize = 512 * 1024 * 1024;
 
-/// A notebook to keep in sync: its id on the server, its keys and its store.
+/// What opens this account's envelopes of a notebook: the account identity's X25519 key (notebook
+/// without its own password) or the member key of that notebook (own password).
+#[derive(Clone)]
+pub struct NotebookAccess {
+    pub account: Uuid,
+    pub recipient: Arc<X25519Pair>,
+    pub kind: Recipient,
+    /// This account's identity signing key: if the roster says this account owns the notebook, the
+    /// owner's key must be this one (no first-sight trust needed).
+    pub identity_ed25519: [u8; 32],
+}
+
+impl std::fmt::Debug for NotebookAccess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NotebookAccess").field("account", &self.account).field("kind", &self.kind).finish_non_exhaustive()
+    }
+}
+
+/// A notebook to keep in sync: its id on the server, how to get its keys, and its store.
 pub struct NotebookSync {
     pub notebook: Uuid,
-    pub keys: NotebookKeys,
+    pub access: NotebookAccess,
     pub store: Arc<Mutex<Store>>,
+}
+
+/// The roster and device lists, verified.
+pub(crate) struct Verified {
+    pub roster: Roster,
+    /// Account → its verified devices (id → Ed25519 key).
+    devices: HashMap<Uuid, HashMap<Uuid, [u8; 32]>>,
+}
+
+impl Verified {
+    fn device(&self, device: &Uuid) -> Option<(Uuid, [u8; 32])> {
+        self.devices.iter().find_map(|(acc, ds)| ds.get(device).map(|k| (*acc, *k)))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -271,18 +317,24 @@ struct InFlight {
 pub(crate) enum Opened {
     /// One of this device's own batches (it already has the changes).
     Own,
-    Plain { device: Uuid, counter: u64, plain: Vec<u8> },
+    Plain { device: Uuid, counter: u64, epoch: u32, plain: Vec<u8> },
+}
+
+fn member_ids(s: HashSet<Uuid>) -> HashSet<String> {
+    s.into_iter().map(|a| a.to_string()).collect()
 }
 
 /// One notebook's sync state.
 pub(crate) struct Nb {
     pub id: Uuid,
-    pub keys: Arc<NotebookKeys>,
+    access: NotebookAccess,
+    /// Epoch → keys (only the epochs this account has an envelope for).
+    keyring: BTreeMap<u32, Arc<NotebookKeys>>,
     pub store: Arc<Mutex<Store>>,
     pub cursor: u64,
     seen: BTreeSet<u64>,
     counters: Counters,
-    roster: Option<Roster>,
+    pub(crate) verified: Option<Verified>,
     in_flight: Option<InFlight>,
     subscribed: bool,
     caught_up: bool,
@@ -310,17 +362,15 @@ impl Nb {
             None if fresh => {}
             None => bail!("this notebook was never published or joined"),
         }
-        if ns.keys.notebook != id {
-            bail!("the keys are for another notebook");
-        }
         Ok(Nb {
             id,
-            keys: Arc::new(ns.keys),
+            access: ns.access,
+            keyring: BTreeMap::new(),
             store: ns.store,
             cursor,
             seen: BTreeSet::new(),
             counters: Counters::decode(&counters),
-            roster: None,
+            verified: None,
             in_flight: None,
             subscribed: false,
             caught_up: false,
@@ -334,8 +384,15 @@ impl Nb {
         })
     }
 
+    /// The keys new batches are sealed with (the roster's current epoch), if this account has them.
+    pub(crate) fn current_keys(&self) -> Option<Arc<NotebookKeys>> {
+        let r = &self.verified.as_ref()?.roster;
+        self.keyring.get(&r.epoch()).cloned()
+    }
+
     fn may_write(&self, account: Uuid) -> bool {
-        self.roster.as_ref().and_then(|r| r.members.iter().find(|m| m.account == account)).is_some_and(|m| m.role.may_write())
+        let Some(v) = &self.verified else { return false };
+        v.roster.member(&account).and_then(|m| m.role_now(&v.roster)).is_some_and(Role::may_write) && self.current_keys().is_some()
     }
 
     pub(crate) async fn persist(&mut self) -> Result<()> {
@@ -364,25 +421,80 @@ impl Nb {
         self.dirty = true;
     }
 
-    /// Fetch the roster and make the store's members list follow it.
+    /// Fetch the roster, the device lists and this account's envelopes; verify them; make the
+    /// store's members list follow the roster.
     pub(crate) async fn refresh_roster<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
-        let r = ctx.t.roster(self.id).await?;
-        let entries: Vec<RosterEntry> = r.members.iter().map(|m| RosterEntry { member: m.account.to_string(), role: store_role(m.role) }).collect();
-        let me = ctx.account.to_string();
+        let bundle = ctx.t.roster(self.id).await?;
+        let (id, me) = (self.id, self.access.account);
+        let pinned: Option<OwnerPin> = blocking(&self.store, |s| Ok(s.kv_get(KV_OWNER)?.and_then(|v| serde_json::from_slice(&v).ok()))).await?;
+        let handovers: Vec<Vec<u8>> = bundle.handovers.iter().map(|h| h.to_vec()).collect();
+        let (r, pin) = Roster::verify(&bundle.roster, id, pinned.as_ref(), &handovers).map_err(|e| anyhow!("{e}"))?;
+        if r.owner == me && pin.ed25519 != self.access.identity_ed25519 {
+            bail!("the roster claims this account owns the notebook with another identity key");
+        }
+        if r.member(&me).is_some_and(|m| m.identity.ed25519 != self.access.identity_ed25519) {
+            bail!("the roster lists this account with another identity key");
+        }
+        // Device lists, each signed by its account's identity, never older than one seen.
+        let accounts: Vec<Uuid> = r.members.iter().map(|m| m.account).collect();
+        let seen: HashMap<Uuid, u64> = blocking(&self.store, move |s| {
+            let mut m = HashMap::new();
+            for a in accounts {
+                if let Some(v) = s.kv_get(&format!("{KV_DEVICES}{a}"))?.and_then(|v| String::from_utf8(v).ok()).and_then(|v| v.parse().ok()) {
+                    m.insert(a, v);
+                }
+            }
+            Ok(m)
+        })
+        .await?;
+        let mut devices = HashMap::new();
+        let mut versions = Vec::new();
+        for m in &r.members {
+            let Some(sd) = bundle.devices.iter().find(|d| d.account == m.account) else { continue };
+            let list = DeviceList::verify(&sd.signed, m.account, &m.identity.ed25519).map_err(|e| anyhow!("device list of {}: {e}", m.account))?;
+            if let Some(v) = seen.get(&m.account) {
+                if list.version < *v {
+                    bail!("device list of {} rolled back (version {} after {v})", m.account, list.version);
+                }
+            }
+            versions.push((m.account, list.version));
+            devices.insert(m.account, list.devices.iter().map(|d| (d.id, d.ed25519)).collect::<HashMap<_, _>>());
+        }
+        // Keys this account does not hold yet: the epochs it was a member in and, for a member added
+        // later, the earlier ones the owner sealed to it (the history).
+        let want: Vec<u32> = if r.member(&me).is_some() { r.epochs.iter().map(|e| e.epoch).filter(|e| !self.keyring.contains_key(e)).collect() } else { Vec::new() };
+        if !want.is_empty() {
+            let mk = ctx.t.member_keys(id).await?;
+            for env in mk.envelopes.iter().filter(|e| want.contains(&e.epoch)) {
+                let check = r.epoch_info(env.epoch).context("envelope of an unknown epoch")?.key_check;
+                let nk = roster::open_envelope(&env.sealed, &self.access.recipient, id, env.epoch, me, self.access.kind, &check).map_err(|e| anyhow!("envelope of epoch {}: {e}", env.epoch))?;
+                self.keyring.insert(env.epoch, Arc::new(nk.keys(id, env.epoch)));
+            }
+        }
+        let entries: Vec<RosterEntry> = r.current_members().filter_map(|m| Some(RosterEntry { member: m.account.to_string(), role: store_role(m.role_now(&r)?) })).collect();
+        let me_s = me.to_string();
+        let pin_json = serde_json::to_vec(&pin)?;
         let member = blocking(&self.store, move |s| {
-            s.sync_apply_roster(&me, &entries)?;
+            s.kv_set(KV_OWNER, &pin_json)?;
+            for (a, v) in versions {
+                s.kv_set(&format!("{KV_DEVICES}{a}"), v.to_string().as_bytes())?;
+            }
+            if entries.iter().any(|e| e.member == me_s) {
+                s.sync_apply_roster(&me_s, &entries)?;
+            }
             Ok(s.actor().member)
         })
         .await?;
-        if member != ctx.account.to_string() {
+        if member != me.to_string() && r.member(&me).and_then(|m| m.role_now(&r)).is_some() {
             bail!("the notebook store writes as another member; open it as the account");
         }
-        self.roster = Some(r);
+        self.verified = Some(Verified { roster: r, devices });
         Ok(())
     }
 
-    /// Check a sealed object against the roster and open it.
-    pub(crate) async fn check_and_open<T: Transport>(&mut self, ctx: &Ctx<'_, T>, sealed: &[u8], kind: Kind, max: usize) -> Result<Opened, String> {
+    /// Check a sealed object against the signed roster and device lists, and open it. `seq`: where a
+    /// batch is stored (its epoch's window is checked).
+    pub(crate) async fn check_and_open<T: Transport>(&mut self, ctx: &Ctx<'_, T>, sealed: &[u8], kind: Kind, seq: Option<u64>, max: usize) -> Result<Opened, String> {
         let p = seal::parse(sealed).map_err(|e| e.to_string())?;
         let h = p.header.clone();
         if h.kind != kind || h.notebook != self.id {
@@ -391,21 +503,35 @@ impl Nb {
         if kind == Kind::Batch && h.device == ctx.device.id() {
             return Ok(Opened::Own);
         }
-        let known = |r: &Option<Roster>| r.as_ref().and_then(|r| r.device(&h.device).map(|(m, k)| (m.account, m.role, k)));
-        let mut who = known(&self.roster);
-        if who.is_none() {
-            // A device added since the roster was fetched.
+        // A device or an epoch added since the roster was fetched: fetch it again. (An epoch the roster
+        // already lists without a key for this account will not get one by fetching again.)
+        let stale = |nb: &Nb| match &nb.verified {
+            None => true,
+            Some(v) => v.device(&h.device).is_none() || (!nb.keyring.contains_key(&h.epoch) && h.epoch > v.roster.epoch()),
+        };
+        if stale(self) {
             if let Err(e) = self.refresh_roster(ctx).await {
                 return Err(format!("roster unavailable: {e}"));
             }
-            who = known(&self.roster);
         }
-        let Some((account, role, key)) = who else { return Err("sealed by a device that is not a member's".into()) };
-        if !role.may_write() && kind != Kind::Attachment {
-            return Err("sealed by a member who may only read".into());
+        let v = self.verified.as_ref().ok_or("no verified roster")?;
+        let Some((account, key)) = v.device(&h.device) else { return Err("sealed by a device that is not in a member's signed device list".into()) };
+        let r = &v.roster;
+        let role = r.member(&account).and_then(|m| m.role_at(h.epoch));
+        match kind {
+            Kind::Attachment if role.is_none() => return Err("sealed by an account that was not a member in that epoch".into()),
+            Kind::Attachment => {}
+            _ if !role.is_some_and(Role::may_write) => return Err("sealed by an account that could not write in that epoch".into()),
+            _ => {}
         }
+        if let Some(seq) = seq {
+            if !r.in_window(h.epoch, seq) {
+                return Err(format!("a batch of epoch {} stored after that epoch ended", h.epoch));
+            }
+        }
+        let keys = self.keyring.get(&h.epoch).cloned().ok_or_else(|| format!("no key for epoch {}", h.epoch))?;
         p.verify(&key).map_err(|e| e.to_string())?;
-        let plain = p.open(&self.keys, max).map_err(|e| e.to_string())?;
+        let plain = p.open(&keys, max).map_err(|e| e.to_string())?;
         if kind != Kind::Attachment {
             match folio_store::crdt_envelope_sender(&plain) {
                 Ok((member, _)) if member == account.to_string() => {}
@@ -413,7 +539,7 @@ impl Nb {
                 Err(e) => return Err(format!("changes do not parse: {e}")),
             }
         }
-        Ok(Opened::Plain { device: h.device, counter: h.counter, plain })
+        Ok(Opened::Plain { device: h.device, counter: h.counter, epoch: h.epoch, plain })
     }
 
     /// Handle batch `seq`: verify, open, import (or refuse), and advance the cursor. An `Err` is a
@@ -422,13 +548,14 @@ impl Nb {
         if seq <= self.cursor || self.seen.contains(&seq) {
             return Ok(());
         }
-        match self.check_and_open(ctx, &sealed, Kind::Batch, MAX_BATCH_PLAIN).await {
+        match self.check_and_open(ctx, &sealed, Kind::Batch, Some(seq), MAX_BATCH_PLAIN).await {
             Ok(Opened::Own) => {}
-            Ok(Opened::Plain { device, counter, plain }) => match self.counters.check(device, counter) {
+            Ok(Opened::Plain { device, counter, epoch, plain }) => match self.counters.check(device, counter) {
                 Err(r) => folio_log::warn("sync: batch refused", &[("seq", (seq as i64).into()), ("reason", folio_log::text(r.to_string()))]),
                 Ok(()) => {
                     let n = plain.len();
-                    let rep = blocking(&self.store, move |s| s.crdt_import(&plain)).await?;
+                    let writers = member_ids(self.verified.as_ref().map(|v| v.roster.writers_at(epoch)).unwrap_or_default());
+                    let rep = blocking(&self.store, move |s| s.crdt_import_with(&plain, ImportAuth::Writers(&writers))).await?;
                     if !rep.rejected.is_empty() {
                         folio_log::warn("sync: documents refused by the store", &[("seq", (seq as i64).into()), ("docs", rep.rejected.len().into())]);
                     }
@@ -453,10 +580,11 @@ impl Nb {
     pub(crate) async fn resync_from_snapshot<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<bool> {
         let Some(sealed) = ctx.t.get_snapshot(self.id, WHOLE_NOTEBOOK).await? else { return Ok(false) };
         let upto = seal::parse(&sealed).map_err(|e| anyhow!("snapshot: {e}"))?.header.counter;
-        match self.check_and_open(ctx, &sealed, Kind::Snapshot, MAX_SNAPSHOT_PLAIN).await {
-            Ok(Opened::Plain { plain, .. }) => {
+        match self.check_and_open(ctx, &sealed, Kind::Snapshot, None, MAX_SNAPSHOT_PLAIN).await {
+            Ok(Opened::Plain { plain, epoch, .. }) => {
+                let writers = member_ids(self.verified.as_ref().map(|v| v.roster.writers_up_to(epoch)).unwrap_or_default());
                 let (rep, mut pages) = blocking(&self.store, move |s| {
-                    let rep = s.crdt_import(&plain)?;
+                    let rep = s.crdt_import_with(&plain, ImportAuth::Writers(&writers))?;
                     let all: BTreeSet<String> = s.page_tree()?.into_iter().map(|e| e.meta.id).collect();
                     Ok((rep, all))
                 })
@@ -482,10 +610,11 @@ impl Nb {
     }
 
     /// Seal and upload a whole-notebook snapshot covering up to the cursor.
-    async fn upload_snapshot<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
+    pub(crate) async fn upload_snapshot<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
         let upto = self.cursor;
+        let keys = self.current_keys().context("no key for the current epoch")?;
         let (env, _) = blocking(&self.store, |s| s.sync_snapshot()).await?;
-        let sealed = seal_blocking(Kind::Snapshot, self.keys.clone(), ctx.device.clone(), upto, WHOLE_NOTEBOOK.as_bytes().to_vec(), env).await?;
+        let sealed = seal_blocking(Kind::Snapshot, keys, ctx.device.clone(), upto, WHOLE_NOTEBOOK.as_bytes().to_vec(), env).await?;
         let n = sealed.len();
         match ctx.t.put_snapshot(self.id, WHOLE_NOTEBOOK, sealed).await {
             Ok(()) => folio_log::info("sync: snapshot uploaded", &[("notebook", folio_log::text(self.id.to_string())), ("upto", (upto as i64).into()), ("bytes", n.into())]),
@@ -507,6 +636,7 @@ impl Nb {
             Ok(v)
         })
         .await?;
+        let Some(keys) = self.current_keys() else { return Ok(()) };
         for h in todo {
             let Some(sha) = sha256_of_hex(&h) else { continue };
             let h2 = h.clone();
@@ -516,8 +646,8 @@ impl Nb {
                 Ok(encode_attachment(info.original_name.as_deref(), &info.mime, &bytes))
             })
             .await?;
-            let blob = self.keys.blob_id(&sha);
-            let sealed = seal_blocking(Kind::Attachment, self.keys.clone(), ctx.device.clone(), 0, blob.as_bytes().to_vec(), plain).await?;
+            let blob = keys.blob_id(&sha);
+            let sealed = seal_blocking(Kind::Attachment, keys.clone(), ctx.device.clone(), 0, blob.as_bytes().to_vec(), plain).await?;
             let n = sealed.len();
             ctx.t.put_blob(self.id, &blob, sealed).await?;
             let key = format!("{KV_BLOB_UP}{h}");
@@ -542,12 +672,20 @@ impl Nb {
         let mut still = false;
         for h in missing {
             let Some(sha) = sha256_of_hex(&h) else { continue };
-            let blob = self.keys.blob_id(&sha);
-            let Some(sealed) = ctx.t.get_blob(self.id, &blob).await? else {
+            // Uploaded under the key of some epoch: newest first.
+            let ids: Vec<String> = self.keyring.values().rev().map(|k| k.blob_id(&sha)).collect();
+            let mut found = None;
+            for blob in ids {
+                if let Some(b) = ctx.t.get_blob(self.id, &blob).await? {
+                    found = Some(b);
+                    break;
+                }
+            }
+            let Some(sealed) = found else {
                 still = true;
                 continue;
             };
-            let plain = match self.check_and_open(ctx, &sealed, Kind::Attachment, MAX_BLOB_PLAIN).await {
+            let plain = match self.check_and_open(ctx, &sealed, Kind::Attachment, None, MAX_BLOB_PLAIN).await {
                 Ok(Opened::Plain { plain, .. }) => plain,
                 Ok(Opened::Own) => continue,
                 Err(reason) => {
@@ -611,8 +749,9 @@ impl Nb {
         self.upload_attachments(ctx).await?;
         let max = ctx.cfg.max_change_bytes.min((limits.max_batch_bytes / 2) as usize).max(1);
         let Some(b) = blocking(&self.store, move |s| s.sync_outbox_batch(max)).await? else { return Ok(()) };
+        let Some(keys) = self.current_keys() else { return Ok(()) };
         let counter = ctx.device.next_counter()?;
-        let sealed = seal_blocking(Kind::Batch, self.keys.clone(), ctx.device.clone(), counter, Vec::new(), b.envelope).await?;
+        let sealed = seal_blocking(Kind::Batch, keys, ctx.device.clone(), counter, Vec::new(), b.envelope).await?;
         if sealed.len() as u64 > limits.max_batch_bytes {
             self.error = Some(format!("a change of {} bytes is larger than the server's batch limit", sealed.len()));
             self.blocked_until = Some(Instant::now() + Duration::from_secs(60));
@@ -854,6 +993,15 @@ impl<T: Transport> Core<T> {
                             self.device.skip_past(*last)?;
                             nb.in_flight = None;
                         }
+                        Reject::WrongEpoch { .. } => {
+                            // The keys moved on: the changes stay in the outbox and go out again
+                            // sealed with the new epoch's key.
+                            nb.in_flight = None;
+                            if let Err(e) = nb.refresh_roster(&ctx).await {
+                                nb.error = Some(format!("roster: {e}"));
+                                nb.blocked_until = Some(now + Duration::from_secs(5));
+                            }
+                        }
                         _ => {
                             nb.error = Some(reason.to_string());
                             nb.blocked_until = Some(now + Duration::from_secs(30));
@@ -893,7 +1041,7 @@ impl<T: Transport> Core<T> {
                     }
                 }
             }
-            ServerMsg::MemberChanged { notebook } => {
+            ServerMsg::MemberChanged { notebook } | ServerMsg::KeysChanged { notebook, .. } => {
                 if let Some(i) = find(&mut self.nbs, notebook) {
                     if let Err(e) = self.nbs[i].refresh_roster(&ctx).await {
                         self.nbs[i].error = Some(format!("roster: {e}"));
@@ -912,7 +1060,7 @@ impl<T: Transport> Core<T> {
                 let _ = tx.send(ClientMsg::Pong { nonce }).await;
             }
             ServerMsg::Error { code, message } => bail!("server error {code:?}: {message}"),
-            ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } | ServerMsg::Presence { .. } | ServerMsg::KeysChanged { .. } => {}
+            ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } | ServerMsg::Presence { .. } => {}
         }
         Ok(())
     }
@@ -949,8 +1097,15 @@ mod tests {
     use super::*;
     use crate::device::FileKeyStore;
     use crate::transport::MemoryHub;
-    use folio_cloud_proto::wire::{RosterDevice, RosterMember};
+    use folio_cloud_proto::account::{DeviceList, Identity, ListedDevice};
+    use folio_cloud_proto::api::{CreateNotebook, EnvelopePut, PutRoster};
+    use folio_cloud_proto::roster::NotebookKey;
     use folio_store::{StoreOptions, Synchronous};
+
+    fn access(account: Uuid, id: &Identity) -> NotebookAccess {
+        let x = X25519Pair::from_secret(id.x25519.secret()).unwrap();
+        NotebookAccess { account, recipient: Arc::new(x), kind: Recipient::Identity, identity_ed25519: id.ed25519.public() }
+    }
 
     fn device(dir: &std::path::Path) -> Arc<Device> {
         Arc::new(Device::load_or_create(Box::new(FileKeyStore::in_data_dir(dir))).unwrap())
@@ -975,24 +1130,34 @@ mod tests {
         let (da, db) = (device(&dir.path().join("a")), device(&dir.path().join("b")));
         let (acc_a, acc_b, nb) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let hub = MemoryHub::new();
-        let member = |account, role, d: &Arc<Device>| RosterMember { account, role, devices: vec![RosterDevice { id: d.id(), public_key: d.public_key().to_vec() }] };
-        hub.set_roster(Roster { notebook: nb, epoch: 1, members: vec![member(acc_a, Role::Owner, &da), member(acc_b, Role::Editor, &db)] });
-        let secret = NotebookKeys::random_secret();
-        let keys = || NotebookKeys::derive(&secret, nb, 1);
+        let (ida, idb) = (Identity::generate(), Identity::generate());
+        let list = |account, id: &Identity, d: &Arc<Device>| DeviceList { account, version: 1, devices: vec![ListedDevice { id: d.id(), ed25519: d.public_key(), added_ms: 0 }] }.sign(&id.ed25519);
+        hub.set_device_list(acc_a, list(acc_a, &ida, &da));
+        hub.set_device_list(acc_b, list(acc_b, &idb, &db));
+        // The owner's first roster, then B added as an editor in epoch 1.
+        let nk = NotebookKey::generate();
+        let r1 = Roster::new(nb, acc_a, ida.public(), None, &nk);
+        let env = |r: &Roster| roster::envelopes_for(r, &nk, 1).unwrap().into_iter().map(|(account, sealed)| EnvelopePut { account, epoch: 1, sealed }).collect::<Vec<_>>();
+        let create = CreateNotebook { notebook: nb, roster: r1.sign(acc_a, &ida.ed25519), envelopes: env(&r1), slots: Vec::new() };
+        let mut r2 = r1.next();
+        r2.set_role(acc_b, idb.public(), None, Some(Role::Editor));
+        let add_b = PutRoster { roster: r2.sign(acc_a, &ida.ed25519), envelopes: env(&r2).into_iter().filter(|e| e.account == acc_b).collect() };
+        let (xa, xb) = (access(acc_a, &ida), access(acc_b, &idb));
         let opts = |d: &Arc<Device>| StoreOptions { synchronous: Synchronous::Off, device: Some(d.id().to_string()), ..Default::default() };
 
         let sa = Arc::new(Mutex::new(Store::create(dir.path().join("a.db"), opts(&da)).unwrap()));
         let page = sa.lock().unwrap().create_page(None, "P").unwrap().id;
         let (ta, tb) = (hub.transport(acc_a), hub.transport(acc_b));
-        crate::bootstrap::publish(&ta, &da, &cfg(acc_a), NotebookSync { notebook: nb, keys: keys(), store: sa.clone() }).await.unwrap();
-        let sb = crate::bootstrap::join(&tb, &db, &cfg(acc_b), nb, keys(), &dir.path().join("b.db"), opts(&db)).await.unwrap();
+        crate::bootstrap::publish(&ta, &da, &cfg(acc_a), NotebookSync { notebook: nb, access: xa.clone(), store: sa.clone() }, create).await.unwrap();
+        ta.put_roster(nb, add_b).await.unwrap();
+        let sb = crate::bootstrap::join(&tb, &db, &cfg(acc_b), nb, xb.clone(), &dir.path().join("b.db"), opts(&db)).await.unwrap();
         assert_eq!(sb.lock().unwrap().page_tree().unwrap().len(), 1);
 
         let ea = Engine::start(ta, da.clone(), cfg(acc_a));
         let eb = Engine::start(tb, db.clone(), cfg(acc_b));
         let mut events_b = eb.events();
-        ea.attach(NotebookSync { notebook: nb, keys: keys(), store: sa.clone() }).await.unwrap();
-        eb.attach(NotebookSync { notebook: nb, keys: keys(), store: sb.clone() }).await.unwrap();
+        ea.attach(NotebookSync { notebook: nb, access: xa, store: sa.clone() }).await.unwrap();
+        eb.attach(NotebookSync { notebook: nb, access: xb, store: sb.clone() }).await.unwrap();
         let b0 = format!("{page}_b0");
         sa.lock().unwrap().update_block_text(&page, &b0, "from a").unwrap();
         ea.nudge();

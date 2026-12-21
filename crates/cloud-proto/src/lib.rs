@@ -12,11 +12,26 @@
 //! - [`seal`]: the sealed object (header, XChaCha20-Poly1305 body, Ed25519 signature), padding tiers.
 //! - [`keys`]: the notebook keys of an epoch, derived with HKDF from one notebook secret, and
 //!   attachment ids.
+//! - [`crypto`]: HKDF labels, key wrapping, HPKE (RFC 9180), signatures with a context.
+//! - [`opaque`]: OPAQUE (RFC 9807) for the account's and notebooks' passwords.
+//! - [`recovery`]: printable recovery keys (same format as the local notebooks').
+//! - [`account`]: account key, slots, identity, signed device list.
+//! - [`roster`]: notebook keys per epoch, envelopes, member keys, signed roster.
+//! - [`api`]: HTTP bodies of the account and key routes.
+//!
+//! Formats and labels: docs/FOLIO_CLOUD_CRIPTO.md.
 //!
 //! What the server can do with this crate: parse a header and check a signature (it holds device
-//! public keys only). What it cannot: open a body (it never holds a [`keys::NotebookKeys`]).
+//! public keys only). What it cannot: open a body (it never holds a [`keys::NotebookKeys`], an account key or
+//! a private identity key; slots and envelopes it stores are sealed to keys it does not have).
 
+pub mod account;
+pub mod api;
+pub mod crypto;
 pub mod keys;
+pub mod opaque;
+pub mod recovery;
+pub mod roster;
 pub mod seal;
 pub mod wire;
 

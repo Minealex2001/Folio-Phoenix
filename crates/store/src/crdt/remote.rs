@@ -161,6 +161,15 @@ impl Envelope {
 
 /// The member and device that sent an envelope (bytes of [`Store::crdt_export`]), without
 /// importing it: the sync engine checks them against the device that signed the batch.
+/// Who may have written the changes being imported.
+#[derive(Clone, Copy, Debug)]
+pub enum ImportAuth<'a> {
+    /// Members whose role in this notebook lets them edit today.
+    CurrentRoles,
+    /// Exactly these members (ids as in the `members` table: account ids once synced).
+    Writers(&'a std::collections::HashSet<String>),
+}
+
 pub fn crdt_envelope_sender(bytes: &[u8]) -> Result<(String, String)> {
     let e = Envelope::decode(bytes)?;
     Ok((e.member, e.device))
@@ -646,6 +655,14 @@ impl Store {
     /// may not edit are refused.
     pub fn crdt_import(&mut self, bytes: &[u8]) -> Result<CrdtImportReport> {
         self.require(Action::Read)?;
+        self.crdt_import_with(bytes, ImportAuth::CurrentRoles)
+    }
+
+    /// [`Store::crdt_import`] with the writers decided by the caller: the sync engine passes the
+    /// accounts that could write in the batch's key epoch (from the signed roster), so a member
+    /// removed later keeps the changes it made while it could write, and nothing after.
+    pub fn crdt_import_with(&mut self, bytes: &[u8], auth: ImportAuth<'_>) -> Result<CrdtImportReport> {
+        self.require(Action::Read)?;
         let t0 = std::time::Instant::now();
         let env = Envelope::decode(bytes)?;
         let mut rep = CrdtImportReport::default();
@@ -679,7 +696,10 @@ impl Store {
                     None => return Ok(false),
                 },
             };
-            Ok(matches!(crate::members::role_of(conn, &member)?, Some(Role::Owner | Role::Editor)))
+            Ok(match auth {
+                ImportAuth::CurrentRoles => matches!(crate::members::role_of(conn, &member)?, Some(Role::Owner | Role::Editor)),
+                ImportAuth::Writers(w) => w.contains(&member),
+            })
         };
         let mut docs: Vec<&(String, Vec<u8>)> = env.docs.iter().collect();
         docs.sort_by_key(|(id, _)| (id != nb::DOC, id.clone()));

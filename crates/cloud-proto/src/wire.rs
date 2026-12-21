@@ -14,8 +14,7 @@
 //! answers a `hello` of another major with [`ErrorCode::UnsupportedVersion`] and closes. `minor`
 //! (in `hello` and `welcome`) grows with compatible additions.
 //!
-//! JSON is used only for the few small control requests of the HTTP API (dev login, creating a
-//! notebook, errors), so they can be tried with `curl`.
+//! JSON is used only for errors and the development routes, so they can be tried with `curl`.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -87,7 +86,7 @@ pub enum ServerMsg {
         #[serde(with = "serde_bytes")]
         sealed: Vec<u8>,
     },
-    /// The notebook's keys moved to a new epoch (C3/C7). Typed now, not sent yet.
+    /// The notebook's keys moved to a new epoch: fetch the roster and the envelopes again.
     KeysChanged { notebook: Uuid, epoch: u32 },
     /// The roster changed (a member or a device was added or removed): fetch it again.
     MemberChanged { notebook: Uuid },
@@ -192,38 +191,6 @@ impl Role {
     }
 }
 
-/// The members of a notebook and their devices' public keys (`GET /notebooks/{id}/roster`). In C2
-/// the client trusts the server for it; C3 signs it with the accounts' identity keys (6.5).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Roster {
-    pub notebook: Uuid,
-    pub epoch: u32,
-    pub members: Vec<RosterMember>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RosterMember {
-    pub account: Uuid,
-    pub role: Role,
-    pub devices: Vec<RosterDevice>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RosterDevice {
-    pub id: Uuid,
-    #[serde(with = "serde_bytes")]
-    pub public_key: Vec<u8>,
-}
-
-impl Roster {
-    /// The member a device belongs to, with the device's key.
-    pub fn device(&self, device: &Uuid) -> Option<(&RosterMember, [u8; 32])> {
-        self.members.iter().find_map(|m| {
-            m.devices.iter().find(|d| d.id == *device).and_then(|d| Some((m, d.public_key.as_slice().try_into().ok()?)))
-        })
-    }
-}
-
 /// One stored batch (`GET /notebooks/{id}/batches?after=N`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredBatch {
@@ -239,31 +206,6 @@ pub struct BatchPage {
     pub head: u64,
     /// Batches up to this seq were deleted after a snapshot (0: none).
     pub compacted_upto: u64,
-}
-
-/// `POST /dev/login` (only on a server started with `--dev`): an account from an email, with no
-/// passkey and no code, and a session for this device.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DevLogin {
-    pub email: String,
-    pub device: Uuid,
-    pub label: String,
-    /// Hex of the device's Ed25519 public key.
-    pub public_key: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DevSession {
-    pub account: Uuid,
-    pub device: Uuid,
-    pub session: String,
-}
-
-/// `POST /dev/notebooks/{id}/members` (only with `--dev`, owner only): add an account by email.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DevAddMember {
-    pub email: String,
-    pub role: Role,
 }
 
 /// The JSON body of an HTTP error.

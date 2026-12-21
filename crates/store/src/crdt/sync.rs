@@ -182,8 +182,8 @@ impl Store {
         Ok((env, max_seq))
     }
 
-    /// Make the members table say what the server's roster says (C2: the server is trusted for it;
-    /// C3 checks the owner's signature first). `me`: this device's account. Returns whether anything
+    /// Make the members table say what the notebook's roster says (the sync engine checks the owner's
+    /// signature first, `folio_cloud_proto::roster`). `me`: this device's account. Returns whether anything
     /// changed. A roster without exactly one owner is refused.
     pub fn sync_apply_roster(&mut self, me: &str, roster: &[RosterEntry]) -> Result<bool> {
         self.require(Action::LocalDevice)?;

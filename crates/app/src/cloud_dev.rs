@@ -1,13 +1,17 @@
-//! Folio Cloud C2b: two Folio windows (two data folders, one dev account) keep a notebook in sync
-//! through a local `folio-cloud --dev`. **Development only**: everything here is off unless a debug
-//! build finds `FOLIO_SYNC_DEV`; a release build never reads the variables. No UI (the sync
-//! indicator is C3). How to try it: `docs/FOLIO_CLOUD_DESARROLLO.md`, «C2b».
+//! Folio Cloud in development: two Folio windows (two data folders, one account) keep a notebook in
+//! sync through a local `folio-cloud --dev`, with the real account system and keys (C3a).
+//! **Development only**: everything here is off unless a debug build finds `FOLIO_SYNC_DEV`; a
+//! release build never reads the variables. No UI (sign-in screens and the sync indicator are
+//! C3b). How to try it: `docs/FOLIO_CLOUD_DESARROLLO.md`.
 //!
 //! - `FOLIO_SYNC_DEV=<http://host:port>` turns it on; `FOLIO_SYNC_EMAIL` (default `dev@folio.test`)
-//!   is the dev account; `FOLIO_SYNC_SECRET` (default `folio-dev`) the passphrase the notebook keys
-//!   come from (**insecure stand-in for C3's key distribution**, see `folio_sync::dev`);
-//!   `FOLIO_SYNC_JOIN=<cloud notebook id>` makes this window build that notebook from the server
-//!   into a new local notebook at start (or open the one already built).
+//!   is the account; `FOLIO_SYNC_PASSWORD` its encryption password (**required**, no default: without
+//!   it sync stays off and the log says why). The first window creates the account; the others sign
+//!   in with the same address and password. The sign-in code is read from the dev server
+//!   (`folio_sync::dev`); the account key and session go to the system keychain (a file with
+//!   `FOLIO_TEST_NO_KEYRING`). `FOLIO_SYNC_JOIN=<cloud notebook id>` makes this window build that
+//!   notebook from the server into a new local notebook at start (or open the one already built).
+//! - Only notebooks without their own cloud password are published here.
 //! - Opening a notebook (on the background executor, before its reader and writer exist): a notebook
 //!   not yet in the cloud is published with a new id, written to the log and to
 //!   `<data>/cloud/last-published.txt` for the other window's `FOLIO_SYNC_JOIN`. Doing it before
@@ -32,8 +36,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result};
 use folio_cloud_proto::Uuid;
 use folio_store::{Store, StoreOptions, Synchronous};
-use folio_sync::dev::{self, DevAccount};
+use folio_sync::account::linked_notebook;
+use folio_sync::dev::DevAccount;
 use folio_sync::{Engine, SyncEvent};
+use zeroize::Zeroizing;
 use gpui::prelude::*;
 use gpui::{AsyncApp, Context, WeakEntity};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
@@ -47,10 +53,13 @@ const COALESCE: Duration = Duration::from_millis(300);
 /// The open page is not reloaded until it has been still this long.
 const IDLE: Duration = Duration::from_secs(1);
 
+/// The account used when `FOLIO_SYNC_EMAIL` is not set (an address, not a secret).
+const DEFAULT_EMAIL: &str = "dev@folio.test";
+
 struct Config {
     base: String,
     email: String,
-    passphrase: String,
+    password: Zeroizing<String>,
     join: Option<Uuid>,
 }
 
@@ -74,13 +83,16 @@ fn read_config() -> Option<Config> {
         },
         None => None,
     };
-    let cfg = Config {
-        base,
-        email: var("FOLIO_SYNC_EMAIL").unwrap_or_else(|| dev::DEFAULT_EMAIL.into()),
-        passphrase: var("FOLIO_SYNC_SECRET").unwrap_or_else(|| dev::DEFAULT_PASSPHRASE.into()),
-        join,
+    // Not trimmed: a password is taken as typed.
+    let Some(password) = std::env::var("FOLIO_SYNC_PASSWORD").ok().filter(|p| !p.is_empty()).map(Zeroizing::new) else {
+        crate::diag::error("sync: FOLIO_SYNC_DEV is set but FOLIO_SYNC_PASSWORD is not; development sync stays off", &[]);
+        return None;
     };
-    crate::diag::warn("sync: development sync on (insecure dev keys; never in a release build)", &[("join", cfg.join.is_some().into())]);
+    if std::env::var_os("FOLIO_SYNC_SECRET").is_some() {
+        crate::diag::warn("sync: FOLIO_SYNC_SECRET is no longer used (the notebook keys are the account's)", &[]);
+    }
+    let cfg = Config { base, email: var("FOLIO_SYNC_EMAIL").unwrap_or_else(|| DEFAULT_EMAIL.into()), password, join };
+    crate::diag::warn("sync: development sync on (sign-in codes from the dev server; never in a release build)", &[("join", cfg.join.is_some().into())]);
     Some(cfg)
 }
 
@@ -122,7 +134,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// This data folder's dev login (made once per run; blocking, off the UI thread).
+/// This data folder's sign-in (once per run; blocking, off the UI thread).
 fn account(c: &Cloud, cfg: &Config, data: &Path) -> Result<Arc<DevAccount>> {
     if let Some((d, a)) = lock(&c.account).as_ref() {
         if d == data {
@@ -130,7 +142,8 @@ fn account(c: &Cloud, cfg: &Config, data: &Path) -> Result<Arc<DevAccount>> {
         }
     }
     let label = format!("Folio {}", std::env::consts::OS);
-    let acc = Arc::new(c.rt.block_on(DevAccount::login(data, &cfg.base, &cfg.email, &label))?);
+    let service = folio_update::identity().bundle_id;
+    let acc = Arc::new(c.rt.block_on(DevAccount::enter(data, service, &cfg.base, &cfg.email, cfg.password.as_bytes(), &label))?);
     *lock(&c.account) = Some((data.to_path_buf(), acc.clone()));
     Ok(acc)
 }
@@ -157,7 +170,7 @@ pub fn joined_notebook(data: &Path, existing: &[NotebookInfo]) -> Option<Noteboo
         if crate::keys::is_encrypted(&n.db) && !crate::keys::is_unlocked(&n.db) {
             continue;
         }
-        let linked = crate::keys::open_store(&n.db, store_opts("folio-sync-reader")).ok().and_then(|s| dev::cloud_notebook(&s).ok().flatten());
+        let linked = crate::keys::open_store(&n.db, store_opts("folio-sync-reader")).ok().and_then(|s| linked_notebook(&s).ok().flatten());
         if linked == Some(id) {
             crate::diag::info("sync: opening the notebook already joined", &[("notebook", crate::diag::text(id.to_string())), ("id", crate::diag::text(&n.id))]);
             return Some(n.clone());
@@ -178,7 +191,7 @@ fn join_new(c: &Cloud, cfg: &Config, data: &Path, id: Uuid) -> Result<NotebookIn
     std::fs::create_dir_all(data)?;
     // A notebook carries no name of its own (the name is the folder's, `notebooks.rs`).
     let info = notebooks::create(data, &folio_i18n::tr!("data-notebooks-synced-name"))?;
-    let r = c.rt.block_on(dev::join(&acc, &cfg.passphrase, id, &info.db, store_opts("folio-sync")));
+    let r = c.rt.block_on(acc.account.join(id, None, &info.db, store_opts("folio-sync")));
     match r {
         Ok(store) => {
             drop(store);
@@ -199,11 +212,11 @@ pub fn publish_if_needed(data: &Path, info: &NotebookInfo) {
     let (Some(cfg), Some(c)) = (config(), cloud()) else { return };
     let r = (|| -> Result<()> {
         let store = Arc::new(Mutex::new(open(&info.db)?));
-        if dev::cloud_notebook(&lock(&store))?.is_some() {
+        if linked_notebook(&lock(&store))?.is_some() {
             return Ok(());
         }
         let acc = account(c, cfg, data)?;
-        let (id, _) = c.rt.block_on(dev::publish_if_needed(&acc, &cfg.passphrase, store))?;
+        let (id, _, _) = c.rt.block_on(acc.account.publish(store, None, false))?;
         let file = data.join("cloud").join("last-published.txt");
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
@@ -233,13 +246,13 @@ pub fn stop() {
 fn start(c: &Cloud, cfg: &Config, data: &Path, db: &Path, generation: u64) -> Result<tokio::sync::broadcast::Receiver<SyncEvent>> {
     let acc = account(c, cfg, data)?;
     let store = Arc::new(Mutex::new(open(db)?));
-    if dev::cloud_notebook(&lock(&store))?.is_none() {
+    if linked_notebook(&lock(&store))?.is_none() {
         anyhow::bail!("the notebook is not in the cloud (it could not be published)");
     }
     let (engine, rx) = c.rt.block_on(async {
-        let engine = acc.start_engine();
+        let engine = acc.account.start_engine(acc.engine_config());
         let rx = engine.events();
-        match dev::attach(&engine, &cfg.passphrase, store).await {
+        match acc.account.attach(&engine, store, None).await {
             Ok(id) => {
                 crate::diag::info("sync: engine started", &[("notebook", crate::diag::text(id.to_string()))]);
                 Ok((engine, rx))

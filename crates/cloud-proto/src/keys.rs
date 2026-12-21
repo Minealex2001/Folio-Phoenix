@@ -1,7 +1,7 @@
 //! The keys of one notebook epoch (docs/PLAN_FOLIO_CLOUD.md 6.4–6.5).
 //!
-//! In C2 the caller hands in the notebook secret (32 bytes); how it reaches each device (HPKE
-//! envelopes, OPAQUE, passkey PRF) is C3. From that one secret, HKDF-SHA256 derives a key per use,
+//! The notebook secret is the epoch's notebook key (`roster::NotebookKey`, 32 bytes); it reaches each
+//! member in an HPKE envelope (`roster.rs`). From that one secret, HKDF-SHA256 derives a key per use,
 //! with distinct labels, so no key ever serves two purposes:
 //!
 //! ```text
@@ -72,7 +72,7 @@ impl NotebookKeys {
         }
     }
 
-    /// A fresh random notebook secret (C2: the caller keeps it; C3 wraps it for each member).
+    /// A fresh random notebook secret (tests; the app uses `roster::NotebookKey`).
     pub fn random_secret() -> [u8; 32] {
         let mut s = [0u8; 32];
         getrandom::fill(&mut s).expect("operating system random generator failed");

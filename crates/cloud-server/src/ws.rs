@@ -194,6 +194,7 @@ impl Conn {
                 self.subs.insert(notebook, seq);
             }
             Fwd::MemberChanged { notebook } => send(sink, &ServerMsg::MemberChanged { notebook }).await?,
+            Fwd::KeysChanged { notebook, epoch } => send(sink, &ServerMsg::KeysChanged { notebook, epoch }).await?,
         }
         Ok(())
     }

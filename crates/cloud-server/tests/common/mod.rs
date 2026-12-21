@@ -1,5 +1,7 @@
 //! Shared by the integration tests: the real `folio-cloud` binary on 127.0.0.1 and clients made of
-//! a `folio-store` notebook plus the `folio-sync` engine. Every folder is a temporary one.
+//! a real account (`folio_sync::account`: sign-in code, OPAQUE password, account key), a
+//! `folio-store` notebook and the `folio-sync` engine. Every folder is a temporary one; secrets go
+//! to a file in it (`FileSecrets`), never to the system keychain; passwords are made at run time.
 
 #![allow(dead_code)]
 
@@ -9,11 +11,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use folio_cloud_proto::Uuid;
+use folio_cloud_proto::crypto::{hex, random};
+use folio_cloud_proto::recovery::RecoveryKey;
 use folio_cloud_proto::wire::Role;
-use folio_cloud_proto::{NotebookKeys, Uuid};
 use folio_core::Block;
 use folio_store::{Store, StoreOptions, Synchronous};
-use folio_sync::{Device, Engine, EngineConfig, FileKeyStore, NotebookSync, WsTransport, bootstrap};
+use folio_sync::account::{self, Account, Place, Unlock};
+use folio_sync::secrets::FileSecrets;
+use folio_sync::{Device, Engine, EngineConfig, WsTransport};
 
 pub struct Server {
     child: Child,
@@ -28,6 +34,8 @@ impl Server {
             .arg("--dev")
             .args(["--listen", "127.0.0.1:0", "--data-dir"])
             .arg(dir.path())
+            // Many sign-ins from one address in a test; the limits have their own test.
+            .args(["--codes-per-email", "1000", "--codes-per-ip", "100000"])
             .args(extra)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -42,6 +50,12 @@ impl Server {
         };
         std::thread::spawn(move || for _ in lines {});
         Server { child, base: format!("http://{addr}"), dir }
+    }
+
+    /// The server's database, opened next to the running server (tests that play a server
+    /// tampering with what it stores).
+    pub fn db(&self) -> folio_cloud::Db {
+        folio_cloud::Db::open(&self.dir.path().join("folio-cloud.db")).unwrap()
     }
 
     pub fn status(&self) -> serde_json::Value {
@@ -67,10 +81,30 @@ pub fn fast_cfg(account: Uuid, session: &str) -> EngineConfig {
     c
 }
 
+/// A password made at run time (never a literal in the repository).
+pub fn new_password(tag: &str) -> String {
+    format!("{tag}-{}", hex(&random::<12>()[..]))
+}
+
+/// A sign-in code for `email`, read from the dev server.
+pub async fn code(srv: &Server, email: &str) -> String {
+    account::request_code(&srv.base, email).await.unwrap();
+    folio_sync::dev::last_code(&srv.base, email).await.unwrap()
+}
+
+/// A device's folder and its secrets (a file in it).
+pub fn place() -> (tempfile::TempDir, Place) {
+    let dir = tempfile::tempdir().unwrap();
+    let p = Place { data_dir: dir.path().to_path_buf(), secrets: Arc::new(FileSecrets::in_data_dir(dir.path())) };
+    (dir, p)
+}
+
 pub struct Client {
     pub name: String,
     pub email: String,
+    pub password: String,
     pub dir: tempfile::TempDir,
+    pub acct: Account,
     pub device: Arc<Device>,
     pub account: Uuid,
     pub session: String,
@@ -81,22 +115,38 @@ pub struct Client {
 }
 
 impl Client {
-    pub async fn login(srv: &Server, email: &str, name: &str) -> Client {
-        let dir = tempfile::tempdir().unwrap();
-        let device = Arc::new(Device::load_or_create(Box::new(FileKeyStore::in_data_dir(dir.path()))).unwrap());
-        let (account, session) = WsTransport::dev_login(&srv.base, email, &device, name).await.unwrap();
+    fn of(name: &str, password: String, dir: tempfile::TempDir, acct: Account) -> Client {
         Client {
             name: name.into(),
-            email: email.into(),
-            t: WsTransport::new(&srv.base, &session),
-            cfg: fast_cfg(account, &session),
+            email: acct.email.clone(),
+            password,
+            t: acct.transport(),
+            cfg: fast_cfg(acct.account, &acct.session),
+            device: acct.device.clone(),
+            account: acct.account,
+            session: acct.session.clone(),
             dir,
-            device,
-            account,
-            session,
+            acct,
             store: None,
             engine: None,
         }
+    }
+
+    /// A new account (code + a new password, no recovery key) on its first device.
+    pub async fn signup(srv: &Server, email: &str, name: &str) -> Client {
+        let (dir, place) = place();
+        let password = new_password(name);
+        let c = code(srv, email).await;
+        let (acct, _) = account::create_account(&srv.base, email, &c, password.as_bytes(), false, &place, name).await.unwrap();
+        Client::of(name, password, dir, acct)
+    }
+
+    /// Another device of `other`'s account (code + the same password).
+    pub async fn another_device(srv: &Server, other: &Client, name: &str) -> Client {
+        let (dir, place) = place();
+        let c = code(srv, &other.email).await;
+        let acct = account::sign_in(&srv.base, &other.email, &c, Unlock::Password(other.password.as_bytes()), &place, name).await.unwrap();
+        Client::of(name, other.password.clone(), dir, acct)
     }
 
     pub fn store_path(&self) -> PathBuf {
@@ -114,18 +164,32 @@ impl Client {
         s
     }
 
-    pub async fn publish(&self, nb: Uuid, keys: NotebookKeys) {
-        bootstrap::publish(&self.t, &self.device, &self.cfg, NotebookSync { notebook: nb, keys, store: self.store() }).await.unwrap();
+    /// Publish the local notebook (no own password). Returns its cloud id.
+    pub async fn publish(&self) -> Uuid {
+        let (id, now, _) = self.acct.publish(self.store(), None, false).await.unwrap();
+        assert!(now);
+        id
     }
 
-    pub async fn join(&mut self, nb: Uuid, keys: NotebookKeys) {
-        let s = bootstrap::join(&self.t, &self.device, &self.cfg, nb, keys, &self.store_path(), self.opts()).await.unwrap();
+    /// Publish the local notebook with its own password (and a recovery key for it).
+    pub async fn publish_with_password(&self, password: &str) -> (Uuid, RecoveryKey) {
+        let (id, _, rk) = self.acct.publish(self.store(), Some(password.as_bytes()), true).await.unwrap();
+        (id, rk.unwrap())
+    }
+
+    pub async fn join(&mut self, nb: Uuid) {
+        self.join_with(nb, None).await
+    }
+
+    pub async fn join_with(&mut self, nb: Uuid, unlock: Option<Unlock<'_>>) {
+        let s = self.acct.join(nb, unlock, &self.store_path(), self.opts()).await.unwrap();
         self.store = Some(s);
     }
 
-    pub async fn start(&mut self, nb: Uuid, keys: NotebookKeys) {
+    /// Start the engine with the notebook (its keys from this account's envelopes).
+    pub async fn start(&mut self, _nb: Uuid) {
         let e = Engine::start(self.t.clone(), self.device.clone(), self.cfg.clone());
-        e.attach(NotebookSync { notebook: nb, keys, store: self.store() }).await.unwrap();
+        self.acct.attach(&e, self.store(), None).await.unwrap();
         self.engine = Some(e);
     }
 
@@ -156,14 +220,40 @@ impl Client {
         self.engine.as_ref().expect("engine")
     }
 
+    /// Add `other`'s account to a notebook this client owns.
     pub async fn add_member(&self, nb: Uuid, other: &Client, role: Role) {
-        self.t.dev_add_member(nb, &other.email, role).await.unwrap();
+        self.acct.add_member(nb, self.store.as_ref(), &other.email, role).await.unwrap();
     }
 }
 
-pub fn keys_for(nb: Uuid) -> (NotebookKeys, [u8; 32]) {
-    let secret = NotebookKeys::random_secret();
-    (NotebookKeys::derive(&secret, nb, 1), secret)
+/// The keys of `epoch` of `nb` as `c` gets them (its envelope), for tests that seal by hand.
+pub async fn notebook_keys(c: &Client, nb: Uuid, epoch: u32) -> folio_cloud_proto::NotebookKeys {
+    account_notebook_keys(&c.acct, nb, epoch).await
+}
+
+pub async fn account_notebook_keys(acct: &Account, nb: Uuid, epoch: u32) -> folio_cloud_proto::NotebookKeys {
+    use folio_sync::Transport as _;
+    let t = acct.transport();
+    let access = acct.access(nb, None).await.unwrap();
+    let mk = t.member_keys(nb).await.unwrap();
+    let b = t.roster(nb).await.unwrap();
+    let handovers: Vec<Vec<u8>> = b.handovers.iter().map(|h| h.to_vec()).collect();
+    let (r, _) = folio_cloud_proto::roster::Roster::verify(&b.roster, nb, None, &handovers).unwrap();
+    let env = mk.envelopes.iter().find(|e| e.epoch == epoch).expect("an envelope for that epoch");
+    let check = r.epoch_info(epoch).unwrap().key_check;
+    folio_cloud_proto::roster::open_envelope(&env.sealed, &access.recipient, nb, epoch, acct.account, access.kind, &check).unwrap().keys(nb, epoch)
+}
+
+/// Only a session for `device` on `email`'s existing account (the code, without the password):
+/// enough to push and receive sealed batches, not to open anything.
+pub async fn bare_session(srv: &Server, email: &str, device: &Device) -> String {
+    let c = code(srv, email).await;
+    let req = folio_cloud_proto::api::EmailVerify { email: email.into(), code: c, device: device.id(), label: "bare".into(), device_key: device.public_key() };
+    let body = folio_cloud_proto::wire::encode(&req);
+    let url = format!("{}/auth/email/verify", srv.base);
+    let out = tokio::task::spawn_blocking(move || ureq::post(&url).header("Content-Type", "application/cbor").send(&body[..]).unwrap().into_body().read_to_vec().unwrap()).await.unwrap();
+    let info: folio_cloud_proto::api::SessionInfo = folio_cloud_proto::wire::decode(&out).unwrap();
+    info.session
 }
 
 pub fn block(id: &str, kind: &str, text: &str) -> Block {

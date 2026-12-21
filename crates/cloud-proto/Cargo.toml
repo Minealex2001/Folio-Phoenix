@@ -24,3 +24,24 @@ ed25519-dalek = { version = "3", default-features = false, features = ["fast", "
 zstd = { version = "0.14", default-features = false }
 getrandom = "0.4"
 zeroize = { version = "1", features = ["derive"] }
+# Constant-time comparisons (already in the tree). BSD-3-Clause.
+subtle = "2.6"
+# OPAQUE (RFC 9807), the password of the account and of each notebook. 4.0.1 is the latest stable release
+# ("Synced implementation with RFC 9807", CHANGELOG 4.0.0); it is on the previous RustCrypto generation, so it
+# brings its own digest 0.10 / curve25519-dalek 4 / argon2 0.5. Apache-2.0 OR MIT. https://docs.rs/opaque-ke/4.0.1
+opaque-ke = { version = "=4.0.1", default-features = false, features = ["ristretto255"] }
+# Argon2id as OPAQUE's key stretching function, the version opaque-ke 4 is built against. MIT OR Apache-2.0.
+argon2-ksf = { package = "argon2", version = "0.5", default-features = false, features = ["alloc"] }
+# SHA-512 for OPAQUE's 3DH (digest 0.10, what opaque-ke 4 takes). MIT OR Apache-2.0.
+sha2-opaque = { package = "sha2", version = "0.10" }
+generic-array = "=0.14.7"
+# The randomness opaque-ke 4 takes (rand_core 0.6, OsRng from getrandom 0.2). MIT OR Apache-2.0.
+rand_core-opaque = { package = "rand_core", version = "0.6", features = ["getrandom"] }
+# HPKE (RFC 9180): a notebook key sealed to a member's X25519 key. DHKEM(X25519, HKDF-SHA256), HKDF-SHA256,
+# ChaCha20-Poly1305, base mode. Same RustCrypto generation as the rest of Folio. MIT OR Apache-2.0.
+# https://docs.rs/hpke/0.15.3
+hpke = { version = "0.15.3", default-features = false, features = ["x25519", "chacha", "alloc", "getrandom"] }
+
+[dev-dependencies]
+# Fuzz-style tests of every parser. MIT OR Apache-2.0.
+proptest = "1"

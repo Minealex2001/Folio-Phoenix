@@ -18,9 +18,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::Server;
+use common::{Client, Server, account_notebook_keys, bare_session};
 use folio_cloud_proto::wire::{self, ClientMsg, ServerMsg, Sub};
-use folio_cloud_proto::{Kind, NotebookKeys, Uuid, seal};
+use folio_cloud_proto::{Kind, Uuid, seal};
 use folio_sync::{Device, FileKeyStore, Transport as _, WsTransport};
 
 fn env_num(k: &str, d: u64) -> u64 {
@@ -48,29 +48,21 @@ async fn about_a_thousand_clients() {
     let notebooks = clients.div_ceil(per_nb);
     println!("load: {clients} clients, {notebooks} notebooks, a batch every {every:?} per client, {secs} s");
 
-    // Accounts, devices, sessions and notebooks.
+    // One account and one published notebook per group; the group's devices get a session with a
+    // code only (the server checks sessions, not device lists: the clients check those).
     let t0 = Instant::now();
     let mut setups = Vec::new();
     for n in 0..notebooks {
-        let nb = Uuid::new_v4();
-        let secret = NotebookKeys::random_secret();
-        let mut handles = Vec::new();
+        let email = format!("load{n}@example.test");
+        let mut owner = Client::signup(&srv, &email, "load").await;
+        owner.create_local();
+        let nb = owner.publish().await;
+        let keys = account_notebook_keys(&owner.acct, nb, 1).await;
         for i in 0..per_nb.min(clients - n * per_nb) {
-            let base = srv.base.clone();
             let dir = tmp.path().join(format!("{n}-{i}"));
-            handles.push(tokio::spawn(async move {
-                let device = Arc::new(Device::load_or_create(Box::new(FileKeyStore::in_data_dir(&dir))).unwrap());
-                let (_, session) = WsTransport::dev_login(&base, &format!("load{n}@example.test"), &device, "load").await.unwrap();
-                (device, session)
-            }));
-        }
-        let mut devs = Vec::new();
-        for h in handles {
-            devs.push(h.await.unwrap());
-        }
-        WsTransport::new(&srv.base, &devs[0].1).create_notebook(nb).await.unwrap();
-        for (d, s) in devs {
-            setups.push((nb, NotebookKeys::derive(&secret, nb, 1), d, s));
+            let device = Arc::new(Device::load_or_create(Box::new(FileKeyStore::in_data_dir(&dir))).unwrap());
+            let session = bare_session(&srv, &email, &device).await;
+            setups.push((nb, keys.clone(), device, session));
         }
     }
     println!("load: setup {:?}", t0.elapsed());

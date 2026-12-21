@@ -16,6 +16,7 @@ pub const QUEUE: usize = 4096;
 pub enum Fwd {
     Batch { notebook: Uuid, seq: u64, bytes: Arc<Vec<u8>> },
     MemberChanged { notebook: Uuid },
+    KeysChanged { notebook: Uuid, epoch: u32 },
 }
 
 #[derive(Clone)]
