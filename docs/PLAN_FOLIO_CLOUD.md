@@ -1242,6 +1242,14 @@ Notas:
     conflictos), con la maqueta `crates/ui/mockup/cloud/` (aprobada por el dueño el 2026-12-21; hecha a partir de capturas
     de la app real en `ref/`; preguntas abiertas en su `NOTAS.md`).
   - **C3d**: TLS detrás de Caddy, envío real de correo y la prueba del dueño con dos PC.
+- **C3a hecho el 2026-12-21** (sin interfaz; en la app solo en depuración, con `FOLIO_SYNC_PASSWORD`):
+  - Formatos y claves en `docs/FOLIO_CLOUD_CRIPTO.md`; cómo probarlo en `docs/FOLIO_CLOUD_DESARROLLO.md`.
+  - Probado con dos ventanas en Windows: A crea la cuenta y publica; B entra con el mismo correo y contraseña y se une; lo
+    escrito en cada una llega a la otra. El texto escrito no aparece en ningún fichero del servidor (sí en la libreta local).
+  - Por confirmar por el dueño: un miembro nuevo recibe las claves de las épocas anteriores, para leer el historial.
+  - Sin hacer: miembros en libretas con contraseña propia (C7), restablecer la contraseña de una libreta con su clave de
+    recuperación, traspaso de propiedad desde la app. Quien se une por primera vez se fía del dueño que firma la lista
+    (se resuelve comparando la huella, C7). SMTP escrito y sin probar.
 - C2 y C3 son lo más largo. El orden de C4 a C8 se puede cambiar según lo que pida el dueño.
 - Los pagos (C9) van al final a propósito: primero tiene que funcionar lo que se va a cobrar.
 - **Reparto con subagentes** (como el resto del proyecto, `sonnet` por defecto y `opus` como máximo):
