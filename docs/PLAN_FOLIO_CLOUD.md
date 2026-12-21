@@ -866,7 +866,31 @@ Dos modos, como pide la #60:
 - Retención y número de copias según el plan. Restaurar siempre como libreta nueva, como hoy.
 - **Simulacro en la CI:** crear libreta → copia → subir a un servidor de prueba → bajar → restaurar → comparar.
 
-### 7.8 Administración sin consola
+### 7.8 Administración: panel y órdenes
+
+**El servidor lleva un panel de administración desde C3d** (pedido por el dueño el 2026-12-21; antes solo había órdenes de
+terminal). Es el mismo panel para el servidor de Folio y, en C10, para las empresas que autoalojan; cada uno ve lo suyo.
+
+Para la beta cerrada (propuesta; maqueta antes de hacerlo):
+- **Invitaciones:** añadir y quitar correos. Solo un correo invitado puede crear cuenta. Un interruptor abre el registro a todos.
+- **Cuentas:** correo, alta, última conexión, número de dispositivos y de libretas, espacio y límite. Suspender, cerrar sus
+  sesiones, cambiar el límite y borrar (con los días de gracia).
+- **Servidor:** disco, conexiones, versión, últimos errores y la última copia.
+- **Nunca** enseña títulos ni contenido, ni puede recuperar una contraseña: el servidor no tiene las claves.
+
+Seguridad:
+- Va en una dirección y un puerto aparte, que no se abren a internet salvo que se configure.
+- El primer administrador se crea desde la terminal del servidor. Se entra con passkey; las acciones que borran piden otra vez
+  la passkey. Cada acción queda en un registro.
+- El panel no puede cambiar roles dentro de una libreta: la lista de miembros la firma su dueño (6.4). Un administrador puede
+  suspender una cuenta en el servidor; quitarla de una libreta con rotación de claves lo hace el dueño desde Folio. Cómo actúa
+  una organización como dueña se diseña en C7.
+
+**Cuentas:** se empieza de cero. El dueño borró las bases de datos del Folio anterior y las cuentas de la web de Minealex Games
+están desactivadas, así que no hay nada que migrar. La cuenta es la de Folio, porque sus claves se crean en la app. Si la web de
+Minealex Games vuelve a tener cuentas, propuesta: que entre con la de Folio, y no al revés.
+
+**Órdenes de terminal** (para el primer arranque y emergencias):
 
 - `folio-cloud admin <orden>` en el servidor:
   - `stats` (cuentas, libretas, bytes, conexiones);
@@ -929,7 +953,7 @@ Dos modos, como pide la #60:
     - **Quién cuenta como editor:** cada cuenta que pueda escribir en alguna libreta, una sola vez. Quien solo lee no cuenta.
     - **Al llegar al límite** no se puede añadir ni ascender a otro editor, y el panel lo explica y ofrece ampliar. A los que ya
       están no se les corta nada.
-    - Panel: editores usados y disponibles, invitar, cambiar roles, quitar a alguien, licencia y versión, espacio y copias.
+    - Panel: el de 7.8, más editores usados y disponibles, invitar, suspender a alguien, licencia y versión, y copias.
       Nunca enseña contenido, porque el servidor no puede leerlo.
     - **Particulares y familias:** sin licencia ni inicio de sesión; «modo personal», con **6 cuentas como máximo** (decidido por
       el dueño) y sin libretas de equipo.
@@ -1140,7 +1164,7 @@ interfaz.
 | **C7** | Equipos: invitar, roles, quitar con rotación, presencia y cursores | Tres cuentas de prueba: un lector no puede editar ni con un cliente modificado (se rechaza en los demás) | Sí |
 | **C8** | Publicar: copia pública y enlace privado | Publicar, ver sin cuenta, despublicar | Sí |
 | **C9** | Planes y pagos (escritorio y web; luego tiendas) | Compra de prueba en modo test del proveedor; webhook cambia el plan | Sí |
-| **C10** | Autoalojar: imagen, guía, activación con la cuenta de Folio, límite de editores y panel de administración | Un servidor propio en la CI con la app apuntando a él | Sí |
+| **C10** | Autoalojar: imagen, guía, activación con la cuenta de Folio, límite de editores y lo de empresa en el panel (7.8) | Un servidor propio en la CI con la app apuntando a él | Sí |
 | **Después** | Tinta y Quill Cloud; P2P en red local | | |
 
 Notas:
@@ -1286,7 +1310,9 @@ Notas:
   - **C3c**: la interfaz (Ajustes › Folio Cloud, «Sincronizar esta libreta», «En Folio Cloud», indicador, hoja de estado y
     conflictos), con la maqueta `crates/ui/mockup/cloud/` (aprobada por el dueño el 2026-12-21; hecha a partir de capturas
     de la app real en `ref/`; preguntas abiertas en su `NOTAS.md`).
-  - **C3d**: TLS detrás de Caddy, envío real de correo y la prueba del dueño con dos PC.
+  - **C3d**: beta cerrada. Imagen de Docker básica y TLS detrás de Caddy, envío real de correo, **panel de administración con
+    invitaciones** (7.8), límite de espacio por cuenta, borrar del servidor los adjuntos que ya no se usan (hoy se quedan),
+    copias del servidor y la prueba del dueño con dos PC.
 - **C3a hecho el 2026-12-21** (sin interfaz; en la app solo en depuración, con `FOLIO_SYNC_PASSWORD`):
   - Formatos y claves en `docs/FOLIO_CLOUD_CRIPTO.md`; cómo probarlo en `docs/FOLIO_CLOUD_DESARROLLO.md`.
   - Probado con dos ventanas en Windows: A crea la cuenta y publica; B entra con el mismo correo y contraseña y se une; lo

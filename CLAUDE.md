@@ -158,7 +158,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   probarlo: `docs/FOLIO_CLOUD_DESARROLLO.md`.
   C2b (2026-12-21): dos Folio sincronizando en la app, solo en depuración con `FOLIO_SYNC_DEV` / `FOLIO_SYNC_JOIN`
   (`crates/app/src/cloud_dev.rs`); probado con dos ventanas. Mismo documento.
-  C3 partido en C3a (cuenta y claves, sin interfaz), C3b (passkeys), C3c (interfaz) y C3d (TLS, correo, dos PC). Maqueta de la
+  C3 partido en C3a (cuenta y claves, sin interfaz), C3b (passkeys), C3c (interfaz) y C3d (beta cerrada: Docker, TLS, correo, panel de
+  administración con invitaciones, dos PC). Las cuentas empiezan de cero: el backend antiguo y sus datos están borrados. Maqueta de la
   interfaz aprobada (2026-12-21): `crates/ui/mockup/cloud/`. El código entre equipos es solo para recuperar el acceso.
   C3a hecho (2026-12-21): `account.rs` en `cloud-proto`, `cloud-server` y `sync`; formatos en `docs/FOLIO_CLOUD_CRIPTO.md`.
   Sin contraseñas escritas en el código ni en las pruebas (GitGuardian): se generan al ejecutar.
