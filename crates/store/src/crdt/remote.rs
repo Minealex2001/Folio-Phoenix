@@ -386,10 +386,6 @@ fn purge_page_rows(conn: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn norm_parent(r: &PRow, exists: &dyn Fn(&str) -> bool) -> Option<String> {
-    r.parent.clone().filter(|p| !p.is_empty() && *p != r.id && exists(p))
-}
-
 /// Did a remote purge of `page` see everything this device has of it?
 fn purge_saw_all(conn: &Connection, doc: &LoroDoc, page: &str) -> Result<bool> {
     let Some(t) = nb::node_of(doc, page) else { return Ok(false) };
@@ -474,9 +470,10 @@ fn materialize_nb(conn: &Connection, doc: &LoroDoc, before: &HashSet<String>, to
                 n += 1;
             }
             Some(r) => {
-                let parent = norm_parent(r, &|x| by_id.contains_key(x));
+                // The raw column: a parent that no longer exists (deleted for ever elsewhere) shows as
+                // the top but would leave this device's row unlike everyone else's.
                 let mut changed = false;
-                if parent != p.parent {
+                if r.parent.as_deref().filter(|x| !x.is_empty()) != p.parent.as_deref() {
                     conn.prepare_cached("UPDATE pages SET parent_id = ?2 WHERE id = ?1")?.execute(params![p.id, p.parent])?;
                     changed = true;
                 }
@@ -924,9 +921,7 @@ impl Store {
                         Some(i) => done.remove(i),
                         None => super::ensure(&tx, st, nb::DOC)?.ok_or_else(|| anyhow!("no notebook document"))?,
                     };
-                    if let Some(r) = io::page_row(&tx, &pid)? {
-                        nb::recreate(&l.doc, &r)?;
-                    }
+                    nb::recreate(&l.doc, &tx, &pid)?;
                     io::save_local(&tx, &mut l)?;
                     done.push(l);
                 }

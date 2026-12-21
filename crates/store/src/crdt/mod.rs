@@ -412,7 +412,8 @@ fn find_near(list: &loro::LoroMovableList, id: &str, hint: usize, radius: usize)
 
 /// Put a few moved or new blocks after the row before them, without reading the whole page (the
 /// rest of the order already matches the rows: every earlier write left them in step). Returns
-/// false to fall back to the full comparison (a predecessor not found).
+/// false to fall back to the full comparison (a predecessor not found, or an order that is not one
+/// entry per row).
 fn place_few(
     doc: &loro::LoroDoc,
     conn: &Connection,
@@ -422,6 +423,14 @@ fn place_few(
     hint: &mut Option<(String, usize)>,
 ) -> Result<bool> {
     let list = page::order(doc);
+    // Two devices that put the same block back leave it twice in the order. Only the first counts, and
+    // looking near a position may find the other. Without conflicts, one entry per row means there is
+    // none; anything else is for the full comparison, which removes them.
+    let conflicts: bool = conn.prepare_cached("SELECT 1 FROM crdt_conflicts WHERE kind = 'block' AND page_id = ?1")?.exists([pid])?;
+    let rows: i64 = conn.prepare_cached("SELECT COUNT(*) FROM blocks WHERE page_id = ?1")?.query_row([pid], |r| r.get(0))?;
+    if conflicts || (list.len() + added.len()) as i64 != rows {
+        return Ok(false);
+    }
     let mut rank = conn.prepare_cached("SELECT COUNT(*) FROM blocks WHERE page_id = ?1 AND ord < ?2")?;
     let mut before = conn.prepare_cached("SELECT id FROM blocks WHERE page_id = ?1 AND ord < ?2 ORDER BY ord DESC LIMIT 9")?;
     for (ord, id) in placed {

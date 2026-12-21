@@ -645,7 +645,7 @@ fn write(spans: &[Span], st: Style, md: bool) -> String {
 }
 
 /// A link address as written between `(` and `)`: as is when it reads back the same, else with
-/// `\`, `(` and `)` escaped (the parser unescapes them).
+/// `\`, `(`, `)` and a first `<` escaped (the parser unescapes them).
 fn url_text(url: &str) -> String {
     let mut depth = 0i32;
     let balanced = url.chars().all(|c| {
@@ -661,8 +661,8 @@ fn url_text(url: &str) -> String {
         return url.to_string();
     }
     let mut o = String::with_capacity(url.len() + 4);
-    for c in url.chars() {
-        if matches!(c, '\\' | '(' | ')') {
+    for (i, c) in url.chars().enumerate() {
+        if matches!(c, '\\' | '(' | ')') || (i == 0 && c == '<') {
             o.push('\\');
         }
         o.push(c);

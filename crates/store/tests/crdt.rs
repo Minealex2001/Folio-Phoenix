@@ -277,6 +277,141 @@ fn a_purge_that_saw_everything_deletes_on_the_other_device() {
     consistent(&b);
 }
 
+/// A page deleted for ever on one device while another made a subpage in it: the subpage, kept, ends at
+/// the top on both, and no row keeps pointing at the page that is gone.
+/// Two devices that keep the same page after a conflict give it a node each. What hangs from the
+/// one that does not count goes by the page's state all the same.
+#[test]
+fn a_page_kept_by_two_devices_shows_the_same_everywhere() {
+    for _ in 0..8 {
+        // Which node counts depends on random ids: several rounds see both.
+        let dir = TempDir::new().unwrap();
+        let mut s = [new_store(&dir, "a"), new_store(&dir, "b"), new_store(&dir, "c")];
+        let p = s[0].create_page(None, "parent").unwrap().id;
+        let bytes = s[0].crdt_export_all().unwrap();
+        s[1].crdt_import(&bytes).unwrap();
+        s[2].crdt_import(&bytes).unwrap();
+        let c = s[2].create_page(Some(&p), "child").unwrap().id;
+        s[2].insert_block(&p, None, None, &para("new", "new")).unwrap();
+        s[1].trash_page(&p).unwrap();
+        s[1].create_page(None, "other").unwrap();
+        let from_b = s[1].crdt_export_all().unwrap();
+        s[0].crdt_import(&from_b).unwrap();
+        s[0].purge_trashed_page(&p).unwrap();
+        let from_c = s[2].crdt_export_all().unwrap();
+        s[1].crdt_import(&from_c).unwrap();
+        for round in 0..3 {
+            for _ in 0..2 {
+                for (x, y) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
+                    let bytes = s[x].crdt_export_all().unwrap();
+                    s[y].crdt_import(&bytes).unwrap();
+                }
+            }
+            if round < 2 {
+                for x in s.iter_mut() {
+                    for k in x.crdt_conflicts().unwrap().into_iter().filter(|k| k.kind == ConflictKind::Page) {
+                        x.resolve_conflict(k.id, Resolution::Keep).unwrap();
+                    }
+                }
+            }
+        }
+        for x in &s {
+            let bad = x.check_crdt_consistency().unwrap();
+            assert!(bad.is_empty(), "{bad:?}");
+            assert_eq!(view(x), view(&s[0]));
+        }
+        // And it can still be changed and moved.
+        s[0].create_page(None, "last").unwrap();
+        let _ = s[0].rename_page(&c, "renamed");
+        let bad = s[0].check_crdt_consistency().unwrap();
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+}
+
+/// A block in conflict that both devices move is put back in the order by each: it is there twice.
+/// Moving it again must move the one that shows.
+/// A page kept after a conflict whose parent went to the trash meanwhile stays out of the trash.
+#[test]
+fn a_page_kept_under_a_trashed_page_goes_to_the_top() {
+    for by_editing in [true, false] {
+        let dir = TempDir::new().unwrap();
+        let (mut a, mut b) = (new_store(&dir, "a"), new_store(&dir, "b"));
+        let p = a.create_page(None, "parent").unwrap().id;
+        let c = a.create_page(Some(&p), "child").unwrap().id;
+        b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+        a.trash_page(&c).unwrap();
+        a.purge_trashed_page(&c).unwrap();
+        a.trash_page(&p).unwrap();
+        b.insert_block(&c, None, None, &para("new", "new")).unwrap();
+        b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+        let k = b.crdt_conflicts().unwrap();
+        assert_eq!(k.len(), 1);
+        if by_editing {
+            b.rename_page(&c, "kept").unwrap();
+        } else {
+            b.resolve_conflict(k[0].id, Resolution::Keep).unwrap();
+        }
+        a.crdt_import(&b.crdt_export_all().unwrap()).unwrap();
+        for s in [&a, &b] {
+            assert!(s.check_crdt_consistency().unwrap().is_empty(), "{:?}", s.check_crdt_consistency().unwrap());
+            let e = s.page_tree().unwrap().into_iter().find(|e| e.meta.id == c).expect("the page is not in the trash");
+            assert_eq!(e.meta.parent_id, None);
+        }
+    }
+}
+
+#[test]
+fn a_block_put_back_by_two_devices_keeps_one_place() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b) = (new_store(&dir, "a"), new_store(&dir, "b"));
+    let p = a.create_page(None, "start").unwrap().id;
+    let mut prev: Option<String> = None;
+    for id in ["one", "two", "three", "four"] {
+        a.insert_block(&p, prev.as_deref(), None, &para(id, id)).unwrap();
+        prev = Some(id.into());
+    }
+    b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+    let sync = |a: &mut Store, b: &mut Store| {
+        let (x, y) = (a.crdt_export_all().unwrap(), b.crdt_export_all().unwrap());
+        a.crdt_import(&y).unwrap();
+        b.crdt_import(&x).unwrap();
+    };
+    a.delete_block(&p, "two").unwrap();
+    b.update_block_text(&p, "two", "changed").unwrap();
+    a.crdt_import(&b.crdt_export_all().unwrap()).unwrap(); // a conflict, out of the order in `a`
+    a.move_block(&p, "two", None, Some("one")).unwrap();
+    b.move_block(&p, "two", Some("four"), None).unwrap();
+    a.crdt_import(&b.crdt_export_all().unwrap()).unwrap();
+    a.move_block(&p, "two", Some("four"), None).unwrap();
+    assert!(a.check_crdt_consistency().unwrap().is_empty(), "{:?}", a.check_crdt_consistency().unwrap());
+    sync(&mut a, &mut b);
+    assert!(b.check_crdt_consistency().unwrap().is_empty(), "{:?}", b.check_crdt_consistency().unwrap());
+    assert_eq!(ids(&a, &p), ids(&b, &p));
+}
+
+#[test]
+fn a_subpage_of_a_page_deleted_for_ever_ends_at_the_top_everywhere() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b, page) = pair(&dir, &[("x", "text")]);
+    a.trash_page(&page).unwrap();
+    a.purge_trashed_page(&page).unwrap();
+    let child = b.create_page(Some(&page), "child").unwrap().id;
+    sync(&mut a, &mut b);
+    for s in [&mut a, &mut b] {
+        for c in s.crdt_conflicts().unwrap() {
+            s.resolve_conflict(c.id, Resolution::Keep).unwrap();
+        }
+    }
+    sync(&mut a, &mut b);
+    for s in [&a, &b] {
+        let tree = s.page_tree().unwrap();
+        let e = tree.iter().find(|e| e.meta.id == child).unwrap();
+        assert_eq!(e.meta.parent_id.as_deref().filter(|p| !p.is_empty()), None);
+        consistent(s);
+    }
+    assert_eq!(view(&a), view(&b));
+}
+
 /// Two copies of a notebook from before C1b (same rows, two devices) build the same documents:
 /// merging them does not duplicate anything, and an empty side never wipes a full one.
 #[test]
@@ -643,7 +778,7 @@ fn apply(s: &mut Store, op: &Op, n: &mut usize) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, max_shrink_iters: 400, .. ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: std::env::var("FOLIO_CRDT_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(64), max_shrink_iters: 400, .. ProptestConfig::default() })]
     #[test]
     fn three_devices_converge(steps in proptest::collection::vec(step(), 1..60)) {
         let dir = TempDir::new().unwrap();

@@ -109,34 +109,75 @@ pub(crate) struct NbView {
 }
 
 impl NbView {
+    /// A page may have two nodes (two devices kept it after the same conflict). Only the one in
+    /// `page_nodes` counts, and what hangs from the other belongs to the page all the same: parents
+    /// and the trash go by page, not by node.
     pub fn read(doc: &LoroDoc) -> NbView {
         let tr = tree(doc);
-        let mut pages = Vec::new();
-        let mut children: HashMap<Option<String>, Vec<String>> = HashMap::new();
-        // (node, parent page id, inherited trashed)
-        let mut stack: Vec<(TreeID, Option<String>, Option<String>)> =
-            tr.children(TreeParentId::Root).unwrap_or_default().into_iter().rev().map(|n| (n, None, None)).collect();
-        let mut seen: HashSet<String> = HashSet::new();
-        while let Some((n, parent, inherited)) = stack.pop() {
+        let mut pages: Vec<NbPage> = Vec::new();
+        let mut stack: Vec<(TreeID, Option<String>)> =
+            tr.children(TreeParentId::Root).unwrap_or_default().into_iter().rev().map(|n| (n, None)).collect();
+        let mut at: HashMap<String, usize> = HashMap::new();
+        while let Some((n, parent)) = stack.pop() {
             let Some(m) = meta(doc, n) else { continue };
             let Some(id) = mstr(&m, "id") else { continue };
-            let canonical = node_of(doc, &id) == Some(n) && seen.insert(id.clone());
-            let own = mstr(&m, "trashed");
-            let trashed = own.or(inherited.clone());
-            if canonical {
-                children.entry(parent.clone()).or_default().push(id.clone());
+            if node_of(doc, &id) == Some(n) && !at.contains_key(&id) {
+                at.insert(id.clone(), pages.len());
                 pages.push(NbPage {
                     id: id.clone(),
                     parent: parent.clone(),
                     title: mstr(&m, "title").unwrap_or_default(),
                     emoji: mstr(&m, "emoji"),
-                    trashed: trashed.clone(),
+                    trashed: mstr(&m, "trashed"),
                     extra: extra_of(&m),
                 });
             }
             for c in tr.children(TreeParentId::Node(n)).unwrap_or_default().into_iter().rev() {
-                stack.push((c, Some(id.clone()), trashed.clone()));
+                stack.push((c, Some(id.clone())));
             }
+        }
+        // By page: no parent that is not shown, no cycles (possible between nodes of two copies; cut at
+        // the member with the smallest id, the same everywhere).
+        for i in 0..pages.len() {
+            if pages[i].parent.as_ref().is_some_and(|p| *p == pages[i].id || !at.contains_key(p)) {
+                pages[i].parent = None;
+            }
+        }
+        let up = |pages: &[NbPage], i: usize| pages[i].parent.as_ref().map(|p| at[p]);
+        let mut done = vec![false; pages.len()];
+        for i in 0..pages.len() {
+            let mut path: Vec<usize> = Vec::new();
+            let mut cur = Some(i);
+            while let Some(c) = cur {
+                if done[c] {
+                    break;
+                }
+                if let Some(k) = path.iter().position(|x| *x == c) {
+                    let cut = *path[k..].iter().min_by(|a, b| pages[**a].id.cmp(&pages[**b].id)).expect("a cycle has members");
+                    pages[cut].parent = None;
+                    break;
+                }
+                path.push(c);
+                cur = up(&pages, c);
+            }
+            for c in path {
+                done[c] = true;
+            }
+        }
+        let own: Vec<Option<String>> = pages.iter().map(|p| p.trashed.clone()).collect();
+        for i in 0..pages.len() {
+            let mut cur = Some(i);
+            while let Some(c) = cur {
+                if own[c].is_some() {
+                    pages[i].trashed = own[c].clone();
+                    break;
+                }
+                cur = up(&pages, c);
+            }
+        }
+        let mut children: HashMap<Option<String>, Vec<String>> = HashMap::new();
+        for p in &pages {
+            children.entry(p.parent.clone()).or_default().push(p.id.clone());
         }
         NbView { pages, children }
     }
@@ -146,20 +187,20 @@ impl NbView {
     }
 }
 
-/// `trashed` of the nearest ancestor of node `t` that has one.
+/// `trashed` of the nearest page above node `t` that has one (by page, as [`NbView::read`] shows it).
 fn inherited_trash(doc: &LoroDoc, t: TreeID) -> Option<String> {
     let tr = tree(doc);
     let mut cur = tr.parent(t);
-    let mut guard = 0;
+    let mut seen: HashSet<TreeID> = HashSet::from([t]);
     while let Some(TreeParentId::Node(p)) = cur {
+        let p = page_id_of(doc, p).and_then(|id| node_of(doc, &id)).unwrap_or(p);
+        if !seen.insert(p) {
+            break;
+        }
         if let Some(v) = meta(doc, p).and_then(|m| mstr(&m, "trashed")) {
             return Some(v);
         }
         cur = tr.parent(p);
-        guard += 1;
-        if guard > 100_000 {
-            break;
-        }
     }
     None
 }
@@ -277,7 +318,10 @@ pub(crate) fn reconcile(
         }
         return Ok(());
     }
-    let rows = io::page_rows(conn)?;
+    let mut rows = io::page_rows(conn)?;
+    if out_of_the_trash(doc, conn, &rows, dirty)? {
+        rows = io::page_rows(conn)?;
+    }
     let by_id: HashMap<&str, &PRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
     let par = parents(&rows);
     // Siblings in row order (rows come sorted by sort_key, id).
@@ -298,6 +342,7 @@ pub(crate) fn reconcile(
         n
     };
     let tr = tree(doc);
+    gather(doc, &rows, &par, &sibs)?;
     // Pages deleted for ever: deepest first, each with its own record.
     let mut gone: Vec<(usize, String, TreeID)> = Vec::new();
     for d in dirty {
@@ -338,23 +383,7 @@ pub(crate) fn reconcile(
     live.sort_by_key(|r| depth(&r.id));
     for r in &live {
         let want_parent = match par.get(&r.id).cloned().flatten() {
-            Some(p) => match node_of(doc, &p).filter(|t| alive(doc, *t)) {
-                Some(t) => Some(t),
-                None => {
-                    // The parent has no live node (a page deleted elsewhere and kept here as a
-                    // conflict, now given a subpage: kept): a new node, at the top, in place.
-                    match by_id.get(p.as_str()) {
-                        Some(pr) => {
-                            let n = create_node(doc, pr, None)?;
-                            let top = sibs.get(&None).cloned().unwrap_or_default();
-                            place(doc, n, &pr.id, None, &top)?;
-                            conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'page' AND page_id = ?1")?.execute([&pr.id])?;
-                            Some(n)
-                        }
-                        None => None,
-                    }
-                }
-            },
+            Some(p) => live_node(doc, conn, &p, &by_id, &par, &sibs)?,
             None => None,
         };
         let t = match node_of(doc, &r.id).filter(|t| alive(doc, *t)) {
@@ -369,6 +398,23 @@ pub(crate) fn reconcile(
         place(doc, t, &r.id, want_parent, &list)?;
         // After the move: whether it shows as trashed depends on its new ancestors.
         write_meta(doc, t, r)?;
+    }
+    Ok(())
+}
+
+/// Move what hangs from a page's other node (see [`NbView::read`]) to where its row is, so that the
+/// order of siblings can be written.
+fn gather(doc: &LoroDoc, rows: &[PRow], par: &HashMap<String, Option<String>>, sibs: &HashMap<Option<String>, Vec<&str>>) -> Result<()> {
+    let tr = tree(doc);
+    for r in rows {
+        let Some(t) = node_of(doc, &r.id).filter(|t| alive(doc, *t)) else { continue };
+        let Some(TreeParentId::Node(p)) = tr.parent(t) else { continue };
+        if page_id_of(doc, p).and_then(|id| node_of(doc, &id)) == Some(p) {
+            continue;
+        }
+        let above = par.get(&r.id).cloned().flatten();
+        let to = above.as_deref().and_then(|a| node_of(doc, a)).filter(|n| alive(doc, *n));
+        place(doc, t, &r.id, to, &sibs.get(&above).cloned().unwrap_or_default())?;
     }
     Ok(())
 }
@@ -402,8 +448,81 @@ fn place(doc: &LoroDoc, t: TreeID, id: &str, parent: Option<TreeID>, list: &[&st
     Ok(())
 }
 
-/// Give a page that was kept after a conflict a new node, under its row's parent (or the top).
-pub(crate) fn recreate(doc: &LoroDoc, row: &PRow) -> Result<TreeID> {
-    let parent = row.parent.as_deref().and_then(|p| node_of(doc, p)).filter(|t| alive(doc, *t));
-    create_node(doc, row, parent)
+/// A page about to get a node (it, or a page above it, was a conflict) that is not in the trash but
+/// hangs from one that is (trashed elsewhere meanwhile) would go to the trash with it: keeping it
+/// takes it to the top, as restoring it does. Returns whether any row changed.
+fn out_of_the_trash(doc: &LoroDoc, conn: &rusqlite::Connection, rows: &[PRow], dirty: &[io::DirtyPage]) -> Result<bool> {
+    let by_id: HashMap<&str, &PRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
+    let par = parents(rows);
+    let mut changed = false;
+    for d in dirty {
+        let mut cur = Some(d.id.clone());
+        while let Some(r) = cur.as_deref().and_then(|c| by_id.get(c)) {
+            if node_of(doc, &r.id).is_some_and(|t| alive(doc, t)) {
+                break;
+            }
+            let above = par.get(&r.id).cloned().flatten();
+            if r.trashed.is_none() && above.as_deref().and_then(|p| by_id.get(p)).is_some_and(|p| p.trashed.is_some()) {
+                conn.prepare_cached("UPDATE pages SET parent_id = NULL WHERE id = ?1")?.execute([&r.id])?;
+                changed = true;
+                break;
+            }
+            cur = above;
+        }
+    }
+    Ok(changed)
+}
+
+/// The live node of page `id`. A page without one was deleted elsewhere and is here as a conflict: giving
+/// it a subpage keeps it, so it gets a new node where its row is, and so do the pages above it
+/// (`par` has no cycles).
+fn live_node(
+    doc: &LoroDoc,
+    conn: &rusqlite::Connection,
+    id: &str,
+    by_id: &HashMap<&str, &PRow>,
+    par: &HashMap<String, Option<String>>,
+    sibs: &HashMap<Option<String>, Vec<&str>>,
+) -> Result<Option<TreeID>> {
+    if let Some(t) = node_of(doc, id).filter(|t| alive(doc, *t)) {
+        return Ok(Some(t));
+    }
+    let Some(r) = by_id.get(id) else { return Ok(None) };
+    let above = par.get(id).cloned().flatten();
+    let parent = match &above {
+        Some(p) => live_node(doc, conn, p, by_id, par, sibs)?,
+        None => None,
+    };
+    let t = create_node(doc, r, parent)?;
+    place(doc, t, id, parent, &sibs.get(&above).cloned().unwrap_or_default())?;
+    conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'page' AND page_id = ?1")?.execute([id])?;
+    Ok(Some(t))
+}
+
+/// Give a page that was kept after a conflict a new node, where its row is. If the page above it has no
+/// live node (deleted, or still a conflict) or is in the trash and this one is not, it goes to the top,
+/// and its row too.
+pub(crate) fn recreate(doc: &LoroDoc, conn: &rusqlite::Connection, id: &str) -> Result<()> {
+    let rows = io::page_rows(conn)?;
+    let above = parents(&rows).get(id).cloned().flatten();
+    let trashed = |p: &str| rows.iter().find(|r| r.id == p).is_some_and(|r| r.trashed.is_some());
+    let parent = above
+        .as_deref()
+        .filter(|p| trashed(id) || !trashed(p))
+        .and_then(|p| node_of(doc, p))
+        .filter(|t| alive(doc, *t));
+    if parent.is_none() {
+        conn.prepare_cached("UPDATE pages SET parent_id = NULL WHERE id = ?1")?.execute([id])?;
+    }
+    let rows = io::page_rows(conn)?;
+    let Some(r) = rows.iter().find(|r| r.id == id) else { return Ok(()) };
+    let par = parents(&rows);
+    let here = par.get(id).cloned().flatten();
+    let mut sibs: HashMap<Option<String>, Vec<&str>> = HashMap::new();
+    for x in &rows {
+        sibs.entry(par.get(&x.id).cloned().flatten()).or_default().push(x.id.as_str());
+    }
+    gather(doc, &rows, &par, &sibs)?;
+    let t = create_node(doc, r, parent)?;
+    place(doc, t, id, parent, &sibs.get(&here).cloned().unwrap_or_default())
 }
