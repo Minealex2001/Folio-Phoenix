@@ -497,12 +497,15 @@ La AK va guardada en el servidor, envuelta en **ranuras**, como hoy la DEK local
   2. Si esa passkey tiene PRF, abre su ranura y ya está.
   3. Si no, se pide la contraseña de cifrado o la clave de recuperación.
   4. La AK queda en el llavero de ese dispositivo.
-- **Desde un dispositivo con la sesión abierta** (decidido por el dueño, sin QR):
-  1. En Ajustes › Folio Cloud › Passkeys, «Añadir otro dispositivo» da un **código para escribir a mano**: 4 letras que
-     identifican el intento y 8 que son el secreto.
-  2. Los dos dispositivos hacen un **PAKE** (SPAKE2 o CPace) con el secreto. El servidor solo reenvía mensajes y no puede
+- **Desde un dispositivo con la sesión abierta** (decidido por el dueño, sin QR). **Solo es una vía de recuperación** (dueño,
+  2026-12-21): entrar en un equipo nuevo no la necesita, basta con el correo y la passkey o la contraseña de cifrado. No hay
+  «Añadir otro dispositivo» en Ajustes.
+  1. En el equipo nuevo, al entrar, «¿No puedes entrar?» › «Usar un equipo con sesión».
+  2. El equipo con sesión recibe el aviso «Un equipo nuevo quiere entrar» y, si se pulsa, enseña un **código para escribir a
+     mano**: 4 letras que identifican el intento y 8 que son el secreto.
+  3. Los dos dispositivos hacen un **PAKE** (SPAKE2 o CPace) con el secreto. El servidor solo reenvía mensajes y no puede
      probar códigos sin conexión.
-  3. El dispositivo de siempre envuelve la AK para el nuevo.
+  4. El dispositivo de siempre envuelve la AK para el nuevo.
 
   Sirve también cuando se han perdido todas las passkeys: el dispositivo nuevo registra una passkey y recibe la AK a la vez.
 - **Con un código al correo** (decidido por el dueño):
@@ -715,7 +718,7 @@ CREATE TABLE account_slots (account_id TEXT, slot TEXT,         -- 'prf:<cred_id
 CREATE TABLE opaque_records (owner TEXT PRIMARY KEY,             -- 'acct:<id>' | 'nb:<id>:<cuenta>'
   record BLOB NOT NULL, failed INTEGER NOT NULL DEFAULT 0, locked_until INTEGER);  -- registro OPAQUE (RFC 9807)
 CREATE TABLE link_codes (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, expires_at INTEGER NOT NULL,
-  tries INTEGER NOT NULL);                                         -- «Añadir otro dispositivo» (PAKE, 6.2)
+  tries INTEGER NOT NULL);                                         -- «Usar un equipo con sesión» (PAKE, 6.2)
 CREATE TABLE email_codes (account_id TEXT, purpose TEXT, code_hash BLOB, expires_at INTEGER, tries INTEGER,
   PRIMARY KEY (account_id, purpose));                              -- verificar correo, recuperar passkey
 CREATE TABLE sessions (token_hash BLOB PRIMARY KEY, device_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
@@ -763,7 +766,7 @@ CREATE TABLE entitlements (account_id TEXT, source TEXT,          -- 'stripe' | 
 | `POST /auth/email/{start,verify}` | Código al correo: crear cuenta o recuperar el acceso (6.2); no da claves |
 | `POST /opaque/{register,login}/{start,finish}` | Contraseña de cifrado de la cuenta y de cada libreta (OPAQUE) |
 | `GET/PUT /account/slots` | Ranuras de la AK (PRF, OPAQUE, recuperación) |
-| `POST /link/{create,join}` + mensajes por `/ws` | «Añadir otro dispositivo» con código y PAKE |
+| `POST /link/{create,join}` + mensajes por `/ws` | «Usar un equipo con sesión»: recuperación con código y PAKE |
 | `POST /auth/passkey/register/{start,finish}` | Crear cuenta o añadir passkey |
 | `POST /auth/passkey/login/{start,finish}` | Entrar, devuelve sesión del dispositivo |
 | `GET /auth/desktop?state&challenge` | Inicio de sesión desde escritorio por el navegador (abajo) |
@@ -915,7 +918,7 @@ Dos modos, como pide la #60:
   - entrar con correo y passkey (crear cuenta: passkey, contraseña de cifrado y clave de recuperación);
   - servidor: el de Folio o uno propio (7.9);
   - plan y espacio;
-  - passkeys y dispositivos (con «Quitar»), y «Añadir otro dispositivo» (código para escribir);
+  - passkeys y dispositivos (con «Quitar»); el código entre equipos solo aparece al recuperar el acceso (6.2);
   - contraseña de cifrado (cambiar) y clave de recuperación de la cuenta (volver a generar);
   - «Sincronizar con la libreta bloqueada»;
   - copias en la nube;
@@ -1228,6 +1231,17 @@ Notas:
     ese bloque (el editor guarda el texto entero del bloque; hay que aplicar los cambios remotos dentro del editor vivo);
     recargar la página pierde el cursor (no el desplazamiento); sin probar: bloquear y desbloquear una libreta cifrada con la
     sincronización activa. macOS y Linux «solo compila».
+- **C3 partido en cuatro** (2026-12-21, al empezarla):
+  - **C3a**, sin interfaz ni passkeys: código al correo, contraseña de cifrado con OPAQUE y la AK con sus ranuras (OPAQUE y
+    clave de recuperación), par de identidad de la cuenta, lista de dispositivos firmada por la cuenta, NK por época
+    (envuelta para la identidad o para la MK de las libretas con contraseña), lista de miembros firmada por el dueño y rol
+    comprobado por época. Sustituye la clave de desarrollo de C2b. Formatos en `docs/FOLIO_CLOUD_CRIPTO.md`.
+  - **C3b**: passkeys (autenticar por el navegador del sistema, PRF nativa en Windows y macOS) y «Usar un equipo con sesión»
+    (recuperación con código y PAKE, 6.2). Necesita la respuesta a la pregunta 6 de la sección 13.
+  - **C3c**: la interfaz (Ajustes › Folio Cloud, «Sincronizar esta libreta», «En Folio Cloud», indicador, hoja de estado y
+    conflictos), con la maqueta `crates/ui/mockup/cloud/` (aprobada por el dueño el 2026-12-21; hecha a partir de capturas
+    de la app real en `ref/`; preguntas abiertas en su `NOTAS.md`).
+  - **C3d**: TLS detrás de Caddy, envío real de correo y la prueba del dueño con dos PC.
 - C2 y C3 son lo más largo. El orden de C4 a C8 se puede cambiar según lo que pida el dueño.
 - Los pagos (C9) van al final a propósito: primero tiene que funcionar lo que se va a cobrar.
 - **Reparto con subagentes** (como el resto del proyecto, `sonnet` por defecto y `opus` como máximo):

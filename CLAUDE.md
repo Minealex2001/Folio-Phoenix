@@ -156,6 +156,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   probarlo: `docs/FOLIO_CLOUD_DESARROLLO.md`.
   C2b (2026-12-21): dos Folio sincronizando en la app, solo en depuración con `FOLIO_SYNC_DEV` / `FOLIO_SYNC_JOIN`
   (`crates/app/src/cloud_dev.rs`); probado con dos ventanas. Mismo documento.
+  C3 partido en C3a (cuenta y claves, sin interfaz), C3b (passkeys), C3c (interfaz) y C3d (TLS, correo, dos PC). Maqueta de la
+  interfaz aprobada (2026-12-21): `crates/ui/mockup/cloud/`. El código entre equipos es solo para recuperar el acceso.
   Borrador de PR #78 (no se fusiona; enlazado a la #59). **Toda escritura del almacén
   comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar
   `roles::tests::every_writing_method_checks`.
