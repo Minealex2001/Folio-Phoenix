@@ -145,7 +145,7 @@ Resumen de `docs/referencia/`.
 | Colaboración | Salas por página con clave AES-256-GCM; gana la última escritura (sin CRDT); el chat de sala no funcionaba con Spring | Justo lo que la #59 quiere evitar |
 | Compartir libreta | Enlace público `/s/{token}` **en claro** en el servidor; editores invitados por correo + código | Lo público en claro se queda solo para lo publicado a propósito |
 | Publicar página | HTML en `/published-pages`, URL con slug, solo planes de pago | Se conserva la idea, con el exportador HTML de `folio-interop` |
-| Organizaciones y consola de staff | Roles Propietario/Admin/Miembro/Invitado, dominios verificados; consola con métricas, usuarios, explorador de S3 y auditoría | La consola se cambia por una orden de terminal. Los equipos, con los roles de la #59 |
+| Organizaciones y consola de staff | Roles Propietario/Admin/Miembro/Invitado, dominios verificados; consola con métricas, usuarios, explorador de S3 y auditoría | La consola se cambia por un panel pequeño (7.8). Los equipos, con los roles de la #59 |
 | Estado del servicio | `/api/folio/status`, punto en la barra lateral, sondeo cada 5 min | Se conserva (es barato) |
 | Borrar cuenta | 30 días de gracia, cancelable | Se conserva |
 
@@ -882,7 +882,7 @@ Seguridad:
 - Va en una dirección y un puerto aparte, que no se abren a internet salvo que se configure.
 - El primer administrador se crea desde la terminal del servidor. Se entra con passkey; las acciones que borran piden otra vez
   la passkey. Cada acción queda en un registro.
-- El panel no puede cambiar roles dentro de una libreta: la lista de miembros la firma su dueño (6.4). Un administrador puede
+- El panel no puede cambiar roles dentro de una libreta: la lista de miembros la firma su dueño (`FOLIO_CLOUD_CRIPTO.md`). Un administrador puede
   suspender una cuenta en el servidor; quitarla de una libreta con rotación de claves lo hace el dueño desde Folio. Cómo actúa
   una organización como dueña se diseña en C7.
 
@@ -898,8 +898,7 @@ Minealex Games vuelve a tener cuentas, propuesta: que entre con la de Folio, y n
   - `notebook usage`;
   - `purge-deleted`;
   - `backup-check`.
-- No hay consola web de staff (la app antigua tenía una con explorador de S3: es superficie de ataque y no hace falta). Si un
-  día hace falta, se hace aparte.
+- El panel no lleva explorador de ficheros, como el de la app antigua: es superficie de ataque y aquí solo habría cifrado.
 - Métricas mínimas en `/metrics` (formato Prometheus), solo en la red interna: conexiones, lotes/s, bytes y errores. Sin ids
   de usuario.
 
