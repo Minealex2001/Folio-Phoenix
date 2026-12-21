@@ -145,7 +145,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   bloqueada (opcional). Sin passkeys: código al correo o desde un dispositivo con sesión. Planes Gratis, Personal, Estudiante,
   Familiar (6 cuentas) y Teams; **en el móvil no se paga ni se gestiona la suscripción**; Android primero. Autoalojable gratis
   para particulares y familias (6 cuentas como máximo); las empresas, con licencia única por versión mayor (límite de editores por banda, 10/50/ilimitado, que cumple el servidor; se activa iniciando sesión con la cuenta de Folio que la
-  compró; panel de administración; parches 12 meses tras la siguiente; 2026-12-21). Propuesta
+  compró, y solo se vuelve a comprobar al ampliar de banda o pasar de versión mayor; panel de administración; parches 12 meses tras la siguiente; 2026-12-21). Propuesta
   de planes y precios en el plan, 9.2 (Familiar, después del lanzamiento). Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
   Empezado el 2026-12-20: C0 (spike de CRDT, `docs/INFORME_CRDT.md`: Loro; marcas en línea como atributos del CRDT, nunca como
   texto; borrado suave), C1a (`folio-store`: `hlc.rs`, `roles.rs`, `members.rs`, migración 11) y C1b
