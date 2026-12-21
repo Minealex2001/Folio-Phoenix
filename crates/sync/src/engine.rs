@@ -23,7 +23,8 @@
 //!   from there.
 //! - Reconnects with exponential backoff and jitter, then resumes from the cursors.
 //! - **Events.** [`Engine::events`]: which pages of which notebook other devices' changes touched
-//!   ([`SyncEvent`]), so a UI can read them again.
+//!   ([`SyncEvent`]), so a UI can read them again; and the account's own notices (a new device asks for
+//!   help, passkeys changed). For these the engine stays connected without any notebook too.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -34,6 +35,7 @@ use folio_cloud_proto::seal::{self, Counters};
 use std::collections::{HashMap, HashSet};
 
 use folio_cloud_proto::account::DeviceList;
+use folio_cloud_proto::api::LinkRequest;
 use folio_cloud_proto::crypto::X25519Pair;
 use folio_cloud_proto::roster::{self, OwnerPin, Recipient, Roster};
 use folio_cloud_proto::wire::{self, ClientMsg, Limits, Reject, Role, ServerMsg, Sub, WHOLE_NOTEBOOK};
@@ -152,13 +154,20 @@ pub struct SyncStatus {
     pub notebooks: BTreeMap<Uuid, NotebookStatus>,
 }
 
-/// What changed in a store because of other devices.
+/// What changed because of other devices, in a store or in the account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncEvent {
     /// Remote changes (a batch, or the snapshot taken to catch up) were written into the notebook's
     /// store. `pages`: pages whose rows changed (all pages after a snapshot); `tree`: the page tree
     /// changed (a page added, deleted, moved, renamed…; always after a snapshot).
     Applied { notebook: Uuid, pages: BTreeSet<String>, tree: bool },
+    /// A new device of the account asks for the keys: offer to show it a code
+    /// ([`crate::Account::show_link_code`]). It may come again after a reconnection.
+    LinkRequested(LinkRequest),
+    /// That request is over, however it ended.
+    LinkEnded { link: Uuid },
+    /// A passkey was added to the account or removed: read the list again.
+    PasskeysChanged,
 }
 
 /// How many events wait for a slow receiver before it is told it lagged (`RecvError::Lagged`: it
@@ -185,7 +194,7 @@ impl Engine {
         let (cmd, rx) = mpsc::unbounded_channel();
         let (status_tx, status) = watch::channel(SyncStatus { state: SyncState::Connecting, conflicts: 0, notebooks: BTreeMap::new() });
         let (events, _) = broadcast::channel(EVENTS_BUFFER);
-        let core = Core { t: Arc::new(transport), device, cfg, nbs: Vec::new(), limits: None, online: true, offline_since: None, error: None, status_tx, events: events.clone(), stopping: false };
+        let core = Core { t: Arc::new(transport), device, cfg, nbs: Vec::new(), limits: None, online: true, connected: false, offline_since: None, error: None, status_tx, events: events.clone(), stopping: false };
         let task = tokio::spawn(core.run(rx));
         Engine { cmd, status, events, task: Some(task) }
     }
@@ -781,6 +790,7 @@ struct Core<T: Transport> {
     nbs: Vec<Nb>,
     limits: Option<Limits>,
     online: bool,
+    connected: bool,
     offline_since: Option<i64>,
     error: Option<String>,
     status_tx: watch::Sender<SyncStatus>,
@@ -802,7 +812,7 @@ impl<T: Transport> Core<T> {
             if self.stopping {
                 break;
             }
-            if !self.online || self.nbs.is_empty() {
+            if !self.online {
                 self.publish();
                 match cmds.recv().await {
                     Some(c) => self.command(c, None).await,
@@ -818,6 +828,7 @@ impl<T: Transport> Core<T> {
                     self.error = Some(e.to_string());
                 }
             }
+            self.connected = false;
             for nb in &mut self.nbs {
                 nb.subscribed = false;
                 nb.caught_up = false;
@@ -876,7 +887,10 @@ impl<T: Transport> Core<T> {
         }
         let mut nb = Nb::load(ns, false).await?;
         if let Some(tx) = tx {
-            nb.refresh_roster(&self.ctx()).await?;
+            if let Err(e) = nb.refresh_roster(&self.ctx()).await {
+                // As when connecting with it: it is attached, and says what is wrong.
+                nb.error = Some(format!("roster: {e}"));
+            }
             tx.send(ClientMsg::Subscribe { subs: vec![Sub { notebook: nb.id, cursor: nb.cursor }] }).await.map_err(|_| anyhow!("connection closed"))?;
             nb.subscribed = true;
         }
@@ -889,7 +903,23 @@ impl<T: Transport> Core<T> {
     /// `Ok(true)`: it had been up (reset the backoff).
     async fn serve(&mut self, cmds: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<bool> {
         self.publish();
-        let Channels { tx, mut rx } = self.t.connect().await?;
+        let t = self.t.clone();
+        let connecting = t.connect();
+        tokio::pin!(connecting);
+        let Channels { tx, mut rx } = loop {
+            tokio::select! {
+                c = &mut connecting => break c?,
+                // Attaching must not wait for a server that does not answer.
+                c = cmds.recv() => match c {
+                    Some(c) => self.command(c, None).await,
+                    None => self.stopping = true,
+                },
+            }
+            if self.stopping || !self.online {
+                return Ok(false);
+            }
+            self.publish();
+        };
         {
             let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events) };
             for nb in &mut self.nbs {
@@ -907,6 +937,7 @@ impl<T: Transport> Core<T> {
             Some(_) => bail!("the server did not start with welcome"),
             None => bail!("connection closed before welcome"),
         }
+        self.connected = true;
         self.offline_since = None;
         self.error = None;
         for nb in &mut self.nbs {
@@ -1059,6 +1090,9 @@ impl<T: Transport> Core<T> {
             ServerMsg::Ping { nonce } => {
                 let _ = tx.send(ClientMsg::Pong { nonce }).await;
             }
+            ServerMsg::LinkRequested(r) => ctx.emit(SyncEvent::LinkRequested(r)),
+            ServerMsg::LinkEnded { link } => ctx.emit(SyncEvent::LinkEnded { link }),
+            ServerMsg::PasskeysChanged => ctx.emit(SyncEvent::PasskeysChanged),
             ServerMsg::Error { code, message } => bail!("server error {code:?}: {message}"),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } | ServerMsg::Presence { .. } => {}
         }
@@ -1068,7 +1102,7 @@ impl<T: Transport> Core<T> {
     fn publish(&self) {
         let notebooks: BTreeMap<Uuid, NotebookStatus> = self.nbs.iter().map(|n| (n.id, n.status())).collect();
         let conflicts = notebooks.values().map(|n| n.conflicts).sum();
-        let connected = self.offline_since.is_none() && self.limits.is_some() && self.nbs.iter().any(|n| n.subscribed);
+        let connected = self.connected;
         let state = if !self.online || (!connected && self.offline_since.is_some()) {
             SyncState::Offline { since_ms: self.offline_since.unwrap_or_else(folio_log::now_ms) }
         } else if let Some(e) = notebooks.values().find_map(|n| n.error.clone()).or_else(|| self.error.clone()) {
@@ -1174,12 +1208,12 @@ mod tests {
         ea.nudge();
         let ev = loop {
             let ev = tokio::time::timeout(Duration::from_secs(10), events_b.recv()).await.expect("an event for the new page").unwrap();
-            let SyncEvent::Applied { tree, ref pages, .. } = ev;
+            let SyncEvent::Applied { tree, ref pages, .. } = ev else { continue };
             if tree && pages.contains(&p2) {
                 break ev;
             }
         };
-        let SyncEvent::Applied { notebook, .. } = ev;
+        let SyncEvent::Applied { notebook, .. } = ev else { unreachable!() };
         assert_eq!(notebook, nb);
         sb.lock().unwrap().update_block_text(&page, &b0, "from a, then b").unwrap();
         eb.nudge();

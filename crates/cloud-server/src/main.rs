@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use folio_cloud::Config;
 
 const HELP: &str = "\
-folio-cloud: the Folio Cloud server (phase C3a, development).
+folio-cloud: the Folio Cloud server (phase C3b, development).
 
 Usage: folio-cloud --data-dir <folder> [options]
 
@@ -25,6 +25,13 @@ Usage: folio-cloud --data-dir <folder> [options]
   --code-ttl-secs <n>        how long a sign-in code lasts (default 600)
   --codes-per-email <n>      codes sent per address per hour (default 5)
   --codes-per-ip <n>         codes sent per client address per hour (default 30)
+  --public-url <url>         the address people reach the server at, e.g. https://api.example.org: needed for
+                             passkeys (default with --dev: http://localhost:<port>)
+  --rp-id <domain>           the passkeys' relying party id (default: the host of --public-url; it may be a
+                             parent domain). Never change it: every passkey is tied to it
+  --passkeys-per-ip <n>      passkey ceremonies started per client address per hour (default 120)
+  --passkey-ttl-secs <n>     how long a passkey ceremony or page waits (default 300)
+  --link-ttl-secs <n>        how long a new device waits for a signed-in one to help it (default 300)
   --max-batch-bytes <n>      largest sealed batch (default 4194304)
   --max-snapshot-bytes <n>   largest sealed snapshot (default 536870912)
   --max-blob-bytes <n>       largest sealed attachment (default 67108864)
@@ -71,6 +78,11 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             "--code-ttl-secs" => cfg.code_ttl = Duration::from_secs(num(val(a)?, a)?.max(1)),
             "--codes-per-email" => cfg.codes_per_email_hour = num(val(a)?, a)? as u32,
             "--codes-per-ip" => cfg.codes_per_ip_hour = num(val(a)?, a)? as u32,
+            "--public-url" => cfg.public_url = Some(val(a)?),
+            "--rp-id" => cfg.rp_id = Some(val(a)?),
+            "--passkeys-per-ip" => cfg.passkeys_per_ip_hour = num(val(a)?, a)? as u32,
+            "--passkey-ttl-secs" => cfg.passkey_ttl = Duration::from_secs(num(val(a)?, a)?.max(1)),
+            "--link-ttl-secs" => cfg.link_ttl = Duration::from_secs(num(val(a)?, a)?.max(1)),
             other => bail!("unknown option {other} (see --help)"),
         }
     }

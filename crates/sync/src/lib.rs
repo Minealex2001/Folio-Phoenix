@@ -1,8 +1,10 @@
 //! `folio-sync`: Folio Cloud's sync engine on the device, without UI (docs/PLAN_FOLIO_CLOUD.md 5;
-//! phases C2–C3). The app uses it only behind debug-only variables (`dev`).
+//! phases C2–C3b). The app uses it only behind debug-only variables (`dev`).
 //!
 //! - [`account`]: the account on this device (sign-in code, OPAQUE password, recovery key, account
 //!   key, identity, signed device list) and the notebooks' keys (signed rosters, epochs, envelopes).
+//! - [`passkey`]: a passkey through the system's dialog or the server's page; [`link`]: opening the account on a
+//!   new device with the help of one that has it.
 //! - [`secrets`]: where the secrets live (the system keychain; a file only in tests).
 //! - [`device`]: this device's id, Ed25519 key (keychain) and batch counter.
 //! - [`transport`]: [`Transport`], with the real WebSocket + HTTP one and an in-memory one for tests.
@@ -17,18 +19,22 @@
 //! files). This crate is the desktop side: tokio, sockets, SQLite through `folio-store`. A web or
 //! mobile client reuses `folio-cloud-proto` and writes its own equivalent of this crate.
 //!
-//! **Keys.** Formats and labels are in docs/FOLIO_CLOUD_CRIPTO.md. Passkeys (PRF) are C3b and adding
-//! a device with a code from another device (PAKE) C3c.
+//! **Keys.** Formats and labels are in docs/FOLIO_CLOUD_CRIPTO.md.
 
 pub mod account;
 pub mod bootstrap;
 pub mod dev;
 pub mod device;
 pub mod engine;
+pub mod link;
+pub mod passkey;
 pub mod secrets;
 pub mod transport;
 
-pub use account::{Account, AccountError, Place, Unlock};
+pub use account::{Account, AccountError, Place, SignIn, SignedIn, Unlock};
 pub use device::{Device, DeviceKeyStore, FileKeyStore, SecretKeyStore};
 pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookSync, SyncEvent, SyncState, SyncStatus};
+pub use link::{LinkGuest, LinkHost};
+pub use passkey::page::Browser;
+pub use passkey::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};
 pub use transport::{HttpError, MemoryHub, MemoryTransport, Rejected, Transport, WsTransport, http_status};

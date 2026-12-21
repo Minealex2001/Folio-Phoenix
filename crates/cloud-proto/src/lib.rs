@@ -16,6 +16,9 @@
 //! - [`opaque`]: OPAQUE (RFC 9807) for the account's and notebooks' passwords.
 //! - [`recovery`]: printable recovery keys (same format as the local notebooks').
 //! - [`account`]: account key, slots, identity, signed device list.
+//! - [`prf`]: the account-key slot a passkey opens (WebAuthn PRF), and the PRF output sealed by the
+//!   server's page for the app.
+//! - [`link`]: the account key from a signed-in device to a new one with a short code (SPAKE2).
 //! - [`roster`]: notebook keys per epoch, envelopes, member keys, signed roster.
 //! - [`api`]: HTTP bodies of the account and key routes.
 //!
@@ -29,7 +32,9 @@ pub mod account;
 pub mod api;
 pub mod crypto;
 pub mod keys;
+pub mod link;
 pub mod opaque;
+pub mod prf;
 pub mod recovery;
 pub mod roster;
 pub mod seal;

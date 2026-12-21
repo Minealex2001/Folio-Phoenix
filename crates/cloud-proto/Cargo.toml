@@ -40,7 +40,13 @@ rand_core-opaque = { package = "rand_core", version = "0.6", features = ["getran
 # HPKE (RFC 9180): a notebook key sealed to a member's X25519 key. DHKEM(X25519, HKDF-SHA256), HKDF-SHA256,
 # ChaCha20-Poly1305, base mode. Same RustCrypto generation as the rest of Folio. MIT OR Apache-2.0.
 # https://docs.rs/hpke/0.15.3
-hpke = { version = "0.15.3", default-features = false, features = ["x25519", "chacha", "alloc", "getrandom"] }
+hpke = { version = "0.15.3", default-features = false, features = ["x25519", "chacha", "aes", "alloc", "getrandom"] }
+# base64url, WebAuthn's text form of byte strings (already in the tree). MIT OR Apache-2.0.
+base64 = "0.22"
+# SPAKE2 over Ed25519 (link.rs), from RustCrypto's PAKEs repository: the one maintained SPAKE2 crate (Magic
+# Wormhole uses it). It has no independent audit (its README says so) and no key confirmation: link.rs adds
+# it. MIT OR Apache-2.0. https://docs.rs/spake2/0.4.0
+spake2 = "=0.4.0"
 
 [dev-dependencies]
 # Fuzz-style tests of every parser. MIT OR Apache-2.0.

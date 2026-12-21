@@ -179,6 +179,14 @@ pub fn http_status(e: &anyhow::Error) -> Option<u16> {
     e.downcast_ref::<HttpError>().map(|h| h.status)
 }
 
+/// How long to wait, if the call was refused for asking too much.
+pub(crate) fn rejected_locked(e: &anyhow::Error) -> Option<u64> {
+    match e.downcast_ref::<Rejected>() {
+        Some(Rejected(Reject::RateLimited { retry_after_ms })) => Some(*retry_after_ms),
+        _ => None,
+    }
+}
+
 fn error_text(status: u16, bytes: &[u8]) -> String {
     match serde_json::from_slice::<ApiError>(bytes) {
         Ok(e) => format!("{status}: {}", e.message),

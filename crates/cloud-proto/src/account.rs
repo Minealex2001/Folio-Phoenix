@@ -2,7 +2,7 @@
 //!
 //! - the **account key** AK: 32 random bytes made on the first device, never sent in clear;
 //! - **slots**: a 32-byte secret (the AK, or a member key's private half, `roster.rs`) wrapped with
-//!   a key from an OPAQUE export key or from a recovery key. The AD names the slot, its kind and its
+//!   a key from an OPAQUE export key, a recovery key or a passkey's PRF (`prf.rs`). The AD names the slot, its kind and its
 //!   owner, so a slot moved to another account, notebook or kind does not open;
 //! - the account **identity**: an X25519 pair (HPKE: notebook keys are sealed to it) and an Ed25519
 //!   pair (signs the device list and, for an owner, the notebook rosters). The private halves are
@@ -70,7 +70,7 @@ pub enum Purpose {
 }
 
 impl Purpose {
-    fn label(self) -> &'static [u8] {
+    pub(crate) fn label(self) -> &'static [u8] {
         match self {
             Purpose::AccountKey => b"account-key",
             Purpose::MemberKey => b"member-key",
@@ -78,19 +78,70 @@ impl Purpose {
     }
 }
 
-/// How a slot opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// Longest passkey credential id accepted, in bytes (WebAuthn L3 5.4.7: at most 1023).
+pub const MAX_CREDENTIAL_ID: usize = 1023;
+
+/// A passkey's credential id as unpadded base64url, the form browsers use for `credential.id`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CredId(String);
+
+impl CredId {
+    pub fn from_bytes(b: &[u8]) -> Option<CredId> {
+        (!b.is_empty() && b.len() <= MAX_CREDENTIAL_ID).then(|| CredId(crypto::b64url(b)))
+    }
+
+    /// Only the canonical text (so one credential has one slot name).
+    pub fn parse(s: &str) -> Option<CredId> {
+        if s.len() > MAX_CREDENTIAL_ID * 4 / 3 + 1 {
+            return None;
+        }
+        CredId::from_bytes(&crypto::unb64url(s)?).filter(|c| c.0 == s)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        crypto::unb64url(&self.0).expect("checked when made")
+    }
+}
+
+impl std::fmt::Display for CredId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Serialize for CredId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for CredId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<CredId, D::Error> {
+        let s = String::deserialize(d)?;
+        CredId::parse(&s).ok_or_else(|| serde::de::Error::custom("bad credential id"))
+    }
+}
+
+/// How a slot opens. One text form everywhere (wire, database, AD): `opaque`, `recovery` or
+/// `prf:<credential id>`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SlotKind {
     Opaque,
     Recovery,
+    /// The PRF output of this passkey (account key only; `prf.rs`).
+    Prf(CredId),
 }
 
 impl SlotKind {
-    pub fn as_str(self) -> &'static str {
+    pub fn text(&self) -> String {
         match self {
-            SlotKind::Opaque => "opaque",
-            SlotKind::Recovery => "recovery",
+            SlotKind::Opaque => "opaque".into(),
+            SlotKind::Recovery => "recovery".into(),
+            SlotKind::Prf(c) => format!("prf:{c}"),
         }
     }
 
@@ -98,13 +149,26 @@ impl SlotKind {
         match s {
             "opaque" => Some(SlotKind::Opaque),
             "recovery" => Some(SlotKind::Recovery),
-            _ => None,
+            _ => CredId::parse(s.strip_prefix("prf:")?).map(SlotKind::Prf),
         }
     }
 }
 
-fn slot_ad(purpose: Purpose, kind: SlotKind, owner: &str) -> Vec<u8> {
-    [SLOT_AD, purpose.label(), b"\0", kind.as_str().as_bytes(), b"\0", owner.as_bytes()].concat()
+impl Serialize for SlotKind {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.text())
+    }
+}
+
+impl<'de> Deserialize<'de> for SlotKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<SlotKind, D::Error> {
+        let s = String::deserialize(d)?;
+        SlotKind::parse(&s).ok_or_else(|| serde::de::Error::custom("unknown slot kind"))
+    }
+}
+
+pub(crate) fn slot_ad(purpose: Purpose, kind: &SlotKind, owner: &str) -> Vec<u8> {
+    [SLOT_AD, purpose.label(), b"\0", kind.text().as_bytes(), b"\0", owner.as_bytes()].concat()
 }
 
 fn opaque_slot_key(export: &ExportKey, purpose: Purpose, owner: &str) -> Zeroizing<[u8; 32]> {
@@ -117,19 +181,19 @@ fn recovery_slot_key(rk: &RecoveryKey, purpose: Purpose, owner: &str) -> Zeroizi
 
 /// Wrap `secret` in an OPAQUE slot of `owner` (the OPAQUE record's owner string).
 pub fn seal_opaque_slot(export: &ExportKey, purpose: Purpose, owner: &str, secret: &[u8; 32]) -> Vec<u8> {
-    crypto::wrap(&opaque_slot_key(export, purpose, owner), &slot_ad(purpose, SlotKind::Opaque, owner), secret)
+    crypto::wrap(&opaque_slot_key(export, purpose, owner), &slot_ad(purpose, &SlotKind::Opaque, owner), secret)
 }
 
 pub fn open_opaque_slot(export: &ExportKey, purpose: Purpose, owner: &str, slot: &[u8]) -> Result<Zeroizing<[u8; 32]>, KeyError> {
-    crypto::unwrap32(&opaque_slot_key(export, purpose, owner), &slot_ad(purpose, SlotKind::Opaque, owner), slot)
+    crypto::unwrap32(&opaque_slot_key(export, purpose, owner), &slot_ad(purpose, &SlotKind::Opaque, owner), slot)
 }
 
 pub fn seal_recovery_slot(rk: &RecoveryKey, purpose: Purpose, owner: &str, secret: &[u8; 32]) -> Vec<u8> {
-    crypto::wrap(&recovery_slot_key(rk, purpose, owner), &slot_ad(purpose, SlotKind::Recovery, owner), secret)
+    crypto::wrap(&recovery_slot_key(rk, purpose, owner), &slot_ad(purpose, &SlotKind::Recovery, owner), secret)
 }
 
 pub fn open_recovery_slot(rk: &RecoveryKey, purpose: Purpose, owner: &str, slot: &[u8]) -> Result<Zeroizing<[u8; 32]>, KeyError> {
-    crypto::unwrap32(&recovery_slot_key(rk, purpose, owner), &slot_ad(purpose, SlotKind::Recovery, owner), slot)
+    crypto::unwrap32(&recovery_slot_key(rk, purpose, owner), &slot_ad(purpose, &SlotKind::Recovery, owner), slot)
 }
 
 /// The public halves of an account identity.
@@ -315,6 +379,22 @@ mod tests {
         assert_eq!(open_recovery_slot(&RecoveryKey::generate(), Purpose::AccountKey, &oa, &r).unwrap_err(), KeyError::Open);
         // A recovery slot is not an OPAQUE slot.
         assert!(open_opaque_slot(&ek, Purpose::AccountKey, &oa, &r).is_err());
+    }
+
+    #[test]
+    fn slot_kinds_have_one_text() {
+        let c = CredId::from_bytes(&[251, 255, 1, 2, 3]).unwrap();
+        for k in [SlotKind::Opaque, SlotKind::Recovery, SlotKind::Prf(c.clone())] {
+            assert_eq!(SlotKind::parse(&k.text()), Some(k.clone()));
+            assert_eq!(crate::wire::decode::<SlotKind>(&crate::wire::encode(&k)).unwrap(), k);
+        }
+        assert_eq!(c.bytes(), [251, 255, 1, 2, 3]);
+        // Padding, the other alphabet, empty, unused bits set, too long.
+        for bad in ["prf:", "prf:+/8", "prf:AQ==", "prf:AR", "prf", "x"] {
+            assert_eq!(SlotKind::parse(bad), None, "{bad}");
+        }
+        assert!(CredId::from_bytes(&[1; MAX_CREDENTIAL_ID]).is_some_and(|c| CredId::parse(c.as_str()).is_some()));
+        assert!(CredId::from_bytes(&[1; MAX_CREDENTIAL_ID + 1]).is_none());
     }
 
     #[test]

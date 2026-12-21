@@ -151,6 +151,27 @@ pub fn hpke_open(recipient: &X25519Pair, info: &[u8], aad: &[u8], sealed: &[u8])
     Ok(Zeroizing::new(pt))
 }
 
+/// HPKE base mode with AES-128-GCM instead of ChaCha20-Poly1305 (same KEM and KDF; RFC 9180 A.1): what
+/// a browser page can seal with WebCrypto alone, which has no ChaCha20. Only for `prf.rs`.
+pub(crate) fn hpke_seal_aes(recipient: &[u8; 32], info: &[u8], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, KeyError> {
+    let pk = <HpkeKem as hpke::Kem>::PublicKey::from_bytes(recipient).map_err(|_| KeyError::Malformed)?;
+    let (enc, ct) = hpke::single_shot_seal::<hpke::aead::AesGcm128, HpkeKdf, HpkeKem>(&OpModeS::Base, &pk, info, plaintext, aad).map_err(|_| KeyError::Malformed)?;
+    let mut out = enc.to_bytes().to_vec();
+    out.extend_from_slice(&ct);
+    Ok(out)
+}
+
+/// Open what [`hpke_seal_aes`] (or the page) made.
+pub(crate) fn hpke_open_aes(recipient: &X25519Pair, info: &[u8], aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, KeyError> {
+    if sealed.len() < HPKE_OVERHEAD {
+        return Err(KeyError::Malformed);
+    }
+    let sk = <HpkeKem as hpke::Kem>::PrivateKey::from_bytes(recipient.secret()).map_err(|_| KeyError::Malformed)?;
+    let enc = <HpkeKem as hpke::Kem>::EncappedKey::from_bytes(&sealed[..32]).map_err(|_| KeyError::Malformed)?;
+    let pt = hpke::single_shot_open::<hpke::aead::AesGcm128, HpkeKdf, HpkeKem>(&OpModeR::Base, &sk, &enc, info, &sealed[32..], aad).map_err(|_| KeyError::Open)?;
+    Ok(Zeroizing::new(pt))
+}
+
 /// An Ed25519 signing key (an account identity).
 pub struct Ed25519Pair {
     key: SigningKey,
@@ -197,6 +218,25 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && bool::from(a.ct_eq(b))
 }
 
+/// HMAC-SHA256 (key confirmation of `link.rs`).
+pub fn hmac(key: &[u8; 32], msg: &[u8]) -> [u8; 32] {
+    use hmac::{KeyInit as _, Mac as _};
+    let mut m = <hmac::Hmac<Sha256>>::new_from_slice(key).expect("HMAC takes any key length");
+    m.update(msg);
+    m.finalize().into_bytes().into()
+}
+
+/// Unpadded base64url (WebAuthn's text form of byte strings).
+pub fn b64url(b: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+pub fn unb64url(s: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).ok()
+}
+
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -236,6 +276,20 @@ mod tests {
         // Another AAD or info: refused.
         assert_eq!(hpke_open(&pair, &info, b"Count-1", &sealed).unwrap_err(), KeyError::Open);
         assert_eq!(hpke_open(&pair, b"other", &h("436f756e742d30"), &sealed).unwrap_err(), KeyError::Open);
+    }
+
+    /// RFC 9180, A.1.1 and A.1.1.1 (sequence number 0): the suite of the browser page.
+    #[test]
+    fn hpke_rfc9180_a1_vector() {
+        let mut sk: [u8; 32] = h("4612c550263fc8ad58375df3f557aac531d26850903e55a9f23f21d8534e8ac8").try_into().unwrap();
+        sk[0] &= 0xf8;
+        sk[31] = sk[31] & 0x7f | 0x40;
+        let pair = X25519Pair::from_secret(&sk).unwrap();
+        assert_eq!(pair.public().to_vec(), h("3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d"), "pkRm");
+        let mut sealed = h("37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431");
+        sealed.extend(h("f938558b5d72f1a23810b4be2ab4f84331acc02fc97babc53a52ae8218a355a96d8770ac83d07bea87e13c512a"));
+        let pt = hpke_open_aes(&pair, &h("4f6465206f6e2061204772656369616e2055726e"), &h("436f756e742d30"), &sealed).unwrap();
+        assert_eq!(pt.to_vec(), h("4265617574792069732074727574682c20747275746820626561757479"));
     }
 
     /// RFC 8032, 7.1, TEST 1 (empty message), through ed25519-dalek's API.

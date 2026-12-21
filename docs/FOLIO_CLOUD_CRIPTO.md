@@ -1,13 +1,14 @@
-# Folio Cloud: cuentas y claves (fase C3a)
+# Folio Cloud: cuentas y claves (fases C3a y C3b)
 
 Qué claves hay, cómo se guardan y se reparten, con qué formato y qué puede ver el servidor. El plan está en
 `docs/PLAN_FOLIO_CLOUD.md` (§ 6); el sellado de lotes, instantáneas y adjuntos (C2a) sigue igual y está en
 `crates/cloud-proto/src/seal.rs`. Nada de esto ha tenido revisión externa (decisión del dueño): cada pieza es una llamada a
-una primitiva conocida con etiquetas fijas, sin construcciones propias.
+una primitiva conocida con etiquetas fijas, sin construcciones propias. La única composición nuestra es la confirmación de
+clave que `spake2` no trae (abajo, «Usar un equipo con sesión»).
 
-Código: `crates/cloud-proto/src/{crypto,opaque,account,recovery,roster,api}.rs` (formatos, sin E/S),
-`crates/cloud-server/src/{account,mail,setup_key}.rs` (servidor), `crates/sync/src/{account,secrets,device,engine}.rs`
-(dispositivo).
+Código: `crates/cloud-proto/src/{crypto,opaque,account,recovery,roster,prf,link,api}.rs` (formatos, sin E/S),
+`crates/cloud-server/src/{account,mail,setup_key,passkey,desktop,link}.rs` y `src/web/` (servidor),
+`crates/sync/src/{account,secrets,device,engine,link}.rs` y `src/passkey/` (dispositivo).
 
 ## Bibliotecas
 
@@ -21,11 +22,13 @@ Código: `crates/cloud-proto/src/{crypto,opaque,account,recovery,roster,api}.rs`
 | `hkdf` + `sha2` | 0.13.0 + 0.11.3 | HKDF-SHA256 (RFC 5869) con etiquetas de dominio | https://docs.rs/hkdf/0.13.0 |
 | `subtle` | 2.6.1 | Comparaciones en tiempo constante | https://docs.rs/subtle/2.6.1 |
 | `zeroize` | 1 | Borrar claves de la memoria al soltarlas | https://docs.rs/zeroize |
+| `webauthn-rs` | 0.6.3 | WebAuthn en el servidor (MPL-2.0; su README cita una auditoría de SUSE) | https://docs.rs/webauthn-rs/0.6.3 · https://www.w3.org/TR/webauthn-3/ |
+| `spake2` | 0.4.0 (exacta) | SPAKE2 sobre Ed25519 (código entre equipos). **Sin auditoría independiente**, lo dice su README | https://docs.rs/spake2/0.4.0 · https://www.rfc-editor.org/rfc/rfc9382 |
 | `lettre` | 0.11.26 | SMTP con STARTTLS para los códigos (servidor; sin probar contra un servidor real) | https://docs.rs/lettre/0.11.26 |
 
 `opaque-ke` 4 es de la generación anterior de RustCrypto: trae `curve25519-dalek` 4, `sha2` 0.10, `argon2` 0.5 y
 `rand_core` 0.6 (con `OsRng`); conviven con las versiones nuevas del resto de Folio. Pruebas con vectores oficiales:
-RFC 9180 A.2.1 (HPKE), RFC 8032 prueba 1 (Ed25519), RFC 5869 A.1 (HKDF). Todos los analizadores tienen pruebas con
+RFC 9180 A.2.1 y A.1.1 (HPKE), RFC 8032 prueba 1 (Ed25519), RFC 5869 A.1 (HKDF). Todos los analizadores tienen pruebas con
 `proptest` (entradas al azar y un bit cambiado) y límites de tamaño.
 
 ## Las claves, de un vistazo
@@ -40,8 +43,8 @@ RFC 9180 A.2.1 (HPKE), RFC 8032 prueba 1 (Ed25519), RFC 5869 A.1 (HKDF). Todos l
 | Clave de miembro (MK) | Par X25519 por miembro y libreta con contraseña propia | Privada: llavero (`folio-cloud/member-key/<cuenta>/<libreta>`) y en el servidor envuelta en ranuras; pública: en el roster | Sobres de esa libreta |
 
 El servidor nunca guarda una clave con la que pueda abrir nada: la AK, la identidad privada, las MK y las NK solo están
-envueltas con algo que él no tiene (la clave de exportación de OPAQUE, la clave de recuperación o la clave privada de un
-miembro).
+envueltas con algo que él no tiene (la clave de exportación de OPAQUE, la clave de recuperación, la salida PRF de una passkey
+o la clave privada de un miembro).
 
 ## Entrar: código por correo
 
@@ -79,12 +82,14 @@ Formato de envoltura (`crypto::wrap`): `1` (versión) ‖ nonce (24) ‖ XChaCha
 AD). Total 73 bytes.
 
 - AD de toda ranura: `folio-cloud/slot/v1\0` ‖ propósito ‖ `\0` ‖ tipo ‖ `\0` ‖ dueño, con propósito `account-key` o
-  `member-key`, tipo `opaque` o `recovery` y dueño `acct:<cuenta>` o `nb:<libreta>:<cuenta>`. Una ranura no se puede mover
+  `member-key`, tipo `opaque`, `recovery` o `prf:<id de la credencial>` y dueño `acct:<cuenta>` o `nb:<libreta>:<cuenta>`. Una ranura no se puede mover
   a otra cuenta, a otro propósito ni a otro tipo.
 - Ranura OPAQUE: clave = HKDF-SHA256(IKM = clave de exportación, sal `folio-cloud/opaque-wrap/v1`, info = propósito ‖ `\0` ‖
   dueño).
 - Ranura de recuperación: clave = HKDF-SHA256(IKM = los 19 bytes de la clave de recuperación, sal
   `folio-cloud/recovery-wrap/v1`, info = propósito ‖ `\0` ‖ dueño).
+- Ranura PRF, solo de la AK y una por passkey: clave = HKDF-SHA256(IKM = los 32 bytes de la salida PRF, sal
+  `folio-cloud/prf-wrap/v1`, info = propósito ‖ `\0` ‖ dueño ‖ `\0` ‖ id de la credencial en base64url sin relleno).
 - Clave de recuperación: 19 bytes al azar + 1 byte de comprobación (primer byte de SHA-256(`folio-recovery-v1` ‖ bytes)),
   en base32 de Crockford, 8 grupos de 4 (`XXXX-XXXX-…`); se acepta en minúsculas y con o sin guiones. Es el mismo formato
   que la clave de recuperación de las libretas locales (una prueba lo comprueba). Se puede saltar al crear la cuenta: sin
@@ -116,6 +121,102 @@ nueva (`Account::reset_password`: `reauth` con la AK, registro OPAQUE nuevo y ra
 Lista de dispositivos: CBOR `Signed { body, signer, sig }`, con `body` = CBOR `{account, version, devices: [{id, ed25519,
 added_ms}]}` y `sig` = Ed25519(identidad, `folio-cloud/device-list/v1\0` ‖ body), comprobada con `verify_strict`. Máximo
 64 KiB y 256 dispositivos.
+
+## Passkeys (C3b)
+
+- **RP ID y origen:** `--public-url` (origen exacto) y `--rp-id` (su host o un dominio padre; por defecto, el host). Con `--dev`,
+  `http://localhost:<puerto>`. Sin dirección pública no hay passkeys (501). **El RP ID no se puede cambiar después**: las
+  passkeys quedan atadas a él. Para producción se propone `folio.com.es`, que sirve a la vez para `api.folio.com.es` y para la
+  web; lo confirma el dueño antes de C3d.
+- **Entrar** (`POST /auth/passkey/login/start|finish`): credencial descubrible, sin correo. Las opciones son iguales para todos
+  salvo el reto y todos los fallos dan el mismo 401, así que nada dice si un correo tiene cuenta. El motivo va solo al registro.
+- **Añadir y quitar** (`…/register/start|finish`, `GET /account/passkeys`, `DELETE /account/passkeys/{id}`): exigen haber
+  demostrado la contraseña o la AK en los últimos 10 minutos (la reautenticación de C3a). El registro lo termina solo la sesión
+  que lo empezó. Siempre con verificación de usuario y clave residente; 20 por cuenta.
+- **Retos:** en memoria, 5 minutos (`--passkey-ttl-secs`), los gasta el primer intento, bueno o malo; 120 ceremonias por IP y
+  hora (`--passkeys-per-ip`).
+- **PRF** (WebAuthn nivel 3, extensión `prf`): entrada única y fija, `folio-cloud/prf/v1`. No puede depender de la cuenta
+  porque al entrar todavía no se sabe cuál es; la salida ya es distinta en cada credencial, y la ranura ata cuenta y credencial.
+  La salida nunca va al servidor: el cliente la quita de la respuesta, y el servidor rechaza (400) una respuesta que la traiga.
+- Muchos autenticadores solo dan la salida al **usar** la passkey, no al crearla
+  (https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API/WebAuthn_extensions#prf): entonces se pide usarla una
+  segunda vez. Una passkey sin PRF se guarda igual: entra en la cuenta y la AK se abre con la contraseña o la clave de
+  recuperación.
+- **Quitar una passkey** borra la credencial y su ranura, pero no rota la AK ni cierra las sesiones: quien tuviera la passkey
+  **y** una copia de la ranura de antes podría seguir abriendo la AK.
+
+### Vía nativa
+
+Interfaz `folio_sync::PasskeyProvider` (`crates/sync/src/passkey/`); fuera de ese módulo nadie sabe en qué sistema está. Antes de
+abrir ningún diálogo, el cliente comprueba que el origen y el RP ID que manda el servidor son los de ese mismo servidor: uno
+malicioso no puede pedir al sistema la passkey de otro dominio.
+
+- **Windows:** `webauthn.dll`, cargada al usarla, si su versión de API es 8 o más (la que tiene las opciones con PRF;
+  https://github.com/microsoft/webauthn/blob/master/webauthn.h). Si no llega, la página. Microsoft no documenta qué versiones de
+  Windows Hello dan la PRF: se pregunta al autenticador y, si no la da, la passkey solo autentica. **Solo compila**: ninguna
+  prueba abre el diálogo.
+- **macOS: sin hacer; se usa la página.** Apple exige un dominio asociado, que va en los permisos de una app firmada: «You need to
+  have an associated domain with the `webcredentials` service type»
+  (https://developer.apple.com/documentation/authenticationservices/supporting-passkeys). Folio aún no está firmada.
+- **Linux:** la página.
+
+### La página (`/auth/desktop`)
+
+RFC 8252: navegador del sistema, vuelta a `http://127.0.0.1:<puerto>` (dirección literal, § 7.3 y 8.3) y PKCE `S256` (RFC 7636).
+
+1. Folio abre un puerto en 127.0.0.1, genera verificador, `state` y un par X25519 de un solo uso, y manda `POST
+   /auth/desktop/start` (propósito, reto PKCE, `state`, puerto, clave pública, idioma). Recibe la dirección que abrir: en ella solo
+   va el id del intento.
+2. La página pide las opciones, usa la passkey, **sella la salida PRF para la clave de Folio** y manda la credencial sin esa salida
+   y el sellado.
+3. El servidor comprueba la credencial y redirige a `http://127.0.0.1:<puerto>/?code=…&state=…`. El código tiene 32 bytes, vale una
+   vez y 2 minutos, y el servidor guarda su SHA-256. Folio comprueba `state` y manda el navegador a `/auth/desktop/done`, que no
+   lleva el código en la dirección.
+4. `POST /auth/desktop/exchange` con código y verificador: da la sesión (o el id de la passkey nueva) y el sellado. Un código o un
+   verificador malos acaban el intento. Una passkey nueva se guarda aquí, y solo si la sesión es la que empezó.
+
+Sellado: HPKE en modo base, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, **AES-128-GCM**, porque WebCrypto no tiene ChaCha20-Poly1305;
+info `folio-cloud/prf-relay/v1`, AAD = id del intento ‖ `\0` ‖ id de la credencial. 80 bytes. Si el navegador no tiene X25519 en
+WebCrypto, no se sella nada y la passkey solo autentica.
+
+**Por qué el sellado pasa por el servidor y no por 127.0.0.1.** En la dirección quedaría en el historial, y mandarlo con `fetch` a
+127.0.0.1 choca con la restricción de red local de Chrome, que pide permiso para las peticiones de una web a la propia máquina pero
+no afecta a la navegación (https://developer.chrome.com/blog/local-network-access). El servidor lleva 80 bytes que no puede abrir y
+los entrega solo con el código y el verificador.
+
+Página sin dependencias ni recursos externos; CSP `default-src 'none'` con script, estilo y conexión solo propios, sin
+`unsafe-*`; no se puede incrustar; `no-store` y `no-referrer`. Sus llamadas exigen `Origin` propio y JSON. 5 intentos por página.
+
+**Lo que la página no protege.** El servidor sirve su JavaScript, así que **un servidor malicioso o tomado podría servir una página
+que se quede con la salida PRF**, y con la ranura que ya tiene abriría la AK. Es la misma confianza que pedirá la app web; la vía
+nativa, la contraseña y la clave de recuperación no la necesitan. Un enlace que mande otra persona no le da nada: el código vuelve
+al 127.0.0.1 de quien usa la passkey y sin el verificador no vale; por eso la página dice que se siga solo si la abrió Folio.
+
+## «Usar un equipo con sesión» (C3b)
+
+Solo para recuperar el acceso: el equipo nuevo ya entró en la cuenta (correo o passkey) pero no puede abrir la AK.
+
+- **Código:** 12 caracteres en base32 de Crockford, `LLLL-SSSS-SSSS`. Los 4 primeros identifican el intento y los ve el servidor; los
+  8 últimos son el secreto (40 bits) y no salen de los equipos. Lo **enseña** el equipo con sesión y se escribe en el nuevo.
+- **PAKE:** SPAKE2 sobre Ed25519. Cada ejecución permite a quien esté en medio probar un solo código, y nada se puede probar sin
+  conexión. Se eligió `spake2` (RustCrypto, el de Magic Wormhole en Rust) por ser el mantenido; CPace es todavía un borrador
+  (https://datatracker.ietf.org/doc/draft-irtf-cfrg-cpace/) y sus crates son de un solo autor o de un borrador antiguo.
+- **Contexto atado** (identidades de SPAKE2, HKDF y AD): `folio-cloud/link/v1\0` ‖ cuenta ‖ intento ‖ ejecución (u32 BE) ‖ equipo con
+  sesión (id, Ed25519) ‖ equipo nuevo (id, Ed25519) ‖ localizador. Si el servidor dice cosas distintas a cada lado, las claves
+  salen distintas.
+- **Confirmación** (RFC 9382, § 4): HMAC-SHA256 de contexto ‖ pA ‖ pB, con una clave por lado; `confirm-host`, `confirm-guest` y `wrap`
+  salen de HKDF-SHA256(secreto de SPAKE2, sal `folio-cloud/link/v1`, info = etiqueta ‖ `\0` ‖ contexto).
+- **Pasos:** el equipo con sesión manda pA; el nuevo, con el código, contesta pB y su confirmación; el equipo con sesión la comprueba
+  y **solo entonces** manda la suya y la AK envuelta (`crypto::wrap`, AD = contexto); el nuevo la comprueba, la abre, comprueba que
+  abre la identidad de la cuenta y se añade a la lista firmada.
+- **Límites:** 5 minutos (`--link-ttl-secs`), 3 códigos equivocados y 5 localizadores equivocados, 20 peticiones por cuenta y hora, una
+  a la vez por equipo nuevo. Se cancela desde los dos lados y se usa una vez. Todo en memoria: reiniciar el servidor lo cancela.
+- Solo puede enseñar un código un equipo de la lista firmada de la cuenta. El aviso llega por `/ws` (`LinkRequested`, `LinkEnded`)
+  y, si no hay conexión, con `GET /link`.
+- **Lo que queda en manos de la persona:** quien tenga el correo puede pedir un código, pero necesita que alguien se lo dé desde un
+  equipo con sesión. La pantalla (C3c) tiene que enseñar qué equipo lo pide y desde cuándo.
+- Un servidor malicioso puede impedir que funcione y gastar los intentos; no puede obtener la AK salvo acertando el secreto (3
+  intentos de 2⁴⁰ por petición).
 
 ## Libretas: épocas y sobres
 
@@ -162,7 +263,11 @@ rosters y listas de dispositivos (firmados, en claro: quién es miembro de qué,
 (rellenados por tramos), horas y número de lotes; IP de las conexiones; si una libreta tiene contraseña propia; los
 registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al ritmo de Argon2id).
 
-No ve: contraseñas ni claves de exportación, la AK, la identidad privada, las MK, las NK, el contenido de lotes,
+También ve las credenciales de las passkeys (clave pública, id, nombre, último uso y si tienen ranura) y, al usar un equipo con
+sesión, qué equipos hablan, el localizador, los mensajes de SPAKE2 y la AK envuelta.
+
+No ve: la salida PRF (salvo que sirva una página cambiada: «Lo que la página no protege»), los 8 caracteres secretos del código
+entre equipos, contraseñas ni claves de exportación, la AK, la identidad privada, las MK, las NK, el contenido de lotes,
 instantáneas y adjuntos, nombres de páginas ni de ficheros, las claves de recuperación ni los códigos (solo su HMAC).
 
 Lo que un servidor malicioso **sí** podría hacer y queda pendiente:
@@ -178,10 +283,11 @@ Lo que un servidor malicioso **sí** podría hacer y queda pendiente:
   de la cuenta. Los lotes de un dispositivo que ya no está en la lista dejan de verificarse para quien se une después si no
   están ya en una instantánea.
 
-## Pendiente (fuera de C3a)
+## Pendiente
 
-- Passkeys y PRF (C3b), añadir un dispositivo con un código desde otro (PAKE, C3c), TLS delante del servidor (C3d), el envío
-  real de correos, pantallas en la app.
+- TLS delante del servidor y el envío real de correos (C3d), pantallas en la app (C3c).
+- Passkeys: probarlas con Windows Hello (lo hace el dueño), la vía nativa de macOS (con la app firmada y el dominio asociado), aviso
+  por correo al añadir una, y rotar la AK al quitar una. Detrás de Caddy los límites por IP verían la del proxy: C3d.
 - Añadir miembros a una libreta con contraseña propia (necesita que el invitado cree su MK: invitaciones, C7) y restablecer
   la contraseña de una libreta con su clave de recuperación.
 - Traspaso de propiedad desde la app (el formato y el servidor ya lo admiten).

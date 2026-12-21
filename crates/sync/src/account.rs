@@ -5,6 +5,10 @@
 //!   key) or [`sign_in`] (code + the password or the recovery key). The code only signs the device
 //!   in; the account key comes from a slot opened with the password's OPAQUE export key or with the
 //!   recovery key, and never leaves the device in clear.
+//! - A passkey ([`sign_in_with_passkey`] with the system's dialog, [`sign_in_in_browser`] with the server's
+//!   page): it signs in and, if it can do PRF, also opens the account key. Otherwise ([`SignIn::Locked`]) the
+//!   session is a [`SignedIn`]: it opens with the password, the recovery key or another device
+//!   (`link.rs`). [`Account::add_passkey`], [`Account::passkeys`], [`Account::remove_passkey`].
 //! - [`Account::resume`]: the same device later, from what it saved (keychain + `account.json`).
 //! - Notebooks: [`Account::publish`] (with or without its own password), [`Account::join`],
 //!   [`Account::attach`], [`Account::add_member`], [`Account::remove_member`] and
@@ -14,20 +18,20 @@
 //! development, `secrets.rs`); `<data dir>/cloud/account.json` keeps only ids, the address and the
 //! identity's public keys.
 //!
-//! Not here yet: passkeys and PRF (C3b), adding a device with a code from another device (PAKE, C3c),
-//! invitations and adding members to own-password notebooks (C7).
+//! Not here yet: invitations and adding members to own-password notebooks (C7).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow, bail};
-use folio_cloud_proto::account::{self as acct, AccountKey, DeviceList, Identity, IdentityPublic, Purpose, SlotKind};
+use folio_cloud_proto::account::{self as acct, AccountKey, CredId, DeviceList, Identity, IdentityPublic, Purpose, SlotKind};
 use folio_cloud_proto::api::{
-    AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, EmailStart, EmailVerify, EnvelopePut, MemberKeys, OpaqueFinish, OpaqueReply, OpaqueScope,
-    OpaqueStart, PutDeviceList, PutRoster, PutSlots, Reauth, SessionInfo, Slot,
+    AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, DesktopPurpose, EmailStart, EmailVerify, EnvelopePut, MemberKeys, OpaqueFinish, OpaqueReply, OpaqueScope,
+    OpaqueStart, PasskeyAdded, PasskeyInfo, PasskeyList, PasskeyLoginFinish, PasskeyOptions, PasskeyRegisterFinish, PasskeySession, PutDeviceList, PutRoster, PutSlots, Reauth, SessionInfo, Slot,
 };
 use folio_cloud_proto::crypto::{X25519Pair, hex, unhex};
 use folio_cloud_proto::opaque::{self, ExportKey};
+use folio_cloud_proto::prf::{self, PrfOutput};
 use folio_cloud_proto::recovery::RecoveryKey;
 use folio_cloud_proto::roster::{self, NotebookKey, OwnerPin, Recipient, Roster};
 use folio_cloud_proto::wire::Role;
@@ -39,8 +43,10 @@ use zeroize::Zeroizing;
 
 use crate::device::{Device, SecretKeyStore};
 use crate::engine::{Engine, EngineConfig, KV_NOTEBOOK, NotebookAccess, NotebookSync, blocking};
+use crate::passkey::page::{self, Browser};
+use crate::passkey::{self, PasskeyAnswer, PasskeyProvider, PasskeyRequest};
 use crate::secrets;
-use crate::transport::{Transport, WsTransport, http_status};
+use crate::transport::{Transport, WsTransport, http_status, rejected_locked};
 
 /// How a sign-in (or a notebook) opens: the password, or the recovery key.
 #[derive(Clone, Copy)]
@@ -65,6 +71,35 @@ pub enum AccountError {
     NoAccount,
     /// The notebook has its own password: give it (or its recovery key).
     NeedsNotebookPassword,
+    /// This change needs [`Account::confirm_password`] first (it lasts ten minutes).
+    ConfirmPassword,
+    /// Closed or timed out, or there was no passkey to use.
+    PasskeyCancelled,
+    /// This device already has a passkey of the account.
+    PasskeyAlreadyThere,
+    /// The server did not accept it (removed from the account, for one).
+    PasskeyRefused,
+    /// It took too long: start again.
+    PasskeyExpired,
+    /// The system's dialog failed (the log says how): the page may work.
+    PasskeyFailed,
+    /// The account has as many passkeys as it may.
+    TooManyPasskeys,
+    /// This server has no passkeys (no public address set).
+    PasskeysOff,
+    BrowserFailed,
+    /// Not twelve letters and digits of the code's alphabet: no try used.
+    BadLinkCode,
+    WrongLinkCode,
+    /// Too many wrong codes: start again.
+    LinkExhausted,
+    LinkExpired,
+    /// Cancelled on one of the two devices.
+    LinkCancelled,
+    /// Another device is already showing its code.
+    LinkTaken,
+    /// Someone altered the messages between the two devices.
+    LinkTampered,
 }
 
 impl std::fmt::Display for AccountError {
@@ -78,16 +113,40 @@ impl std::fmt::Display for AccountError {
             AccountError::AccountExists => "this address has an account already",
             AccountError::NoAccount => "this address has no account yet",
             AccountError::NeedsNotebookPassword => "this notebook has its own password",
+            AccountError::ConfirmPassword => "confirm the encryption password first",
+            AccountError::PasskeyCancelled => "no passkey was used",
+            AccountError::PasskeyAlreadyThere => "this device already has a passkey of the account",
+            AccountError::PasskeyRefused => "the passkey was not accepted",
+            AccountError::PasskeyExpired => "the passkey request expired",
+            AccountError::PasskeyFailed => "the system's passkey dialog failed",
+            AccountError::TooManyPasskeys => "too many passkeys, or that one is registered already",
+            AccountError::PasskeysOff => "this server has no passkeys",
+            AccountError::BrowserFailed => "the browser could not be opened",
+            AccountError::BadLinkCode => "that is not a code",
+            AccountError::WrongLinkCode => "wrong code",
+            AccountError::LinkExhausted => "too many wrong codes",
+            AccountError::LinkExpired => "the request expired",
+            AccountError::LinkCancelled => "the request was cancelled",
+            AccountError::LinkTaken => "another device is helping already",
+            AccountError::LinkTampered => "the messages between the devices were altered",
         })
     }
 }
 
 impl std::error::Error for AccountError {}
 
-fn rejected_locked(e: &anyhow::Error) -> Option<u64> {
-    match e.downcast_ref::<crate::transport::Rejected>() {
-        Some(crate::transport::Rejected(folio_cloud_proto::wire::Reject::RateLimited { retry_after_ms })) => Some(*retry_after_ms),
-        _ => None,
+/// A refusal of a passkey route.
+pub(crate) fn passkey_error(e: anyhow::Error) -> anyhow::Error {
+    if let Some(ms) = rejected_locked(&e) {
+        return AccountError::Locked { retry_after_ms: ms }.into();
+    }
+    match http_status(&e) {
+        Some(401) => AccountError::PasskeyRefused.into(),
+        Some(403) => AccountError::ConfirmPassword.into(),
+        Some(409) => AccountError::TooManyPasskeys.into(),
+        Some(410) => AccountError::PasskeyExpired.into(),
+        Some(501) => AccountError::PasskeysOff.into(),
+        _ => e,
     }
 }
 
@@ -141,10 +200,10 @@ pub struct Account {
     pub account: Uuid,
     pub session: String,
     pub device: Arc<Device>,
-    ak: AccountKey,
+    pub(crate) ak: AccountKey,
     identity: Arc<Identity>,
     place: Place,
-    t: WsTransport,
+    pub(crate) t: WsTransport,
 }
 
 impl std::fmt::Debug for Account {
@@ -218,6 +277,103 @@ pub async fn sign_in(base: &str, email: &str, code: &str, unlock: Unlock<'_>, pl
         bail!(AccountError::NoAccount);
     }
     sign_in_with(base, email, info, device, unlock, place).await
+}
+
+/// A session on this device whose account key is not open yet.
+#[derive(Clone)]
+pub struct SignedIn {
+    base: String,
+    pub email: String,
+    pub(crate) info: SessionInfo,
+    pub(crate) device: Arc<Device>,
+    place: Place,
+    pub(crate) t: WsTransport,
+}
+
+impl std::fmt::Debug for SignedIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignedIn").field("account", &self.info.account).finish_non_exhaustive()
+    }
+}
+
+/// How far a passkey got.
+#[derive(Debug)]
+pub enum SignIn {
+    Open(Account),
+    /// The passkey signed in but does not open the keys: [`SignedIn::unlock`] or [`SignedIn::start_link`].
+    Locked(SignedIn),
+}
+
+impl SignedIn {
+    fn new(base: &str, email: &str, info: SessionInfo, device: Arc<Device>, place: &Place) -> Result<SignedIn> {
+        if info.state != AccountState::Ready {
+            bail!(AccountError::NoAccount);
+        }
+        let t = WsTransport::new(base, &info.session);
+        Ok(SignedIn { base: base.to_string(), email: normalize(email), info, device, place: place.clone(), t })
+    }
+
+    /// Open the account with the password or the recovery key. It can be tried again.
+    pub async fn unlock(&self, unlock: Unlock<'_>) -> Result<Account> {
+        sign_in_with(&self.base, &self.email, self.info.clone(), self.device.clone(), unlock, &self.place).await
+    }
+
+    /// Open the account with its key at hand.
+    pub(crate) async fn open(&self, ak: AccountKey) -> Result<Account> {
+        Account::open(&self.base, &self.email, self.info.account, self.info.session.clone(), self.device.clone(), ak, &self.place, self.t.clone()).await
+    }
+
+    /// Give the session up.
+    pub async fn sign_out(self) {
+        let _ = self.t.cbor::<(), ()>("POST", "/auth/logout", None, true).await;
+    }
+}
+
+/// Sign in with the code just mailed, without opening the keys yet (to ask another device for them).
+pub async fn sign_in_code(base: &str, email: &str, code: &str, place: &Place, label: &str) -> Result<SignedIn> {
+    let device = place.device()?;
+    let info = verify_code(base, email, code, &device, label).await?;
+    SignedIn::new(base, email, info, device, place)
+}
+
+/// Run one ceremony on a blocking thread (the dialog waits for the person).
+async fn ask(p: &Arc<dyn PasskeyProvider>, req: PasskeyRequest, create: bool) -> Result<PasskeyAnswer> {
+    let p = p.clone();
+    let r = tokio::task::spawn_blocking(move || if create { p.create(&req) } else { p.get(&req) }).await.context("passkey task")?;
+    r.map_err(|e| AccountError::from(e).into())
+}
+
+/// Sign in with a passkey in the system's dialog ([`passkey::native`]). `window`: the window it belongs to.
+pub async fn sign_in_with_passkey(base: &str, provider: &Arc<dyn PasskeyProvider>, window: isize, place: &Place, label: &str) -> Result<SignIn> {
+    let device = place.device()?;
+    let t = WsTransport::new(base, "");
+    let o: PasskeyOptions = t.cbor::<(), _>("POST", "/auth/passkey/login/start", None, false).await.map_err(passkey_error)?;
+    let a = ask(provider, passkey::request(base, &o, window)?, false).await?;
+    let req = PasskeyLoginFinish { challenge: o.challenge, credential: a.credential, device: device.id(), label: label.to_string(), device_key: device.public_key() };
+    let s: PasskeySession = t.cbor("POST", "/auth/passkey/login/finish", Some(&req), false).await.map_err(passkey_error)?;
+    after_passkey(base, s, a.prf, device, place).await
+}
+
+/// Sign in with a passkey in the server's page.
+pub async fn sign_in_in_browser(base: &str, browser: &Browser<'_>, place: &Place, label: &str) -> Result<SignIn> {
+    let device = place.device()?;
+    let r = page::run(&WsTransport::new(base, ""), base, DesktopPurpose::Login, browser, &device, label).await?;
+    after_passkey(base, r.session.context("the server gave no session")?, r.prf, device, place).await
+}
+
+async fn after_passkey(base: &str, s: PasskeySession, prf: Option<PrfOutput>, device: Arc<Device>, place: &Place) -> Result<SignIn> {
+    let signed = SignedIn::new(base, &s.email, s.session, device, place)?;
+    let Some(prf) = prf else { return Ok(SignIn::Locked(signed)) };
+    let keys: AccountKeys = signed.t.cbor::<(), _>("GET", "/account/keys", None, true).await?;
+    let owner = opaque::owner_account(signed.info.account);
+    let opened = slot(&keys.slots, SlotKind::Prf(s.credential.clone())).and_then(|w| prf::open_prf_slot(&prf, &s.credential, Purpose::AccountKey, &owner, w).ok());
+    let Some(ak) = opened else {
+        folio_log::info("sync: signed in with a passkey that does not open the keys", &[]);
+        return Ok(SignIn::Locked(signed));
+    };
+    let a = signed.open(AccountKey::from_bytes(&ak)).await?;
+    folio_log::info("sync: device signed in with a passkey", &[("account", folio_log::text(a.account.to_string())), ("device", folio_log::text(a.device.id().to_string()))]);
+    Ok(SignIn::Open(a))
 }
 
 /// One code, then whichever applies: sign in with `password` if the address has an account, else
@@ -378,6 +534,69 @@ impl Account {
         self.t.cbor::<_, ()>("PUT", "/account/slots", Some(&PutSlots { slots: vec![s] }), true).await?;
         folio_log::info("sync: encryption password replaced", &[("account", folio_log::text(self.account.to_string()))]);
         Ok(())
+    }
+
+    // -------------------------------------------------------------- passkeys
+
+    /// Prove the encryption password to the server: adding or removing a passkey needs it
+    /// ([`AccountError::ConfirmPassword`]).
+    pub async fn confirm_password(&self, password: &[u8]) -> Result<()> {
+        opaque_login(&self.t, OpaqueScope::Account, &opaque::owner_account(self.account), password).await.map(|_| ())
+    }
+
+    pub async fn passkeys(&self) -> Result<Vec<PasskeyInfo>> {
+        Ok(self.t.cbor::<(), PasskeyList>("GET", "/account/passkeys", None, true).await?.passkeys)
+    }
+
+    /// Make a passkey in the system's dialog; `label` names it in the list. Returns it and whether it also
+    /// opens the keys. The dialog may show twice: many passkeys give their PRF output only when used.
+    pub async fn add_passkey(&self, provider: &Arc<dyn PasskeyProvider>, window: isize, label: &str) -> Result<(CredId, bool)> {
+        let o: PasskeyOptions = self.t.cbor::<(), _>("POST", "/auth/passkey/register/start", None, true).await.map_err(passkey_error)?;
+        let req = passkey::request(&self.base, &o, window)?;
+        let a = ask(provider, req.clone(), true).await?;
+        let done = PasskeyRegisterFinish { challenge: o.challenge, credential: a.credential, label: label.to_string() };
+        let added: PasskeyAdded = self.t.cbor("POST", "/auth/passkey/register/finish", Some(&done), true).await.map_err(passkey_error)?;
+        let prf = match a.prf {
+            None if a.prf_enabled => match ask(provider, passkey::follow_up(&req, &a.id)?, false).await {
+                Ok(u) if u.id == a.id => u.prf,
+                Ok(_) => None,
+                Err(e) => {
+                    folio_log::info("sync: the new passkey was not used a second time; it will not open the keys", &[("error", folio_log::err(&e))]);
+                    None
+                }
+            },
+            p => p,
+        };
+        let opens = self.keep_prf(&added.credential, prf).await;
+        Ok((added.credential, opens))
+    }
+
+    /// [`Account::add_passkey`] in the server's page.
+    pub async fn add_passkey_in_browser(&self, browser: &Browser<'_>, label: &str) -> Result<(CredId, bool)> {
+        let r = page::run(&self.t, &self.base, DesktopPurpose::Register { label: label.to_string() }, browser, &self.device, "").await?;
+        let opens = self.keep_prf(&r.credential, r.prf).await;
+        Ok((r.credential, opens))
+    }
+
+    /// Put the slot a new passkey opens. The passkey is registered already: without the slot it still
+    /// signs in, so a failure is not an error of the whole.
+    async fn keep_prf(&self, cred: &CredId, prf: Option<PrfOutput>) -> bool {
+        let Some(prf) = prf else { return false };
+        let owner = opaque::owner_account(self.account);
+        let s = Slot { kind: SlotKind::Prf(cred.clone()), wrapped: prf::seal_prf_slot(&prf, cred, Purpose::AccountKey, &owner, self.ak.bytes()) };
+        match self.t.cbor::<_, ()>("PUT", "/account/slots", Some(&PutSlots { slots: vec![s] }), true).await {
+            Ok(()) => true,
+            Err(e) => {
+                folio_log::warn("sync: could not store the new passkey's slot; it will not open the keys", &[("error", folio_log::err(&e))]);
+                false
+            }
+        }
+    }
+
+    /// Take a passkey off the account, with the slot it opened. The person deletes the passkey itself in
+    /// the system's settings.
+    pub async fn remove_passkey(&self, cred: &CredId) -> Result<()> {
+        self.t.cbor::<(), ()>("DELETE", &format!("/account/passkeys/{cred}"), None, true).await.map_err(passkey_error)
     }
 
     // -------------------------------------------------------------- notebooks

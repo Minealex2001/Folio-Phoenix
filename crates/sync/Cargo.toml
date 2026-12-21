@@ -15,7 +15,7 @@ folio-log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # The WebSocket client (plain ws:// to the dev server; TLS is C3d). MIT.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
@@ -25,5 +25,18 @@ sha2 = "0.11"
 getrandom = "0.4"
 zeroize = "1"
 
+[target.'cfg(windows)'.dependencies]
+# Windows' passkey dialog (webauthn.dll, loaded when needed): the types and constants of webauthn.h. The same
+# windows-sys folio-app uses. MIT OR Apache-2.0.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WindowsWebServices",
+    "Win32_System_LibraryLoader",
+] }
+
 [dev-dependencies]
 tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+# The window the passkey dialog belongs to, in `examples/passkey.rs`.
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }

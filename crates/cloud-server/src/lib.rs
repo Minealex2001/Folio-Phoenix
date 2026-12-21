@@ -1,4 +1,4 @@
-//! `folio-cloud`, the Folio Cloud server (docs/PLAN_FOLIO_CLOUD.md 7; phases C2–C3a).
+//! `folio-cloud`, the Folio Cloud server (docs/PLAN_FOLIO_CLOUD.md 7; phases C2–C3b).
 //!
 //! It stores and forwards what devices seal and never opens any of it: it checks the header of
 //! each sealed object, the device's signature, and that the device's account may write in the
@@ -12,10 +12,12 @@
 //! and notebook keys are stored only wrapped or sealed to keys the server does not have. Rosters and
 //! device lists are signed by the accounts; the server stores them and cannot forge them.
 //!
-//! - `db.rs`: SQLite (WAL), 7.3 without passkeys and plans.
+//! - `db.rs`: SQLite (WAL), 7.3 without plans.
 //! - `blob.rs`: [`blob::BlobStore`] with a local-disk implementation (S3 later).
 //! - `http.rs`: notebooks, batches, snapshots, attachments; `account.rs`: codes, OPAQUE, account
 //!   keys, devices, rosters and envelopes.
+//! - `passkey.rs`: WebAuthn (sign in, add, list, remove); `desktop.rs` and `web/`: the page the app opens
+//!   in the browser for it; `link.rs`: carrying the account key from a signed-in device to a new one.
 //! - `mail.rs`: sending the codes; `setup_key.rs`: the server's own secrets, outside the database.
 //! - `ws.rs`: one WebSocket per device, subscribed to several notebooks.
 //! - `hub.rs`: who is subscribed to what, for forwarding.
@@ -26,9 +28,12 @@
 mod account;
 pub mod blob;
 pub mod db;
+mod desktop;
 mod http;
 mod hub;
+mod link;
 pub mod mail;
+mod passkey;
 pub mod setup_key;
 mod ws;
 
@@ -62,6 +67,18 @@ pub struct Config {
     pub codes_per_email_hour: u32,
     pub codes_per_ip_hour: u32,
     pub smtp: Option<mail::SmtpConfig>,
+    /// The address people reach the server at (`https://api.example.org`): the origin of the passkey
+    /// page. With `--dev`, `http://localhost:<port>` if not given. `None`: no passkeys.
+    pub public_url: Option<String>,
+    /// The passkeys' relying party id (default: the host of `public_url`). Passkeys are tied to it for
+    /// good: changing it orphans them all.
+    pub rp_id: Option<String>,
+    /// How long a passkey ceremony or a browser page waits.
+    pub passkey_ttl: Duration,
+    /// Passkey ceremonies and pages started per client IP address, per hour.
+    pub passkeys_per_ip_hour: u32,
+    /// How long a new device's request for help lasts.
+    pub link_ttl: Duration,
     pub max_batch_bytes: u64,
     pub max_snapshot_bytes: u64,
     pub max_blob_bytes: u64,
@@ -90,6 +107,11 @@ impl Config {
             codes_per_email_hour: 5,
             codes_per_ip_hour: 30,
             smtp: None,
+            public_url: None,
+            rp_id: None,
+            passkey_ttl: Duration::from_secs(300),
+            passkeys_per_ip_hour: 120,
+            link_ttl: Duration::from_secs(300),
             max_batch_bytes: 4 * 1024 * 1024,
             max_snapshot_bytes: 512 * 1024 * 1024,
             max_blob_bytes: 64 * 1024 * 1024,
@@ -128,6 +150,10 @@ pub struct App {
     pub(crate) logins: Mutex<HashMap<Uuid, account::PendingLogin>>,
     /// When codes were sent, per address and per IP address (for the hourly limits).
     pub(crate) code_sends: Mutex<HashMap<String, Vec<Instant>>>,
+    /// `None`: no public address was given, so no passkeys.
+    pub(crate) passkeys: Option<passkey::Passkeys>,
+    pub(crate) flows: desktop::Flows,
+    pub(crate) links: link::Links,
 }
 
 impl App {
@@ -141,8 +167,15 @@ impl App {
             (None, true) => Arc::new(mail::DevMailer::default()),
             (None, false) => anyhow::bail!("no way to send sign-in codes: give --smtp-host and --mail-from (or --dev for development)"),
         };
+        let passkeys = cfg.public_url.as_deref().map(|u| passkey::Passkeys::new(u, cfg.rp_id.as_deref())).transpose()?;
+        if passkeys.is_none() {
+            folio_log::warn("cloud: no --public-url: passkeys are off", &[]);
+        }
         Ok(Arc::new(App {
             cfg,
+            passkeys,
+            flows: desktop::Flows::default(),
+            links: link::Links::default(),
             db: Mutex::new(db),
             blobs,
             hub: hub::Hub::default(),
@@ -272,6 +305,10 @@ pub fn compact_once(app: &App) -> Result<usize> {
     db.purge_codes()?;
     app.code_sends.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, v| v.iter().any(|t| t.elapsed() < Duration::from_secs(3600)));
     app.logins.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, p| !p.expired());
+    if let Some(p) = &app.passkeys {
+        p.forget_expired();
+    }
+    app.flows.forget_expired();
     for (nb, upto) in db.compactable(folio_cloud_proto::wire::WHOLE_NOTEBOOK)? {
         let (n, mark) = db.compact(nb, upto, cutoff)?;
         if n > 0 {
@@ -283,9 +320,13 @@ pub fn compact_once(app: &App) -> Result<usize> {
 }
 
 /// Bind and serve until Ctrl+C. Prints `listening on <address>` on stdout once ready.
-pub async fn serve(cfg: Config) -> Result<()> {
+pub async fn serve(mut cfg: Config) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.listen).await.with_context(|| format!("binding {}", cfg.listen))?;
     let addr = listener.local_addr()?;
+    if cfg.dev && cfg.public_url.is_none() {
+        // Browsers allow WebAuthn over plain http only on localhost, and not on an IP address.
+        cfg.public_url = Some(format!("http://localhost:{}", addr.port()));
+    }
     let app = App::new(cfg)?;
     if app.cfg.dev {
         folio_log::warn("cloud: development mode: sign-in codes are readable at /dev/last-code; never use this on a public server", &[]);

@@ -33,7 +33,7 @@ fn text(path: &std::path::Path, page: &str, block: &str) -> String {
 async fn event_for(rx: &mut tokio::sync::broadcast::Receiver<SyncEvent>, page: &str, tree: bool) {
     tokio::time::timeout(T, async {
         loop {
-            let SyncEvent::Applied { pages, tree: t, .. } = rx.recv().await.expect("engine running");
+            let SyncEvent::Applied { pages, tree: t, .. } = rx.recv().await.expect("engine running") else { continue };
             if pages.contains(page) && (t || !tree) {
                 return;
             }

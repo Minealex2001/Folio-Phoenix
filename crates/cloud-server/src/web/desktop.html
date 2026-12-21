@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Folio</title>
+<link rel="stylesheet" href="/auth/desktop/desktop.css">
+<script src="/auth/desktop/desktop.js" defer></script>
+</head>
+<body data-mode="{{mode}}" data-view="{{view}}">
+<main>
+  <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
+    <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+  </svg>
+
+  <section data-is="start">
+    <h1>{{title}}</h1>
+    <p>{{only_if}}</p>
+    <div class="buttons">
+      <button id="go" class="main" type="button">{{do}}</button>
+      <button id="cancel" type="button">{{cancel}}</button>
+    </div>
+  </section>
+
+  <section data-is="again">
+    <h1>{{again_title}}</h1>
+    <p>{{again_text}}</p>
+    <div class="buttons">
+      <button id="again" class="main" type="button">{{again_do}}</button>
+      <button id="skip" type="button">{{skip}}</button>
+    </div>
+  </section>
+
+  <section data-is="done"><h1>{{done_title}}</h1><p>{{done_text}}</p></section>
+  <section data-is="stopped"><h1>{{stopped_title}}</h1><p>{{stopped_text}}</p></section>
+  <section data-is="expired"><h1>{{expired_title}}</h1><p>{{stopped_text}}</p></section>
+
+  <div id="errors" role="alert">
+    <p data-error="no_passkey" hidden>{{no_passkey}}</p>
+    <p data-error="already" hidden>{{already}}</p>
+    <p data-error="unsupported" hidden>{{unsupported}}</p>
+    <p data-error="refused" hidden>{{refused}}</p>
+    <p data-error="offline" hidden>{{offline}}</p>
+  </div>
+</main>
+</body>
+</html>

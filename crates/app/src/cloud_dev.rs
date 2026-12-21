@@ -284,9 +284,16 @@ struct Pending {
 
 impl Pending {
     fn add(&mut self, ev: SyncEvent) {
-        let SyncEvent::Applied { pages, tree, .. } = ev;
-        self.pages.extend(pages);
-        self.tree |= tree;
+        match ev {
+            SyncEvent::Applied { pages, tree, .. } => {
+                self.pages.extend(pages);
+                self.tree |= tree;
+            }
+            // The account's notices have no interface yet (C3c).
+            SyncEvent::LinkRequested(r) => crate::diag::info("sync: a device of the account asks for the keys", &[("link", crate::diag::text(r.link.to_string()))]),
+            SyncEvent::LinkEnded { link } => crate::diag::info("sync: a device's request for the keys ended", &[("link", crate::diag::text(link.to_string()))]),
+            SyncEvent::PasskeysChanged => crate::diag::info("sync: the account's passkeys changed", &[]),
+        }
     }
 }
 

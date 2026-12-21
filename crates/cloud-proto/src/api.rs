@@ -22,11 +22,31 @@
 //! | `PUT /notebooks/{id}/roster` | [`PutRoster`] | – |
 //! | `GET /notebooks/{id}/keys` | – | [`MemberKeys`] |
 //! | `PUT /notebooks/{id}/slots` | [`PutSlots`] | – |
+//! | `POST /auth/passkey/login/start` | – | [`PasskeyOptions`] |
+//! | `POST /auth/passkey/login/finish` | [`PasskeyLoginFinish`] | [`PasskeySession`] |
+//! | `POST /auth/passkey/register/start` | – | [`PasskeyOptions`] |
+//! | `POST /auth/passkey/register/finish` | [`PasskeyRegisterFinish`] | [`PasskeyAdded`] |
+//! | `GET /account/passkeys` | – | [`PasskeyList`] |
+//! | `DELETE /account/passkeys/{credential id}` | – | – |
+//! | `POST /auth/desktop/start` | [`DesktopStart`] | [`DesktopStarted`] |
+//! | `POST /auth/desktop/exchange` | [`DesktopExchange`] | [`DesktopResult`] |
+//! | `POST /link` | – | [`LinkStarted`] |
+//! | `GET /link` | – | [`LinkList`] |
+//! | `GET /link/{id}?seen=N` | – | [`LinkView`] (waits up to 25 s for one newer than `seen`) |
+//! | `POST /link/{id}/offer` | [`LinkOffer`] | – |
+//! | `POST /link/{id}/claim` | [`LinkClaim`] | [`LinkClaimed`] |
+//! | `POST /link/{id}/answer` | [`LinkAnswer`] | – |
+//! | `POST /link/{id}/grant` | [`LinkGrant`] | – |
+//! | `POST /link/{id}/done` | – | – |
+//! | `POST /link/{id}/cancel` | – | – |
+//!
+//! The browser page's own calls (`/auth/desktop/options`, `finish`, `cancel`) are JSON between the page
+//! and the server that served it (`folio-cloud`, `desktop.rs`).
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::account::{IdentityPublic, SlotKind};
+use crate::account::{CredId, IdentityPublic, SlotKind};
 
 /// Longest email accepted.
 pub const MAX_EMAIL: usize = 254;
@@ -217,6 +237,229 @@ pub struct MemberKeys {
     pub slots: Vec<Slot>,
 }
 
+// ------------------------------------------------------------------ passkeys
+
+/// A WebAuthn ceremony the server started. `options` is the JSON of
+/// `PublicKeyCredentialCreationOptionsJSON` / `RequestOptionsJSON` inside `{"publicKey": …}`: WebAuthn defines
+/// its messages in JSON, so they travel as such inside the CBOR body.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyOptions {
+    pub challenge: Uuid,
+    pub options: String,
+    /// The origin the client data must name (native clients write it themselves).
+    pub origin: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyLoginFinish {
+    pub challenge: Uuid,
+    /// `AuthenticationResponseJSON`, **without** the PRF results.
+    pub credential: String,
+    pub device: Uuid,
+    pub label: String,
+    #[serde(with = "serde_bytes")]
+    pub device_key: [u8; 32],
+}
+
+/// A session opened with a passkey: the sign-in is discoverable, so the client learns here whose it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeySession {
+    pub session: SessionInfo,
+    pub email: String,
+    pub credential: CredId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyRegisterFinish {
+    pub challenge: Uuid,
+    /// `RegistrationResponseJSON`, **without** the PRF results.
+    pub credential: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyAdded {
+    pub credential: CredId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyInfo {
+    pub credential: CredId,
+    pub label: String,
+    pub created_ms: i64,
+    pub last_used_ms: Option<i64>,
+    /// It has a PRF slot: it opens the account key, not only the session.
+    pub opens_keys: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyList {
+    pub passkeys: Vec<PasskeyInfo>,
+}
+
+/// What the browser page is for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DesktopPurpose {
+    Login,
+    /// Needs a session with a recent reauthentication; `label` names the passkey.
+    Register { label: String },
+}
+
+/// The app prepares the page before opening the browser, so the address carries only the flow id
+/// (as pushed authorization requests do, RFC 9126).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopStart {
+    pub purpose: DesktopPurpose,
+    /// PKCE `S256`: SHA-256 of the base64url verifier (RFC 7636).
+    #[serde(with = "serde_bytes")]
+    pub code_challenge: [u8; 32],
+    /// Comes back in the redirect; the app checks it.
+    pub state: String,
+    /// The app listens on `127.0.0.1:<port>` (RFC 8252 7.3).
+    pub port: u16,
+    /// One-use X25519 key the page seals the PRF output to (`prf.rs`).
+    #[serde(with = "serde_bytes")]
+    pub recipient: [u8; 32],
+    /// `es` or `en`.
+    pub lang: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopStarted {
+    pub flow: Uuid,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopExchange {
+    pub flow: Uuid,
+    pub code: String,
+    /// PKCE verifier.
+    pub verifier: String,
+    pub device: Uuid,
+    pub label: String,
+    #[serde(with = "serde_bytes")]
+    pub device_key: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopResult {
+    /// `None` when the page registered a passkey (the app has its session already).
+    pub session: Option<PasskeySession>,
+    pub credential: CredId,
+    /// The PRF output sealed by the page to `recipient`; `None`: the passkey gave none.
+    #[serde(with = "serde_bytes")]
+    pub sealed_prf: Option<Vec<u8>>,
+}
+
+// ------------------------------------------------------------------ a new device, helped by a signed-in one
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkStarted {
+    pub link: Uuid,
+    pub expires_in_ms: u64,
+}
+
+/// A new device asking for help (`GET /link`, and [`crate::wire::ServerMsg::LinkRequested`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRequest {
+    pub link: Uuid,
+    pub device: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub device_key: [u8; 32],
+    pub label: String,
+    pub expires_in_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkList {
+    pub requests: Vec<LinkRequest>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkEnd {
+    Done,
+    Cancelled,
+    /// Too many wrong codes.
+    Exhausted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkPhase {
+    /// No device shows a code yet.
+    Waiting,
+    /// A device shows the code of run `run`.
+    Offered { run: u32 },
+    /// The new device answered run `run` (only the host sees the content).
+    Answered {
+        run: u32,
+        #[serde(with = "serde_bytes")]
+        message: Vec<u8>,
+        #[serde(with = "serde_bytes")]
+        confirm: Vec<u8>,
+    },
+    /// The host accepted (only the new device sees the content, once).
+    Granted {
+        run: u32,
+        #[serde(with = "serde_bytes")]
+        confirm: Vec<u8>,
+        #[serde(with = "serde_bytes")]
+        wrapped: Vec<u8>,
+    },
+    Ended(LinkEnd),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkView {
+    /// Grows with each change.
+    pub seen: u64,
+    pub phase: LinkPhase,
+    pub expires_in_ms: u64,
+}
+
+/// The host's run: the first one, or the next after a wrong code (`run` one more).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkOffer {
+    pub run: u32,
+    pub locator: String,
+    #[serde(with = "serde_bytes")]
+    pub message: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkClaim {
+    pub locator: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkClaimed {
+    pub run: u32,
+    #[serde(with = "serde_bytes")]
+    pub message: Vec<u8>,
+    pub host: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub host_key: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkAnswer {
+    pub run: u32,
+    #[serde(with = "serde_bytes")]
+    pub message: Vec<u8>,
+    #[serde(with = "serde_bytes")]
+    pub confirm: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkGrant {
+    pub run: u32,
+    #[serde(with = "serde_bytes")]
+    pub confirm: Vec<u8>,
+    #[serde(with = "serde_bytes")]
+    pub wrapped: Vec<u8>,
+}
+
 /// `GET /dev/last-code?email=` (servers started with `--dev` only), JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DevCode {
@@ -235,6 +478,15 @@ mod tests {
         assert_eq!(decode::<OpaqueStart>(&encode(&v)).unwrap(), v);
         let b = RosterBundle { roster: vec![1], handovers: vec![serde_bytes::ByteBuf::from(vec![2])], devices: vec![], head: 3 };
         assert_eq!(decode::<RosterBundle>(&encode(&b)).unwrap(), b);
+        let c = CredId::from_bytes(&[7; 20]).unwrap();
+        for sealed_prf in [None, Some(vec![3; 80])] {
+            let r = DesktopResult { session: None, credential: c.clone(), sealed_prf };
+            assert_eq!(decode::<DesktopResult>(&encode(&r)).unwrap(), r);
+        }
+        for phase in [LinkPhase::Waiting, LinkPhase::Answered { run: 2, message: vec![1; 33], confirm: vec![2; 32] }, LinkPhase::Ended(LinkEnd::Exhausted)] {
+            let v = LinkView { seen: 4, phase, expires_in_ms: 5 };
+            assert_eq!(decode::<LinkView>(&encode(&v)).unwrap(), v);
+        }
     }
 
     proptest! {
@@ -250,6 +502,12 @@ mod tests {
             let _ = decode::<RosterBundle>(&b);
             let _ = decode::<MemberKeys>(&b);
             let _ = decode::<OpaqueFinish>(&b);
+            let _ = decode::<DesktopStart>(&b);
+            let _ = decode::<DesktopResult>(&b);
+            let _ = decode::<PasskeyLoginFinish>(&b);
+            let _ = decode::<PasskeyList>(&b);
+            let _ = decode::<LinkView>(&b);
+            let _ = decode::<LinkOffer>(&b);
         }
     }
 }

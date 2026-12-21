@@ -1,4 +1,4 @@
-//! The server's SQLite (WAL): docs/PLAN_FOLIO_CLOUD.md 7.3 without passkeys and plans. Everything
+//! The server's SQLite (WAL): docs/PLAN_FOLIO_CLOUD.md 7.3 without plans. Everything
 //! here is synchronous; the async side calls it on blocking threads behind one mutex (one writer).
 //!
 //! Nothing stored here opens anything: batch bodies are sealed, sessions and email codes are kept as
@@ -11,15 +11,25 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::Uuid;
-use folio_cloud_proto::account::{IdentityPublic, SlotKind};
-use folio_cloud_proto::api::{EnvelopeOut, Slot};
+use folio_cloud_proto::account::{CredId, IdentityPublic, SlotKind};
+use folio_cloud_proto::api::{EnvelopeOut, PasskeyInfo, Slot};
 use folio_cloud_proto::wire::{Role, StoredBatch};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 /// 1: C2a. 2: C3a (accounts with keys, codes, OPAQUE, signed rosters, envelopes). A C2 database
-/// holds only development accounts without keys: it is refused, not migrated.
-const SCHEMA_VERSION: i64 = 2;
+/// holds only development accounts without keys: it is refused, not migrated. 3: C3b (passkeys; a new
+/// table, so 2 is migrated).
+const SCHEMA_VERSION: i64 = 3;
+
+/// Added in 3. `passkey`: webauthn-rs's credential (public key, counter, flags) as JSON.
+const SCHEMA_3: &str = "
+CREATE TABLE passkeys (
+  cred_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, passkey TEXT NOT NULL, label TEXT NOT NULL,
+  created_at INTEGER NOT NULL, last_used INTEGER
+);
+CREATE INDEX passkeys_account ON passkeys(account_id);
+";
 
 const SCHEMA: &str = "
 CREATE TABLE accounts (
@@ -147,8 +157,9 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if v == 0 {
-            conn.execute_batch(SCHEMA)?;
-            conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            conn.execute_batch(&format!("BEGIN; {SCHEMA} {SCHEMA_3} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
+        } else if v == 2 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA_3} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
         } else if v < SCHEMA_VERSION {
             bail!("the database is of an older development build (schema {v}): it only holds development accounts without keys; delete the data folder and start again");
         } else if v > SCHEMA_VERSION {
@@ -198,6 +209,10 @@ impl Db {
                 Ok(true)
             }
         }
+    }
+
+    pub fn device_label(&self, device: Uuid) -> Result<String> {
+        Ok(self.conn.query_row("SELECT label FROM devices WHERE id = ?1", [device.to_string()], |r| r.get::<_, Option<String>>(0)).optional()?.flatten().unwrap_or_default())
     }
 
     pub fn new_session(&self, device: Uuid) -> Result<String> {
@@ -328,7 +343,7 @@ impl Db {
         for s in slots {
             self.conn.execute(
                 "INSERT OR REPLACE INTO account_slots(account_id, kind, wrapped, updated_at) VALUES (?1, ?2, ?3, ?4)",
-                params![account.to_string(), s.kind.as_str(), s.wrapped, now_ms()],
+                params![account.to_string(), s.kind.text(), s.wrapped, now_ms()],
             )?;
         }
         Ok(())
@@ -344,11 +359,63 @@ impl Db {
         self.slots("SELECT kind, wrapped FROM account_slots WHERE account_id = ?1 ORDER BY kind", [account.to_string()])
     }
 
+    // ------------------------------------------------------------ passkeys
+
+    pub fn email_of(&self, account: Uuid) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT email FROM accounts WHERE id = ?1", [account.to_string()], |r| r.get(0)).optional()?)
+    }
+
+    /// Store a new passkey. Returns false if the credential is registered already or the account has
+    /// `max` of them.
+    pub fn add_passkey(&self, account: Uuid, cred: &CredId, passkey: &str, label: &str, max: usize) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO passkeys(cred_id, account_id, passkey, label, created_at)
+             SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT COUNT(*) FROM passkeys WHERE account_id = ?2) < ?6",
+            params![cred.as_str(), account.to_string(), passkey, label, now_ms(), max as i64],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// The account of a passkey and its stored credential.
+    pub fn passkey(&self, cred: &CredId) -> Result<Option<(Uuid, String)>> {
+        Ok(self.conn.query_row("SELECT account_id, passkey FROM passkeys WHERE cred_id = ?1", [cred.as_str()], |r| Ok((uuid_of(r.get(0)?)?, r.get(1)?))).optional()?)
+    }
+
+    /// The passkey signed someone in: its new state (counter, flags) and when.
+    pub fn passkey_used(&self, cred: &CredId, passkey: &str) -> Result<()> {
+        self.conn.execute("UPDATE passkeys SET passkey = ?2, last_used = ?3 WHERE cred_id = ?1", params![cred.as_str(), passkey, now_ms()])?;
+        Ok(())
+    }
+
+    pub fn passkeys_of(&self, account: Uuid) -> Result<Vec<PasskeyInfo>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.cred_id, p.label, p.created_at, p.last_used, s.kind IS NOT NULL FROM passkeys p
+             LEFT JOIN account_slots s ON s.account_id = p.account_id AND s.kind = 'prf:' || p.cred_id
+             WHERE p.account_id = ?1 ORDER BY p.created_at, p.cred_id",
+        )?;
+        let v: Vec<(String, String, i64, Option<i64>, bool)> =
+            st.query_map([account.to_string()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v.into_iter()
+            .filter_map(|(c, label, created_ms, last_used_ms, opens_keys)| Some(PasskeyInfo { credential: CredId::parse(&c)?, label, created_ms, last_used_ms, opens_keys }))
+            .collect())
+    }
+
+    /// Remove a passkey of `account` and its slot. Returns false if it is not the account's.
+    pub fn delete_passkey(&mut self, account: Uuid, cred: &CredId) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let n = tx.execute("DELETE FROM passkeys WHERE cred_id = ?1 AND account_id = ?2", params![cred.as_str(), account.to_string()])?;
+        if n > 0 {
+            tx.execute("DELETE FROM account_slots WHERE account_id = ?1 AND kind = ?2", params![account.to_string(), SlotKind::Prf(cred.clone()).text()])?;
+        }
+        tx.commit()?;
+        Ok(n > 0)
+    }
+
     pub fn put_member_slots(&self, notebook: Uuid, account: Uuid, slots: &[Slot]) -> Result<()> {
         for s in slots {
             self.conn.execute(
                 "INSERT OR REPLACE INTO member_slots(notebook_id, account_id, kind, wrapped) VALUES (?1, ?2, ?3, ?4)",
-                params![notebook.to_string(), account.to_string(), s.kind.as_str(), s.wrapped],
+                params![notebook.to_string(), account.to_string(), s.kind.text(), s.wrapped],
             )?;
         }
         Ok(())
@@ -430,7 +497,7 @@ impl Db {
         for s in slots {
             tx.execute(
                 "INSERT OR REPLACE INTO member_slots(notebook_id, account_id, kind, wrapped) VALUES (?1, ?2, ?3, ?4)",
-                params![id.to_string(), roster.owner.to_string(), s.kind.as_str(), s.wrapped],
+                params![id.to_string(), roster.owner.to_string(), s.kind.text(), s.wrapped],
             )?;
         }
         tx.commit()?;
@@ -670,5 +737,29 @@ impl Db {
     /// Notebooks of which `account` is a member (to tell their subscribers a device was added).
     pub fn notebook_ids_of(&self, account: Uuid) -> Result<Vec<Uuid>> {
         Ok(self.notebooks_of(account)?.into_iter().map(|n| n.0).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A C3a database (schema 2) opens, keeps what it had and gets the passkeys.
+    #[test]
+    fn schema_2_is_migrated() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("x.db");
+        let id = Uuid::new_v4();
+        {
+            let c = Connection::open(&p).unwrap();
+            c.execute_batch(&format!("{SCHEMA} PRAGMA user_version = 2;")).unwrap();
+            c.execute("INSERT INTO accounts(id, email, created_at, email_verified) VALUES (?1, 'a@example.test', 1, 1)", [id.to_string()]).unwrap();
+        }
+        for _ in 0..2 {
+            let db = Db::open(&p).unwrap();
+            assert_eq!(db.email_of(id).unwrap().as_deref(), Some("a@example.test"));
+            assert!(db.passkeys_of(id).unwrap().is_empty());
+            assert_eq!(db.conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        }
     }
 }

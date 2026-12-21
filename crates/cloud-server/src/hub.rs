@@ -1,4 +1,5 @@
-//! Who is subscribed to which notebook, for forwarding batches and roster changes. A connection
+//! Who is subscribed to which notebook, for forwarding batches and roster changes, and which
+//! connections each account has, for its own notices. A connection
 //! whose queue is full is told to close (it reconnects and catches up from its cursor): one slow
 //! device never holds the others back.
 
@@ -7,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use folio_cloud_proto::Uuid;
+use folio_cloud_proto::wire::ServerMsg;
 use tokio::sync::{Notify, mpsc};
 
 /// Queue length per connection.
@@ -17,6 +19,8 @@ pub enum Fwd {
     Batch { notebook: Uuid, seq: u64, bytes: Arc<Vec<u8>> },
     MemberChanged { notebook: Uuid },
     KeysChanged { notebook: Uuid, epoch: u32 },
+    /// For every connection of an account, whatever it is subscribed to.
+    Account(Arc<ServerMsg>),
 }
 
 #[derive(Clone)]
@@ -28,6 +32,7 @@ pub struct ConnTx {
 #[derive(Default)]
 pub struct Hub {
     subs: Mutex<HashMap<Uuid, HashMap<u64, ConnTx>>>,
+    accounts: Mutex<HashMap<Uuid, HashMap<u64, ConnTx>>>,
     next: AtomicU64,
 }
 
@@ -41,31 +46,54 @@ impl Hub {
     }
 
     pub fn leave(&self, conn: u64, notebooks: impl IntoIterator<Item = Uuid>) {
-        let mut m = self.subs.lock().unwrap_or_else(|e| e.into_inner());
         for nb in notebooks {
-            if let Some(s) = m.get_mut(&nb) {
-                s.remove(&conn);
-                if s.is_empty() {
-                    m.remove(&nb);
-                }
-            }
+            leave(&self.subs, nb, conn);
         }
+    }
+
+    /// The connection gets its account's notices ([`Hub::notify`]) until [`Hub::leave_account`].
+    pub fn join_account(&self, account: Uuid, conn: u64, tx: ConnTx) {
+        self.accounts.lock().unwrap_or_else(|e| e.into_inner()).entry(account).or_default().insert(conn, tx);
+    }
+
+    pub fn leave_account(&self, account: Uuid, conn: u64) {
+        leave(&self.accounts, account, conn);
     }
 
     /// Send `fwd` to every connection of `notebook` except `except` (0: none).
     pub fn forward(&self, notebook: Uuid, except: u64, fwd: Fwd) {
-        let targets: Vec<(u64, ConnTx)> = {
-            let m = self.subs.lock().unwrap_or_else(|e| e.into_inner());
-            match m.get(&notebook) {
-                Some(s) => s.iter().filter(|(id, _)| **id != except).map(|(id, t)| (*id, t.clone())).collect(),
-                None => return,
-            }
-        };
-        for (id, t) in targets {
-            if let Err(mpsc::error::TrySendError::Full(_)) = t.tx.try_send(fwd.clone()) {
-                folio_log::warn("cloud: connection queue full; closing it", &[("conn", (id as i64).into())]);
-                t.overflow.notify_one();
-            }
+        send(&self.subs, notebook, except, fwd);
+    }
+
+    pub fn notify(&self, account: Uuid, msg: ServerMsg) {
+        send(&self.accounts, account, 0, Fwd::Account(Arc::new(msg)));
+    }
+}
+
+type Conns = Mutex<HashMap<Uuid, HashMap<u64, ConnTx>>>;
+
+fn leave(m: &Conns, key: Uuid, conn: u64) {
+    let mut m = m.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = m.get_mut(&key) {
+        s.remove(&conn);
+        if s.is_empty() {
+            m.remove(&key);
+        }
+    }
+}
+
+fn send(m: &Conns, key: Uuid, except: u64, fwd: Fwd) {
+    let targets: Vec<(u64, ConnTx)> = {
+        let m = m.lock().unwrap_or_else(|e| e.into_inner());
+        match m.get(&key) {
+            Some(s) => s.iter().filter(|(id, _)| **id != except).map(|(id, t)| (*id, t.clone())).collect(),
+            None => return,
+        }
+    };
+    for (id, t) in targets {
+        if let Err(mpsc::error::TrySendError::Full(_)) = t.tx.try_send(fwd.clone()) {
+            folio_log::warn("cloud: connection queue full; closing it", &[("conn", (id as i64).into())]);
+            t.overflow.notify_one();
         }
     }
 }

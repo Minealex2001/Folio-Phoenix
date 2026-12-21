@@ -1,4 +1,4 @@
-# Folio Cloud: desarrollo (fases C2a, C2b y C3a)
+# Folio Cloud: desarrollo (fases C2a a C3b)
 
 Cómo arrancar el servidor de desarrollo, cómo correr las pruebas y dónde queda cada cosa. El plan está en
 `docs/PLAN_FOLIO_CLOUD.md`; las cuentas y las claves (formatos, etiquetas, qué ve el servidor), en
@@ -11,7 +11,7 @@ de depuración y detrás de variables de entorno (al final).
 |---|---|---|
 | `crates/cloud-proto` (`folio-cloud-proto`) | Protocolo y criptografía: mensajes, sellado, claves, relleno | nada de tokio ni de ficheros (sirve tal cual para web y móvil) |
 | `crates/cloud-server` (`folio-cloud`, binario `folio-cloud`) | El servidor: tokio, axum, SQLite en WAL, blobs en disco | `folio-cloud-proto` |
-| `crates/sync` (`folio-sync`) | El dispositivo: cuenta y claves (`account.rs`), llavero (`secrets.rs`), cola de salida, lotes, WebSocket, instantáneas, adjuntos | `folio-cloud-proto`, `folio-store`, `folio-secrets` |
+| `crates/sync` (`folio-sync`) | El dispositivo: cuenta y claves (`account.rs`), llavero (`secrets.rs`), passkeys (`passkey/`), código entre equipos (`link.rs`), cola de salida, lotes, WebSocket, instantáneas, adjuntos | `folio-cloud-proto`, `folio-store`, `folio-secrets` |
 | `crates/store/src/crdt/sync.rs` | Lo que el motor le pide al almacén (cola, instantánea, miembros, adjuntos) | |
 
 La frontera de portabilidad es `folio-cloud-proto`: todo lo que necesitan web y móvil para hablar con el servidor y abrir
@@ -35,6 +35,10 @@ pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- --dev --data-dir $env:TEMP\f
 - Códigos: `--code-ttl-secs` (600), `--codes-per-email` (5 por hora), `--codes-per-ip` (30 por hora).
 - La clave de configuración de OPAQUE y la de los códigos van en `<datos>/server-setup.key` (o `--setup-key`), fuera de la
   base de datos; se crea la primera vez. Una base de datos de C2 (esquema 1) no se migra: el servidor pide borrar la carpeta.
+- Passkeys: con `--dev` valen para `http://localhost:<puerto>` (no para `127.0.0.1`: WebAuthn no admite IP). Fuera de `--dev`,
+  `--public-url https://…` y, si hace falta, `--rp-id`; sin ellos el servidor no ofrece passkeys. Límites: `--passkey-ttl-secs`
+  (300), `--passkeys-per-ip` (120 por hora) y `--link-ttl-secs` (300, código entre equipos).
+- Una base de datos de C3a (esquema 2) se migra sola a la 3 (tabla `passkeys`).
 - Solo `http://` y `ws://` todavía (TLS es C3d, detrás de Caddy).
 - `--help` lista los límites: tamaño de lote, de instantánea y de adjunto, lotes por segundo y cuenta, cuota (de momento
   solo un tope fijo), cada cuántos lotes se pide una instantánea, retención y cada cuánto se compacta.
@@ -90,6 +94,12 @@ pwsh -NoProfile -File ./x.ps1 test -p folio-store --lib -- crdt::sync roles
   igualmente, los clientes lo rechazan mientras sus cambios de antes siguen valiendo para quien se une después; una libreta
   con contraseña propia abierta en otro dispositivo (con la contraseña y con su clave de recuperación); un roster
   manipulado por el servidor, rechazado.
+- `folio-cloud/tests/passkeys.rs` (C3b): passkeys con un autenticador por software (`tests/soft/`, crates `passkey-*`), por la vía
+  de la app y con las llamadas de la página: con y sin PRF, retos y códigos repetidos o caducados, PKCE y sesión equivocados,
+  quitar, límites, y que ni la AK ni la salida PRF estén en ningún fichero del servidor (base de datos, WAL y registro).
+- `folio-cloud/tests/links.rs` (C3b): código bueno, malo, agotado, caducado, repetido y cancelado por cada lado; otra cuenta; y un
+  proxy que cambia cada mensaje.
+- `folio-cloud/tests/page_browser.rs` (C3b, no corre sola): la página en un navegador de verdad, ver abajo.
 - `folio-cloud/tests/dev_flow.rs`: lo que hace la app con `FOLIO_SYNC_DEV` (crear la cuenta, reutilizar la sesión, volver a
   entrar sin ella, contraseña que falta o equivocada, publicar, unirse y sincronizar).
 - `folio-cloud/tests/sync.rs`: arranca el binario real con `--dev --listen 127.0.0.1:0` en una carpeta temporal y prueba
@@ -100,6 +110,36 @@ pwsh -NoProfile -File ./x.ps1 test -p folio-store --lib -- crdt::sync roles
   vuelve con un cursor anterior a lo compactado y toma la instantánea; un adjunto de ida y vuelta (y que el servidor lo
   guarda en un tramo de 64 KiB); reiniciar el motor y seguir desde el cursor.
 - La CI corre estas pruebas en Windows, macOS y Linux (`tools/ci/scope.sh`, lista `pure`).
+
+### La página en un navegador (no corre sola)
+
+```powershell
+$env:FOLIO_TEST_BROWSER = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+pwsh -NoProfile -File ./x.ps1 test -p folio-cloud --test page_browser -- --ignored --nocapture
+```
+
+Chrome, Edge o Chromium sin ventana, con un perfil vacío en una carpeta temporal y un autenticador virtual del protocolo DevTools:
+no toca el perfil ni las passkeys de nadie y no sale ningún diálogo. `FOLIO_TEST_SHOTS=<carpeta>` guarda capturas de la página.
+
+### Probar una passkey de verdad (Windows Hello)
+
+A mano, porque sale el diálogo del sistema. En una ventana de PowerShell, el servidor:
+
+```powershell
+pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- --dev --data-dir $env:TEMP\folio-passkey
+```
+
+En otra, el ejemplo:
+
+```powershell
+pwsh -NoProfile -File ./x.ps1 run -p folio-sync --example passkey -- http://127.0.0.1:8787          # diálogo de Windows
+pwsh -NoProfile -File ./x.ps1 run -p folio-sync --example passkey -- http://127.0.0.1:8787 --page   # página en el navegador
+```
+
+Crea una cuenta inventada, le añade una passkey y entra con ella desde un segundo dispositivo. Tiene que acabar en «Signed in, and
+the account is open.»; si dice «the keys stay closed (no PRF)», ese autenticador no da la PRF. `--check` solo dice si el sistema
+tiene la vía nativa, sin abrir nada. Al acabar: Ctrl+C en el servidor, borrar `$env:TEMP\folio-passkey` y quitar la passkey de
+`localhost` en Configuración › Cuentas, en el apartado de claves de acceso (passkeys).
 
 ### Prueba de carga (no corre sola)
 
@@ -118,7 +158,7 @@ servidor van en la misma máquina, así que los números son una cota de lo que 
 Dos ventanas de Folio en el mismo PC, cada una con su carpeta de datos y la misma cuenta (dos dispositivos de la misma
 persona), mantienen una libreta igual a través de un `folio-cloud --dev` local, con la cuenta y las claves de verdad
 (C3a). **Solo en compilaciones de depuración**: en una de publicación las variables no se leen. Sin interfaz (las
-pantallas de entrar y el indicador de sincronización son C3b).
+pantallas de entrar y el indicador de sincronización son C3c).
 
 ### Variables
 
@@ -199,3 +239,16 @@ estaba (cursor y sesión guardados). Sin `FOLIO_SYNC_PASSWORD` el registro dice
 - Sin indicador de estado ni de conflictos en pantalla; los conflictos se guardan como en C1 y C2a.
 - La app solo publica libretas sin contraseña propia y solo entra con códigos de un servidor `--dev`.
 - macOS y Linux: «solo compila» (el código no tiene nada propio de Windows, pero no se ha probado en ellos).
+
+## Para la interfaz (C3c)
+
+Todo en `folio-sync`, sin textos: los errores son `AccountError`.
+
+- Entrar: `sign_in_code`, `sign_in_with_passkey` (vía nativa: `passkey::native()`, `None` si no hay) o `sign_in_in_browser`. Los de
+  passkey dan `SignIn::Open(Account)` o `SignIn::Locked(SignedIn)`; con `SignedIn`: `unlock` (contraseña o clave de recuperación),
+  `start_link` o `sign_out`.
+- Passkeys: `Account::passkeys`, `add_passkey`, `add_passkey_in_browser`, `remove_passkey`. Antes de añadir o quitar,
+  `confirm_password` (vale 10 minutos; si falta, `AccountError::ConfirmPassword`).
+- Equipo nuevo: `SignedIn::start_link` → `LinkGuest::{wait_code, enter, cancel}`. Equipo con sesión: `SyncEvent::LinkRequested` o
+  `Account::pending_links` → `show_link_code` → `LinkHost::{code, wait, cancel}`, o `refuse_link`.
+- Avisos del motor: `SyncEvent::{LinkRequested, LinkEnded, PasskeysChanged}`; llegan también sin ninguna libreta sincronizada.

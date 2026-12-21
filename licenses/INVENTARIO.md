@@ -10,10 +10,10 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 553 | 589 | 693 |
+| folio | 554 | 590 | 694 |
 | folio-meeting-worker | 84 | 84 | 81 |
 | folio-llm-worker | 29 | 27 | 27 |
-| total (sin repetir) | | | 767 crates |
+| total (sin repetir) | | | 768 crates |
 
 ## Licencias elegidas (crates)
 
@@ -33,7 +33,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 4 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 640 |
+| MIT | 641 |
 | MIT OR Apache-2.0 | 18 |
 | MPL-2.0 | 10 |
 | Unicode-3.0 | 25 |
@@ -625,6 +625,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | smol | 2.0.2 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/smol |
 | smol_str | 0.3.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/rust-analyzer/tree/master/lib/smol_str |
 | socket2 | 0.6.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/socket2 |
+| spake2 | 0.4.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/PAKEs/tree/master/spake2 |
 | spin | 0.10.1 | MIT | todos | folio | https://github.com/mvdnes/spin-rs.git |
 | spin | 0.9.9 | MIT | todos | folio | https://github.com/mvdnes/spin-rs.git |
 | spirv | 0.4.0+sdk-1.4.341.0 | Apache-2.0 | linux | folio | https://github.com/gfx-rs/rspirv |
@@ -939,27 +940,86 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 
 | Binario | Crate | Versión | Licencia | Sistemas |
 |---|---|---|---|---|
+| folio | aes-kw | 0.3.1 | MIT OR Apache-2.0 | todos |
+| folio | asn1-rs | 0.7.2 | MIT OR Apache-2.0 | todos |
+| folio | asn1-rs-derive | 0.6.0 | MIT OR Apache-2.0 | todos |
+| folio | asn1-rs-impl | 0.2.0 | MIT/Apache-2.0 | todos |
 | folio | axum | 0.8.9 | MIT | todos |
 | folio | axum-core | 0.5.6 | MIT | todos |
+| folio | base16ct | 1.0.0 | Apache-2.0 OR MIT | todos |
+| folio | base64 | 0.21.7 | MIT OR Apache-2.0 | todos |
+| folio | coset | 0.4.2 | Apache-2.0 | todos |
+| folio | crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | todos |
+| folio | crypto-glue | 0.2.3 | MPL-2.0 | todos |
+| folio | crypto-primes | 0.7.2 | Apache-2.0 OR MIT | todos |
+| folio | cts | 0.7.0 | MIT OR Apache-2.0 | todos |
+| folio | darling | 0.24.1 | MIT | todos |
+| folio | darling_core | 0.24.1 | MIT | todos |
+| folio | darling_macro | 0.24.1 | MIT | todos |
+| folio | der | 0.8.3 | Apache-2.0 OR MIT | todos |
+| folio | der-parser | 10.0.0 | MIT OR Apache-2.0 | todos |
+| folio | der_derive | 0.8.0 | Apache-2.0 OR MIT | todos |
+| folio | ecdsa | 0.17.1 | Apache-2.0 OR MIT | todos |
+| folio | elliptic-curve | 0.14.3 | Apache-2.0 OR MIT | todos |
 | folio | email-encoding | 0.4.4 | MIT OR Apache-2.0 | todos |
 | folio | email_address | 0.2.10 | MIT OR Apache-2.0 | todos |
+| folio | ff | 0.14.0 | MIT/Apache-2.0 | todos |
 | folio | filetime | 0.2.30 | MIT/Apache-2.0 | todos |
+| folio | group | 0.14.0 | MIT/Apache-2.0 | todos |
 | folio | http-body-util | 0.1.5 | MIT | todos |
 | folio | httpdate | 1.0.4 | MIT OR Apache-2.0 | todos |
 | folio | hyper | 1.13.1 | MIT | todos |
 | folio | hyper-util | 0.1.22 | MIT | todos |
+| folio | kbkdf | 0.1.0-rc.1 | MIT OR Apache-2.0 | todos |
+| folio | keccak | 0.2.2 | Apache-2.0 OR MIT | todos |
 | folio | lettre | 0.11.26 | MIT | todos |
 | folio | matchit | 0.8.4 | MIT AND BSD-3-Clause | todos |
+| folio | md5 | 0.8.1 | Apache-2.0 OR MIT | todos |
 | folio | memory-stats | 1.2.0 | MIT OR Apache-2.0 | todos |
 | folio | mime | 0.3.18 | MIT OR Apache-2.0 | todos |
+| folio | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | macos, windows |
+| folio | ml-dsa | 0.1.3 | Apache-2.0 OR MIT | todos |
+| folio | module-lattice | 0.2.7 | Apache-2.0 OR MIT | todos |
+| folio | nom | 7.1.3 | MIT | macos, windows |
+| folio | p256 | 0.14.0 | Apache-2.0 OR MIT | todos |
+| folio | p384 | 0.14.0 | Apache-2.0 OR MIT | todos |
+| folio | p521 | 0.14.1 | Apache-2.0 OR MIT | todos |
+| folio | passkey-authenticator | 0.6.1 | MIT OR Apache-2.0 | todos |
+| folio | passkey-client | 0.6.1 | MIT OR Apache-2.0 | todos |
+| folio | passkey-crypto | 0.1.2 | MIT OR Apache-2.0 | todos |
+| folio | passkey-types | 0.6.1 | MIT OR Apache-2.0 | todos |
+| folio | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | todos |
+| folio | pkcs1 | 0.8.0 | Apache-2.0 OR MIT | todos |
+| folio | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | todos |
+| folio | pkcs8 | 0.11.0 | Apache-2.0 OR MIT | todos |
+| folio | primefield | 0.14.0 | Apache-2.0 OR MIT | todos |
+| folio | primeorder | 0.14.0 | Apache-2.0 OR MIT | todos |
 | folio | proptest | 1.12.0 | MIT OR Apache-2.0 | todos |
+| folio | public-suffix | 0.2.0 | MIT OR Apache-2.0 | todos |
 | folio | quick-error | 1.2.3 | MIT/Apache-2.0 | todos |
 | folio | quoted_printable | 0.5.2 | 0BSD | todos |
+| folio | rand_chacha | 0.10.1 | MIT OR Apache-2.0 | todos |
 | folio | rand_xorshift | 0.5.0 | MIT OR Apache-2.0 | todos |
+| folio | rfc6979 | 0.6.0 | Apache-2.0 OR MIT | todos |
 | folio | ring | 0.17.14 | Apache-2.0 AND ISC | todos |
+| folio | rsa | 0.10.0 | MIT OR Apache-2.0 | todos |
+| folio | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | todos |
 | folio | rusty-fork | 0.3.1 | MIT/Apache-2.0 | todos |
+| folio | salsa20 | 0.11.0 | MIT OR Apache-2.0 | todos |
+| folio | scrypt | 0.12.0 | MIT OR Apache-2.0 | todos |
+| folio | sec1 | 0.8.1 | Apache-2.0 OR MIT | todos |
+| folio | serde_cbor_2 | 0.13.0 | MIT OR Apache-2.0 | todos |
 | folio | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | todos |
+| folio | serde_with | 3.25.0 | MIT OR Apache-2.0 | todos |
+| folio | serde_with_macros | 3.25.0 | MIT OR Apache-2.0 | todos |
+| folio | sha1 | 0.11.0 | MIT OR Apache-2.0 | todos |
+| folio | shake | 0.1.0 | MIT OR Apache-2.0 | todos |
+| folio | spki | 0.8.1 | Apache-2.0 OR MIT | todos |
+| folio | sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | todos |
+| folio | strum | 0.27.2 | MIT | todos |
+| folio | strum_macros | 0.27.2 | MIT | todos |
 | folio | sync_wrapper | 1.0.3 | Apache-2.0 | todos |
+| folio | synstructure | 0.13.2 | MIT | todos |
 | folio | tar | 0.4.46 | MIT OR Apache-2.0 | todos |
 | folio | tokio-tungstenite | 0.29.0 | MIT | todos |
 | folio | tower | 0.5.3 | MIT | todos |
@@ -968,14 +1028,26 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | tungstenite | 0.29.0 | MIT OR Apache-2.0 | todos |
 | folio | unarray | 0.1.4 | MIT OR Apache-2.0 | todos |
 | folio | wait-timeout | 0.2.1 | MIT/Apache-2.0 | todos |
+| folio | webauthn-attestation-ca | 0.6.3 | MPL-2.0 | todos |
+| folio | webauthn-rs | 0.6.3 | MPL-2.0 | todos |
+| folio | webauthn-rs-core | 0.6.3 | MPL-2.0 | todos |
+| folio | webauthn-rs-proto | 0.6.3 | MPL-2.0 | todos |
 | folio | windows-sys | 0.52.0 | MIT OR Apache-2.0 | windows |
 | folio | windows-targets | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows |
+| folio | wnaf | 0.14.1 | Apache-2.0 OR MIT | todos |
+| folio | x509-cert | 0.3.2 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | aes-kw | 0.3.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | annotate-snippets | 0.11.5 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | anstyle | 1.0.14 | MIT OR Apache-2.0 | linux |
+| folio-llm-worker | asn1-rs | 0.7.2 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | asn1-rs-derive | 0.6.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | asn1-rs-impl | 0.2.0 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | autocfg | 1.5.1 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | axum | 0.8.9 | MIT | todos |
 | folio-llm-worker | axum-core | 0.5.6 | MIT | todos |
+| folio-llm-worker | base16ct | 1.0.0 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | base64 | 0.21.7 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | bindgen | 0.72.1 | BSD-3-Clause | linux |
 | folio-llm-worker | cc | 1.13.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | cexpr | 0.6.0 | Apache-2.0/MIT | linux |
@@ -983,40 +1055,91 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | cfg_aliases | 0.2.2 | MIT | linux, macos |
 | folio-llm-worker | clang-sys | 1.9.1 | Apache-2.0 | linux |
 | folio-llm-worker | cmake | 0.1.58 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | coset | 0.4.2 | Apache-2.0 | todos |
+| folio-llm-worker | crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | crypto-glue | 0.2.3 | MPL-2.0 | todos |
+| folio-llm-worker | crypto-primes | 0.7.2 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | cts | 0.7.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | darling | 0.24.1 | MIT | todos |
+| folio-llm-worker | darling_core | 0.24.1 | MIT | todos |
+| folio-llm-worker | darling_macro | 0.24.1 | MIT | todos |
+| folio-llm-worker | der | 0.8.3 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | der-parser | 10.0.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | der_derive | 0.8.0 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | ecdsa | 0.17.1 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | elliptic-curve | 0.14.3 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | email-encoding | 0.4.4 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | email_address | 0.2.10 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | embed-resource | 3.0.12 | MIT | todos |
+| folio-llm-worker | ff | 0.14.0 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | filetime | 0.2.30 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | fs_extra | 1.3.0 | MIT | todos |
 | folio-llm-worker | glob | 0.3.4 | MIT OR Apache-2.0 | linux |
+| folio-llm-worker | group | 0.14.0 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | http-body-util | 0.1.5 | MIT | todos |
 | folio-llm-worker | httpdate | 1.0.4 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | hyper | 1.13.1 | MIT | todos |
 | folio-llm-worker | hyper-util | 0.1.22 | MIT | todos |
 | folio-llm-worker | jobserver | 0.1.35 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | kbkdf | 0.1.0-rc.1 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | keccak | 0.2.2 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | lettre | 0.11.26 | MIT | todos |
 | folio-llm-worker | matchit | 0.8.4 | MIT AND BSD-3-Clause | todos |
+| folio-llm-worker | md5 | 0.8.1 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | memory-stats | 1.2.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | mime | 0.3.18 | MIT OR Apache-2.0 | todos |
-| folio-llm-worker | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | linux |
-| folio-llm-worker | nom | 7.1.3 | MIT | linux |
+| folio-llm-worker | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | todos |
+| folio-llm-worker | ml-dsa | 0.1.3 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | module-lattice | 0.2.7 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | nom | 7.1.3 | MIT | todos |
 | folio-llm-worker | openssl-src | 300.6.1+3.6.3 | MIT/Apache-2.0 | todos |
+| folio-llm-worker | p256 | 0.14.0 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | p384 | 0.14.0 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | p521 | 0.14.1 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | passkey-authenticator | 0.6.1 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | passkey-client | 0.6.1 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | passkey-crypto | 0.1.2 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | passkey-types | 0.6.1 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | phf_codegen | 0.14.0 | MIT | todos |
+| folio-llm-worker | pkcs1 | 0.8.0 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | pkcs8 | 0.11.0 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | pkg-config | 0.3.34 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | primefield | 0.14.0 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | primeorder | 0.14.0 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | proptest | 1.12.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | public-suffix | 0.2.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | quick-error | 1.2.3 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | quoted_printable | 0.5.2 | 0BSD | todos |
+| folio-llm-worker | rand_chacha | 0.10.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | rand_xorshift | 0.5.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | rfc6979 | 0.6.0 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | ring | 0.17.14 | Apache-2.0 AND ISC | todos |
+| folio-llm-worker | rsa | 0.10.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | rustc_version | 0.4.1 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | rusty-fork | 0.3.1 | MIT/Apache-2.0 | todos |
+| folio-llm-worker | salsa20 | 0.11.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | scrypt | 0.12.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | sec1 | 0.8.1 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | serde_cbor_2 | 0.13.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | serde_with | 3.25.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | serde_with_macros | 3.25.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | sha1 | 0.11.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | shake | 0.1.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | shlex | 1.3.0 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | shlex | 2.0.1 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | spki | 0.8.1 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | string_cache_codegen | 0.11.2 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | strum | 0.27.2 | MIT | todos |
+| folio-llm-worker | strum_macros | 0.27.2 | MIT | todos |
 | folio-llm-worker | sync_wrapper | 1.0.3 | Apache-2.0 | todos |
+| folio-llm-worker | synstructure | 0.13.2 | MIT | todos |
 | folio-llm-worker | system-deps | 7.0.8 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | tar | 0.4.46 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | linux |
@@ -1034,10 +1157,16 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | vswhom | 0.1.0 | MIT | todos |
 | folio-llm-worker | vswhom-sys | 0.1.3 | MIT | todos |
 | folio-llm-worker | wait-timeout | 0.2.1 | MIT/Apache-2.0 | todos |
+| folio-llm-worker | webauthn-attestation-ca | 0.6.3 | MPL-2.0 | todos |
+| folio-llm-worker | webauthn-rs | 0.6.3 | MPL-2.0 | todos |
+| folio-llm-worker | webauthn-rs-core | 0.6.3 | MPL-2.0 | todos |
+| folio-llm-worker | webauthn-rs-proto | 0.6.3 | MPL-2.0 | todos |
 | folio-llm-worker | windows-sys | 0.52.0 | MIT OR Apache-2.0 | windows |
 | folio-llm-worker | windows-targets | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio-llm-worker | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio-llm-worker | winreg | 0.56.0 | MIT | todos |
+| folio-llm-worker | wnaf | 0.14.1 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | x509-cert | 0.3.2 | Apache-2.0 OR MIT | todos |
 
 ## Dependencias opcionales que no se compilan
 

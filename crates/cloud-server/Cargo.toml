@@ -37,6 +37,10 @@ getrandom = "0.4"
 # SMTP for the sign-in codes: STARTTLS with rustls (ring and webpki roots, already in the tree through
 # ureq). MIT. https://docs.rs/lettre/0.11.26
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "rustls", "ring", "webpki-roots"] }
+# Passkeys (WebAuthn relying party): the reference Rust library, audited by SUSE product security (its README),
+# RustCrypto underneath (no OpenSSL). `conditional-ui` gives the discoverable sign-in. MPL-2.0 (file-level
+# copyleft; used unmodified). https://docs.rs/webauthn-rs/0.6.3
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 # Resident memory for GET /status (load test, admin). MIT OR Apache-2.0.
 memory-stats = "1"
@@ -48,3 +52,13 @@ folio-secrets = { path = "../secrets" }
 folio-core.workspace = true
 tempfile = "3"
 ureq = { version = "3", default-features = false }
+# A passkey authenticator in software, to run the whole WebAuthn exchange without the system's dialogs
+# (1Password; MIT OR Apache-2.0). Only for tests.
+passkey-client = "0.6.1"
+passkey-authenticator = "0.6.1"
+passkey-types = { version = "0.6.1", features = ["serialize_bytes_as_base64_string"] }
+passkey-crypto = "0.1"
+async-trait = "0.1"
+# Drives a browser over its DevTools protocol (`page_browser.rs`); the version folio-sync uses.
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
+sha2 = "0.11"

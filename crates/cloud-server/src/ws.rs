@@ -54,8 +54,8 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
             Ok(Some(Ok(Message::Binary(b)))) => b,
             _ => return Ok(()),
         };
-        let (device, session, subs) = match wire::decode::<ClientMsg>(&first) {
-            Ok(ClientMsg::Hello { device, session, subs, .. }) => (device, session, subs),
+        let (minor, device, session, subs) = match wire::decode::<ClientMsg>(&first) {
+            Ok(ClientMsg::Hello { minor, device, session, subs }) => (minor, device, session, subs),
             Ok(_) => {
                 send(&mut sink, &ServerMsg::Error { code: ErrorCode::BadMessage, message: "the first frame must be hello".into() }).await?;
                 return Ok(());
@@ -83,6 +83,13 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
         .await?;
         folio_log::debug("cloud: device connected", &[("device", folio_log::text(who.device.to_string())), ("subs", subs.len().into())]);
         let c = conn.insert(Conn { app: app.clone(), who, id: app.hub.conn_id(), tx: ConnTx { tx: tx.clone(), overflow: overflow.clone() }, subs: HashMap::new() });
+        if minor >= wire::MINOR_ACCOUNT {
+            // Registered first, then the requests already open: one may come twice, none is missed.
+            app.hub.join_account(c.who.account, c.id, c.tx.clone());
+            for r in app.links.requests(c.who.account) {
+                c.forward(&mut sink, Fwd::Account(Arc::new(ServerMsg::LinkRequested(r)))).await?;
+            }
+        }
         c.subscribe(&mut sink, subs).await?;
         let mut ping = tokio::time::interval(PING_EVERY);
         ping.tick().await;
@@ -115,6 +122,7 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
         folio_log::debug("cloud: connection ended with an error", &[("error", folio_log::err(&e))]);
     }
     if let Some(c) = conn {
+        app.hub.leave_account(c.who.account, c.id);
         app.hub.leave(c.id, c.subs.keys().copied().collect::<Vec<_>>());
     }
     let _ = sink.close().await;
@@ -195,6 +203,11 @@ impl Conn {
             }
             Fwd::MemberChanged { notebook } => send(sink, &ServerMsg::MemberChanged { notebook }).await?,
             Fwd::KeysChanged { notebook, epoch } => send(sink, &ServerMsg::KeysChanged { notebook, epoch }).await?,
+            // The device that asks is not asked to help itself.
+            Fwd::Account(m) => match &*m {
+                ServerMsg::LinkRequested(r) if r.device == self.who.device => {}
+                m => send(sink, m).await?,
+            },
         }
         Ok(())
     }

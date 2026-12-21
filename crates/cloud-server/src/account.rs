@@ -60,7 +60,7 @@ impl PendingLogin {
     }
 }
 
-fn body<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, HttpErr> {
+pub(crate) fn body<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, HttpErr> {
     wire::decode(b).map_err(|e| plain(StatusCode::BAD_REQUEST, &format!("bad request body: {e}")))
 }
 
@@ -93,7 +93,7 @@ fn new_code() -> String {
 }
 
 /// Count a send against `key`'s hourly limit; false if over it.
-fn under_limit(app: &App, key: String, per_hour: u32) -> bool {
+pub(crate) fn under_limit(app: &App, key: String, per_hour: u32) -> bool {
     let mut m = app.code_sends.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
     let v = m.entry(key).or_default();
@@ -113,7 +113,7 @@ fn grant_reauth(app: &App, token_hash: &[u8], owner: &str) {
     app.code_sends.lock().unwrap_or_else(|e| e.into_inner()).insert(reauth_key(token_hash, owner), vec![Instant::now()]);
 }
 
-fn has_reauth(app: &App, token_hash: &[u8], owner: &str) -> bool {
+pub(crate) fn has_reauth(app: &App, token_hash: &[u8], owner: &str) -> bool {
     app.code_sends.lock().unwrap_or_else(|e| e.into_inner()).get(&reauth_key(token_hash, owner)).and_then(|v| v.first()).is_some_and(|t| t.elapsed() < REAUTH)
 }
 
@@ -124,7 +124,7 @@ fn owner_of_scope(who: &Authed, scope: OpaqueScope) -> String {
     }
 }
 
-async fn ready(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
+pub(crate) async fn ready(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
     let who = auth(app, headers).await?;
     if !who.ready {
         return Err(plain(StatusCode::FORBIDDEN, "the account has no keys yet (finish the setup first)"));
@@ -132,8 +132,9 @@ async fn ready(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
     Ok(who)
 }
 
-fn check_slots(slots: &[Slot]) -> Result<(), HttpErr> {
-    if slots.len() > MAX_SLOTS || slots.iter().any(|s| s.wrapped.len() != WRAP_OVERHEAD + 32) {
+/// Sizes and kinds: the account key may also have passkey slots (`passkeys`), a member key may not.
+fn check_slots(slots: &[Slot], passkeys: bool) -> Result<(), HttpErr> {
+    if slots.len() > MAX_SLOTS || slots.iter().any(|s| matches!(s.kind, SlotKind::Prf(_)) && !passkeys) || slots.iter().any(|s| s.wrapped.len() != WRAP_OVERHEAD + 32) {
         return Err(plain(StatusCode::BAD_REQUEST, "bad slot"));
     }
     Ok(())
@@ -310,7 +311,7 @@ pub async fn login_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: By
 pub async fn account_setup(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
     let who = auth(&app, &headers).await?;
     let req: AccountSetup = body(&b)?;
-    check_slots(&req.slots)?;
+    check_slots(&req.slots, false)?;
     if !req.slots.iter().any(|s| s.kind == SlotKind::Opaque) {
         return Err(plain(StatusCode::BAD_REQUEST, "the encryption password's slot is required"));
     }
@@ -366,12 +367,23 @@ pub async fn reauth(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -
 pub async fn put_account_slots(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
     let who = ready(&app, &headers).await?;
     let req: PutSlots = body(&b)?;
-    check_slots(&req.slots)?;
+    check_slots(&req.slots, true)?;
     if !has_reauth(&app, &who.token_hash, &opaque::owner_account(who.account)) {
         return Err(plain(StatusCode::FORBIDDEN, "log in with the encryption password first"));
     }
     let acc = who.account;
-    app.db(move |db| db.put_account_slots(acc, &req.slots)).await?;
+    app.db(move |db| {
+        for s in &req.slots {
+            if let SlotKind::Prf(c) = &s.kind {
+                if db.passkey(c)?.is_none_or(|(owner, _)| owner != acc) {
+                    return Ok(Err(plain(StatusCode::BAD_REQUEST, "slot for a passkey the account does not have")));
+                }
+            }
+        }
+        db.put_account_slots(acc, &req.slots)?;
+        Ok(Ok(()))
+    })
+    .await??;
     folio_log::info("auth: account slots replaced", &[("account", folio_log::text(acc.to_string()))]);
     Ok(StatusCode::OK.into_response())
 }
@@ -452,7 +464,7 @@ fn envelopes_ok(r: &Roster, env: &[folio_cloud_proto::api::EnvelopePut], epoch: 
 pub async fn create_notebook(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
     let who = ready(&app, &headers).await?;
     let req: CreateNotebook = body(&b)?;
-    check_slots(&req.slots)?;
+    check_slots(&req.slots, false)?;
     let acc = who.account;
     let id = req.notebook;
     let res = app
@@ -570,7 +582,7 @@ pub async fn member_keys(State(app): State<Arc<App>>, headers: HeaderMap, Path(i
 pub async fn put_member_slots(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
     let who = ready(&app, &headers).await?;
     let req: PutSlots = body(&b)?;
-    check_slots(&req.slots)?;
+    check_slots(&req.slots, false)?;
     let acc = who.account;
     let proven = has_reauth(&app, &who.token_hash, &opaque::owner_notebook(id, acc));
     app.db(move |db| {

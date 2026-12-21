@@ -21,7 +21,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const PROTO_MAJOR: u8 = 1;
-pub const PROTO_MINOR: u16 = 0;
+/// 1: account messages (`LinkRequested`, `LinkEnded`, `PasskeysChanged`), sent only to clients whose `hello`
+/// says at least [`MINOR_ACCOUNT`] (an unknown message does not decode).
+pub const PROTO_MINOR: u16 = 1;
+pub const MINOR_ACCOUNT: u16 = 1;
 
 /// The snapshot document key that covers the whole notebook. Only a snapshot under this key lets
 /// the server drop the batches it covers (see `folio-cloud`'s compaction).
@@ -90,6 +93,13 @@ pub enum ServerMsg {
     KeysChanged { notebook: Uuid, epoch: u32 },
     /// The roster changed (a member or a device was added or removed): fetch it again.
     MemberChanged { notebook: Uuid },
+    /// Another device signed in to this account and asks for its keys (also sent after `welcome`
+    /// for each request still open).
+    LinkRequested(crate::api::LinkRequest),
+    /// That request is over (done, cancelled, too many wrong codes, or expired).
+    LinkEnded { link: Uuid },
+    /// A passkey of the account was added or removed.
+    PasskeysChanged,
     Ping { nonce: u64 },
     Pong { nonce: u64 },
     /// Fatal for the connection: the server closes after it.

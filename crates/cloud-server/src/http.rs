@@ -9,9 +9,10 @@
 //! | `PUT/GET /notebooks/{id}/snapshots/{doc_key}` | the latest sealed snapshot of a document |
 //! | `PUT/GET /blobs/{notebook}/{blob}` | sealed attachments |
 //! | account, OPAQUE, roster and key routes | `account.rs` (table in `folio_cloud_proto::api`) |
+//! | passkeys, the browser page, a new device's request | `passkey.rs`, `desktop.rs`, `link.rs` |
 //! | `GET /dev/last-code?email=` | only with `--dev` (JSON) |
 //!
-//! Every route but `/status`, `/auth/email/*` and `/dev/*` needs `Authorization: Bearer <session>`.
+//! Every route but `/status`, `/auth/email/*`, `/auth/passkey/login/*`, `/auth/desktop*` and `/dev/*` needs `Authorization: Bearer <session>`.
 //! Errors are JSON [`ApiError`] with the typed refusal when there is one.
 
 use std::sync::Arc;
@@ -28,6 +29,7 @@ use serde::Deserialize;
 
 use crate::App;
 use crate::account as acct;
+use crate::{desktop, link, passkey};
 use crate::db::Authed;
 
 pub struct HttpErr(pub StatusCode, pub ApiError);
@@ -92,6 +94,29 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/account/reauth", post(acct::reauth))
         .route("/account/slots", put(acct::put_account_slots))
         .route("/account/devices", put(acct::put_device_list))
+        .route("/auth/passkey/login/start", post(passkey::login_start))
+        .route("/auth/passkey/login/finish", post(passkey::login_finish))
+        .route("/auth/passkey/register/start", post(passkey::register_start))
+        .route("/auth/passkey/register/finish", post(passkey::register_finish))
+        .route("/account/passkeys", get(passkey::list))
+        .route("/account/passkeys/{cred}", delete(passkey::remove))
+        .route("/auth/desktop", get(desktop::page))
+        .route("/auth/desktop/done", get(desktop::done_page))
+        .route("/auth/desktop/desktop.js", get(desktop::script))
+        .route("/auth/desktop/desktop.css", get(desktop::style))
+        .route("/auth/desktop/start", post(desktop::start))
+        .route("/auth/desktop/options", post(desktop::options))
+        .route("/auth/desktop/finish", post(desktop::finish))
+        .route("/auth/desktop/cancel", post(desktop::cancel))
+        .route("/auth/desktop/exchange", post(desktop::exchange))
+        .route("/link", post(link::start).get(link::list))
+        .route("/link/{id}", get(link::view))
+        .route("/link/{id}/offer", post(link::offer))
+        .route("/link/{id}/claim", post(link::claim))
+        .route("/link/{id}/answer", post(link::answer))
+        .route("/link/{id}/grant", post(link::grant))
+        .route("/link/{id}/done", post(link::done))
+        .route("/link/{id}/cancel", post(link::cancel))
         .route("/devices/{id}", delete(acct::revoke_device))
         .route("/accounts/lookup", get(acct::lookup))
         .route("/notebooks", post(acct::create_notebook).get(list_notebooks))

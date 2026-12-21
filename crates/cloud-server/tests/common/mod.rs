@@ -66,8 +66,17 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            std::thread::sleep(Duration::from_millis(2500)); // its log is written every now and then
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if std::thread::panicking() {
+            // The server says there why it refused something.
+            for f in std::fs::read_dir(self.dir.path().join("logs")).into_iter().flatten().flatten() {
+                eprintln!("{}", std::fs::read_to_string(f.path()).unwrap_or_default());
+            }
+        }
     }
 }
 
@@ -147,6 +156,10 @@ impl Client {
         let c = code(srv, &other.email).await;
         let acct = account::sign_in(&srv.base, &other.email, &c, Unlock::Password(other.password.as_bytes()), &place, name).await.unwrap();
         Client::of(name, other.password.clone(), dir, acct)
+    }
+
+    pub fn place(&self) -> Place {
+        Place { data_dir: self.dir.path().to_path_buf(), secrets: Arc::new(FileSecrets::in_data_dir(self.dir.path())) }
     }
 
     pub fn store_path(&self) -> PathBuf {
