@@ -163,6 +163,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   interfaz aprobada (2026-12-21): `crates/ui/mockup/cloud/`. El código entre equipos es solo para recuperar el acceso.
   C3a hecho (2026-12-21): `account.rs` en `cloud-proto`, `cloud-server` y `sync`; formatos en `docs/FOLIO_CLOUD_CRIPTO.md`.
   Sin contraseñas escritas en el código ni en las pruebas (GitGuardian): se generan al ejecutar.
+  C3b hecho (2026-12-21): `passkey`, `desktop` y `link` en `cloud-server`, `sync` y `cloud-proto`; Windows Hello sin probar.
+  Maqueta del panel de administración aprobada: `crates/ui/mockup/admin/`.
   Borrador de PR #78 (no se fusiona; enlazado a la #59). **Toda escritura del almacén
   comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar
   `roles::tests::every_writing_method_checks`.

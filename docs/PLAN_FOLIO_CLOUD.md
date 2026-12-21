@@ -871,7 +871,7 @@ Dos modos, como pide la #60:
 **El servidor lleva un panel de administración desde C3d** (pedido por el dueño el 2026-12-21; antes solo había órdenes de
 terminal). Es el mismo panel para el servidor de Folio y, en C10, para las empresas que autoalojan; cada uno ve lo suyo.
 
-Para la beta cerrada (propuesta; maqueta antes de hacerlo):
+Para la beta cerrada (maqueta aprobada por el dueño el 2026-12-21, `crates/ui/mockup/admin/`; preguntas abiertas en su `NOTAS.md`):
 - **Invitaciones:** añadir y quitar correos. Solo un correo invitado puede crear cuenta. Un interruptor abre el registro a todos.
 - **Cuentas:** correo, alta, última conexión, número de dispositivos y de libretas, espacio y límite. Suspender, cerrar sus
   sesiones, cambiar el límite y borrar (con los días de gracia).
@@ -1320,6 +1320,12 @@ Notas:
   - Sin hacer: miembros en libretas con contraseña propia (C7), restablecer la contraseña de una libreta con su clave de
     recuperación, traspaso de propiedad desde la app. Quien se une por primera vez se fía del dueño que firma la lista
     (se resuelve comparando la huella, C7). SMTP escrito y sin probar.
+- **C3b hecho el 2026-12-21** (sin interfaz): passkeys (`webauthn-rs`), página `/auth/desktop`, ranura PRF sellada para Folio y «Usar
+  un equipo con sesión» (SPAKE2, crate `spake2`, sin auditoría independiente). Detalle en `docs/FOLIO_CLOUD_CRIPTO.md`.
+  - Probado con un autenticador por software y con la página en Chrome y Edge sin ventana. Windows Hello, sin probar (lo prueba el
+    dueño); macOS nativo, sin hacer (pide app firmada con dominio asociado): usa la página, como Linux.
+  - Por confirmar por el dueño: el RP ID `folio.com.es`, que no se puede cambiar sin perder las passkeys.
+  - Para C3d: aviso por correo al añadir una passkey y límites por IP detrás de Caddy.
 - C2 y C3 son lo más largo. El orden de C4 a C8 se puede cambiar según lo que pida el dueño.
 - Los pagos (C9) van al final a propósito: primero tiene que funcionar lo que se va a cobrar.
 - **Reparto con subagentes** (como el resto del proyecto, `sonnet` por defecto y `opus` como máximo):
