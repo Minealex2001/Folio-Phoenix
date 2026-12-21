@@ -15,9 +15,9 @@ Este documento es una propuesta: nada de lo que dice está hecho todavía. Lo de
   tiempo en rehacer cosas» (6.6).
 - **Relleno de tamaños** en lotes, instantáneas y adjuntos: sí (6.5).
 - **Dominio: `api.folio.com.es`.** La app antigua está retirada, todo el mundo avisado y las suscripciones canceladas.
-- **Autoalojable:** gratis para particulares y familias; las empresas pagan una licencia única por versión mayor, sin cobrar por
-  editor (2026-12-21, 7.9), con
-  precio por bandas de tamaño.
+- **Autoalojable:** gratis para particulares y familias; las empresas pagan una licencia única por versión mayor, con un
+  límite de editores según la banda comprada (10, 50 o ilimitado) que el servidor hace cumplir. Se activa iniciando sesión con la
+  cuenta de Folio que la compró (2026-12-21, 7.9).
 - **Planes:** nivel gratis, Personal, Estudiante, Familiar (la propietaria y 5 más, 6 cuentas) y Teams (9.2). Propuesta del
   2026-12-21: Estudiante es Personal con descuento y Familiar no sale en el lanzamiento.
 - **Recuperar el acceso sin passkeys:** con un código al correo, o desde cualquier dispositivo que aún tenga la sesión abierta
@@ -898,19 +898,30 @@ Dos modos, como pide la #60:
   - **Particulares y familias:** gratis. El mismo binario y la misma imagen, con un `docker-compose.yml` de ejemplo y una guía
     (`docs/AUTOALOJAR.md`, cuando toque).
   - **Empresas (Teams autoalojado, decidido por el dueño el 2026-12-21):** licencia **única por versión mayor**, sin
-    suscripción y sin cobrar por editor.
-    - **Precio por bandas de tamaño** (decidido por el dueño el 2026-12-21): hasta 10 editores, hasta 50 e ilimitado, declaradas
-      de buena fe; el servidor no cuenta asientos ni bloquea a nadie por pasarse. Incluye todas las 1.x.
+    suscripción.
+    - **Precio por bandas de tamaño** (decidido por el dueño el 2026-12-21): hasta 10 editores, hasta 50 e ilimitado. Incluye
+      todas las 1.x. **El límite se cumple en el servidor**, no es de buena fe.
     - Precio de ejemplo del dueño: **200 €** por Folio Cloud 1.0; propuesta: que sea el de la banda más pequeña. El de las otras
       dos, sin decidir.
     - La 2.0 es una licencia nueva; quien viene de la 1.x paga la mitad o menos.
     - **Parches de seguridad gratis**, también para la versión mayor anterior durante **12 meses** desde que sale la siguiente.
       Después se puede seguir usando para siempre, sin parches.
     - El soporte con respuesta garantizada, si se ofrece, se cobra aparte.
-  - Cómo se nota en el binario (propuesta):
-    - sin licencia, «modo personal»: **6 cuentas como máximo** (decidido por el dueño) y sin libretas de equipo;
-    - con un fichero de licencia **firmado con una clave del dueño** (como las actualizaciones) se activan Teams y más
-      cuentas. El fichero lleva la versión mayor que cubre. Se verifica en local: sin servidor de activación ni llamadas a casa.
+  - **Activación (decidido por el dueño el 2026-12-21):** al instalar el servidor (Docker), pide **iniciar sesión con la cuenta
+    de Folio que compró la licencia**. Con eso queda limitado a los editores de su banda, y el resto se configura en un **panel
+    de administración** (por hacer).
+  - Cómo se haría (propuesta):
+    - El servidor enseña una dirección y un código corto; el administrador entra en la web de Folio y lo confirma allí, como en
+      RFC 8628. El servidor de la empresa nunca ve la contraseña ni las claves de esa cuenta.
+    - Folio devuelve una **licencia firmada** con una clave del dueño: banda, versión mayor e identificador de esa instalación.
+      El servidor la guarda y la comprueba en local. No se envía nada de las libretas ni de los usuarios.
+    - **Quién cuenta como editor:** cada cuenta que pueda escribir en alguna libreta, una sola vez. Quien solo lee no cuenta.
+    - **Al llegar al límite** no se puede añadir ni ascender a otro editor, y el panel lo explica y ofrece ampliar. A los que ya
+      están no se les corta nada.
+    - Panel: editores usados y disponibles, invitar, cambiar roles, quitar a alguien, licencia y versión, espacio y copias.
+      Nunca enseña contenido, porque el servidor no puede leerlo.
+    - **Particulares y familias:** sin licencia ni inicio de sesión; «modo personal», con **6 cuentas como máximo** (decidido por
+      el dueño) y sin libretas de equipo.
 
     El código es visible, así que esto no impide a quien quiera saltárselo. La protección real es la licencia (texto legal,
     que pone el dueño).
@@ -919,7 +930,8 @@ Dos modos, como pide la #60:
       no: la app tiene que seguir hablando con las versiones mayores que aún tienen soporte, y decir con claridad cuándo un
       servidor es demasiado antiguo. Hay que negociar la versión del protocolo al conectar antes de vender la primera licencia.
     - Un parche de seguridad de la 1.x no puede exigir una licencia de la 2.x.
-  - Abierto **[decide el dueño]**: precio de cada banda y cómo se pasa a una mayor (propuesta: pagando la diferencia); cortesía para
+  - Abierto **[decide el dueño]**: precio de cada banda y cómo se pasa a una mayor (propuesta: pagando la diferencia); si el
+    servidor vuelve a comprobar la licencia cada cierto tiempo o solo al activarla; empresas sin salida a internet; cortesía para
     quien compre la 1.x en los 6 meses anteriores a la 2.0; si cubre una organización con sus filiales o una instalación.
   - La app deja elegir el servidor en Ajustes › Folio Cloud («Servidor propio: dirección»). Por defecto, el de Folio.
   - Los pagos no existen en un servidor propio. Los planes los pone quien aloja, con `folio-cloud admin account grant`.
@@ -1117,7 +1129,7 @@ interfaz.
 | **C7** | Equipos: invitar, roles, quitar con rotación, presencia y cursores | Tres cuentas de prueba: un lector no puede editar ni con un cliente modificado (se rechaza en los demás) | Sí |
 | **C8** | Publicar: copia pública y enlace privado | Publicar, ver sin cuenta, despublicar | Sí |
 | **C9** | Planes y pagos (escritorio y web; luego tiendas) | Compra de prueba en modo test del proveedor; webhook cambia el plan | Sí |
-| **C10** | Autoalojar: imagen, guía y licencia firmada para empresas | Un servidor propio en la CI con la app apuntando a él | Sí |
+| **C10** | Autoalojar: imagen, guía, activación con la cuenta de Folio, límite de editores y panel de administración | Un servidor propio en la CI con la app apuntando a él | Sí |
 | **Después** | Tinta y Quill Cloud; P2P en red local | | |
 
 Notas:
@@ -1309,7 +1321,7 @@ Notas:
 | Un solo servidor es un punto único | Local primero: si cae, nadie pierde nada; Litestream para levantar otro en minutos |
 | Costes de almacenamiento | Cuotas por plan, relleno moderado, compactación, adjuntos deduplicados por libreta |
 | Metadatos (quién comparte con quién) | Se dicen en la política de privacidad; correo opcional; sin analíticas |
-| Empresas que autoalojan sin licencia | Licencia firmada para Teams y más cuentas (7.9); la protección real es el texto legal |
+| Empresas que autoalojan sin licencia | Activación con la cuenta y límite de editores en el servidor (7.9); contra quien recompile, el texto legal |
 
 ---
 
