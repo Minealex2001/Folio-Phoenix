@@ -15,8 +15,9 @@ Este documento es una propuesta: nada de lo que dice está hecho todavía. Lo de
   tiempo en rehacer cosas» (6.6).
 - **Relleno de tamaños** en lotes, instantáneas y adjuntos: sí (6.5).
 - **Dominio: `api.folio.com.es`.** La app antigua está retirada, todo el mundo avisado y las suscripciones canceladas.
-- **Autoalojable:** gratis para particulares y familias; las empresas pagan una licencia única por versión mayor, con editores
-  ilimitados (2026-12-21, 7.9).
+- **Autoalojable:** gratis para particulares y familias; las empresas pagan una licencia única por versión mayor, sin cobrar por
+  editor (2026-12-21, 7.9), con
+  precio por bandas de tamaño.
 - **Planes:** nivel gratis, Personal, Estudiante, Familiar (la propietaria y 5 más, 6 cuentas) y Teams (9.2). Propuesta del
   2026-12-21: Estudiante es Personal con descuento y Familiar no sale en el lanzamiento.
 - **Recuperar el acceso sin passkeys:** con un código al correo, o desde cualquier dispositivo que aún tenga la sesión abierta
@@ -898,7 +899,10 @@ Dos modos, como pide la #60:
     (`docs/AUTOALOJAR.md`, cuando toque).
   - **Empresas (Teams autoalojado, decidido por el dueño el 2026-12-21):** licencia **única por versión mayor**, sin
     suscripción y sin cobrar por editor.
-    - Precio de ejemplo del dueño: **200 €** por Folio Cloud 1.0. Incluye todas las 1.x y **editores ilimitados**.
+    - **Precio por bandas de tamaño** (decidido por el dueño el 2026-12-21): hasta 10 editores, hasta 50 e ilimitado, declaradas
+      de buena fe; el servidor no cuenta asientos ni bloquea a nadie por pasarse. Incluye todas las 1.x.
+    - Precio de ejemplo del dueño: **200 €** por Folio Cloud 1.0; propuesta: que sea el de la banda más pequeña. El de las otras
+      dos, sin decidir.
     - La 2.0 es una licencia nueva; quien viene de la 1.x paga la mitad o menos.
     - **Parches de seguridad gratis**, también para la versión mayor anterior durante **12 meses** desde que sale la siguiente.
       Después se puede seguir usando para siempre, sin parches.
@@ -915,7 +919,7 @@ Dos modos, como pide la #60:
       no: la app tiene que seguir hablando con las versiones mayores que aún tienen soporte, y decir con claridad cuándo un
       servidor es demasiado antiguo. Hay que negociar la versión del protocolo al conectar antes de vender la primera licencia.
     - Un parche de seguridad de la 1.x no puede exigir una licencia de la 2.x.
-  - Abierto **[decide el dueño]**: precio único o bandas por tamaño (hasta 10, hasta 50, ilimitado, de buena fe); cortesía para
+  - Abierto **[decide el dueño]**: precio de cada banda y cómo se pasa a una mayor (propuesta: pagando la diferencia); cortesía para
     quien compre la 1.x en los 6 meses anteriores a la 2.0; si cubre una organización con sus filiales o una instalación.
   - La app deja elegir el servidor en Ajustes › Folio Cloud («Servidor propio: dirección»). Por defecto, el de Folio.
   - Los pagos no existen en un servidor propio. Los planes los pone quien aloja, con `folio-cloud admin account grant`.
@@ -1022,7 +1026,7 @@ Los nombres los decidió el dueño el 2026-12-20. El contenido y los precios son
 | **Estudiante** | 3 €/mes pagando anual | Es Personal con descuento: mismas funciones y espacio. Correo universitario, verificado de nuevo cada año. Al dejar de serlo pasa a Personal sin migrar nada |
 | **Teams** (en la nube) | 8 € por editor/mes pagando anual, 10 € mensual | Libretas de equipo con un dueño (la organización), roles, rotación de claves al quitar a alguien, bolsa de espacio común que suma cada editor, quitar a alguien de todas las libretas a la vez y registro de actividad básico. Sin SSO ni auditoría completa |
 | **Personal autoalojado** | Gratis (**dueño**) | 7.9 |
-| **Teams autoalojado** | Licencia única por versión mayor; ejemplo, 200 € (**dueño**) | 7.9 |
+| **Teams autoalojado** | Licencia única por versión mayor, por bandas de tamaño; ejemplo, 200 € (**dueño**) | 7.9 |
 
 **Más adelante, no en el lanzamiento** (propuesta):
 - **Familiar:** la propietaria y 5 más (6 cuentas), 12 €/mes pagando anual, espacio compartido. Cuando haya demanda.
@@ -1314,7 +1318,7 @@ Notas:
 Las de los dos primeros borradores ya están contestadas (ver «Decisiones del dueño»). Quedan:
 
 1. **Confirmar la propuesta de planes y precios** del 2026-12-21 (9.2), dejar Familiar para después, y lo abierto de la licencia
-   de empresa (7.9): bandas por tamaño, cortesía antes de la 2.0 y qué cubre.
+   de empresa (7.9): precio de cada banda, cortesía antes de la 2.0 y qué cubre.
 2. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
    Squeezy). Mejor con su gestoría.
 3. **La conversación con Muse:** si salió algo más que no está en las issues #59 y #60, añadirlo aquí.
