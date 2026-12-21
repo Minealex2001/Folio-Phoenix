@@ -817,18 +817,16 @@ Manager en Android, `ASAuthorization` en iOS).
   el escritorio.
 - Tampoco puede viajar en la URL de vuelta a `127.0.0.1`: quedaría en el historial del navegador.
 
-Propuesta:
-1. **Windows y macOS:** WebAuthn nativo para la PRF donde el sistema lo ofrezca (`webauthn.dll` versión 8 en Windows 11;
-   `ASAuthorization` en macOS 15+). El navegador sigue sirviendo para autenticar.
-2. **Linux y donde no haya nativo:** en el escritorio no se usa la ranura PRF por el navegador; se abre la AK con la
-   contraseña de cifrado (OPAQUE, que nunca deja la contraseña en la página: el cálculo lo hace Folio) o con un dispositivo
-   con sesión.
-3. Si un día se acepta la PRF por el navegador, Folio manda en el `state` una clave pública X25519 de un solo uso y la página
-   devuelve el secreto **sellado para ella** por POST a `127.0.0.1`; y se dice en 6.7 que esa ranura confía en la página del
-   servidor como la web.
+**Decidido por el dueño el 2026-12-21: se acepta también la PRF por la página del servidor**, en los tres sistemas.
+1. **Página del navegador** (vía común): Folio manda una clave pública X25519 de un solo uso y la página devuelve el secreto
+   PRF **sellado para ella**; nunca en claro, ni en la URL ni al servidor. La ranura PRF abierta así confía en la página del
+   servidor, igual que la web (6.7), y se dice en la documentación.
+2. **Windows y macOS, nativo** donde el sistema lo ofrezca (`webauthn.dll` versión 8 en Windows 11; `ASAuthorization` en
+   macOS 15+, que además puede pedir la app firmada y asociada al dominio): evita esa confianza.
+3. **Sin PRF:** contraseña de cifrado (el cálculo de OPAQUE lo hace Folio, nunca la página), clave de recuperación o un
+   equipo con sesión.
 
-Pendiente de confirmar en la documentación oficial de cada sistema al implementarlo (C3). **[decide el dueño]** si se acepta
-el punto 3.
+Confirmar cada punto en la documentación oficial al implementarlo (C3b).
 
 **Sesiones:**
 - Un token opaco por dispositivo, guardado en el llavero. En el servidor solo se guarda su hash.
@@ -1237,7 +1235,7 @@ Notas:
     (envuelta para la identidad o para la MK de las libretas con contraseña), lista de miembros firmada por el dueño y rol
     comprobado por época. Sustituye la clave de desarrollo de C2b. Formatos en `docs/FOLIO_CLOUD_CRIPTO.md`.
   - **C3b**: passkeys (autenticar por el navegador del sistema, PRF nativa en Windows y macOS) y «Usar un equipo con sesión»
-    (recuperación con código y PAKE, 6.2). Necesita la respuesta a la pregunta 6 de la sección 13.
+    (recuperación con código y PAKE, 6.2). PRF también por la página del servidor (7.5, decidido el 2026-12-21).
   - **C3c**: la interfaz (Ajustes › Folio Cloud, «Sincronizar esta libreta», «En Folio Cloud», indicador, hoja de estado y
     conflictos), con la maqueta `crates/ui/mockup/cloud/` (aprobada por el dueño el 2026-12-21; hecha a partir de capturas
     de la app real en `ref/`; preguntas abiertas en su `NOTAS.md`).
@@ -1303,4 +1301,4 @@ Las de los dos primeros borradores ya están contestadas (ver «Decisiones del d
 5. **Quill en libretas compartidas:** las conversaciones y la memoria van en la libreta. ¿Son de cada miembro (privadas,
    cifradas solo para él) o de todos? Propuesta: las conversaciones, de cada miembro; la memoria sacada de las páginas, de
    todos; la sacada de los chats, de quien chateó.
-6. **PRF por el navegador en escritorio** (7.5): ¿se acepta con la página del servidor, o solo nativo y contraseña?
+6. **PRF por el navegador en escritorio** (7.5): **resuelta el 2026-12-21:** también con la página del servidor.
