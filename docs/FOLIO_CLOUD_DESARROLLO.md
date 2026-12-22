@@ -254,3 +254,26 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 - Equipo nuevo: `SignedIn::start_link` → `LinkGuest::{wait_code, enter, cancel}`. Equipo con sesión: `SyncEvent::LinkRequested` o
   `Account::pending_links` → `show_link_code` → `LinkHost::{code, wait, cancel}`, o `refuse_link`.
 - Avisos del motor: `SyncEvent::{LinkRequested, LinkEnded, PasskeysChanged}`; llegan también sin ninguna libreta sincronizada.
+
+## Por dónde va (2026-12-22)
+
+Todo está en la rama `claude/backend-plan-review-9d8108` (borrador de PR #78, no se fusiona). La C3c está escrita y revisada. Para cerrarla
+falta, en este orden:
+
+1. **Fallos vistos y sin corregir** (encontrados leyendo el código):
+   - Un adjunto dentro del texto JSON de un bloque (una imagen en unas columnas) no se sincroniza: `Store::sync_attachments_referenced`
+     (`crates/store/src/crdt/sync.rs`) solo mira el texto entero y `extra`. Una reunión dentro de columnas tampoco debe subir su audio.
+   - Quien solo lee no descarga adjuntos: `maybe_push` (`crates/sync/src/engine.rs`) sale antes de llegar a la descarga.
+   - Cambiar un bloque de 500 KB por un texto corto tardó 86 s (`update_block_text`; probablemente, la comparación de textos).
+   - En un equipo sin el audio, la reunión enseña un error técnico (`meet-page-play-error`). Propuesta: «El audio está en el equipo donde se grabó».
+2. **`cargo test --workspace`** con todo junto: los arreglos de la cuenta y los del motor pasaron sus pruebas por separado.
+3. **Probar en la app con dos ventanas**, en un solo arranque. Ya se vio (antes de los últimos arreglos): crear la cuenta, entrar en otro equipo,
+   escribir a la vez en la misma línea, cortar y volver, y borrar contra editar. Falta: «este equipo» en un conflicto, dos valores distintos,
+   quitar un equipo, desvincular y volver a publicar, y borrar una libreta de la nube. En Linux, con Xvfb; en Windows, con `tools/ui-test`.
+4. **CI en los tres sistemas** y actualizar el título y el texto del PR.
+
+Después, la C3d, empezando por el panel (maqueta aprobada en `crates/ui/mockup/admin/`); la imagen de Docker, al final. Qué va en cada fase:
+`docs/PLAN_FOLIO_CLOUD.md`, 10.1. Solo en Windows y con el dueño: Windows Hello.
+
+En Linux no hay `x.ps1`: se usa `cargo` directamente, con `CARGO_PROFILE_DEV_DEBUG=line-tables-only` y las dependencias de sistema de
+`.github/workflows/ci.yml`. Con poco disco, compilar por paquetes (`-p`) y sin `folio-meeting-worker`.

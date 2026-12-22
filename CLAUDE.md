@@ -92,6 +92,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   nombres. Hay resúmenes por área en `docs/referencia/`. Si se propone algo distinto, decir qué hace la
   antigua.
 - **Mockup primero** para pantallas nuevas; el dueño lo valida antes de generar interfaz a escala.
+- **Las maquetas salen de la app real** (capturas y código actual), nunca de maquetas antiguas ni de un diseño inventado.
+- **Textos de interfaz cortos:** la frase mínima, sin párrafos que expliquen.
+- **Preguntar antes de cambiar** algo que contradiga lo que el dueño ha pedido, aunque el plan diga otra cosa (2026-12-22).
 - **Las animaciones son un requisito**, no un adorno: todo componente o pantalla nueva llega con su
   movimiento (entrada, salida, cambios de estado, selección) y respeta «Reducir movimiento».
 - Se impacienta con esperas largas en silencio: avisos breves de progreso.
