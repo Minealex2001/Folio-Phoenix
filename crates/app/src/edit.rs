@@ -275,6 +275,20 @@ pub fn apply(store: &mut Store, page: &str, op: &BlockOp) -> Result<bool> {
     })
 }
 
+/// Make `queued`, the newest change waiting for a block, say a later text edit of it too. Only when the edit
+/// starts from the text `queued` leaves: if another device's letters came into the page in between, joining the
+/// two would count them as written here, and saving would write them twice. False: the edit waits on its own.
+pub(crate) fn join_text(queued: &mut BlockOp, base: Option<&str>, text: &str) -> bool {
+    match queued {
+        // (`base` stays the first one: the whole run was typed on it)
+        BlockOp::Text { text: t, .. } | BlockOp::Insert { block: Block { text: t, .. }, .. } if base.is_none_or(|b| b == t) => {
+            *t = text.to_string();
+            true
+        }
+        _ => false,
+    }
+}
+
 /// `id`, if the page still has that block.
 fn known<'a>(store: &Store, page: &str, id: &'a Option<String>) -> Result<Option<&'a str>> {
     Ok(match id.as_deref() {

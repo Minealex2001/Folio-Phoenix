@@ -393,6 +393,17 @@ mod tests {
     }
 
     #[test]
+    fn letters_that_came_in_between_are_not_saved_twice() {
+        let text = |base: &str, text: &str| BlockOp::Text { id: "a".into(), text: text.into(), base: Some(base.into()) };
+        let mut q = text("one", "one!");
+        assert!(crate::edit::join_text(&mut q, Some("one!"), "one!!"));
+        assert_eq!(q, text("one", "one!!"));
+        // Their «The » is in the page by now.
+        assert!(!crate::edit::join_text(&mut q, Some("The one!!"), "The one!!!"));
+        assert_eq!(q, text("one", "one!!"));
+    }
+
+    #[test]
     fn a_locked_page_still_follows_the_others() {
         let mut d = doc(&[("a", "one")]);
         d.locked = true;
@@ -439,6 +450,22 @@ mod tests {
             1 => Just(Step::Undo),
             1 => Just(Step::Redo),
         ]
+    }
+
+    /// Queue changes as the writer does.
+    fn enqueue(queue: &mut std::collections::VecDeque<BlockOp>, ops: Vec<BlockOp>) {
+        for op in ops {
+            let last = queue.iter_mut().rev().find(|q| q.block_id() == op.block_id());
+            if let (BlockOp::Text { text, base, .. }, Some(q)) = (&op, last)
+                && crate::edit::join_text(q, base.as_deref(), text)
+            {
+                continue;
+            }
+            if let BlockOp::Delete { id } = &op {
+                queue.retain(|q| !matches!(q, BlockOp::Text { id: i, .. } if i == id));
+            }
+            queue.push_back(op);
+        }
     }
 
     fn change(s: &str, at: usize, del: bool, c: char) -> String {
@@ -557,13 +584,62 @@ mod tests {
                     }
                     _ => {}
                 }
-                queue.extend(d.take_ops());
+                enqueue(&mut queue, d.take_ops());
                 let mut seen = HashSet::new();
                 prop_assert!(d.blocks.iter().all(|b| seen.insert(b.uid)) && d.blocks.iter().map(|b| &b.id).collect::<HashSet<_>>().len() == d.blocks.len());
             }
             save(&mut rows, &mut queue, &mut lost, true);
             let stored: Vec<_> = rows.list().into_iter().map(|b| (b.id, b.text)).collect();
             prop_assert_eq!(shown(&d), stored);
+        }
+
+        /// Two people only add letters to the same text, each letter its own: all are there, once.
+        #[test]
+        fn every_letter_is_there_once(steps in proptest::collection::vec((0usize..6, 0usize..40), 1..60)) {
+            let mut d = doc(&[("a", "=")]);
+            let mut rows = Rows::new(&d);
+            let page = rows.1.clone();
+            let mut queue = std::collections::VecDeque::new();
+            let mut asked: Option<(Vec<Block>, Vec<Block>)> = None;
+            let mut typed = 0u32;
+            for (what, at) in steps.into_iter().chain([(5, 0), (4, 0), (5, 0)]) {
+                let c = char::from_u32(0x4e00 + typed).unwrap();
+                match what {
+                    0 | 1 => {
+                        typed += 1;
+                        let new = change(&d.blocks[0].source, at, false, c);
+                        d.edit_text(0, &new, 0..0, 0..0, true, u64::from(typed) * 400);
+                        enqueue(&mut queue, d.take_ops());
+                    }
+                    2 => {
+                        typed += 1;
+                        let new = change(&rows.list()[0].text, at, false, c);
+                        rows.0.update_block_text(&page, "a", &new).unwrap();
+                    }
+                    3 => {
+                        if let Some(op) = queue.pop_front() {
+                            crate::edit::apply(&mut rows.0, &page, &op).unwrap();
+                        }
+                    }
+                    4 if asked.is_none() => {
+                        let base = d.blocks_snapshot();
+                        for op in queue.drain(..) {
+                            crate::edit::apply(&mut rows.0, &page, &op).unwrap();
+                        }
+                        asked = Some((base, rows.list()));
+                    }
+                    _ => {
+                        if let Some((base, theirs)) = asked.take() {
+                            d.merge_remote(&base, theirs, &[]);
+                        }
+                    }
+                }
+            }
+            let mut got: Vec<char> = d.blocks[0].source.chars().collect();
+            got.sort();
+            let want: Vec<char> = std::iter::once('=').chain((0..typed).map(|i| char::from_u32(0x4e00 + i).unwrap())).collect();
+            prop_assert_eq!(got, want);
+            prop_assert_eq!(&d.blocks[0].source, &rows.list()[0].text);
         }
     }
 }

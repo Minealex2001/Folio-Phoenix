@@ -576,28 +576,21 @@ fn push_structural(q: &mut VecDeque<Item>, kind: Kind) {
 }
 
 fn enqueue_op(q: &mut VecDeque<Item>, sh: &Shared, page: String, op: BlockOp) {
-    if let BlockOp::Text { id, text, .. } = &op {
+    if let BlockOp::Text { id, text, base } = &op {
         // The newest queued change that touches this block decides what to do.
         for it in q.iter_mut().rev() {
             let Kind::Block { page: p, op: queued } = &mut it.kind else { continue };
             if *p != page || queued.block_id() != id {
                 continue;
             }
-            match queued {
-                // (its `base` stays the first one: the whole run was typed on it)
-                BlockOp::Text { text: t, .. } => {
-                    *t = text.clone();
-                    it.last = Instant::now();
-                    sh.done.fetch_add(1, Ordering::SeqCst);
-                    return;
-                }
-                BlockOp::Insert { block, .. } => {
-                    block.text = text.clone();
-                    sh.done.fetch_add(1, Ordering::SeqCst);
-                    return;
-                }
-                _ => break,
+            if !crate::edit::join_text(queued, base.as_deref(), text) {
+                break;
             }
+            if matches!(queued, BlockOp::Text { .. }) {
+                it.last = Instant::now();
+            }
+            sh.done.fetch_add(1, Ordering::SeqCst);
+            return;
         }
         q.push_back(Item::new(Kind::Block { page, op }));
         return;

@@ -3,10 +3,10 @@
 //!
 //!     cargo run -p folio-store --example crdt_peer -- <copy.db> <name> <from> <out.crdt> [change…]
 //!
-//! `copy.db` is made the first time. `from`: the notebook file to start from (closed), the changes the app left
-//! in `out/app.bin`, or `-`. Changes, in the page with the most blocks (blocks are named by their id):
-//! `text:<id>:<text>`, `replace:<id>:<what>:<with>`, `add:<id before>:<new id>:<text>`, `del:<id>`,
-//! `move:<id>:<id before>`, `prop:<name>:<value>`, `title:<text>`.
+//! `copy.db` is made the first time; with `-` as the name it is the app's own notebook (closed), as its
+//! device. `from`: the notebook file to start from (closed), the changes the app left in `out/app.bin`, or `-`. Changes, in the page with the most blocks (blocks are named by their id):
+//! `text:<id>:<text>`, `replace:<id>:<what>:<with>` (or `<what>=><with>`, if they have colons), `add:<id before>:<new id>:<text>`, `del:<id>`,
+//! `move:<id>:<id before>`, `prop:<name>:<value>`, `title:<text>`, `purge:` (delete the page for ever).
 
 use anyhow::{Context as _, Result, bail};
 use folio_core::Block;
@@ -15,10 +15,12 @@ use folio_store::{Store, StoreOptions};
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [db, name, from, out, changes @ ..] = args.as_slice() else { bail!("see the top of crdt_peer.rs") };
-    let opts = || StoreOptions { device: Some(format!("peer-{name}")), ..Default::default() };
+    let opts = || StoreOptions { device: (name != "-").then(|| format!("peer-{name}")), ..Default::default() };
     let db = std::path::Path::new(db);
     let mut s = if db.exists() { Store::open(db, opts())? } else { Store::create(db, opts())? };
-    s.set_device_name(name)?;
+    if name != "-" {
+        s.set_device_name(name)?;
+    }
     if from != "-" {
         let bytes = if from.ends_with(".bin") { std::fs::read(from)? } else { Store::open(std::path::Path::new(from), StoreOptions::default())?.crdt_export_all()? };
         s.crdt_import(&bytes)?;
@@ -35,6 +37,12 @@ fn main() -> Result<()> {
         match (what, parts.as_slice()) {
             ("text", [id, ..]) => {
                 s.update_block_text(&page, id, &rest[id.len() + 1..])?;
+            }
+            ("replace", [id, ..]) if rest.contains("=>") => {
+                let (a, b) = rest[id.len() + 1..].split_once("=>").context("what=>with")?;
+                let t = text(&s, id)?;
+                anyhow::ensure!(t.contains(a), "nothing to replace in {id}");
+                s.update_block_text(&page, id, &t.replacen(a, b, 1))?;
             }
             ("replace", [id, a, b]) => {
                 let t = text(&s, id)?;
@@ -53,9 +61,18 @@ fn main() -> Result<()> {
             ("prop", [name, value]) => {
                 let extra = s.page_meta(&page)?.context("no page")?.extra;
                 let mut props = extra.get("properties").cloned().unwrap_or_else(|| serde_json::json!([]));
-                let p = props.as_array_mut().context("properties")?.iter_mut().find(|p| p["name"] == *name).context("no such property")?;
-                p["value"] = serde_json::from_str(value).unwrap_or_else(|_| (*value).into());
+                let list = props.as_array_mut().context("properties")?;
+                let value: serde_json::Value = serde_json::from_str(value).unwrap_or_else(|_| (*value).into());
+                match list.iter_mut().find(|p| p["name"] == *name) {
+                    Some(p) => p["value"] = value,
+                    None => list.push(serde_json::json!({ "id": name, "name": name, "type": "select", "value": value, "options": [] })),
+                }
                 s.set_page_field(&page, "properties", Some(props))?;
+            }
+            ("purge", _) => {
+                s.trash_page(&page)?;
+                s.purge_trashed_page(&page)?;
+                break;
             }
             ("title", [t]) => {
                 s.rename_page(&page, t)?;

@@ -75,17 +75,15 @@ fn card(c: &Shown, tk: &Tokens, cx: &App) -> AnyElement {
             .child(button("conflict-keep", folio_i18n::tr!("cloud-conflict-keep"), Answer::Keep))
             .child(button("conflict-delete", folio_i18n::tr!("cloud-conflict-delete"), Answer::Delete).outline());
     }
-    let body = Callout::new().tone(CalloutTone::Warning).child(div().child(c.text.clone())).child(acts);
+    let body = Callout::new().tone(CalloutTone::Warning).child(div().text_size(tk.text_md).child(c.text.clone())).child(acts);
     let el = div()
         .id(("conflict", id as usize))
         .max_w(px(MAX_W))
         .pt(px(8.))
         .pb(px(10.))
-        // Not a press on the page: the block being written in keeps the cursor.
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
+        // The block being written in keeps the cursor (a button would take it), and it is not a press on the page.
+        .capture_any_mouse_down(|_, window, _| window.prevent_default())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(body);
     let entering = !c.leaving && g.just_came(id, tk.motion_slow);
     if !c.leaving && !entering {

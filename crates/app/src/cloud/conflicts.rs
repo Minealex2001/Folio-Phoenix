@@ -371,7 +371,8 @@ fn words(c: &CrdtConflict, meta: &folio_core::PageMeta, block: Option<&Block>, b
         ConflictKind::Value => {
             let key = c.field.as_deref().unwrap_or("");
             let field = Field::of(key, meta, block, blocks);
-            choices = c.values.iter().map(|v| choice(v, &field)).collect();
+            let (here, there): (Vec<_>, Vec<_>) = c.values.iter().partition(|v| v.here);
+            choices = here.into_iter().chain(there).map(|v| choice(v, &field)).collect();
             match &name {
                 Some(n) => (
                     tr!("cloud-conflict-value-named-title", field = field.label.as_str(), name = n.as_str()),
