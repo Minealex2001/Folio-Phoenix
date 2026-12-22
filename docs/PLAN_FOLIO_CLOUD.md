@@ -1096,7 +1096,7 @@ Reglas:
 - **Dispositivos ilimitados en todos los planes. Lectores e invitados, siempre gratis.**
 - Al pasarse de espacio no se borra nada. Se deja de subir, se avisa y se ofrece podar o ampliar.
 - Bajar de plan nunca borra ni bloquea lo local: la nube pasa a solo lectura durante un tiempo.
-- Precios en el catálogo del servidor, nunca en el código ni en los `.ftl`.
+- Precios y descuentos en el catálogo del servidor, nunca en el código ni en los `.ftl`; los edita el dueño en su panel.
 
 Por concretar antes de C9: cuánto dura la nube en solo lectura y qué pasa después; el espacio de una libreta compartida cuenta
 para su dueño (propuesta), para que quien la recibe con el plan Gratis pueda editarla; espacio que suma cada editor de Teams.
@@ -1235,6 +1235,7 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 
 **C9, pagos**
 - Compra, facturas y cancelación en la web; «Mejorar plan» en Ajustes; suscripciones y licencias vendidas en el panel del dueño.
+- **Descuentos** (pedido por el dueño el 2026-12-22): los crea él en su panel, para un plan, varios o todos. En la maqueta del panel.
 - Correo universitario, comprobado cada año **(nuevo)**.
 - Qué pasa al bajar de plan o dejar de pagar: cuánto dura la nube en solo lectura y qué viene después **(nuevo)**.
 - Venta de licencias de empresa.
