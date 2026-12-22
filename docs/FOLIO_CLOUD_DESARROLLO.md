@@ -277,7 +277,8 @@ La C3c está escrita, revisada y probada en Linux (Xvfb, dos ventanas). Para cer
 
 Visto en la app con dos ventanas: subir y añadir una libreta, escribir en vivo, dos valores distintos y «este equipo» en un
 conflicto, desvincular y volver a publicar, borrar una libreta de la nube (el otro equipo conserva su copia y lo dice), quitar
-un equipo («Sesión terminada»; lo que escribe ya no sale) y una reunión simulada vista desde el otro equipo. Sin ver en la app:
+un equipo («Sesión terminada»; lo que escribe ya no sale), una reunión simulada vista desde el otro equipo,
+y un fichero de Drive, una imagen y un archivo que llegan después de su bloque. Sin ver en la app:
 una imagen dentro de unas columnas, y un miembro que solo lee (los dos, con pruebas automáticas).
 
 Después, la C3d, empezando por el panel (maqueta aprobada en `crates/ui/mockup/admin/`); la imagen de Docker, al final. Qué va en cada fase:
