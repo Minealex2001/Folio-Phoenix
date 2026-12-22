@@ -1184,7 +1184,8 @@ Repaso completo del 2026-12-22, pedido por el dueño: que todo lo pedido y lo pr
 plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el dueño; lo añade el repaso.
 
 **C3c, antes de cerrarla**
-- El audio de las reuniones no se sube **(nuevo)**: se decidió «apagado por defecto» y se estaba subiendo, cifrado, como cualquier adjunto.
+- El audio de las reuniones **solo se sube si se activa** (confirmado por el dueño el 2026-12-22). Se estaba subiendo siempre,
+  cifrado, como cualquier adjunto.
 
 **C3d, beta cerrada** (además de lo ya escrito arriba)
 - Conexión segura en la app: hoy solo habla `http://` y `ws://`.
@@ -1202,7 +1203,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - Calendarios propios y sus eventos **(nuevo)**.
 - Memoria, conversaciones e índice de Quill **(nuevo; decidido por el dueño el 2026-12-20)**.
 - Ajustes «Solo esta libreta» **(nuevo)**.
-- «Subir el audio de las reuniones», por libreta y apagado; en otro equipo, la reunión dice dónde está su audio **(nuevo)**.
+- Interruptor «Subir el audio de las reuniones», por libreta y apagado; en otro equipo, la reunión dice dónde está su
+  audio. Con él hay que ampliar el tope de 64 MB por fichero, que una reunión larga pasa **(nuevo)**.
 - «Sincronizar con la libreta bloqueada» y las libretas que no están abiertas **(nuevo)**: hoy solo la abierta.
 - Suscripciones ICS, cuentas de calendario sin su clave y huellas de voz, según conteste el dueño (sección 13).
 - Libretas con contraseña **(nuevo)**: ponerla o quitarla después de publicar, volver a cifrar lo que hay en la nube, reintentar un
