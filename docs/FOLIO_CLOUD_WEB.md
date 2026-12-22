@@ -214,6 +214,10 @@ historial, las funciones que incluye, si pide correo universitario, si el espaci
 versión anterior. **La lista de productos no es cerrada:** el dueño puede crear planes en su panel, así que muestra los que lleguen,
 aunque su `id` no te suene.
 
+**Descuentos** (los crea el dueño en su panel; campos por fijar). Cada precio podrá traer el rebajado, el anterior que se tacha, cuántos
+pagos dura y hasta cuándo. Los calcula `folio-cloud`: no los calcules tú, porque la ley fija qué precio anterior se puede enseñar. Los
+descuentos con código no salen en el catálogo; el código se escribe al comprar.
+
 ### Errores
 
 ```json

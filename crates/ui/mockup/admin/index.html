@@ -266,7 +266,7 @@ a.row .go{color:var(--text-faint);transition:transform var(--base) var(--out)} a
 
 /* planes, suscripciones y licencias (edición de Folio) */
 .stripnote{border:1px dashed #6b6c62;border-radius:6px;padding:2px 7px;color:#c9cabf;white-space:nowrap}
-.strip .sg[hidden]{display:none}
+.strip .sg[hidden]{display:none} @media (min-width:761px){ .strip .sg{flex-wrap:wrap} }
 .btn[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent-text)}
 .pcols,.prow{display:grid;grid-template-columns:minmax(0,1fr) 176px 72px 88px 112px;gap:16px;align-items:center;padding:0 16px}
 .pcols{height:34px;font-size:12px;color:var(--text-faint);background:var(--surface-sunken)}
@@ -285,6 +285,9 @@ a.row .go{color:var(--text-faint);transition:transform var(--base) var(--out)} a
 .chg-h{padding:10px 16px;font-weight:600;color:var(--text-strong);background:var(--surface-sunken)} .choice{display:flex;flex-direction:column;gap:8px;padding:12px 16px} .choice .radio{padding:9px 12px} .choice .radio b{font-weight:500}
 .dlg .scroll{display:flex;flex-direction:column;gap:12px}
 .fold .in .kv{width:100%}
+.pcard .was{display:flex;align-items:center;gap:8px;color:var(--text-muted)} .pcard s,.chg s,.kv s{color:var(--text-muted);font-variant-numeric:tabular-nums} .chg code,.mono{font-family:var(--mono)}
+.field.dval{flex:none!important;min-width:0!important;width:96px;padding-right:10px} .field.day{padding-right:10px} #main{position:relative} .note.er{color:var(--danger-text)} .note[hidden]{display:none} .dm > .row + .row{border-top:1px solid var(--border)} .dm > .row:first-child{border-top:1px solid var(--border)} .row > .field{align-self:stretch;max-width:260px}
+.hl{margin:0;padding:0;list-style:none} .hl li + li{margin-top:2px} .way{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--surface)} .way b{color:var(--text-strong);font-weight:600} .way p{color:var(--text-muted);font-size:13px}
 /* particular o familia */
 .places{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .place{position:relative;display:flex;flex-direction:column;gap:10px;min-height:148px;padding:16px;border-radius:12px;border:1px solid var(--border);background:var(--surface);min-width:0;transition:background-color var(--leave) var(--out),border-color var(--leave) var(--out)}
@@ -318,7 +321,7 @@ a.place:hover,button.place:hover{background:var(--surface-hover);border-color:va
 </div>
 <div id="layers"></div><div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <script>
-const ICONS={"activity": "<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\" />", "arrow-down": "<path d=\"M12 5v14\" /> <path d=\"m19 12-7 7-7-7\" />", "arrow-up": "<path d=\"m5 12 7-7 7 7\" /> <path d=\"M12 19V5\" />", "ban": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m4.9 4.9 14.2 14.2\"/>", "book-open": "<path d=\"M12 7v14\" /> <path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\" />", "check": "<path d=\"M20 6 9 17l-5-5\" />", "chevron-down": "<path d=\"m6 9 6 6 6-6\" />", "chevron-left": "<path d=\"m15 18-6-6 6-6\" />", "chevron-right": "<path d=\"m9 18 6-6-6-6\" />", "chevron-up": "<path d=\"m18 15-6-6-6 6\" />", "circle-alert": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\" /> <line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\" />", "circle-check": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m9 12 2 2 4-4\" />", "cloud-off": "<path d=\"m2 2 20 20\" /> <path d=\"M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193\" /> <path d=\"M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07\" />", "code": "<path d=\"m16 18 6-6-6-6\" /> <path d=\"m8 6-6 6 6 6\" />", "download": "<path d=\"M12 15V3\" /> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /> <path d=\"m7 10 5 5 5-5\" />", "hard-drive": "<path d=\"M22 12H2\"/><path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"/><path d=\"M6 16h.01\"/><path d=\"M10 16h.01\"/>", "history": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\" /> <path d=\"M3 3v5h5\" /> <path d=\"M12 7v5l4 2\" />", "house": "<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\" /> <path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\" />", "info": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M12 16v-4\" /> <path d=\"M12 8h.01\" />", "key-round": "<path d=\"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z\" /> <circle cx=\"16.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\" />", "laptop": "<path d=\"M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z\"/><path d=\"M20.054 15.987H3.946\"/>", "layers": "<path d=\"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z\" /> <path d=\"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12\" /> <path d=\"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17\" />", "leaf": "<path d=\"M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z\" /> <path d=\"M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12\" />", "link": "<path d=\"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71\" /> <path d=\"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71\" />", "loader-circle": "<path d=\"M21 12a9 9 0 1 1-6.219-8.56\" />", "log-out": "<path d=\"m16 17 5-5-5-5\" /> <path d=\"M21 12H9\" /> <path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\" />", "mail": "<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\"/><rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/>", "menu": "<path d=\"M4 5h16\" /> <path d=\"M4 12h16\" /> <path d=\"M4 19h16\" />", "monitor": "<rect width=\"20\" height=\"14\" x=\"2\" y=\"3\" rx=\"2\" /> <line x1=\"8\" x2=\"16\" y1=\"21\" y2=\"21\" /> <line x1=\"12\" x2=\"12\" y1=\"17\" y2=\"21\" />", "moon": "<path d=\"M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401\" />", "plus": "<path d=\"M5 12h14\" /> <path d=\"M12 5v14\" />", "refresh-cw": "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\" /> <path d=\"M21 3v5h-5\" /> <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\" /> <path d=\"M8 16H3v5\" />", "rocket": "<path d=\"M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z\" /> <path d=\"m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z\" /> <path d=\"M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0\" /> <path d=\"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5\" />", "scan-face": "<path d=\"M3 7V5a2 2 0 0 1 2-2h2\" /> <path d=\"M17 3h2a2 2 0 0 1 2 2v2\" /> <path d=\"M21 17v2a2 2 0 0 1-2 2h-2\" /> <path d=\"M7 21H5a2 2 0 0 1-2-2v-2\" /> <path d=\"M8 14s1.5 2 4 2 4-2 4-2\" /> <path d=\"M9 9h.01\" /> <path d=\"M15 9h.01\" />", "search": "<path d=\"m21 21-4.34-4.34\" /> <circle cx=\"11\" cy=\"11\" r=\"8\" />", "send": "<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\" /> <path d=\"m21.854 2.147-10.94 10.939\" />", "server": "<rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\" ry=\"2\"/><rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\" ry=\"2\"/><line x1=\"6\" x2=\"6.01\" y1=\"6\" y2=\"6\"/><line x1=\"6\" x2=\"6.01\" y1=\"18\" y2=\"18\"/>", "shield-check": "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\" /> <path d=\"m9 12 2 2 4-4\" />", "smartphone": "<rect width=\"14\" height=\"20\" x=\"5\" y=\"2\" rx=\"2\" ry=\"2\"/><path d=\"M12 18h.01\"/>", "sun": "<circle cx=\"12\" cy=\"12\" r=\"4\" /> <path d=\"M12 2v2\" /> <path d=\"M12 20v2\" /> <path d=\"m4.93 4.93 1.41 1.41\" /> <path d=\"m17.66 17.66 1.41 1.41\" /> <path d=\"M2 12h2\" /> <path d=\"M20 12h2\" /> <path d=\"m6.34 17.66-1.41 1.41\" /> <path d=\"m19.07 4.93-1.41 1.41\" />", "trash-2": "<path d=\"M10 11v6\" /> <path d=\"M14 11v6\" /> <path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\" /> <path d=\"M3 6h18\" /> <path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\" />", "credit-card": "<rect width=\"20\" height=\"14\" x=\"2\" y=\"5\" rx=\"2\"/><path d=\"M2 10h20\"/>", "tag": "<path d=\"M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z\"/><circle cx=\"7.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>", "gift": "<rect x=\"3\" y=\"8\" width=\"18\" height=\"4\" rx=\"1\"/><path d=\"M12 8v13\"/><path d=\"M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7\"/><path d=\"M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5\"/>", "external-link": "<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>", "pencil": "<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>", "triangle-alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\" /> <path d=\"M12 9v4\" /> <path d=\"M12 17h.01\" />", "undo-2": "<path d=\"M9 14 4 9l5-5\" /> <path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\" />", "user": "<path d=\"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2\" /> <circle cx=\"12\" cy=\"7\" r=\"4\" />", "user-plus": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M19 8v6\"/><path d=\"M22 11h-6\"/>", "users": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" /> <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" /> <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" /> <circle cx=\"9\" cy=\"7\" r=\"4\" />", "x": "<path d=\"M18 6 6 18\" /> <path d=\"m6 6 12 12\" />"};
+const ICONS={"percent": "<line x1=\"19\" x2=\"5\" y1=\"5\" y2=\"19\" /><circle cx=\"6.5\" cy=\"6.5\" r=\"2.5\" /><circle cx=\"17.5\" cy=\"17.5\" r=\"2.5\" />", "copy": "<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\" /><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\" />", "activity": "<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\" />", "arrow-down": "<path d=\"M12 5v14\" /> <path d=\"m19 12-7 7-7-7\" />", "arrow-up": "<path d=\"m5 12 7-7 7 7\" /> <path d=\"M12 19V5\" />", "ban": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m4.9 4.9 14.2 14.2\"/>", "book-open": "<path d=\"M12 7v14\" /> <path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\" />", "check": "<path d=\"M20 6 9 17l-5-5\" />", "chevron-down": "<path d=\"m6 9 6 6 6-6\" />", "chevron-left": "<path d=\"m15 18-6-6 6-6\" />", "chevron-right": "<path d=\"m9 18 6-6-6-6\" />", "chevron-up": "<path d=\"m18 15-6-6-6 6\" />", "circle-alert": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\" /> <line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\" />", "circle-check": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m9 12 2 2 4-4\" />", "cloud-off": "<path d=\"m2 2 20 20\" /> <path d=\"M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193\" /> <path d=\"M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07\" />", "code": "<path d=\"m16 18 6-6-6-6\" /> <path d=\"m8 6-6 6 6 6\" />", "download": "<path d=\"M12 15V3\" /> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /> <path d=\"m7 10 5 5 5-5\" />", "hard-drive": "<path d=\"M22 12H2\"/><path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"/><path d=\"M6 16h.01\"/><path d=\"M10 16h.01\"/>", "history": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\" /> <path d=\"M3 3v5h5\" /> <path d=\"M12 7v5l4 2\" />", "house": "<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\" /> <path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\" />", "info": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M12 16v-4\" /> <path d=\"M12 8h.01\" />", "key-round": "<path d=\"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z\" /> <circle cx=\"16.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\" />", "laptop": "<path d=\"M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z\"/><path d=\"M20.054 15.987H3.946\"/>", "layers": "<path d=\"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z\" /> <path d=\"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12\" /> <path d=\"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17\" />", "leaf": "<path d=\"M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z\" /> <path d=\"M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12\" />", "link": "<path d=\"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71\" /> <path d=\"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71\" />", "loader-circle": "<path d=\"M21 12a9 9 0 1 1-6.219-8.56\" />", "log-out": "<path d=\"m16 17 5-5-5-5\" /> <path d=\"M21 12H9\" /> <path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\" />", "mail": "<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\"/><rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/>", "menu": "<path d=\"M4 5h16\" /> <path d=\"M4 12h16\" /> <path d=\"M4 19h16\" />", "monitor": "<rect width=\"20\" height=\"14\" x=\"2\" y=\"3\" rx=\"2\" /> <line x1=\"8\" x2=\"16\" y1=\"21\" y2=\"21\" /> <line x1=\"12\" x2=\"12\" y1=\"17\" y2=\"21\" />", "moon": "<path d=\"M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401\" />", "plus": "<path d=\"M5 12h14\" /> <path d=\"M12 5v14\" />", "refresh-cw": "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\" /> <path d=\"M21 3v5h-5\" /> <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\" /> <path d=\"M8 16H3v5\" />", "rocket": "<path d=\"M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z\" /> <path d=\"m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z\" /> <path d=\"M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0\" /> <path d=\"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5\" />", "scan-face": "<path d=\"M3 7V5a2 2 0 0 1 2-2h2\" /> <path d=\"M17 3h2a2 2 0 0 1 2 2v2\" /> <path d=\"M21 17v2a2 2 0 0 1-2 2h-2\" /> <path d=\"M7 21H5a2 2 0 0 1-2-2v-2\" /> <path d=\"M8 14s1.5 2 4 2 4-2 4-2\" /> <path d=\"M9 9h.01\" /> <path d=\"M15 9h.01\" />", "search": "<path d=\"m21 21-4.34-4.34\" /> <circle cx=\"11\" cy=\"11\" r=\"8\" />", "send": "<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\" /> <path d=\"m21.854 2.147-10.94 10.939\" />", "server": "<rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\" ry=\"2\"/><rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\" ry=\"2\"/><line x1=\"6\" x2=\"6.01\" y1=\"6\" y2=\"6\"/><line x1=\"6\" x2=\"6.01\" y1=\"18\" y2=\"18\"/>", "shield-check": "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\" /> <path d=\"m9 12 2 2 4-4\" />", "smartphone": "<rect width=\"14\" height=\"20\" x=\"5\" y=\"2\" rx=\"2\" ry=\"2\"/><path d=\"M12 18h.01\"/>", "sun": "<circle cx=\"12\" cy=\"12\" r=\"4\" /> <path d=\"M12 2v2\" /> <path d=\"M12 20v2\" /> <path d=\"m4.93 4.93 1.41 1.41\" /> <path d=\"m17.66 17.66 1.41 1.41\" /> <path d=\"M2 12h2\" /> <path d=\"M20 12h2\" /> <path d=\"m6.34 17.66-1.41 1.41\" /> <path d=\"m19.07 4.93-1.41 1.41\" />", "trash-2": "<path d=\"M10 11v6\" /> <path d=\"M14 11v6\" /> <path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\" /> <path d=\"M3 6h18\" /> <path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\" />", "credit-card": "<rect width=\"20\" height=\"14\" x=\"2\" y=\"5\" rx=\"2\"/><path d=\"M2 10h20\"/>", "tag": "<path d=\"M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z\"/><circle cx=\"7.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>", "gift": "<rect x=\"3\" y=\"8\" width=\"18\" height=\"4\" rx=\"1\"/><path d=\"M12 8v13\"/><path d=\"M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7\"/><path d=\"M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5\"/>", "external-link": "<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>", "pencil": "<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>", "triangle-alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\" /> <path d=\"M12 9v4\" /> <path d=\"M12 17h.01\" />", "undo-2": "<path d=\"M9 14 4 9l5-5\" /> <path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\" />", "user": "<path d=\"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2\" /> <circle cx=\"12\" cy=\"7\" r=\"4\" />", "user-plus": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M19 8v6\"/><path d=\"M22 11h-6\"/>", "users": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" /> <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" /> <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" /> <circle cx=\"9\" cy=\"7\" r=\"4\" />", "x": "<path d=\"M18 6 6 18\" /> <path d=\"m6 6 12 12\" />"};
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ic = (n, z = 16, c = '') => `<svg class="ic ${c}" width="${z}" height="${z}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -369,14 +372,17 @@ const seedPlans = () => [
   mkLic('selfhost-teams-50', 50, 'Teams autoalojado, hasta 50 editores', 'Self-hosted Teams, up to 50 editors', null, false),
   mkLic('selfhost-teams-unlimited', Infinity, 'Teams autoalojado, editores sin límite', 'Self-hosted Teams, unlimited editors', null, false)];
 const seedSubs = pay => pay === 'none' ? [] : [ // cents: lo que paga cada uno, que puede no ser el precio de hoy
-  {acc: 'c1', plan: 'personal', int: 'yr', cents: 7200, seats: 1, st: 'active', at: NOW + 347 * DAY}, {acc: 'c2', plan: 'personal', int: 'mon', cents: 800, seats: 1, st: 'past_due', at: NOW - 2 * DAY},
-  {acc: 'c5', plan: 'teams', int: 'yr', cents: 9600, seats: 3, st: 'active', at: NOW + 351 * DAY}, {acc: 'c8', plan: 'student', int: 'yr', cents: 3600, seats: 1, st: 'active', at: NOW + 354 * DAY},
+  {acc: 'c1', plan: 'personal', int: 'yr', cents: 5760, seats: 1, st: 'active', at: NOW + 347 * DAY, disc: {name: 'Navidad', type: 'pct', val: 20, normal: 7200, back: NOW + 347 * DAY}}, {acc: 'c2', plan: 'personal', int: 'mon', cents: 800, seats: 1, st: 'past_due', at: NOW - 2 * DAY},
+  {acc: 'c5', plan: 'teams', int: 'yr', cents: 6720, seats: 3, st: 'active', at: NOW + 351 * DAY, disc: {name: 'Primeros equipos', type: 'pct', val: 30, normal: 9600, back: +new Date(new Date(NOW + 351 * DAY).setFullYear(new Date(NOW + 351 * DAY).getFullYear() + 1))}}, {acc: 'c8', plan: 'student', int: 'yr', cents: 2700, seats: 1, st: 'active', at: NOW + 354 * DAY, disc: {name: 'Vuelta a clase', type: 'pct', val: 25, normal: 3600, back: 0}},
   {acc: 'c9', plan: 'personal', int: 'mon', cents: 800, seats: 1, st: 'cancelled', at: NOW + 18 * DAY}];
 const seedSold = pay => pay === 'none' ? [] : [
-  {id: 'l1', acc: 'c3', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 2 * DAY, on: 0, inst: '', moved: 0, back: 0},
-  {id: 'l2', acc: 'c9', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 11 * DAY, on: NOW - 3 * DAY, inst: rnd(8), moved: NOW - 3 * DAY, back: 0},
-  {id: 'l3', acc: 'c8', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 12 * DAY, on: NOW - 12 * DAY, inst: rnd(8), moved: 0, back: NOW - 5 * DAY},
-  {id: 'l4', acc: 'c5', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 14 * DAY, on: NOW - 13 * DAY, inst: rnd(8), moved: 0, back: 0}];
+  {id: 'l4', acc: 'c5', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 15000, disc: 'Primer cliente', buy: NOW - 120 * DAY, on: NOW - 119 * DAY, inst: rnd(8), mv: 0, back: 0, cut: 0, req: NOW - 5 * 60 * MIN, hist: [[NOW - 119 * DAY, 'Activada']]},
+  {id: 'l2', acc: 'c9', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 11 * DAY, on: NOW - 3 * DAY, inst: rnd(8), mv: 0, back: 0, cut: 0, req: NOW - 26 * 60 * MIN, hist: [[NOW - 3 * DAY, 'Activada en otra máquina'], [NOW - 3.1 * DAY, 'Soltada desde su servidor'], [NOW - 11 * DAY, 'Activada']]},
+  {id: 'l1', acc: 'c3', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 2 * DAY, on: 0, inst: rnd(8), mv: 0, back: 0, cut: 0, req: 0, hist: []},
+  {id: 'l6', acc: 'c2', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 10 * DAY, on: NOW - 9 * DAY, inst: rnd(8), mv: NOW - .13 * DAY, back: 0, cut: 0, req: 0, hist: [[NOW - 0.13 * DAY, 'Soltada desde su servidor'], [NOW - 9 * DAY, 'Activada']]},
+  {id: 'l5', acc: 'c6', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 9 * DAY, on: NOW - 8 * DAY, inst: rnd(8), mv: 0, back: NOW - DAY, cut: 0, req: 0, hist: [[NOW - 8 * DAY, 'Activada']]},
+  {id: 'l3', acc: 'c8', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 12 * DAY, on: NOW - 12 * DAY, inst: rnd(8), mv: 0, back: NOW - 5 * DAY, cut: NOW - 4.5 * DAY, req: 0, hist: [[NOW - 4.5 * DAY, 'Servidor bloqueado'], [NOW - 12 * DAY, 'Activada']]},
+  {id: 'l8', acc: 'c1', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 125 * DAY, on: NOW - 124 * DAY, inst: rnd(8), mv: 0, back: NOW - 7 * DAY, cut: 0, req: 0, hist: [[NOW - 124 * DAY, 'Activada']]}];
 
 const P_ = id => S.plans.find(p => p.id === id);
 const plansL = k => S.plans.filter(p => p.kind === k && (S.data !== 'empty' || p.id === 'free'));
@@ -427,6 +433,7 @@ function diff(id) { // qué cambia y a quién afecta
     add('tag', `${PRICE[k]}: ${a[k] == null ? 'no había' : money(a[k])} → ${b[k] == null ? 'no se ofrece' : money(b[k]) + un}`,
       a.kind === 'license' ? (n ? 'Quien ya la compró no paga nada más.' : '') : pay ? pl(pay, 'Lo paga {n} persona.', 'Lo pagan {n} personas.') : 'Nadie lo paga ahora.', b[k] > a[k] && pay ? 1 : 0);
   }
+  for (const k of ['mon', 'yr', 'once']) if (b[k] != null && a[k] !== b[k]) discsL().filter(d => live(d) && covers(d, b) && ksOf(d, b).includes(k)).forEach(d => add('percent', `Con «${d.name}»${PER[k]}: ${a[k] != null ? money(cut(d, a[k])) + ' → ' : ''}${money(cut(d, b[k]))}`, cut(d, b[k]) === 0 ? 'Sale gratis.' : '', cut(d, b[k]) === 0));
   if (a.seat !== b.seat) add('users', b.seat ? 'Pasa a cobrarse por editor' : 'Deja de cobrarse por editor', 'Solo para compras nuevas.');
   if (a.student !== b.student) add('info', b.student ? 'Pide correo universitario' : 'Deja de pedir correo universitario');
   if (a.mb !== b.mb) { const L = inPlan(id).filter(x => !x.own), over = L.filter(x => used(x) > quota(b, x)).length, own = n - L.length, unit = b.seat ? ' por editor' : '';
@@ -444,12 +451,104 @@ const drafts = () => Object.keys(S.drafts).filter(id => S.data !== 'empty' || !P
 const touched = ids => new Set(ids.flatMap(id => { const a = P_(id), b = S.drafts[id]; if (!a || a.kind === 'license' || !b) return [];
   const less = b.mb !== a.mb || b.hist !== a.hist || FN.some(f => a.fn[f[0]] !== b.fn[f[0]]); return less ? inPlan(id).map(x => x.id) : []; })).size;
 
+// ---------- descuentos (solo Folio) ----------
+const DAY30 = 30 * DAY, iso = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const PER = {mon: ' al mes', yr: ' al año', once: ''}, plName = p => p.kind === 'license' ? 'Licencia, ' + bandName(p.max).toLowerCase() : planName(p);
+const seedDiscs = pay => pay === 'none' ? [] : [
+  {id: 'd1', name: 'Navidad', to: ['personal'], type: 'pct', val: 20, code: '', from: NOW - 20 * DAY, until: NOW + 15 * DAY, max: 0, uses: 1, int: ['mon', 'yr'], dur: 'first', n: 0, stopped: 0},
+  {id: 'd2', name: 'Primeros equipos', to: ['teams'], type: 'pct', val: 30, code: newCode(), from: NOW - 30 * DAY, until: 0, max: 10, uses: 1, int: ['mon', 'yr'], dur: 'n', n: 2, stopped: 0},
+  {id: 'd3', name: 'Año nuevo, licencias', to: ['selfhost-teams-10'], type: 'eur', val: 4000, code: '', from: NOW + 10 * DAY, until: NOW + 24 * DAY, max: 0, uses: 0, int: ['mon', 'yr'], dur: 'first', n: 0, stopped: 0},
+  {id: 'd6', name: '5 € en Personal', to: ['personal'], type: 'eur', val: 500, code: newCode(), from: NOW - 9 * DAY, until: 0, max: 0, uses: 0, int: ['mon', 'yr'], dur: 'first', n: 0, stopped: NOW - 6 * DAY},
+  {id: 'd4', name: 'Vuelta a clase', to: ['student'], type: 'pct', val: 25, code: '', from: NOW - 40 * DAY, until: NOW - 10 * DAY, max: 0, uses: 1, int: ['mon', 'yr'], dur: 'always', n: 0, stopped: 0},
+  {id: 'd5', name: 'Primer cliente', to: ['selfhost-teams-10'], type: 'eur', val: 5000, code: newCode(), from: NOW - 130 * DAY, until: 0, max: 1, uses: 1, int: ['mon', 'yr'], dur: 'first', n: 0, stopped: 0, gone: NOW - 120 * DAY}];
+const discsL = () => S.data === 'empty' ? [] : S.discs, DI = id => S.discs.find(d => d.id === id);
+const onSale = () => plansL('plan').concat(plansL('license')).filter(p => p.sale && p.id !== 'free');
+const covers = (d, p) => p.id !== 'free' && (d.to === 'all' || d.to.includes(p.id)), tgts = d => onSale().filter(p => covers(d, p));
+const ksOf = (d, p) => (p.kind === 'license' ? ['once'] : d.int).filter(k => p[k] != null);
+const cut = (d, c) => d.type === 'pct' ? Math.round(c * (100 - d.val) / 100) : Math.max(0, c - d.val);
+const dst = d => { const t = Date.now(); return d.stopped ? 'stop' : d.until && d.until <= t ? 'end' : d.max && d.uses >= d.max ? 'out' : d.from > t ? 'next' : 'on'; };
+const DST = {on: ['Activo', 'acc'], next: ['Programado', 'warn'], out: ['Agotado', ''], stop: ['Parado', ''], end: ['Terminado', '']};
+const live = d => ['on', 'next'].includes(dst(d)), dEnd = d => Math.min(d.stopped || Infinity, d.until || Infinity, d.gone || Infinity);
+const dLab = (d, l) => d.type === 'pct' ? (l === 'en' ? `−${d.val}%` : `−${d.val} %`) : '−' + money(d.val, l);
+// Lo que se paga en m meses: con esto se decide cuál es mejor para quien compra.
+const cost = (d, k, c, m) => { const N = k === 'once' ? 1 : k === 'yr' ? m / 12 : m, n = Math.min(N, k === 'once' || d.dur === 'first' ? 1 : d.dur === 'n' ? d.n : Infinity); return cut(d, c) * n + c * (N - n); };
+const better = (k, c) => (a, b) => cost(a, k, c, 12) - cost(b, k, c, 12) || cost(a, k, c, 36) - cost(b, k, c, 36);
+const autos = (skip, t = Date.now()) => discsL().filter(d => d.id !== skip && !d.code && live(d) && d.from <= t && dEnd(d) > t);
+const priceKey = d => JSON.stringify([d.to, d.type, d.val, d.int, !!d.code]);
+const rest = (d, p, k) => { const x = autos(d.id).filter(y => covers(y, p) && ksOf(y, p).includes(k)).sort(better(k, p[k]))[0]; return x ? cut(x, p[k]) : p[k]; };
+// El precio tachado es el más bajo de los 30 días anteriores, contando otros descuentos sin código (NOTAS.md).
+function refPrice(p, k, d) {
+  const o = DI(d.id), re = o && dst(o) === 'on' && priceKey(o) !== priceKey(d), at = re ? Date.now() : d.ann || d.from || Date.now(), c0 = P_(p.id)?.[k] ?? p[k], L = [c0];
+  S.past.forEach(x => { if (x.plan === p.id && x.k === k && x.from < at && x.to > at - DAY30) L.push(x.cents); });
+  S.discs.forEach(x => { if (!x.code && covers(x, p) && x.int.concat('once').includes(k) && x.from < at && dEnd(x) > Math.max(x.from, at - DAY30) && (x.id !== d.id || re)) L.push(cut(x, c0)); });
+  return Math.min(...L);
+}
+function offer(p, k, extra) { // el descuento sin código que gana, y cómo se anuncia
+  if (p[k] == null || !p.sale) return null;
+  const L = [...autos(extra?.id, extra ? Math.max(Date.now(), extra.from) : undefined), ...(extra ? [extra] : [])].filter(d => covers(d, p) && ksOf(d, p).includes(k)).sort(better(k, p[k]));
+  if (!L.length || cut(L[0], p[k]) >= p[k]) return null;
+  const d = L[0], now = cut(d, p[k]), ref = Math.min(refPrice(p, k, d), p[k]); return {d, now, ref, base: p[k], pct: Math.floor((1 - now / ref) * 100 + 1e-6), shown: now < ref};
+}
+const dNames = d => d.to === 'all' ? 'todo lo que está a la venta' : d.to.map(i => P_(i)).filter(Boolean).map(plName).join(', ') || 'nada';
+const dWhat = d => `${d.type === 'pct' ? d.val + ' %' : money(d.val)} en ${dNames(d)}`;
+const dUnit = (int, n) => int.length === 2 ? pl(n, '{n} pago', '{n} pagos') : int[0] === 'yr' ? pl(n, '{n} año', '{n} años') : pl(n, '{n} mes', '{n} meses');
+const dDur = d => d.dur === 'first' ? 'Solo el primer pago' : d.dur === 'n' ? 'Los primeros ' + dUnit(d.int, d.n) : 'Mientras dure la suscripción';
+const dSubs = d => d.to === 'all' ? tgts(d).some(p => p.kind === 'plan') : d.to.some(i => P_(i)?.kind === 'plan');
+const dInt = i => i.length === 2 ? 'mensual y anual' : i[0] === 'mon' ? 'solo mensual' : i[0] === 'yr' ? 'solo anual' : 'ninguno';
+const dWhen = d => dst(d) === 'stop' ? `parado el ${dY(d.stopped)}` : dst(d) === 'end' ? `terminó el ${dY(d.until)}` : dst(d) === 'out' ? (d.gone ? `se agotó el ${dY(d.gone)}` : 'sin usos libres') : d.from > Date.now() ? `desde el ${dY(d.from)}${d.until ? ` hasta el ${dY(d.until)}` : ''}` : d.until ? `hasta el ${dY(d.until)}` : 'sin fecha de fin';
+const dUses = d => d.max ? `${d.uses} de ${d.max}` : d.uses ? pl(d.uses, '{n} uso', '{n} usos') : 'Sin usar';
+// borradores de descuento: lo escrito, tal cual, hasta crearlo
+const ddNew = o => ({name: '', to: [], type: 'pct', val: '', code: null, from: '', until: '', max: '', int: ['mon', 'yr'], dur: 'first', n: '3', ...o});
+const ddFrom = d => ddNew({name: d.name, to: d.to === 'all' ? 'all' : [...d.to], type: d.type, val: d.type === 'pct' ? '' + d.val : String(d.val / 100).replace('.', ','), code: d.code || null, from: d.from > Date.now() ? iso(d.from) : '', until: d.until ? iso(d.until) : '', max: d.max ? '' + d.max : '', int: [...d.int], dur: d.dur, n: '' + (d.n || 3)});
+const ddClean = () => Object.keys(S.dd).forEach(id => { const d = DI(id); if (JSON.stringify(S.dd[id]) === JSON.stringify(d ? ddFrom(d) : ddNew())) delete S.dd[id]; });
+const numOf = s => { const t = s.trim().replace(',', '.'); return /^\d+(\.\d{1,2})?$/.test(t) ? +t : NaN; };
+function build(id) {
+  const o = DI(id), f = S.dd[id] || ddFrom(o), v = numOf(f.val), started = o && o.from <= Date.now(), d = {id, name: f.name.trim(), to: f.to, type: f.type, val: f.type === 'pct' ? v : Math.round(v * 100), code: f.code === null ? '' : f.code,
+    from: started ? o.from : f.from && f.from !== iso(Date.now()) ? +new Date(f.from + 'T00:00:00') : Date.now(), until: f.until ? +new Date(f.until + 'T23:59:59') : 0, max: +f.max || 0, uses: o?.uses || 0, int: f.int, dur: f.dur, n: f.dur === 'n' ? +f.n : 0, stopped: 0, ann: o?.ann};
+  if (!d.name) d.name = v > 0 && d.to.length ? (d.to === 'all' ? `${dLab(d).slice(1)} en todo` : dWhat(d)) : ''; return d;
+}
+function dErrs(id) { // campo → qué falla; '' es «falta, pero aún no lo ha escrito»
+  const f = S.dd[id] || ddFrom(DI(id)), d = build(id), e = {}, T = tgts(d), v = numOf(f.val);
+  if (!d.to.length) e.to = ''; else if (!T.length) e.to = 'Eso ya no está a la venta.';
+  else if (!T.some(p => ksOf(d, p).length)) e.int = d.int.length ? `No se paga ${d.int[0] === 'mon' ? 'al mes' : 'al año'}.` : 'Elige al menos uno.';
+  if (!f.val.trim()) e.val = ''; else if (!(v > 0)) e.val = 'Escribe un número.'; else if (d.type === 'pct' && (v > 100 || v % 1)) e.val = 'Un número entero, del 1 al 100.';
+  else if (d.type === 'eur') { const m = T.flatMap(p => ksOf(d, p).map(k => [p, k])).filter(([p, k]) => p[k] < d.val); if (m.length) e.val = `Es más de lo que cuesta ${esc(plName(m[0][0]))}${PER[m[0][1]]} (${money(m[0][0][m[0][1]])}).`; }
+  if (f.code !== null) { const x = discsL().find(x => x.id !== id && x.code === d.code && live(x)); if (!d.code) e.code = ''; else if (d.code.replace(/-/g, '').length < 4) e.code = 'Al menos 4 letras o números.'; else if (x) e.code = `Ya lo usa «${esc(x.name)}».`; }
+  const today = iso(Date.now()); if (f.from && f.from < today) e.from = 'Ya ha pasado.';
+  if (f.until && f.until < today) e.until = 'Ya ha pasado.'; else if (f.until && f.from && f.until < f.from) e.until = 'Termina antes de empezar.';
+  if (f.max.trim() && !/^[1-9]\d{0,5}$/.test(f.max.trim())) e.max = 'Escribe un número entero.'; else if (d.max && d.max <= d.uses) e.max = pl(d.uses, 'Ya se ha usado una vez.', 'Ya se ha usado {n} veces.');
+  if (d.dur === 'n' && dSubs(d) && !(/^\d{1,2}$/.test(f.n.trim()) && +f.n > 1)) e.n = 'De 2 a 99.'; return e;
+}
+const dSame = id => { const o = DI(id); return o && (!S.dd[id] || JSON.stringify(ddFrom(o)) === JSON.stringify(S.dd[id])); };
+function dRows(d) { // antes y después de cada precio que toca, y con qué otro descuento coincide
+  const meets = discsL().filter(x => x.id !== d.id && !x.code && live(x) && x.from < dEnd(d) && dEnd(x) > d.from);
+  return tgts(d).flatMap(p => ksOf(d, p).map(k => { const now = cut(d, p[k]), rival = meets.filter(x => covers(x, p) && ksOf(x, p).includes(k)).sort(better(k, p[k]))[0], ref = d.code ? p[k] : Math.min(p[k], refPrice(p, k, d));
+    return {p, k, was: p[k], now, ref, win: rival && better(k, p[k])(rival, d) <= 0 ? rival : null, meet: rival}; }));
+}
+const chg = (icon, t, d = '', w = 0) => `<div class="chg ${w ? 'w' : ''}">${ic(w ? 'triangle-alert' : icon)}<span>${t}${d ? `<small>${d}</small>` : ''}</span></div>`;
+const winSay = r => { const x = r.win, till = dEnd(x) < Infinity ? ` hasta el ${dY(dEnd(x))}` : ''; return cut(x, r.was) === r.now ? `Ya lo tiene con «${esc(x.name)}»${till}.` : `Gana «${esc(x.name)}»${till}: ${money(cut(x, r.was))}.`; };
+const dRef = r => r.win ? ['', 0] : r.now >= r.ref && r.ref < r.was ? [`La web no lo anuncia como rebaja: hace menos de 30 días costó ${money(r.ref)}.`, 1] : r.ref < r.was ? [`Tachado en la web: ${money(r.ref)}, el más bajo de 30 días.`, 0] : ['', 0];
+const dLine = (r, from = r.was) => { const [t, w] = dRef(r), m = [r.now === 0 ? 'Sale gratis.' : '', r.win ? winSay(r) : '', t].filter(Boolean).join(' '); return chg('tag', `${esc(plName(r.p))}${PER[r.k]}${r.p.seat ? ', por editor' : ''}: ${from === r.now ? money(r.now) : `<s>${money(from)}</s> → ${money(r.now)}`}`, m, r.now === 0 || w); };
+const MEET = r => r ? `<div class="note" style="margin-top:8px">Coincide con «${esc(r.meet.name)}». No se suman: gana el que más ahorre en un año.</div>` : '';
+// Resumen, passkey y espera. El proveedor de pago tiene que aceptarlo: si no responde, no cambia nada.
+const commit_ = o => layer(`${head(o.icon, o.title, o.text)}<div class="scroll">${o.body}</div><div id="pe"></div><div class="dlg-actions"><button class="btn" data-x>${o.no}</button><button class="btn pri" id="ok">${ic('key-round')}${o.ok}</button></div>`, (d, close) => { d.classList.add('wide');
+  $('#ok', d).onclick = async () => { const b = $('#ok', d); $('#pe', d).innerHTML = ''; if (!await passkey(o.why)) return; b.disabled = true; b.innerHTML = ic('loader-circle', 16, 'spin') + o.busy; await wait(800); if (d.parentNode.gone) return;
+    if (S.pay === 'down') { b.disabled = false; b.innerHTML = ic('key-round') + o.ok; $('#pe', d).innerHTML = `<div class="err" role="alert">${ic('circle-alert', 14)}El proveedor de pago no responde. ${o.fail}</div>`; return b.focus(); } close(true); }; });
+const plTabs = i => seg('plT', [['Planes'], ['Descuentos', ['loading', 'error'].includes(S.data) ? null : discsL().filter(d => dst(d) === 'on').length || null]], i).replaceAll('data-act="seg"', 'data-act="plTab"');
+
+// ---------- licencias: una licencia, un servidor ----------
+// Se comprueba solo los primeros meses, mientras el pago se puede devolver; luego es fija (dueño, 2026-12-22). 90 días es un ejemplo: no está decidido.
+const CHK = 90 * DAY, OFFD = 12, chkOf = l => l.buy + CHK, fixed = l => l.on && chkOf(l) < Date.now();
+const licSt = l => l.back ? l.cut ? ['Bloqueada (devuelta)', 'dang'] : fixed(l) ? ['Devuelta, sigue activa', 'warn'] : l.on ? ['Se bloqueará al conectar', 'warn'] : ['Devuelta', 'dang'] : l.mv ? ['Migrando', 'warn'] : l.on ? fixed(l) ? ['Fija', 'acc'] : ['Activa', 'acc'] : ['Sin activar', 'warn'];
+const reqs = () => isF() && S.req ? soldL().filter(l => l.req) : [];
+const stopped = () => isE() && (S.lic === 'back' || S.lic === 'moved');
+
 // ---------- editores (empresa) ----------
 // Cuenta quien puede escribir en alguna libreta, una sola vez. No cuentan quien solo lee, las suspendidas ni las que se están borrando.
 const counts = a => a.w > 0 && a.state !== 'suspended' && !a.del;
 const editors = () => accs().filter(counts), freeSeats = () => S.lic === 'none' ? 0 : S.band - editors().length;
 const COMP = [['yo@ejemplo.com', 5], ['marta', 3], ['nacho', 2], ['olga', 4], ['pablo', 1], ['rocio', 2], ['sergio', 6], ['teresa', 1], ['ursula', 2], ['victor', 3], ['auditoria', 0], ['practicas', 0], ['gestoria', 0]];
-const LICN = {ok: 7, near: 9, full: 10, none: 1};
+const LICN = {ok: 7, near: 9, full: 10, none: 1, fix: 7, off: 7, back: 7, moved: 7};
 
 const ACC = [ // correo, minutos desde la última conexión, equipos, libretas (MB), adjuntos (MB), límite (MB), estado
   ['ana@ejemplo.com', 0, [['Portátil', 'laptop', 0], ['Teléfono', 'smartphone', 190], ['Sobremesa', 'monitor', 2900]], [212, 48, 9], 880, 5000],
@@ -468,7 +567,7 @@ const FAM = [['yo@ejemplo.com', 0, [['Sobremesa', 'monitor', 0], ['Teléfono', '
   ['nora@ejemplo.com', 30, [['Portátil', 'laptop', 30]], [90], 210, 5000], ['marga@ejemplo.com', 4300, [['Teléfono', 'smartphone', 4300]], [18], 7, 5000]];
 const COMPA = COMP.map((c, i) => [c[0].includes('@') ? c[0] : c[0] + '@empresa.ejemplo.com', [0, 3, 0, 41, 130, 9, 1500, 0, 260, 75, 2900, 18, 4400][i], [[i % 3 ? 'Portátil' : 'Sobremesa', i % 3 ? 'laptop' : 'monitor', [0, 3, 0, 41, 130, 9, 1500, 0, 260, 75, 2900, 18, 4400][i]]], c[1] ? Array.from({length: Math.min(3, c[1])}, (_, j) => 40 + (i * 37 + j * 61) % 300) : [], c[1] ? (i * 311) % 1900 : 0, 5000]);
 function seedAccounts(ed = 'folio', pay = 'ok') {
-  const src = ed === 'empresa' ? COMPA : ed === 'familia' ? FAM : ACC, L = src.map((a, i) => ({id: 'c' + (i + 1), email: a[0], last: NOW - a[1] * MIN, on: a[1] === 0, since: NOW - (20 - i) * DAY,
+  const src = ed === 'empresa' ? COMPA : ed === 'familia' ? FAM : ACC, L = src.map((a, i) => ({id: 'c' + (i + 1), email: a[0], last: NOW - a[1] * MIN, on: a[1] === 0, since: NOW - (ed === 'folio' && (i === 0 || i === 4) ? 140 : 20 - i) * DAY,
     devices: a[2].map((d, j) => ({id: 'd' + j, name: d[0], icon: d[1], last: NOW - d[2] * MIN})),
     books: a[3].map((mb, j) => ({mb, last: NOW - (a[1] + j * 2100) * MIN})), files: a[4], limit: a[5], own: ed === 'folio' && a[5] !== 1000 && !(pay !== 'none' && ['c1', 'c2', 'c5'].includes('c' + (i + 1))), state: a[6] || 'active', del: 0, w: ed === 'empresa' ? COMP[i][1] : 0, grant: ed === 'folio' && i === 3 ? {plan: 'personal', seats: 1, until: 0} : null}));
   return L.map(withLimit);
@@ -490,7 +589,7 @@ const seedErrors = () => [
 const seedBackups = () => [0, 1, 2, 3, 4, 5, 6, 7].map(i => ({at: NOW - (3 * 60 + i * 1440) * MIN, mb: 3860 - i * 60, ok: i > 0}));
 
 const S = {
-  ed: 'folio', pay: 'ok', payCheck: false, plans: seedPlans(), drafts: {}, subs: seedSubs('ok'), sold: seedSold('ok'), subF: 0, solF: 0, pvL: 0, planF: '', fam: 'ok', whoOpen: false, gateAct: 'wait', gateCode: newCode(),
+  ed: 'folio', pay: 'ok', payCheck: false, plans: seedPlans(), drafts: {}, subs: seedSubs('ok'), sold: seedSold('ok'), discs: seedDiscs('ok'), dd: {}, past: [], dMore: false, req: true, licCheck: false, exping: false, jump: '', subF: 0, solF: 0, pvL: 0, planF: '', fam: 'ok', whoOpen: false, gateAct: 'wait', gateCode: newCode(),
   route: 'home', arg: '', data: 'ok', bad: new Set(), theme: 'dark', reduce: matchMedia('(prefers-reduced-motion:reduce)').matches,
   accounts: seedAccounts(), invites: seedInvites('folio'), log: seedLog('folio'), errors: seedErrors(), backups: seedBackups(), keep: 30, def: 1000,
   open: false, invF: 0, accF: 0, logF: 0, q: '', sort: 'last', desc: true, openErr: '', checked: NOW - MIN, checking: false, backing: 0, mailing: false, trim: 0, mailTries: 0,
@@ -503,9 +602,9 @@ const noLic = () => isE() && S.lic === 'none';
 const accs = () => { const L = S.accounts; if (S.data === 'empty' || noLic()) return L.filter(a => a.email === ME); return isE() ? L.filter((a, i) => !a.w || i < LICN[S.lic]) : isP() && S.fam !== 'full' ? L.slice(0, 4) : L; };
 const invs = () => S.data === 'empty' || noLic() || (isP() && S.fam === 'full') ? [] : S.invites;
 function settle() { // la primera vez que se cambia algo estando «vacío», lo vacío pasa a ser lo real
-  if (S.data !== 'empty') return; S.accounts = accs(); S.invites = []; S.subs = []; S.sold = []; S.log = S.log.filter(l => l.at >= NOW); S.data = 'ok'; S.trim = 1; }
+  if (S.data !== 'empty') return; S.accounts = accs(); S.invites = []; S.subs = []; S.sold = []; S.discs = []; S.log = S.log.filter(l => l.at >= NOW); S.data = 'ok'; S.trim = 1; }
 function setEd(ed, keep) { // cambia de panel: cada uno con sus propios datos
-  Object.assign(S, {ed, accounts: seedAccounts(ed, S.pay), invites: seedInvites(ed), log: seedLog(ed), errors: seedErrors(), plans: seedPlans(), drafts: {}, subs: seedSubs(S.pay), sold: seedSold(S.pay), def: ed === 'folio' ? 1000 : 5000,
+  Object.assign(S, {ed, accounts: seedAccounts(ed, S.pay), invites: seedInvites(ed), log: seedLog(ed), errors: seedErrors(), plans: seedPlans(), drafts: {}, subs: seedSubs(S.pay), sold: seedSold(S.pay), discs: seedDiscs(S.pay), dd: {}, past: [], dMore: false, req: true, def: ed === 'folio' ? 1000 : 5000,
     lic: 'ok', band: 10, ver: 1, major: false, fam: 'ok', open: false, invF: 0, accF: 0, logF: 0, subF: 0, solF: 0, planF: '', q: '', openErr: '', whoOpen: false, trim: 0}); if (!keep) S.data = 'ok'; }
 function disk() {
   const books = accs().reduce((s, a) => s + used(a) - a.files, 0), files = accs().reduce((s, a) => s + a.files, 0);
@@ -536,10 +635,14 @@ const inviteBtn = () => noLic() ? '' : btn('Invitar', 'invite', {v: 'pri', icon:
 
 // ---------- pantallas ----------
 const NAV = [['home', 'house', 'Resumen'], ['invites', 'mail', 'Invitaciones'], ['accounts', 'users', 'Cuentas'], ['plans', 'tag', 'Planes'], ['subs', 'credit-card', 'Suscripciones'], ['licenses', 'shield-check', 'Licencias'], ['server', 'server', 'Servidor'], ['log', 'history', 'Registro'], ['license', 'shield-check', 'Licencia']];
-const nav = () => EDS[S.ed].nav.map(k => NAV.find(n => n[0] === k));
+const navK = () => stopped() ? ['home', 'server', 'log'] : EDS[S.ed].nav;
+const nav = () => navK().map(k => NAV.find(n => n[0] === k));
 const SUBST = {active: null, past_due: ['Pago fallido', 'warn'], cancelled: ['Cancelada', '']};
 const subPrice = s => `${money(s.cents * s.seats)}${s.int === 'yr' ? ' al año' : ' al mes'}`;
-const subWhen = s => [s.seats > 1 ? s.seats + ' editores' : '', s.st === 'past_due' ? `falló el ${dY(s.at)}, se reintenta` : s.st === 'cancelled' ? `activa hasta el ${dY(s.at)}` : `se renueva el ${dY(s.at)}`, s.next != null ? `luego ${money(s.next * s.seats)}` : ''].filter(Boolean).join(' · ');
+const subWhen = s => { const D = s.disc, live = s.st !== 'cancelled', eq = D && live && D.back && D.back === s.at, then = c => money(c * s.seats); // con descuento: cuándo vuelve el precio normal
+  return [s.seats > 1 ? s.seats + ' editores' : '', s.st === 'past_due' ? `falló el ${dY(s.at)}, se reintenta` : !live ? `activa hasta el ${dY(s.at)}` : `se renueva el ${dY(s.at)}${eq ? ` por ${then(s.next ?? D.normal)}` : ''}`,
+    D && live && !eq ? D.back ? `desde el ${dY(D.back)}, ${then(s.next ?? D.normal)}` : 'con descuento mientras dure' : '', s.next != null && !(D && D.back) ? `luego ${then(D ? cut(D, s.next) : s.next)}` : ''].filter(Boolean).join(' · '); };
+const subBadge = s => (SUBST[s.st] ? chip(...SUBST[s.st]) : '') + (s.disc ? `<span class="chip acc" title="${esc(s.disc.name)}">${dLab(s.disc)}</span>` : '');
 const TITLES = Object.fromEntries(NAV.map(n => [n[0], n[2]]));
 const homeWarn = () => (S.bad.has('disk') ? callout('warn', 'hard-drive', 'El disco está casi lleno', 'Amplía el disco del servidor.', `<a class="btn" href="#/server">Ver el disco</a>`, 'b-disk') : '')
       + (S.bad.has('backup') ? callout('warn', 'download', `La última copia es de ${ago(lastBackup())}`, S.backing ? 'Copiando…' : 'El destino no respondía. Haz una ahora.', btn(S.backing ? 'Copiando' : 'Copiar ahora', 'backup', {dis: S.backing, icon: S.backing ? 'loader-circle' : '', spin: 1}), 'b-backup') : '')
@@ -548,7 +651,7 @@ const V = {
   // ---------- planes ----------
   plans() {
     const right = btn('Nuevo…', 'newPlan', {icon: 'plus', id: 'newB'});
-    return top_('Planes', right) + guard(6, () => { const ids = drafts(), n = ids.length;
+    return top_('Planes', right) + plTabs(0) + guard(6, () => { const ids = drafts(), n = ids.length;
       const cols = l => `<div class="pcols"><span>${l}</span><span>Precio</span><span class="r">${l === 'Plan' ? 'Espacio' : 'Versión'}</span><span class="r">${l === 'Plan' ? 'Lo tienen' : 'Vendidas'}</span><span class="r">Venta</span></div>`;
       const list = k => [...plansL(k), ...Object.values(S.drafts).filter(d => d.kind === k && !P_(d.id))];
       const table = (l, L) => `<div class="grp">${cols(l)}${L.map(V.prow).join('')}</div>`, lic = list('license');
@@ -562,7 +665,8 @@ const V = {
     const st = dr && dr.del ? chip('Se borra', 'dang') : p.sale ? chip('En venta', 'acc') : chip('Fuera de venta'), h = holders(p);
     const price = p.id === 'free' ? '<span>0 €</span>' : lic ? (p.once == null ? '<span class="d">Sin precio</span>' : `<span>${money(p.once)}</span><small>Pago único</small>`)
       : p.yr == null && p.mon == null ? '<span>Sin precio</span>' : `<span>${p.yr != null ? money(p.yr) + ' al año' : money(p.mon) + ' al mes'}</span>${p.yr != null && p.mon != null ? `<small>${money(p.mon)} al mes${un && ',' + un}</small>` : un ? `<small>${un.trim()}</small>` : ''}`;
-    return `<a class="prow" href="#/plan/${p.id}" data-row="${p.id}"><span class="em"><span>${esc(lic ? bandName(p.max) : planName(p))}</span>${dr ? chip('Borrador', 'warn') : ''}</span><span class="pr num">${price}</span><span class="c r num">${lic ? p.major + '.x' : size(p.mb)}</span><span class="c r num">${h}</span><span class="mm">${lic ? p.major + '.x' : size(p.mb) + un} · ${who(p)}</span><span class="st">${st}</span></a>`;
+    const DD = P_(p.id) && p.sale ? discsL().filter(d => dst(d) === 'on' && covers(d, p) && ksOf(d, p).length).sort((a, b) => !!a.code - !!b.code) : [];
+    return `<a class="prow" href="#/plan/${p.id}" data-row="${p.id}"><span class="em"><span>${esc(lic ? bandName(p.max) : planName(p))}</span>${dr ? chip('Borrador', 'warn') : ''}${DD.length ? chip(dLab(DD[0]) + (DD[0].code ? ' con código' : ''), 'acc') : ''}</span><span class="pr num">${price}</span><span class="c r num">${lic ? p.major + '.x' : size(p.mb)}</span><span class="c r num">${h}</span><span class="mm">${lic ? p.major + '.x' : size(p.mb) + un} · ${who(p)}</span><span class="st">${st}</span></a>`;
   },
   plan() {
     const p = D_(S.arg), back = `<a class="back" href="#/plans">${ic('chevron-left')}Planes</a>`;
@@ -588,15 +692,58 @@ const V = {
     return back + `<header class="top"><div class="tt"><h1 tabindex="-1" id="pname">${esc(planName(p))}</h1><div class="sub"><span id="pst" class="tools"></span>${link}</div></div><div class="tools" id="phb"></div></header>`
       + `<div class="pgrid"><div>${form}</div><div class="side2"><h2 class="sec-l">En la web</h2>${seg('pvL', [['Español'], ['English']], S.pvL)}<div id="pv"></div></div></div>`;
   },
-  card(p, l) { // cómo saldrá en la página de planes; el diseño final es de la web
+  card(p, l, of = k => offer(p, k)) { // cómo saldrá en la página de planes; el diseño final es de la web
     const en = l === 'en', T = (es, e) => en ? e : es, lic = p.kind === 'license', sz = size(p.mb || 0, l), miss = `<span class="miss">${T('Falta el nombre', 'Missing name')}</span>`;
     const per = p.seat ? T(' por editor', ' per editor') : '', noP = `<span class="miss">${T('Sin precio', 'No price')}</span>`;
-    const price = p.id === 'free' ? `<div class="big">${T('Gratis', 'Free')}</div>` : lic ? `<div><div class="big">${p.once == null ? noP : money(p.once, l)}</div><p>${T('Pago único', 'One-time payment')}${p.up != null ? T(` · ${money(p.up, l)} viniendo de la ${p.major - 1}.x`, ` · ${money(p.up, l)} from ${p.major - 1}.x`) : ''}</p></div>`
-      : p.yr != null ? `<div><div class="big num">${money(Math.round(p.yr / 12), l)}<small>${T('/mes', '/month')}${per}</small></div><p>${T(`${money(p.yr, l)} al año`, `${money(p.yr, l)} a year`)}${p.mon != null ? T(`, o ${money(p.mon, l)} mes a mes`, `, or ${money(p.mon, l)} monthly`) : ''}</p></div>`
-      : p.mon != null ? `<div class="big num">${money(p.mon, l)}<small>${T('/mes', '/month')}${per}</small></div>` : `<div class="big">${noP}</div>`;
+    const O = {yr: of('yr'), mon: of('mon'), once: of('once')}, m = c => money(c, l), was = (o, x = 1) => o && o.shown ? `<div class="was num"><s>${m(Math.round(o.ref / x))}</s><span class="chip acc">${en ? `−${o.pct}%` : `−${o.pct} %`}</span></div>` : '';
+    const dt = t => new Intl.DateTimeFormat(en ? 'en-GB' : 'es-ES', {day: 'numeric', month: 'long'}).format(t), L = Object.values(O).filter(Boolean), ends = new Set(L.map(o => o.d.until)), til = o => ends.size > 1 && o.d.until ? T(`, hasta el ${dt(o.d.until)}`, `, until ${dt(o.d.until)}`) : '';
+    const pay = (k, o) => { const n = o.d.dur === 'n' ? o.d.n : 1, y = k === 'yr', a = `${o.shown ? `<s>${m(o.ref)}</s> ` : ''}${m(o.now)} `; // lo que se paga y cuándo vuelve al normal
+      return o.d.dur === 'always' ? a + (y ? T('al año', 'a year') : T('al mes', 'a month')) : a + (n > 1 ? T(`${y ? 'al año' : 'al mes'} los ${n} primeros ${y ? 'años' : 'meses'}`, `a ${y ? 'year' : 'month'} for ${n} ${y ? 'years' : 'months'}`) : T(`el primer ${y ? 'año' : 'mes'}`, `for the first ${y ? 'year' : 'month'}`)) + T(`; luego, ${m(o.base)}`, `, then ${m(o.base)}`); };
+    const end = L.length && ends.size === 1 && L[0].d.until ? `<p>${T('Hasta el ', 'Until ')}${dt(L[0].d.until)}</p>` : '';
+    const price = p.id === 'free' ? `<div class="big">${T('Gratis', 'Free')}</div>` : lic ? `<div>${was(O.once)}<div class="big num">${p.once == null ? noP : m(O.once ? O.once.now : p.once)}</div><p>${T('Pago único', 'One-time payment')}${p.up != null && !(O.once && O.once.now <= p.up) ? T(` · ${m(p.up)} viniendo de la ${p.major - 1}.x`, ` · ${m(p.up)} from ${p.major - 1}.x`) : ''}</p>${end}</div>`
+      : p.yr != null ? `<div>${was(O.yr, 12)}<div class="big num">${m(Math.round((O.yr ? O.yr.now : p.yr) / 12))}<small>${T('/mes', '/month')}${per}</small></div><p>${O.yr ? pay('yr', O.yr) + til(O.yr) : T(`${m(p.yr)} al año`, `${m(p.yr)} a year`)}${p.mon != null && !O.mon && !O.yr ? T(`, o ${m(p.mon)} mes a mes`, `, or ${m(p.mon)} monthly`) : ''}</p>${p.mon != null && (O.mon || O.yr) ? `<p>${T('Mes a mes: ', 'Monthly: ')}${O.mon ? pay('mon', O.mon) + til(O.mon) : m(p.mon)}</p>` : ''}${end}</div>`
+      : p.mon != null ? `<div>${was(O.mon)}<div class="big num">${m(O.mon ? O.mon.now : p.mon)}<small>${T('/mes', '/month')}${per}</small></div>${O.mon ? `<p>${pay('mon', O.mon)}</p>${end}` : ''}</div>` : `<div class="big">${noP}</div>`;
     const items = lic ? [p.max === Infinity ? T('Editores sin límite', 'Unlimited editors') : T(`Hasta ${p.max} editores`, `Up to ${p.max} editors`), T('Lectores gratis', 'Free readers'), T(`Todas las versiones ${p.major}.x`, `All ${p.major}.x versions`)]
       : [sz + (p.seat ? T(' por editor', ' per editor') : ''), T('Equipos sin límite', 'Unlimited devices'), T(`Historial de ${days(p.hist)}`, `${days(p.hist, 'en')} of history`), ...FN.filter(f => p.fn[f[0]]).map(f => f[en ? 2 : 1]), ...(p.student ? [T('Con correo universitario', 'University email needed')] : [])];
     return `<div class="pcard ${p.sale ? '' : 'off'}" lang="${l}"><div><b class="n">${esc(p.name[l].trim()) || miss}</b><p>${esc(p.desc[l].trim()) || `<span class="miss">${T('Falta la descripción', 'Missing description')}</span>`}</p></div>${price}<ul>${items.map(i => `<li>${ic('check', 14)}<span>${i}</span></li>`).join('')}</ul><span class="cta" aria-hidden="true">${p.id === 'free' ? T('Empezar', 'Get started') : lic ? T('Comprar', 'Buy') : T('Elegir', 'Choose') + ' ' + esc(p.name[l].trim())}</span></div>${p.sale ? '' : '<div class="note">Fuera de venta: no sale en la web.</div>'}`;
+  },
+  // ---------- descuentos ----------
+  discounts() {
+    return top_('Planes', btn('Nuevo descuento', 'dnew', {icon: 'plus', id: 'dnewB'})) + plTabs(1) + guard(5, () => { ddClean();
+      const A = discsL(), now = A.filter(live), old = A.filter(d => !live(d)), nw = Object.keys(S.dd).filter(id => !DI(id));
+      const line = d => { const o = S.openErr === d.id, st = dst(d), R = live(d) ? dRows(d) : [];
+        return `<div data-row="${d.id}"><button class="row ${o ? 'open' : ''}" data-act="err" data-arg="${d.id}" aria-expanded="${o}"><span class="row-h">${ic('percent', 18, 'lead')}<span class="row-t"><span class="row-title"><span>${esc(d.name)}</span>${chip(...DST[st])}${S.dd[d.id] ? chip('Borrador', 'warn') : ''}</span><span class="row-d">${esc(dWhat(d))} · ${dWhen(d)}${d.code ? ' · con código' : ''}</span></span><span class="row-c row-v num">${dUses(d)}</span>${ic('chevron-down', 16, 'chev')}</span></button>
+          <div class="fold ${o ? 'open' : ''}"><div><div class="in">${live(d) && !R.length ? '<span class="note w">Nada de esto está a la venta.</span>' : ''}
+            <dl class="kv" style="margin:0">${R.length ? `<dt>Precios</dt><dd class="num"><ul class="hl">${R.map(r => `<li>${esc(plName(r.p))}${PER[r.k]}: <s>${money(r.was)}</s> ${money(r.now)}${r.win ? `. Gana «${esc(r.win.name)}»` : ''}</li>`).join('')}</ul></dd>` : ''}${d.code ? `<dt>Código</dt><dd><code>${d.code}</code></dd>` : ''}${dSubs(d) ? `<dt>Dura</dt><dd>${dDur(d)}</dd><dt>Pago</dt><dd>${dInt(d.int).replace(/^./, c => c.toUpperCase())}</dd>` : ''}<dt>Usos</dt><dd>${d.max ? `${d.uses} de ${d.max}` : `${d.uses}, sin límite`}</dd></dl>
+            <div class="acts">${live(d) || st === 'out' ? btn(S.dd[d.id] ? 'Seguir editando' : 'Editar', 'dedit', {v: 'sm', arg: d.id, icon: 'pencil'}) : ''}${btn('Duplicar', 'ddup', {v: 'sm', arg: d.id, icon: 'copy'})}${live(d) ? btn('Parar…', 'dstop', {v: 'sm', arg: d.id}) : ''}${!d.uses && st !== 'on' ? btn('Borrar…', 'ddel', {v: 'sm dan', arg: d.id}) : ''}</div>${d.uses && !live(d) ? '<span class="note">Ya se ha usado: no se puede borrar.</span>' : ''}</div></div></div></div>`; };
+      const news = nw.map(id => { const d = build(id); return row(d.name || 'Descuento nuevo', 'Sin crear', btn('Descartar', 'ddrop', {v: 'sm', arg: id}) + `<a class="btn sm" href="#/discount/${id}">Seguir</a>`, {icon: 'percent', badge: chip('Borrador', 'warn'), id, cls: 'two-b'}); });
+      return (S.pay === 'down' ? callout('warn', 'credit-card', 'El proveedor de pago no responde', 'Los descuentos siguen como estaban. Ahora no se pueden crear, cambiar ni parar.', btn(S.payCheck ? 'Comprobando' : 'Comprobar', 'payTry', {dis: S.payCheck, icon: S.payCheck ? 'loader-circle' : '', spin: 1}), 'b-pay') : '')
+        + (S.pay === 'none' ? callout('warn', 'credit-card', 'Los cobros no están conectados', 'Nadie puede comprar todavía.', '<a class="btn" href="#/subs">Ver</a>') : '')
+        + (!A.length && !nw.length ? empty('percent', 'Aún no hay descuentos.') : (now.length + nw.length ? sec('Ahora', `<div class="grp">${news.join('')}${now.map(line).join('')}</div>`) : '') + (now.length > 1 ? '<div class="note" style="padding:0 4px">No se suman: gana el que más ahorre en un año.</div>' : '') + (old.length ? sec('Antes', `<div class="grp">${old.map(line).join('')}</div>`) : '')); });
+  },
+  discount() {
+    const id = S.arg, o = DI(id), f = S.dd[id] || (o && ddFrom(o)), back = `<a class="back" href="#/discounts">${ic('chevron-left')}Descuentos</a>`;
+    if (S.data === 'loading') return back + skeleton(2) + skeleton(3);
+    if (S.data === 'error') return back + failed();
+    if (!f || (o && ['stop', 'end'].includes(dst(o)))) return back + empty('percent', o ? 'Ya ha terminado. Puedes duplicarlo.' : 'Este descuento ya no existe.', o ? btn('Duplicar', 'ddup', {arg: id}) : '');
+    const P = onSale(); if (!P.length) return back + empty('tag', 'No hay nada a la venta.', '<a class="btn" href="#/plans">Ver planes</a>');
+    const tg = (l, a, on, x = '') => `<button class="btn sm" aria-pressed="${!!on}" data-act="dset" data-arg="${a}" ${x}>${l}</button>`, n = k => `<span class="note" data-dh="${k}" role="status"></span>`, started = o && o.from <= Date.now(), subs = f.to === 'all' || !f.to.length || f.to.some(i => P_(i)?.kind === 'plan');
+    const inp = (k, v, x = '') => `<span class="field" data-dw="${k}"><input data-dg="${k}" value="${esc(v)}" autocomplete="off" ${x}></span>`, line = (l, inner) => `<div class="row"><span class="lbl">${l}</span>${inner}</div>`;
+    const day = (k, l) => `<label class="field day" data-dw="${k}"><span class="sr">${l}</span><input data-dg="${k}" type="date" min="${iso(Date.now())}" value="${f[k]}"></label>`;
+    const base = f.from ? +new Date(f.from + 'T12:00:00') : Date.now();
+    return back + `<header class="top"><div class="tt"><h1 tabindex="-1" id="dname">${esc(o ? o.name : 'Nuevo descuento')}</h1><div class="sub">${o ? chip(...DST[dst(o)]) + `<span>${o.uses ? pl(o.uses, 'Quien ya lo usó conserva su precio.', 'Los {n} que ya lo usaron conservan su precio.') : 'Nadie lo ha usado.'}</span>` : '<span>Solo para compras nuevas.</span>'}</div></div><div class="tools" id="dhb"></div></header>`
+      + `<div class="pgrid"><div>`
+      + sec('Para', grp([`<div class="row"><div class="tools">${tg('Todo', 'to:all', f.to === 'all')}${P.map(p => tg(esc(plName(p)), 'to:' + p.id, f.to === 'all' || f.to.includes(p.id))).join('')}</div>${n('to')}</div>`]))
+      + sec('Descuento', grp([`<div class="row"><div class="tools"><span class="field dval" data-dw="val"><input data-dg="val" id="dval" inputmode="decimal" autocomplete="off" aria-label="Cuánto" placeholder="${f.type === 'pct' ? '20' : '5'}" value="${esc(f.val)}"></span>${tg('%', 'type:pct', f.type === 'pct', 'aria-label="Porcentaje"')}${tg('€', 'type:eur', f.type === 'eur', 'aria-label="Euros"')}</div>${n('val')}</div>`]))
+      + sec('Hasta', grp([`<div class="row"><div class="tools">${[['', 'Sin fecha'], ['7', '1 semana'], ['30', '1 mes']].map(q => tg(q[1], 'until:' + q[0], f.until === (q[0] ? iso(base + q[0] * DAY) : ''))).join('')}${day('until', 'Fecha de fin')}</div>${n('until')}</div>`]))
+      + `<div class="grp" data-row="dmore"><button class="row ${S.dMore ? 'open' : ''}" data-act="dmore" aria-expanded="${S.dMore}"><span class="row-h"><span class="row-t"><span class="row-title"><span>Más opciones</span></span><span class="row-d" id="dsum"></span></span>${ic('chevron-down', 16, 'chev')}</span></button><div class="fold ${S.dMore ? 'open' : ''}"><div class="dm">`
+        + line('Quién', `<div class="tools">${tg('Todos', 'code:0', f.code === null)}${tg('Con un código', 'code:1', f.code !== null)}</div>${f.code !== null ? `<div class="tools">${inp('code', f.code, 'maxlength="20" spellcheck="false" autocapitalize="characters" aria-label="Código" class="mono" placeholder="FOLIO-2027"')}${btn('Generar', 'dgen', {v: 'sm', icon: 'refresh-cw'})}</div>${n('code')}` : ''}`)
+        + (subs ? line('Cuánto dura en una suscripción', `<div class="tools">${tg('Primer pago', 'dur:first', f.dur === 'first')}${tg('Varios pagos', 'dur:n', f.dur === 'n')}${tg('Siempre', 'dur:always', f.dur === 'always')}</div>${f.dur === 'n' ? `<div class="tools"><span class="field dval" data-dw="n"><input data-dg="n" inputmode="numeric" maxlength="2" autocomplete="off" aria-label="Cuántos" value="${esc(f.n)}"></span><span class="note">${f.int.length === 2 ? 'pagos: meses o años, según pague' : f.int[0] === 'yr' ? 'años' : 'meses'}</span></div>${n('n')}` : ''}`)
+          + line('Al pagar', `<div class="tools">${tg('Cada mes', 'int:mon', f.int.includes('mon'))}${tg('Cada año', 'int:yr', f.int.includes('yr'))}</div>${n('int')}`) : '')
+        + (started ? row('Empezó', '', val(dY(o.from))) : line('Empieza', `<div class="tools">${tg('Ahora', 'from:', !f.from)}${day('from', 'Fecha de inicio')}</div>${n('from')}`))
+        + line('Máximo de usos', `<span class="field" data-dw="max"><input data-dg="max" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Máximo de usos" placeholder="Sin límite" value="${esc(f.max)}"></span>${n('max')}`)
+        + line('Nombre', inp('name', f.name, 'id="dnm" maxlength="40" aria-label="Nombre"'))
+      + `</div></div></div></div><div class="side2"><h2 class="sec-l">Precios</h2><div id="dpr"></div><h2 class="sec-l" style="margin-top:14px">En la web</h2>${seg('pvL', [['Español'], ['English']], S.pvL)}<div id="dcard"></div></div></div>`;
   },
   // ---------- suscripciones ----------
   subs() {
@@ -609,27 +756,37 @@ const V = {
           : !L.length ? empty('credit-card', 'Aún no paga nadie.')
           : grp([`<div class="row"><div class="row-h"><div class="row-t"><div class="row-title"><span>${pl(L.length, '{n} suscripción', '{n} suscripciones')}</span></div></div></div><div class="stack" aria-hidden="true">${by.map(b => `<i style="width:${b[1] / L.length * 100}%;background:${b[2]}"></i>`).join('')}</div><div class="legend">${by.map(b => `<div><span><i style="background:${b[2]}"></i>${esc(b[0])}</span><b>${b[1]}</b></div>`).join('')}</div></div>`])
             + seg('subF', [['Todas', L.length], ['Al día', c('active')], ['Pago fallido', c('past_due')], ['Canceladas', c('cancelled')]], S.subF)
-            + (list.length ? grp(list.map(s => { const a = A_(s.acc); return row(a.email, `${esc(planName(P_(s.plan)))} · ${subWhen(s)}`, val(subPrice(s)), {href: '#/account/' + a.id, badge: SUBST[s.st] ? chip(...SUBST[s.st]) : ''}); })) : empty('credit-card', 'Ninguna aquí.')))
+            + (list.length ? grp(list.map(s => { const a = A_(s.acc); return row(a.email, `${esc(planName(P_(s.plan)))} · ${subWhen(s)}`, val(subPrice(s)), {href: '#/account/' + a.id, badge: subBadge(s)}); })) : empty('credit-card', 'Ninguna aquí.')))
         + (G.length ? sec('Dados a mano', grp(G.map(a => row(a.email, planName(P_(a.grant.plan)), val(a.grant.until ? 'Hasta el ' + dY(a.grant.until) : 'Sin fecha de fin'), {href: '#/account/' + a.id, icon: 'gift'})))) : ''); });
   },
   // ---------- licencias vendidas ----------
   licenses() {
     return top_('Licencias', S.pay === 'none' ? '' : btn('Abrir el proveedor', 'ext', {icon: 'external-link'})) + guard(4, () => {
-      const L = soldL(), F = [() => 1, l => l.on && !l.back, l => !l.on && !l.back, l => l.back], list = L.filter(F[S.solF]);
+      const L = soldL(), F = [() => 1, l => l.on && !l.mv && !l.back, l => (!l.on || l.mv) && !l.back, l => l.back], list = L.filter(F[S.solF]), Q = reqs();
       if (!L.length) return empty('shield-check', 'Aún no se ha vendido ninguna.', '<a class="btn" href="#/plans">Ver precios</a>');
-      return seg('solF', [['Todas', L.length], ['Activadas', L.filter(F[1]).length], ['Sin activar', L.filter(F[2]).length], ['Devueltas', L.filter(F[3]).length]], S.solF)
-        + (list.length ? `<div class="grp">${list.map(l => { const o = S.openErr === l.id, a = A_(l.acc), st = l.back ? ['Devuelta', 'dang'] : l.on ? ['Activada', 'acc'] : ['Sin activar', 'warn'];
-          return `<div data-row="${l.id}"><button class="row ${o ? 'open' : ''}" data-act="err" data-arg="${l.id}" aria-expanded="${o}"><span class="row-h">${ic('shield-check', 18, 'lead')}<span class="row-t"><span class="row-title"><span>${esc(a.email)}</span>${chip(...st)}</span><span class="row-d">${bandName(l.max)} · ${l.major}.x · ${l.on ? 'desde el ' + dY(l.on) : 'comprada el ' + dY(l.buy)}</span></span>${ic('chevron-down', 16, 'chev')}</span></button>
-          <div class="fold ${o ? 'open' : ''}"><div><div class="in">${l.back ? `<span>${l.on ? 'El servidor sigue funcionando: Folio no puede apagarlo a distancia.' : 'Ya no se puede activar.'}</span>` : l.moved ? '<span>Pasó a otra máquina. Folio no puede apagar la anterior a distancia.</span>' : !l.on ? '<span>Ha pagado, pero no la ha activado.</span>' : ''}
-            <dl class="kv" style="margin:0"><dt>Comprada</dt><dd>${dY(l.buy)} · ${money(l.cents)}</dd>${l.on ? `<dt>Activada</dt><dd>${dY(l.on)}</dd><dt>Servidor</dt><dd><code>${l.inst}</code></dd>` : ''}${l.back ? `<dt>Devuelta</dt><dd>${dY(l.back)}</dd>` : ''}</dl>
+      return (Q.length ? sec('Esperan tu respuesta', grp(Q.map(l => row(A_(l.acc).email, `Su servidor no funciona y pide otra máquina · ${ago(l.req)}`, btn('Rechazar…', 'mvNo', {arg: l.id}) + btn('Aprobar…', 'mvOk', {arg: l.id, v: 'pri'}), {icon: 'monitor', id: 'r-' + l.id, cls: 'two-b'})))) : '')
+        + seg('solF', [['Todas', L.length], ['Activas', L.filter(F[1]).length], ['Sin activar', L.filter(F[2]).length], ['Devueltas', L.filter(F[3]).length]], S.solF)
+        + (list.length ? `<div class="grp">${list.map(l => { const o = S.openErr === l.id, a = A_(l.acc), fx = fixed(l), chk = `Comprobándose hasta el ${dY(chkOf(l))}`;
+          const say = l.back ? l.cut ? 'Ese servidor ya no sincroniza. No se ha borrado nada.' : fx ? 'Ya era fija: su servidor no se enterará hasta que amplíe o pase a otra versión mayor.' : l.on ? 'Su servidor aún no ha conectado.' : 'Ya no se puede activar.' : l.mv ? 'Libre hasta que la active en la máquina nueva.' : !l.on ? 'Ha pagado, pero no la ha activado.' : fx ? 'Es para siempre: ya no se comprueba.' : '';
+          return `<div data-row="${l.id}"><button class="row ${o ? 'open' : ''}" data-act="err" data-arg="${l.id}" aria-expanded="${o}"><span class="row-h">${ic('shield-check', 18, 'lead')}<span class="row-t"><span class="row-title"><span>${esc(a.email)}</span>${chip(...licSt(l))}</span><span class="row-d">${bandName(l.max)} · ${l.major}.x · ${l.back ? 'devuelta el ' + dY(l.back) : l.mv ? 'libre desde el ' + dY(l.mv) : !l.on ? 'comprada el ' + dY(l.buy) : fx ? 'fija desde el ' + dY(chkOf(l)) : chk.toLowerCase()}</span></span>${ic('chevron-down', 16, 'chev')}</span></button>
+          <div class="fold ${o ? 'open' : ''}"><div><div class="in">${say ? `<span>${say}</span>` : ''}
+            <dl class="kv" style="margin:0"><dt>Comprada</dt><dd>${dY(l.buy)} · ${money(l.cents)}${l.disc ? ` con «${esc(l.disc)}»` : ''}</dd>${l.back ? `<dt>Devuelta</dt><dd>${dY(l.back)}</dd>` : ''}${l.on && !l.mv ? `<dt>Servidor</dt><dd><code>${l.inst}</code></dd>` : ''}${l.hist.length ? `<dt>Historial</dt><dd><ul class="hl">${l.hist.map(h => `<li>${dY(h[0])} · ${h[1]}</li>`).join('')}</ul></dd>` : ''}</dl>
             <div class="acts"><a class="btn sm" href="#/account/${a.id}">Ver cuenta</a>${btn('Ver el pago', 'ext', {v: 'sm', icon: 'external-link'})}</div></div></div></div></div>`; }).join('')}</div>` : empty('shield-check', 'Ninguna aquí.')); });
   },
   accPlan(a) { // Plan, en la ficha de una cuenta
     const g = grantOf(a), s = subOf(a), L = soldL().filter(l => l.acc === a.id), rows = [];
     if (g) rows.push(row(planName(P_(g.plan)), g.until ? `Hasta el ${dY(g.until)}` : 'Sin fecha de fin', btn('Cambiar…', 'give', {arg: a.id}) + btn('Quitar…', 'ungive', {arg: a.id}), {icon: 'gift', cls: 'two-b', badge: chip('Dado a mano', 'acc')}));
-    if (s) rows.push(row(planName(P_(s.plan)), subWhen(s), val(subPrice(s)) + btn('Ver el pago', 'ext', {v: 'sm', icon: 'external-link', hidem: 1, al: 'Ver el pago'}), {icon: 'credit-card', badge: SUBST[s.st] ? chip(...SUBST[s.st]) : ''}));
+    if (s) rows.push(row(planName(P_(s.plan)), subWhen(s), val(subPrice(s)) + btn('Ver el pago', 'ext', {v: 'sm', icon: 'external-link', hidem: 1, al: 'Ver el pago'}), {icon: 'credit-card', badge: subBadge(s)}));
     if (!g) rows.push(s ? row('Dar otro plan', '', btn('Dar…', 'give', {arg: a.id}), {icon: 'gift'}) : row(planName(P_('free')), '', btn('Dar un plan…', 'give', {arg: a.id}), {icon: 'tag'}));
-    return sec('Plan', grp(rows)) + (L.length ? sec('Licencias', grp(L.map(l => row(bandName(l.max), `${l.major}.x`, val(l.back ? 'Devuelta' : l.on ? 'Activada' : 'Sin activar'), {icon: 'shield-check', href: '#/licenses'})))) : '');
+    return sec('Plan', grp(rows)) + (L.length ? sec('Licencias', grp(L.map(l => row(bandName(l.max), `${l.major}.x`, val(licSt(l)[0]), {icon: 'shield-check', href: '#/licenses'})))) : '');
+  },
+  offLic: () => isE() && S.lic === 'off' ? callout('warn', 'cloud-off', 'No se puede comprobar la licencia', `${pl(OFFD, 'Queda {n} día', 'Quedan {n} días')} para que el servidor se bloquee. Revisa su conexión a internet.`, btn(S.licCheck ? 'Comprobando' : 'Comprobar', 'licTry', {dis: S.licCheck, icon: S.licCheck ? 'loader-circle' : '', spin: 1}), 'b-lic') : '',
+  halted() { // Empresa sin licencia que valga aquí: devuelta o soltada
+    const b = S.lic === 'back', k = (i, t) => `<div class="${i ? 'keep' : ''}">${ic(i ? 'check' : 'x')}<span>${t}</span></div>`;
+    const copy = row(b ? 'Sacar una copia' : 'Copia para la máquina nueva', '', btn(S.exping ? 'Preparando' : 'Sacar copia', 'expCopy', {dis: S.exping, icon: S.exping ? 'loader-circle' : 'download', spin: S.exping, v: b ? '' : 'pri'}), {icon: 'hard-drive'});
+    return `<header class="top"><div class="tt"><div class="status warn">${ic(b ? 'ban' : 'monitor', 30)}<h1 tabindex="-1">${b ? 'Servidor bloqueado' : 'Licencia soltada'}</h1></div><div class="sub">${b ? 'Se ha devuelto el pago de la licencia.' : 'Actívala en la máquina nueva. Aquí ya no funciona.'}</div></div></header>`
+      + grp([`<div class="row"><div class="lines">${k(0, 'Nadie sincroniza.')}${k(1, 'No se ha borrado nada.')}${k(1, 'Las libretas de cada persona siguen funcionando en su equipo.')}</div></div>`])
+      + grp(b ? [row('Pagar otra vez', 'Todos vuelven a sincronizar.', btn('Pagar…', 'relic', {v: 'pri'}), {icon: 'credit-card'}), copy] : [copy, row('Volver a usarla aquí', 'Si aún no la has activado en otra.', btn('Activar…', 'relic'), {icon: 'undo-2'})]);
   },
   // ---------- particular o familia ----------
   family() {
@@ -645,10 +802,10 @@ const V = {
         row('Última copia', '', val(ago(lastBackup())), {href: '#/server', icon: 'download', cls: S.bad.has('backup') ? 'bad' : ''})]));
   },
   home() {
-    if (isP()) return V.family();
+    if (isP()) return V.family(); if (stopped()) return V.halted();
     if (S.data === 'loading') return top_('Resumen') + skeleton(4) + skeleton(3);
     if (S.data === 'error') return top_('Resumen') + failed();
-    const full = isE() && !noLic() && freeSeats() <= 0, n = S.bad.size + (isF() && S.pay === 'down') + noLic() + full, d = disk(), A = accs(), pend = invs().filter(i => i.st === 'sent' || i.st === 'fail').length;
+    const full = isE() && !noLic() && freeSeats() <= 0, n = S.bad.size + (isF() && S.pay === 'down') + !!reqs().length + noLic() + full + (isE() && S.lic === 'off'), d = disk(), A = accs(), pend = invs().filter(i => i.st === 'sent' || i.st === 'fail').length;
     const susp = A.filter(a => a.state === 'suspended').length, nr = A.filter(near).length, on = A.reduce((s, a) => s + a.devices.filter(x => Date.now() - x.last < 15 * MIN).length, 0);
     const h = n ? pl(n, 'Hay una cosa que mirar', 'Hay {n} cosas que mirar') : 'Todo bien';
     const details = [susp && pl(susp, '{n} suspendida', '{n} suspendidas'), nr && pl(nr, '{n} cerca del límite', '{n} cerca del límite')].filter(Boolean).join(' · ');
@@ -656,6 +813,7 @@ const V = {
       <div class="sub">Revisado ${ago(S.checked)}<button class="ib" data-act="check" aria-label="Revisar otra vez" title="Revisar otra vez">${ic('refresh-cw', 14, S.checking ? 'spin' : '')}</button></div></div>${inviteBtn()}</header>`
       + homeWarn()
       + (noLic() ? callout('warn', 'shield-check', 'Falta activar la licencia', 'Hasta entonces no puede entrar nadie más.', btn('Activar…', 'activate', {v: 'pri'})) : '')
+      + V.offLic() + (reqs().length ? callout('warn', 'monitor', pl(reqs().length, 'Piden mover una licencia', 'Piden mover {n} licencias'), 'Su servidor no funciona.', '<a class="btn" href="#/licenses">Ver</a>') : '')
       + (full ? callout('warn', 'users', 'No quedan editores', 'Quien entre solo podrá leer. Los que ya están siguen igual.', btn('Ampliar…', 'grow')) : '')
       + (isE() && S.major && S.ver === 1 ? callout('info', 'rocket', 'Ha salido Folio Cloud 2.0', 'Es una licencia nueva. La 1.x sigue siendo tuya.', btn('Ver…', 'major')) : '')
       + (isF() && S.pay === 'down' ? callout('warn', 'credit-card', 'El proveedor de pago no avisa', 'Los planes siguen como estaban.', '<a class="btn" href="#/subs">Ver</a>') : '')
@@ -759,12 +917,12 @@ const V = {
     if (S.data === 'loading' || S.data === 'error') return top_('Licencia') + guard(4);
     if (noLic()) return top_('Licencia') + empty('shield-check', 'Este servidor no tiene licencia.', btn('Activar…', 'activate', {v: 'pri'}));
     const li = a => `<a class="lrow" href="#/account/${a.id}"><span class="w">${esc(a.email)}</span><span class="note">${counts(a) ? pl(a.w, 'Escribe en {n} libreta', 'Escribe en {n} libretas') : a.state === 'suspended' ? 'Suspendida' : a.del ? 'Se borra' : 'Solo lee'}</span></a>`;
-    return top_('Licencia')
+    return top_('Licencia') + V.offLic()
       + (free <= 0 && !inf ? callout('warn', 'users', 'No quedan editores', 'No puedes añadir otro. Los que ya están siguen igual.', btn('Ampliar…', 'grow', {v: 'pri'})) : '')
       + (S.major && S.ver === 1 ? callout('info', 'rocket', 'Ha salido Folio Cloud 2.0', 'Es una licencia nueva. La 1.x sigue siendo tuya.', btn('Ver…', 'major')) : '')
       + sec('Editores', `<div class="grp">${row(inf ? pl(n, '{n} editor', '{n} editores') : `${n} de ${max}`, 'Quien solo lee no cuenta.', val(inf ? 'Sin límite' : free > 0 ? pl(free, 'Queda {n}', 'Quedan {n}') : 'Ninguno libre'), {icon: 'users', below: inf ? '' : bar(n / max, n >= max ? 'warn' : '')})}
         <div data-row="who"><button class="row ${S.whoOpen ? 'open' : ''}" data-act="who" aria-expanded="${S.whoOpen}"><span class="row-h"><span class="row-t"><span class="row-title"><span>Quién cuenta</span></span></span>${ic('chevron-down', 16, 'chev')}</span></button><div class="fold ${S.whoOpen ? 'open' : ''}"><div>${E.map(li).join('')}${R.length ? `<div class="chg-h">No cuentan</div>${R.map(li).join('')}` : ''}</div></div></div></div>`)
-      + sec('Licencia', grp([row(bandName(max), 'Pago único, para siempre.', inf ? '' : btn('Ampliar…', 'grow'), {icon: 'shield-check'}), row('Versión', '', val(`Folio Cloud ${S.ver}.x`), {icon: 'server'}), row('Activada con', '', val('empresa@ejemplo.com'), {icon: 'user'}), row('Cambiar de máquina', 'Actívala en la nueva y apaga esta.', '', {icon: 'monitor'})]));
+      + sec('Licencia', grp([row(bandName(max), 'Pago único, para siempre.', inf ? '' : btn('Ampliar…', 'grow'), {icon: 'shield-check'}), row('Versión', '', val(`Folio Cloud ${S.ver}.x`), {icon: 'server'}), row('Activada con', '', val('empresa@ejemplo.com'), {icon: 'user'}), row('Comprobación', S.lic === 'fix' ? 'Es para siempre: ya no se comprueba.' : `Comprobándose hasta el ${dY(NOW - 20 * DAY + CHK)}. Después, fija.`, S.lic === 'fix' ? chip('Fija', 'acc') : S.lic === 'off' ? chip('Sin poder comprobar', 'warn') : chip('Activa', 'acc'), {icon: 'refresh-cw'}), row('Mover a otra máquina', 'Este servidor dejará de funcionar.', btn('Mover…', 'moveLic'), {icon: 'monitor'})]));
   },
   login() { return gate('Folio Cloud', 'Administración', `${btn(S.busy ? 'Entrando' : 'Entrar con passkey', 'enter', {v: 'pri lg', icon: S.busy ? 'loader-circle' : 'key-round', spin: S.busy, dis: S.busy})}${gerr()}<button class="link" data-act="lost">He perdido la passkey</button>`); },
   first() {
@@ -779,7 +937,9 @@ const SORT = {last: 'Última conexión', email: 'Correo', used: 'Espacio', devic
 const bandName = b => b === Infinity ? 'Editores sin límite' : `Hasta ${b} editores`;
 const badge = a => a.del ? chip('Se borra el ' + date(a.del), 'dang') : a.state === 'suspended' ? chip('Suspendida', 'warn') : '';
 const ACT_URL = 'minealexgames.com/es/folio/activar';
-const actBody = (st, code) => st === 'wait' ? `<div class="dlg-sub">Entra en ${ACT_URL} y escribe:</div><div class="bigcode">${code}</div><div class="wait" role="status">${ic('loader-circle', 16, 'spin')}Esperando…</div><div class="acts">${[['ok', 'aprobar'], ['moved', 'estaba en otro servidor'], ['old', 'caduca'], ['no', 'sin licencia']].map(o => `<button class="mock" data-act="gact" data-arg="${o[0]}">maqueta: ${o[1]}</button>`).join('')}</div>`
+const actBody = (st, code, pay) => st === 'wait' ? `<div class="dlg-sub">Entra en ${ACT_URL} y escribe:</div><div class="bigcode">${code}</div><div class="wait" role="status">${ic('loader-circle', 16, 'spin')}Esperando…</div><div class="acts">${[['ok', 'aprobar'], ...(pay ? [] : [['taken', 'ya activada en otra']]), ['old', 'caduca'], ['no', 'sin licencia']].map(o => `<button class="mock" data-act="gact" data-arg="${o[0]}">maqueta: ${o[1]}</button>`).join('')}</div>`
+  : st === 'taken' ? `<div class="err" role="alert">${ic('circle-alert', 14)}Esta licencia ya está activada.</div><div class="way"><div><b>Muévela desde el servidor antiguo</b><p>En su panel: Licencia › Mover a otra máquina.</p></div>${btn('Ya la he movido', 'gact', {v: 'pri', arg: 'again'})}</div><div class="way"><div><b>El antiguo ya no funciona</b><p>Pide el cambio en tu cuenta de Folio.</p></div>${btn('Pedir el cambio', 'gact', {arg: 'ask', icon: 'external-link'})}</div>`
+  : st === 'ask' ? `<div class="wait" role="status">${ic('mail', 16)}Cambio pedido. Cuando lo aprueben, activa otra vez.</div>${btn('Activar otra vez', 'gact', {v: 'pri', arg: 'again'})}`
   : `<div class="err" role="alert">${ic('circle-alert', 14)}${st === 'old' ? 'El código ha caducado.' : 'Esa cuenta no tiene una licencia que valga aquí.'}</div>${btn('Pedir otro código', 'gact', {v: 'pri lg', arg: 'again'})}`;
 const gerr = () => S.gateErr ? `<div class="err" role="alert">${ic('circle-alert', 14)}${S.gateErr}</div>` : '';
 const gate = (h, p, inner) => `<div class="gate-in"><div class="hd">${ic('leaf', 34)}<h1 tabindex="-1">${h}</h1><p>${p}</p></div>${inner}</div>`;
@@ -798,38 +958,49 @@ function render(enter) {
   app.classList.toggle('out', out);
   if (enter) for (const k in segPos) delete segPos[k];
   v.className = enter ? 'enter' : '';
-  v.innerHTML = V[S.route](); if (S.route === 'plan') patchPlan(); placeSegs(); renderNav(); renderStrip();
+  v.innerHTML = V[S.route](); if (S.route === 'plan') patchPlan(); if (S.route === 'discount') patchDisc(); placeSegs(); renderNav(); renderStrip();
   if (sel && $(sel, v)) $(sel, v).focus({preventScroll: true});
   S.invites.forEach(i => delete i.fresh); S.backups.forEach(b => delete b.fresh);
 }
 function renderNav() {
-  const cur = isP() ? (S.route === 'account' ? 'home' : S.route === 'log' ? 'server' : S.route) : S.route === 'account' ? 'accounts' : S.route === 'plan' ? 'plans' : S.route, N = nav(), el = $('#nav');
-  if (el.dataset.ed !== S.ed) { el.dataset.ed = S.ed; el.classList.toggle('many', N.length > 6); $('#host').textContent = EDS[S.ed].host; el.innerHTML = '<span class="nav-pill"></span>' + N.map(n => `<a class="navi" href="#/${n[0]}" data-nav="${n[0]}" aria-label="${n[2]}">${ic(n[1])}<span class="t">${n[2]}</span></a>`).join(''); }
-  const look = {server: S.bad.size, subs: S.pay === 'down', license: noLic() || (isE() && freeSeats() <= 0)};
+  const cur = isP() ? (S.route === 'account' ? 'home' : S.route === 'log' ? 'server' : S.route) : S.route === 'account' ? 'accounts' : ['plan', 'discounts', 'discount'].includes(S.route) ? 'plans' : S.route, N = nav(), el = $('#nav');
+  const key = S.ed + stopped(); if (el.dataset.k !== key) { el.dataset.k = key; el.classList.toggle('many', N.length > 6); $('#host').textContent = EDS[S.ed].host; el.innerHTML = '<span class="nav-pill"></span>' + N.map(n => `<a class="navi" href="#/${n[0]}" data-nav="${n[0]}" aria-label="${n[2]}">${ic(n[1])}<span class="t">${n[2]}</span></a>`).join(''); }
+  const look = {server: S.bad.size, subs: S.pay === 'down', license: noLic() || (isE() && (S.lic === 'off' || freeSeats() <= 0)), licenses: reqs().length, home: stopped()};
   $$('.navi', el).forEach(b => { const on = b.dataset.nav === cur; b.classList.toggle('on', on); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
     const want = look[b.dataset.nav], dot = $('.dot', b); if (want && !dot) b.insertAdjacentHTML('beforeend', '<span class="dot" title="Hay algo que mirar"></span>'); if (!want && dot) dot.remove(); });
   const on = $('.navi.on', el), p = $('.nav-pill', el);
   if (on && on.offsetWidth) { const first = !p.style.width; if (first) p.style.transition = 'none'; p.style.width = on.offsetWidth + 'px'; p.style.height = on.offsetHeight + 'px'; p.style.transform = `translate(${on.offsetLeft}px,${on.offsetTop}px)`; if (first) { p.offsetWidth; p.style.transition = ''; } }
 }
 function renderStrip() {
-  const scr = [['login', 'Entrar'], ['first', 'Primera vez'], ...nav().flatMap(n => [[n[0], n[2]], ...(n[0] === 'accounts' ? [['account/c2', 'Ficha']] : n[0] === 'plans' ? [['plan/personal', 'Editor de plan']] : n[0] === 'home' && isP() ? [['account/c2', 'Ficha']] : [])])];
-  const cur = S.route === 'account' ? 'account/c2' : S.route === 'plan' ? 'plan/personal' : S.route, opt = (o, v) => o.map(x => `<option value="${x[0]}" ${x[0] === v ? 'selected' : ''}>${x[1]}</option>`).join('');
+  const scr = [['login', 'Entrar'], ['first', 'Primera vez'], ...nav().flatMap(n => [[n[0], n[2]], ...(n[0] === 'accounts' ? [['account/c2', 'Ficha']] : n[0] === 'plans' ? [['plan/personal', 'Editor de plan'], ['discounts', 'Descuentos'], ['discount/new', 'Nuevo descuento']] : n[0] === 'home' && isP() ? [['account/c2', 'Ficha']] : [])])];
+  const cur = S.route === 'account' ? 'account/c2' : S.route === 'plan' ? 'plan/personal' : S.route === 'discount' ? 'discount/new' : S.route, opt = (o, v) => o.map(x => `<option value="${x[0]}" ${x[0] === v ? 'selected' : ''}>${x[1]}</option>`).join('');
   const bad = [...S.bad].length === 0 ? 'ok' : S.bad.size === 1 ? [...S.bad][0] : 'all', st = $('#strip'), x = st.scrollLeft;
-  const html = `<span class="sg"><b>Edición</b>${Object.entries(EDS).map(e => `<button data-ed="${e[0]}" class="${S.ed === e[0] ? 'on' : ''}" aria-pressed="${S.ed === e[0]}">${e[1].name}</button>`).join('')}</span>${isF() ? '<span class="stripnote">Precios, espacios y funciones de ejemplo, sin decidir</span>' : ''}
+  const html = `<span class="sg"><b>Edición</b>${Object.entries(EDS).map(e => `<button data-ed="${e[0]}" class="${S.ed === e[0] ? 'on' : ''}" aria-pressed="${S.ed === e[0]}">${e[1].name}</button>`).join('')}</span>${isF() ? '<span class="stripnote">Precios, espacios, funciones y plazos de ejemplo, sin decidir</span>' : ''}
     <span class="sg"><b>Pantalla</b>${scr.map(s => `<button data-go="${s[0]}" class="${cur === s[0] ? 'on' : ''}">${s[1]}</button>`).join('')}</span>
     <label class="sg"><b>Servidor</b><select data-s="bad">${opt([['ok', 'Todo bien'], ['disk', 'Disco casi lleno'], ['backup', 'Copia atrasada'], ['mail', 'Correo no sale'], ['all', 'Las tres']], bad)}</select></label>
     <label class="sg"><b>Datos</b><select data-s="data">${opt([['ok', 'Normales'], ['empty', 'Vacío'], ['loading', 'Cargando'], ['error', 'Error']], S.data)}</select></label>
-    ${isF() ? `<label class="sg"><b>Cobros</b><select data-s="pay">${opt([['ok', 'Conectados'], ['none', 'Sin conectar'], ['down', 'No avisan']], S.pay)}</select></label>` : ''}${isP() ? `<label class="sg"><b>Personas</b><select data-s="fam">${opt([['ok', '5 de 6'], ['full', '6 de 6']], S.fam)}</select></label>` : ''}
-    ${isE() ? `<label class="sg"><b>Licencia</b><select data-s="lic">${opt([['ok', '7 de 10'], ['near', 'Queda uno'], ['full', 'Límite alcanzado'], ['none', 'Sin activar']], S.lic)}</select></label>
+    ${isF() ? `<label class="sg"><b>Cobros</b><select data-s="pay">${opt([['ok', 'Conectados'], ['none', 'Sin conectar'], ['down', 'No avisan']], S.pay)}</select></label><label class="sg"><input type="checkbox" data-s="req" ${S.req ? 'checked' : ''}>Piden mover licencias</label>` : ''}${isP() ? `<label class="sg"><b>Personas</b><select data-s="fam">${opt([['ok', '5 de 6'], ['full', '6 de 6']], S.fam)}</select></label>` : ''}
+    ${isE() ? `<label class="sg"><b>Licencia</b><select data-s="lic">${opt([['ok', '7 de 10'], ['near', 'Queda uno'], ['full', 'Límite alcanzado'], ['fix', 'Fija'], ['none', 'Sin activar'], ['taken', 'Ya activada en otra'], ['moved', 'Soltada'], ['off', 'Sin poder comprobar'], ['back', 'Devuelta']], S.route === 'first' && S.gateAct === 'taken' ? 'taken' : S.lic)}</select></label><span class="stripnote">Plazos de ejemplo, sin decidir</span>
     <label class="sg"><input type="checkbox" data-s="major" ${S.major ? 'checked' : ''}>Hay 2.0</label>` : ''}
     <label class="sg"><b>Tema</b><select data-s="theme">${opt([['dark', 'Oscuro'], ['light', 'Claro']], S.theme)}</select></label>
     <label class="sg"><input type="checkbox" data-s="reduce" ${S.reduce ? 'checked' : ''}>Reducir movimiento</label>`;
   const fs = st.contains(document.activeElement) ? document.activeElement.dataset : null;
   if (st.dataset.h !== html) { st.innerHTML = html; st.dataset.h = html; st.scrollLeft = x; if (fs) $(fs.s ? `[data-s="${fs.s}"]` : fs.ed ? `[data-ed="${fs.ed}"]` : `[data-go="${fs.go}"]`, st)?.focus({preventScroll: true}); }
 }
+const keepPast = (d, to) => S.plans.filter(p => covers(d, p)).forEach(p => ksOf(d, p).forEach(k => S.past.push({plan: p.id, k, cents: cut(d, p[k]), from: d.ann || d.from, to})));
+function patchDisc() { // mientras se escribe: errores, precios y tarjeta, sin tocar los campos
+  const id = S.arg, o = DI(id), f = S.dd[id] || (o && ddFrom(o)); if (!f || !$('#dpr')) return; const d = build(id), e = dErrs(id), good = !('val' in e) && !('to' in e) && !('int' in e), R = good ? dRows(d) : [], free = R.find(r => r.now === 0);
+  $$('[data-dh]').forEach(x => { const k = x.dataset.dh, w = k === 'val' && free && !e.val; x.innerHTML = e[k] || (w ? `${esc(plName(free.p))}${PER[free.k]} sale gratis.` : ''); x.hidden = !x.innerHTML; x.classList.toggle('w', !!w); x.classList.toggle('er', !!e[k]); });
+  $$('[data-dw]').forEach(x => x.classList.toggle('bad', !!e[x.dataset.dw]));
+  $('#dsum').textContent = [f.code !== null ? 'Con código' : 'Para todos', dSubs(d) || !d.to.length ? (d.dur === 'first' ? 'primer pago' : d.dur === 'n' ? (d.n > 1 ? dUnit(d.int, d.n) : 'varios pagos') : 'siempre') + ', ' + dInt(d.int) : '', f.from && !e.from ? 'desde el ' + dY(d.from) : '', d.max && !e.max ? pl(d.max, '{n} uso', '{n} usos') : ''].filter(Boolean).join(' · ');
+  const nm = $('#dnm'); if (nm) nm.placeholder = d.name || 'Descuento'; if (!o) $('#dname').textContent = f.name.trim() || 'Nuevo descuento';
+  $('#dpr').innerHTML = R.length ? `<div class="grp">${R.map(r => dLine(r)).join('')}</div>${MEET(R.find(r => r.meet))}` : `<div class="grp">${chg('tag', 'to' in e ? 'Elige para qué es.' : 'int' in e ? 'Elige qué pagos.' : e.val ? 'Revisa el descuento.' : 'Escribe cuánto.')}</div>`;
+  const T = tgts(d), p = R[0]?.p || T[0]; $('#dcard').innerHTML = f.code !== null ? '<div class="note">Con código no sale en la web.</div>' : p ? V.card(p, S.pvL ? 'en' : 'es', R.length ? k => offer(p, k, d) : undefined) + (T.length > 1 ? `<div class="note" style="margin-top:8px">${pl(T.length - 1, 'Y una tarjeta más.', 'Y {n} tarjetas más.')}</div>` : '') : '<div class="note">Aquí se verá la tarjeta.</div>';
+  const ac = document.activeElement?.closest?.('#dhb') ? document.activeElement.dataset.act : '', ch = S.dd[id] && !dSame(id) && JSON.stringify(f) !== JSON.stringify(ddNew()); $('#dhb').innerHTML = (ch ? btn('Descartar', 'ddrop') : '') + btn(o ? 'Guardar…' : 'Crear…', 'dsave', {v: 'pri', dis: Object.keys(e).length > 0 || !ch}); if (ac) $(`#dhb [data-act="${ac}"]`)?.focus();
+}
 function patchPlan() { // mientras se escribe: vista previa, avisos y botones, sin tocar los campos
   const p = D_(S.arg), v = $('#pv'); if (!p || !v) return; const a = P_(p.id), dr = S.drafts[p.id], h = (k, t = '', w = 0) => { const e = $(`[data-h="${k}"]`); if (e) { e.textContent = t; e.classList.add('note'); e.classList.toggle('w', !!w); } };
-  v.innerHTML = V.card(p, S.pvL ? 'en' : 'es'); $('#pname').textContent = planName(p);
+  const od = ['yr', 'mon', 'once'].map(k => offer(p, k)?.d).find(Boolean); v.innerHTML = V.card(p, S.pvL ? 'en' : 'es') + (od ? `<a class="link" style="display:inline-block;margin-top:8px" href="#/discounts">Con «${esc(od.name)}»</a>` : ''); $('#pname').textContent = planName(p);
   $('#pst').innerHTML = (p.sale ? chip('En venta', 'acc') : chip('Fuera de venta')) + (dr ? chip('Borrador guardado', 'warn') : '');
   const f = document.activeElement?.closest?.('#phb') ? document.activeElement.dataset.act : ''; $('#phb').innerHTML = dr ? btn(a ? 'Descartar' : 'Borrar', 'discard') + btn('Revisar y publicar…', 'publish', {v: 'pri', arg: p.id}) : ''; if (f) $(`#phb [data-act="${f}"]`)?.focus();
   $$('[data-fw]').forEach(e => e.classList.toggle('bad', p.raw?.[e.dataset.fw] != null));
@@ -843,8 +1014,9 @@ function applyLook() { document.documentElement.dataset.theme = S.theme; documen
 function go(r) { location.hash = '#/' + r; }
 function route() {
   const [r, a] = location.hash.replace(/^#\//, '').split('/'); closeMenu(); $$('.backdrop').forEach(b => b._close && b._close(null));
-  const okR = [...EDS[S.ed].nav, 'account', 'login', 'first', ...(isF() ? ['plan'] : []), ...(isP() ? ['log'] : [])]; S.route = okR.includes(r) ? r : 'home'; if (r !== 'plan' && r !== 'accounts' && r !== 'account') S.planF = ''; S.arg = a || ''; S.gateErr = ''; S.busy = false; if (r === 'first') S.step = 'code';
-  document.title = `${TITLES[S.route] || ({account: 'Cuenta', plan: 'Plan'}[S.route] || 'Entrar')} · Folio Cloud`;
+  if (r === 'discount' && a === 'new' && isF()) { const id = 'x' + rnd(6).toLowerCase(); S.dd[id] = ddNew(); S.dMore = false; history.replaceState(null, '', '#/discount/' + id); return route(); }
+  const okR = [...navK(), ...(stopped() ? [] : ['account']), 'login', 'first', ...(isF() ? ['plan', 'discounts', 'discount'] : []), ...(isP() ? ['log'] : [])]; S.route = okR.includes(r) ? r : 'home'; if (r !== 'plan' && r !== 'accounts' && r !== 'account') S.planF = ''; S.arg = a || ''; S.gateErr = ''; S.busy = false; if (r !== 'discounts') S.openErr = ''; if (r === 'first') S.step = S.jump || 'code'; S.jump = '';
+  document.title = `${TITLES[S.route] || ({account: 'Cuenta', plan: 'Plan', discounts: 'Descuentos', discount: 'Descuento'}[S.route] || 'Entrar')} · Folio Cloud`;
   render(true); $('#main').scrollTop = 0; if (!$('#strip').contains(document.activeElement)) $('#view h1')?.focus({preventScroll: true});
 }
 async function fold(id) { const e = $(`[data-row="${id}"]`); if (!e) return; e.style.maxHeight = e.offsetHeight + 'px'; e.classList.add('collapse'); await wait(S.reduce ? 90 : 240); }
@@ -923,9 +1095,9 @@ async function inviteDlg() {
   S.invF = 0; if (S.route !== 'invites') go('invites'); else render();
   toast(fail ? pl(list.length, 'Invitación guardada. Saldrá cuando funcione el correo.', '{n} invitaciones guardadas. Saldrán cuando funcione el correo.') : list.length === 1 ? `Invitación enviada a ${list[0]}` : `${list.length} invitaciones enviadas`, {bad: fail});
 }
-function activate(title, done) { // como RFC 8628 (plan, 7.9)
+function activate(title, done, pay) { // como RFC 8628 (plan, 7.9)
   return layer(`${head('shield-check', title, 'Con la cuenta de Folio que la compró.')}<div id="ab" style="display:flex;flex-direction:column;gap:14px"></div><div class="dlg-actions"><button class="btn" data-x>Cancelar</button></div>`, (d, c) => {
-    const paint = st => { $('#ab', d).innerHTML = actBody(st, newCode()); $$('#ab [data-act]', d).forEach(b => { const r = b.dataset.arg; delete b.dataset.act; b.onclick = () => r === 'again' ? paint('wait') : r === 'ok' || r === 'moved' ? c(r) : paint(r); }); if (d.isConnected && !d.contains(document.activeElement)) d.focus(); }; paint('wait'); }).then(r => { if (r) { done(r); render(); } });
+    const paint = st => { $('#ab', d).innerHTML = actBody(st, newCode(), pay); $$('#ab [data-act]', d).forEach(b => { const r = b.dataset.arg; delete b.dataset.act; b.onclick = () => r === 'again' ? paint('wait') : r === 'ok' ? c(r) : paint(r); }); if (d.isConnected && !d.contains(document.activeElement)) d.focus(); }; paint('wait'); }).then(r => { if (r) { done(r); render(); } });
 }
 
 // ---------- acciones ----------
@@ -996,10 +1168,10 @@ const ACT = {
   async register() { S.gateErr = ''; const ok = await passkey('Crear una passkey'); if (!ok) { S.gateErr = 'No se ha creado. Prueba otra vez.'; return render(); } S.busy = true; render(); await wait(700); act('srv', 'key-round', 'Registró una passkey'); if (!isF()) { S.busy = false; S.step = 'use'; render(true); return $('#view h1').focus(); } go('home'); toast('Passkey creada'); },
   async grow() { const B = [10, 50, Infinity]; let pick = B[B.indexOf(S.band) + 1];
     const v = await layer(`${head('users', 'Ampliar', 'Pagas la diferencia, una vez.')}<div class="lines" style="gap:8px">${B.map(b => `<button class="radio ${b === pick ? 'on' : ''}" data-b="${b}" ${b <= S.band ? 'disabled' : ''} aria-pressed="${b === pick}"><span class="dt"><i></i></span><span class="rt"><b>${bandName(b)}</b><span>${b === S.band ? 'La que tienes' : b < S.band ? '' : 'Precio por decidir'}</span></span></button>`).join('')}</div><div class="dlg-actions"><button class="btn" data-x>Cancelar</button><button class="btn pri" id="ok">Continuar</button></div>`, (d, c) => { $$('.radio', d).forEach(r => r.onclick = () => { pick = +r.dataset.b; $$('.radio', d).forEach(x => { x.classList.toggle('on', x === r); x.setAttribute('aria-pressed', x === r); }); }); $('#ok', d).onclick = () => c(pick); });
-    if (v) activate('Paga y activa', () => { S.band = v; act('srv', 'shield-check', `Amplió la licencia: ${bandName(v).toLowerCase()}`); toast('Licencia ampliada'); }); },
+    if (v) activate('Paga y activa', () => { S.band = v; act('srv', 'shield-check', `Amplió la licencia: ${bandName(v).toLowerCase()}`); toast('Licencia ampliada'); }, 1); },
   async major() { const v = await layer(`${head('rocket', 'Folio Cloud 2.0', 'Licencia nueva, a mitad de precio o menos por venir de la 1.x.')}<div class="lines"><div class="keep">${ic('check')}<span>La 1.x funciona para siempre.</span></div><div class="keep">${ic('check')}<span>Con parches de seguridad 12 meses más.</span></div></div><div class="dlg-actions"><button class="btn" data-x>Seguir en la 1.x</button><button class="btn pri" id="ok">Comprar la 2.0</button></div>`, (d, c) => $('#ok', d).onclick = () => c(true));
-    if (v) activate('Paga y activa', () => { S.ver = 2; act('srv', 'shield-check', 'Activó la licencia de Folio Cloud 2.x'); toast('Licencia 2.x activada. Ya puedes actualizar.'); }); },
-  activate() { activate('Activar', r => { S.lic = 'ok'; act('srv', 'shield-check', 'Activó la licencia'); toast(r === 'moved' ? 'Licencia activada aquí. Apaga el servidor anterior.' : 'Licencia activada'); }); },
+    if (v) activate('Paga y activa', () => { S.ver = 2; act('srv', 'shield-check', 'Activó la licencia de Folio Cloud 2.x'); toast('Licencia 2.x activada. Ya puedes actualizar.'); }, 1); },
+  activate() { activate('Activar', () => { S.lic = 'ok'; act('srv', 'shield-check', 'Activó la licencia'); toast('Licencia activada'); }); },
   who() { S.whoOpen = !S.whoOpen; const w = $('[data-row="who"]'); $('.fold', w).classList.toggle('open', S.whoOpen); const b = $('.row', w); b.classList.toggle('open', S.whoOpen); b.setAttribute('aria-expanded', S.whoOpen); },
   // planes
   newPlan(_, b) { showMenu(b, [{k: 'plan', icon: 'tag', t: 'Plan'}, {k: 'license', icon: 'shield-check', t: 'Licencia de empresa'}], i => { const id = 'n' + rnd(6).toLowerCase(), M = Math.max(1, ...S.plans.filter(p => p.kind === 'license').map(p => p.major)) + 1;
@@ -1022,17 +1194,56 @@ const ACT = {
     if (!ok) return;
     let last = ''; const names = [];
     for (const id of ids) { const d = S.drafts[id], C = diff(id), pay = payersHit(id), n = S.plans.findIndex(p => p.id === id); names.push(planName(d));
-      act('plan', 'tag', `Publicó ${planName(d)}: ${C.map(c => c.t.split(' → ')[0].split(':').slice(0, c.icon === 'x' || c.icon === 'plus' ? 2 : 1).join(':').toLowerCase()).join(', ')}`);
+      act('plan', 'tag', `Publicó ${planName(d)}: ${C.filter(c => c.icon !== 'percent').map(c => c.t.split(' → ')[0].split(':').slice(0, c.icon === 'x' || c.icon === 'plus' ? 2 : 1).join(':').toLowerCase()).join(', ')}`);
       if (choice[id] === 'all' && pay.length) { pay.forEach(s => s.next = d[s.int]); act('plan', 'credit-card', `Aplicó el precio nuevo de ${planName(d)} a ${pl(pay.length, '{n} que ya paga', '{n} que ya pagan')}`); }
+      if (n >= 0 && !d.del) for (const k of ['mon', 'yr', 'once']) { const a = S.plans[n]; if (a[k] != null && a[k] !== d[k]) S.past.push({plan: id, k, cents: a[k], from: 0, to: Date.now()}); }
       delete S.drafts[id]; if (d.del) { S.plans.splice(n, 1); continue; }
       delete d.raw; if (n >= 0) S.plans[n] = d; else { const k = d.kind === 'license' ? `selfhost-teams-${d.max === Infinity ? 'unlimited' : d.max}-v${d.major}` : d.name.en.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') || id; d.id = S.plans.some(p => p.id === k) ? id : k; const at = d.kind === 'plan' ? S.plans.findIndex(p => p.kind === 'license') : S.plans.length; S.plans.splice(at < 0 ? S.plans.length : at, 0, d); } last = d.id; }
     if (one && last && S.route === 'plan' && last !== one) go('plan/' + last); else render(); toast(names.length === 1 ? `Publicado: ${names[0]}` : `Publicados ${names.length} cambios`); },
+  // descuentos
+  plTab(a) { go(a.endsWith(':1') ? 'discounts' : 'plans'); },
+  dnew() { go('discount/new'); },
+  dmore(_, b) { S.dMore = !S.dMore; b.classList.toggle('open', S.dMore); b.setAttribute('aria-expanded', S.dMore); b.nextElementSibling.classList.toggle('open', S.dMore); },
+  dset(a) { const i = a.indexOf(':'), k = a.slice(0, i), v = a.slice(i + 1), id = S.arg, f = S.dd[id] || (S.dd[id] = ddFrom(DI(id)));
+    if (k === 'to') { const all = onSale().map(p => p.id); if (v === 'all') f.to = f.to === 'all' ? [] : 'all'; else { const L = f.to === 'all' ? all : f.to; f.to = all.filter(x => L.includes(x) !== (x === v)); } }
+    else if (k === 'code') f.code = v === '1' ? f.code ?? newCode() : null;
+    else if (k === 'until') f.until = v ? iso((f.from ? +new Date(f.from + 'T12:00:00') : Date.now()) + v * DAY) : '';
+    else if (k === 'int') f.int = ['mon', 'yr'].filter(x => f.int.includes(x) !== (x === v));
+    else f[k] = v;
+    render(); },
+  dgen() { const id = S.arg, f = S.dd[id] || (S.dd[id] = ddFrom(DI(id))); f.code = newCode(); render(); },
+  dedit(id) { S.dd[id] = S.dd[id] || ddFrom(DI(id)); S.dMore = false; go('discount/' + id); },
+  ddup(id) { const d = DI(id), n = 'x' + rnd(6).toLowerCase(), f = ddFrom(d), today = iso(Date.now()); f.name = (d.name.slice(0, 32) + ' (copia)'); f.from = ''; if (f.until && f.until <= today) f.until = ''; if (f.code) f.code = newCode(); if (f.to !== 'all') f.to = f.to.filter(i => onSale().some(p => p.id === i)); S.dd[n] = f; S.dMore = false; go('discount/' + n); },
+  async ddrop(id) { id = id || S.arg; const f = S.dd[id], here = S.route === 'discount', isNew = !DI(id); if (!here) await fold(id); delete S.dd[id]; if (here && isNew) go('discounts'); else render(); toast('Borrador descartado', {undo: () => { S.dd[id] = f; if (here && isNew) go('discount/' + id); }}); },
+  async dsave() { const id = S.arg, o = DI(id), d = build(id), R = dRows(d), on = o && dst(o) === 'on', next = d.from > Date.now(), had = (p, k) => on && covers(o, p) && ksOf(o, p).includes(k);
+    const gone = on ? tgts(o).flatMap(p => ksOf(o, p).filter(k => !!d.code !== !!o.code || !covers(d, p) || !ksOf(d, p).includes(k)).map(k => chg('undo-2', `${esc(plName(p))}${PER[k]}${!!d.code !== !!o.code ? (o.code ? ', con el código' : ', sin código') : ''}: ${money(cut(o, p[k]))} → ${money(rest(o, p, k))}`, 'Deja de tener este descuento.'))) : [];
+    const info = [chg('users', d.code ? `Solo con el código <code>${d.code}</code>. No sale en la web.` : 'Para todos, sin código.'), chg('history', next ? `${d.until ? `Del ${dY(d.from)} al ${dY(d.until)}` : `Desde el ${dY(d.from)}, sin fecha de fin`}` : d.until ? `${on ? 'Hasta' : 'Desde ahora hasta'} el ${dY(d.until)}` : on ? 'Sin fecha de fin' : 'Desde ahora, sin fecha de fin', !d.until && !d.max ? 'Sigue hasta que lo pares.' : ''), dSubs(d) ? chg('credit-card', dDur(d), 'Pago ' + dInt(d.int) + '.') : '', d.max ? chg('activity', pl(d.max, 'Un uso como máximo', '{n} usos como máximo')) : '', chg('check', o && o.uses ? 'Quien ya paga o ya lo usó sigue igual.' : 'Quien ya paga sigue igual.')].join('');
+    const body = `<div class="grp"><div class="chg-h">${d.code ? 'Precios con el código' : 'Precios'}</div>${R.map(r => dLine(r, had(r.p, r.k) && !!o.code === !!d.code ? cut(o, r.was) : r.was)).join('')}${gone.join('')}</div><div class="grp">${info}</div>${MEET(R.find(r => r.meet))}${S.pay === 'none' ? '<div class="note">Nadie podrá comprar hasta conectar los cobros.</div>' : ''}`;
+    if (!await commit_({icon: 'percent', title: o ? 'Guardar cambios' : 'Crear descuento', text: esc(d.name), body, no: 'Seguir editando', ok: o ? 'Guardar' : 'Crear', busy: o ? 'Guardando' : 'Creando', why: o ? 'Cambiar un descuento' : 'Crear un descuento', fail: o ? 'No se ha cambiado nada.' : 'No se ha creado nada.'})) return;
+    if (o) { if (on && !o.code && priceKey(o) !== priceKey(d)) { keepPast(o, Date.now()); d.ann = Date.now(); } S.discs[S.discs.indexOf(o)] = d; } else { d.id = 'd' + rnd(6).toLowerCase(); S.discs.unshift(d); }
+    delete S.dd[id]; S.openErr = d.id; act('plan', 'percent', `${o ? 'Cambió' : 'Creó'} el descuento ${d.name}: ${dWhat(d)}, ${dWhen(d)}${d.code ? ', con código' : ''}`); go('discounts'); toast(o ? 'Descuento cambiado' : next ? `Programado para el ${dY(d.from)}` : 'Descuento activo'); },
+  async dstop(id) { const d = DI(id), next = dst(d) === 'next', R = dRows(d);
+    const body = `<div class="grp"><div class="chg-h">${d.code ? 'Precios con el código' : 'Precios'}</div>${next ? chg('tag', 'No cambia ninguno: aún no había empezado.') : R.map(r => chg('tag', `${esc(plName(r.p))}${PER[r.k]}: ${money(r.win ? cut(r.win, r.was) : r.now)} → ${money(rest(d, r.p, r.k))}`)).join('')}</div><div class="grp">${d.uses ? chg('check', pl(d.uses, 'Quien ya lo usó conserva su precio.', 'Los {n} que ya lo usaron conservan su precio.')) : chg('check', 'Nadie lo ha usado.')}</div>`;
+    if (!await commit_({icon: 'ban', title: `¿Parar «${esc(d.name)}»?`, text: 'No se puede reanudar, pero sí duplicar.', body, no: 'Cancelar', ok: 'Parar', busy: 'Parando', why: 'Parar un descuento', fail: next ? 'Sigue programado.' : 'Sigue activo.'})) return;
+    d.stopped = Date.now(); delete S.dd[id]; act('plan', 'ban', `Paró el descuento ${d.name}`); render(); toast(`«${d.name}» parado`); },
+  async ddel(id) { const d = DI(id); if (!await confirm_({icon: 'trash-2', dang: 1, title: `¿Borrar «${esc(d.name)}»?`, text: 'Nadie lo ha usado.', ok: 'Borrar'})) return;
+    await fold(id); if (!d.code && d.from < Date.now()) keepPast(d, dEnd(d)); S.discs = S.discs.filter(x => x !== d); delete S.dd[id]; act('plan', 'trash-2', `Borró el descuento ${d.name}`); render(); if (!$('#view').contains(document.activeElement)) $('#view h1').focus({preventScroll: true}); toast('Descuento borrado'); },
+  // licencias: peticiones de cambio de máquina (Folio)
+  async mvOk(id) { const l = soldL().find(x => x.id === id), a = A_(l.acc), fx = fixed(l); if (!await confirm_({icon: 'monitor', key: 1, title: '¿Aprobar el cambio?', text: esc(a.email), ok: 'Aprobar', body: `<div class="lines"><div class="keep">${ic('check')}<span>Podrá activarla en una máquina nueva.</span></div>${fx ? `<div>${ic('triangle-alert')}<span>Ya era fija: la antigua puede seguir funcionando.</span></div>` : `<div class="keep">${ic('check')}<span>La antigua se bloquea si vuelve a conectar.</span></div>`}</div>`})) return;
+    await fold('r-' + id); l.req = 0; l.mv = Date.now(); l.hist.unshift([Date.now(), 'Cambio aprobado']); act('plan', 'monitor', `Aprobó mover la licencia de ${a.email}`); render(); toast('Aprobado. Ya puede activarla en otra máquina.'); },
+  async mvNo(id) { const l = soldL().find(x => x.id === id), a = A_(l.acc); if (!await confirm_({icon: 'monitor', key: 1, title: '¿Rechazar el cambio?', text: `La licencia de ${esc(a.email)} se queda en su servidor. Lo verá en su cuenta.`, ok: 'Rechazar'})) return;
+    await fold('r-' + id); l.req = 0; l.hist.unshift([Date.now(), 'Cambio rechazado']); act('plan', 'x', `Rechazó mover la licencia de ${a.email}`); render(); toast('Petición rechazada'); },
+  // licencia de este servidor (Empresa)
+  async moveLic() { if (!await confirm_({icon: 'monitor', key: 1, dang: 1, title: '¿Mover a otra máquina?', text: `Última copia: ${ago(lastBackup())}.`, ok: 'Soltar la licencia', body: `<div class="lines"><div>${ic('x')}<span>Este servidor deja de sincronizar al momento, para todos.</span></div><div class="keep">${ic('check')}<span>La licencia queda libre para la máquina nueva.</span></div><div class="keep">${ic('check')}<span>No se borra nada aquí ni en los equipos.</span></div></div>`})) return;
+    S.lic = 'moved'; act('srv', 'monitor', 'Soltó la licencia para otra máquina'); go('home'); toast('Licencia soltada'); },
+  async expCopy() { if (S.exping) return; S.exping = true; render(); await wait(1200); S.exping = false; act('srv', 'download', 'Sacó una copia del servidor'); render(); toast('Copia lista. (Maqueta: aquí se descarga.)'); },
+  relic() { const b = S.lic === 'back'; activate(b ? 'Paga y activa' : 'Volver a activarla aquí', () => { S.lic = 'ok'; act('srv', 'shield-check', b ? 'Pagó otra vez y activó la licencia' : 'Volvió a activar la licencia aquí'); toast('Licencia activa. Todos vuelven a sincronizar.'); }, b); },
+  async licTry() { if (S.licCheck) return; S.licCheck = true; render(); await wait(1000); S.licCheck = false; await fold('b-lic'); S.lic = 'ok'; act('srv', 'shield-check', 'Comprobó la licencia'); render(); toast('Licencia comprobada'); },
   // cobros
   ext() { toast('Maqueta: abre la página del proveedor de pago.'); },
   async payTry() { if (S.payCheck) return; S.payCheck = true; render(); await wait(1000); S.payCheck = false;
     if (S.pay === 'down') { await fold('b-pay'); S.pay = 'ok'; render(); toast('El proveedor vuelve a avisar'); } else { render(); toast('Siguen sin conectar. (Maqueta: cámbialo en la tira.)', {bad: 1}); } },
   async give(id) { const a = A_(id), s = subOf(a), g0 = grantOf(a), L = S.plans.filter(p => p.kind === 'plan' && p.id !== 'free'); let pick = g0 ? g0.plan : L[0].id;
-    const iso = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
     const v = await layer(`${head('gift', g0 ? 'Cambiar el plan' : 'Dar un plan', esc(a.email) + ', sin cobrarle.')}<div class="lines">${L.map(p => `<button class="radio ${p.id === pick ? 'on' : ''}" data-p="${p.id}" aria-pressed="${p.id === pick}"><span class="dt"><i></i></span><span class="rt"><b>${esc(planName(p))}</b><span>${size(p.mb)}${p.seat ? ' por editor' : ''}</span></span></button>`).join('')}</div>
       <label class="fl" id="gs"><span class="lbl">Editores</span><span class="field"><input id="gn" inputmode="numeric" value="${g0?.seats || 3}" autocomplete="off"></span></label>
       <div class="fl"><span class="lbl">Hasta</span><div class="tools">${[['', 'Sin fecha'], ['1', '1 mes'], ['3', '3 meses'], ['12', '1 año']].map(o => `<button class="btn sm" data-m="${o[0]}" aria-pressed="${o[0] === '' && !g0?.until}">${o[1]}</button>`).join('')}</div><label class="field" style="padding-right:10px"><span class="sr">Fecha de fin</span><input id="gd" type="date" min="${iso(Date.now() + DAY)}" value="${g0?.until ? iso(g0.until) : ''}"></label></div>
@@ -1055,8 +1266,8 @@ const ACT = {
     if (!m) return; settle(); const bad = S.bad.has('mail'); S.invites.push({id: 'n' + rnd(6), email: m, at: Date.now(), st: bad ? 'fail' : 'sent', fresh: 1}); act('acc', 'user-plus', `Añadió a ${m}`); render(); toast(bad ? 'Guardado. Se enviará cuando funcione el correo.' : `Invitación enviada a ${m}`, {bad}); },
   // primera vez en un servidor propio
   useFor(v) { setEd(v, 1); S.data = 'empty'; if (v === 'empresa') { S.lic = 'none'; S.step = 'act'; S.gateAct = 'wait'; S.gateCode = newCode(); act('srv', 'shield-check', 'Eligió el uso de empresa'); render(true); $('#view h1').focus(); } else { go('home'); toast('Listo. Añade a quien quieras.'); } },
-  gact(r) { const f = {ok: 1, moved: 1}[r]; if (r === 'again') { S.gateAct = 'wait'; S.gateCode = newCode(); return render(); } if (!f) { S.gateAct = r; return render(); }
-    S.lic = 'ok'; act('srv', 'shield-check', 'Activó la licencia'); go('home'); toast(r === 'moved' ? 'Licencia activada aquí. Apaga el servidor anterior.' : 'Licencia activada'); },
+  gact(r) { if (r === 'again') { S.gateAct = 'wait'; S.gateCode = newCode(); return render(); } if (r !== 'ok') { S.gateAct = r; return render(); }
+    S.lic = 'ok'; act('srv', 'shield-check', 'Activó la licencia'); go('home'); toast('Licencia activada'); },
   later() { go('home'); },
 
 };
@@ -1080,13 +1291,15 @@ document.addEventListener('input', e => {
     else if (f === 'hist') /^\d{1,4}$/.test(t) && +t > 0 ? edit(S.arg, f, +t) : edit(S.arg, f, null, v);
     else t === '' ? edit(S.arg, f, null) : /^\d+(\.\d{1,2})?$/.test(t) && +t > 0 ? edit(S.arg, f, Math.round(+t * 100)) : edit(S.arg, f, null, v);
     patchPlan(); }
+  const g = e.target.dataset?.dg; if (g) { const id = S.arg, d = S.dd[id] || (S.dd[id] = ddFrom(DI(id))); if (g === 'code') { const p = e.target.selectionStart; e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''); e.target.setSelectionRange(p, p); } d[g] = e.target.value; if (g === 'until' || g === 'from') $$(`[data-act="dset"][data-arg^="${g}:"]`).forEach(b => b.setAttribute('aria-pressed', b.dataset.arg === g + ':' && !d[g])); patchDisc(); }
   if (e.target.id === 'q') { S.q = e.target.value; $('#alist').innerHTML = V.alist(); $('#qx').style.display = S.q ? '' : 'none'; $('#qx').hidden = !S.q; }
   if (e.target.id === 'fc') { let v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); e.target.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v; $('#fcGo').disabled = v.length < 8; }
 });
 document.addEventListener('keydown', e => { if (e.target.id === 'fc' && e.key === 'Enter' && !$('#fcGo').disabled) ACT.code(); if (e.target.id === 'q' && e.key === 'Escape') ACT.clearQ(); });
 $('#strip').addEventListener('change', e => { const k = e.target.dataset.s, v = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (!k) return;
-  if (k === 'bad') setBad(v); else { S[k] = v; if (k === 'data' && v === 'ok' && S.trim) setEd(S.ed); if (k === 'lic' || k === 'major') { S.band = 10; S.ver = 1; } if (k === 'pay') Object.assign(S, {subs: seedSubs(v), sold: seedSold(v), accounts: seedAccounts('folio', v)}); }
-  applyLook(); if ((k === 'lic' || k === 'major') && S.route !== 'license') go('license'); else render(k === 'data'); });
+  if (k === 'lic' && v === 'taken') { S.lic = 'none'; S.gateAct = 'taken'; S.jump = 'act'; return S.route === 'first' ? route() : go('first'); }
+  if (k === 'bad') setBad(v); else { S[k] = v; if (k === 'data' && v === 'ok' && S.trim) setEd(S.ed); if (k === 'lic' || k === 'major') { S.band = 10; S.ver = 1; } if (k === 'pay') Object.assign(S, {subs: seedSubs(v), sold: seedSold(v), discs: seedDiscs(v), past: [], accounts: seedAccounts('folio', v)}); }
+  applyLook(); const to = stopped() ? 'home' : 'license'; if ((k === 'lic' || k === 'major') && S.route !== to) go(to); else render(k === 'data'); });
 addEventListener('hashchange', route); addEventListener('resize', () => { closeMenu(); placeSegs(); renderNav(); });
 document.fonts.ready.then(() => { placeSegs(); renderNav(); });
 $('#brand').innerHTML = ic('leaf', 22) + '<b>Folio Cloud</b>'; $('#me').innerHTML = `<span class="avatar">Y</span><span>${ME}</span>${ic('chevron-up', 14)}`;

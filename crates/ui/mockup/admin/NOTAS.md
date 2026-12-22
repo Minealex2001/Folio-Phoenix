@@ -1,14 +1,15 @@
 # Panel de administración de Folio Cloud: notas de la maqueta (2026-12-21)
 
 **Aprobada por el dueño el 2026-12-21:** Resumen, Invitaciones, Cuentas, Servidor, Registro y Licencia. Las preguntas del final siguen abiertas.
-**Ampliada el 2026-12-22, sin validar todavía:** las tres ediciones, Planes, Suscripciones, Licencias vendidas y dar un plan a mano (sección siguiente).
+**Ampliada el 2026-12-22, sin validar todavía:** las tres ediciones, Planes, Suscripciones, Licencias vendidas y dar un plan a mano (sección siguiente);
+y, el mismo día, los descuentos y una licencia por servidor (sus secciones, más abajo).
 
 Maqueta: `index.html`, con las fuentes de `../cloud/fonts.css` (servir la carpeta `mockup`). No usa la red. Los correos son inventados y los
 códigos se generan al azar al cargar. Para verla, abre la carpeta con `python -m http.server`: con `file://` pueden no cargar
 las fuentes. Plan: `docs/PLAN_FOLIO_CLOUD.md`, §§ 7.8, 7.9, 6.7 y 9.2.
 
 La tira negra de arriba no es del panel: cambia de edición (también con `?edicion=empresa` o `?edicion=familia`), de pantalla, de estado del servidor, de datos (normales, vacío, cargando, error),
-de cobros, de licencia y de tema. Lo que lleva borde discontinuo tampoco es del panel.
+de cobros, de licencia, de peticiones para mover licencias y de tema. Lo que lleva borde discontinuo tampoco es del panel.
 
 ## Las tres ediciones y los planes (2026-12-22, propuesta)
 
@@ -45,7 +46,6 @@ donde estaba (Cuentas o, en familia, Servidor).
 - El panel solo enseña el estado que manda el proveedor de pago. Tarjetas, facturas y devoluciones se abren allí. No se nombra ninguno.
 - Las claves del proveedor se ponen en el servidor, no en el panel.
 - Dar un plan: plan, editores si es Teams, y fecha de fin opcional. Manda sobre el que se paga, y avisa de que el pago sigue.
-- Una licencia devuelta, o la máquina antigua de una que se ha movido, sigue funcionando: el panel dice que no se puede apagar a distancia.
 
 **Empresa**
 - Cuenta como editor quien puede escribir en alguna libreta. No cuentan quien solo lee, las cuentas suspendidas ni las que se están borrando.
@@ -56,7 +56,7 @@ donde estaba (Cuentas o, en familia, Servidor).
 **Hace falta en otros documentos.** Al catálogo de `FOLIO_CLOUD_WEB.md` (§ 5) le faltan la descripción, los días de historial, las funciones, si pide correo universitario, si el
 espacio es por editor y el precio viniendo de otra versión; y `plan.id` no puede ser una lista cerrada si se pueden crear planes.
 
-**Iconos** nuevos que habría que añadir: `credit-card` y `gift` (Lucide).
+**Iconos** nuevos que habría que añadir: `credit-card`, `gift`, `percent` y `copy` (Lucide).
 
 ### Preguntas nuevas
 
@@ -64,8 +64,58 @@ espacio es por editor y el precio viniendo de otra versión; y `plan.id` no pued
 2. **¿Cuánto espacio tendrá Gratis** al acabar la beta: 1 GB o los 250-500 MiB del plan?
 3. **¿Cuenta como editor quien solo escribe en sus libretas privadas?** Puesto que sí; entonces casi todos cuentan.
 4. **¿Una cuenta suspendida libera su sitio de editor?** Puesto que sí.
-5. **¿Puede una licencia moverse de máquina las veces que se quiera?** Puesto que sí; la máquina antigua no se puede apagar.
-6. **En casa, ¿es obligatorio configurar un correo?** Sin él no llegan las invitaciones ni los códigos.
+5. **En casa, ¿es obligatorio configurar un correo?** Sin él no llegan las invitaciones ni los códigos.
+
+## Descuentos (2026-12-22, sin validar)
+
+**Lo que pidió el dueño:** poder hacer descuentos, por plan o en general. **Todo lo demás de esta sección es propuesta.** Las cifras son de ejemplo.
+
+- **Dónde:** segunda pestaña de Planes, sin entrada nueva en el menú. Un plan con descuento activo lleva la marca en la lista.
+- **Crear:** para qué, cuánto (% o euros) y hasta cuándo. Lo demás va en «Más opciones»: código, cuántos pagos dura, mensual o anual, inicio, máximo de
+  usos y nombre. A la derecha, los precios antes y después y la tarjeta de la web en los dos idiomas.
+- «Todo» es lo que esté a la venta en cada momento, licencias incluidas. Al precio por venir de otra versión mayor no se le aplica.
+- Un importe mayor que un precio no se acepta, y dice cuál. Dejarlo a 0 € sí, con aviso.
+- **Solo compras nuevas.** Quien ya paga o ya lo usó no cambia, tampoco al editar o parar. En Suscripciones sale lo que paga y cuándo vuelve al normal.
+- **No se suman:** gana el que más ahorre en los 12 primeros meses y, si empatan, en 36. Así un 20 % para siempre gana a un 50 % del primer mes.
+- **Estados:** programado, activo, agotado, terminado y parado. Uno parado no se reanuda, se duplica. Uno usado no se borra.
+- Crear, cambiar y parar enseñan los precios antes y después, piden la passkey y quedan en el registro.
+- **Con código** no sale en la web. Los códigos de la maqueta se generan al azar.
+- **Cobros sin conectar:** se puede preparar, pero nadie puede comprar. **Si el proveedor no responde:** no se crea, cambia ni para nada, el borrador
+  se guarda y lo dice. Falta ver qué permite el proveedor que se elija (varios pagos, fecha de fin, máximo de usos).
+
+**El precio tachado (norma europea, «Ómnibus»).** Leído en fuentes oficiales el 2026-12-22:
+- Directiva 98/6/CE, artículo 6 bis (lo añade la 2019/2161), [EUR-Lex 01998L0006-20220528](https://eur-lex.europa.eu/legal-content/ES/TXT/?uri=CELEX:01998L0006-20220528): quien anuncia una rebaja enseña el precio anterior, que es
+  «el precio más reducido aplicado por el comerciante» en, al menos, los 30 días previos.
+- Tribunal de Justicia, [C-330/23](https://eur-lex.europa.eu/legal-content/ES/TXT/?uri=CELEX:62023CJ0330) (26-9-2024): el porcentaje anunciado se calcula sobre ese precio anterior, no sobre otro.
+- España: Ley 7/1996, [artículo 20](https://www.boe.es/buscar/act.php?id=BOE-A-1996-1072), con el mismo plazo. Habla de «artículos».
+- **No está claro que se aplique a suscripciones y licencias.** Según el resumen de un buscador, la guía de la Comisión (DO C 526, 29-12-2021) la limita a bienes, sin servicios ni
+  contenido digital, y algunos países la han ampliado. Esa guía no se pudo abrir. **Lo decide el asesor del dueño**, también para las licencias a empresas.
+
+Mientras tanto, el panel está dibujado para cumplirla: tacha el precio más bajo de los 30 días anteriores, contando otros descuentos sin código, y recalcula el
+porcentaje sobre él. Si el precio nuevo no es más bajo, la web lo enseña sin tachar y el panel lo dice (pruébalo con Estudiante al 20 %). Cambiar el precio
+de un descuento en marcha vuelve a contar los 30 días. El servidor tiene que guardar todos los precios que ha tenido cada plan. Los descuentos con código no cuentan;
+también es cosa del asesor.
+
+**Falta en `FOLIO_CLOUD_WEB.md`:** en cada precio, el rebajado, el de referencia, cuántos pagos dura y hasta cuándo; y el código al comprar, con su respuesta si no vale.
+
+## Una licencia, un servidor (2026-12-22, sin validar)
+
+**Decidido por el dueño:** una licencia vale para un solo servidor y activarla en otro se rechaza («Esta licencia ya está activada»); se puede mover soltándola
+desde el panel del antiguo, que deja de funcionar; si se devuelve el pago, ese servidor se bloquea; y se comprueba solo los primeros meses, mientras el pago se
+puede devolver, y después es fija para siempre.
+
+**Cuántos meses, sin decidir:** depende del proveedor de pago. La maqueta usa 90 días desde la compra y «Quedan 12 días» solo como ejemplo.
+
+**Propuesta:**
+- **Folio › Licencias:** Sin activar, Activa («Comprobándose hasta el …»), Fija, Migrando, «Se bloqueará al conectar» y Bloqueada (devuelta), con el historial de cada una.
+- **Devuelta cuando ya era fija:** no debería pasar. Si pasa, sigue activa, y el panel dice que ese servidor no se entera hasta que amplíe o cambie de versión mayor.
+- **Servidor roto que no puede soltarla:** quien la compró lo pide en su cuenta y sale en Licencias y en Resumen. Aprobar y rechazar piden la passkey y quedan
+  en el registro. Si ya era fija, la confirmación avisa de que la antigua puede seguir funcionando.
+- **Empresa, primera vez:** el rechazo da las dos salidas, moverla desde el antiguo o pedir el cambio.
+- **Empresa › Licencia:** «Mover a otra máquina» enseña de cuándo es la última copia, pide la passkey y suelta la licencia.
+- **Empresa bloqueada o soltada:** quedan Resumen, Servidor y Registro. Dice por qué, que no se ha borrado nada y que cada persona sigue con sus libretas en su
+  equipo. Deja sacar una copia y pagar otra vez (o volver a activarla aquí, si se soltó).
+- **Sin poder comprobar la licencia:** aviso con los días que quedan. Solo ocurre en los primeros meses.
 
 ## De dónde sale cada pieza
 
