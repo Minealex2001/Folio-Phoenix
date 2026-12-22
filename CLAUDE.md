@@ -170,7 +170,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:
   los edita el dueño en su panel de administración.
-  Maqueta del panel de administración aprobada: `crates/ui/mockup/admin/`.
+  Maqueta del panel de administración aprobada (2026-12-22, con tres ediciones, planes, descuentos y licencias): `crates/ui/mockup/admin/`.
   Borrador de PR #78 (no se fusiona; enlazado a la #59). **Toda escritura del almacén
   comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar
   `roles::tests::every_writing_method_checks`.

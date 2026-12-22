@@ -1,8 +1,8 @@
 # Panel de administración de Folio Cloud: notas de la maqueta (2026-12-21)
 
 **Aprobada por el dueño el 2026-12-21:** Resumen, Invitaciones, Cuentas, Servidor, Registro y Licencia. Las preguntas del final siguen abiertas.
-**Ampliada el 2026-12-22, sin validar todavía:** las tres ediciones, Planes, Suscripciones, Licencias vendidas y dar un plan a mano (sección siguiente);
-y, el mismo día, los descuentos y una licencia por servidor (sus secciones, más abajo).
+**Ampliada y aprobada por el dueño el 2026-12-22:** las tres ediciones, Planes, Descuentos, Suscripciones, Licencias (una por servidor) y dar un
+plan a mano. Las preguntas de esas secciones siguen abiertas; precios, espacios, días y plazos son ejemplos.
 
 Maqueta: `index.html`, con las fuentes de `../cloud/fonts.css` (servir la carpeta `mockup`). No usa la red. Los correos son inventados y los
 códigos se generan al azar al cargar. Para verla, abre la carpeta con `python -m http.server`: con `file://` pueden no cargar
@@ -11,7 +11,7 @@ las fuentes. Plan: `docs/PLAN_FOLIO_CLOUD.md`, §§ 7.8, 7.9, 6.7 y 9.2.
 La tira negra de arriba no es del panel: cambia de edición (también con `?edicion=empresa` o `?edicion=familia`), de pantalla, de estado del servidor, de datos (normales, vacío, cargando, error),
 de cobros, de licencia, de peticiones para mover licencias y de tema. Lo que lleva borde discontinuo tampoco es del panel.
 
-## Las tres ediciones y los planes (2026-12-22, propuesta)
+## Las tres ediciones y los planes (aprobado el 2026-12-22)
 
 El reparto entre ediciones y que el dueño pueda editar planes y precios lo pidió el dueño. Cómo se hace es propuesta.
 
@@ -66,7 +66,7 @@ espacio es por editor y el precio viniendo de otra versión; y `plan.id` no pued
 4. **¿Una cuenta suspendida libera su sitio de editor?** Puesto que sí.
 5. **En casa, ¿es obligatorio configurar un correo?** Sin él no llegan las invitaciones ni los códigos.
 
-## Descuentos (2026-12-22, sin validar)
+## Descuentos (aprobado el 2026-12-22)
 
 **Lo que pidió el dueño:** poder hacer descuentos, por plan o en general. **Todo lo demás de esta sección es propuesta.** Las cifras son de ejemplo.
 
@@ -98,7 +98,7 @@ también es cosa del asesor.
 
 **Falta en `FOLIO_CLOUD_WEB.md`:** en cada precio, el rebajado, el de referencia, cuántos pagos dura y hasta cuándo; y el código al comprar, con su respuesta si no vale.
 
-## Una licencia, un servidor (2026-12-22, sin validar)
+## Una licencia, un servidor (aprobado el 2026-12-22)
 
 **Decidido por el dueño:** una licencia vale para un solo servidor y activarla en otro se rechaza («Esta licencia ya está activada»); se puede mover soltándola
 desde el panel del antiguo, que deja de funcionar; si se devuelve el pago, ese servidor se bloquea; y se comprueba solo los primeros meses, mientras el pago se

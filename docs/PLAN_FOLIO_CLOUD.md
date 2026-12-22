@@ -877,6 +877,9 @@ Dos modos, como pide la #60:
 **El servidor lleva un panel de administración desde C3d** (pedido por el dueño el 2026-12-21; antes solo había órdenes de
 terminal). Es el mismo panel para el servidor de Folio y, en C10, para las empresas que autoalojan; cada uno ve lo suyo.
 
+**Tres ediciones del mismo panel** (maqueta ampliada y aprobada por el dueño el 2026-12-22): la de Folio, con planes (C4), descuentos,
+suscripciones y licencias (C9); la de empresa, con su licencia, y la de particular o familia, con lo mínimo (C10).
+
 Para la beta cerrada (maqueta aprobada por el dueño el 2026-12-21, `crates/ui/mockup/admin/`; preguntas abiertas en su `NOTAS.md`):
 - **Invitaciones:** añadir y quitar correos. Solo un correo invitado puede crear cuenta. Un interruptor abre el registro a todos.
 - **Cuentas:** correo, alta, última conexión, número de dispositivos y de libretas, espacio y límite. Suspender, cerrar sus
