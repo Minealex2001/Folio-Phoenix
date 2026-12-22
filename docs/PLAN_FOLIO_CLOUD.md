@@ -945,7 +945,7 @@ Minealex Games vuelve a tener cuentas, propuesta: que entre con la de Folio, y n
     de Folio que compró la licencia**. Con eso queda limitado a los editores de su banda, y el resto se configura en un **panel
     de administración** (por hacer).
   - **Cuándo se comprueba (decidido por el dueño el 2026-12-21):** la licencia es de pago único y para siempre, así que el
-    servidor solo habla con Folio en tres momentos, nunca de forma periódica:
+    servidor solo habla con Folio en tres momentos, aparte de los primeros meses (abajo):
     1. al **activarla**;
     2. al **pasar a una versión mayor** (de la 1.x a la 2.0): el panel avisa al administrador de que actualizar cuesta un
        dinero, paga y se vuelve a activar;
@@ -954,15 +954,17 @@ Minealex Games vuelve a tener cuentas, propuesta: que entre con la de Folio, y n
     - Si ya está activada en otra máquina, la segunda no se activa y dice «Esta licencia ya está activada».
     - Se puede **migrar**: el servidor antiguo suelta la licencia, deja de funcionar y entonces se activa el nuevo.
     - Si se devuelve el cobro, **ese servidor se bloquea**.
-  - **[decide el dueño]** Para enterarse de una devolución, el servidor tiene que preguntar a Folio, y eso choca con los tres
-    momentos de arriba. Propuesta: pregunta solo durante los primeros meses, mientras el cobro aún se puede devolver; después la
-    licencia queda fija para siempre y no vuelve a preguntar. Si en esos meses pasa demasiado tiempo sin poder preguntar, avisa y
-    acaba bloqueándose; si no, bastaría con cortarle internet. La alternativa es preguntar siempre.
+  - **Solo pregunta durante los primeros meses** (dueño, 2026-12-22): mientras el cobro aún se puede devolver, el servidor comprueba su
+    licencia con Folio de vez en cuando. Después queda **fija para siempre** y no vuelve a preguntar.
+    - Solo envía el identificador de la instalación.
+    - Si en esos meses pasa demasiado tiempo sin poder preguntar, avisa con los días que quedan y acaba bloqueándose.
+    - Cuántos meses: los que permita el proveedor de pago para devolver o reclamar un cobro. Se fija al elegirlo.
   - Propuesta para lo demás:
     - Bloqueado quiere decir que no sincroniza. No borra nada, el panel dice por qué y deja sacar una copia, y las libretas de cada
       equipo siguen funcionando. Al pagar otra vez, vuelve.
     - Si la máquina antigua se ha roto y no puede soltar la licencia, se pide desde la cuenta que la compró y la aprueba el dueño en
-      su panel. La antigua se bloquea en cuanto vuelva a preguntar.
+      su panel. La antigua se bloquea cuando vuelva a hablar con Folio; si su licencia ya era fija, eso puede no pasar
+      nunca, así que el dueño lo aprueba sabiéndolo.
     - Una copia del servidor restaurada en otra máquina cuenta como otra máquina: hay que migrar.
   - Cómo se haría (propuesta):
     - Si alguien pone la imagen de la 2.0 con una licencia de la 1.x, el servidor lo dice y **no toca los datos** antes de que
