@@ -209,6 +209,11 @@ Contenido del `id_token`:
 
 **Los precios salen siempre del catálogo.** No los escribas en el código de la web: los `0` de arriba son huecos.
 
+Cada producto llevará también, con nombres de campo por fijar al construirlo: la descripción en los dos idiomas, los días de
+historial, las funciones que incluye, si pide correo universitario, si el espacio es por editor y el precio para quien viene de una
+versión anterior. **La lista de productos no es cerrada:** el dueño puede crear planes en su panel, así que muestra los que lleguen,
+aunque su `id` no te suene.
+
 ### Errores
 
 ```json
