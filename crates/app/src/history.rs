@@ -43,6 +43,13 @@ const COALESCE_MS: u64 = 1000;
 /// Keep the stack bounded.
 const MAX_ENTRIES: usize = 2000;
 
+/// See [`History::rebase`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shift {
+    Added(usize),
+    Removed(usize),
+}
+
 #[derive(Debug, Clone)]
 pub struct History<T> {
     undo: Vec<Entry<T>>,
@@ -123,6 +130,51 @@ impl<T: Clone> History<T> {
         if self.undo.len() > MAX_ENTRIES {
             self.undo.remove(0);
         }
+    }
+
+    /// The list changed from outside (another device): a place was added (`Shift::Added`) or removed
+    /// before, between or after what each step replaces. Steps whose own blocks moved apart cannot be
+    /// taken back any more: they go, with the ones behind them.
+    pub fn rebase(&mut self, shift: Shift) {
+        fn walk<T>(stack: &mut Vec<Entry<T>>, shift: Shift, undo: bool) {
+            let (mut p, added) = match shift {
+                Shift::Added(p) => (p, true),
+                Shift::Removed(p) => (p, false),
+            };
+            for i in (0..stack.len()).rev() {
+                let e = &mut stack[i];
+                let (now, then) = if undo { (e.inserted.len(), e.removed.len()) } else { (e.removed.len(), e.inserted.len()) };
+                if p < e.at || (added && p == e.at) {
+                    if added { e.at += 1 } else { e.at -= 1 }
+                } else if p >= e.at + now {
+                    p = p - now + then;
+                } else {
+                    stack.drain(..=i);
+                    return;
+                }
+            }
+        }
+        walk(&mut self.undo, shift, true);
+        walk(&mut self.redo, shift, false);
+        self.sealed = true;
+    }
+
+    /// Bring the blocks remembered by the steps up to date (what another device changed in them stays
+    /// after undoing). `f` changes one block and the caret in it.
+    pub fn each(&mut self, mut f: impl FnMut(&mut T, Option<&mut Caret>)) {
+        for e in self.undo.iter_mut().chain(&mut self.redo) {
+            for b in &mut e.removed {
+                f(b, Some(&mut e.before));
+            }
+            for b in &mut e.inserted {
+                f(b, Some(&mut e.after));
+            }
+        }
+        self.sealed = true;
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self { undo: Vec::new(), redo: Vec::new(), sealed: true };
     }
 
     pub fn can_undo(&self) -> bool {
@@ -273,6 +325,33 @@ mod tests {
         typed(&mut h, &mut v, 0, "x", 10);
         assert!(!h.can_redo());
         assert_eq!(h.undo.len(), 1);
+    }
+
+    #[test]
+    fn undo_follows_a_list_changed_from_outside() {
+        let mut h = History::new();
+        let mut v: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        typed(&mut h, &mut v, 1, "b1", 0);
+        h.seal();
+        typed(&mut h, &mut v, 2, "c1", 5000);
+        v.insert(0, "new".into());
+        h.rebase(Shift::Added(0));
+        v.insert(3, "mid".into());
+        h.rebase(Shift::Added(3));
+        assert_eq!(v, ["new", "a", "b1", "mid", "c1"]);
+        h.undo(&mut v);
+        assert_eq!(v, ["new", "a", "b1", "mid", "c"]);
+        v.remove(1);
+        h.rebase(Shift::Removed(1));
+        h.undo(&mut v);
+        assert_eq!(v, ["new", "b", "mid", "c"]);
+        h.redo(&mut v);
+        h.redo(&mut v);
+        assert_eq!(v, ["new", "b1", "mid", "c1"]);
+        // The block of a step is gone: that step and the older ones go.
+        v.remove(3);
+        h.rebase(Shift::Removed(3));
+        assert!(!h.can_undo());
     }
 
     #[test]

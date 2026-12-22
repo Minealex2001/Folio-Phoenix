@@ -13,6 +13,8 @@
 //! Development and tests: `docs/FOLIO_CLOUD_DESARROLLO.md`.
 
 pub mod account_dialog;
+pub mod conflict_ui;
+pub mod conflicts;
 pub mod live;
 pub mod notebooks;
 pub mod notebooks_dialog;

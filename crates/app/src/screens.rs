@@ -514,7 +514,7 @@ impl FolioApp {
             return;
         }
         for (page, block, text) in list {
-            writer.send_ops(&page, vec![BlockOp::Text { id: block, text }]);
+            writer.send_ops(&page, vec![BlockOp::Text { id: block, text, base: None }]);
         }
         self.screens.local_gen += 1;
         let rx = writer.flush_async();
@@ -615,11 +615,11 @@ impl FolioApp {
         let Some(writer) = self.writer.clone() else { return };
         let op = match item.kind {
             TaskKind::Todo => {
-                BlockOp::Fields { id: item.block_id.clone(), patch: BlockPatch { checked: Some(Some(item.done)), ..Default::default() } }
+                BlockOp::Fields { id: item.block_id.clone(), patch: BlockPatch { checked: Some(Some(item.done)), ..Default::default() }, base: None }
             }
             TaskKind::Task => {
                 let Some(text) = item.raw.as_deref().and_then(|r| task_json_with_status(r, item.done)) else { return };
-                BlockOp::Text { id: item.block_id.clone(), text }
+                BlockOp::Text { id: item.block_id.clone(), text, base: item.raw.clone() }
             }
         };
         self.send_task_op(writer, &item.page_id, op, cx);
@@ -629,7 +629,7 @@ impl FolioApp {
     fn edit_task_item(&mut self, item: &TaskItem, edits: &[crate::task_block::Edit], cx: &mut Context<Self>) {
         let Some(writer) = self.writer.clone() else { return };
         let Some(text) = item.raw.as_deref().and_then(|r| crate::kanban_view::apply_edits(r, edits)) else { return };
-        self.send_task_op(writer, &item.page_id, BlockOp::Text { id: item.block_id.clone(), text }, cx);
+        self.send_task_op(writer, &item.page_id, BlockOp::Text { id: item.block_id.clone(), text, base: item.raw.clone() }, cx);
     }
 
     /// The Tasks board's settings, remembered per notebook (off the UI thread).
@@ -700,10 +700,11 @@ impl FolioApp {
                     let ops = match &first_block {
                         // A new page starts with one empty paragraph: it becomes the to-do.
                         Some(b0) => vec![
-                            BlockOp::Text { id: b0.clone(), text },
+                            BlockOp::Text { id: b0.clone(), text, base: None },
                             BlockOp::Fields {
                                 id: b0.clone(),
                                 patch: BlockPatch { kind: Some(kind.into()), checked: Some(checked), ..Default::default() },
+                                base: None,
                             },
                         ],
                         None => vec![BlockOp::Insert {

@@ -348,8 +348,7 @@ pub struct PageView {
     pub(crate) stats_ready: bool,
     pub(crate) stats_dirty: bool,
     pub(crate) last_change: Instant,
-    /// When the person last changed the content (typing, structure…; never a load): a page changed
-    /// by another device is not reloaded under someone typing (`cloud/live.rs`).
+    /// When the person last changed the content (typing, structure…; never a load, nor another device).
     pub(crate) last_edit: Option<Instant>,
     /// Ancestors of the page for the breadcrumb, root first.
     pub(crate) crumbs: Vec<(String, SharedString)>,
@@ -363,6 +362,10 @@ pub struct PageView {
     pub(crate) quill: crate::page_quill::InlineState,
     /// Header fields and popovers (see `page_header.rs`).
     pub(crate) hdr: crate::page_header::HeaderUi,
+    /// Other devices' changes brought into the open page (see `page_live.rs`).
+    pub(crate) live: crate::page_live::Live,
+    /// Bumped whenever the blocks are read from scratch: rows asked for before are of no use after.
+    pub(crate) doc_epoch: u64,
 }
 
 /// Rows before/after the blocks: the title header and a bottom spacer.
@@ -535,6 +538,8 @@ impl PageView {
             sel: Default::default(),
             quill: Default::default(),
             hdr: crate::page_header::HeaderUi::new(),
+            live: Default::default(),
+            doc_epoch: 0,
         }
     }
 
@@ -637,6 +642,7 @@ impl PageView {
         self.page_id = page_id;
         self.state = PageState::Loading;
         // Nothing of the previous page may stay editable (undo, typing, ...).
+        self.doc_epoch += 1;
         self.doc = Doc::new(Vec::new(), None);
         self.visible.clear();
         self.heights.borrow_mut().clear();
@@ -671,6 +677,7 @@ impl PageView {
 
     pub fn set_error(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.state = PageState::Error(message.into());
+        self.doc_epoch += 1;
         self.doc = Doc::new(Vec::new(), None);
         self.visible.clear();
         self.heights.borrow_mut().clear();
@@ -710,6 +717,7 @@ impl PageView {
 
     pub fn set_blocks(&mut self, blocks: Vec<DocBlock>, load: Duration, cx: &mut Context<Self>) {
         let t0 = Instant::now();
+        self.doc_epoch += 1;
         self.doc = Doc::new(blocks, self.page_id.as_deref());
         self.doc.locked = self.hdr.locked;
         self.reset_ext(cx);
@@ -1919,7 +1927,7 @@ impl PageView {
 
     pub(crate) fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens, cx: &App) -> AnyElement {
         let inner: AnyElement = if row < HEADER_ROWS {
-            self.render_header(theme, weak, cx)
+            self.conflict_header(self.render_header(theme, weak, cx), tk, cx)
         } else if let Some(&block_ix) = self.visible.get(row - HEADER_ROWS) {
             let block = &self.doc.blocks[block_ix];
             let editor = self
@@ -1980,10 +1988,11 @@ impl PageView {
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
             let el = self.quill_row(block, el, weak, cx);
             let el = if crate::page_ext::is_web_saving(&block.source) { web_saving(el, block.uid, tk) } else { el };
-            match self.landed {
+            let el = match self.landed {
                 Some((uid, epoch)) if uid == block.uid => landed_glow(el, uid, epoch, tk),
                 _ => el,
-            }
+            };
+            self.conflict_row(&block.id, el, theme.content_pad_x, tk, cx)
         } else {
             let mut footer = div().h(px(160.));
             if self.doc.blocks.is_empty() {

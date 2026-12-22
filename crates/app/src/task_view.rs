@@ -320,7 +320,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
         .into_any_element()
 }
 
-fn recurrence_label(r: &str) -> &'static str {
+pub(crate) fn recurrence_label(r: &str) -> &'static str {
     match r {
         "daily" => folio_i18n::tr_static!("views-tasks-rec-daily"),
         "weekly" => folio_i18n::tr_static!("views-tasks-rec-weekly"),

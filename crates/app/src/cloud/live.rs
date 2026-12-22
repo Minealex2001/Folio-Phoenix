@@ -1,24 +1,22 @@
 //! The open notebook in the window: other devices' changes, shown as they arrive. The engine says which
-//! pages changed; the window reloads the tree and, if the open page changed, reopens it where it was, but
-//! never under someone typing (it waits until the page has been still for a second and the writer has saved).
+//! pages changed; the window reads the tree again and the open page takes in what changed in it, in place
+//! and also while someone types in it (`page_live.rs`).
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use folio_store::{StoreOptions, Synchronous};
 use folio_sync::SyncEvent;
+#[cfg(debug_assertions)]
+use gpui::AppContext as _;
 use gpui::{AsyncApp, Context, WeakEntity};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use super::{Cloud, CloudEvent};
 use crate::app::FolioApp;
-use crate::writer::SaveState;
 
 /// Remote changes arriving close together are applied to the window at once.
-const COALESCE: Duration = Duration::from_millis(300);
-/// The open page is not reloaded until it has been still this long.
-const IDLE: Duration = Duration::from_secs(1);
+const COALESCE: Duration = Duration::from_millis(120);
 
 /// The engine's own connection to a notebook (default member: the file says which).
 pub(super) fn store_opts() -> StoreOptions {
@@ -52,19 +50,16 @@ impl Pending {
     }
 }
 
-thread_local! {
-    /// A page reload waiting for the person to stop typing (UI thread only).
-    static WAITING: std::cell::RefCell<Option<(PathBuf, String)>> = const { std::cell::RefCell::new(None) };
-    /// A later look at [`WAITING`] is already scheduled (one at a time, however many events come).
-    static RETRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 impl FolioApp {
     /// What Folio Cloud says. The screens watch the entity themselves.
     pub(crate) fn on_cloud_event(&mut self, ev: &CloudEvent, cx: &mut Context<Self>) {
         match ev {
             CloudEvent::Applied(p) => self.cloud_apply(p.clone(), cx),
-            CloudEvent::Account | CloudEvent::Status => cx.notify(),
+            CloudEvent::Account => cx.notify(),
+            CloudEvent::Status => {
+                self.cloud_conflicts_follow(cx);
+                cx.notify();
+            }
             CloudEvent::LinkRequested(r) => self.cloud_link_requested(r.clone(), cx),
             CloudEvent::LinkEnded(link) => self.cloud_link_ended(*link, cx),
             CloudEvent::PasskeysChanged => {}
@@ -73,55 +68,62 @@ impl FolioApp {
 
     /// Apply what other devices changed to the window.
     pub(super) fn cloud_apply(&mut self, p: Pending, cx: &mut Context<Self>) {
-        let Some(db) = self.db.clone() else { return };
+        if self.db.is_none() {
+            return;
+        }
         crate::diag::debug("sync: remote changes shown", &[("pages", p.pages.len().into()), ("tree", p.tree.into()), ("all", p.all.into())]);
         self.screens_dirty(cx);
+        for id in &p.pages {
+            // Embeds of the page elsewhere read it again.
+            crate::page_embed::page_changed(id, None, cx);
+        }
+        // The tree says the open page's title, icon and fields may have changed too.
         let shown = self.page.read(cx).page_id().map(str::to_string);
-        let reload = shown.filter(|id| p.all || p.pages.contains(id));
-        if let Some(page) = &reload {
-            WAITING.with(|w| *w.borrow_mut() = Some((db.clone(), page.clone())));
+        if shown.is_some_and(|id| p.all || p.tree || p.pages.contains(&id)) {
+            self.page.update(cx, |v, cx| v.live_refresh(cx));
         }
         if p.tree || p.all {
-            // The page is reopened from the new rows (a remote rename shows in its title too).
-            if reload.is_some() {
-                self.after_tree.push(Box::new(|this, cx| this.cloud_reload_when_idle(cx)));
-            }
             self.reload_tree(None, cx);
-        } else if reload.is_some() {
-            self.cloud_reload_when_idle(cx);
         }
+        self.cloud_load_conflicts(cx);
     }
+}
 
-    /// Reopen the page waiting in [`WAITING`] once nobody is typing in it.
-    fn cloud_reload_when_idle(&mut self, cx: &mut Context<Self>) {
-        let Some((db, page)) = WAITING.with(|w| w.borrow().clone()) else { return };
-        if self.db.as_deref() != Some(db.as_path()) || self.page.read(cx).page_id() != Some(page.as_str()) {
-            WAITING.with(|w| *w.borrow_mut() = None);
-            return;
-        }
-        let since_edit = self.page.read(cx).last_edit.map(|t| t.elapsed());
-        let saved = self.writer.as_ref().is_none_or(|w| w.state() == SaveState::Saved);
-        if since_edit.is_some_and(|d| d < IDLE) || !saved {
-            if RETRY.with(|r| r.replace(true)) {
-                return;
+/// `FOLIO_TEST_REMOTE=<folder>` (debug): what another copy of the notebook wrote (`crdt_export_all`, as `*.crdt`
+/// files) is merged as it appears there, with no account nor server; and the open notebook's own changes are
+/// left in `out/` for that copy. Files are taken in the order of their names and then removed.
+#[cfg(debug_assertions)]
+impl FolioApp {
+    pub(crate) fn cloud_test_remote(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = std::env::var_os("FOLIO_TEST_REMOTE").map(std::path::PathBuf::from) else { return };
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                let mut files: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "crdt")).collect();
+                files.sort();
+                let Some(f) = files.into_iter().next() else { continue };
+                let Ok(bytes) = std::fs::read(&f) else { continue };
+                let Ok(Some(w)) = this.update(cx, |app, _| app.writer.clone()) else { continue };
+                let _ = std::fs::remove_file(&f);
+                // As the engine does: another connection's changes, without waiting for what is queued here.
+                let rx = w.run_job_now("test remote", move |s| {
+                    let r = s.crdt_import(&bytes)?;
+                    Ok((r, s.crdt_export_all()?))
+                });
+                let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(30)) }).await;
+                match r {
+                    Ok(Ok((r, mine))) => {
+                        let _ = std::fs::create_dir_all(dir.join("out"));
+                        let _ = std::fs::write(dir.join("out").join("app.tmp"), mine).and_then(|()| std::fs::rename(dir.join("out").join("app.tmp"), dir.join("out").join("app.bin")));
+                        let p = Pending { pages: r.pages, tree: r.tree, all: false };
+                        this.update(cx, |app, cx| app.cloud_apply(p, cx)).ok();
+                    }
+                    Ok(Err(e)) => crate::diag::error("sync: test changes refused", &[("error", crate::diag::text(&e))]),
+                    Err(_) => {}
+                }
             }
-            let wait = IDLE.saturating_sub(since_edit.unwrap_or(Duration::ZERO)).max(Duration::from_millis(100));
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                RETRY.with(|r| r.set(false));
-                this.update(cx, |this, cx| this.cloud_reload_when_idle(cx)).ok();
-            })
-            .detach();
-            return;
-        }
-        WAITING.with(|w| *w.borrow_mut() = None);
-        // The writer has nothing queued (checked above), so the page is read with every local change.
-        if let Some(ix) = self.rows.iter().position(|r| r.id == page) {
-            let scroll = self.page.read(cx).scroll_state();
-            let t0 = Instant::now();
-            self.open_row(ix, None, false, scroll, cx);
-            crate::diag::debug("sync: open page reloaded with remote changes", &[("ms", crate::diag::since(t0))]);
-        }
+        })
+        .detach();
     }
 }
 

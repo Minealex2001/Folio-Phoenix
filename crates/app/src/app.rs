@@ -475,6 +475,8 @@ impl FolioApp {
         let data = startup.data_dir.clone().or_else(|| crate::paths::data_dir().ok()).unwrap_or_default();
         let cloud = cx.new(|cx| crate::cloud::Cloud::new(data, cx));
         cx.subscribe(&cloud, |this, _, ev, cx| this.on_cloud_event(ev, cx)).detach();
+        #[cfg(debug_assertions)]
+        cx.spawn(async |this, cx| this.update(cx, |app, cx| app.cloud_test_remote(cx)).ok()).detach();
         let mut this = Self {
             quill,
             cloud,

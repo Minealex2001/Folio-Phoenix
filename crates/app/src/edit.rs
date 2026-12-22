@@ -15,10 +15,11 @@ use crate::model::DocBlock;
 /// One change to one page of the store.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BlockOp {
-    /// Only the text changed (typing, deleting, pasting).
-    Text { id: String, text: String },
-    /// Kind, depth, checked flag or extra fields changed.
-    Fields { id: String, patch: BlockPatch },
+    /// Only the text changed (typing, deleting, pasting). `base`: the text it was edited from, so what
+    /// another device wrote meanwhile stays (`folio_store::merge`); `None`: the text as it is, whole.
+    Text { id: String, text: String, base: Option<String> },
+    /// Kind, depth, checked flag or extra fields changed. `base`: the extra fields they were edited from.
+    Fields { id: String, patch: BlockPatch, base: Option<serde_json::Map<String, serde_json::Value>> },
     /// A new block directly after `prev`; with no `prev`, directly before
     /// `next`; with neither, at the end.
     Insert { prev: Option<String>, next: Option<String>, block: Block },
@@ -40,7 +41,7 @@ impl BlockOp {
 /// What differs between two versions of the same block, as store calls.
 fn field_ops(old: &Block, new: &Block, out: &mut Vec<BlockOp>) {
     if old.text != new.text {
-        out.push(BlockOp::Text { id: new.id.clone(), text: new.text.clone() });
+        out.push(BlockOp::Text { id: new.id.clone(), text: new.text.clone(), base: Some(old.text.clone()) });
     }
     let mut patch = BlockPatch::default();
     if old.kind != new.kind {
@@ -56,7 +57,8 @@ fn field_ops(old: &Block, new: &Block, out: &mut Vec<BlockOp>) {
         patch.extra = Some(new.extra.clone());
     }
     if patch != BlockPatch::default() {
-        out.push(BlockOp::Fields { id: new.id.clone(), patch });
+        let base = patch.extra.is_some().then(|| old.extra.clone());
+        out.push(BlockOp::Fields { id: new.id.clone(), patch, base });
     }
 }
 
@@ -215,7 +217,7 @@ fn permutation_ops(blocks: &[DocBlock], at: usize, removed: &[DocBlock], ins: &[
 }
 
 /// Which elements of `v` (distinct numbers) belong to one longest strictly increasing subsequence.
-fn longest_increasing(v: &[usize]) -> Vec<bool> {
+pub(crate) fn longest_increasing(v: &[usize]) -> Vec<bool> {
     let mut tails: Vec<usize> = Vec::new(); // indices into v
     let mut prev: Vec<Option<usize>> = vec![None; v.len()];
     for i in 0..v.len() {
@@ -239,17 +241,45 @@ fn longest_increasing(v: &[usize]) -> Vec<bool> {
 /// Run one op against the store. `Ok(false)`: the block it addresses is gone.
 pub fn apply(store: &mut Store, page: &str, op: &BlockOp) -> Result<bool> {
     Ok(match op {
-        BlockOp::Text { id, text } => store.update_block_text(page, id, text)?,
-        BlockOp::Fields { id, patch } => store.update_block_fields(page, id, patch)?,
+        BlockOp::Text { id, text, base: Some(base) } => store.edit_block_text(page, id, base, text)?,
+        BlockOp::Text { id, text, base: None } => store.update_block_text(page, id, text)?,
+        BlockOp::Fields { id, patch, base: Some(base) } => store.edit_block_fields(page, id, base, patch)?,
+        BlockOp::Fields { id, patch, base: None } => store.update_block_fields(page, id, patch)?,
+        BlockOp::Insert { block, .. } if store.block_row(page, &block.id)?.is_some() => {
+            // Put back twice (deleted by another device while it was removed here and undone).
+            let patch = BlockPatch {
+                text: Some(block.text.clone()),
+                kind: Some(block.kind.clone()),
+                depth: Some(block.depth),
+                checked: Some(block.checked),
+                extra: Some(block.extra.clone()),
+            };
+            store.update_block_fields(page, &block.id, &patch)?
+        }
         BlockOp::Insert { prev, next, block } => {
-            store.insert_block_between(page, prev.as_deref(), next.as_deref(), block)?;
+            // Another device may have deleted the neighbour a moment ago: the other one, else the end.
+            let prev = known(store, page, prev)?;
+            let next = known(store, page, next)?;
+            store.insert_block_between(page, prev, next, block)?;
             true
         }
         BlockOp::Delete { id } => store.delete_block(page, id)?,
         BlockOp::Move { id, prev, next } => {
-            store.move_block(page, id, prev.as_deref(), next.as_deref())?;
+            let (prev, next) = (known(store, page, prev)?, known(store, page, next)?);
+            if store.block_row(page, id)?.is_none() {
+                return Ok(false);
+            }
+            store.move_block(page, id, prev, next)?;
             true
         }
+    })
+}
+
+/// `id`, if the page still has that block.
+fn known<'a>(store: &Store, page: &str, id: &'a Option<String>) -> Result<Option<&'a str>> {
+    Ok(match id.as_deref() {
+        Some(i) if store.block_row(page, i)?.is_some() => Some(i),
+        _ => None,
     })
 }
 
@@ -281,7 +311,7 @@ mod tests {
         let mut after = before.clone();
         after[0].source = "xz".into();
         let ops = diff_splice(&after, 0, &before[0..1], 1);
-        assert_eq!(ops, vec![BlockOp::Text { id: "a".into(), text: "xz".into() }]);
+        assert_eq!(ops, vec![BlockOp::Text { id: "a".into(), text: "xz".into(), base: Some("x".into()) }]);
     }
 
     #[test]
@@ -301,7 +331,8 @@ mod tests {
                     depth: Some(2),
                     checked: Some(Some(true)),
                     ..Default::default()
-                }
+                },
+                base: None,
             }]
         );
     }
@@ -313,7 +344,7 @@ mod tests {
         after[1].source = " world".into();
         let ops = diff_splice(&after, 0, &before[0..1], 2);
         assert_eq!(ops.len(), 2);
-        assert!(matches!(&ops[0], BlockOp::Text { id, text } if id == "a" && text == "hello"));
+        assert!(matches!(&ops[0], BlockOp::Text { id, text, .. } if id == "a" && text == "hello"));
         assert!(
             matches!(&ops[1], BlockOp::Insert { prev: Some(p), next: None, block } if p == "a" && block.id == "b")
         );
@@ -326,7 +357,7 @@ mod tests {
         let ops = diff_splice(&after, 0, &before, 1);
         assert_eq!(
             ops,
-            vec![BlockOp::Delete { id: "b".into() }, BlockOp::Text { id: "a".into(), text: "abcd".into() }]
+            vec![BlockOp::Delete { id: "b".into() }, BlockOp::Text { id: "a".into(), text: "abcd".into(), base: Some("ab".into()) }]
         );
     }
 

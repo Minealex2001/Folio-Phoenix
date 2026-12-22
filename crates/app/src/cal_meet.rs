@@ -172,7 +172,7 @@ pub fn note_blocks(page_id: &str, title: &str, ev: &EventRef, started: Option<i6
 pub fn write_note(writer: &crate::writer::WriterHandle, page_id: &str, title: &str, ev: &EventRef, started: Option<i64>) -> (String, String) {
     let b0 = format!("{page_id}_b0");
     let (meeting_id, blocks) = note_blocks(page_id, title, ev, started);
-    let mut ops = vec![BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("paragraph".into()), text: Some(info_line(ev)), ..Default::default() } }];
+    let mut ops = vec![BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("paragraph".into()), text: Some(info_line(ev)), ..Default::default() }, base: None }];
     let mut prev = b0;
     for b in blocks {
         let id = b.id.clone();

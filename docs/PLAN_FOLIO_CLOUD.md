@@ -1329,6 +1329,15 @@ Notas:
     dueño); macOS nativo, sin hacer (pide app firmada con dominio asociado): usa la página, como Linux.
   - **RP ID: `folio.com.es`** (confirmado por el dueño el 2026-12-21). No se puede cambiar sin perder las passkeys.
   - Para C3d: aviso por correo al añadir una passkey y límites por IP detrás de Caddy.
+- **C3c, conflictos y edición a la vez** (2026-12-22):
+  - Dos valores puestos a la vez en un campo (fecha, prioridad, columna de una tarjeta, celda, propiedad de la página…) también
+    preguntan. Qué campos cuentan y por qué: principio de `crates/store/src/crdt/values.rs`. Mientras, todos ven el mismo valor;
+    elegir, o volver a cambiar el campo, lo resuelve en todos. Migración 13.
+  - Tarjetas en la página (`crates/app/src/cloud/conflict_ui.rs`) y lista para la hoja de estado (`conflicts.rs`).
+  - Lo que escriben otros entra en la página abierta sin recargarla (`page_live.rs`), también en el bloque en el que se está
+    escribiendo: el guardado lleva el texto del que partió y se fusiona (`crates/store/src/merge.rs`). «Deshacer» solo quita lo propio.
+  - Probar sin servidor (depuración): `FOLIO_TEST_REMOTE=<carpeta>` y el ejemplo `crdt_peer` de `folio-store`; en `kdrive.ps1`,
+    el verbo `feed:<fichero>`.
 - C2 y C3 son lo más largo. El orden de C4 a C8 se puede cambiar según lo que pida el dueño.
 - Los pagos (C9) van al final a propósito: primero tiene que funcionar lo que se va a cobrar.
 - **Reparto con subagentes** (como el resto del proyecto, `sonnet` por defecto y `opus` como máximo):

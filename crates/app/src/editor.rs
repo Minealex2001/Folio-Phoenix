@@ -350,6 +350,9 @@ pub struct TextEditor {
     quill_space: bool,
     /// A locked page: the text can be selected and copied, nothing changes it.
     read_only: bool,
+    /// The text changed without a window at hand ([`TextEditor::set_remote`]): the system's text input is
+    /// told at the next frame.
+    input_stale: bool,
     /// Formulas whose source the caret opened or left lately (they fade), see [`MathAnim`].
     math_anim: RefCell<MathAnim>,
     /// How long those fades last (zero with «Reducir movimiento»), from the tokens of the last layout.
@@ -424,6 +427,7 @@ impl TextEditor {
             hint: None,
             quill_space: false,
             read_only: false,
+            input_stale: false,
             math_anim: RefCell::new(MathAnim { fresh: true, ..Default::default() }),
             motion: Cell::new(Duration::ZERO),
             glyphs: Cell::new(inline_math::last_widths()),
@@ -634,6 +638,25 @@ impl TextEditor {
         self.pending = None;
         self.is_selecting = false;
         window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    /// The text changed on another device: show it, with the caret, the selection and what is being
+    /// composed where they were in it.
+    pub fn set_remote(&mut self, new: &str, cx: &mut Context<Self>) {
+        let edits = folio_store::merge::text_edits(&self.content, new);
+        if edits.is_empty() {
+            return;
+        }
+        let map = |r: &Range<usize>| {
+            let a = folio_store::merge::map_offset(&edits, r.start, !r.is_empty());
+            a..folio_store::merge::map_offset(&edits, r.end, false).max(a)
+        };
+        self.selected_range = map(&self.selected_range);
+        self.marked_range = self.marked_range.as_ref().map(map).filter(|r| !r.is_empty());
+        self.content = new.to_string();
+        self.reparse();
+        self.input_stale = true;
         cx.notify();
     }
 
@@ -1476,7 +1499,10 @@ impl Focusable for TextEditor {
 }
 
 impl Render for TextEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.input_stale) {
+            window.notify_text_input_changed(&self.focus_handle);
+        }
         let theme = cx.global::<Theme>();
         div()
             .key_context(CONTEXT)

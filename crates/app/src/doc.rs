@@ -98,6 +98,16 @@ impl Doc {
         }
     }
 
+    /// A store change that is not an edit of the person (see `page_live.rs`).
+    pub(crate) fn push_op(&mut self, op: BlockOp) {
+        self.ops.push(op);
+    }
+
+    pub(crate) fn fresh_uid(&mut self) -> u64 {
+        self.next_uid += 1;
+        self.next_uid - 1
+    }
+
     pub fn undo(&mut self) -> Option<Applied<DocBlock>> {
         if self.locked {
             return None;

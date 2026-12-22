@@ -285,7 +285,7 @@ pub(crate) fn make_meeting_page(
     writer.send_ops(
         &meta.id,
         vec![
-            BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("meeting_note".into()), extra: Some(blk.extra.clone()), ..Default::default() } },
+            BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("meeting_note".into()), extra: Some(blk.extra.clone()), ..Default::default() }, base: None },
             BlockOp::Insert { prev: Some(b0.clone()), next: None, block: notes },
         ],
     );
@@ -324,7 +324,7 @@ fn record_into_block(writer: &crate::writer::WriterHandle, db: &std::path::Path,
     }
     let mut extra = b.extra.clone();
     extra.insert("meetingNoteStartedAtMs".into(), started.into());
-    writer.send_ops(page_id, vec![BlockOp::Fields { id: block_id.to_string(), patch: BlockPatch { extra: Some(extra), ..Default::default() } }]);
+    writer.send_ops(page_id, vec![BlockOp::Fields { id: block_id.to_string(), patch: BlockPatch { extra: Some(extra), ..Default::default() }, base: Some(b.extra) }]);
     writer.flush(Duration::from_secs(10));
     Ok((page_id.to_string(), block_id.to_string()))
 }
@@ -740,7 +740,7 @@ impl FolioApp {
     pub(crate) fn meet_write_block(&mut self, page_id: &str, b: Block, cx: &mut Context<Self>) {
         let Some(writer) = self.writer.clone() else { return };
         let patch = BlockPatch { text: Some(b.text.clone()), extra: Some(b.extra.clone()), ..Default::default() };
-        writer.send_ops(page_id, vec![BlockOp::Fields { id: b.id.clone(), patch }]);
+        writer.send_ops(page_id, vec![BlockOp::Fields { id: b.id.clone(), patch, base: None }]);
         self.page.update(cx, |p, cx| p.refresh_block(page_id, &b, cx));
         self.screens_dirty(cx);
         // Refresh the hub's entry without waiting for a reload.

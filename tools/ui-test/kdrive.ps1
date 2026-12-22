@@ -24,6 +24,8 @@ function Snap($name) { $r = New-Object W+R; [W]::GetWindowRect($h,[ref]$r) | Out
  $bmp.Save("$Out\$name.png"); $bmp.Dispose() }
 foreach ($s in $Seq.Split('|')) {
   if ($s -like 'snap:*') { Snap $s.Substring(5) }
+  # feed:<file>: hand another copy's changes to the app (FOLIO_TEST_REMOTE), without waiting
+  elseif ($s -like 'feed:*') { $f=$s.Substring(5); $n=[IO.Path]::GetFileName($f); Copy-Item $f "$env:FOLIO_TEST_REMOTE\$n.part"; Move-Item "$env:FOLIO_TEST_REMOTE\$n.part" "$env:FOLIO_TEST_REMOTE\$n" }
   elseif ($s -like 'wait:*') { Start-Sleep -Milliseconds ([int]$s.Substring(5)) }
   elseif ($s -eq 'enter') { [W]::PostMessage($h,0x100,[IntPtr]13,[IntPtr]1)|Out-Null; Start-Sleep -Milliseconds 80 }
   elseif ($s -like 'key:*') { [W]::PostMessage($h,0x100,[IntPtr][int]$s.Substring(4),[IntPtr]1)|Out-Null; Start-Sleep -Milliseconds 120 }

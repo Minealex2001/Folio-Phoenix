@@ -92,6 +92,8 @@ struct Shared {
     errors: AtomicU64,
     /// Changes that addressed a block that no longer exists (should stay 0).
     misses: AtomicU64,
+    /// Blocks (page, id) typed in after another device deleted them: the open page puts them back.
+    lost: Mutex<Vec<(String, String)>>,
     last_error: Mutex<Option<String>>,
     /// Latest failure of the automatic maintenance (shown in the status bar; never blocks saving).
     maint_error: Mutex<Option<String>>,
@@ -327,6 +329,14 @@ impl WriterHandle {
         });
         self.send(Cmd::Job { name, run, now }, if now { 0 } else { 1 });
         rx
+    }
+
+    /// The blocks of `page` whose text could not be saved because another device had deleted them.
+    pub fn take_lost(&self, page: &str) -> Vec<String> {
+        let mut lost = self.inner.shared.lost.lock().unwrap();
+        let (mine, rest) = lost.drain(..).partition::<Vec<_>, _>(|(p, _)| p == page);
+        *lost = rest;
+        mine.into_iter().map(|(_, id)| id).collect()
     }
 
     /// Tell the writer that `page` is no longer shown (tab closed, another page opened).
@@ -566,7 +576,7 @@ fn push_structural(q: &mut VecDeque<Item>, kind: Kind) {
 }
 
 fn enqueue_op(q: &mut VecDeque<Item>, sh: &Shared, page: String, op: BlockOp) {
-    if let BlockOp::Text { id, text } = &op {
+    if let BlockOp::Text { id, text, .. } = &op {
         // The newest queued change that touches this block decides what to do.
         for it in q.iter_mut().rev() {
             let Kind::Block { page: p, op: queued } = &mut it.kind else { continue };
@@ -574,6 +584,7 @@ fn enqueue_op(q: &mut VecDeque<Item>, sh: &Shared, page: String, op: BlockOp) {
                 continue;
             }
             match queued {
+                // (its `base` stays the first one: the whole run was typed on it)
                 BlockOp::Text { text: t, .. } => {
                     *t = text.clone();
                     it.last = Instant::now();
@@ -702,6 +713,9 @@ fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
         Ok(done) => {
             if matches!(done, Done::Missed) {
                 sh.misses.fetch_add(1, Ordering::SeqCst);
+                if let Kind::Block { page, op: BlockOp::Text { id, base: Some(_), .. } } = &it.kind {
+                    sh.lost.lock().unwrap().push((page.clone(), id.clone()));
+                }
                 let (what, page, _) = describe(&it.kind);
                 crate::diag::warn("writer: a change pointed to a row that no longer exists", &[("op", what.into()), ("page", page.as_deref().map(folio_log::text).into())]);
             }
@@ -813,7 +827,7 @@ mod tests {
         let b0 = format!("{page}_b0");
         let w = WriterHandle::spawn(&path, fast()).unwrap();
         for i in 0..50 {
-            w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "x".repeat(i + 1) }]);
+            w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "x".repeat(i + 1), base: None }]);
         }
         assert!(matches!(w.state(), SaveState::Unsaved(_) | SaveState::Saving | SaveState::Saved));
         assert!(w.flush(Duration::from_secs(5)));
@@ -840,7 +854,7 @@ mod tests {
         // keystroke every 100 ms: the debounce alone would never fire
         while t0.elapsed() < Duration::from_millis(900) {
             i += 1;
-            w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: format!("v{i}") }]);
+            w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: format!("v{i}"), base: None }]);
             std::thread::sleep(Duration::from_millis(100));
         }
         let mid = texts(&open(&path), &page);
@@ -858,7 +872,7 @@ mod tests {
             WriterOptions { debounce: Duration::from_secs(30), max_delay: Duration::from_secs(60), ..fast() },
         )
         .unwrap();
-        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "left".into() }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "left".into(), base: None }]);
         w.send_ops(
             &page,
             vec![BlockOp::Insert { prev: Some(b0.clone()), next: None, block: blk("n1", "right") }],
@@ -884,7 +898,7 @@ mod tests {
         )
         .unwrap();
         w.send_ops(&page, vec![BlockOp::Insert { prev: Some(b0), next: None, block: blk("n1", "") }]);
-        w.send_ops(&page, vec![BlockOp::Text { id: "n1".into(), text: "typed".into() }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: "n1".into(), text: "typed".into(), base: None }]);
         assert!(w.flush(Duration::from_secs(5)));
         assert_eq!(texts(&open(&path), &page), vec!["", "typed"]);
         assert_eq!(w.misses(), 0);
@@ -907,10 +921,10 @@ mod tests {
                 BlockOp::Insert { prev: Some("a".into()), next: None, block: blk("b", "second") },
             ],
         );
-        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "zero".into() }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "zero".into(), base: None }]);
         assert!(w.flush(Duration::from_secs(5)));
         // not acknowledged: typing still waiting out a 30 s debounce
-        w.send_ops(&page, vec![BlockOp::Text { id: "a".into(), text: "LOST".into() }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: "a".into(), text: "LOST".into(), base: None }]);
         w.abort(); // the process "dies" here
         let s = open(&path);
         assert_eq!(texts(&s, &page), vec!["zero", "first", "second"]);
@@ -928,7 +942,7 @@ mod tests {
         )
         .unwrap();
         // Typing still waiting out a 30 s debounce when the UI thread panics: the hook flushes every writer.
-        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "kept".into() }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "kept".into(), base: None }]);
         assert!(emergency_flush(Duration::from_secs(5)));
         w.abort(); // the process dies after the hook
         assert_eq!(texts(&open(&path), &page), vec!["kept"]);
@@ -969,7 +983,7 @@ mod tests {
                 WriterOptions { debounce: Duration::from_secs(30), max_delay: Duration::from_secs(60), ..fast() },
             )
             .unwrap();
-            w.send_ops(&page, vec![BlockOp::Text { id: b0, text: "kept".into() }]);
+            w.send_ops(&page, vec![BlockOp::Text { id: b0, text: "kept".into(), base: None }]);
             w.rename(&page, "New title");
         }
         let s = open(&path);
@@ -984,7 +998,7 @@ mod tests {
         let w = WriterHandle::spawn(&path, fast()).unwrap();
         // inserting into a page that does not exist violates the foreign key
         w.send_ops("no-such-page", vec![BlockOp::Insert { prev: None, next: None, block: blk("z", "z") }]);
-        w.send_ops(&page, vec![BlockOp::Text { id: b0, text: "still works".into() }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: b0, text: "still works".into(), base: None }]);
         assert!(w.flush(Duration::from_secs(5)));
         assert!(matches!(w.state(), SaveState::Error(_)));
         assert_eq!(texts(&open(&path), &page), vec!["still works"]);
@@ -998,7 +1012,7 @@ mod tests {
         let meta = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(meta.parent_id.as_deref(), Some(page.as_str()));
         // typing into the new page right away is fine: the page exists by now
-        w.send_ops(&meta.id, vec![BlockOp::Text { id: format!("{}_b0", meta.id), text: "hi".into() }]);
+        w.send_ops(&meta.id, vec![BlockOp::Text { id: format!("{}_b0", meta.id), text: "hi".into(), base: None }]);
         let trashed = w.trash_page(&page).recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(trashed.len(), 2);
         assert!(w.flush(Duration::from_secs(5)));
@@ -1041,7 +1055,7 @@ mod tests {
         while t0.elapsed().as_secs_f64() < secs {
             i += 1;
             let t = Instant::now();
-            w.send_ops(&page, vec![BlockOp::Text { id: "b7".into(), text: format!("typed {i}") }]);
+            w.send_ops(&page, vec![BlockOp::Text { id: "b7".into(), text: format!("typed {i}"), base: None }]);
             worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
             std::thread::sleep(Duration::from_millis(15));
         }
@@ -1082,7 +1096,7 @@ mod tests {
         let (_d, path, page) = setup();
         let b0 = format!("{page}_b0");
         let w = WriterHandle::spawn(&path, fast()).unwrap();
-        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "one".into() }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "one".into(), base: None }]);
         let pg = page.clone();
         let snap = w
             .run_job("snap", move |s| s.create_snapshot(&pg, folio_store::SnapshotReason::Manual, Some("v1")))
@@ -1091,7 +1105,7 @@ mod tests {
             .unwrap();
         // the snapshot saw the queued text (jobs run after pending changes)
         assert_eq!(open(&path).load_snapshot(snap.id).unwrap().unwrap().blocks[0].text, "one");
-        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "two".into() }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "two".into(), base: None }]);
         let rep = w.run_job("restore", move |s| s.restore_snapshot(snap.id)).recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(texts(&open(&path), &page), vec!["one"]);
         let before = rep.before.id;
@@ -1129,7 +1143,7 @@ mod tests {
         let (_d, path, page) = setup();
         let b0 = format!("{page}_b0");
         let w = WriterHandle::spawn(&path, fast()).unwrap();
-        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "edited".into() }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "edited".into(), base: None }]);
         w.page_closed(&page);
         assert!(w.flush(Duration::from_secs(5)));
         let s = open(&path);
@@ -1137,7 +1151,7 @@ mod tests {
         let list = s.list_snapshots(&page).unwrap();
         assert_eq!(list.len(), 2, "{list:?}");
         w.page_closed(&page); // clean now: nothing more
-        w.send_ops(&page, vec![BlockOp::Text { id: b0, text: "edited again".into() }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: b0, text: "edited again".into(), base: None }]);
         assert!(w.shutdown(Duration::from_secs(5)));
         assert_eq!(open(&path).list_snapshots(&page).unwrap().len(), 3);
     }

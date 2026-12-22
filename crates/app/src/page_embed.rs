@@ -1391,7 +1391,7 @@ mod tests {
         let ids: Vec<&str> = full.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, ["a", "b", "c", "d", "n", "e"]);
         use crate::edit::BlockOp;
-        assert!(ops.iter().any(|o| matches!(o, BlockOp::Text { id, text } if id == "d" && text == "y!")));
+        assert!(ops.iter().any(|o| matches!(o, BlockOp::Text { id, text, .. } if id == "d" && text == "y!")));
         assert!(ops.iter().any(|o| matches!(o, BlockOp::Insert { prev: Some(p), block, .. } if p == "d" && block.id == "n")));
         assert!(!ops.iter().any(|o| matches!(o.block_id(), "a" | "b" | "e")));
     }

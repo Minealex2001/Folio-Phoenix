@@ -156,6 +156,7 @@ notify-rust = "4"
 
 [dev-dependencies]
 tempfile = "3"
+proptest = "1"
 
 
 # build.rs: on Windows, folio.exe gets the app icon (resource 1, which GPUI also loads for its windows) and
