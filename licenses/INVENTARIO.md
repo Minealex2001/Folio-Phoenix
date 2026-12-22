@@ -10,10 +10,10 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 554 | 590 | 694 |
+| folio | 556 | 592 | 698 |
 | folio-meeting-worker | 84 | 84 | 81 |
 | folio-llm-worker | 29 | 27 | 27 |
-| total (sin repetir) | | | 768 crates |
+| total (sin repetir) | | | 772 crates |
 
 ## Licencias elegidas (crates)
 
@@ -33,7 +33,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 4 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 641 |
+| MIT | 645 |
 | MIT OR Apache-2.0 | 18 |
 | MPL-2.0 | 10 |
 | Unicode-3.0 | 25 |
@@ -472,6 +472,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | oo7 | 0.7.3 | MIT | linux | folio | https://github.com/linux-credentials/oo7 |
 | opaque-ke | 4.0.1 | Apache-2.0 OR MIT | todos | folio | https://github.com/facebook/opaque-ke |
 | open | 5.4.5 | MIT | linux | folio | https://github.com/Byron/open-rs |
+| openssl-probe | 0.2.2 | MIT OR Apache-2.0 | linux | folio | https://github.com/rustls/openssl-probe |
 | openssl-sys | 0.9.118 | MIT | todos | folio | https://github.com/rust-openssl/rust-openssl |
 | option-ext | 0.2.0 | MPL-2.0 | todos | folio, folio-meeting-worker | https://github.com/soc/option-ext.git |
 | ordered-float | 5.5.1 | MIT | linux | folio | https://github.com/reem/rust-ordered-float |
@@ -575,7 +576,9 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | rustc-hash | 2.1.4 | Apache-2.0 OR MIT | todos | folio, folio-meeting-worker | https://github.com/rust-lang/rustc-hash |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | linux, macos | folio, folio-meeting-worker | https://github.com/bytecodealliance/rustix |
 | rustls | 0.23.48 | Apache-2.0 OR MIT OR ISC | todos | folio, folio-meeting-worker | https://github.com/rustls/rustls |
+| rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | linux | folio | https://github.com/rustls/rustls-native-certs |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/rustls/pki-types |
+| rustls-platform-verifier | 0.7.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/rustls/rustls-platform-verifier |
 | rustls-webpki | 0.103.17 | ISC | todos | folio, folio-meeting-worker | https://github.com/rustls/webpki |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | linux | folio | https://github.com/dtolnay/rustversion |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | todos | folio | https://github.com/dtolnay/ryu |
@@ -669,6 +672,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | todos | folio | https://github.com/Lokathor/tinyvec |
 | tokio | 1.54.1 | MIT | todos | folio | https://github.com/tokio-rs/tokio |
 | tokio-macros | 2.7.2 | MIT | todos | folio | https://github.com/tokio-rs/tokio |
+| tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | todos | folio | https://github.com/rustls/tokio-rustls |
 | tokio-tungstenite | 0.28.0 | MIT | todos | folio | https://github.com/snapview/tokio-tungstenite |
 | toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/toml-rs/toml |
 | toml_edit | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/toml-rs/toml |
@@ -893,9 +897,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | vcpkg | 0.2.15 | MIT/Apache-2.0 | todos |
 | folio | version-compare | 0.2.1 | MIT | linux |
 | folio | version_check | 0.9.5 | MIT/Apache-2.0 | todos |
-| folio | vswhom | 0.1.0 | MIT | todos |
-| folio | vswhom-sys | 0.1.3 | MIT | todos |
-| folio | winreg | 0.56.0 | MIT | todos |
 | folio-meeting-worker | annotate-snippets | 0.11.5 | MIT OR Apache-2.0 | linux |
 | folio-meeting-worker | anstyle | 1.0.15 | MIT OR Apache-2.0 | linux |
 | folio-meeting-worker | bindgen | 0.72.1 | BSD-3-Clause | todos |
@@ -934,6 +935,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-meeting-worker | ureq | 2.12.1 | MIT OR Apache-2.0 | todos |
 | folio-meeting-worker | version-compare | 0.2.1 | MIT | linux |
 | folio-meeting-worker | webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | todos |
+| folio-meeting-worker | xattr | 1.7.0 | MIT OR Apache-2.0 | todos |
 | folio-meeting-worker | zopfli | 0.8.4 | Apache-2.0 | todos |
 
 ## Solo para pruebas o herramientas (no se distribuyen)
@@ -988,6 +990,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | passkey-client | 0.6.1 | MIT OR Apache-2.0 | todos |
 | folio | passkey-crypto | 0.1.2 | MIT OR Apache-2.0 | todos |
 | folio | passkey-types | 0.6.1 | MIT OR Apache-2.0 | todos |
+| folio | pem | 4.0.1 | MIT | linux |
 | folio | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | todos |
 | folio | pkcs1 | 0.8.0 | Apache-2.0 OR MIT | todos |
 | folio | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | todos |
@@ -1000,6 +1003,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | quoted_printable | 0.5.2 | 0BSD | todos |
 | folio | rand_chacha | 0.10.1 | MIT OR Apache-2.0 | todos |
 | folio | rand_xorshift | 0.5.0 | MIT OR Apache-2.0 | todos |
+| folio | rcgen | 0.14.12 | MIT OR Apache-2.0 | linux |
 | folio | rfc6979 | 0.6.0 | Apache-2.0 OR MIT | todos |
 | folio | ring | 0.17.14 | Apache-2.0 AND ISC | todos |
 | folio | rsa | 0.10.0 | MIT OR Apache-2.0 | todos |
@@ -1037,6 +1041,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio | wnaf | 0.14.1 | Apache-2.0 OR MIT | todos |
 | folio | x509-cert | 0.3.2 | Apache-2.0 OR MIT | todos |
+| folio | yasna | 0.6.0 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | aes-kw | 0.3.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | annotate-snippets | 0.11.5 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | anstyle | 1.0.14 | MIT OR Apache-2.0 | linux |
@@ -1101,6 +1106,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | passkey-client | 0.6.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | passkey-crypto | 0.1.2 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | passkey-types | 0.6.1 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | pem | 4.0.1 | MIT | linux |
 | folio-llm-worker | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | phf_codegen | 0.14.0 | MIT | todos |
 | folio-llm-worker | pkcs1 | 0.8.0 | Apache-2.0 OR MIT | todos |
@@ -1115,6 +1121,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | quoted_printable | 0.5.2 | 0BSD | todos |
 | folio-llm-worker | rand_chacha | 0.10.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | rand_xorshift | 0.5.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | rcgen | 0.14.12 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | rfc6979 | 0.6.0 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | ring | 0.17.14 | Apache-2.0 AND ISC | todos |
 | folio-llm-worker | rsa | 0.10.0 | MIT OR Apache-2.0 | todos |
@@ -1154,8 +1161,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | vcpkg | 0.2.15 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | version-compare | 0.2.1 | MIT | linux |
 | folio-llm-worker | version_check | 0.9.5 | MIT/Apache-2.0 | todos |
-| folio-llm-worker | vswhom | 0.1.0 | MIT | todos |
-| folio-llm-worker | vswhom-sys | 0.1.3 | MIT | todos |
 | folio-llm-worker | wait-timeout | 0.2.1 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | webauthn-attestation-ca | 0.6.3 | MPL-2.0 | todos |
 | folio-llm-worker | webauthn-rs | 0.6.3 | MPL-2.0 | todos |
@@ -1164,9 +1169,9 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | windows-sys | 0.52.0 | MIT OR Apache-2.0 | windows |
 | folio-llm-worker | windows-targets | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio-llm-worker | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows |
-| folio-llm-worker | winreg | 0.56.0 | MIT | todos |
 | folio-llm-worker | wnaf | 0.14.1 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | x509-cert | 0.3.2 | Apache-2.0 OR MIT | todos |
+| folio-llm-worker | yasna | 0.6.0 | MIT OR Apache-2.0 | linux |
 
 ## Dependencias opcionales que no se compilan
 
@@ -1181,6 +1186,7 @@ cargo-about las ve (y comprueba su licencia), pero ninguna función activa las c
 | folio | memoffset | 0.9.1 |
 | folio | range-alloc | 0.1.5 |
 | folio | raw-window-metal | 1.1.0 |
+| folio | schannel | 0.1.31 |
 | folio | tauri-winrt-notification | 0.8.1 |
 | folio | uds_windows | 1.2.1 |
 | folio | wgpu-core-deps-apple | 31.0.1 |

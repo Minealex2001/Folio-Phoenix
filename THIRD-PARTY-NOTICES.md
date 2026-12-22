@@ -4165,17 +4165,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- rand 0.10.5 (<https://github.com/rust-random/rand>)
-- rand 0.8.8 (<https://github.com/rust-random/rand>)
-- rand 0.9.5 (<https://github.com/rust-random/rand>)
-- rand_chacha 0.3.1 (<https://github.com/rust-random/rand>)
-- rand_chacha 0.9.0 (<https://github.com/rust-random/rand>)
-- rand_core 0.6.4 (<https://github.com/rust-random/rand>)
-- rand_core 0.9.5 (<https://github.com/rust-random/rand>)
+- backtrace 0.3.77 (<https://github.com/rust-lang/backtrace-rs>)
+- cfg-if 1.0.5 (<https://github.com/rust-lang/cfg-if>)
+- openssl-probe 0.2.2 (<https://github.com/rustls/openssl-probe>)
+- openssl-sys 0.9.118 (<https://github.com/rust-openssl/rust-openssl>)
+- rustc-demangle 0.1.28 (<https://github.com/rust-lang/rustc-demangle>)
+- scoped-tls 1.0.1 (<https://github.com/alexcrichton/scoped-tls>)
+- socket2 0.6.5 (<https://github.com/rust-lang/socket2>)
 
 ```text
-Copyright 2018 Developers of the Rand project
-Copyright (c) 2014 The Rust Project Developers
+Copyright (c) 2014 Alex Crichton
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4204,15 +4203,17 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- backtrace 0.3.77 (<https://github.com/rust-lang/backtrace-rs>)
-- cfg-if 1.0.5 (<https://github.com/rust-lang/cfg-if>)
-- openssl-sys 0.9.118 (<https://github.com/rust-openssl/rust-openssl>)
-- rustc-demangle 0.1.28 (<https://github.com/rust-lang/rustc-demangle>)
-- scoped-tls 1.0.1 (<https://github.com/alexcrichton/scoped-tls>)
-- socket2 0.6.5 (<https://github.com/rust-lang/socket2>)
+- rand 0.10.5 (<https://github.com/rust-random/rand>)
+- rand 0.8.8 (<https://github.com/rust-random/rand>)
+- rand 0.9.5 (<https://github.com/rust-random/rand>)
+- rand_chacha 0.3.1 (<https://github.com/rust-random/rand>)
+- rand_chacha 0.9.0 (<https://github.com/rust-random/rand>)
+- rand_core 0.6.4 (<https://github.com/rust-random/rand>)
+- rand_core 0.9.5 (<https://github.com/rust-random/rand>)
 
 ```text
-Copyright (c) 2014 Alex Crichton
+Copyright 2018 Developers of the Rand project
+Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -5550,6 +5551,39 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+Used by:
+
+- rustls 0.23.48 (<https://github.com/rustls/rustls>)
+- rustls-native-certs 0.8.5 (<https://github.com/rustls/rustls-native-certs>)
+
+```text
+Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```
 
 Used by:
@@ -8094,38 +8128,6 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- rustls 0.23.48 (<https://github.com/rustls/rustls>)
-
-```text
-Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-Used by:
-
 - xkbcommon 0.8.0 (<https://github.com/rust-x-bindings/xkbcommon-rs>)
 
 ```text
@@ -8642,6 +8644,38 @@ Used by:
 
 ```text
 Copyright (c) 2017 http-rs authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+Used by:
+
+- tokio-rustls 0.26.6 (<https://github.com/rustls/tokio-rustls>)
+
+```text
+Copyright (c) 2017 quininer kel
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -11579,6 +11613,34 @@ Used by:
 MIT License
 
 Copyright (c) 2021 Roland Fredenhagen
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Used by:
+
+- rustls-platform-verifier 0.7.1 (<https://github.com/rustls/rustls-platform-verifier>)
+
+```text
+MIT License
+
+Copyright (c) 2022 1Password
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
