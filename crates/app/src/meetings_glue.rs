@@ -24,7 +24,7 @@ use crate::field::{FieldEvent, TextField};
 use crate::textarea::TextArea;
 use crate::meeting::{self, BookmarkType, Meeting};
 use crate::meeting_live::{Live, Phase};
-use crate::meeting_page::{LiveCmd, MeetingEvent, MeetingPage};
+use crate::meeting_page::{LiveCmd, MeetingEvent, MeetingPage, NoAudio};
 use crate::meeting_popup::PopupView;
 use crate::meetings_hub::{Entry, HubEvent, LiveInfo, MeetingsHub};
 use crate::meetings_ui::{level_bars, problem_card, text_action};
@@ -362,6 +362,13 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// Whether the recording a meeting points at (`url`) is on this device. A synced notebook has the meetings
+/// of all its devices, each recording only where it was made: what deletes audio by itself must not touch
+/// the others, or they would lose the recording they keep.
+pub(crate) fn audio_here(s: &folio_store::Store, url: &str) -> bool {
+    crate::attach::resolve_hash(s, &crate::image::classify(url)).is_ok_and(|h| matches!(s.attachment_info(&h), Ok(Some(_))))
+}
+
 impl FolioApp {
     // -- screens -------------------------------------------------------------------------------
 
@@ -402,27 +409,31 @@ impl FolioApp {
         };
         self.meet.load = Some(cx.spawn(async move |this, cx| {
             let db2 = db.clone();
-            let rows = cx.background_spawn(async move { open_reader(&db2).and_then(|s| s.meeting_blocks()).map_err(|e| format!("{e:#}")) }).await;
+            // Retention: the audio of meetings older than the rule is deleted (the transcript stays).
+            let Ok(keep) = this.update(cx, |_, cx| crate::meeting_prefs::get(cx).retention.keep_days()) else { return };
+            let now = now_ms();
+            let rows = cx
+                .background_spawn(async move {
+                    let s = open_reader(&db2)?;
+                    let rows = s.meeting_blocks()?;
+                    let expired = |r: &folio_store::MeetingRow| {
+                        let m = Meeting::from_block(&r.block)?;
+                        (meeting::audio_expired(m.started_at_ms.or(r.page_created_ms), keep, now) && audio_here(&s, m.audio.as_deref()?)).then(|| (r.page_id.clone(), r.block.clone()))
+                    };
+                    let doomed: Vec<_> = rows.iter().filter_map(expired).collect();
+                    anyhow::Ok((rows, doomed))
+                })
+                .await
+                .map_err(|e| format!("{e:#}"));
             this.update(cx, |this, cx| {
                 if this.db.as_ref() != Some(&db) {
                     return;
                 }
                 match rows {
-                    Ok(rows) => {
-                        // Retention: the audio of meetings older than the rule is deleted (the transcript stays).
-                        let keep = crate::meeting_prefs::get(cx).retention.keep_days();
-                        let now = now_ms();
-                        let mut doomed = Vec::new();
-                        for r in &rows {
-                            if let Some(m) = Meeting::from_block(&r.block)
-                                && m.audio.is_some()
-                                && meeting::audio_expired(m.started_at_ms.or(r.page_created_ms), keep, now)
-                            {
-                                doomed.push((r.page_id.clone(), r.block.clone()));
-                            }
-                        }
+                    Ok((rows, doomed)) => {
                         let entries: Vec<Entry> = rows.into_iter().filter_map(Entry::from_row).collect();
-                        hub.update(cx, |h, cx| h.set_entries(entries, Clock::now(), cx));
+                        let synced = this.cloud.read(cx).syncs_open();
+                        hub.update(cx, |h, cx| h.set_entries(entries, synced, Clock::now(), cx));
                         for (page_id, mut b) in doomed {
                             let Some(url) = meeting::remove_audio(&mut b, now) else { continue };
                             this.meet_write_block(&page_id, b.clone(), cx);
@@ -530,6 +541,7 @@ impl FolioApp {
         enum Audio {
             File(std::path::PathBuf),
             Stream(Box<dyn folio_store::ReadSeek>),
+            Elsewhere,
         }
         let Some(writer) = self.writer.clone() else { return };
         self.meet.page.update(cx, |p, cx| p.set_audio_loading(&page_id, cx));
@@ -539,6 +551,10 @@ impl FolioApp {
                 .background_spawn(async move {
                     let src = crate::image::classify(&url);
                     let audio = crate::attach::on_writer(&writer, move |s| {
+                        // Recordings stay on the device that made them; the meeting itself is on all.
+                        if s.kv_get(folio_store::KV_SYNC_MEMBER)?.is_some() && !audio_here(s, &url) {
+                            return Ok(Audio::Elsewhere);
+                        }
                         let h = crate::attach::resolve_hash(s, &src)?;
                         if let Ok(Some(p)) = s.attachment_path(&h) {
                             return Ok(Audio::File(p));
@@ -546,12 +562,13 @@ impl FolioApp {
                         // Encrypted: decrypted a 64 KiB chunk at a time as it plays or seeks.
                         Ok(Audio::Stream(s.open_attachment_seekable(&h)?))
                     })
-                    .map_err(|e| format!("{e:#}"))?;
+                    .map_err(|e| NoAudio::Error(format!("{e:#}")))?;
                     match audio {
+                        Audio::Elsewhere => return Err(NoAudio::Elsewhere),
                         Audio::File(p) => folio_meeting::player::open_file(&p, false),
                         Audio::Stream(r) => folio_meeting::player::Player::open(r, None),
                     }
-                    .map_err(|e| folio_i18n::tr!("meet-glue-not-wav", error = e.to_string()))
+                    .map_err(|e| NoAudio::Error(folio_i18n::tr!("meet-glue-not-wav", error = e.to_string())))
                 })
                 .await;
             page.update(cx, |p, cx| p.set_audio(&page_id, r, cx));
@@ -2090,7 +2107,7 @@ impl FolioApp {
                     div()
                         .w_full()
                         .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr!("meet-glue-consent-title")))
-                        .child(folio_i18n::tr!("meet-glue-consent-body")),
+                        .child(if self.cloud.read(cx).syncs_open() { folio_i18n::tr!("meet-glue-consent-synced") } else { folio_i18n::tr!("meet-glue-consent-body") }),
                 ),
             );
         let mut problems: Vec<AnyElement> = Vec::new();

@@ -448,6 +448,11 @@ impl Cloud {
         self.open.as_ref()
     }
 
+    /// Whether what is written in the open notebook goes to other devices.
+    pub fn syncs_open(&self) -> bool {
+        self.open.as_ref().is_some_and(|o| o.cloud.is_some())
+    }
+
     /// «Sincronizar ahora» / «Reintentar».
     pub fn sync_now(&mut self, cx: &mut Context<Self>) {
         if let Some(e) = &self.engine {
@@ -532,7 +537,7 @@ impl Cloud {
 
     pub(crate) fn on_event(&mut self, ev: SyncEvent, cx: &mut Context<Self>) {
         match ev {
-            SyncEvent::Applied { .. } => {}
+            SyncEvent::Applied { .. } | SyncEvent::Attachments { .. } => {}
             SyncEvent::LinkRequested(r) => cx.emit(CloudEvent::LinkRequested(r)),
             SyncEvent::LinkEnded { link } => cx.emit(CloudEvent::LinkEnded(link)),
             SyncEvent::PasskeysChanged => cx.emit(CloudEvent::PasskeysChanged),

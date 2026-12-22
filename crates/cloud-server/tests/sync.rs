@@ -10,7 +10,7 @@ use folio_cloud_proto::wire::{self, ClientMsg, Reject, Role, ServerMsg};
 use folio_cloud_proto::{Kind, Uuid, seal};
 use folio_core::canvas::{CanvasData, Node, NodeType};
 use folio_core::database::{Database, Row};
-use folio_sync::Transport as _;
+use folio_sync::{SyncEvent, Transport as _};
 
 const T: Duration = Duration::from_secs(60);
 
@@ -123,6 +123,14 @@ async fn concurrent_and_offline_edits_converge() {
         assert_eq!(conflicts[0].block_id.as_deref(), Some("p2"));
         assert!(c.read(|s| s.check_crdt_consistency().unwrap()).is_empty());
     }
+    // Settled on one device, neither counts it any more.
+    let counted = |c: &Client| c.engine().status().borrow().conflicts;
+    wait_until(T, "both count the conflict", || counted(&a) == 1 && counted(&b) == 1).await;
+    a.edit(|s| {
+        let id = s.crdt_conflicts().unwrap()[0].id;
+        assert!(s.resolve_conflict(id, folio_store::Resolution::Keep).unwrap());
+    });
+    wait_until(T, "neither counts it", || counted(&a) == 0 && counted(&b) == 0).await;
     let cv = CanvasData::parse(&text_of(&a, &page, "cv")).unwrap();
     assert_eq!(cv.nodes.len(), 3);
     let db = Database::parse(&text_of(&b, &page, "db")).unwrap();
@@ -146,8 +154,14 @@ async fn reader_receives_but_cannot_push() {
     r.start(nb).await;
     let k = notebook_keys(&r, nb, 1).await;
     let keys = || k.clone();
-    a.edit(|s| s.insert_block(&page, None, None, &block("x", "paragraph", "for everyone")).unwrap());
+    let hash = a.edit(|s| {
+        s.insert_block(&page, None, None, &block("x", "paragraph", "for everyone")).unwrap();
+        let info = s.add_attachment_bytes(b"picture", Some("p.png"), Some("image/png")).unwrap();
+        s.insert_block(&page, Some("x"), None, &block("img", "image", &info.v1_relative_path())).unwrap();
+        info.hash
+    });
     converge(&[&a, &r], nb, T).await;
+    wait_until(T, "the attachment on the reader's device", || r.read(|s| s.attachment_info(&hash).unwrap().is_some())).await;
     assert_eq!(text_of(&r, &page, "x"), "for everyone");
     assert!(r.edit(|s| s.update_block_text(&page, "x", "mine").is_err()), "the reader's own store refuses");
 
@@ -193,6 +207,7 @@ async fn attachment_round_trips() {
             x as u8
         })
         .collect();
+    let mut events = b.engine.as_ref().unwrap().events();
     let hash = a.edit(|s| {
         let info = s.add_attachment_bytes(&content, Some("picture.png"), Some("image/png")).unwrap();
         let mut extra = serde_json::Map::new();
@@ -203,6 +218,9 @@ async fn attachment_round_trips() {
     converge(&[&a, &b], nb, T).await;
     wait_until(T, "the attachment on B", || b.read(|s| s.attachment_info(&hash).unwrap().is_some())).await;
     assert_eq!(b.read(|s| s.read_attachment(&hash).unwrap()), content);
+    // B's screens are told: the block came first and its picture was not there yet.
+    let told = async { while events.recv().await.expect("engine running") != (SyncEvent::Attachments { notebook: nb }) {} };
+    tokio::time::timeout(T, told).await.expect("the attachment's event");
     let info = b.read(|s| s.attachment_info(&hash).unwrap().unwrap());
     assert_eq!((info.original_name.as_deref(), info.mime.as_str()), (Some("picture.png"), "image/png"));
     // The server stores it padded and sealed: its size reveals only the 64 KiB tier.

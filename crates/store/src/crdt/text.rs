@@ -20,7 +20,7 @@
 //!   so two equal formulas side by side stay two.
 
 use folio_core::{Highlight, Marks, Span};
-use loro::{ExpandType, LoroText, LoroValue, StyleConfig, StyleConfigMap, TextDelta, UpdateOptions};
+use loro::{ExpandType, LoroText, LoroValue, StyleConfig, StyleConfigMap, TextDelta, UpdateOptions, UpdateTimeoutError};
 
 /// The character that stands for an inline formula in the CRDT text.
 pub(crate) const PLACEHOLDER: char = '\u{FFFC}';
@@ -202,13 +202,60 @@ impl Content {
     }
 }
 
-/// Make `t` say `want`, with the fewest changes: a character diff of the plain text (Loro's
-/// `update`), then, per mark key, `mark`/`unmark` over the ranges whose value differs. Math marks
+/// Changes with more characters than this on both sides together are given a time limit.
+const SMALL_CHANGE: usize = 8 * 1024;
+
+/// How long the search for the fewest changes may take in a bigger one, by characters and then by lines.
+const DIFF_MS: f64 = 100.;
+
+/// Make `t` say `want` changing as little of it as can be found quickly. Loro's `update` finds the fewest
+/// changes, but its cost grows with the square of how many there are: replacing 500 KB with one line took
+/// more than a minute. Past the limit, whole lines are compared instead of characters, and then
+/// everything between the common start and end is replaced. (A diff that ran out of time has made the
+/// changes it had found, each at its place, so the next one goes on from there.)
+pub(crate) fn update(t: &LoroText, want: &str) -> anyhow::Result<()> {
+    let failed = |e| anyhow::anyhow!("text update: {e:?}");
+    let have = t.to_string();
+    let (_, old, new) = changed(&have, want);
+    if old == 0 && new == 0 {
+        return Ok(());
+    }
+    if old == 0 || new == 0 || old + new <= SMALL_CHANGE {
+        return t.update(want, UpdateOptions::default()).map_err(failed);
+    }
+    let limit = || UpdateOptions { timeout_ms: Some(DIFF_MS), ..Default::default() };
+    match t.update(want, limit()) {
+        Err(UpdateTimeoutError::Timeout) => {}
+        r => return r.map_err(failed),
+    }
+    match t.update_by_line(want, limit()) {
+        Err(UpdateTimeoutError::Timeout) => {}
+        r => return r.map_err(failed),
+    }
+    let have = t.to_string();
+    let (start, old, new) = changed(&have, want);
+    if old > 0 {
+        t.delete(start, old)?;
+    }
+    if new > 0 {
+        t.insert(start, &want.chars().skip(start).take(new).collect::<String>())?;
+    }
+    Ok(())
+}
+
+/// Where two texts start to differ and how long the part that differs is in each, in characters.
+fn changed(a: &str, b: &str) -> (usize, usize, usize) {
+    let start: usize = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    let (na, nb) = (a.chars().count() - start, b.chars().count() - start);
+    let end = a.chars().rev().zip(b.chars().rev()).take(na.min(nb)).take_while(|(x, y)| x == y).count();
+    (start, na - end, nb - end)
+}
+
+/// Make `t` say `want`, with the fewest changes: a character diff of the plain text
+/// ([`update`]), then, per mark key, `mark`/`unmark` over the ranges whose value differs. Math marks
 /// go one character at a time (see the module comment).
 pub(crate) fn apply(t: &LoroText, want: &Content) -> anyhow::Result<()> {
-    if t.to_string() != want.plain {
-        t.update(&want.plain, UpdateOptions::default()).map_err(|e| anyhow::anyhow!("text update: {e:?}"))?;
-    }
+    update(t, &want.plain)?;
     let cur = Content::read(t);
     debug_assert_eq!(cur.plain, want.plain);
     let n = want.plain.chars().count();
@@ -287,6 +334,45 @@ mod tests {
         let (sa, sb) = (Content::read(&ta).to_block_text(true), Content::read(&tb).to_block_text(true));
         assert_eq!(sa, sb);
         assert_eq!(sa, "see the [woXYrd](https://x) here");
+    }
+
+    /// Replacing a very long text (or most of it) takes no more than a moment.
+    #[test]
+    fn a_long_text_changes_quickly() {
+        let words = |n: usize, mut x: u64| -> String {
+            (0..n)
+                .map(|i| {
+                    x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    if i % 60 == 59 { '\n' } else { char::from(b'a' + (x >> 40) as u8 % 26) }
+                })
+                .collect()
+        };
+        let long = words(500_000, 1);
+        let kept = format!("{}A new line.\n{}", &long[..60_000], &long[60_000..]).replacen(&long[300_000..300_020], "é", 1);
+        for want in ["short 😀 text".to_string(), words(400_000, 2), kept, "x\n".repeat(200_000), String::new()] {
+            let d = doc();
+            let t = d.get_text("t");
+            update(&t, &long).unwrap();
+            let start = std::time::Instant::now();
+            update(&t, &want).unwrap();
+            let took = start.elapsed();
+            assert!(t.to_string() == want, "{} characters", want.len());
+            assert!(took.as_secs() < 10, "{} characters took {took:?}", want.len());
+        }
+    }
+
+    #[test]
+    fn a_small_change_in_a_long_text_stays_small() {
+        let d = doc();
+        let t = d.get_text("t");
+        let long = "The quick brown fox jumps over the lazy dog.\n".repeat(5_000);
+        update(&t, &long).unwrap();
+        d.commit();
+        let before = d.oplog_vv();
+        update(&t, &format!("> {long}end").replacen("dog.\nThe", "cat.\nThe", 1)).unwrap();
+        d.commit();
+        let bytes = d.export(loro::ExportMode::updates(&before)).unwrap().len();
+        assert!(bytes < 1_000, "{bytes} bytes");
     }
 
     #[test]

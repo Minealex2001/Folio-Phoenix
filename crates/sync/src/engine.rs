@@ -333,6 +333,8 @@ pub enum SyncEvent {
     /// store. `pages`: pages whose rows changed (all pages after a snapshot); `tree`: the page tree
     /// changed (a page added, deleted, moved, renamed…; always after a snapshot).
     Applied { notebook: Uuid, pages: BTreeSet<String>, tree: bool },
+    /// Attachments the notebook was missing are now in its store. They often come after the blocks that show them.
+    Attachments { notebook: Uuid },
     /// A new device of the account asks for the keys: offer to show it a code
     /// ([`crate::Account::show_link_code`]). It may come again after a reconnection.
     LinkRequested(LinkRequest),
@@ -1216,6 +1218,17 @@ impl Nb {
 
     /// Fetch attachments the blocks point at and this device does not have.
     async fn download_attachments<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
+        let mut untold = 0;
+        let r = self.download_missing(ctx, &mut untold).await;
+        if untold > 0 {
+            ctx.emit(SyncEvent::Attachments { notebook: self.id });
+        }
+        r
+    }
+
+    /// `untold`: how many were stored since the last [`SyncEvent::Attachments`] (one a second while many come).
+    async fn download_missing<T: Transport>(&mut self, ctx: &Ctx<'_, T>, untold: &mut usize) -> Result<()> {
+        let mut told: Option<Instant> = None;
         let missing: Vec<String> = blocking(&self.store, |s| {
             let mut v = Vec::new();
             for h in s.sync_attachments_referenced()? {
@@ -1266,12 +1279,18 @@ impl Nb {
             let key = format!("{KV_BLOB_UP}{h}");
             blocking(&self.store, move |s| s.kv_set(&key, b"1")).await?;
             folio_log::debug("sync: attachment downloaded", &[("bytes", n.into())]);
+            *untold += 1;
+            if told.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                told = Some(Instant::now());
+                *untold = 0;
+                ctx.emit(SyncEvent::Attachments { notebook: self.id });
+            }
         }
         self.want_blobs = still;
         Ok(())
     }
 
-    /// Push the next batch if one is due.
+    /// Fetch the attachments missing here, and push the next batch if one is due.
     async fn maybe_push<T: Transport>(&mut self, ctx: &Ctx<'_, T>, tx: &mpsc::Sender<ClientMsg>, limits: &Limits) -> Result<()> {
         if !self.subscribed {
             return Ok(());
@@ -1292,12 +1311,16 @@ impl Nb {
             }
             return Ok(());
         }
-        if !self.may_write(ctx.account) {
-            return Ok(());
+        if self.conflicts > 0 {
+            // One settled here is no longer counted (what arrives is counted as it is applied).
+            self.conflicts = blocking(&self.store, |s| Ok(s.crdt_conflicts()?.len())).await?;
         }
+        let writes = self.may_write(ctx.account);
         if self.last_maint.is_none_or(|t| t.elapsed() >= ctx.cfg.maintenance_every) {
             self.last_maint = Some(Instant::now());
-            blocking(&self.store, |s| s.sync_build_missing()).await?;
+            if writes {
+                blocking(&self.store, |s| s.sync_build_missing()).await?;
+            }
             if self.want_blobs {
                 if let Err(e) = self.download_attachments(ctx).await {
                     if e.is::<Interrupted>() {
@@ -1306,6 +1329,10 @@ impl Nb {
                     folio_log::warn("sync: attachment download failed", &[("error", folio_log::err(&e))]);
                 }
             }
+        }
+        // A reader's device takes the attachments (above) and sends nothing.
+        if !writes {
+            return Ok(());
         }
         let sweep = self.sweep.is_some() || self.blob_retry.map_or(!self.swept, |t| Instant::now() >= t);
         if sweep {

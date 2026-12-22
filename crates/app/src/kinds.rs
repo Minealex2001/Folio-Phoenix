@@ -241,6 +241,7 @@ impl PageView {
     pub(crate) fn start_kind_loads(&mut self, reqs: Vec<(String, Source)>, cx: &mut Context<Self>) {
         for (url, src) in reqs {
             let writer = self.writer.clone();
+            let since = attach::Arrivals::now();
             cx.spawn(async move |this, cx| {
                 let u = url.clone();
                 let result = cx
@@ -269,6 +270,9 @@ impl PageView {
                         }
                     };
                     p.ext.k.files.borrow_mut().insert(u.clone(), st);
+                    if since.stale() {
+                        p.forget_missing(Some(&u));
+                    }
                     p.rows_dirty = true;
                     for i in 0..p.doc.blocks.len() {
                         if p.doc.blocks[i].extra.get("url").and_then(Value::as_str).map(str::trim) == Some(u.as_str()) {

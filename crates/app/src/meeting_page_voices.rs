@@ -401,6 +401,7 @@ impl MeetingPage {
                 .tooltip(match (sample.is_some(), has_audio) {
                     (false, _) => folio_i18n::tr!("meet-page-voices-tip-nosample"),
                     (true, false) if self.meeting.as_ref().is_some_and(|m| m.audio.is_none()) => folio_i18n::tr!("meet-page-voices-tip-deleted"),
+                    (true, false) if self.audio == super::AudioState::Elsewhere => folio_i18n::tr!("meet-page-audio-elsewhere"),
                     (true, false) if matches!(self.audio, super::AudioState::Error(_)) => folio_i18n::tr!("meet-page-voices-tip-error"),
                     (true, false) => folio_i18n::tr!("meet-page-voices-tip-loading"),
                     _ if playing => folio_i18n::tr!("meet-page-voices-tip-stop"),

@@ -169,6 +169,8 @@ pub struct PageExt {
     pub menu: Option<BlockMenu>,
     pub menu_presence: Presence,
     pub images: RefCell<HashMap<String, ImgState>>,
+    /// The attachments that came from other devices, seen so far.
+    pub arrivals: attach::Arrivals,
     pub pending_images: RefCell<Vec<(String, Source)>>,
     pub slash: Option<SlashState>,
     pub slash_presence: Presence,
@@ -217,6 +219,7 @@ impl PageExt {
             menu: None,
             menu_presence: Presence::new(false),
             images: RefCell::new(HashMap::new()),
+            arrivals: attach::Arrivals::now(),
             pending_images: RefCell::new(Vec::new()),
             slash: None,
             slash_presence: Presence::new(false),
@@ -757,6 +760,7 @@ impl PageView {
         for (key, src) in reqs {
             let writer = self.writer.clone();
             let cache = self.ext.cache_dir.clone();
+            let since = attach::Arrivals::now();
             cx.spawn(async move |this, cx| {
                 let k = key.clone();
                 let result = cx
@@ -768,10 +772,24 @@ impl PageView {
                         .map_err(|e| format!("{e:#}"))
                     })
                     .await;
-                this.update(cx, |p, cx| p.image_loaded(k, result, cx)).ok();
+                this.update(cx, |p, cx| {
+                    p.image_loaded(k.clone(), result, cx);
+                    if since.stale() {
+                        p.forget_missing(Some(&k));
+                    }
+                })
+                .ok();
             })
             .detach();
         }
+    }
+
+    /// Forget the attachments not found (all, or only `key`): the next frame looks for them again.
+    pub(crate) fn forget_missing(&mut self, key: Option<&str>) {
+        let other = |k: &str| key.is_some_and(|key| key != k) || attach::is_http_url(k);
+        self.ext.images.borrow_mut().retain(|k, st| other(k) || !matches!(st, ImgState::Broken(_)));
+        self.ext.k.files.borrow_mut().retain(|k, st| other(k) || !matches!(st, crate::kinds::FileState::Missing));
+        self.rows_dirty = true;
     }
 
     pub(crate) fn image_loaded(&mut self, key: String, result: Result<Loaded, String>, cx: &mut Context<Self>) {

@@ -2154,6 +2154,9 @@ impl Render for PageView {
             });
         }
 
+        if self.ext.arrivals.news() {
+            self.forget_missing(None);
+        }
         if (self.rows_dirty || self.ext.k.boards_dirty) && matches!(self.state, PageState::Ready) {
             self.refresh_boards(window, cx);
             self.refresh_drives(window, cx);

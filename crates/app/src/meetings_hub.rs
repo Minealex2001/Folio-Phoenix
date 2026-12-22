@@ -157,6 +157,8 @@ pub struct MeetingsHub {
     search: Entity<TextField>,
     limit: usize,
     live: Option<LiveInfo>,
+    /// The notebook goes to other devices: its meetings do not «stay here».
+    synced: bool,
     /// Whether an audio engine exists (the "Transcribir un audio" button needs one).
     engine_ready: bool,
     clock: Clock,
@@ -201,6 +203,7 @@ impl MeetingsHub {
             search,
             limit: PAGE_SIZE,
             live: None,
+            synced: false,
             engine_ready: false,
             clock: Clock::now(),
             menu_kind: "",
@@ -223,8 +226,9 @@ impl MeetingsHub {
         cx.notify();
     }
 
-    pub fn set_entries(&mut self, entries: Vec<Entry>, clock: Clock, cx: &mut Context<Self>) {
+    pub fn set_entries(&mut self, entries: Vec<Entry>, synced: bool, clock: Clock, cx: &mut Context<Self>) {
         self.entries = entries;
+        self.synced = synced;
         self.clock = clock;
         self.loaded = true;
         self.rebuild();
@@ -768,7 +772,10 @@ impl Render for MeetingsHub {
             if total_ms > 0 {
                 s += &format!(" · {}", folio_i18n::tr!("meet-hub-recorded", length = length_label(total_ms)));
             }
-            s + &format!(" · {}", folio_i18n::tr!("meet-hub-stays-local"))
+            if !self.synced {
+                s += &format!(" · {}", folio_i18n::tr!("meet-hub-stays-local"));
+            }
+            s
         };
         let f = self.filter.clone();
         let chips = div()

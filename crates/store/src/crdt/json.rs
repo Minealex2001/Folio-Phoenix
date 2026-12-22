@@ -29,7 +29,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow};
-use loro::{Container, ContainerTrait, LoroMap, LoroMovableList, LoroText, LoroValue, UpdateOptions, ValueOrContainer};
+use loro::{Container, ContainerTrait, LoroMap, LoroMovableList, LoroText, LoroValue, ValueOrContainer};
 use serde_json::{Map, Value};
 
 use super::io;
@@ -480,11 +480,7 @@ fn sync_slot(slot: &Slot, v: &Value, old: Option<&Value>, cx: &mut Sync, path: &
             let is_text_now = matches!(cur, Some(ValueOrContainer::Container(Container::Text(_))));
             if is_text_now || cx.is_text(&path.pat) {
                 match cur {
-                    Some(ValueOrContainer::Container(Container::Text(t))) => {
-                        if t.to_string() != *s {
-                            t.update(s, UpdateOptions::default()).map_err(|e| anyhow!("text update: {e:?}"))?;
-                        }
-                    }
+                    Some(ValueOrContainer::Container(Container::Text(t))) => super::text::update(&t, s)?,
                     _ => {
                         let t = slot.put_container(LoroText::new())?;
                         if !s.is_empty() {

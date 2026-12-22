@@ -129,7 +129,11 @@ fn fake_vector(who: char, noise: f32, salt: u64) -> Vec<f32> {
         v
     };
     let base = rand_vec(who as u64 + 1);
-    let n = rand_vec(salt.wrapping_add(7_919));
+    let mut n = rand_vec(salt.wrapping_add(7_919));
+    // Only what is unlike the voice, so that `noise` alone says how alike two meetings sound, whatever the salt.
+    let along: f32 = base.iter().zip(&n).map(|(a, b)| a * b).sum();
+    n.iter_mut().zip(&base).for_each(|(n, b)| *n -= along * b);
+    folio_meeting::voices::normalise(&mut n);
     let mut v: Vec<f32> = base.iter().zip(&n).map(|(a, b)| a + noise * b).collect();
     folio_meeting::voices::normalise(&mut v);
     v

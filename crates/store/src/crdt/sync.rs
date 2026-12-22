@@ -30,6 +30,7 @@ use std::collections::HashSet;
 use anyhow::{Context, Result, bail};
 use loro::{ExportMode, ID, IdSpan, LoroDoc, VersionVector};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde_json::Value;
 
 use super::remote::{envelope, ext_ids};
 use crate::Store;
@@ -69,6 +70,49 @@ pub struct OutboxBatch {
     /// Only a part of entry `upto_seq`, with more to come: after the ack, pass this to
     /// [`Store::sync_outbox_part_acked`] instead of calling [`Store::sync_outbox_acked`].
     pub part: Option<Vec<u8>>,
+}
+
+/// How a block points at an attachment: this and its hash ([`crate::attachment_hash_from_path`]).
+const ATTACHMENTS: &str = "attachments/";
+
+/// The kind of a meeting's block.
+const MEETING: &str = "meeting_note";
+
+/// The attachments `text` points at: the whole of it, links in Markdown, or anywhere in the JSON of a
+/// block that holds others (columns, databases, canvases…).
+fn mentioned_in_text(text: &str, recordings: bool, out: &mut HashSet<String>) {
+    if !text.contains(ATTACHMENTS) {
+        return;
+    }
+    if text.trim_start().starts_with(['{', '[']) {
+        if let Ok(v @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str::<Value>(text) {
+            return mentioned_in(&v, recordings, out);
+        }
+    }
+    for (i, _) in text.match_indices(ATTACHMENTS) {
+        // `https://…/attachments/…` is someone else's.
+        if text[..i].ends_with(|c: char| c == '/' || c.is_alphanumeric()) {
+            continue;
+        }
+        let rest = &text.as_bytes()[i + ATTACHMENTS.len()..];
+        let n = rest.iter().take_while(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')).count();
+        if n == 64 {
+            out.insert(text[i + ATTACHMENTS.len()..][..n].to_string());
+        }
+    }
+}
+
+/// [`mentioned_in_text`] in every string of `v`; not the recording of a meeting in it unless `recordings`.
+fn mentioned_in(v: &Value, recordings: bool, out: &mut HashSet<String>) {
+    match v {
+        Value::String(s) => mentioned_in_text(s, recordings, out),
+        Value::Array(a) => a.iter().for_each(|x| mentioned_in(x, recordings, out)),
+        Value::Object(m) => {
+            let meeting = !recordings && m.get("type").and_then(Value::as_str) == Some(MEETING);
+            m.iter().filter(|(k, _)| !(meeting && *k == "url")).for_each(|(_, x)| mentioned_in(x, recordings, out));
+        }
+        _ => {}
+    }
 }
 
 /// The operations of `doc` from `from` to `to`, cut into runs of one author, in an order where each
@@ -414,43 +458,28 @@ impl Store {
         Ok(false)
     }
 
-    /// Hashes of the attachments the notebook's blocks and pages point at (`attachments/<sha256>…`
-    /// in a block's text or in any string of a block's or page's `extra`) that its devices share: this one
-    /// sends those it has and asks for those it lacks. A meeting's recording (`url` of a `meeting_note`; a
+    /// Hashes of the attachments the notebook's blocks and pages point at (`attachments/<sha256>…` anywhere
+    /// in a block's text, also inside the blocks, rows or cards its JSON holds, or in any string of a
+    /// block's or page's `extra`) that its devices share: this one sends those it has and asks for those it
+    /// lacks. A meeting's recording (`url` of a `meeting_note`, on the page or inside another block; a
     /// trimmed one replaces it there) is not among them ([`Store::sync_meeting_audio`]) unless
     /// another block uses it too.
     pub fn sync_attachments_referenced(&self) -> Result<Vec<String>> {
         self.require(Action::Read)?;
-        fn walk(v: &serde_json::Value, out: &mut HashSet<String>) {
-            match v {
-                serde_json::Value::String(s) => {
-                    if let Some(h) = crate::attachment_hash_from_path(s) {
-                        out.insert(h);
-                    }
-                }
-                serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
-                serde_json::Value::Object(m) => m.values().for_each(|x| walk(x, out)),
-                _ => {}
-            }
-        }
-        let mut out = HashSet::new();
         let recordings = self.sync_meeting_audio()?;
+        let mut out = HashSet::new();
         let mut st = self.conn.prepare("SELECT text, extra, kind FROM blocks UNION ALL SELECT '', extra, '' FROM pages")?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
-            let text: String = r.get(0)?;
-            if let Some(h) = crate::attachment_hash_from_path(&text) {
-                out.insert(h);
-            }
-            if let Some(extra) = r.get::<_, Option<String>>(1)? {
-                if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&extra) {
-                    if !recordings && r.get::<_, String>(2)? == "meeting_note" {
-                        if let Some(m) = v.as_object_mut() {
-                            m.remove("url");
-                        }
+            mentioned_in_text(r.get_ref(0)?.as_str()?, recordings, &mut out);
+            let Some(extra) = r.get_ref(1)?.as_str_or_null()?.filter(|e| e.contains(ATTACHMENTS)) else { continue };
+            if let Ok(mut v) = serde_json::from_str::<Value>(extra) {
+                if !recordings && r.get_ref(2)?.as_str()? == MEETING {
+                    if let Some(m) = v.as_object_mut() {
+                        m.remove("url");
                     }
-                    walk(&v, &mut out);
                 }
+                mentioned_in(&v, recordings, &mut out);
             }
         }
         let mut v: Vec<String> = out.into_iter().collect();
@@ -818,6 +847,30 @@ mod tests {
         let mut both = vec![audio.hash, image.hash];
         both.sort();
         assert_eq!(a.sync_attachments_referenced().unwrap(), both);
+    }
+
+    /// Blocks inside a block (columns), rows of a database: their attachments go too, a meeting's recording does not.
+    #[test]
+    fn attachments_inside_a_block_are_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = store(&dir, "a", crate::LOCAL_MEMBER);
+        let page = a.create_page(None, "P").unwrap().id;
+        let mut add = |name: &str| a.add_attachment_bytes(name.as_bytes(), Some(name), None).unwrap();
+        let (image, audio, file, deep, link) = (add("i.png"), add("m.wav"), add("f.pdf"), add("d.png"), add("l.png"));
+        let inner = serde_json::json!({ "columns": [{ "blocks": [{ "id": "d", "type": "image", "text": deep.v1_relative_path() }] }] }).to_string();
+        let columns = serde_json::json!({ "columns": [{ "blocks": [
+            { "id": "i", "type": "image", "text": image.v1_relative_path() },
+            { "id": "m", "type": "meeting_note", "text": "Speaker 1: hello", "url": audio.v1_relative_path() },
+            { "id": "c", "type": "column_list", "text": inner },
+        ] }] });
+        let rows = serde_json::json!({ "rows": [{ "values": { "p": [format!("[f.pdf]({})", file.v1_relative_path())] } }] });
+        let foreign = format!("![x]({}) https://example.test/attachments/{}.png", link.v1_relative_path(), "0".repeat(64));
+        for (id, kind, text) in [("cl", "column_list", columns.to_string()), ("db", "database", rows.to_string()), ("md", "paragraph", foreign)] {
+            a.insert_block(&page, None, None, &Block { id: id.into(), kind: kind.into(), text, depth: 0, checked: None, extra: Default::default() }).unwrap();
+        }
+        let mut want = vec![image.hash, file.hash, deep.hash, link.hash];
+        want.sort();
+        assert_eq!(a.sync_attachments_referenced().unwrap(), want);
     }
 
     #[test]

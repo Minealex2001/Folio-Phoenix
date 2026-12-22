@@ -208,6 +208,8 @@ pub struct DriveView {
     pub(crate) props_epoch: usize,
     /// Whether each address is in the notebook (`false`: shown as missing).
     pub(crate) present: HashMap<String, bool>,
+    /// The attachments that came from other devices, seen so far.
+    arrivals: attach::Arrivals,
     pub(crate) checking: bool,
     /// The selection rectangle being drawn, and where each item was drawn (window coordinates).
     pub(crate) lasso: Option<Lasso>,
@@ -290,6 +292,7 @@ impl DriveView {
             props: None,
             props_epoch: 0,
             present: HashMap::new(),
+            arrivals: attach::Arrivals::now(),
             checking: false,
             lasso: None,
             item_bounds: Default::default(),
@@ -840,6 +843,7 @@ impl DriveView {
         }
         let writer = self.host.writer.clone();
         self.checking = true;
+        let since = attach::Arrivals::now();
         cx.spawn(async move |this, cx| {
             let found: Vec<(String, bool)> = cx
                 .background_spawn(async move {
@@ -865,7 +869,7 @@ impl DriveView {
                 .await;
             this.update(cx, |t, cx| {
                 t.checking = false;
-                t.present.extend(found);
+                t.present.extend(found.into_iter().filter(|(_, ok)| *ok || !since.stale()));
                 cx.notify();
             })
             .ok();
@@ -2084,6 +2088,10 @@ impl DriveView {
 impl Render for DriveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
+        if self.arrivals.news() {
+            self.present.retain(|_, ok| *ok);
+            self.thumbs.retain(|_, t| !matches!(t, Thumb::None));
+        }
         let clock = Clock::now();
         let (rows, searching) = self.rows(&clock);
         let wanted: Vec<String> = match self.data.as_ref().map(|d| d.view) {

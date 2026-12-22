@@ -7,6 +7,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
@@ -15,6 +16,43 @@ use gpui::ImageFormat;
 
 use crate::image::{self, MAX_BYTES, Source};
 use crate::writer::WriterHandle;
+
+/// How many times attachments came from another device since Folio started.
+static ARRIVALS: AtomicU64 = AtomicU64::new(0);
+
+/// Attachments of the open notebook came from another device. What a view could not find may be here now: the
+/// views notice in their next frame ([`Arrivals::news`]), so the caller repaints.
+pub fn arrived() {
+    ARRIVALS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// What a view has seen of [`arrived`]. A block often arrives before its file, so a view that keeps «not found»
+/// must forget it when [`Arrivals::news`] says so.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Arrivals(u64);
+
+impl Default for Arrivals {
+    fn default() -> Self {
+        Self::now()
+    }
+}
+
+impl Arrivals {
+    pub fn now() -> Self {
+        Self(ARRIVALS.load(Ordering::Relaxed))
+    }
+
+    /// Whether attachments came since the last time (once per arrival).
+    pub fn news(&mut self) -> bool {
+        let now = Self::now();
+        std::mem::replace(self, now) != now
+    }
+
+    /// Whether attachments came since this was taken: a failure found meanwhile may no longer be one.
+    pub fn stale(self) -> bool {
+        self != Self::now()
+    }
+}
 
 /// How long a background caller waits for the writer thread.
 const WAIT: Duration = Duration::from_secs(60);
@@ -391,6 +429,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::create(&dir.path().join("n.db"), StoreOptions::default()).unwrap();
         (dir, s)
+    }
+
+    #[test]
+    fn arrivals_are_noticed_once() {
+        let mut seen = Arrivals::now();
+        let since = seen;
+        arrived();
+        assert!(since.stale());
+        assert!(seen.news());
+        assert!(!seen.news());
     }
 
     #[test]

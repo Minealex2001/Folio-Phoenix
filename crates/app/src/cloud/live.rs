@@ -28,6 +28,8 @@ pub(super) fn store_opts() -> StoreOptions {
 pub struct Pending {
     pub pages: BTreeSet<String>,
     pub tree: bool,
+    /// Attachments arrived.
+    pub files: bool,
     /// Events were lost (a slow window): read everything again.
     pub all: bool,
 }
@@ -41,12 +43,16 @@ impl Pending {
                 self.tree |= tree;
                 None
             }
+            SyncEvent::Attachments { .. } => {
+                self.files = true;
+                None
+            }
             ev => Some(ev),
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.pages.is_empty() && !self.tree && !self.all
+        self.pages.is_empty() && !self.tree && !self.files && !self.all
     }
 }
 
@@ -70,6 +76,14 @@ impl FolioApp {
     pub(super) fn cloud_apply(&mut self, p: Pending, cx: &mut Context<Self>) {
         if self.db.is_none() {
             return;
+        }
+        if p.files || p.all {
+            // The views that could not find a file look again.
+            crate::attach::arrived();
+            cx.refresh_windows();
+            if !p.tree && !p.all && p.pages.is_empty() {
+                return;
+            }
         }
         crate::diag::debug("sync: remote changes shown", &[("pages", p.pages.len().into()), ("tree", p.tree.into()), ("all", p.all.into())]);
         self.screens_dirty(cx);
@@ -115,7 +129,7 @@ impl FolioApp {
                     Ok(Ok((r, mine))) => {
                         let _ = std::fs::create_dir_all(dir.join("out"));
                         let _ = std::fs::write(dir.join("out").join("app.tmp"), mine).and_then(|()| std::fs::rename(dir.join("out").join("app.tmp"), dir.join("out").join("app.bin")));
-                        let p = Pending { pages: r.pages, tree: r.tree, all: false };
+                        let p = Pending { pages: r.pages, tree: r.tree, files: false, all: false };
                         this.update(cx, |app, cx| app.cloud_apply(p, cx)).ok();
                     }
                     Ok(Err(e)) => crate::diag::error("sync: test changes refused", &[("error", crate::diag::text(&e))]),
@@ -181,6 +195,9 @@ mod tests {
         assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["b".to_string()]), tree: true }).is_none());
         assert_eq!(p.pages.len(), 2);
         assert!(p.tree && !p.all && !p.is_empty());
+        assert!(!p.files);
+        assert!(p.add(SyncEvent::Attachments { notebook: nb }).is_none());
+        assert!(p.files);
         assert_eq!(p.add(SyncEvent::PasskeysChanged), Some(SyncEvent::PasskeysChanged));
     }
 }

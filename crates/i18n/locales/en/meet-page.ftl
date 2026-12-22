@@ -103,6 +103,7 @@ meet-page-notes = Notes
 meet-page-audio-removed = This meeting's audio was deleted; the transcript is kept.
 meet-page-audio-none = This meeting doesn't keep its audio.
 meet-page-audio-loading = Loading the audio…
+meet-page-audio-elsewhere = The audio is on the device that recorded it.
 meet-page-audio-unavailable = The audio is not available.
 meet-page-unmute = Unmute
 meet-page-mute = Mute

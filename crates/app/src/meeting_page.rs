@@ -245,6 +245,14 @@ pub enum AudioState {
     None,
     Loading,
     Ready,
+    /// The notebook came from Folio Cloud without the recording: it is on the device that made it.
+    Elsewhere,
+    Error(String),
+}
+
+/// Why a meeting's audio cannot be played.
+pub enum NoAudio {
+    Elsewhere,
     Error(String),
 }
 
@@ -380,6 +388,11 @@ impl MeetingPage {
             voice_play: None,
             _subs: vec![s1, s2, s3, s4, s5, s6, s7, s8],
         }
+    }
+
+    /// The meeting keeps its audio, and it is not on another device.
+    fn audio_here(&self) -> bool {
+        self.audio != AudioState::Elsewhere && self.meeting.as_ref().is_some_and(|m| m.audio.is_some())
     }
 
     pub fn page_id(&self) -> &str {
@@ -566,7 +579,7 @@ impl MeetingPage {
     }
 
     /// The audio of `page_id`: the player (it streams from a file), or why it cannot be played.
-    pub fn set_audio(&mut self, page_id: &str, r: Result<Player, String>, cx: &mut Context<Self>) {
+    pub fn set_audio(&mut self, page_id: &str, r: Result<Player, NoAudio>, cx: &mut Context<Self>) {
         if self.page_id != page_id {
             return;
         }
@@ -578,7 +591,10 @@ impl MeetingPage {
             }
             Err(e) => {
                 self.player = None;
-                self.audio = AudioState::Error(e);
+                self.audio = match e {
+                    NoAudio::Elsewhere => AudioState::Elsewhere,
+                    NoAudio::Error(e) => AudioState::Error(e),
+                };
             }
         }
         cx.notify();
@@ -1718,7 +1734,7 @@ impl MeetingPage {
         if let Some(d) = m.and_then(|m| m.duration_ms) {
             sub.push(length_label(d));
         }
-        if m.and_then(|m| m.audio.as_ref()).is_some() {
+        if self.audio_here() {
             sub.push(folio_i18n::tr_static!("meet-page-audio-saved").into());
         }
         let speakers = m.map(|m| m.speakers()).unwrap_or_default();
@@ -1771,7 +1787,7 @@ impl MeetingPage {
                     cx.emit(MeetingEvent::CopyText(md3.clone()));
                     this.notify_text(folio_i18n::tr_static!("meet-page-md-copied"), cx);
                 }, cx))
-                .children(self.meeting.as_ref().is_some_and(|m| m.audio.is_some()).then(|| {
+                .children(self.audio_here().then(|| {
                     let title = self.title();
                     self.menu_item(t, "exp-audio".into(), folio_i18n::tr_static!("meet-page-export-audio"), Some(IconName::Download), move |this, cx| {
                         this.pop = Pop::None;
@@ -1848,7 +1864,7 @@ impl MeetingPage {
 
     /// «⋯»: rename, delete the audio, delete the meeting.
     fn more_menu(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let has_audio = self.meeting.as_ref().is_some_and(|m| m.audio.is_some());
+        let has_audio = self.audio_here();
         div()
             .relative()
             .child(IconButton::new("meeting-more", IconName::Ellipsis).sm().tooltip(folio_i18n::tr_static!("meet-page-more")).on_click(cx.listener(|this, _, _, cx| {
@@ -2493,6 +2509,7 @@ impl MeetingPage {
             _ if !has_audio => Some(if self.meeting.as_ref().is_some_and(|m| m.audio_removed_at_ms.is_some()) { folio_i18n::tr_static!("meet-page-audio-removed").into() } else { folio_i18n::tr_static!("meet-page-audio-none").into() }),
             AudioState::Loading => Some(folio_i18n::tr_static!("meet-page-audio-loading").into()),
             AudioState::Error(e) => Some(folio_i18n::tr!("meet-page-play-error", e = e.as_str())),
+            AudioState::Elsewhere => Some(folio_i18n::tr_static!("meet-page-audio-elsewhere").into()),
             AudioState::None => Some(folio_i18n::tr_static!("meet-page-audio-unavailable").into()),
             AudioState::Ready => None,
         };
@@ -2560,13 +2577,16 @@ impl MeetingPage {
             })));
         let speed = p.map(|p| p.speed()).unwrap_or(1.);
         let speed_label = format!("{}×", folio_i18n::decimal(speed as f64, 2).trim_end_matches('0').trim_end_matches(['.', ',']).to_string());
+        // Quill's button is over the end of the bar.
+        let quill = crate::quill::inline_view::hub(cx).map_or(0., |h| h.read(cx).look.button_width());
         let bar = div()
             .w_full()
             .flex_none()
             .flex()
             .items_center()
             .gap(t.space_4)
-            .px(t.space_6)
+            .pl(t.space_6)
+            .pr(t.space_6.max(px(if quill > 0. { quill + 14. } else { 0. })))
             .py(t.space_2_5)
             .border_t_1()
             .border_color(t.border_subtle)
@@ -2575,7 +2595,11 @@ impl MeetingPage {
             .child(IconButton::new("pb-play", if playing { IconName::Pause } else { IconName::Play }).filled().tooltip(if playing { folio_i18n::tr_static!("meet-page-pause") } else { folio_i18n::tr_static!("meet-page-play") }).disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))))
             .child(IconButton::new("pb-next", IconName::SkipForward).tooltip(folio_i18n::tr_static!("meet-page-fwd-15")).disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.skip(15_000, cx))))
             .child(div().font_family(t.mono.clone()).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if dur > 0 { format!("{} / {}", fmt_clock(pos), fmt_clock(dur)) } else { "--:-- / --:--".into() })))
-            .child(track)
+            .child(match note {
+                // Nothing to play: why, where the bar would be.
+                Some(n) => div().flex_1().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(n)).into_any_element(),
+                None => track.into_any_element(),
+            })
             .child(Button::new("pb-speed", SharedString::from(speed_label)).ghost().sm().disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.cycle_speed(cx))))
             .child({
                 let on = crate::meeting_prefs::get(cx).skip_silence;
@@ -2609,8 +2633,7 @@ impl MeetingPage {
                         .with_animation("skip-note", gpui::Animation::new(t.motion_base).with_easing(gpui::ease_out_quint()), move |d, v| if still { d } else { d.opacity(v) })
                 }))
             })
-            .child(volume)
-            .children(note.map(|n| div().max_w(px(320.)).min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(n))));
+            .child(volume);
         let Some((a, b)) = self.trim.filter(|_| ready) else { return bar.into_any_element() };
         let keep = b - a;
         let whole = a <= 0 && b >= dur;

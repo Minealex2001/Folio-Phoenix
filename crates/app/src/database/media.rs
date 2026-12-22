@@ -35,6 +35,8 @@ pub struct DbHost {
 #[derive(Default)]
 pub struct Media {
     pub images: HashMap<String, ImgState>,
+    /// The attachments that came from other devices, seen so far.
+    pub arrivals: attach::Arrivals,
     /// Remote pictures the user asked for in this session (&tr!("editor-db-ui-load-image")).
     pub remote_allowed: HashSet<String>,
     /// Files being stored (the "Archivos" chooser shows it).
@@ -142,6 +144,9 @@ impl DatabaseView {
         if src == Source::Empty {
             return None;
         }
+        if self.media.arrivals.news() {
+            self.media.images.retain(|k, s| attach::is_http_url(k) || !matches!(s, ImgState::Broken(_)));
+        }
         if let Some(st) = self.media.images.get(addr) {
             return Some(st.clone());
         }
@@ -151,6 +156,7 @@ impl DatabaseView {
             return Some(ImgState::RemoteOff);
         }
         self.media.images.insert(addr.to_string(), ImgState::Loading);
+        let since = attach::Arrivals::now();
         let (writer, cache, key) = (self.host.writer.clone(), self.host.cache_dir.clone(), addr.to_string());
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -170,7 +176,11 @@ impl DatabaseView {
                         ImgState::Broken(folio_i18n::tr_static!("editor-db-ui-couldnt-load-the-image").into())
                     }
                 };
-                v.media.images.insert(key, st);
+                if matches!(st, ImgState::Broken(_)) && !attach::is_http_url(&key) && since.stale() {
+                    v.media.images.remove(&key);
+                } else {
+                    v.media.images.insert(key, st);
+                }
                 cx.notify();
             })
             .ok();

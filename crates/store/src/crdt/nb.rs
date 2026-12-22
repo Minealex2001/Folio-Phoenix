@@ -131,9 +131,7 @@ fn write_extra(m: &LoroMap, extra: &Map<String, Value>, fresh: bool, peer: u64) 
                 }
                 // The same text on every device that starts it.
                 let t = m.ensure_mergeable_text(&tk)?;
-                if t.to_string() != s {
-                    t.update(&s, loro::UpdateOptions::default()).map_err(|e| anyhow::anyhow!("text update: {e:?}"))?;
-                }
+                super::text::update(&t, &s)?;
             }
             v => {
                 if m.get(&tk).is_some() {

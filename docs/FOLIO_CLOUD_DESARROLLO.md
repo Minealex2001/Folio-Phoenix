@@ -227,7 +227,7 @@ otra carpeta, entra como segundo dispositivo.
 
 - Escribir a la vez en el mismo bloque funciona desde el 2026-12-22: los cambios de fuera entran en el editor abierto sin
   recargar la página, y cada cursor se queda en su sitio (probado con dos ventanas).
-- macOS y Linux: «solo compila» (el código no tiene nada propio de Windows, pero no se ha probado en ellos).
+- Linux: probado con dos ventanas bajo Xvfb. macOS: sin probar.
 
 ## Los diálogos de cuenta (C3c)
 
@@ -257,20 +257,28 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 
 ## Por dónde va (2026-12-22)
 
-Todo está en la rama `claude/backend-plan-review-9d8108` (borrador de PR #78, no se fusiona). La C3c está escrita y revisada. Para cerrarla
-falta, en este orden:
+La C3c está escrita, revisada y probada en Linux (Xvfb, dos ventanas). Para cerrarla solo falta la CI en Windows, macOS y Linux.
 
-1. **Fallos vistos y sin corregir** (encontrados leyendo el código):
-   - Un adjunto dentro del texto JSON de un bloque (una imagen en unas columnas) no se sincroniza: `Store::sync_attachments_referenced`
-     (`crates/store/src/crdt/sync.rs`) solo mira el texto entero y `extra`. Una reunión dentro de columnas tampoco debe subir su audio.
-   - Quien solo lee no descarga adjuntos: `maybe_push` (`crates/sync/src/engine.rs`) sale antes de llegar a la descarga.
-   - Cambiar un bloque de 500 KB por un texto corto tardó 86 s (`update_block_text`; probablemente, la comparación de textos).
-   - En un equipo sin el audio, la reunión enseña un error técnico (`meet-page-play-error`). Propuesta: «El audio está en el equipo donde se grabó».
-2. **`cargo test --workspace`** con todo junto: los arreglos de la cuenta y los del motor pasaron sus pruebas por separado.
-3. **Probar en la app con dos ventanas**, en un solo arranque. Ya se vio (antes de los últimos arreglos): crear la cuenta, entrar en otro equipo,
-   escribir a la vez en la misma línea, cortar y volver, y borrar contra editar. Falta: «este equipo» en un conflicto, dos valores distintos,
-   quitar un equipo, desvincular y volver a publicar, y borrar una libreta de la nube. En Linux, con Xvfb; en Windows, con `tools/ui-test`.
-4. **CI en los tres sistemas** y actualizar el título y el texto del PR.
+Último repaso (2026-12-22):
+
+- **Adjuntos dentro de un bloque** (una imagen en unas columnas, los ficheros de una base de datos): ya se sincronizan. La
+  grabación de una reunión metida en otro bloque tampoco sale del equipo.
+- **Quien solo lee** descarga también los adjuntos.
+- **Cambiar un texto muy largo**: buscar los cambios mínimos tiene un límite de tiempo (`crdt/text.rs`, `update`); pasado, se
+  comparan líneas y, si tampoco, se sustituye el tramo distinto. Antes, 500 KB por un texto corto tardaban 86 s.
+- **Reunión en un equipo sin su audio**: «El audio está en el equipo donde se grabó», sin recortar, exportar ni borrar el audio.
+- **Borrado automático del audio** (por días o «Al resumir»): solo actúa el equipo que tiene la grabación. Antes, otro equipo
+  sin ella podía quitársela al que la guardaba.
+- **Ficheros que llegan después de su bloque**: imágenes, tarjetas de archivo, Drive y bases de datos se quedaban en «No se encuentra»
+  hasta reiniciar. El motor avisa (`SyncEvent::Attachments`) y las vistas vuelven a mirar (`attach::Arrivals`).
+- **«1 conflicto»** se quedaba en la barra de estado después de resolverlo en ese mismo equipo.
+- En una libreta sincronizada, Reuniones ya no dice que todo se queda en este equipo, y el aviso al grabar dice que la
+  transcripción se sincroniza.
+
+Visto en la app con dos ventanas: subir y añadir una libreta, escribir en vivo, dos valores distintos y «este equipo» en un
+conflicto, desvincular y volver a publicar, borrar una libreta de la nube (el otro equipo conserva su copia y lo dice), quitar
+un equipo («Sesión terminada»; lo que escribe ya no sale) y una reunión simulada vista desde el otro equipo. Sin ver en la app:
+una imagen dentro de unas columnas, y un miembro que solo lee (los dos, con pruebas automáticas).
 
 Después, la C3d, empezando por el panel (maqueta aprobada en `crates/ui/mockup/admin/`); la imagen de Docker, al final. Qué va en cada fase:
 `docs/PLAN_FOLIO_CLOUD.md`, 10.1. Solo en Windows y con el dueño: Windows Hello.
