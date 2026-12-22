@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::account::{self as acct, Purpose, SlotKind};
-use folio_cloud_proto::api::{AccountSpace, DeviceRevoked, Devices, JoinSize, MemberChallenge, MemberProof, Notebooks, OpaqueScope, PutName, PutSlots, Slot};
+use folio_cloud_proto::api::{AccountSpace, Devices, JoinSize, MemberChallenge, MemberProof, Notebooks, OpaqueScope, PutAccountSlots, PutName, Slot};
 use folio_cloud_proto::crypto::X25519Pair;
 use folio_cloud_proto::recovery::RecoveryKey;
 use folio_cloud_proto::roster;
@@ -19,7 +19,7 @@ use folio_store::{Store, StoreOptions};
 use crate::account::{Account, AccountError, Unlock, linked_notebook, needs_password, opaque_register};
 use crate::engine::blocking;
 use crate::secrets;
-use crate::transport::{Rejected, Unreachable, http_status};
+use crate::transport::{Rejected, Unreachable};
 
 /// What a server says about itself before signing in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,53 +112,17 @@ impl Account {
         Ok(out)
     }
 
-    /// Take a device out: its session ends, it leaves the signed list, and the notebooks this account owns
-    /// change key. Needs [`Account::confirm_password`] first. Never this device (sign out instead).
-    /// Cut short, it can be asked again.
-    pub async fn remove_device(&self, device: Uuid) -> Result<()> {
-        if device == self.device.id() {
-            bail!("a device does not remove itself: sign out");
-        }
-        let r: DeviceRevoked = self.t.cbor::<(), _>("DELETE", &format!("/devices/{device}"), None, true).await.map_err(needs_password)?;
-        let keeper = self.keeper();
-        for attempt in 0..5 {
-            let list = keeper.list().await?;
-            if list.device(&device).is_none() {
-                break;
-            }
-            match keeper.put(&list.without_device(&device, r.last_counter, folio_log::now_ms())).await {
-                Ok(()) => break,
-                // Another device changed the list meanwhile.
-                Err(e) if http_status(&e) == Some(409) && attempt < 4 => {}
-                Err(e) => return Err(needs_password(e)),
-            }
-        }
-        let owned: Vec<Uuid> = self.notebook_rows().await?.into_iter().filter(|n| n.role == Role::Owner).map(|n| n.id).collect();
-        let mut failed = None;
-        for nb in owned {
-            if let Err(e) = self.rotate_epoch(nb, None, &[]).await {
-                if matches!(e.downcast_ref::<Rejected>(), Some(Rejected(Reject::UnknownNotebook))) {
-                    continue; // deleted meanwhile
-                }
-                folio_log::error("sync: a notebook kept its key after a device was removed", &[("notebook", folio_log::text(nb.to_string())), ("error", folio_log::err(&e))]);
-                failed = Some(e);
-            }
-        }
-        folio_log::info("sync: device removed", &[("device", folio_log::text(device.to_string()))]);
-        failed.map_or(Ok(()), |e| Err(e.context("the device is out, but a notebook could not change its key")))
-    }
-
     /// Make a new recovery key; the previous one stops working. Needs [`Account::confirm_password`] first.
     pub async fn new_recovery_key(&self) -> Result<RecoveryKey> {
         let rk = RecoveryKey::generate();
         let owner = opaque::owner_account(self.account);
         let s = Slot { kind: SlotKind::Recovery, wrapped: acct::seal_recovery_slot(&rk, Purpose::AccountKey, &owner, self.ak.bytes()) };
-        self.t.cbor::<_, ()>("PUT", "/account/slots", Some(&PutSlots { slots: vec![s] }), true).await.map_err(needs_password)?;
+        self.t.cbor::<_, ()>("PUT", "/account/slots", Some(&PutAccountSlots { slots: vec![s], recovery_proof: Some(*rk.proof(self.account)) }), true).await.map_err(needs_password)?;
         folio_log::info("sync: recovery key replaced", &[("account", folio_log::text(self.account.to_string()))]);
         Ok(rk)
     }
 
-    async fn notebook_rows(&self) -> Result<Vec<folio_cloud_proto::api::NotebookRow>> {
+    pub(crate) async fn notebook_rows(&self) -> Result<Vec<folio_cloud_proto::api::NotebookRow>> {
         Ok(self.t.cbor::<(), Notebooks>("GET", "/notebooks", None, true).await?.notebooks)
     }
 
@@ -184,13 +148,13 @@ impl Account {
         self.t.cbor("PUT", &format!("/notebooks/{notebook}/name"), Some(&PutName { sealed }), true).await
     }
 
-    /// Delete a notebook this account owns from the server. The copies on devices stay. One that is not
-    /// there any more is fine.
+    /// Delete a notebook this account owns from the server. Needs [`Account::confirm_password`] first. The
+    /// copies on devices stay. One that is not there any more is fine.
     pub async fn delete_notebook(&self, notebook: Uuid) -> Result<()> {
         use crate::transport::Transport as _;
         match self.t.delete_notebook(notebook).await {
             Err(e) if matches!(e.downcast_ref::<Rejected>(), Some(Rejected(Reject::UnknownNotebook))) => {}
-            r => r?,
+            r => r.map_err(needs_password)?,
         }
         let _ = self.place.secrets.delete(&secrets::member_key(self.account, notebook));
         Ok(())

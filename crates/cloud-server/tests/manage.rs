@@ -12,10 +12,12 @@ use common::*;
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::crypto::{hex, random};
 use folio_cloud_proto::recovery::RecoveryKey;
-use folio_cloud_proto::wire::{Reject, Role};
+use folio_cloud_proto::seal::seal;
+use folio_cloud_proto::wire::{ClientMsg, Reject, Role, ServerMsg, Sub, WHOLE_NOTEBOOK};
+use folio_cloud_proto::{Kind, NotebookKeys};
 use folio_store::{Store, StoreOptions};
 use folio_sync::account::{self, CodeChecked, Unlock};
-use folio_sync::{Account, AccountError, Engine, Rejected, SyncEvent, SyncProblem, SyncState, Unreachable, http_status, manage};
+use folio_sync::{Account, AccountError, Engine, Rejected, SyncEvent, SyncProblem, SyncState, Transport as _, Unreachable, http_status, manage};
 
 const T: Duration = Duration::from_secs(30);
 
@@ -326,7 +328,7 @@ async fn names_are_the_accounts_own() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_deleted_notebook_is_gone_from_the_server_only() {
-    let srv = Server::start(&[]);
+    let mut srv = Server::start(&[]);
     let (mut a, nb, page) = owner(&srv, "delete@example.test").await;
     let mut m = Client::signup(&srv, "member@example.test", "m").await;
     a.add_member(nb, &m, Role::Editor).await;
@@ -338,6 +340,11 @@ async fn a_deleted_notebook_is_gone_from_the_server_only() {
     write(&a, &page, "kept here");
     converge(&[&a, &m], nb, T).await;
     a.acct.name_notebook(nb, "Name").await.unwrap();
+    // The password first: the proof given when making the account is kept in memory only.
+    srv.restart();
+    assert_eq!(why(&a.acct.delete_notebook(nb).await.unwrap_err()), Some(&AccountError::ConfirmPassword));
+    assert_eq!(a.acct.notebooks().await.unwrap().len(), 1);
+    a.acct.confirm_password(a.password.as_bytes()).await.unwrap();
     let files = |k: &str| srv.dir.path().join("blobs").join(k).join(nb.to_string()).exists();
     assert!(files("snap") && files("blob"));
     assert_eq!(http_status(&m.acct.delete_notebook(nb).await.unwrap_err()), Some(403));
@@ -487,6 +494,7 @@ async fn the_engine_puts_this_device_back_in_the_list() {
     let s = account::sign_in_code(&srv.base, &b.email, &c, &b.place(), "b").await.unwrap();
     drop(s);
     let b2 = bare_session(&srv, &b.email, &b.device).await;
+    prove(&srv, &b2);
     let secrets = folio_sync::secrets::FileSecrets::in_data_dir(b.dir.path());
     folio_secrets::SecretStore::put(&secrets, &folio_sync::secrets::session_key(b.device.id()), b2.as_bytes()).unwrap();
     let acct = Account::resume_local(&b.place()).await.unwrap().unwrap();
@@ -646,4 +654,180 @@ async fn one_code_leads_to_a_new_account_or_to_its_door() {
     account::forget(&p).unwrap();
     account::forget(&p).unwrap();
     assert!(Account::resume_local(&p).await.unwrap().is_none());
+}
+
+/// Batches of `bytes` of [`noise`] (which takes about half) sealed by hand, as the server does not look inside,
+/// until one is refused: how many went in.
+async fn fill(a: &Client, nb: Uuid, keys: &NotebookKeys, bytes: usize, most: usize) -> usize {
+    let mut ch = a.t.connect().await.unwrap();
+    let cursor = a.t.batches_after(nb, 0).await.unwrap().head;
+    ch.tx.send(ClientMsg::Hello { minor: folio_cloud_proto::wire::PROTO_MINOR, device: a.device.id(), session: a.session.clone(), subs: vec![Sub { notebook: nb, cursor }] }).await.unwrap();
+    for n in 0..most {
+        let sealed = seal(Kind::Batch, keys, a.device.signer(), a.device.next_counter().unwrap(), &[], noise(bytes / 1024).as_bytes()).unwrap();
+        ch.tx.send(ClientMsg::Push { notebook: nb, batch: sealed }).await.unwrap();
+        loop {
+            match ch.rx.recv().await.expect("connected") {
+                ServerMsg::Ack { .. } => break,
+                ServerMsg::Rejected { reason: Reject::QuotaExceeded { .. }, .. } => return n,
+                ServerMsg::Rejected { reason, .. } => panic!("{reason}"),
+                _ => {}
+            }
+        }
+    }
+    most
+}
+
+async fn snapshot(a: &Client, nb: Uuid, keys: &NotebookKeys, bytes: usize) -> anyhow::Result<()> {
+    let upto = a.t.batches_after(nb, 0).await?.head;
+    let sealed = seal(Kind::Snapshot, keys, a.device.signer(), upto, WHOLE_NOTEBOOK.as_bytes(), noise(bytes / 1024).as_bytes()).unwrap();
+    a.t.put_snapshot(nb, WHOLE_NOTEBOOK, sealed).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_snapshot_makes_room_in_a_full_account() {
+    let srv = Server::start(&["--rate", "100000", "--burst", "100000"]);
+    let mut a = Client::signup(&srv, "room@example.test", "a").await;
+    a.create_local();
+    let nb = a.publish().await;
+    let keys = notebook_keys(&a, nb, 1).await;
+    let quota = 3_000_000;
+    srv.db().set_quota(a.account, Some(quota)).unwrap();
+    let used = || srv.db().used_bytes(a.account).unwrap();
+    assert!(fill(&a, nb, &keys, 200 * 1024, 100).await < 40);
+    assert!(used() <= quota && used() > quota - 250_000, "{}", used());
+    // Smaller than the batches it takes the place of: in, and they are gone at once.
+    snapshot(&a, nb, &keys, 1 << 20).await.unwrap();
+    assert!((400_000..800_000).contains(&used()), "{}", used());
+    assert!(a.t.batches_after(nb, 0).await.unwrap().batches.is_empty());
+    assert_eq!(a.acct.info().await.unwrap().used_bytes, used());
+    // There is room again; one that would end above the limit is refused and leaves everything as it was.
+    assert!(fill(&a, nb, &keys, 200 * 1024, 5).await == 5);
+    let before = used();
+    let e = snapshot(&a, nb, &keys, 8 << 20).await.unwrap_err();
+    assert!(matches!(e.downcast_ref(), Some(Rejected(Reject::QuotaExceeded { .. }))), "{e:#}");
+    assert_eq!(used(), before);
+    assert_eq!(a.t.batches_after(nb, 0).await.unwrap().batches.len(), 5);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_margin_for_small_batches_has_an_end() {
+    let srv = Server::start(&["--rate", "100000", "--burst", "100000"]);
+    let mut a = Client::signup(&srv, "margin@example.test", "a").await;
+    a.create_local();
+    let nb = a.publish().await;
+    let keys = notebook_keys(&a, nb, 1).await;
+    let quota = 3_200_000;
+    srv.db().set_quota(a.account, Some(quota)).unwrap();
+    // Big ones never use it; small ones, up to a sixty-fourth of the limit and no more.
+    fill(&a, nb, &keys, 200 * 1024, 100).await;
+    let used = || srv.db().used_bytes(a.account).unwrap();
+    assert!(used() <= quota);
+    fill(&a, nb, &keys, 2 * 1024, 1000).await;
+    assert!(used() > quota && used() <= quota + quota / 64, "{}", used());
+    assert_eq!(fill(&a, nb, &keys, 2 * 1024, 5).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn at_the_limit_pages_can_still_be_deleted() {
+    let srv = Server::start(&[]);
+    let (a, nb, page) = owner(&srv, "tidy@example.test").await;
+    let mut b = Client::another_device(&srv, &a, "b").await;
+    b.join(nb).await;
+    b.start(nb).await;
+    let old = a.edit(|s| s.create_page(None, "Old").unwrap().id);
+    write(&a, &page, &noise(900));
+    converge(&[&a, &b], nb, T).await;
+    // Everything is in the snapshot already: there is nothing left to give way.
+    let keys = notebook_keys(&a, nb, 1).await;
+    let upto = srv.db().notebook(nb).unwrap().unwrap().head;
+    let (env, _) = a.edit(|s| s.sync_snapshot().unwrap());
+    let sealed = seal(Kind::Snapshot, &keys, a.device.signer(), upto, WHOLE_NOTEBOOK.as_bytes(), &env).unwrap();
+    a.t.put_snapshot(nb, WHOLE_NOTEBOOK, sealed).await.unwrap();
+    srv.db().compact(nb, upto, i64::MAX).unwrap();
+    let used = a.acct.info().await.unwrap().used_bytes;
+    srv.db().set_quota(a.account, Some(used)).unwrap();
+    a.edit(|s| s.trash_page(&old).unwrap());
+    wait_until(T, "deleted on B", || b.read(|s| s.page_tree().unwrap().iter().all(|p| p.meta.id != old))).await;
+    wait_until(T, "nothing waiting", || pending(&a) == 0).await;
+    assert_eq!(problem(&a, nb), None);
+    assert!(srv.db().used_bytes(a.account).unwrap() <= used + used / 64);
+}
+
+/// The connection went between registering the password and storing the keys: another try, another day.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_account_half_made_is_made_later() {
+    let srv = Server::start(&[]);
+    let base = failing(&srv, Arc::new(|m, p| (m, p) == ("PUT", "/account/setup"))).await;
+    let email = "half@example.test";
+    let (_d, p) = place();
+    let first = new_password("first");
+    let c = code(&srv, email).await;
+    account::create_account(&base, email, &c, first.as_bytes(), false, &p, "a").await.unwrap_err();
+    let n: i64 = srv.db().conn().query_row("SELECT COUNT(*) FROM opaque_records", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1, "the password was registered");
+    // With a new code, another password and even another computer.
+    let (_d2, p2) = place();
+    let second = new_password("second");
+    let c = code(&srv, email).await;
+    let (a, _) = account::create_account(&srv.base, email, &c, second.as_bytes(), false, &p2, "b").await.unwrap();
+    assert!(a.notebooks().await.unwrap().is_empty());
+    // Once it has its keys, no more: the same way in finds it made.
+    let c = code(&srv, email).await;
+    let e = account::create_account(&srv.base, email, &c, first.as_bytes(), false, &p, "a").await.unwrap_err();
+    assert_eq!(why(&e), Some(&AccountError::AccountExists));
+}
+
+/// Folio closed while the notebooks were changing key: the next start finishes it, without the password.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removal_cut_short_is_finished_later() {
+    let mut srv = Server::start(&[]);
+    let off = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let off2 = off.clone();
+    let base = failing(&srv, Arc::new(move |m, p| off2.load(std::sync::atomic::Ordering::Relaxed) && m == "PUT" && p.ends_with("/roster"))).await;
+    let (dir, p) = place();
+    let (email, pw) = ("cut@example.test", new_password("a"));
+    let c = code(&srv, email).await;
+    let (a, _) = account::create_account(&base, email, &c, pw.as_bytes(), false, &p, "a").await.unwrap();
+    let mut ids = Vec::new();
+    for n in 0..2 {
+        let s = Store::create(dir.path().join(format!("{n}.db")), StoreOptions { device: Some(a.device.id().to_string()), ..Default::default() }).unwrap();
+        ids.push(a.publish(Arc::new(Mutex::new(s)), None, false).await.unwrap().0);
+    }
+    let (_d2, p2) = place();
+    let c = code(&srv, email).await;
+    let b = account::sign_in(&srv.base, email, &c, Unlock::Password(pw.as_bytes()), &p2, "b").await.unwrap();
+
+    let epochs = || ids.iter().map(|nb| srv.db().notebook(*nb).unwrap().unwrap().epoch).collect::<Vec<_>>();
+    a.remove_device(b.device.id()).await.unwrap_err();
+    assert_eq!(a.devices().await.unwrap().len(), 1, "it is out");
+    assert_eq!(epochs(), [1, 1]);
+    assert!(a.removals_pending());
+    // What is kept says nothing but ids.
+    let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join("cloud").join("removals.json")).unwrap()).unwrap();
+    assert_eq!(kept[0]["notebooks"].as_array().unwrap().len(), 2);
+    drop(a);
+
+    // Folio starts again, days later: no password asked.
+    srv.restart();
+    off.store(false, std::sync::atomic::Ordering::Relaxed);
+    let a = Account::resume_local(&p).await.unwrap().unwrap();
+    let _engine = a.start_engine(a.engine_config());
+    let done = || ids.iter().all(|nb| srv.db().notebook(*nb).unwrap().unwrap().epoch >= 2);
+    wait_until(T, "the notebooks' new keys", done).await;
+    wait_until(T, "nothing left", || !a.removals_pending()).await;
+    assert!(!dir.path().join("cloud").join("removals.json").exists());
+}
+
+/// The server never got the removal: it is not done behind anyone's back once the password is needed again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removal_the_server_never_took_is_asked_again() {
+    let mut srv = Server::start(&[]);
+    let a = Client::signup(&srv, "lost@example.test", "a").await;
+    let b = Client::another_device(&srv, &a, "b").await;
+    srv.kill();
+    a.acct.remove_device(b.device.id()).await.unwrap_err();
+    assert!(a.acct.removals_pending());
+    srv.restart();
+    wait_until(T, "given up", || !a.acct.removals_pending()).await;
+    assert_eq!(a.acct.devices().await.unwrap().len(), 2);
 }

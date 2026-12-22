@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{Client, Server, account_notebook_keys, bare_session};
+use common::{Client, Server, account_notebook_keys, bare_session, prove};
 use folio_cloud_proto::wire::{self, ClientMsg, ServerMsg, Sub};
 use folio_cloud_proto::{Kind, Uuid, seal};
 use folio_sync::{Device, FileKeyStore, Transport as _, WsTransport};
@@ -49,7 +49,7 @@ async fn about_a_thousand_clients() {
     println!("load: {clients} clients, {notebooks} notebooks, a batch every {every:?} per client, {secs} s");
 
     // One account and one published notebook per group; the group's devices get a session with a
-    // code only (the server checks sessions, not device lists: the clients check those).
+    // code only, marked as proven (the server checks sessions, not device lists: the clients check those).
     let t0 = Instant::now();
     let mut setups = Vec::new();
     for n in 0..notebooks {
@@ -62,6 +62,7 @@ async fn about_a_thousand_clients() {
             let dir = tmp.path().join(format!("{n}-{i}"));
             let device = Arc::new(Device::load_or_create(Box::new(FileKeyStore::in_data_dir(&dir))).unwrap());
             let session = bare_session(&srv, &email, &device).await;
+            prove(&srv, &session);
             setups.push((nb, keys.clone(), device, session));
         }
     }

@@ -75,7 +75,7 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
         };
         let s2 = session.clone();
         let who = match app.db(move |db| db.session(&s2)).await? {
-            Some(w) if w.device == device => w,
+            Some(w) if w.device == device && w.proven => w,
             _ => {
                 send(&mut sink, &unauthorized()).await?;
                 return Ok(());
@@ -85,7 +85,7 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
         app.hub.join_device(who.device, c.id, c.tx.clone());
         let (d2, acc) = (app.cfg.quota_bytes, who.account);
         // Checked again now that a removal would reach this connection.
-        let (still, quota) = app.db(move |db| Ok((db.session(&session)?.is_some(), db.quota_of(acc, d2)?))).await?;
+        let (still, quota) = app.db(move |db| Ok((db.session(&session)?.is_some_and(|w| w.proven), db.quota_of(acc, d2)?))).await?;
         if !still {
             send(&mut sink, &unauthorized()).await?;
             return Ok(());
@@ -279,14 +279,22 @@ impl Conn {
             .db(move |db| {
                 let (h, _) = match crate::check_sealed(db, &who, notebook, Kind::Batch, Some(&[]), &b2, app.cfg.max_batch_bytes) {
                     Ok(v) => v,
-                    Err(r) => return Ok(Err(r)),
+                    Err(r) => return Ok(Err((r, None))),
                 };
                 if db.device_revoked(who.device)? {
-                    return Ok(Err(Reject::WrongDevice));
+                    return Ok(Err((Reject::WrongDevice, None)));
                 }
+                // The head, when a snapshot up to it would make room.
+                let room = |db: &mut crate::db::Db| -> anyhow::Result<Option<u64>> {
+                    let head = db.notebook(notebook)?.unwrap_or_default().head;
+                    Ok(app.want_room(notebook, db.batch_bytes(notebook, head)?).then_some(head))
+                };
+                let mut full = false;
                 if !db.has_batch(notebook, who.device, h.counter, &b2)? {
-                    if let Err(r) = crate::check_space(db, &app.cfg, notebook, b2.len() as u64) {
-                        return Ok(Err(r));
+                    match crate::check_space(db, &app.cfg, notebook, b2.len() as u64, true) {
+                        Ok(over) => full = over,
+                        Err(r @ Reject::QuotaExceeded { .. }) => return Ok(Err((r, room(db)?))),
+                        Err(r) => return Ok(Err((r, None))),
                     }
                 }
                 let out = db.push(notebook, who.device, h.epoch, h.counter, &b2)?;
@@ -296,12 +304,16 @@ impl Conn {
                     app.hub.forward(notebook, conn, Fwd::Batch { notebook, seq, bytes: b2.clone() });
                 }
                 let snap = db.snapshot(notebook, WHOLE_NOTEBOOK)?.map_or(0, |x| x.0);
-                Ok(Ok((out, snap)))
+                Ok(Ok((out, snap, if full { room(db)? } else { None })))
             })
             .await;
-        let (out, snap) = match res {
+        let need = |upto| ServerMsg::NeedSnapshot { notebook, doc_key: WHOLE_NOTEBOOK.into(), upto };
+        let (out, snap, room) = match res {
             Ok(Ok(v)) => v,
-            Ok(Err(reason)) => {
+            Ok(Err((reason, room))) => {
+                if let Some(upto) = room {
+                    send(sink, &need(upto)).await?;
+                }
                 folio_log::debug("cloud: push refused", &[("notebook", folio_log::text(notebook.to_string())), ("reason", folio_log::text(reason.to_string()))]);
                 return send(sink, &ServerMsg::Rejected { notebook, counter, reason }).await;
             }
@@ -318,8 +330,8 @@ impl Conn {
                         *last = seq;
                     }
                 }
-                if self.app.want_snapshot(notebook, seq, snap) {
-                    send(sink, &ServerMsg::NeedSnapshot { notebook, doc_key: WHOLE_NOTEBOOK.into(), upto: seq }).await?;
+                if self.app.want_snapshot(notebook, seq, snap) || room.is_some() {
+                    send(sink, &need(seq)).await?;
                 }
             }
             PushOutcome::Duplicate { seq } => send(sink, &ServerMsg::Ack { notebook, counter, seq }).await?,

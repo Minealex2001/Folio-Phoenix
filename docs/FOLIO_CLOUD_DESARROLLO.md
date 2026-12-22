@@ -90,6 +90,8 @@ pwsh -NoProfile -File ./x.ps1 test -p folio-store --lib -- crdt::sync roles
 - `folio-cloud/tests/account.rs`: crear la cuenta y entrar en un segundo dispositivo; contraseña equivocada rechazada y
   bloqueada; entrar con la clave de recuperación y poner una contraseña nueva; códigos que caducan, se gastan y tienen
   límite; una lista de dispositivos falsificada por el servidor (editando su base de datos), rechazada al entrar y al unirse.
+- `folio-cloud/tests/proof.rs`: un equipo robado y quitado, con el correo de su dueño, no abre nada; todas las rutas con una sesión
+  solo de código; intentos de la clave de recuperación; contraseña nueva desde cada forma de entrar.
 - `folio-cloud/tests/keys.rs`: quitar a un miembro abre una época nueva, el servidor rechaza sus lotes y, si guarda uno
   igualmente, los clientes lo rechazan mientras sus cambios de antes siguen valiendo para quien se une después; una libreta
   con contraseña propia abierta en otro dispositivo (con la contraseña y con su clave de recuperación); un roster

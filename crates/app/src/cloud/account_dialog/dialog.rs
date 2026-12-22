@@ -502,7 +502,7 @@ impl AccountDialog {
                 this.go(Step::Passkey, true, cx);
             }
             // It was made (from another computer, or the answer was lost): it opens with its password.
-            Err(e) if matches!(http_status(&e), Some(403 | 409)) || matches!(e.downcast_ref::<AccountError>(), Some(AccountError::AccountExists)) => {
+            Err(e) if e.downcast_ref() == Some(&AccountError::AccountExists) => {
                 this.wipe(cx);
                 this.key = None;
                 this.fresh = None;

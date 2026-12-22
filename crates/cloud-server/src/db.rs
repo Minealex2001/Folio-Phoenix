@@ -20,7 +20,20 @@ use sha2::{Digest, Sha256};
 /// 1: C2a. 2: C3a (accounts with keys, codes, OPAQUE, signed rosters, envelopes). A C2 database
 /// holds only development accounts without keys: it is refused, not migrated. 3: C3b (passkeys; a new
 /// table, so 2 is migrated). 4: C3c (space per account, notebook names, when a notebook last changed).
-const SCHEMA_VERSION: i64 = 4;
+/// 5: sessions that must prove themselves, and the recovery key's proof.
+const SCHEMA_VERSION: i64 = 5;
+
+/// Added in 5. `sessions.proven`: more than an email code is behind it ([`Db::prove_session`]); the earlier
+/// sessions cannot say, so they end. `recovery_proof_hash`: SHA-256 of a value derived from the recovery key
+/// (`RecoveryKey::proof`), with its own count of wrong tries. The account key proves nothing any more.
+const SCHEMA_5: &str = "
+DELETE FROM sessions;
+ALTER TABLE sessions ADD COLUMN proven INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts DROP COLUMN ak_proof_hash;
+ALTER TABLE accounts ADD COLUMN recovery_proof_hash BLOB;
+ALTER TABLE accounts ADD COLUMN recovery_failed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN recovery_locked_until INTEGER NOT NULL DEFAULT 0;
+";
 
 /// Added in 4. `quota_bytes`: this account's own limit (NULL: the server's default). `sealed`: the name
 /// an account gives a notebook, sealed with its account key.
@@ -49,7 +62,7 @@ CREATE TABLE accounts (
   plan TEXT NOT NULL DEFAULT 'free', delete_after INTEGER,
   identity_x25519 BLOB, identity_ed25519 BLOB, sealed_identity BLOB,
   device_list BLOB, device_list_version INTEGER NOT NULL DEFAULT 0,
-  ak_proof_hash BLOB  -- SHA-256 of a value derived from the account key (proves the key, reveals nothing)
+  ak_proof_hash BLOB  -- dropped in 5
 );
 CREATE TABLE devices (
   id TEXT PRIMARY KEY, account_id TEXT NOT NULL, ed25519 BLOB NOT NULL,
@@ -137,6 +150,8 @@ pub struct Authed {
     pub device_key: [u8; 32],
     /// The account has its keys (it is not waiting for its first device's setup).
     pub ready: bool,
+    /// The session proved itself: an email code alone does not ([`Db::prove_session`]).
+    pub proven: bool,
     pub token_hash: Vec<u8>,
 }
 
@@ -159,6 +174,18 @@ pub struct Db {
     conn: Connection,
 }
 
+/// One more try at a secret with `failed` wrong ones in a row: refused while locked; otherwise it counts as
+/// wrong until it is known to be right, and what to store is (failed, locked until).
+fn count_try(failed: i64, locked_until: i64) -> (LoginGate, Option<(i64, i64)>) {
+    let now = now_ms();
+    if locked_until > now {
+        return (LoginGate::LockedFor { ms: locked_until - now }, None);
+    }
+    let failed = failed + 1;
+    let lock = if failed >= LOGIN_TRIES { now + (LOCK_MS << (failed - LOGIN_TRIES).min(10)).min(MAX_LOCK_MS) } else { 0 };
+    (LoginGate::Open { left: Some((LOGIN_TRIES - failed).max(0) as u32) }, Some((failed, lock)))
+}
+
 fn uuid_of(s: String) -> rusqlite::Result<Uuid> {
     s.parse().map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
 }
@@ -171,12 +198,16 @@ impl Db {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if v == 0 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA} {SCHEMA_3} {SCHEMA_4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
-        } else if v == 2 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA_3} {SCHEMA_4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
-        } else if v == 3 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA_4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
+        // What each older schema still needs.
+        let steps: Option<&[&str]> = match v {
+            0 => Some(&[SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5]),
+            2 => Some(&[SCHEMA_3, SCHEMA_4, SCHEMA_5]),
+            3 => Some(&[SCHEMA_4, SCHEMA_5]),
+            4 => Some(&[SCHEMA_5]),
+            _ => None,
+        };
+        if let Some(steps) = steps {
+            conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;", steps.concat()))?;
         } else if v < SCHEMA_VERSION {
             bail!("the database is of an older development build (schema {v}): it only holds development accounts without keys; delete the data folder and start again");
         } else if v > SCHEMA_VERSION {
@@ -211,14 +242,15 @@ impl Db {
         Ok(self.conn.query_row("SELECT id FROM accounts WHERE email = ?1", [email], |r| uuid_of(r.get(0)?)).optional()?)
     }
 
-    /// Register a device of `account` (or find it again with the same key: one removed before is back).
-    /// Returns false if the id belongs to another account or another key.
+    /// Register a device of `account` (or find it again with the same key). One that was removed stays so
+    /// until its new session proves itself ([`Db::prove_session`]). Returns false if the id belongs to
+    /// another account or another key.
     pub fn register_device(&self, account: Uuid, device: Uuid, key: &[u8; 32], label: &str) -> Result<bool> {
         let existing: Option<(String, Vec<u8>)> =
             self.conn.query_row("SELECT account_id, ed25519 FROM devices WHERE id = ?1", [device.to_string()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         match existing {
             Some((acc, k)) if acc == account.to_string() && k == key => {
-                self.conn.execute("UPDATE devices SET revoked_at = NULL, label = ?2 WHERE id = ?1", params![device.to_string(), label])?;
+                self.conn.execute("UPDATE devices SET label = ?2 WHERE id = ?1", params![device.to_string(), label])?;
                 Ok(true)
             }
             Some(_) => Ok(false),
@@ -236,6 +268,7 @@ impl Db {
         Ok(self.conn.query_row("SELECT label FROM devices WHERE id = ?1", [device.to_string()], |r| r.get::<_, Option<String>>(0)).optional()?.flatten().unwrap_or_default())
     }
 
+    /// A new session, not proven yet.
     pub fn new_session(&self, device: Uuid) -> Result<String> {
         let mut raw = [0u8; 32];
         getrandom::fill(&mut raw).expect("operating system random generator failed");
@@ -248,19 +281,31 @@ impl Db {
         Ok(token)
     }
 
-    /// The device and account of a live session (renewed), or `None`.
+    /// More than an email code is behind this session now: the password, the recovery key, a passkey, another
+    /// device, or it created the account. A device removed before is back. Returns false if the session is
+    /// gone.
+    pub fn prove_session(&mut self, token_hash: &[u8]) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let n = tx.execute("UPDATE sessions SET proven = 1 WHERE token_hash = ?1", [token_hash])?;
+        tx.execute("UPDATE devices SET revoked_at = NULL WHERE id = (SELECT device_id FROM sessions WHERE token_hash = ?1)", [token_hash])?;
+        tx.commit()?;
+        Ok(n > 0)
+    }
+
+    /// The device and account of a live session (renewed), or `None`. Removing a device ends its sessions;
+    /// one it opens later can only try to prove itself.
     pub fn session(&self, token: &str) -> Result<Option<Authed>> {
         let h = token_hash(token);
-        let row: Option<(String, String, Vec<u8>, i64, bool, Option<i64>)> = self
+        let row: Option<(String, String, Vec<u8>, i64, bool, Option<i64>, bool)> = self
             .conn
             .query_row(
-                "SELECT d.id, d.account_id, d.ed25519, s.expires_at, a.sealed_identity IS NOT NULL, d.last_seen FROM sessions s JOIN devices d ON d.id = s.device_id
-                 JOIN accounts a ON a.id = d.account_id WHERE s.token_hash = ?1 AND d.revoked_at IS NULL",
+                "SELECT d.id, d.account_id, d.ed25519, s.expires_at, a.sealed_identity IS NOT NULL, d.last_seen, s.proven FROM sessions s JOIN devices d ON d.id = s.device_id
+                 JOIN accounts a ON a.id = d.account_id WHERE s.token_hash = ?1 AND (d.revoked_at IS NULL OR s.proven = 0)",
                 [&h],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
             )
             .optional()?;
-        let Some((dev, acc, key, exp, ready, seen)) = row else { return Ok(None) };
+        let Some((dev, acc, key, exp, ready, seen, proven)) = row else { return Ok(None) };
         let now = now_ms();
         if exp < now {
             return Ok(None);
@@ -273,7 +318,7 @@ impl Db {
             self.conn.execute("UPDATE devices SET last_seen = ?2 WHERE id = ?1", params![dev, now])?;
         }
         let Ok(key) = <[u8; 32]>::try_from(key.as_slice()) else { return Ok(None) };
-        Ok(Some(Authed { account: acc.parse()?, device: dev.parse()?, device_key: key, ready, token_hash: h }))
+        Ok(Some(Authed { account: acc.parse()?, device: dev.parse()?, device_key: key, ready, proven, token_hash: h }))
     }
 
     pub fn delete_session(&self, token_hash: &[u8]) -> Result<()> {
@@ -408,14 +453,11 @@ impl Db {
     pub fn login_attempt(&self, owner: &str) -> Result<LoginGate> {
         let row: Option<(i64, i64)> = self.conn.query_row("SELECT failed, locked_until FROM opaque_records WHERE owner = ?1", [owner], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         let Some((failed, locked)) = row else { return Ok(LoginGate::Open { left: None }) };
-        let now = now_ms();
-        if locked > now {
-            return Ok(LoginGate::LockedFor { ms: locked - now });
+        let (gate, next) = count_try(failed, locked);
+        if let Some((failed, lock)) = next {
+            self.conn.execute("UPDATE opaque_records SET failed = ?2, locked_until = ?3 WHERE owner = ?1", params![owner, failed, lock])?;
         }
-        let failed = failed + 1;
-        let lock = if failed >= LOGIN_TRIES { now + (LOCK_MS << (failed - LOGIN_TRIES).min(10)).min(MAX_LOCK_MS) } else { 0 };
-        self.conn.execute("UPDATE opaque_records SET failed = ?2, locked_until = ?3 WHERE owner = ?1", params![owner, failed, lock])?;
-        Ok(LoginGate::Open { left: Some((LOGIN_TRIES - failed).max(0) as u32) })
+        Ok(gate)
     }
 
     pub fn login_succeeded(&self, owner: &str) -> Result<()> {
@@ -423,12 +465,40 @@ impl Db {
         Ok(())
     }
 
-    pub fn put_account_slots(&self, account: Uuid, slots: &[Slot]) -> Result<()> {
+    /// Check a proof of the recovery key (its hash), counted like the passwords. `Ok(false)`: wrong, or
+    /// the account has no recovery key.
+    pub fn check_recovery(&self, account: Uuid, proof_hash: &[u8]) -> Result<Result<bool, i64>> {
+        let id = account.to_string();
+        let row: Option<(Option<Vec<u8>>, i64, i64)> =
+            self.conn.query_row("SELECT recovery_proof_hash, recovery_failed, recovery_locked_until FROM accounts WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        let Some((stored, failed, locked)) = row else { return Ok(Ok(false)) };
+        let (failed, lock) = match count_try(failed, locked) {
+            (LoginGate::LockedFor { ms }, _) => return Ok(Err(ms)),
+            (_, next) => next.unwrap_or_default(),
+        };
+        let right = stored.is_some_and(|s| folio_cloud_proto::crypto::ct_eq(&s, proof_hash));
+        let (failed, lock) = if right { (0, 0) } else { (failed, lock) };
+        self.conn.execute("UPDATE accounts SET recovery_failed = ?2, recovery_locked_until = ?3 WHERE id = ?1", params![id, failed, lock])?;
+        Ok(Ok(right))
+    }
+
+    /// Put these slots and, with a recovery slot, the hash of its key's proof (all or none).
+    pub fn put_account_slots(&mut self, account: Uuid, slots: &[Slot], recovery_proof_hash: Option<&[u8]>) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        Self::account_slots_in(&tx, account, slots, recovery_proof_hash)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn account_slots_in(tx: &rusqlite::Transaction, account: Uuid, slots: &[Slot], recovery_proof_hash: Option<&[u8]>) -> Result<()> {
         for s in slots {
-            self.conn.execute(
+            tx.execute(
                 "INSERT OR REPLACE INTO account_slots(account_id, kind, wrapped, updated_at) VALUES (?1, ?2, ?3, ?4)",
                 params![account.to_string(), s.kind.text(), s.wrapped, now_ms()],
             )?;
+        }
+        if let Some(h) = recovery_proof_hash {
+            tx.execute("UPDATE accounts SET recovery_proof_hash = ?2, recovery_failed = 0, recovery_locked_until = 0 WHERE id = ?1", params![account.to_string(), h])?;
         }
         Ok(())
     }
@@ -511,18 +581,23 @@ impl Db {
 
     // ------------------------------------------------------------ account keys
 
-    /// Put the first device's account keys. Returns false if the account has them already.
-    pub fn setup_account(&self, account: Uuid, identity: &IdentityPublic, sealed_identity: &[u8], device_list: &[u8], version: u64, ak_proof_hash: &[u8]) -> Result<bool> {
-        let n = self.conn.execute(
-            "UPDATE accounts SET identity_x25519 = ?2, identity_ed25519 = ?3, sealed_identity = ?4, device_list = ?5, device_list_version = ?6, email_verified = 1, ak_proof_hash = ?7
+    /// Put the first device's account keys and slots, and prove its session (all or none). Returns false if
+    /// the account has them already.
+    #[allow(clippy::too_many_arguments)]
+    pub fn setup_account(&mut self, account: Uuid, identity: &IdentityPublic, sealed_identity: &[u8], device_list: &[u8], version: u64, slots: &[Slot], recovery_proof_hash: Option<&[u8]>, token_hash: &[u8]) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE accounts SET identity_x25519 = ?2, identity_ed25519 = ?3, sealed_identity = ?4, device_list = ?5, device_list_version = ?6, email_verified = 1
              WHERE id = ?1 AND sealed_identity IS NULL",
-            params![account.to_string(), identity.x25519.to_vec(), identity.ed25519.to_vec(), sealed_identity, device_list, version as i64, ak_proof_hash],
+            params![account.to_string(), identity.x25519.to_vec(), identity.ed25519.to_vec(), sealed_identity, device_list, version as i64],
         )?;
-        Ok(n > 0)
-    }
-
-    pub fn ak_proof_hash(&self, account: Uuid) -> Result<Option<Vec<u8>>> {
-        Ok(self.conn.query_row("SELECT ak_proof_hash FROM accounts WHERE id = ?1", [account.to_string()], |r| r.get(0)).optional()?.flatten())
+        if n == 0 {
+            return Ok(false);
+        }
+        Self::account_slots_in(&tx, account, slots, recovery_proof_hash)?;
+        tx.execute("UPDATE sessions SET proven = 1 WHERE token_hash = ?1", [token_hash])?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// (identity, sealed identity, signed device list) of a ready account.
@@ -862,6 +937,26 @@ impl Db {
 
     // ------------------------------------------------------------ compaction
 
+    /// [`Db::compactable`], only the notebooks `account` owns.
+    pub fn compactable_of(&self, whole: &str, account: Uuid) -> Result<Vec<(Uuid, u64)>> {
+        let mut st = self.conn.prepare(
+            "SELECT s.notebook_id, s.upto_seq FROM snapshots s JOIN notebooks n ON n.id = s.notebook_id
+             WHERE s.doc_key = ?1 AND s.upto_seq > n.compacted_upto AND n.deleted_at IS NULL AND n.owner_id = ?2",
+        )?;
+        let v = st.query_map([whole, &account.to_string()], |r| Ok((uuid_of(r.get(0)?)?, r.get::<_, i64>(1)? as u64)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// Bytes of the notebook's batches up to `upto`.
+    pub fn batch_bytes(&self, notebook: Uuid, upto: u64) -> Result<u64> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(length(body)), 0) FROM batches WHERE notebook_id = ?1 AND seq <= ?2",
+            params![notebook.to_string(), upto.min(i64::MAX as u64) as i64],
+            |r| r.get(0),
+        )?;
+        Ok(n as u64)
+    }
+
     /// Notebooks with a whole-notebook snapshot covering batches not yet compacted.
     pub fn compactable(&self, whole: &str) -> Result<Vec<(Uuid, u64)>> {
         let mut st = self.conn.prepare("SELECT s.notebook_id, s.upto_seq FROM snapshots s JOIN notebooks n ON n.id = s.notebook_id WHERE s.doc_key = ?1 AND s.upto_seq > n.compacted_upto AND n.deleted_at IS NULL")?;
@@ -895,11 +990,12 @@ impl Db {
 mod tests {
     use super::*;
 
-    /// A C3a or C3b database (schema 2, 3) opens, keeps what it had and gets what is new.
+    /// A database of an earlier version (schema 2 to 4) opens, keeps what it had and gets what is new.
     #[test]
-    fn schemas_2_and_3_are_migrated() {
+    fn schemas_2_to_4_are_migrated() {
         migrated(2, SCHEMA);
         migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
+        migrated(4, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4}"));
     }
 
     fn migrated(from: i64, schema: &str) {
@@ -914,6 +1010,10 @@ mod tests {
             c.execute("INSERT INTO notebooks(id, owner_id, epoch, created_at, roster, roster_version) VALUES (?1, ?2, 1, 5, x'00', 1)", [nb.to_string(), id.to_string()]).unwrap();
             c.execute("INSERT INTO members(notebook_id, account_id, role, added_at) VALUES (?1, ?2, 'owner', 5)", [nb.to_string(), id.to_string()]).unwrap();
             c.execute("INSERT INTO batches VALUES (?1, 1, 'd', 1, 1, 77, x'0102')", [nb.to_string()]).unwrap();
+            if from >= 4 {
+                c.execute("UPDATE notebooks SET changed_at = 77", []).unwrap();
+            }
+            c.execute("INSERT INTO sessions(token_hash, device_id, expires_at) VALUES (x'01', 'd', 9)", []).unwrap();
         }
         for _ in 0..2 {
             let db = Db::open(&p).unwrap();
@@ -922,6 +1022,8 @@ mod tests {
             let n = db.notebooks_of(id).unwrap();
             assert_eq!((n.len(), n[0].id, n[0].changed_ms, n[0].name.clone()), (1, nb, 77, None));
             assert_eq!(db.quota_of(id, 9).unwrap(), 9);
+            assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "no session is proven by moving up");
+            assert_eq!(db.check_recovery(id, &[1; 32]).unwrap(), Ok(false), "no recovery key yet");
             assert_eq!(db.conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
         }
     }

@@ -2,9 +2,10 @@
 //! docs/FOLIO_CLOUD_CRIPTO.md):
 //!
 //! - [`request_code`], then [`create_account`] (code + encryption password, optionally a recovery
-//!   key) or [`sign_in`] (code + the password or the recovery key). The code only signs the device
-//!   in; the account key comes from a slot opened with the password's OPAQUE export key or with the
-//!   recovery key, and never leaves the device in clear.
+//!   key) or [`sign_in`] (code + the password or the recovery key). The code only gives a session that can do
+//!   nothing until it proves itself (the password, the recovery key, a passkey or another device; never the
+//!   account key); the account key comes from a slot opened with the password's OPAQUE export key or with
+//!   the recovery key, and never leaves the device in clear.
 //! - A passkey ([`sign_in_with_passkey`] with the system's dialog, [`sign_in_in_browser`] with the server's
 //!   page): it signs in and, if it can do PRF, also opens the account key. Otherwise ([`SignIn::Locked`]) the
 //!   session is a [`SignedIn`]: it opens with the password, the recovery key or another device
@@ -28,7 +29,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::account::{self as acct, AccountKey, CredId, DeviceList, Identity, IdentityPublic, Purpose, SlotKind};
 use folio_cloud_proto::api::{
     AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, DesktopPurpose, EmailStart, EmailVerify, EnvelopePut, MemberKeys, OpaqueFinish, OpaqueReply, OpaqueScope,
-    OpaqueStart, PasskeyAdded, PasskeyInfo, PasskeyList, PasskeyLoginFinish, PasskeyOptions, PasskeyRegisterFinish, PasskeySession, PutDeviceList, PutRoster, PutSlots, Reauth, SessionInfo, Slot,
+    OpaqueStart, PasskeyAdded, PasskeyInfo, PasskeyList, PasskeyLoginFinish, PasskeyOptions, PasskeyRegisterFinish, PasskeySession, PutAccountSlots, PutDeviceList, PutRoster, RecoveryProof, SessionInfo, Slot,
 };
 use folio_cloud_proto::crypto::{X25519Pair, hex, unhex};
 use folio_cloud_proto::opaque::{self, ExportKey};
@@ -46,6 +47,7 @@ use crate::device::{Device, SecretKeyStore};
 use crate::engine::{Engine, EngineConfig, KV_NOTEBOOK, KV_OWN_PASSWORD, NotebookAccess, NotebookSync, blocking};
 use crate::passkey::page::{self, Browser};
 use crate::passkey::{self, PasskeyAnswer, PasskeyProvider, PasskeyRequest};
+use crate::removals::Shared;
 use crate::secrets;
 use crate::transport::{Rejected, Transport, WsTransport, http_status, rejected_locked};
 
@@ -148,6 +150,9 @@ pub(crate) fn passkey_error(e: anyhow::Error) -> anyhow::Error {
     if let Some(ms) = rejected_locked(&e) {
         return AccountError::Locked { retry_after_ms: ms }.into();
     }
+    if must_confirm(&e) {
+        return AccountError::ConfirmPassword.into();
+    }
     match http_status(&e) {
         Some(401) => AccountError::PasskeyRefused.into(),
         Some(403) => AccountError::ConfirmPassword.into(),
@@ -160,10 +165,11 @@ pub(crate) fn passkey_error(e: anyhow::Error) -> anyhow::Error {
 
 /// The refusal of a change that needs the password proven first.
 pub(crate) fn needs_password(e: anyhow::Error) -> anyhow::Error {
-    match http_status(&e) {
-        Some(403) => AccountError::ConfirmPassword.into(),
-        _ => e,
-    }
+    if must_confirm(&e) { AccountError::ConfirmPassword.into() } else { e }
+}
+
+fn must_confirm(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref(), Some(Rejected(Reject::ConfirmPassword)))
 }
 
 fn no_space(e: anyhow::Error) -> anyhow::Error {
@@ -221,6 +227,7 @@ impl Place {
 }
 
 /// A signed-in account on this device.
+#[derive(Clone)]
 pub struct Account {
     pub base: String,
     pub email: String,
@@ -231,6 +238,7 @@ pub struct Account {
     pub(crate) identity: Arc<Identity>,
     pub(crate) place: Place,
     pub(crate) t: WsTransport,
+    pub(crate) shared: Arc<Shared>,
 }
 
 impl std::fmt::Debug for Account {
@@ -280,6 +288,15 @@ async fn opaque_login(t: &WsTransport, scope: OpaqueScope, owner: &str, password
         _ => e,
     })?;
     Ok(ek)
+}
+
+/// Prove the account's recovery key to the server.
+async fn prove_recovery(t: &WsTransport, proof: &[u8; 32]) -> Result<()> {
+    t.cbor::<_, ()>("POST", "/account/recover", Some(&RecoveryProof { proof: *proof }), true).await.map_err(|e| match (rejected_locked(&e), http_status(&e)) {
+        (Some(ms), _) => AccountError::Locked { retry_after_ms: ms }.into(),
+        (_, Some(401)) => AccountError::WrongRecoveryKey.into(),
+        _ => e,
+    })
 }
 
 fn slot<'a>(slots: &'a [Slot], kind: SlotKind) -> Option<&'a [u8]> {
@@ -476,7 +493,12 @@ pub async fn sign_in_or_create(base: &str, email: &str, code: &str, password: &[
 async fn create_with(base: &str, email: &str, info: SessionInfo, device: Arc<Device>, password: &[u8], recovery: Option<&RecoveryKey>, place: &Place) -> Result<Account> {
     let t = WsTransport::new(base, &info.session);
     let owner = opaque::owner_account(info.account);
-    let ek = opaque_register(&t, OpaqueScope::Account, &owner, password, None).await?;
+    // Refused: the account got its keys meanwhile (another device, or an answer that was lost).
+    let exists = |e: anyhow::Error| match (e.downcast_ref(), http_status(&e)) {
+        (Some(Rejected(Reject::Unproven | Reject::ConfirmPassword)), _) | (_, Some(409)) => AccountError::AccountExists.into(),
+        _ => e,
+    };
+    let ek = opaque_register(&t, OpaqueScope::Account, &owner, password, None).await.map_err(exists)?;
     let ak = AccountKey::generate();
     let identity = Identity::generate();
     let mut slots = vec![Slot { kind: SlotKind::Opaque, wrapped: acct::seal_opaque_slot(&ek, Purpose::AccountKey, &owner, ak.bytes()) }];
@@ -489,10 +511,10 @@ async fn create_with(base: &str, email: &str, info: SessionInfo, device: Arc<Dev
         sealed_identity: identity.seal(&ak, info.account),
         slots,
         device_list: list.sign(&identity.ed25519),
-        ak_proof: *ak.proof(info.account),
+        recovery_proof: recovery.map(|rk| *rk.proof(info.account)),
     };
-    t.cbor::<_, ()>("PUT", "/account/setup", Some(&setup), true).await.context("putting the account keys")?;
-    let a = Account { base: base.trim_end_matches('/').to_string(), email: normalize(email), account: info.account, session: info.session, device, ak, identity: Arc::new(identity), place: place.clone(), t };
+    t.cbor::<_, ()>("PUT", "/account/setup", Some(&setup), true).await.map_err(|e| if http_status(&e) == Some(409) { AccountError::AccountExists.into() } else { e.context("putting the account keys") })?;
+    let a = Account { base: base.trim_end_matches('/').to_string(), email: normalize(email), account: info.account, session: info.session, device, ak, identity: Arc::new(identity), place: place.clone(), t, shared: Arc::default() };
     a.save()?;
     folio_log::info("sync: account created", &[("account", folio_log::text(a.account.to_string())), ("recovery_key", recovery.is_some().into())]);
     Ok(a)
@@ -501,6 +523,7 @@ async fn create_with(base: &str, email: &str, info: SessionInfo, device: Arc<Dev
 async fn sign_in_with(base: &str, email: &str, info: SessionInfo, device: Arc<Device>, unlock: Unlock<'_>, place: &Place) -> Result<Account> {
     let t = WsTransport::new(base, &info.session);
     let owner = opaque::owner_account(info.account);
+    let mut recovered = None;
     let ak = match unlock {
         Unlock::Password(pw) => {
             let ek = opaque_login(&t, OpaqueScope::Account, &owner, pw).await?;
@@ -509,12 +532,17 @@ async fn sign_in_with(base: &str, email: &str, info: SessionInfo, device: Arc<De
             AccountKey::from_bytes(&*acct::open_opaque_slot(&ek, Purpose::AccountKey, &owner, s).map_err(|_| AccountError::WrongPassword { left: None })?)
         }
         Unlock::Recovery(rk) => {
+            // Proved first: before that the server gives nothing of the account.
+            let proof = rk.proof(info.account);
+            prove_recovery(&t, &proof).await?;
+            recovered = Some(proof);
             let keys: AccountKeys = t.cbor::<(), _>("GET", "/account/keys", None, true).await?;
             let s = slot(&keys.slots, SlotKind::Recovery).ok_or(AccountError::WrongRecoveryKey)?;
             AccountKey::from_bytes(&*acct::open_recovery_slot(rk, Purpose::AccountKey, &owner, s).map_err(|_| AccountError::WrongRecoveryKey)?)
         }
     };
     let a = Account::open(base, email, info.account, info.session, device, ak, place, t).await?;
+    *a.shared.recovery.lock().unwrap_or_else(|e| e.into_inner()) = recovered;
     folio_log::info("sync: device signed in", &[("account", folio_log::text(a.account.to_string())), ("device", folio_log::text(a.device.id().to_string()))]);
     Ok(a)
 }
@@ -533,7 +561,7 @@ impl Account {
             }
         }
         let identity = Identity::open(&ak, account, &keys.sealed_identity, &keys.identity).map_err(|e| anyhow!("the account identity: {e}"))?;
-        let a = Account { base: base.trim_end_matches('/').to_string(), email: normalize(email), account, session, device, ak, identity: Arc::new(identity), place: place.clone(), t };
+        let a = Account { base: base.trim_end_matches('/').to_string(), email: normalize(email), account, session, device, ak, identity: Arc::new(identity), place: place.clone(), t, shared: Arc::default() };
         a.keeper().add_to(&keys.device_list).await?;
         a.save()?;
         Ok(a)
@@ -599,7 +627,7 @@ impl Account {
         let public = IdentityPublic { x25519: key(&s.identity_x25519)?, ed25519: key(&s.identity_ed25519)? };
         let sealed = unhex(sealed).context("the saved identity is malformed")?;
         let identity = Identity::open(&ak, s.account, &sealed, &public).map_err(|e| anyhow!("the saved identity: {e}"))?;
-        Ok(Some(Account { base: s.base, email: s.email, account: s.account, session, device, ak, identity: Arc::new(identity), place: place.clone(), t }))
+        Ok(Some(Account { base: s.base, email: s.email, account: s.account, session, device, ak, identity: Arc::new(identity), place: place.clone(), t, shared: Arc::default() }))
     }
 
     /// Forget this device's session (here and on the server) and its account key.
@@ -625,25 +653,38 @@ impl Account {
         EngineConfig { keeper: Some(Arc::new(self.keeper())), ..EngineConfig::new(self.account, &self.session) }
     }
 
-    /// Start the sync engine for this account (on the current tokio runtime).
+    /// Start the sync engine for this account (on the current tokio runtime), and finish the removal of a
+    /// device that was cut short.
     pub fn start_engine(&self, cfg: EngineConfig) -> Engine {
+        self.finish_later();
         Engine::start(self.transport(), self.device.clone(), cfg)
     }
 
-    /// After signing in with the recovery key: register a new encryption password (the account key
-    /// proves the right to replace the old one) and its slot.
+    /// Register a new encryption password, and its slot, over the old one. The server allows it for ten minutes
+    /// after proving the old one, signing in with the recovery key or a passkey, or being approved from another
+    /// device ([`AccountError::ConfirmPassword`] later). Holding the account key is not enough: a stolen
+    /// computer does.
     pub async fn reset_password(&self, password: &[u8]) -> Result<()> {
-        self.t.cbor::<_, ()>("POST", "/account/reauth", Some(&Reauth { ak_proof: *self.ak.proof(self.account) }), true).await?;
         let owner = opaque::owner_account(self.account);
-        opaque_register(&self.t, OpaqueScope::Account, &owner, password, Some((Purpose::AccountKey, self.ak.bytes()))).await?;
+        let put = || async { opaque_register(&self.t, OpaqueScope::Account, &owner, password, Some((Purpose::AccountKey, self.ak.bytes()))).await.map_err(needs_password) };
+        let recovery = self.shared.recovery.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        match (put().await, recovery) {
+            // Someone who came in with the recovery key and took longer than that to choose.
+            (Err(e), Some(proof)) if e.downcast_ref() == Some(&AccountError::ConfirmPassword) => {
+                prove_recovery(&self.t, &proof).await?;
+                put().await?;
+            }
+            (r, _) => drop(r?),
+        }
+        *self.shared.recovery.lock().unwrap_or_else(|e| e.into_inner()) = None;
         folio_log::info("sync: encryption password replaced", &[("account", folio_log::text(self.account.to_string()))]);
         Ok(())
     }
 
     // -------------------------------------------------------------- passkeys
 
-    /// Prove the encryption password to the server: adding or removing a passkey, removing a device and a
-    /// new recovery key need it ([`AccountError::ConfirmPassword`]).
+    /// Prove the encryption password to the server: adding or removing a passkey, removing a device, a new
+    /// recovery key and deleting a notebook need it ([`AccountError::ConfirmPassword`]).
     pub async fn confirm_password(&self, password: &[u8]) -> Result<()> {
         opaque_login(&self.t, OpaqueScope::Account, &opaque::owner_account(self.account), password).await.map(|_| ())
     }
@@ -688,7 +729,7 @@ impl Account {
         let Some(prf) = prf else { return false };
         let owner = opaque::owner_account(self.account);
         let s = Slot { kind: SlotKind::Prf(cred.clone()), wrapped: prf::seal_prf_slot(&prf, cred, Purpose::AccountKey, &owner, self.ak.bytes()) };
-        match self.t.cbor::<_, ()>("PUT", "/account/slots", Some(&PutSlots { slots: vec![s] }), true).await {
+        match self.t.cbor::<_, ()>("PUT", "/account/slots", Some(&PutAccountSlots { slots: vec![s], recovery_proof: None }), true).await {
             Ok(()) => true,
             Err(e) => {
                 folio_log::warn("sync: could not store the new passkey's slot; it will not open the keys", &[("error", folio_log::err(&e))]);

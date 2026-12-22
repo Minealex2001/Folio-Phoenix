@@ -284,8 +284,8 @@ pub async fn account_notebook_keys(acct: &Account, nb: Uuid, epoch: u32) -> foli
     folio_cloud_proto::roster::open_envelope(&env.sealed, &access.recipient, nb, epoch, acct.account, access.kind, &check).unwrap().keys(nb, epoch)
 }
 
-/// Only a session for `device` on `email`'s existing account (the code, without the password):
-/// enough to push and receive sealed batches, not to open anything.
+/// Only a session for `device` on `email`'s existing account (the code, without the password): it can do
+/// nothing before it proves itself.
 pub async fn bare_session(srv: &Server, email: &str, device: &Device) -> String {
     let c = code(srv, email).await;
     let req = folio_cloud_proto::api::EmailVerify { email: email.into(), code: c, device: device.id(), label: "bare".into(), device_key: device.public_key() };
@@ -294,6 +294,48 @@ pub async fn bare_session(srv: &Server, email: &str, device: &Device) -> String 
     let out = tokio::task::spawn_blocking(move || ureq::post(&url).header("Content-Type", "application/cbor").send(&body[..]).unwrap().into_body().read_to_vec().unwrap()).await.unwrap();
     let info: folio_cloud_proto::api::SessionInfo = folio_cloud_proto::wire::decode(&out).unwrap();
     info.session
+}
+
+/// Mark a session as proven in the server's database, for tests that need many cheap ones.
+pub fn prove(srv: &Server, session: &str) {
+    let who = srv.db().session(session).unwrap().expect("a session");
+    assert!(srv.db().prove_session(&who.token_hash).unwrap());
+}
+
+type Fails = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+
+/// A proxy in front of the server (HTTP only) that loses the requests `fails` says (method, path): the
+/// server never sees them.
+pub async fn failing(srv: &Server, fails: Fails) -> String {
+    use axum::http::{HeaderMap, Method, StatusCode, Uri};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let to = srv.base.clone();
+    let app = axum::Router::new().fallback(move |method: Method, uri: Uri, headers: HeaderMap, body: axum::body::Bytes| {
+        let (to, fails) = (to.clone(), fails.clone());
+        async move {
+            if fails(method.as_str(), uri.path()) {
+                return (StatusCode::BAD_GATEWAY, Vec::new());
+            }
+            tokio::task::spawn_blocking(move || {
+                let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
+                let auth = headers.get("authorization").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+                let url = format!("{to}{uri}");
+                let r = match method.as_str() {
+                    "GET" => agent.get(&url).header("authorization", &auth).call(),
+                    "DELETE" => agent.delete(&url).header("authorization", &auth).call(),
+                    "PUT" => agent.put(&url).header("authorization", &auth).send(&body[..]),
+                    _ => agent.post(&url).header("authorization", &auth).send(&body[..]),
+                }
+                .unwrap();
+                (StatusCode::from_u16(r.status().as_u16()).unwrap(), r.into_body().read_to_vec().unwrap())
+            })
+            .await
+            .unwrap()
+        }
+    });
+    tokio::spawn(async move { axum::serve(l, app).await });
+    base
 }
 
 pub fn block(id: &str, kind: &str, text: &str) -> Block {

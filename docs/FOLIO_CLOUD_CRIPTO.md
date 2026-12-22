@@ -53,12 +53,38 @@ o la clave privada de un miembro).
   no en la base de datos. Límites: 5 intentos por código (después hay que pedir otro), 5 códigos por correo y hora
   (`--codes-per-email`), 30 por IP y hora (`--codes-per-ip`); se responde igual exista o no la cuenta.
 - `POST /auth/email/verify {email, code, device, label, device_key}` da una sesión (90 días, se renueva al usarla, se puede
-  revocar: `POST /auth/logout`, `DELETE /devices/{id}`) y dice si la cuenta es `new` o `ready`. **El código nunca da
-  claves**: con una cuenta `ready` la sesión no puede leer ni escribir libretas hasta que el dispositivo demuestre la AK
-  (contraseña o clave de recuperación).
+  revocar: `POST /auth/logout`, `DELETE /devices/{id}`) y dice si la cuenta es `new` o `ready`. **El código solo da una
+  sesión sin demostrar** (ver «Qué puede hacer una sesión»).
 - Con `--dev` el servidor no manda correos: `GET /dev/last-code?email=` devuelve el último código (solo en ese modo).
   Sin `--dev` hace falta `--smtp-host` y `--mail-from` (`--smtp-user`, `--smtp-password-file`, `--smtp-port`): STARTTLS
   con `lettre`. El envío real **no se ha probado**.
+
+## Qué puede hacer una sesión
+
+El servidor guarda en cada sesión si está **demostrada** (`sessions.proven`). El correo solo da una sin demostrar: no puede leer
+claves, ranuras, equipos ni libretas, ni conectarse a `/ws`; el servidor contesta 403 `Unproven`. La demuestran:
+
+- un login OPAQUE de la contraseña de cifrado;
+- la prueba de la clave de recuperación (`POST /account/recover`);
+- entrar con una passkey;
+- un equipo con sesión que la aprueba («Usar un equipo con sesión»);
+- crear la cuenta.
+
+**Tener la AK no la demuestra**: un equipo robado la tiene en su llavero.
+
+- La tabla `ROUTES` de `cloud-server/src/http.rs` dice qué pide cada ruta (`Public`, `Unproven`, `Proven`) y se aplica antes de la
+  ruta. Una ruta que no esté en la tabla se rechaza, y una prueba recorre todas con una sesión sin demostrar. Sin demostrar solo se
+  puede salir, registrar la primera contraseña y crear la cuenta si aún no tiene claves, probar la contraseña o la clave de
+  recuperación y pedir ayuda a otro equipo.
+- **Reautenticación:** aparte, y solo en memoria, 10 minutos por sesión tras un login OPAQUE o la prueba de recuperación. La exigen
+  las passkeys (añadir y quitar), quitar un equipo, la clave de recuperación nueva, las ranuras y borrar una libreta; si falta, 403
+  `ConfirmPassword`.
+- **Contraseña olvidada:** entrar con una passkey o con la ayuda de otro equipo permite, durante 10 minutos, poner una contraseña
+  nueva, y nada más de lo anterior. Son cosas que no tiene quien solo tiene el equipo quitado y el correo.
+- **Prueba de recuperación:** HKDF-SHA256(los 19 bytes de la clave, sal `folio-cloud/recovery-proof/v1`, info = los 16 bytes del id de la cuenta). La
+  sal es otra que la de la ranura, así que no ayuda a abrirla. El servidor guarda su SHA-256, que llega con la ranura al crear la
+  cuenta o cambiar la clave. Intentos limitados como los de la contraseña, con su propia cuenta.
+- Quitar un equipo borra sus sesiones. Si vuelve a entrar, sigue quitado hasta que su sesión se demuestre.
 
 ## OPAQUE
 
@@ -74,8 +100,9 @@ o la clave privada de un miembro).
   entrada limitados por registro: al décimo fallo seguido, bloqueo de 15 minutos que se dobla con cada fallo (hasta 24 h); nunca se borra nada. `OpaqueReply.tries_left` dice al cliente cuántos intentos quedan si este falla.
 - Al sustituir un registro, el registro nuevo y la ranura nueva van en la misma petición (`OpaqueFinish.slot`) y el servidor los
   cambia en la misma transacción: nunca queda una contraseña que abre la sesión y no la clave.
-- Sustituir un registro ya existente, cambiar las ranuras de la cuenta o las de un miembro exige haber demostrado la AK o la
-  contraseña en los últimos 10 minutos con esa sesión (`POST /account/reauth` con la prueba de la AK, o un login OPAQUE).
+- Sustituir un registro ya existente, cambiar las ranuras de la cuenta o las de un miembro exige la
+  reautenticación (la de una libreta, con su contraseña o con la MK). Mientras la cuenta no tenga claves, el registro se puede
+  repetir: así se termina una creación que se cortó a medias.
 - La clave de exportación (64 bytes) de OPAQUE nunca sale del dispositivo; de ella sale la clave que envuelve la ranura.
 
 ## Ranuras (la AK y las MK envueltas)
@@ -102,23 +129,21 @@ AD). Total 73 bytes.
 1. Código → sesión (`state = new`).
 2. Registro OPAQUE de la cuenta (obligatorio).
 3. El dispositivo genera la AK y la identidad, y sube `PUT /account/setup`: identidad pública, identidad privada sellada,
-   ranuras (OPAQUE y, si se quiere, recuperación), la lista de dispositivos firmada (versión 1, este dispositivo) y la
-   prueba de la AK.
+   ranuras (OPAQUE y, si se quiere, recuperación), la lista de dispositivos firmada (versión 1, este dispositivo) y, con
+   clave de recuperación, su prueba.
    - Identidad sellada: X25519 privada ‖ semilla Ed25519 (64 bytes) envueltas con HKDF-SHA256(AK, sal
      `folio-cloud/account-key/v1`, info `identity` ‖ cuenta) y AD `folio-cloud/identity/v1\0` ‖ cuenta. Al abrirla se
      comprueba que sus públicas son las que publica el servidor.
-   - Prueba de la AK: HKDF-SHA256(AK, misma sal, info `proof` ‖ cuenta); el servidor guarda su SHA-256. Sirve para
-     `reauth` sin revelar nada de la AK.
    - Huella de la identidad (para comparar a mano, C7): los 8 primeros bytes de SHA-256(`folio-cloud/fingerprint/v1` ‖
      X25519 ‖ Ed25519), en hexadecimal.
 
 ## Entrar en otro dispositivo
 
-Código → sesión → login OPAQUE (o la clave de recuperación) → `GET /account/keys` → abrir la ranura → abrir la identidad →
+Código → sesión sin demostrar → login OPAQUE (o la prueba de la clave de recuperación) → `GET /account/keys` → abrir la ranura → abrir la identidad →
 comprobar la lista de dispositivos con la clave Ed25519 de la identidad → si el dispositivo no está, añadirse y volver a
 firmar (`PUT /account/devices`, versión + 1; el servidor solo acepta la versión siguiente). Si el dispositivo ya conocía la
 cuenta (`account.json`), la identidad tiene que ser la misma. Con la clave de recuperación se puede poner una contraseña
-nueva (`Account::reset_password`: `reauth` con la AK, registro OPAQUE nuevo y ranura nueva).
+nueva (`Account::reset_password`: registro OPAQUE nuevo y ranura nueva).
 
 Lista de dispositivos: CBOR `Signed { body, signer, sig }`, con `body` = CBOR `{account, version, devices: [{id, ed25519,
 added_ms}]}` y `sig` = Ed25519(identidad, `folio-cloud/device-list/v1\0` ‖ body), comprobada con `verify_strict`. Máximo
@@ -126,14 +151,27 @@ added_ms}]}` y `sig` = Ed25519(identidad, `folio-cloud/device-list/v1\0` ‖ bod
 
 **Quitar un dispositivo** (C3c, `Account::remove_device`; exige haber demostrado la contraseña en los últimos 10 minutos):
 
-1. `DELETE /devices/{id}`: el servidor cierra su sesión y su conexión, y contesta con el último contador que le aceptó.
+1. `DELETE /devices/{id}`: el servidor borra sus sesiones, cierra su conexión, y contesta con el último contador que le aceptó.
 2. La lista se firma sin él; pasa a `removed: [{id, ed25519, removed_ms, last_counter}]` (campo que las versiones anteriores
    ignoran). Los demás siguen aceptando sus lotes hasta ese contador, y ninguno posterior aunque el servidor lo guarde. Si vuelve a
    entrar, sale de `removed`.
 3. Las libretas que son de esta cuenta cambian de época.
 
-Se puede repetir si se corta a medias. **No cambia la AK**: un equipo que la tuviera guardada y pudiera leer también el correo de la
-cuenta volvería a entrar. `last_counter` lo dice el servidor. Una instantánea sellada por un equipo quitado se acepta.
+Si se corta a medias, lo que falta queda en `<datos>/cloud/removals.json` (solo ids) y se termina solo, al arrancar el motor o al
+volver la conexión, sin pedir otra vez la contraseña. También se puede repetir a mano. `last_counter` lo dice el servidor. Una
+instantánea sellada por un equipo quitado se acepta.
+
+**Un equipo robado, después de quitarlo.** Conserva lo que ya tenía: sus copias de las libretas, la AK, la identidad y las MK de su
+llavero. Aunque su ladrón lea también el correo, el servidor no le da nada nuevo. Lo que queda:
+
+- **No cambia la AK ni la identidad.** Los sobres de las épocas nuevas van a la misma identidad: un servidor deshonesto (o quien robe
+  su base de datos) **junto con** la AK robada abre las libretas sin contraseña propia, también lo escrito después, y las que la
+  tienen si el equipo guardaba su MK. Se evita rotando la AK y la identidad: pendiente.
+- **Una passkey guardada en ese equipo** sigue entrando si se sabe su PIN o su biometría. Hay que quitarla de la lista de passkeys:
+  quitar el equipo no lo hace, porque el servidor no sabe en qué equipo está cada una.
+- **Antes de quitarlo**, su sesión vale como la de cualquier equipo, y puede ayudar a entrar a otro.
+- Con el correo se puede pedir ayuda a los demás equipos: no hay que dar nunca un código que no se haya pedido. También se pueden
+  gastar los intentos de la contraseña y de la clave de recuperación, que se bloquean un rato.
 
 **Clave de recuperación nueva** (`Account::new_recovery_key`, misma exigencia): sustituye la ranura; la anterior deja de abrir.
 
@@ -156,7 +194,7 @@ El kv `local.sync.own_password` de la libreta (`0` o `1`) dice, también sin con
 - **Entrar** (`POST /auth/passkey/login/start|finish`): credencial descubrible, sin correo. Las opciones son iguales para todos
   salvo el reto y todos los fallos dan el mismo 401, así que nada dice si un correo tiene cuenta. El motivo va solo al registro.
 - **Añadir y quitar** (`…/register/start|finish`, `GET /account/passkeys`, `DELETE /account/passkeys/{id}`): exigen haber
-  demostrado la contraseña o la AK en los últimos 10 minutos (la reautenticación de C3a). El registro lo termina solo la sesión
+  demostrado la contraseña o la clave de recuperación en los últimos 10 minutos («Qué puede hacer una sesión»). El registro lo termina solo la sesión
   que lo empezó. Siempre con verificación de usuario y clave residente; 20 por cuenta.
 - **Retos:** en memoria, 5 minutos (`--passkey-ttl-secs`), los gasta el primer intento, bueno o malo; 120 ceremonias por IP y
   hora (`--passkeys-per-ip`).
@@ -219,7 +257,8 @@ al 127.0.0.1 de quien usa la passkey y sin el verificador no vale; por eso la p�
 
 ## «Usar un equipo con sesión» (C3b)
 
-Solo para recuperar el acceso: el equipo nuevo ya entró en la cuenta (correo o passkey) pero no puede abrir la AK.
+Solo para recuperar el acceso: el equipo nuevo ya entró en la cuenta (correo o passkey) pero no puede abrir la AK. Al mandarla, el
+servidor da por demostrada la sesión del nuevo.
 
 - **Código:** 12 caracteres en base32 de Crockford, `LLLL-SSSS-SSSS`. Los 4 primeros identifican el intento y los ve el servidor; los
   8 últimos son el secreto (40 bits) y no salen de los equipos. Lo **enseña** el equipo con sesión y se escribe en el nuevo.
@@ -281,7 +320,13 @@ que no abre (movido de otra libreta, o cambiado) se da por desconocido.
   de las libretas de las que es dueña. Lotes, instantáneas y adjuntos que no caben se rechazan con `QuotaExceeded {quota, used}`
   (HTTP 507). El dispositivo no pierde nada: lo guarda, lo dice (`SyncProblem::NoSpace`) y lo reintenta. Un adjunto rechazado no
   detiene el texto.
-- **Borrar una libreta** (`DELETE /notebooks/{id}`, solo su dueño): se borran lotes, instantáneas, adjuntos, sobres, nombres, miembros y
+- **Con la cuenta llena:** antes de rechazar nada, el servidor borra los lotes que ya cubre una instantánea, sin esperar a los 30 días
+  de retención. Una instantánea que no cabría entra si, descontados los lotes que sustituye, la cuenta queda dentro del límite o
+  con menos de lo que tenía; esos lotes se borran en el momento. Borrar una página es también un lote: los de hasta 64 KiB pueden
+  pasarse del límite hasta un 1/64 de él (4 MiB como mucho, en total), y el servidor pide entonces una instantánea. Los adjuntos de
+  las páginas borradas siguen en el servidor, y el historial del CRDT también ocupa: borrar páginas puede no bajar el espacio usado.
+- **Borrar una libreta** (`DELETE /notebooks/{id}`, solo su dueño y con la reautenticación, salvo una que aún no tiene contenido porque su
+  primera subida falló): se borran lotes, instantáneas, adjuntos, sobres, nombres, miembros y
   registros. Queda el id, para que los demás equipos sepan que se borró (`SyncProblem::Deleted`) y no se pueda reutilizar. Las copias
   de los equipos se quedan.
 - **Dejar de sincronizar** (`Account::unlink`): solo cambia el fichero del equipo, que vuelve a ser una libreta local de su dueño.
@@ -317,7 +362,7 @@ sesión, qué equipos hablan, el localizador, los mensajes de SPAKE2 y la AK env
 
 No ve: la salida PRF (salvo que sirva una página cambiada: «Lo que la página no protege»), los 8 caracteres secretos del código
 entre equipos, contraseñas ni claves de exportación, la AK, la identidad privada, las MK, las NK, el contenido de lotes,
-instantáneas y adjuntos, nombres de libretas, de páginas ni de ficheros, las claves de recuperación ni los códigos (solo su HMAC).
+instantáneas y adjuntos, nombres de libretas, de páginas ni de ficheros, las claves de recuperación ni los códigos (solo su HMAC, y el SHA-256 de la prueba de recuperación).
 
 Lo que un servidor malicioso **sí** podría hacer y queda pendiente:
 
@@ -333,7 +378,7 @@ Lo que un servidor malicioso **sí** podría hacer y queda pendiente:
 ## Pendiente
 
 - TLS delante del servidor y el envío real de correos (C3d).
-- Rotar la AK al quitar un dispositivo.
+- Rotar la AK y la identidad al quitar un dispositivo («Un equipo robado, después de quitarlo»).
 - Passkeys: probarlas con Windows Hello (lo hace el dueño), la vía nativa de macOS (con la app firmada y el dominio asociado), aviso
   por correo al añadir una, y rotar la AK al quitar una. Detrás de Caddy los límites por IP verían la del proxy: C3d.
 - Añadir miembros a una libreta con contraseña propia (necesita que el invitado cree su MK: invitaciones, C7). Un equipo que

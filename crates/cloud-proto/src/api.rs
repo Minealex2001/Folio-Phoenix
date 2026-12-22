@@ -11,9 +11,9 @@
 //! | `POST /opaque/login/start` | [`OpaqueStart`] | [`OpaqueReply`] |
 //! | `POST /opaque/login/finish` | [`OpaqueFinish`] | – |
 //! | `PUT /account/setup` | [`AccountSetup`] | – |
-//! | `POST /account/reauth` | [`Reauth`] | – |
+//! | `POST /account/recover` | [`RecoveryProof`] | – |
 //! | `GET /account/keys` | – | [`AccountKeys`] |
-//! | `PUT /account/slots` | [`PutSlots`] | – |
+//! | `PUT /account/slots` | [`PutAccountSlots`] | – |
 //! | `PUT /account/devices` | [`PutDeviceList`] | – |
 //! | `GET /account/info` | – | [`AccountSpace`] |
 //! | `GET /devices` | – | [`Devices`] |
@@ -47,6 +47,12 @@
 //! | `POST /link/{id}/grant` | [`LinkGrant`] | – |
 //! | `POST /link/{id}/done` | – | – |
 //! | `POST /link/{id}/cancel` | – | – |
+//!
+//! **Sessions.** An email code gives an *unproven* session. It is proven by the encryption password (OPAQUE
+//! login), the recovery key (`/account/recover`), a passkey, another device's code (`/link`), or by creating
+//! the account (`/account/setup`), and never by the account key. Until then it may only do those things and
+//! log out; everything else is refused with [`Reject::Unproven`](crate::wire::Reject::Unproven). The table of
+//! routes and what each needs is `ROUTES` in `folio-cloud` (`http.rs`).
 //!
 //! The browser page's own calls (`/auth/desktop/options`, `finish`, `cancel`) are JSON between the page
 //! and the server that served it (`folio-cloud`, `desktop.rs`).
@@ -150,17 +156,26 @@ pub struct AccountSetup {
     /// Signed [`crate::account::DeviceList`] with this device.
     #[serde(with = "serde_bytes")]
     pub device_list: Vec<u8>,
-    /// [`crate::account::AccountKey::proof`].
-    #[serde(with = "serde_bytes")]
-    pub ak_proof: [u8; 32],
+    /// [`crate::recovery::RecoveryKey::proof`]: with a recovery slot, and only then.
+    #[serde(default, with = "serde_bytes")]
+    pub recovery_proof: Option<[u8; 32]>,
 }
 
-/// `POST /account/reauth`: prove the account key (after opening it with the recovery key) to be
-/// allowed to replace the encryption password's OPAQUE record and slot.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Reauth {
+/// `POST /account/recover`: the session proves the account's recovery key
+/// ([`crate::recovery::RecoveryKey::proof`]), before it reads the keys.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryProof {
     #[serde(with = "serde_bytes")]
-    pub ak_proof: [u8; 32],
+    pub proof: [u8; 32],
+}
+
+/// `PUT /account/slots`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutAccountSlots {
+    pub slots: Vec<Slot>,
+    /// The new recovery key's proof: with a recovery slot, and only then (both are replaced together).
+    #[serde(default, with = "serde_bytes")]
+    pub recovery_proof: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +189,7 @@ pub struct AccountKeys {
     pub device_list: Vec<u8>,
 }
 
+/// `PUT /notebooks/{id}/slots`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutSlots {
     pub slots: Vec<Slot>,

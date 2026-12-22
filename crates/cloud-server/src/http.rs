@@ -11,15 +11,19 @@
 //! | passkeys, the browser page, a new device's request | `passkey.rs`, `desktop.rs`, `link.rs` |
 //! | `GET /dev/last-code?email=` | only with `--dev` (JSON) |
 //!
-//! Every route but `/status`, `/auth/email/*`, `/auth/passkey/login/*`, `/auth/desktop*` and `/dev/*` needs `Authorization: Bearer <session>`.
+//! Who may call each route is [`ROUTES`]: nobody without a session, but for the few that make one, and
+//! nothing with a session that has only an email code behind it, but for what proves it. [`guard`] applies it
+//! before any handler, and refuses a route that is not in the table; the handlers check again ([`auth`] takes
+//! only proven sessions).
 //! Errors are JSON [`ApiError`] with the typed refusal when there is one.
 
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
+use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Query, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use folio_cloud_proto::wire::{self, ApiError, BatchPage, Reject, Status};
@@ -45,7 +49,7 @@ impl From<Reject> for HttpErr {
             Reject::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
             Reject::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Reject::QuotaExceeded { .. } => StatusCode::INSUFFICIENT_STORAGE,
-            Reject::NotMember | Reject::ReadOnly | Reject::WrongDevice | Reject::BadSignature => StatusCode::FORBIDDEN,
+            Reject::NotMember | Reject::ReadOnly | Reject::WrongDevice | Reject::BadSignature | Reject::Unproven | Reject::ConfirmPassword => StatusCode::FORBIDDEN,
             Reject::UnknownNotebook => StatusCode::NOT_FOUND,
             Reject::BadHeader { .. } | Reject::WrongEpoch { .. } => StatusCode::BAD_REQUEST,
             Reject::CounterReplay { .. } | Reject::StaleSnapshot { .. } => StatusCode::CONFLICT,
@@ -90,7 +94,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/opaque/login/finish", post(acct::login_finish))
         .route("/account/setup", put(acct::account_setup))
         .route("/account/keys", get(acct::account_keys))
-        .route("/account/reauth", post(acct::reauth))
+        .route("/account/recover", post(acct::recover))
         .route("/account/slots", put(acct::put_account_slots))
         .route("/account/devices", put(acct::put_device_list))
         .route("/auth/passkey/login/start", post(passkey::login_start))
@@ -135,10 +139,122 @@ pub fn router(app: Arc<App>) -> Router {
     if app.cfg.dev {
         r = r.route("/dev/last-code", get(acct::dev_last_code));
     }
-    r.layer(DefaultBodyLimit::max(limit)).with_state(app)
+    r.layer(middleware::from_fn_with_state(app.clone(), guard)).layer(DefaultBodyLimit::max(limit)).with_state(app)
 }
 
+/// What a route asks of the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// No session. (`/ws`: its `hello` needs a proven one. `/auth/desktop/start` and `exchange`: adding a
+    /// passkey needs one, signing in does not.)
+    Public,
+    /// Any session, also one with only an email code behind it: what it needs to prove itself, to create the
+    /// account, and to log out. What the route does with a session that is not proven is in its handler.
+    Unproven,
+    /// A session that proved itself.
+    Proven,
+}
+
+/// Every route and what it needs. One that is missing here is refused.
+pub const ROUTES: &[(&str, &str, Access)] = {
+    use Access::*;
+    &[
+        ("GET", "/status", Public),
+        ("GET", "/ws", Public),
+        ("POST", "/auth/email/start", Public),
+        ("POST", "/auth/email/verify", Public),
+        ("POST", "/auth/logout", Unproven),
+        ("POST", "/opaque/register/start", Unproven),
+        ("POST", "/opaque/register/finish", Unproven),
+        ("POST", "/opaque/login/start", Unproven),
+        ("POST", "/opaque/login/finish", Unproven),
+        ("PUT", "/account/setup", Unproven),
+        ("POST", "/account/recover", Unproven),
+        ("GET", "/account/keys", Proven),
+        ("PUT", "/account/slots", Proven),
+        ("PUT", "/account/devices", Proven),
+        ("GET", "/account/passkeys", Proven),
+        ("DELETE", "/account/passkeys/{cred}", Proven),
+        ("GET", "/account/info", Proven),
+        ("POST", "/auth/passkey/login/start", Public),
+        ("POST", "/auth/passkey/login/finish", Public),
+        ("POST", "/auth/passkey/register/start", Proven),
+        ("POST", "/auth/passkey/register/finish", Proven),
+        ("GET", "/auth/desktop", Public),
+        ("GET", "/auth/desktop/done", Public),
+        ("GET", "/auth/desktop/desktop.js", Public),
+        ("GET", "/auth/desktop/desktop.css", Public),
+        ("POST", "/auth/desktop/start", Public),
+        ("POST", "/auth/desktop/options", Public),
+        ("POST", "/auth/desktop/finish", Public),
+        ("POST", "/auth/desktop/cancel", Public),
+        ("POST", "/auth/desktop/exchange", Public),
+        ("POST", "/link", Unproven),
+        ("GET", "/link", Proven),
+        ("GET", "/link/{id}", Unproven),
+        ("POST", "/link/{id}/offer", Proven),
+        ("POST", "/link/{id}/claim", Unproven),
+        ("POST", "/link/{id}/answer", Unproven),
+        ("POST", "/link/{id}/grant", Proven),
+        ("POST", "/link/{id}/done", Unproven),
+        ("POST", "/link/{id}/cancel", Unproven),
+        ("GET", "/devices", Proven),
+        ("DELETE", "/devices/{id}", Proven),
+        ("GET", "/accounts/lookup", Proven),
+        ("POST", "/notebooks", Proven),
+        ("GET", "/notebooks", Proven),
+        ("DELETE", "/notebooks/{id}", Proven),
+        ("PUT", "/notebooks/{id}/name", Proven),
+        ("GET", "/notebooks/{id}/size", Proven),
+        ("POST", "/notebooks/{id}/prove", Proven),
+        ("POST", "/notebooks/{id}/prove/finish", Proven),
+        ("GET", "/notebooks/{id}/roster", Proven),
+        ("PUT", "/notebooks/{id}/roster", Proven),
+        ("GET", "/notebooks/{id}/keys", Proven),
+        ("PUT", "/notebooks/{id}/slots", Proven),
+        ("GET", "/notebooks/{id}/batches", Proven),
+        ("PUT", "/notebooks/{id}/snapshots/{doc_key}", Proven),
+        ("GET", "/notebooks/{id}/snapshots/{doc_key}", Proven),
+        ("PUT", "/blobs/{notebook}/{blob}", Proven),
+        ("GET", "/blobs/{notebook}/{blob}", Proven),
+        ("GET", "/dev/last-code", Public),
+    ]
+};
+
+fn access(method: &str, path: &str) -> Option<Access> {
+    let method = if method == "HEAD" { "GET" } else { method };
+    ROUTES.iter().find(|(m, p, _)| *m == method && *p == path).map(|r| r.2)
+}
+
+/// Applies [`ROUTES`] before the route runs (or reads the body).
+async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    // Without a matched path there is no such route: the 404 says it.
+    if let Some(path) = req.extensions().get::<MatchedPath>() {
+        let checked = match access(req.method().as_str(), path.as_str()) {
+            Some(Access::Public) => Ok(()),
+            Some(Access::Unproven) => auth_unproven(&app, req.headers()).await.map(drop),
+            Some(Access::Proven) => auth(&app, req.headers()).await.map(drop),
+            None => Err(plain(StatusCode::METHOD_NOT_ALLOWED, "no such route")),
+        };
+        if let Err(e) = checked {
+            return e.into_response();
+        }
+    }
+    next.run(req).await
+}
+
+/// The caller, with a session that proved itself.
 pub(crate) async fn auth(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
+    let who = auth_unproven(app, headers).await?;
+    if !who.proven {
+        return Err(Reject::Unproven.into());
+    }
+    Ok(who)
+}
+
+/// The caller, even if only an email code is behind its session: for the routes marked
+/// [`Access::Unproven`], which must decide what such a session may do.
+pub(crate) async fn auth_unproven(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -146,15 +262,6 @@ pub(crate) async fn auth(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, 
         .ok_or_else(|| plain(StatusCode::UNAUTHORIZED, "missing session"))?
         .to_string();
     app.db(move |db| db.session(&token)).await?.ok_or_else(|| plain(StatusCode::UNAUTHORIZED, "unknown or expired session"))
-}
-
-/// [`auth`] for routes that need the account's keys set up.
-async fn auth_ready(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
-    let who = auth(app, headers).await?;
-    if !who.ready {
-        return Err(plain(StatusCode::FORBIDDEN, "the account has no keys yet (finish the setup first)"));
-    }
-    Ok(who)
 }
 
 async fn status(State(app): State<Arc<App>>) -> Response {
@@ -183,7 +290,7 @@ struct After {
 }
 
 async fn batches(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, Query(q): Query<After>) -> Res {
-    let who = auth_ready(&app, &headers).await?;
+    let who = acct::ready(&app, &headers).await?;
     let after = q.after.unwrap_or(0);
     let limit = q.limit.unwrap_or(500).clamp(1, 2000);
     let page = app
@@ -209,7 +316,7 @@ fn doc_key_hex(k: &str) -> String {
 }
 
 async fn put_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, doc_key)): Path<(Uuid, String)>, body: Bytes) -> Res {
-    let who = auth_ready(&app, &headers).await?;
+    let who = acct::ready(&app, &headers).await?;
     if !valid_doc_key(&doc_key) {
         return Err(plain(StatusCode::BAD_REQUEST, "invalid document key"));
     }
@@ -231,14 +338,24 @@ async fn put_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id,
                 }
                 replaced = bytes;
             }
-            if let Err(r) = crate::check_space(db, &app2.cfg, id, len.saturating_sub(replaced)) {
-                return Ok(Err(r));
+            // Without room for it as things are, it may still take the place of the batches it covers.
+            let more = len.saturating_sub(replaced);
+            let mut in_place = false;
+            if let Err(r) = crate::check_space(db, &app2.cfg, id, more, false) {
+                in_place = doc_key == wire::WHOLE_NOTEBOOK && crate::fits_in_place(db, &app2.cfg, id, more, h.counter)?;
+                if !in_place {
+                    return Ok(Err(r));
+                }
             }
             let key = format!("snap/{id}/{}-{}", doc_key_hex(&doc_key), Uuid::new_v4().simple());
             app2.blobs.put(&key, &body)?;
             let old = db.put_snapshot(id, &doc_key, h.counter, &key, len)?;
             if let Some(old) = old {
                 app2.blobs.delete(&old)?;
+            }
+            if in_place {
+                // Now, not after the retention: that is what made room.
+                db.compact(id, h.counter, i64::MAX)?;
             }
             Ok(Ok(h.counter))
         })
@@ -248,7 +365,7 @@ async fn put_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id,
 }
 
 async fn get_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, doc_key)): Path<(Uuid, String)>) -> Res {
-    let who = auth_ready(&app, &headers).await?;
+    let who = acct::ready(&app, &headers).await?;
     let app2 = app.clone();
     let got = app
         .db(move |db| {
@@ -266,7 +383,7 @@ async fn get_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id,
 }
 
 async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blob)): Path<(Uuid, String)>, body: Bytes) -> Res {
-    let who = auth_ready(&app, &headers).await?;
+    let who = acct::ready(&app, &headers).await?;
     if !folio_cloud_proto::keys::is_blob_id(&blob) {
         return Err(plain(StatusCode::BAD_REQUEST, "invalid blob id"));
     }
@@ -280,7 +397,7 @@ async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blo
             if db.has_blob(id, &blob)? {
                 return Ok(Ok(false));
             }
-            if let Err(r) = crate::check_space(db, &app2.cfg, id, len) {
+            if let Err(r) = crate::check_space(db, &app2.cfg, id, len, false) {
                 return Ok(Err(r));
             }
             app2.blobs.put(&format!("blob/{id}/{blob}"), &body)?;
@@ -295,7 +412,7 @@ async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blo
 }
 
 async fn get_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blob)): Path<(Uuid, String)>) -> Res {
-    let who = auth_ready(&app, &headers).await?;
+    let who = acct::ready(&app, &headers).await?;
     if !folio_cloud_proto::keys::is_blob_id(&blob) {
         return Err(plain(StatusCode::BAD_REQUEST, "invalid blob id"));
     }
@@ -314,5 +431,30 @@ async fn get_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blo
     match got {
         Some(b) => Ok(octets(b)),
         None => Err(plain(StatusCode::NOT_FOUND, "no such attachment")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A route added to the router and forgotten in the table is refused at run time; here it is also said.
+    #[test]
+    fn every_route_of_the_router_is_in_the_table() {
+        let src = include_str!("http.rs");
+        let body = src.split("pub fn router(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let mut n = 0;
+        for line in body.lines().filter(|l| l.contains(".route(\"")) {
+            let (path, handlers) = line.split_once(".route(\"").unwrap().1.split_once('"').unwrap();
+            for (call, method) in [("get(", "GET"), ("put(", "PUT"), ("post(", "POST"), ("delete(", "DELETE"), ("patch(", "PATCH"), ("any(", "ANY")] {
+                if handlers.contains(&format!(" {call}")) || handlers.contains(&format!(".{call}")) {
+                    assert!(access(method, path).is_some(), "{method} {path} is not in ROUTES");
+                    n += 1;
+                }
+            }
+        }
+        assert_eq!(n, ROUTES.len(), "a route of the table is not in the router");
+        assert_eq!(access("GET", "/forgotten"), None);
+        assert_eq!(access("DELETE", "/status"), None);
     }
 }

@@ -30,6 +30,7 @@ pub mod blob;
 pub mod db;
 mod desktop;
 mod http;
+pub use http::{Access, ROUTES};
 mod hub;
 mod link;
 pub mod mail;
@@ -145,6 +146,8 @@ pub struct App {
     connections: AtomicU64,
     rate: Mutex<HashMap<Uuid, (f64, Instant)>>,
     snapshot_asked: Mutex<HashMap<Uuid, u64>>,
+    /// When a notebook of a full account was last asked for a snapshot to make room.
+    room_asked: Mutex<HashMap<Uuid, Instant>>,
     pub(crate) setup: setup_key::SetupKey,
     pub(crate) mailer: Arc<dyn mail::Mailer>,
     /// OPAQUE logins between start and finish: id → (owner, session hash, server state, expiry).
@@ -187,6 +190,7 @@ impl App {
             connections: AtomicU64::new(0),
             rate: Mutex::new(HashMap::new()),
             snapshot_asked: Mutex::new(HashMap::new()),
+            room_asked: Mutex::new(HashMap::new()),
             setup,
             mailer,
             logins: Mutex::new(HashMap::new()),
@@ -239,6 +243,22 @@ impl App {
     }
 }
 
+/// How often a full account's notebook is asked for a snapshot to make room (it may be large, and refused).
+const ROOM_EVERY: Duration = Duration::from_secs(3600);
+
+impl App {
+    /// The account is at its limit: is it worth asking for a snapshot of `notebook`, to take the place of
+    /// its batches (`batch_bytes` of them)?
+    pub(crate) fn want_room(&self, notebook: Uuid, batch_bytes: u64) -> bool {
+        let mut m = self.room_asked.lock().unwrap_or_else(|e| e.into_inner());
+        if batch_bytes < SMALL_BATCH || m.get(&notebook).is_some_and(|t| t.elapsed() < ROOM_EVERY) {
+            return false;
+        }
+        m.insert(notebook, Instant::now());
+        true
+    }
+}
+
 /// Header and rights checks shared by pushes, snapshots and attachments: the parsed header if
 /// `bytes` may be stored by `who` in `notebook`.
 pub(crate) fn check_sealed(
@@ -285,15 +305,50 @@ pub(crate) fn check_sealed(
     Ok((p.header.clone(), nb))
 }
 
-/// Is there room for `more` bytes in the space of the notebook's owner?
-pub(crate) fn check_space(db: &Db, cfg: &Config, notebook: Uuid, more: u64) -> Result<(), Reject> {
-    let owner = db.owner_of(notebook).map_err(internal)?.ok_or(Reject::UnknownNotebook)?;
-    let used = db.used_bytes(owner).map_err(internal)?;
-    let quota = db.quota_of(owner, cfg.quota_bytes).map_err(internal)?;
-    if more > 0 && used.saturating_add(more) > quota {
-        return Err(Reject::QuotaExceeded { quota, used });
+/// A batch this small may go a little past the quota: [`batch_margin`].
+const SMALL_BATCH: u64 = 64 * 1024;
+
+/// How far past the quota small batches may go, in all: someone at the limit can still delete (deleting is
+/// itself a batch), and it never adds up to real space. The snapshot asked for then takes the place of the
+/// batches ([`fits_in_place`]).
+fn batch_margin(quota: u64) -> u64 {
+    (quota / 64).min(4 * 1024 * 1024)
+}
+
+/// Is there room for `more` bytes in the space of the notebook's owner? Batches that a snapshot already
+/// covers give way first, before their retention is over. `batch`: a small one may use the margin; then it
+/// is `Ok(true)`, the account is full.
+pub(crate) fn check_space(db: &mut Db, cfg: &Config, notebook: Uuid, more: u64, batch: bool) -> Result<bool, Reject> {
+    if more == 0 {
+        return Ok(false);
     }
-    Ok(())
+    let owner = db.owner_of(notebook).map_err(internal)?.ok_or(Reject::UnknownNotebook)?;
+    let quota = db.quota_of(owner, cfg.quota_bytes).map_err(internal)?;
+    let mut used = db.used_bytes(owner).map_err(internal)?;
+    if used.saturating_add(more) > quota {
+        for (nb, upto) in db.compactable_of(folio_cloud_proto::wire::WHOLE_NOTEBOOK, owner).map_err(internal)? {
+            db.compact(nb, upto, i64::MAX).map_err(internal)?;
+        }
+        used = db.used_bytes(owner).map_err(internal)?;
+    }
+    let after = used.saturating_add(more);
+    if after <= quota {
+        return Ok(false);
+    }
+    if batch && more <= SMALL_BATCH && after <= quota.saturating_add(batch_margin(quota)) {
+        return Ok(true);
+    }
+    Err(Reject::QuotaExceeded { quota, used })
+}
+
+/// Does a whole-notebook snapshot covering up to `upto`, `more` bytes larger than the one it replaces, fit once
+/// the batches it covers are deleted? Yes if that is within the quota, or less than what is used now: it
+/// never ends above both.
+pub(crate) fn fits_in_place(db: &Db, cfg: &Config, notebook: Uuid, more: u64, upto: u64) -> Result<bool> {
+    let Some(owner) = db.owner_of(notebook)? else { return Ok(false) };
+    let used = db.used_bytes(owner)?;
+    let after = used.saturating_add(more).saturating_sub(db.batch_bytes(notebook, upto)?);
+    Ok(after < used || after <= db.quota_of(owner, cfg.quota_bytes)?)
 }
 
 /// Delete the files of a deleted notebook.

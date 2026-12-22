@@ -66,38 +66,51 @@ impl FolioApp {
     }
 
     /// The person deleted this notebook from the cloud: its copies on this computer stop syncing now (a
-    /// locked one cannot be written; it says so when it opens).
+    /// locked one cannot be written; it says so when it opens). The open one waits while something else has
+    /// its file: a recording, or an encryption in place.
     pub(crate) fn cloud_forget_deleted(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let (open, account) = {
-            let c = self.cloud.read(cx);
-            (c.open_notebook().is_some_and(|o| o.cloud == Some(id)), c.account())
-        };
-        if open && !self.sec.busy && !self.meet.busy() {
-            let t = self.cloud_unlink_open(cx);
-            cx.spawn(async move |_, _| {
-                if let Err(e) = t.await {
-                    crate::diag::warn("cloud: could not unlink a deleted notebook", &[("error", crate::diag::err(&e))]);
+        let cloud = self.cloud.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let copies = cloud.update(cx, |c, cx| c.local_copies(cx)).await;
+                let copies = copies.into_iter().filter(|c| c.0 == id).map(|c| c.1.db).collect();
+                let Ok(false) = this.update(cx, |this, cx| this.unlink_deleted(copies, cx)) else { return };
+                while this.read_with(cx, |this, _| this.notebook_in_use()).unwrap_or(false) {
+                    cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
                 }
-            })
-            .detach();
-            return;
-        }
-        let Some(account) = account else { return };
-        self.cloud.update(cx, |c, cx| {
-            let data = c.data_dir().to_path_buf();
-            c.run(
-                async move {
-                    for (nb, n) in local_copies(&data) {
-                        if nb == id && (!crate::keys::is_encrypted(&n.db) || crate::keys::is_unlocked(&n.db)) {
-                            unlink(&account, &n.db).await?;
+            }
+        })
+        .detach();
+    }
+
+    /// Something is working with the open notebook's file that must not be cut short.
+    fn notebook_in_use(&self) -> bool {
+        self.sec.busy || self.meet.busy()
+    }
+
+    /// Unlink these copies, but the open one if it is in use: then it is `false`.
+    fn unlink_deleted(&mut self, copies: Vec<PathBuf>, cx: &mut Context<Self>) -> bool {
+        let copies = copies.into_iter().filter(|db| !crate::keys::is_encrypted(db) || crate::keys::is_unlocked(db)).collect();
+        let (closed, open) = split_copies(copies, self.db.as_deref(), self.notebook_in_use());
+        if let Some(account) = self.cloud.read(cx).account().filter(|_| !closed.is_empty()) {
+            let t = self.cloud.update(cx, |c, cx| {
+                c.run(
+                    async move {
+                        for db in closed {
+                            unlink(&account, &db).await?;
                         }
-                    }
-                    Ok(())
-                },
-                cx,
-            )
-            .detach();
-        });
+                        Ok(())
+                    },
+                    cx,
+                )
+            });
+            log_unlink(t, cx);
+        }
+        if open == OpenCopy::Free {
+            let t = self.cloud_unlink_open(cx);
+            log_unlink(t, cx);
+        }
+        open != OpenCopy::InUse
     }
 
     /// The password of the open notebook changed on this computer: change it in the cloud too, if the
@@ -177,6 +190,36 @@ impl Cloud {
         let data = self.data_dir().to_path_buf();
         cx.background_spawn(async move { local_copies(&data) })
     }
+}
+
+/// The open notebook among the copies of a deleted one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenCopy {
+    /// It is none of them.
+    None,
+    Free,
+    /// Its file must be left alone for now.
+    InUse,
+}
+
+/// The copies that are not open, and how the open one is.
+fn split_copies(copies: Vec<PathBuf>, open: Option<&Path>, in_use: bool) -> (Vec<PathBuf>, OpenCopy) {
+    let (mine, closed): (Vec<_>, Vec<_>) = copies.into_iter().partition(|db| Some(db.as_path()) == open);
+    let open = match (mine.is_empty(), in_use) {
+        (true, _) => OpenCopy::None,
+        (false, false) => OpenCopy::Free,
+        (false, true) => OpenCopy::InUse,
+    };
+    (closed, open)
+}
+
+fn log_unlink(t: Task<Result<()>>, cx: &mut Context<FolioApp>) {
+    cx.spawn(async move |_, _| {
+        if let Err(e) = t.await {
+            crate::diag::warn("cloud: could not unlink a deleted notebook", &[("error", crate::diag::err(&e))]);
+        }
+    })
+    .detach();
 }
 
 async fn unlink(account: &Account, db: &Path) -> Result<()> {
@@ -332,6 +375,18 @@ impl Drop for Half {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_open_copy_of_a_deleted_notebook_waits_while_in_use() {
+        let (a, b) = (PathBuf::from("a/notebook.db"), PathBuf::from("b/notebook.db"));
+        let all = || vec![a.clone(), b.clone()];
+        assert_eq!(split_copies(all(), Some(&a), true), (vec![b.clone()], OpenCopy::InUse));
+        assert_eq!(split_copies(all(), Some(&a), false), (vec![b.clone()], OpenCopy::Free));
+        // Another notebook is open, busy or not: the copies are free.
+        let other = PathBuf::from("c/notebook.db");
+        assert_eq!(split_copies(all(), Some(&other), true), (all(), OpenCopy::None));
+        assert_eq!(split_copies(all(), None, true), (all(), OpenCopy::None));
+    }
 
     #[test]
     fn the_link_goes_with_the_folder() {

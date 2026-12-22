@@ -3,8 +3,10 @@
 //! - **Signing in is discoverable**: no address is sent and the options are the same for everybody, so
 //!   nothing here tells whether an address has an account. Every failure of the finish is the same
 //!   401; the log has the reason.
-//! - **Adding or removing** one needs a session that proved the encryption password or the account key
-//!   in the last minutes (the same reauthentication that replaces the password).
+//! - A session opened with a passkey is proven (`http::ROUTES`), and may set a new encryption password in the
+//!   next minutes.
+//! - **Adding or removing** one needs a session that proved the encryption password or the recovery key in
+//!   the last minutes.
 //! - Challenges live in memory, are taken by the first finish that names them (right or wrong), expire,
 //!   and are limited per client address.
 //! - The PRF input goes in the options; the PRF **output** never reaches these routes (clients take it
@@ -32,8 +34,8 @@ use webauthn_rs::prelude::{DiscoverableAuthentication, Passkey, PasskeyRegistrat
 use webauthn_rs::{Webauthn, WebauthnBuilder};
 
 use crate::App;
-use crate::account::{body, has_reauth, ready, under_limit};
-use crate::db::Authed;
+use crate::account::{body, grant_reset, has_reauth, needs_reauth, ready, under_limit};
+use crate::db::{Authed, token_hash};
 use crate::http::{HttpErr, Res, cbor, plain};
 
 /// Passkeys an account may have.
@@ -205,7 +207,7 @@ pub(crate) fn limit(app: &App, peer: SocketAddr) -> Result<(), HttpErr> {
 pub(crate) async fn proven(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
     let who = ready(app, headers).await?;
     if !has_reauth(app, &who.token_hash, &opaque::owner_account(who.account)) {
-        return Err(plain(StatusCode::FORBIDDEN, "log in with the encryption password first"));
+        return Err(needs_reauth());
     }
     Ok(who)
 }
@@ -246,10 +248,12 @@ pub(crate) async fn open_session(app: &Arc<App>, account: Uuid, credential: Cred
                 return Ok(Err(plain(StatusCode::CONFLICT, "device id belongs to another account or key")));
             }
             let session = db.new_session(device)?;
+            db.prove_session(&token_hash(&session))?;
             let state = if db.account_ready(account)? { AccountState::Ready } else { AccountState::New };
             Ok(Ok(PasskeySession { session: SessionInfo { account, device, session, state }, email, credential }))
         })
         .await??;
+    grant_reset(app, &token_hash(&out.session.session), account);
     folio_log::info("auth: device signed in with a passkey", &[("account", folio_log::text(account.to_string())), ("device", folio_log::text(device.to_string()))]);
     Ok(out)
 }

@@ -50,6 +50,9 @@ pub fn shown(e: &anyhow::Error) -> Shown {
     if let Some(Rejected(Reject::RateLimited { retry_after_ms })) = e.downcast_ref::<Rejected>() {
         return Shown::Wait(Instant::now() + Duration::from_millis(*retry_after_ms));
     }
+    if let Some(Rejected(Reject::Unproven)) = e.downcast_ref::<Rejected>() {
+        return Shown::text(tr!("cloud-acct-err-session"));
+    }
     if e.chain().any(|c| c.is::<Unreachable>()) {
         return Shown::text(tr!("cloud-acct-err-offline"));
     }

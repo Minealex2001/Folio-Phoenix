@@ -22,7 +22,7 @@ serde_bytes = "0.11"
 serde_json.workspace = true
 anyhow.workspace = true
 # HTTP and WebSocket. MIT.
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio", "ws"] }
 # The runtime (already in the tree). MIT.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

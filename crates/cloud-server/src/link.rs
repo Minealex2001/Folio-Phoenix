@@ -5,7 +5,8 @@
 //!
 //! All in memory, gone after `link_ttl` (5 minutes). Per account: one request per new device and a few
 //! an hour. Per request: [`MAX_TRIES`] runs and [`MAX_LOCATORS`] wrong locators, whatever the two
-//! devices say. Only a device in the account's signed list may show a code.
+//! devices say. Only a device in the account's signed list may show a code. The new device's session has only
+//! an email code behind it until the other device approves ([`grant`]), which proves it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -25,9 +26,9 @@ use serde::Deserialize;
 use tokio::sync::watch;
 
 use crate::App;
-use crate::account::{body, ready, under_limit};
+use crate::account::{body, grant_reset, ready, under_limit};
 use crate::db::Authed;
-use crate::http::{HttpErr, Res, cbor, plain};
+use crate::http::{HttpErr, Res, auth_unproven, cbor, plain};
 
 const MAX_LOCATORS: u32 = 5;
 const PER_ACCOUNT_HOUR: u32 = 20;
@@ -36,6 +37,8 @@ const LONG_POLL: Duration = Duration::from_secs(25);
 struct Link {
     account: Uuid,
     guest: (Uuid, [u8; 32], String),
+    /// The new device's session (its hash): what the approval proves.
+    guest_session: Vec<u8>,
     host: Option<(Uuid, [u8; 32])>,
     run: u32,
     locator: String,
@@ -78,6 +81,15 @@ impl Links {
         self.with(|m| m.iter().filter(|(_, l)| l.account == account && !l.ended() && l.until > Instant::now()).map(|(id, l)| l.request(*id)).collect())
     }
 
+    /// A device was removed: what it asked for, or was helping with, is over.
+    pub(crate) fn end_of_device(&self, app: &App, device: Uuid) {
+        self.with(|m| {
+            for (id, l) in m.iter_mut().filter(|(_, l)| (l.guest.0 == device || l.host.is_some_and(|h| h.0 == device)) && !l.ended()) {
+                end(app, *id, l, LinkEnd::Cancelled);
+            }
+        });
+    }
+
     /// Run `f` on a live link of the caller's account.
     fn act<R>(&self, id: Uuid, who: &Authed, f: impl FnOnce(&mut Link) -> Result<R, HttpErr>) -> Result<R, HttpErr> {
         self.with(|m| match m.get_mut(&id) {
@@ -103,6 +115,15 @@ fn size(ok: bool) -> Result<(), HttpErr> {
     if ok { Ok(()) } else { Err(plain(StatusCode::BAD_REQUEST, "bad size")) }
 }
 
+/// The caller, proven or not: the new device's part. Each route checks that it is the one that asked.
+async fn guest(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
+    let who = auth_unproven(app, headers).await?;
+    if !who.ready {
+        return Err(plain(StatusCode::FORBIDDEN, "the account has no keys yet (finish the setup first)"));
+    }
+    Ok(who)
+}
+
 /// The caller, if its device is in the account's signed list: it holds the account key.
 async fn listed(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
     let who = ready(app, headers).await?;
@@ -124,7 +145,7 @@ fn end(app: &App, id: Uuid, l: &mut Link, how: LinkEnd) {
 }
 
 pub async fn start(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
-    let who = ready(&app, &headers).await?;
+    let who = guest(&app, &headers).await?;
     if !under_limit(&app, format!("link:{}", who.account), PER_ACCOUNT_HOUR) {
         folio_log::warn("auth: device links rate-limited", &[("account", folio_log::text(who.account.to_string()))]);
         return Err(HttpErr::from(Reject::RateLimited { retry_after_ms: 3_600_000 }));
@@ -141,6 +162,7 @@ pub async fn start(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
         let l = Link {
             account: who.account,
             guest: (who.device, who.device_key, label),
+            guest_session: who.token_hash.clone(),
             host: None,
             run: 0,
             locator: String::new(),
@@ -181,9 +203,9 @@ pub struct Seen {
 }
 
 pub async fn view(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, Query(q): Query<Seen>) -> Res {
-    let who = ready(&app, &headers).await?;
+    let who = guest(&app, &headers).await?;
     let mut rx = app.links.act(id, &who, |l| {
-        only(l.guest.0 == who.device || l.host.is_some_and(|h| h.0 == who.device))?;
+        only(l.guest.0 == who.device || (who.proven && l.host.is_some_and(|h| h.0 == who.device)))?;
         Ok(l.changed.subscribe())
     })?;
     let _ = tokio::time::timeout(LONG_POLL, rx.wait_for(|n| *n > q.seen)).await;
@@ -228,7 +250,7 @@ pub async fn offer(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Pa
 
 /// The new device typed a code: the run whose locator it has.
 pub async fn claim(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
-    let who = ready(&app, &headers).await?;
+    let who = guest(&app, &headers).await?;
     let req: LinkClaim = body(&b)?;
     let out = app.links.act(id, &who, |l| {
         only(l.guest.0 == who.device)?;
@@ -246,7 +268,7 @@ pub async fn claim(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Pa
 }
 
 pub async fn answer(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
-    let who = ready(&app, &headers).await?;
+    let who = guest(&app, &headers).await?;
     let req: LinkAnswer = body(&b)?;
     size(req.message.len() == PAKE_LEN && req.confirm.len() == 32)?;
     app.links.act(id, &who, |l| {
@@ -264,11 +286,22 @@ pub async fn grant(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Pa
     let who = listed(&app, &headers).await?;
     let req: LinkGrant = body(&b)?;
     size(req.confirm.len() == 32 && req.wrapped.len() == WRAP_OVERHEAD + 32)?;
-    app.links.act(id, &who, |l| {
+    let may = |l: &Link| {
         only(l.host.is_some_and(|h| h.0 == who.device))?;
         if !matches!(&l.phase, LinkPhase::Answered { run, .. } if *run == req.run) {
             return Err(wrong_step());
         }
+        Ok(())
+    };
+    // Proven before it is told: with the key in hand it goes straight on to the account.
+    let session = app.links.act(id, &who, |l| may(l).map(|()| l.guest_session.clone()))?;
+    let s2 = session.clone();
+    if !app.db(move |db| db.prove_session(&s2)).await? {
+        return Err(gone());
+    }
+    grant_reset(&app, &session, who.account);
+    app.links.act(id, &who, |l| {
+        may(l)?;
         l.set(LinkPhase::Granted { run: req.run, confirm: req.confirm, wrapped: req.wrapped });
         Ok(())
     })?;
@@ -277,7 +310,7 @@ pub async fn grant(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Pa
 
 /// The new device opened the account.
 pub async fn done(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Res {
-    let who = ready(&app, &headers).await?;
+    let who = guest(&app, &headers).await?;
     app.links.act(id, &who, |l| {
         only(l.guest.0 == who.device)?;
         if !matches!(l.phase, LinkPhase::Granted { .. }) {
@@ -291,7 +324,7 @@ pub async fn done(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Pat
 
 /// From the new device, or from any device of the account that could have helped.
 pub async fn cancel(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Res {
-    let who = ready(&app, &headers).await?;
+    let who = guest(&app, &headers).await?;
     if !app.links.act(id, &who, |l| Ok(l.guest.0 == who.device))? {
         listed(&app, &headers).await?;
     }

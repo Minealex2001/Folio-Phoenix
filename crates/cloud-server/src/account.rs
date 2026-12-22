@@ -2,13 +2,15 @@
 //! `folio_cloud_proto::api`, all CBOR):
 //!
 //! - email codes: 8 digits, kept as an HMAC with the server's code key, 10 minutes, 5 tries, a few
-//!   per address and per IP address per hour. A code signs a device in; it never gives keys.
+//!   per address and per IP address per hour. A code gives a session that can do nothing yet but prove
+//!   itself (`http::ROUTES`): with the password, the recovery key, a passkey or another device. Holding the
+//!   account key proves nothing: a stolen computer has it.
 //! - OPAQUE: register and log in for the account (`acct:<id>`) or for a notebook's own password
 //!   (`nb:<notebook>:<account>`). Every login start counts as a failure until it finishes well;
 //!   after 10 in a row the record locks (15 min, doubling with each further one); nothing is
-//!   ever deleted. Replacing an existing record needs, on this session and in the last 10 minutes, a
-//!   successful login of the same record, or a proof of the key it keeps (the account key; the member
-//!   key of a notebook).
+//!   ever deleted. Replacing an existing record needs, on this session and in the last 10 minutes: for the
+//!   account, a successful login, the recovery key, or having just come in with a passkey or another
+//!   device; for a notebook, a login of the same record or a proof of its member key.
 //! - account keys, slots, signed device list; notebooks with a signed roster and envelopes.
 //!
 //! What the server checks is only what keeps it consistent (sizes, versions, signatures against
@@ -25,7 +27,7 @@ use axum::response::IntoResponse;
 use folio_cloud_proto::account::{DeviceList, SlotKind};
 use folio_cloud_proto::api::{
     AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, DevCode, DeviceRevoked, Devices, EmailStart, EmailVerify, MemberChallenge, MemberKeys, MemberProof, Notebooks, PutName, OpaqueFinish, OpaqueReply, OpaqueScope,
-    OpaqueStart, PutDeviceList, PutRoster, PutSlots, Reauth, RosterBundle, SessionInfo, SignedDevices, Slot,
+    OpaqueStart, PutAccountSlots, PutDeviceList, PutRoster, PutSlots, RecoveryProof, RosterBundle, SessionInfo, SignedDevices, Slot,
 };
 use folio_cloud_proto::crypto::{WRAP_OVERHEAD, ct_eq, hex};
 use folio_cloud_proto::opaque;
@@ -39,12 +41,12 @@ use zeroize::Zeroizing;
 
 use crate::App;
 use crate::db::{Authed, CodeCheck, LoginGate};
-use crate::http::{HttpErr, Res, auth, cbor, plain};
+use crate::http::{HttpErr, Res, auth, auth_unproven, cbor, plain};
 use crate::hub::Fwd;
 
 /// How long a started OPAQUE login waits for its finish.
 const LOGIN_WAIT: Duration = Duration::from_secs(120);
-/// How long a proven password (or account key) lets this session replace its record.
+/// How long a proven password or recovery key allows what needs one.
 const REAUTH: Duration = Duration::from_secs(600);
 const MAX_SLOTS: usize = 4;
 
@@ -106,12 +108,35 @@ pub(crate) fn under_limit(app: &App, key: String, per_hour: u32) -> bool {
     true
 }
 
+/// What needs the password proved again, and it was not in the last minutes.
+pub(crate) fn needs_reauth() -> HttpErr {
+    Reject::ConfirmPassword.into()
+}
+
+/// The owner under which a session that came in with a passkey or another device may replace the account's
+/// password, and nothing else that needs a [`grant_reauth`].
+fn reset_owner(account: Uuid) -> String {
+    format!("reset:{}", opaque::owner_account(account))
+}
+
+/// Someone who came in with a passkey or another device may have forgotten the password: they may set a new
+/// one in the next minutes. A stolen computer has neither.
+pub(crate) fn grant_reset(app: &App, token_hash: &[u8], account: Uuid) {
+    grant_reauth(app, token_hash, &reset_owner(account));
+}
+
 fn reauth_key(token_hash: &[u8], owner: &str) -> String {
     format!("reauth:{}:{owner}", hex(token_hash))
 }
 
 fn grant_reauth(app: &App, token_hash: &[u8], owner: &str) {
     app.code_sends.lock().unwrap_or_else(|e| e.into_inner()).insert(reauth_key(token_hash, owner), vec![Instant::now()]);
+}
+
+/// Forget what every session proved for `owner` (the right to a [`grant_reset`] too).
+fn drop_reauths(app: &App, owner: &str) {
+    let end = format!(":{owner}");
+    app.code_sends.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| !(k.starts_with("reauth:") && k.ends_with(&end)));
 }
 
 pub(crate) fn has_reauth(app: &App, token_hash: &[u8], owner: &str) -> bool {
@@ -125,12 +150,22 @@ fn owner_of_scope(who: &Authed, scope: OpaqueScope) -> String {
     }
 }
 
+/// A session that proved itself, of an account with its keys.
 pub(crate) async fn ready(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
     let who = auth(app, headers).await?;
     if !who.ready {
         return Err(plain(StatusCode::FORBIDDEN, "the account has no keys yet (finish the setup first)"));
     }
     Ok(who)
+}
+
+/// The hash of the recovery key's proof to store with these slots: there is one exactly when a recovery slot is
+/// put, so the key that proves is always the key that opens.
+fn recovery_hash(slots: &[Slot], proof: Option<&[u8; 32]>) -> Result<Option<Vec<u8>>, HttpErr> {
+    if slots.iter().any(|s| s.kind == SlotKind::Recovery) != proof.is_some() {
+        return Err(plain(StatusCode::BAD_REQUEST, "a recovery slot and its proof go together"));
+    }
+    Ok(proof.map(|p| Sha256::digest(p).to_vec()))
 }
 
 /// Sizes and kinds: the account key may also have passkey slots (`passkeys`), a member key may not.
@@ -205,7 +240,7 @@ pub async fn email_verify(State(app): State<Arc<App>>, b: Bytes) -> Res {
 }
 
 pub async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
-    let who = auth(&app, &headers).await?;
+    let who = auth_unproven(&app, &headers).await?;
     let h = who.token_hash.clone();
     app.db(move |db| db.delete_session(&h)).await?;
     Ok(StatusCode::OK.into_response())
@@ -226,54 +261,90 @@ pub struct EmailQuery {
 
 // ------------------------------------------------------------------ OPAQUE
 
-async fn may_replace(app: &Arc<App>, who: &Authed, owner: &str) -> Result<(), HttpErr> {
-    let o = owner.to_string();
-    let exists = app.db(move |db| Ok(db.opaque_record(&o)?.is_some())).await?;
-    if exists && !has_reauth(app, &who.token_hash, owner) {
-        return Err(plain(StatusCode::FORBIDDEN, "a password is registered: log in with it first"));
+/// The caller of an OPAQUE route: a session that has not proved itself only gets to the account's own record
+/// (a notebook's is for members, once proven).
+async fn opaque_caller(app: &Arc<App>, headers: &HeaderMap, scope: OpaqueScope) -> Result<Authed, HttpErr> {
+    match scope {
+        OpaqueScope::Account => auth_unproven(app, headers).await,
+        OpaqueScope::Notebook(_) => ready(app, headers).await,
     }
-    Ok(())
+}
+
+/// May this session put a password in `owner`'s record?
+fn may_replace(app: &App, db: &crate::db::Db, who: &Authed, scope: OpaqueScope, owner: &str) -> anyhow::Result<Result<(), HttpErr>> {
+    if scope == OpaqueScope::Account {
+        // Without its keys the account holds nothing: a setup that was cut short after registering the
+        // password starts over.
+        if !db.account_ready(who.account)? {
+            return Ok(Ok(()));
+        }
+        if !who.proven {
+            return Ok(Err(Reject::Unproven.into()));
+        }
+        let may = has_reauth(app, &who.token_hash, owner) || has_reauth(app, &who.token_hash, &reset_owner(who.account));
+        return Ok(if may { Ok(()) } else { Err(needs_reauth()) });
+    }
+    if db.opaque_record(owner)?.is_some() && !has_reauth(app, &who.token_hash, owner) {
+        return Ok(Err(needs_reauth()));
+    }
+    Ok(Ok(()))
 }
 
 pub async fn register_start(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
-    let who = auth(&app, &headers).await?;
     let req: OpaqueStart = body(&b)?;
+    let who = opaque_caller(&app, &headers, req.scope).await?;
     let owner = owner_of_scope(&who, req.scope);
-    may_replace(&app, &who, &owner).await?;
+    let (a, o) = (app.clone(), owner.clone());
+    app.db(move |db| may_replace(&a, db, &who, req.scope, &o)).await??;
     let message = app.setup.opaque.register_start(&owner, &req.message).map_err(|_| plain(StatusCode::BAD_REQUEST, "bad OPAQUE message"))?;
     Ok(cbor(wire::encode(&OpaqueReply { login: None, message, tries_left: None })))
 }
 
 pub async fn register_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
-    let who = auth(&app, &headers).await?;
     let req: OpaqueFinish = body(&b)?;
+    let who = opaque_caller(&app, &headers, req.scope).await?;
     let owner = owner_of_scope(&who, req.scope);
-    may_replace(&app, &who, &owner).await?;
     let record = opaque::server_register_finish(&req.message).map_err(|_| plain(StatusCode::BAD_REQUEST, "bad OPAQUE message"))?;
-    let (o, acc) = (owner.clone(), who.account);
-    let nb = match req.scope {
-        OpaqueScope::Account => None,
-        OpaqueScope::Notebook(nb) => Some(nb),
+    let acc = who.account;
+    let (scope, nb) = match req.scope {
+        OpaqueScope::Account => ("account".to_string(), None),
+        OpaqueScope::Notebook(nb) => (scope_tag(req.scope), Some(nb)),
     };
     if let Some(s) = &req.slot {
         check_slots(std::slice::from_ref(s), false)?;
-        if s.kind != SlotKind::Opaque || !who.ready {
+        if s.kind != SlotKind::Opaque {
             return Err(plain(StatusCode::BAD_REQUEST, "bad slot"));
         }
     }
+    let a = app.clone();
     app.db(move |db| {
-        let Some(slot) = &req.slot else { return db.put_opaque_record(&o, &record).map(Ok) };
-        if let Some(nb) = nb {
-            if let Err(r) = crate::check_member(db, nb, acc) {
-                return Ok(Err(HttpErr::from(r)));
+        // Checked with the database held: nobody sets the account up in between.
+        if let Err(e) = may_replace(&a, db, &who, req.scope, &owner)? {
+            return Ok(Err(e));
+        }
+        let ready = db.account_ready(acc)?;
+        match &req.slot {
+            Some(_) if !ready => return Ok(Err(plain(StatusCode::BAD_REQUEST, "bad slot"))),
+            // The slot the old password opened would be left behind.
+            None if ready && nb.is_none() => return Ok(Err(plain(StatusCode::CONFLICT, "the account has its keys already: a new password comes with its slot"))),
+            None => db.put_opaque_record(&owner, &record)?,
+            Some(slot) => {
+                if let Some(nb) = nb {
+                    if let Err(r) = crate::check_member(db, nb, acc) {
+                        return Ok(Err(HttpErr::from(r)));
+                    }
+                }
+                db.replace_opaque_record(&owner, &record, acc, nb, slot)?;
             }
         }
-        db.replace_opaque_record(&o, &record, acc, nb, slot).map(Ok)
+        // The new password counts as proven for this session, and only for it: what others proved was the
+        // earlier one (two devices creating the account at once do not mix).
+        drop_reauths(&a, &owner);
+        grant_reauth(&a, &who.token_hash, &owner);
+        Ok(Ok(()))
     })
     .await??;
-    // The new password counts as proven for this session (so its slot can be put right after).
-    grant_reauth(&app, &who.token_hash, &owner);
-    folio_log::info("auth: password registered", &[("account", folio_log::text(who.account.to_string())), ("scope", folio_log::text(scope_tag(req.scope)))]);
+    folio_log::info("auth: password registered", &[("account", folio_log::text(acc.to_string())), ("scope", folio_log::text(scope))]);
     Ok(StatusCode::OK.into_response())
 }
 
@@ -285,8 +356,8 @@ fn scope_tag(s: OpaqueScope) -> String {
 }
 
 pub async fn login_start(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
-    let who = auth(&app, &headers).await?;
     let req: OpaqueStart = body(&b)?;
+    let who = opaque_caller(&app, &headers, req.scope).await?;
     let owner = owner_of_scope(&who, req.scope);
     let o = owner.clone();
     let (gate, record) = app.db(move |db| Ok((db.login_attempt(&o)?, db.opaque_record(&o)?))).await?;
@@ -311,8 +382,8 @@ pub async fn login_start(State(app): State<Arc<App>>, headers: HeaderMap, b: Byt
 }
 
 pub async fn login_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
-    let who = auth(&app, &headers).await?;
     let req: OpaqueFinish = body(&b)?;
+    let who = opaque_caller(&app, &headers, req.scope).await?;
     let owner = owner_of_scope(&who, req.scope);
     let pending = req.login.and_then(|id| app.logins.lock().unwrap_or_else(|e| e.into_inner()).remove(&id));
     let Some(p) = pending.filter(|p| p.owner == owner && p.token_hash == who.token_hash && p.until > Instant::now()) else {
@@ -322,8 +393,16 @@ pub async fn login_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: By
         folio_log::warn("auth: password login failed", &[("account", folio_log::text(who.account.to_string())), ("scope", folio_log::text(scope_tag(req.scope)))]);
         return Err(plain(StatusCode::UNAUTHORIZED, "wrong password"));
     }
-    let o = owner.clone();
-    app.db(move |db| db.login_succeeded(&o)).await?;
+    let (o, h) = (owner.clone(), who.token_hash.clone());
+    let live = app
+        .db(move |db| {
+            db.login_succeeded(&o)?;
+            if req.scope == OpaqueScope::Account { db.prove_session(&h) } else { Ok(true) }
+        })
+        .await?;
+    if !live {
+        return Err(plain(StatusCode::UNAUTHORIZED, "unknown or expired session"));
+    }
     grant_reauth(&app, &who.token_hash, &owner);
     folio_log::info("auth: password login", &[("account", folio_log::text(who.account.to_string())), ("scope", folio_log::text(scope_tag(req.scope)))]);
     Ok(StatusCode::OK.into_response())
@@ -332,9 +411,10 @@ pub async fn login_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: By
 // ------------------------------------------------------------------ account keys and devices
 
 pub async fn account_setup(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
-    let who = auth(&app, &headers).await?;
+    let who = auth_unproven(&app, &headers).await?;
     let req: AccountSetup = body(&b)?;
     check_slots(&req.slots, false)?;
+    let recovery = recovery_hash(&req.slots, req.recovery_proof.as_ref())?;
     if !req.slots.iter().any(|s| s.kind == SlotKind::Opaque) {
         return Err(plain(StatusCode::BAD_REQUEST, "the encryption password's slot is required"));
     }
@@ -346,22 +426,27 @@ pub async fn account_setup(State(app): State<Arc<App>>, headers: HeaderMap, b: B
         return Err(plain(StatusCode::BAD_REQUEST, "the device list must hold this device"));
     }
     let owner = opaque::owner_account(who.account);
-    let proof_hash = Sha256::digest(req.ak_proof).to_vec();
-    let acc = who.account;
+    let (acc, a) = (who.account, app.clone());
     let done = app
         .db(move |db| {
             if db.opaque_record(&owner)?.is_none() {
                 return Ok(Err(plain(StatusCode::BAD_REQUEST, "register the encryption password first")));
             }
-            if !db.setup_account(acc, &req.identity, &req.sealed_identity, &req.device_list, list.version, &proof_hash)? {
+            if db.account_ready(acc)? {
                 return Ok(Err(plain(StatusCode::CONFLICT, "the account has its keys already")));
             }
-            db.put_account_slots(acc, &req.slots)?;
+            // The password registered must be this session's: its slot is made with it.
+            if !has_reauth(&a, &who.token_hash, &owner) {
+                return Ok(Err(needs_reauth()));
+            }
+            if !db.setup_account(acc, &req.identity, &req.sealed_identity, &req.device_list, list.version, &req.slots, recovery.as_deref(), &who.token_hash)? {
+                return Ok(Err(plain(StatusCode::CONFLICT, "the account has its keys already")));
+            }
             Ok(Ok(()))
         })
         .await?;
     done?;
-    folio_log::info("auth: account keys set up", &[("account", folio_log::text(who.account.to_string()))]);
+    folio_log::info("auth: account keys set up", &[("account", folio_log::text(acc.to_string()))]);
     Ok(StatusCode::OK.into_response())
 }
 
@@ -373,26 +458,36 @@ pub async fn account_keys(State(app): State<Arc<App>>, headers: HeaderMap) -> Re
     Ok(cbor(wire::encode(&AccountKeys { account: acc, identity, sealed_identity, slots: slots?, device_list })))
 }
 
-pub async fn reauth(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
-    let who = ready(&app, &headers).await?;
-    let req: Reauth = body(&b)?;
-    let acc = who.account;
-    let stored = app.db(move |db| db.ak_proof_hash(acc)).await?;
-    let given = Sha256::digest(req.ak_proof);
-    if !stored.is_some_and(|s| ct_eq(&s, &given)) {
-        folio_log::warn("auth: account key proof refused", &[("account", folio_log::text(acc.to_string()))]);
-        return Err(plain(StatusCode::UNAUTHORIZED, "wrong account key"));
+/// The session proves the account's recovery key. Tries are counted like a password's, apart from it.
+pub async fn recover(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = auth_unproven(&app, &headers).await?;
+    let req: RecoveryProof = body(&b)?;
+    let (acc, h) = (who.account, who.token_hash.clone());
+    let given = Sha256::digest(req.proof);
+    let ok = app
+        .db(move |db| {
+            Ok(match db.check_recovery(acc, &given)? {
+                Ok(right) => Ok(right && db.prove_session(&h)?),
+                Err(ms) => Err(HttpErr::from(Reject::RateLimited { retry_after_ms: ms as u64 })),
+            })
+        })
+        .await??;
+    if !ok {
+        folio_log::warn("auth: recovery key refused", &[("account", folio_log::text(acc.to_string()))]);
+        return Err(plain(StatusCode::UNAUTHORIZED, "wrong recovery key"));
     }
     grant_reauth(&app, &who.token_hash, &opaque::owner_account(acc));
+    folio_log::info("auth: recovery key proved", &[("account", folio_log::text(acc.to_string()))]);
     Ok(StatusCode::OK.into_response())
 }
 
 pub async fn put_account_slots(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
     let who = ready(&app, &headers).await?;
-    let req: PutSlots = body(&b)?;
+    let req: PutAccountSlots = body(&b)?;
     check_slots(&req.slots, true)?;
+    let recovery = recovery_hash(&req.slots, req.recovery_proof.as_ref())?;
     if !has_reauth(&app, &who.token_hash, &opaque::owner_account(who.account)) {
-        return Err(plain(StatusCode::FORBIDDEN, "log in with the encryption password first"));
+        return Err(needs_reauth());
     }
     let acc = who.account;
     app.db(move |db| {
@@ -403,7 +498,7 @@ pub async fn put_account_slots(State(app): State<Arc<App>>, headers: HeaderMap, 
                 }
             }
         }
-        db.put_account_slots(acc, &req.slots)?;
+        db.put_account_slots(acc, &req.slots, recovery.as_deref())?;
         Ok(Ok(()))
     })
     .await??;
@@ -427,8 +522,12 @@ pub async fn put_device_list(State(app): State<Arc<App>>, headers: HeaderMap, b:
                 return Ok(Err(plain(StatusCode::CONFLICT, "device list version is not the next one")));
             }
             let before = db.account_keys(acc)?.and_then(|k| DeviceList::verify(&k.2, acc, &identity.ed25519).ok());
-            if before.is_some_and(|b| b.devices.iter().any(|d| list.device(&d.id).is_none())) && !proven {
-                return Ok(Err(plain(StatusCode::FORBIDDEN, "log in with the encryption password first")));
+            // One the server already removed (with the password) may leave the list later: a removal that
+            // was cut short is finished without asking again.
+            for d in before.iter().flat_map(|b| &b.devices).filter(|d| list.device(&d.id).is_none()) {
+                if !proven && !db.device_revoked(d.id)? {
+                    return Ok(Err(needs_reauth()));
+                }
             }
             db.put_device_list(acc, &req.signed, list.version)?;
             Ok(Ok(db.notebook_ids_of(acc)?))
@@ -447,12 +546,20 @@ pub async fn revoke_device(State(app): State<Arc<App>>, headers: HeaderMap, Path
     if device == who.device {
         return Err(plain(StatusCode::BAD_REQUEST, "a device does not remove itself: sign out"));
     }
-    if !has_reauth(&app, &who.token_hash, &opaque::owner_account(acc)) {
-        return Err(plain(StatusCode::FORBIDDEN, "log in with the encryption password first"));
-    }
-    let Some(last_counter) = app.db(move |db| db.revoke_device(acc, device)).await? else {
-        return Err(plain(StatusCode::NOT_FOUND, "no such device"));
-    };
+    let proven = has_reauth(&app, &who.token_hash, &opaque::owner_account(acc));
+    let last_counter = app
+        .db(move |db| {
+            let Some(d) = db.devices_of(acc)?.into_iter().find(|d| d.id == device) else {
+                return Ok(Err(plain(StatusCode::NOT_FOUND, "no such device")));
+            };
+            // Again, for one already removed: nothing new is taken from anybody.
+            if !proven && !d.revoked {
+                return Ok(Err(needs_reauth()));
+            }
+            Ok(db.revoke_device(acc, device)?.ok_or_else(|| plain(StatusCode::NOT_FOUND, "no such device")))
+        })
+        .await??;
+    app.links.end_of_device(&app, device);
     app.hub.revoke_device(device);
     folio_log::info("auth: device revoked", &[("account", folio_log::text(acc.to_string())), ("device", folio_log::text(device.to_string()))]);
     Ok(cbor(wire::encode(&DeviceRevoked { last_counter })))
@@ -580,14 +687,20 @@ pub async fn put_name(State(app): State<Arc<App>>, headers: HeaderMap, Path(id):
     Ok(StatusCode::OK.into_response())
 }
 
-/// Delete the notebook and everything stored for it. Only its owner.
+/// Delete the notebook and everything stored for it. Only its owner, with the password proved again, but for
+/// one that holds nothing yet (its first upload failed).
 pub async fn delete_notebook(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Res {
     let who = ready(&app, &headers).await?;
     let blobs = app.blobs.clone();
+    let proven = has_reauth(&app, &who.token_hash, &opaque::owner_account(who.account));
     app.db(move |db| {
         let Some(owner) = db.owner_of(id)? else { return Ok(Err(HttpErr::from(Reject::UnknownNotebook))) };
         if owner != who.account {
             return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner deletes a notebook")));
+        }
+        let empty = db.notebook(id)?.unwrap_or_default().head == 0 && db.snapshot(id, wire::WHOLE_NOTEBOOK)?.is_none();
+        if !proven && !empty {
+            return Ok(Err(needs_reauth()));
         }
         db.delete_notebook(id)?;
         // A file that cannot be deleted now goes when the server next starts.
@@ -736,7 +849,7 @@ pub async fn put_member_slots(State(app): State<Arc<App>>, headers: HeaderMap, P
             Ok(Role::Owner | Role::Editor | Role::Reader) => {}
         }
         if !db.member_slots(id, acc)?.is_empty() && !proven {
-            return Ok(Err(plain(StatusCode::FORBIDDEN, "log in with the notebook's password first")));
+            return Ok(Err(needs_reauth()));
         }
         db.put_member_slots(id, acc, &req.slots)?;
         Ok(Ok(()))

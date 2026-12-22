@@ -5,7 +5,8 @@
 //!   key, identity, signed device list) and the notebooks' keys (signed rosters, epochs, envelopes).
 //! - [`passkey`]: a passkey through the system's dialog or the server's page; [`link`]: opening the account on a
 //!   new device with the help of one that has it.
-//! - [`manage`]: the account's space, devices, recovery key and list of notebooks.
+//! - [`manage`]: the account's space, devices, recovery key and list of notebooks; `removals.rs`: taking a device
+//!   out, finished later if it was cut short.
 //! - [`secrets`]: where the secrets live (the system keychain; a file only in tests).
 //! - [`device`]: this device's id, Ed25519 key (keychain) and batch counter.
 //! - [`transport`]: [`Transport`], with the real WebSocket + HTTP one and an in-memory one for tests.
@@ -30,6 +31,7 @@ pub mod engine;
 pub mod link;
 pub mod manage;
 pub mod passkey;
+mod removals;
 pub mod secrets;
 pub mod transport;
 

@@ -24,7 +24,9 @@ pub const PROTO_MAJOR: u8 = 1;
 /// 1: account messages (`LinkRequested`, `LinkEnded`, `PasskeysChanged`), sent only to clients whose `hello`
 /// says at least [`MINOR_ACCOUNT`] (an unknown message does not decode).
 /// 2: `Unsubscribe`, sent only to servers whose `welcome` says at least [`MINOR_UNSUBSCRIBE`].
-pub const PROTO_MINOR: u16 = 2;
+/// 3: a session proves itself before it may do anything ([`Reject::Unproven`], [`Reject::ConfirmPassword`],
+/// `POST /account/recover` in place of `POST /account/reauth`).
+pub const PROTO_MINOR: u16 = 3;
 pub const MINOR_ACCOUNT: u16 = 1;
 pub const MINOR_UNSUBSCRIBE: u16 = 2;
 
@@ -134,6 +136,11 @@ pub enum Reject {
     CounterReplay { last: u64 },
     /// The snapshot covers less than the one already stored.
     StaleSnapshot { stored_upto: u64 },
+    /// The session has only an email code behind it: it must prove itself first (password, recovery key,
+    /// passkey, or another device).
+    Unproven,
+    /// The password (or the recovery key) must be proved again: it was not in the last minutes.
+    ConfirmPassword,
     Internal,
 }
 
@@ -152,6 +159,8 @@ impl std::fmt::Display for Reject {
             Reject::WrongEpoch { expected } => write!(f, "wrong key epoch (expected {expected})"),
             Reject::CounterReplay { last } => write!(f, "device counter did not go up (last {last})"),
             Reject::StaleSnapshot { stored_upto } => write!(f, "a newer snapshot is stored (up to {stored_upto})"),
+            Reject::Unproven => f.write_str("this session has not proved itself yet"),
+            Reject::ConfirmPassword => f.write_str("the password must be confirmed first"),
             Reject::Internal => f.write_str("server error"),
         }
     }

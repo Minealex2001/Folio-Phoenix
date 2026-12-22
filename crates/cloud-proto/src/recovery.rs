@@ -5,9 +5,10 @@
 //! spaces are ignored, `O` reads as `0` and `I`/`L` as `1`.
 //!
 //! 152 random bits need no stretching: the wrap key is HKDF-SHA256 of the bytes with a label per
-//! use ([`RecoveryKey::wrap_key`]).
+//! use ([`RecoveryKey::wrap_key`]), and so is the proof that the server checks ([`RecoveryKey::proof`]).
 
 use sha2::{Digest as _, Sha256};
+use uuid::Uuid;
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::crypto::{KeyError, hkdf32};
@@ -15,6 +16,7 @@ use crate::crypto::{KeyError, hkdf32};
 const B32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CHECK_LABEL: &[u8] = b"folio-recovery-v1";
 const WRAP_SALT: &[u8] = b"folio-cloud/recovery-wrap/v1";
+const PROOF_SALT: &[u8] = b"folio-cloud/recovery-proof/v1";
 
 /// A printable recovery key. Shown once; nothing on the server can reproduce it.
 #[derive(Clone, PartialEq, Eq)]
@@ -109,6 +111,13 @@ impl RecoveryKey {
     pub fn wrap_key(&self, info: &[&[u8]]) -> Zeroizing<[u8; 32]> {
         hkdf32(&self.bytes, WRAP_SALT, info)
     }
+
+    /// Proves to the server that a session holds the account's recovery key (the server keeps its
+    /// SHA-256). Another HKDF salt than [`RecoveryKey::wrap_key`]: it says nothing about the key that
+    /// opens the slot.
+    pub fn proof(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
+        hkdf32(&self.bytes, PROOF_SALT, &[account.as_bytes()])
+    }
 }
 
 #[cfg(test)]
@@ -139,5 +148,14 @@ mod tests {
         assert_eq!(RecoveryKey::parse("ABCD").unwrap_err(), KeyError::Malformed);
         assert_eq!(RecoveryKey::parse(&"A".repeat(500)).unwrap_err(), KeyError::Malformed);
         assert_ne!(*k.wrap_key(&[b"account"]), *k.wrap_key(&[b"notebook"]));
+    }
+
+    #[test]
+    fn the_proof_is_of_one_account_and_not_the_wrap_key() {
+        let (k, a, b) = (RecoveryKey::generate(), Uuid::from_bytes([1; 16]), Uuid::from_bytes([2; 16]));
+        assert_eq!(*k.proof(a), *k.proof(a));
+        assert_ne!(*k.proof(a), *k.proof(b));
+        assert_ne!(*k.proof(a), *RecoveryKey::generate().proof(a));
+        assert_ne!(*k.proof(a), *k.wrap_key(&[a.as_bytes()]));
     }
 }

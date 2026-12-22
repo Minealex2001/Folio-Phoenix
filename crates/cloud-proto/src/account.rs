@@ -45,12 +45,6 @@ impl AccountKey {
         &self.0
     }
 
-    /// A value that proves the AK to the server without revealing it (the server keeps its SHA-256):
-    /// a device that opened the AK with the recovery key uses it to register a new password.
-    pub fn proof(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
-        crypto::hkdf32(&self.0[..], AK_SALT, &[b"proof", account.as_bytes()])
-    }
-
     /// Seals the account's names for its notebooks (`names.rs`).
     pub(crate) fn names_key(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
         crypto::hkdf32(&self.0[..], AK_SALT, &[b"notebook-names", account.as_bytes()])
