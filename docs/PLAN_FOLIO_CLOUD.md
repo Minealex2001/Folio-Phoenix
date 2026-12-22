@@ -3,8 +3,8 @@
 Fecha: 2026-12-20. Pedido por el dueño: «un plan muy extenso de cómo abordarías Folio Cloud con las aplicaciones y todo»,
 con un backend **«súper ligero, pocos recursos»**, revisando las issues abiertas y cómo estaba hecho antes.
 
-Este documento es una propuesta: nada de lo que dice está hecho todavía. Lo decidido por el dueño está en la sección
-«Decisiones del dueño». Lo que sigue abierto va marcado **[decide el dueño]** y está en la sección 13.
+Qué está hecho y qué falta se ve en la sección 10; **10.1 dice en qué fase va cada función**, y toda función nueva se apunta
+allí. Lo decidido por el dueño está en la sección «Decisiones del dueño». Lo que sigue abierto va marcado **[decide el dueño]** y está en la sección 13.
 
 ## Decisiones del dueño (2026-12-20)
 
@@ -637,7 +637,8 @@ Ampliado por el dueño el 2026-12-20: «memoria sí, los chats también, el índ
 | Suscripciones ICS y eventos bajados de cuentas (`cal_sources`, `cal_source_items`) | **[decide el dueño]** Propuesta: la suscripción sí (es un ajuste); los eventos bajados no, cada dispositivo los vuelve a bajar |
 | Cuentas de calendario y sus secretos (`cal_accounts`, `secrets`) | **[decide el dueño]** Propuesta: la cuenta sí, sin el secreto; cada dispositivo vuelve a iniciar sesión (como el llavero) |
 | Huellas de voz («Voces conocidas», `voices`) | **[decide el dueño]** Son datos biométricos. Propuesta: no se sincronizan por defecto; interruptor por libreta |
-| Deshacer de Quill (`quill_changes`) | No: es del dispositivo; el historial de páginas ya viaja con los cambios |
+| Deshacer de Quill (`quill_changes`) | No: es del dispositivo |
+| **Historial de cada página** | Hoy no: cada equipo guarda el suyo y uno nuevo empieza de cero. Con la C4, en la nube con los días de cada plan (7.4) |
 
 ### 6.7 Lo que ve el servidor (y lo que no)
 
@@ -757,7 +758,12 @@ CREATE TABLE entitlements (account_id TEXT, source TEXT,          -- 'stripe' | 
 - El cliente la hace (ya tiene el estado), la cifra con la clave de instantáneas y la sube.
 - Después de una retención (por ejemplo, 30 días, que es también el historial de la nube del plan), el servidor borra los
   lotes anteriores a N.
-- El historial fino de cada página sigue en local (`history_chunks`) como hoy. La nube no es el historial.
+- Eso es interno, para sincronizar, y nadie lo ve.
+- **Historial en la nube** (dueño, 2026-12-22; fase C4): es **de cada página** y se ve en el panel Historial de siempre desde
+  cualquier equipo.
+  - Las versiones que Folio ya guarda (`history_chunks`) se suben selladas. El servidor solo ve la fecha y el tamaño, y borra las que
+    pasan de los días del plan: unos 7 en Gratis y más en Personal, a cambiar por el dueño en su panel.
+  - El historial guardado en el equipo no se recorta en ningún plan. La libreta entera se recupera con las copias (7.7).
 
 ### 7.5 Protocolo
 
@@ -921,6 +927,8 @@ Minealex Games vuelve a tener cuentas, propuesta: que entre con la de Folio, y n
 - **Dominio: `api.folio.com.es`** (decidido por el dueño). La app antigua está retirada y sus suscripciones canceladas, así que
   el servidor nuevo ocupa ese nombre cuando se estrene. Hasta entonces, las pruebas van en `beta`/`dev` en subdominios.
 - **Autoalojable** (decidido por el dueño el 2026-12-20):
+  - **No solo Docker** (dueño, 2026-12-22): también instalado directamente en un servidor Linux (servicio de systemd) y en un
+    Windows siempre encendido (servicio de Windows), con el mismo programa y el mismo panel. Va en C10.
   - **Particulares y familias:** gratis. El mismo binario y la misma imagen, con un `docker-compose.yml` de ejemplo y una guía
     (`docs/AUTOALOJAR.md`, cuando toque).
   - **Empresas (Teams autoalojado, decidido por el dueño el 2026-12-21):** licencia **única por versión mayor**, sin
@@ -1160,14 +1168,86 @@ interfaz.
 | **C1c** | Bases de datos y lienzos como documentos CRDT propios (antes, el JSON en el texto del bloque) | Mismas pruebas sobre filas, celdas y tarjetas | No |
 | **C2** | `folio-sync` + `folio-cloud` mínimo: lotes sellados y firmados, WebSocket, cursor, instantáneas, adjuntos; cuenta de desarrollo sin passkey (solo debug) | Prueba de integración en CI: dos clientes contra el servidor real editan, se cortan y convergen; prueba de carga con medición de memoria | No (solo con variable de entorno de prueba) |
 | **C3** | Cuenta con correo y passkey (navegador del sistema), libretas en la nube con su contraseña, sincronizar las libretas propias entre escritorios, indicador y conflictos | El dueño sincroniza dos PC (o PC y portátil) con libretas de prueba; Linux y macOS «probado en CI» con el servidor de prueba | Sí: **beta de Folio Cloud en escritorio** |
-| **C4** | Copias en Folio Cloud con retención inmutable y restaurar | Simulacro en CI y a mano: copia → restaurar → igual | Sí |
+| **C3e** | Lo que falta por sincronizar: calendarios propios, Quill, ajustes de la libreta, audio si se activa y libretas que no están abiertas (10.1) | Dos equipos con lo mismo en cada pantalla, no solo en las páginas | Sí |
+| **C4** | Copias en Folio Cloud con retención inmutable y restaurar; historial de páginas en la nube; planes con sus límites, que edita el dueño | Simulacro en CI y a mano: copia → restaurar → igual; volver a una versión hecha en otro equipo; cambiar un plan en el panel cambia lo que da | Sí |
 | **C5** | Web (según `PLAN_WEB_MOVIL.md`) como un dispositivo más | Editar en la web y verlo en escritorio al momento | Sí |
 | **C6** | Móvil: **Android primero** (decidido), luego iOS; avisos sin contenido | Editar en el teléfono sin conexión, reconectar, converge | Sí |
 | **C7** | Equipos: invitar, roles, quitar con rotación, presencia y cursores | Tres cuentas de prueba: un lector no puede editar ni con un cliente modificado (se rechaza en los demás) | Sí |
 | **C8** | Publicar: copia pública y enlace privado | Publicar, ver sin cuenta, despublicar | Sí |
 | **C9** | Planes y pagos (escritorio y web; luego tiendas) | Compra de prueba en modo test del proveedor; webhook cambia el plan | Sí |
-| **C10** | Autoalojar: imagen, guía, activación con la cuenta de Folio, límite de editores y lo de empresa en el panel (7.8) | Un servidor propio en la CI con la app apuntando a él | Sí |
+| **C10** | Autoalojar: Docker, Linux y Windows como servicio, guía, activación con la cuenta de Folio, límite de editores y lo de empresa en el panel (7.8) | Un servidor propio en la CI con la app apuntando a él | Sí |
 | **Después** | Tinta y Quill Cloud; P2P en red local | | |
+
+### 10.1 Cada cosa en su fase
+
+Repaso completo del 2026-12-22, pedido por el dueño: que todo lo pedido y lo propuesto tenga fase. **(nuevo)**: estaba en el
+plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el dueño; lo añade el repaso.
+
+**C3c, antes de cerrarla**
+- El audio de las reuniones no se sube **(nuevo)**: se decidió «apagado por defecto» y se estaba subiendo, cifrado, como cualquier adjunto.
+
+**C3d, beta cerrada** (además de lo ya escrito arriba)
+- Conexión segura en la app: hoy solo habla `http://` y `ws://`.
+- Cuenta: borrar con 30 días de margen, descargar mis datos y cambiar el correo **(nuevo)**. Hace falta antes de invitar a nadie.
+- Correos: el código en el idioma de cada uno, y avisos de passkey o equipo nuevo.
+- Avisar al llegar al 80 % del espacio y al llenarse **(propuesta)**.
+- Paso de Folio Cloud en el primer uso, con «Ahora no» por defecto **(nuevo)**.
+- Servidores separados de pruebas, beta y definitivo; la Nightly nunca toca el definitivo **(nuevo)**.
+- Órdenes de terminal, métricas internas y prueba de carga en la CI **(nuevo)**.
+- Pruebas con datos aleatorios (*fuzzing*) del formato de lotes y sobres **(nuevo)**: es una de las medidas en lugar de la revisión externa.
+- Aviso claro cuando la app o el servidor son demasiado antiguos, y copia de la base antes de actualizar el servidor **(propuesta)**.
+- Del dueño: privacidad y condiciones de uso, antes de invitar a otras personas.
+
+**C3e, lo que falta por sincronizar** **(fase nueva)**. Hoy viajan las páginas, las bases de datos, los lienzos y los adjuntos.
+- Calendarios propios y sus eventos **(nuevo)**.
+- Memoria, conversaciones e índice de Quill **(nuevo; decidido por el dueño el 2026-12-20)**.
+- Ajustes «Solo esta libreta» **(nuevo)**.
+- «Subir el audio de las reuniones», por libreta y apagado; en otro equipo, la reunión dice dónde está su audio **(nuevo)**.
+- «Sincronizar con la libreta bloqueada» y las libretas que no están abiertas **(nuevo)**: hoy solo la abierta.
+- Suscripciones ICS, cuentas de calendario sin su clave y huellas de voz, según conteste el dueño (sección 13).
+- Libretas con contraseña **(nuevo)**: ponerla o quitarla después de publicar, volver a cifrar lo que hay en la nube, reintentar un
+  cambio de contraseña hecho sin conexión y recuperarla con su clave.
+
+**C4, copias, historial y planes**
+- Copias en la nube, almacén S3 con bloqueo de borrado y simulacro de restauración.
+- Historial de páginas en la nube, con los días de cada plan **(nuevo)**.
+- Planes en el servidor: espacio, días de historial y funciones de cada uno, sin nada fijo en el código **(nuevo)**. Pantalla
+  «Planes» del panel del dueño y dar un plan a mano.
+- Ver qué ocupa el espacio y liberarlo **(nuevo)**.
+
+**C5, web**
+- Modo «ordenador ajeno», integridad de los ficheros y versión firmada (8.2).
+
+**C6, móvil**
+- Avisos sin contenido, adjuntos solo con wifi o al abrirlos, elegir libretas, ver el plan sin poder pagar y borrar la cuenta.
+
+**C7, compartir y equipos**
+- Compartir libretas propias (Personal) y recibirlas (Gratis), con enlace o por correo; también las que tienen contraseña.
+- Roles, pasar la propiedad, quitar a alguien, huella para comprobar a una persona, presencia y cursores.
+- Teams: la organización como dueña, espacio común, quitar a alguien de todas las libretas a la vez y registro de actividad **(nuevo)**.
+- De quién son las conversaciones y la memoria de Quill en una libreta compartida (sección 13).
+
+**C8, publicar**
+- Copia pública y enlace privado; lista de lo publicado en Ajustes.
+- Avisar de un abuso en una página pública y retirarla desde el panel **(propuesta)**.
+
+**C9, pagos**
+- Compra, facturas y cancelación en la web; «Mejorar plan» en Ajustes; suscripciones y licencias vendidas en el panel del dueño.
+- Correo universitario, comprobado cada año **(nuevo)**.
+- Qué pasa al bajar de plan o dejar de pagar: cuánto dura la nube en solo lectura y qué viene después **(nuevo)**.
+- Venta de licencias de empresa.
+
+**C10, servidor propio para otros**
+- Docker, Linux y Windows como servicio, con su guía. Paneles de empresa y de particular o familia (6 cuentas).
+- Activación, bandas de editores, ampliar de banda y pasar de versión mayor.
+- La app sigue entendiéndose con las versiones del servidor que aún tienen soporte.
+
+**Después, sin fecha:** plan Familiar; tinta y Quill Cloud; sincronizar por la red local sin nube; Empresa (SSO y auditoría);
+comentarios; passkey nativa en macOS (necesita la app firmada).
+
+**Descartado por ahora:** llevar los ajustes generales de un equipo a otro. El Folio anterior lo hacía; aquí son de cada equipo (6.6).
+
+### 10.2 Lo que se ha ido haciendo
 
 Notas:
 - **C0 hecho el 2026-12-20** (spike en `tools/crdt-spike`, informe en `docs/INFORME_CRDT.md`): Loro, confirmado por el dueño
@@ -1315,6 +1395,8 @@ Notas:
   - **C3d**: beta cerrada. Imagen de Docker básica y TLS detrás de Caddy, envío real de correo, **panel de administración con
     invitaciones** (7.8), límite de espacio por cuenta, borrar del servidor los adjuntos que ya no se usan (hoy se quedan),
     copias del servidor y la prueba del dueño con dos PC.
+    - **Orden** (dueño, 2026-12-22): primero el panel y todo lo del servidor; al final, la imagen de Docker, que es como el
+      dueño alojará el suyo.
     - **Inicio de sesión con Folio para la web** (decidido por el dueño el 2026-12-22): la página principal de Folio es
       minealexgames.com (descargas, planes, pagos y cuenta) y se entra con la cuenta de Folio. OpenID Connect con PKCE, página de acceso en el servidor de Folio y `GET /web/v1/account`
       (correo, plan y espacio). Sus tokens solo valen para `/web/v1/*`. Durante la beta, la página de acceso respeta las
@@ -1357,8 +1439,7 @@ Notas:
   ocupará `api.folio.com.es`.
 - Sus libretas están también en local (`%APPDATA%\Folio` en Windows). El importador de Folio anterior ya las abre, también las
   cifradas. No hace falta tocar la nube antigua para migrar.
-- **Opción extra** **[decide el dueño]**: un importador para quien solo tenga su libreta en la nube antigua y ya no tenga el
-  PC. Solo tiene sentido mientras el servidor Spring siga encendido.
+- Un importador desde la nube antigua ya no tiene sentido: ese servidor está apagado y sus datos, borrados (dueño, 2026-12-21).
 - La app nueva no escribe nunca en `%APPDATA%\Folio` (regla del proyecto).
 
 ---
@@ -1397,4 +1478,6 @@ Las de los dos primeros borradores ya están contestadas (ver «Decisiones del d
 5. **Quill en libretas compartidas:** las conversaciones y la memoria van en la libreta. ¿Son de cada miembro (privadas,
    cifradas solo para él) o de todos? Propuesta: las conversaciones, de cada miembro; la memoria sacada de las páginas, de
    todos; la sacada de los chats, de quien chateó.
-6. **PRF por el navegador en escritorio** (7.5): **resuelta el 2026-12-21:** también con la página del servidor.
+6. **¿Invitar a otras personas al acabar la C3d o después de la C3e?** Propuesta: después. En la C3d prueba el dueño con sus dos PC;
+   sin la C3e, a los demás les faltarían el calendario y Quill en el segundo equipo.
+7. **PRF por el navegador en escritorio** (7.5): **resuelta el 2026-12-21:** también con la página del servidor.
