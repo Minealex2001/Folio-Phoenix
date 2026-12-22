@@ -330,6 +330,7 @@ fn device_name() -> Option<String> {
 /// The conflicts with their words. Those of pages in the trash wait there.
 fn read(s: &mut Store) -> Result<Vec<Shown>> {
     let mut out = Vec::new();
+    let me = s.actor().device;
     let mut page: Option<(String, Option<folio_core::PageMeta>, Vec<Block>)> = None;
     let mut found = s.crdt_conflicts()?;
     found.sort_by(|a, b| (&a.page_id, a.id).cmp(&(&b.page_id, b.id)));
@@ -345,7 +346,7 @@ fn read(s: &mut Store) -> Result<Vec<Shown>> {
         if c.block_id.is_some() && block.is_none() {
             continue;
         }
-        out.push(words(&c, meta, block, blocks));
+        out.push(words(&c, meta, block, blocks, &me));
     }
     Ok(out)
 }
@@ -354,8 +355,9 @@ fn who(side: Option<&ConflictSide>) -> String {
     side.and_then(|s| s.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| tr!("cloud-conflict-other"))
 }
 
-fn words(c: &CrdtConflict, meta: &folio_core::PageMeta, block: Option<&Block>, blocks: &[Block]) -> Shown {
-    let by = who(c.other.as_ref());
+/// `me`: this device, which may be the one that deleted.
+fn words(c: &CrdtConflict, meta: &folio_core::PageMeta, block: Option<&Block>, blocks: &[Block], me: &str) -> Shown {
+    let by = if c.other.as_ref().is_some_and(|o| o.device == me) { tr!("cloud-conflict-this") } else { who(c.other.as_ref()) };
     let name = block.and_then(|b| name_of(b, c.item.as_deref()));
     let mut choices = Vec::new();
     let (title, text) = match c.kind {
@@ -607,6 +609,9 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].text.as_ref(), "Este bloque se borró en Portátil.");
         assert_eq!(l[0].block_id.as_deref(), Some("t"));
+        // And where it was deleted, it says so.
+        b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+        assert_eq!(read(&mut b).unwrap()[0].text.as_ref(), "Este bloque se borró en este equipo.");
         a.trash_page(&p).unwrap();
         assert!(read(&mut a).unwrap().is_empty());
     }

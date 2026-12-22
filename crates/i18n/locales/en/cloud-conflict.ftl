@@ -1,6 +1,7 @@
 # Conflicts between devices (Folio Cloud): cards in the page and the list in the status bar.
 cloud-conflict-here = Here
 cloud-conflict-other = another device
+cloud-conflict-this = this computer
 cloud-conflict-keep = Keep
 cloud-conflict-delete = Delete
 cloud-conflict-empty = Empty

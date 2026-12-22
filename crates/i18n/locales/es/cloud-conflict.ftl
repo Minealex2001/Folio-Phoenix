@@ -1,6 +1,7 @@
 # Conflictos entre equipos (Folio Cloud): tarjetas en la página y lista de la barra de estado.
 cloud-conflict-here = Aquí
 cloud-conflict-other = otro equipo
+cloud-conflict-this = este equipo
 cloud-conflict-keep = Conservar
 cloud-conflict-delete = Borrar
 cloud-conflict-empty = Vacío

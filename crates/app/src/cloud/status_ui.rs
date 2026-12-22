@@ -326,7 +326,7 @@ impl StatusPopover {
             p = p
                 .child(Divider::horizontal())
                 .child(div().text_size(t.text_caption).text_color(t.text_faint).child(tr!("cloud-set-pop-conflict-list").to_uppercase()))
-                .child(div().id("cst-conflicts").flex().flex_col().max_h(px(180.)).overflow_y_scroll().children(conflicts.into_iter().map(|c| self.conflict_row(c, t, cx))));
+                .child(div().id("cst-conflicts").mx(-t.space_2).flex().flex_col().max_h(px(180.)).overflow_y_scroll().children(conflicts.into_iter().map(|c| self.conflict_row(c, t, cx))));
         }
         let main = match s {
             OpenState::NeedsPassword => Button::new("cst-pw", tr!("cloud-set-open-go")).icon(IconName::Lock).on_click(cx.listener(|this, _, _, cx| this.then(|a, cx| a.cloud_unlock_open(cx), cx))),
