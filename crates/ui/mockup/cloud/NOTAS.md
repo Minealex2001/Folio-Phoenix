@@ -171,3 +171,17 @@ Cambia respecto a la maqueta, por cómo funciona por dentro:
 
 El resto queda como en la maqueta: icono `cloud-check`, «Cerrar sesión» en Cuenta y «Sincronizar esta libreta» en Libreta
 y seguridad. Compartir se decide en C7.
+
+## Tu cuenta y tus datos (2026-12-22, propuesta sin aprobar)
+
+Pantallas 9 a 13, para lo que falta de la C3d. Todo sale de Ajustes › Folio Cloud › Cuenta, sección nueva «Tus datos».
+
+- **Cambiar el correo:** correo nuevo y contraseña de cifrado; código al correo nuevo; aviso al anterior.
+- **Descargar mis datos:** una carpeta con un `.foliobackup` por libreta propia y un resumen de la cuenta. Las cifradas siguen
+  cifradas. Las que otros comparten contigo no van.
+- **Borrar la cuenta:** si compartes libretas, antes hay que pasar cada una (decidido por el dueño el 2026-12-22). Luego dice qué se
+  pierde y qué se queda, avisa de las libretas que no están en este equipo y pide la contraseña. Durante 30 días se cancela entrando.
+- **Pasar una libreta:** se elige a la persona y se escribe la contraseña. La misma ventana servirá en «Compartir».
+- **Espacio:** la barra cambia de color al 80 %; lleno, lo dice la barra de estado y Ajustes. Los cambios se quedan en el equipo.
+- **Primer uso** (`../onboarding/quill.html`): paso «Folio Cloud» después de «En tu equipo», con «Solo en este equipo» elegido. En
+  «¿Qué quieres traer?», la primera opción es entrar en Folio Cloud, para quien estrena un segundo equipo.

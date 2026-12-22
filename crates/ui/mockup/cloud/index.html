@@ -426,7 +426,7 @@ button.sitem.warn:hover{color:#e8b98a} button.sitem.err:hover{color:#ec9a8a}
   <span class="sep"></span>
   <label class="sg"><b>Estado</b><select id="syncSel">
     <option value="synced">Sincronizado</option><option value="syncing">Sincronizando</option><option value="offline">Sin conexión</option>
-    <option value="error">Error</option><option value="conflicts">2 conflictos</option></select></label>
+    <option value="near">Espacio al 80 %</option><option value="full">Espacio lleno</option><option value="error">Error</option><option value="conflicts">2 conflictos</option></select></label>
   <label class="sg"><b>Passkey con PRF</b><select id="prfSel"><option value="0">No</option><option value="1">Sí</option></select></label>
   <label class="sg"><input type="checkbox" id="reduceChk"> Reducir movimiento</label>
 </div>
@@ -513,6 +513,7 @@ function resetAccount() {
     {id: 'mine', name: 'My notebook', size: '3 MB', local: true},
     {id: 'personal', name: 'Personal', size: '48 MB'},
     {id: 'trabajo', name: 'Trabajo', size: '210 MB', enc: true},
+    {id: 'club', name: 'Club de lectura', size: '12 MB', local: true, with: ['ana@ejemplo.com', 'luis@ejemplo.com']},
     {id: 'alfa', name: 'Proyecto Alfa', size: '96 MB', shared: 'Ana'},
   ];
 }
@@ -596,6 +597,8 @@ function renderPage() {
 }
 const SYNC = {
   synced: {icon: 'cloud-check', text: 'Sincronizado', cls: ''},
+  near: {icon: 'cloud-check', text: 'Sincronizado', cls: ''},
+  full: {icon: 'cloud-off', text: 'Sin espacio en la nube', cls: 'err'},
   syncing: {icon: 'refresh-cw', text: 'Sincronizando…', cls: '', spin: true},
   offline: {icon: 'cloud-off', text: 'Sin conexión', cls: 'warn'},
   error: {icon: 'circle-alert', text: 'Error al sincronizar', cls: 'err'},
@@ -674,12 +677,14 @@ function syncPopHtml() {
   const per = n => {
     if (S.sync === 'syncing' && n.id === S.current) return `<span class="st acc">${ic('refresh-cw', 12, 'spin')}Subiendo 3 cambios</span>`;
     if (S.sync === 'offline') return `<span class="st warn">Sin conexión</span>`;
+    if (S.sync === 'full') return `<span class="st err">Sin subir</span>`;
     if (S.sync === 'error' && n.id === S.current) return `<span class="st err">${ic('circle-alert', 12)}Error</span>`;
     if (S.sync === 'conflicts' && n.id === S.current && S.conflicts.length) return `<span class="st warn">${S.conflicts.length === 1 ? '1 conflicto' : S.conflicts.length + ' conflictos'}</span>`;
     return `<span class="st">${ic('check', 12)}Al día</span>`;
   };
-  const head = {synced: 'Todo sincronizado', syncing: 'Sincronizando…', offline: 'Sin conexión', error: 'No se pudo sincronizar', conflicts: 'Hay conflictos'}[S.sync];
+  const head = {near: 'Todo sincronizado', full: 'Sin espacio en la nube', synced: 'Todo sincronizado', syncing: 'Sincronizando…', offline: 'Sin conexión', error: 'No se pudo sincronizar', conflicts: 'Hay conflictos'}[S.sync];
   let h = `<div class="pv-h">${ic(SYNC[S.sync].icon, 16, SYNC[S.sync].spin ? 'spin' : '')}<span>${head}</span><span class="gap"></span><span style="font-size:12px;font-weight:400;color:var(--text-faint)">${S.sync === 'offline' ? 'Hace 12 min' : 'Hace 1 min'}</span></div>`;
+  if (S.sync === 'full') h += `<div class="err" style="font-size:12px">${ic('circle-alert', 12)}Los cambios se quedan en este equipo.</div>`;
   if (S.sync === 'error') h += `<div class="err" style="font-size:12px">${ic('circle-alert', 12)}El servidor no responde (503).</div>`;
   h += `<div class="pv-sep"></div>` + nbs.map(n => `<div class="pv-row">${ic('book-open')}<span class="nm">${esc(n.name)}</span>${per(n)}</div>`).join('');
   if (S.sync === 'conflicts' && S.conflicts.length) {
@@ -717,7 +722,7 @@ function setSync(v, keep) {
   S.sync = v; $('#syncSel').value = v;
   if (v === 'conflicts') { if (!S.conflicts.length) { resetConflicts(); S.c1Deleted = false; S.taskDate = null; } }
   else if (!keep) S.conflicts = [];
-  renderFoot(); refreshPop(); if (S.page === 'launch' && !keep) renderPage();
+  renderFoot(); refreshPop(); if (setEl && S.cat === 'cloud') renderPane(); if (S.page === 'launch' && !keep) renderPage();
 }
 
 // ---------- Ajustes ----------
@@ -801,7 +806,7 @@ PANES.security = () => {
 PANES.other = () => `<div class="empty"><span class="mock">maqueta: esta página no cambia con Folio Cloud</span></div>`;
 function syncRow(where) {
   const on = !!S.nbSync[S.current];
-  const d = on ? (S.sync === 'offline' ? 'Sin conexión. Se subirá al volver.' : S.sync === 'error' ? 'Error al sincronizar.' : 'Al día · hace 1 min') : 'Solo en este equipo.';
+  const d = on ? (S.sync === 'offline' ? 'Sin conexión. Se subirá al volver.' : S.sync === 'full' ? 'Sin espacio. Los cambios se quedan en este equipo.' : S.sync === 'error' ? 'Error al sincronizar.' : 'Al día · hace 1 min') : 'Solo en este equipo.';
   return row('Sincronizar esta libreta', `<span id="syncDesc-${where}">${d}</span>`, sw('nbsync', on), {badge: chipNb()});
 }
 
@@ -821,18 +826,28 @@ function srvRes() {
 }
 function cloudNoAccount() {
   afterPane = () => {};
+  if (S.deleting) return callout('warn', 'triangle-alert', `<div><strong>${esc(S.email)} se borra el ${inDays(30)}</strong></div><div style="color:var(--text-muted);margin-top:-4px">Tus libretas siguen en este equipo.</div>`, 1) +
+    section('Cuenta', group([row(esc(S.email), 'Entra para cancelarlo.', btn('Entrar…', {v: 'pri', act: 'keepAccount'}))]));
   return section('Folio Cloud', group([
     row('Cuenta', 'Sin sesión.', btn('Entrar…', {v: 'out', act: 'signIn'}) + btn('Crear cuenta…', {v: 'pri', act: 'createAccount'})),
   ]), 'Tus libretas en todos tus equipos, cifradas de extremo a extremo.') + section('Servidor', group(serverRows(false)));
 }
 const CLOUD = {};
+const SPACE = {near: ['820 MB de 1 GB', 82, 'var(--warning)'], full: ['1 GB de 1 GB', 100, 'var(--danger)']};
 CLOUD.account = () => {
   afterPane = () => {};
-  return section('Cuenta', group([
+  const [used, pct, tone] = SPACE[S.sync] || ['369 MB de 1 GB', 37, ''];
+  return (S.sync === 'full' ? callout('dang', 'cloud-off', `<div><strong>No queda espacio</strong></div><div style="color:var(--text-muted);margin-top:-4px">Nada se pierde: los cambios se quedan en este equipo hasta que haya sitio.</div>`, 1) : '') +
+  section('Cuenta', group([
     row(esc(S.email), 'Plan Gratis', btn('Cerrar sesión…', {v: 'out', act: 'signOut'}), {lead: `<span class="avatar">${S.email[0].toUpperCase()}</span>`}),
-    row('Espacio', '120 MB de 500 MB', '', {below: `<div class="bar"><i style="width:24%"></i></div>`}),
+    row('Espacio', used, pct >= 80 ? btn('Ver qué ocupa', {v: 'out', act: 'cloudList'}) : '', {below: `<div class="bar"><i style="width:${pct}%;${tone ? 'background:' + tone : ''}"></i></div>`}),
   ])) + section('Esta libreta', group([syncRow('cloud')])) +
-  section('Libretas', group([row('En Folio Cloud', `${S.cloud.length} libretas en tu cuenta`, btn('Ver…', {v: 'out', act: 'cloudList'}))]));
+  section('Libretas', group([row('En Folio Cloud', `${S.cloud.length} libretas en tu cuenta`, btn('Ver…', {v: 'out', act: 'cloudList'}))])) +
+  section('Tus datos', group([
+    row('Correo', esc(S.email), btn('Cambiar…', {act: 'changeMail'})),
+    row('Descargar mis datos', S.lastExport ? `Última descarga: hoy.` : 'Tus libretas y lo que el servidor sabe de ti.', btn('Descargar…', {act: 'exportData', icon: 'download'})),
+    row('Borrar la cuenta', 'Con 30 días para arrepentirte.', btn('Borrar…', {v: 'dan', act: 'deleteAccount'})),
+  ]));
 };
 CLOUD.devices = () => {
   afterPane = () => {};
@@ -1208,12 +1223,12 @@ function siDone() {
 // --- En Folio Cloud ---
 function cloudRows() {
   return S.cloud.map(n => {
-    const desc = [n.size, n.enc ? 'Con contraseña' : '', n.shared ? `De ${n.shared} · Editor` : ''].filter(Boolean).join(' · ');
+    const desc = [n.size, n.enc ? 'Con contraseña' : '', n.shared ? `De ${n.shared} · Editor` : '', n.with ? `Compartida con ${n.with.length}` : ''].filter(Boolean).join(' · ');
     let c;
     if (n.local) c = `<span class="chip acc">${ic('check', 12)}En este equipo</span>`;
     else if (n.dl != null) c = `<div style="width:120px" class="bar"><i style="width:${n.dl}%"></i></div>`;
     else c = btn('Añadir', {sm: 1, v: 'out', icon: 'download', act: 'addNb', arg: n.id});
-    return row(`${esc(n.name)}${n.enc ? `<span style="color:var(--text-faint)">${ic('lock', 12)}</span>` : ''}`, desc, c, {id: 'cl-' + n.id, lead: `<span class="tile sm">${ic(n.shared ? 'users' : 'book-open')}</span>`});
+    return row(`${esc(n.name)}${n.enc ? `<span style="color:var(--text-faint)">${ic('lock', 12)}</span>` : ''}`, desc, c, {id: 'cl-' + n.id, lead: `<span class="tile sm">${ic(n.shared || n.with ? 'users' : 'book-open')}</span>`});
   }).join('');
 }
 ACT.cloudList = () => {
@@ -1295,6 +1310,79 @@ ACT.regenKey = () => openDlg({icon: 'key-round', title: 'Generar una clave nueva
           ck.onclick = () => { saved = !saved; ck.classList.toggle('on', saved); f.disabled = !saved; };
           f.onclick = () => { S.recoveryDate = '21 dic'; closeDlg(); renderPane(); }; }}, 1); };
   }});
+
+// --- Tus datos ---
+const doneTile = `<span class="tile acc"><svg class="draw" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>`;
+const doneBody = (t, sub) => `<div class="done">${doneTile}<div class="dlg-title">${t}</div><div class="dlg-sub">${sub}</div></div>`;
+const NAMES = {'ana@ejemplo.com': 'Ana', 'luis@ejemplo.com': 'Luis'};
+const inDays = n => new Intl.DateTimeFormat('es', {day: 'numeric', month: 'long'}).format(new Date(Date.now() + n * 864e5));
+function needPw(card, id, goId, extra = () => true) {
+  wireEyes(card); const i = card.querySelector('#' + id), go = card.querySelector('#' + goId);
+  const upd = () => go.disabled = !(i.value && extra()); i.addEventListener('input', upd);
+  i.onkeydown = e => { if (e.key === 'Enter' && !go.disabled) go.click(); }; return upd;
+}
+ACT.changeMail = () => {
+  let to = '';
+  const ask = () => ({icon: 'mail', title: 'Cambiar el correo', sub: `Ahora entras con ${esc(S.email)}.`,
+    body: `<div class="lbl">Correo nuevo</div>${field('cmTo', 'tu@correo.com', {value: to})}<div class="lbl">Contraseña de cifrado</div>${field('cmPw', '', {secret: 1})}`,
+    actions: `${btn('Cancelar', {act: 'closeDlg'})}${btn('Continuar', {v: 'pri', id: 'cmGo', dis: 1})}`,
+    mount(card) { const t = card.querySelector('#cmTo'); const upd = needPw(card, 'cmPw', 'cmGo', () => okEmail(t.value.trim()) && t.value.trim() !== S.email); t.oninput = upd;
+      card.querySelector('#cmGo').onclick = () => { to = t.value.trim(); stepDlg(verify(), 1); }; }});
+  const verify = () => ({icon: 'mail', title: 'Revisa tu correo', sub: `Escribe el código que hemos enviado a ${esc(to)}.`,
+    body: `${code6()}<div style="display:flex;justify-content:center;gap:16px"><button class="link" id="resend"></button><button class="link" id="cmBack">Cambiar el correo</button></div><div style="text-align:center"><span class="mock">maqueta: en la app son 8 cifras</span></div>`,
+    actions: btn('Cancelar', {act: 'closeDlg'}),
+    mount(card, d) { resendTimer(card, d); card.querySelector('#cmBack').onclick = () => stepDlg(ask(), -1);
+      wireCode6(card, () => { clearInterval(d.timer); const old = S.email; S.email = to; renderPane();
+        stepDlg({body: doneBody('Correo cambiado', `Entrarás con ${esc(to)}. Hemos avisado a ${esc(old)}.`), actions: btn('Hecho', {v: 'pri', act: 'closeDlg'})}, 1); }); }});
+  openDlg(ask());
+};
+ACT.exportData = () => {
+  const own = S.cloud.filter(n => !n.shared), pick = new Set(own.map(n => n.id));
+  openDlg({icon: 'download', title: 'Descargar mis datos', sub: 'Una carpeta con tus libretas y un resumen de tu cuenta.', width: 520,
+    body: `<div class="grp">${own.map(n => `<div class="row"><div class="row-h">${checkRow('ex-' + n.id, n.name, true)}<div class="row-t"></div><div class="row-c"><span class="note">${n.enc ? 'Con contraseña · ' : ''}${n.size}</span></div></div></div>`).join('')}</div>
+      <div class="note">Cada libreta es una copia (.foliobackup) que se abre en cualquier Folio. Las cifradas siguen cifradas. Las que comparten contigo son de su dueño.</div>`,
+    actions: `${btn('Cancelar', {act: 'closeDlg'})}${btn('Elegir carpeta…', {v: 'pri', id: 'exGo', icon: 'folder-open'})}`,
+    mount(card) {
+      own.forEach(n => card.querySelector('#ex-' + n.id).onclick = e => { const b = e.currentTarget, on = b.classList.toggle('on'); on ? pick.add(n.id) : pick.delete(n.id); });
+      card.querySelector('#exGo').onclick = () => stepDlg({icon: 'download', title: 'Descargando', sub: 'Puedes seguir usando Folio.', body: `<div class="bar thin"><i id="exBar" style="width:0%"></i></div><div class="note" id="exNow"></div>`, actions: btn('Cancelar', {act: 'closeDlg'}),
+        mount(c, d) { const what = [...own.filter(n => pick.has(n.id)).map(n => n.name), 'Resumen de la cuenta']; let p = 0;
+          d.timer = setInterval(() => { p = Math.min(100, p + 4); c.querySelector('#exBar').style.width = p + '%'; c.querySelector('#exNow').textContent = what[Math.min(what.length - 1, Math.floor(p / 100 * what.length))];
+            if (p >= 100) { clearInterval(d.timer); S.lastExport = true; renderPane(); stepDlg({body: doneBody('Datos descargados', 'Documentos › Folio › Mis datos'), actions: btn('Abrir la carpeta', {v: 'out', icon: 'folder-open'}) + btn('Hecho', {v: 'pri', act: 'closeDlg'})}, 1); } }, 90); }}, 1);
+    }});
+};
+// Pasar la propiedad: sirve aquí y en «Compartir».
+function giveSpec(n, back) {
+  let to = null;
+  return {icon: 'users', title: `Pasar «${esc(n.name)}»`, sub: 'Será de la persona que elijas. Tú seguirás como editor.', 
+    body: `<div style="display:flex;flex-direction:column;gap:8px">${n.with.map(m => `<button class="radio" data-to="${m}"><span class="avatar sm">${m[0].toUpperCase()}</span><span class="rt"><b>${NAMES[m]}</b><span>${m}</span></span><span class="dot"><i></i></span></button>`).join('')}</div>
+      <div class="lbl">Contraseña de cifrado</div>${field('gvPw', '', {secret: 1})}<div class="note">Solo esa persona podrá devolvértela.</div>`,
+    actions: `${btn('Atrás', {id: 'gvBack'})}${btn('Pasar la libreta', {v: 'pri', id: 'gvGo', dis: 1})}`,
+    mount(card) { const upd = needPw(card, 'gvPw', 'gvGo', () => to);
+      card.querySelectorAll('[data-to]').forEach(b => b.onclick = () => { to = b.dataset.to; card.querySelectorAll('[data-to]').forEach(x => x.classList.toggle('on', x === b)); upd(); });
+      card.querySelector('#gvBack').onclick = () => stepDlg(back(), -1);
+      card.querySelector('#gvGo').onclick = () => { n.shared = NAMES[to]; delete n.with; renderPane(); showToast({icon: 'check', msg: `«${esc(n.name)}» es ahora de ${NAMES[to]}`}); stepDlg(back(), 1); }; }};
+}
+function delSpec() {
+  const mine = S.cloud.filter(n => n.with);
+  if (mine.length) return {icon: 'users', title: 'Antes, pasa lo que compartes', sub: 'Así quien usa estas libretas no se queda sin ellas.',
+    body: `<div class="grp">${mine.map(n => row(esc(n.name), `Con ${n.with.map(m => NAMES[m]).join(' y ')}`, btn('Pasar…', {sm: 1, v: 'out', id: 'gv-' + n.id}), {lead: `<span class="tile sm">${ic('users')}</span>`})).join('')}</div>`,
+    actions: `${btn('Cancelar', {act: 'closeDlg'})}${btn('Continuar', {v: 'pri', dis: 1})}`,
+    mount(card) { mine.forEach(n => card.querySelector('#gv-' + n.id).onclick = () => stepDlg(giveSpec(n, delSpec), 1)); }};
+  const own = S.cloud.filter(n => !n.shared), line = (i, t, c) => `<div style="display:flex;gap:10px;align-items:flex-start;font-size:13.5px"><span style="color:${c};display:flex;padding-top:2px">${ic(i, 16)}</span><span>${t}</span></div>`;
+  return {icon: 'trash-2', danger: true, title: '¿Borrar la cuenta?', sub: `Se borra el ${inDays(30)}. Hasta entonces, entra otra vez para cancelarlo.`,
+    body: `<div style="display:flex;flex-direction:column;gap:8px">${line('x', `Se pierde lo que hay en Folio Cloud: ${own.length} libretas.`, 'var(--danger)')}${line('x', 'Se cierra la sesión en todos tus equipos.', 'var(--danger)')}${line('check', 'Las libretas que ya están en tus equipos se quedan.', 'var(--accent)')}</div>
+      ${own.some(n => !n.local) ? callout('warn', 'triangle-alert', `<div>${own.filter(n => !n.local).map(n => `«${esc(n.name)}»`).join(' y ')} no ${own.filter(n => !n.local).length > 1 ? 'están' : 'está'} en este equipo.</div><button class="link" id="dlExp" style="align-self:flex-start;padding:0">Descargar mis datos…</button>`, 1) : ''}
+      <div class="lbl">Contraseña de cifrado</div>${field('dlPw', '', {secret: 1})}`,
+    actions: `${btn('Cancelar', {act: 'closeDlg'})}${btn('Borrar la cuenta', {v: 'dan', id: 'dlGo', dis: 1})}`,
+    mount(card) { needPw(card, 'dlPw', 'dlGo'); const x = card.querySelector('#dlExp'); if (x) x.onclick = () => { closeDlg(); setTimeout(ACT.exportData, S.reduce ? 0 : 180); };
+      card.querySelector('#dlGo').onclick = () => { S.signedIn = false; S.deleting = true; renderNav(); renderPane(); renderFoot(); closeDlg(); }; }};
+}
+ACT.deleteAccount = () => openDlg(delSpec());
+ACT.keepAccount = () => openDlg({icon: 'cloud', title: 'Tu cuenta se va a borrar', sub: `El ${inDays(30)} se borra ${esc(S.email)} con lo que hay en la nube.`,
+  body: `<div class="note">Si la conservas, no se pierde nada. En tus otros equipos tendrás que entrar otra vez.</div>`,
+  actions: `${btn('Dejar que se borre', {v: 'ghost', act: 'closeDlg'})}${btn('Conservar la cuenta', {v: 'pri', id: 'kpGo'})}`,
+  mount(c) { c.querySelector('#kpGo').onclick = () => { S.deleting = false; S.signedIn = true; renderNav(); renderPane(); renderFoot(); closeDlg(); showToast({icon: 'cloud-check', msg: 'Tu cuenta sigue aquí'}); }; }});
+
 ACT.signOut = () => openDlg({icon: 'log-out', title: 'Cerrar sesión', sub: 'Se quitan las claves de este equipo. Tus libretas siguen aquí.',
   actions: `${btn('Cancelar', {act: 'closeDlg'})}${btn('Cerrar sesión', {v: 'dan', id: 'soGo'})}`,
   mount(c) { c.querySelector('#soGo').onclick = () => { closeDlg(); S.signedIn = false; renderNav(); renderPane(); renderFoot(); }; }});
@@ -1356,10 +1444,15 @@ const SCREENS = [
   ['En Folio Cloud', () => { S.signedIn = true; ACT.cloudList(); }],
   ['Estado', () => { S.signedIn = true; S.nbSync[S.current] = true; renderFoot(); setTimeout(ACT.syncPop, S.reduce ? 0 : 60); }],
   ['Conflicto', () => { S.signedIn = true; S.nbSync[S.current] = true; S.page = 'launch'; S.conflicts = []; setSync('conflicts'); renderChrome(); }],
+  ['Tus datos', () => { S.signedIn = true; openSettings('cloud', 'account'); setTimeout(() => { const c = $('#setScroll'); c.scrollTop = c.scrollHeight; }, 60); }],
+  ['Cambiar correo', () => { S.signedIn = true; openSettings('cloud', 'account'); ACT.changeMail(); }],
+  ['Descargar', () => { S.signedIn = true; openSettings('cloud', 'account'); ACT.exportData(); }],
+  ['Borrar cuenta', () => { S.signedIn = true; openSettings('cloud', 'account'); ACT.deleteAccount(); }],
+  ['Sin espacio', () => { S.signedIn = true; S.nbSync[S.current] = true; setSync('full'); openSettings('cloud', 'account'); }],
   ['Compartir', () => { S.signedIn = true; ACT.share(); }],
 ];
 function resetView(i) {
-  resetAccount(); S.notebooks = S.notebooks.filter(n => n.id === 'mine'); S.current = 'mine';
+  resetAccount(); S.deleting = false; S.lastExport = false; S.email = ACCOUNT; if (['full', 'near'].includes(S.sync)) { S.sync = 'synced'; $('#syncSel').value = 'synced'; } S.notebooks = S.notebooks.filter(n => n.id === 'mine'); S.current = 'mine';
   closeMenus(true); while (stack.length) { const d = stack.pop(); clearInterval(d.timer); clearTimeout(d.timeout); d.layer.remove(); }
   if (setEl) { setEl.remove(); setEl = null; }
   document.querySelectorAll('#win .toasts').forEach(t => t.remove());

@@ -19,6 +19,8 @@ configurables, y los dos se pueden dejar con «Ahora no».
 - **Pestañas:** Hazlo tuyo (Color, Forma, Paisaje, Detalles), En tu equipo (Copias, Bloqueo, Sistema), Reuniones
   (Transcribir, Audio, Avisos), Quill (Cerebro, Memoria, Permisos). Todos los ajustes existen ya en la app; las frecuencias
   de copia y los plazos son ejemplos que hay que casar con los de `backup_ui.rs` y `meeting_prefs.rs`.
+- **Folio Cloud** (2026-12-22, propuesta sin aprobar): paso nuevo entre «En tu equipo» y «Reuniones», y primera opción de «¿Qué quieres
+  traer?». «Solo en este equipo» viene elegido.
 - **Descargas:** el botón dice cuánto ocupa; siguen en una píldora arriba a la derecha mientras se continúa.
 - **Nueva libreta** usa el mismo marco con sus cuatro pasos.
 
