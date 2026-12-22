@@ -219,12 +219,8 @@ otra carpeta, entra como segundo dispositivo.
 
 ### Límites conocidos
 
-- **Escribir a la vez en el mismo bloque.** El escritor guarda el texto entero del bloque; el almacén lo convierte en un
-  diff contra lo que tiene. Si B escribe en un bloque mientras le llega un cambio de A en ese mismo bloque (B aún no ha
-  recargado la página porque estaba escribiendo), al guardar B el texto que tiene en pantalla se borra lo que A había
-  añadido en ese bloque. En bloques distintos de la misma página no pasa. Arreglo pendiente: aplicar los cambios remotos
-  dentro del editor abierto en vez de recargar la página.
-- Recargar la página quita el cursor de donde estaba (el desplazamiento se conserva).
+- Escribir a la vez en el mismo bloque funciona desde el 2026-12-22: los cambios de fuera entran en el editor abierto sin
+  recargar la página, y cada cursor se queda en su sitio (probado con dos ventanas).
 - macOS y Linux: «solo compila» (el código no tiene nada propio de Windows, pero no se ha probado en ellos).
 
 ## Los diálogos de cuenta (C3c)

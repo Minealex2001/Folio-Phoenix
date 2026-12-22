@@ -156,14 +156,20 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   C2a (2026-12-21): `crates/cloud-proto` (formato de los lotes, sellado y claves; sin tokio ni ficheros), `crates/cloud-server`
   (binario `folio-cloud`; cuenta de desarrollo solo con `--dev`) y `crates/sync` (`folio-sync`, sin interfaz). Cómo arrancarlo y
   probarlo: `docs/FOLIO_CLOUD_DESARROLLO.md`.
-  C2b (2026-12-21): dos Folio sincronizando en la app, solo en depuración con `FOLIO_SYNC_DEV` / `FOLIO_SYNC_JOIN`
-  (`crates/app/src/cloud_dev.rs`); probado con dos ventanas. Mismo documento.
+  C2b (2026-12-21): dos Folio sincronizando en la app; desde la C3c se hace con la interfaz. Mismo documento.
   C3 partido en C3a (cuenta y claves, sin interfaz), C3b (passkeys), C3c (interfaz) y C3d (beta cerrada: Docker, TLS, correo, panel de
   administración con invitaciones, dos PC). Las cuentas empiezan de cero: el backend antiguo y sus datos están borrados. Maqueta de la
   interfaz aprobada (2026-12-21): `crates/ui/mockup/cloud/`. El código entre equipos es solo para recuperar el acceso.
   C3a hecho (2026-12-21): `account.rs` en `cloud-proto`, `cloud-server` y `sync`; formatos en `docs/FOLIO_CLOUD_CRIPTO.md`.
   Sin contraseñas escritas en el código ni en las pruebas (GitGuardian): se generan al ejecutar.
   C3b hecho (2026-12-21): `passkey`, `desktop` y `link` en `cloud-server`, `sync` y `cloud-proto`; Windows Hello sin probar.
+  C3c hecho (2026-12-22): interfaz en `crates/app/src/cloud/` (entidad `Cloud`, `account_dialog/`, `settings_ui.rs`, `status_ui.rs`,
+  `conflicts.rs`), solo se sincroniza la libreta abierta. Una sesión abierta solo con el código del correo no da acceso a nada
+  hasta demostrar la contraseña, la clave de recuperación o una passkey; ninguna ruta nueva del servidor puede saltárselo.
+  Al publicar, unir, cifrar o desvincular, el motor suelta antes la libreta y se vuelven a abrir todos sus accesos.
+  **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
+  (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:
+  los edita el dueño en su panel de administración.
   Maqueta del panel de administración aprobada: `crates/ui/mockup/admin/`.
   Borrador de PR #78 (no se fusiona; enlazado a la #59). **Toda escritura del almacén
   comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar
