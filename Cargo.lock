@@ -3327,6 +3327,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "folio-cloud-proto",
+ "folio-core",
  "folio-log",
  "folio-secrets",
  "folio-store",

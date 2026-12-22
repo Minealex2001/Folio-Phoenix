@@ -603,7 +603,9 @@ async fn detaching_lets_go_of_the_file() {
         b.acct.attach(b.engine(), b.store(), None).await.unwrap();
     }
     b.engine().detach(Uuid::new_v4()).await.unwrap();
-    assert!(b.acct.attach(b.engine(), b.store(), None).await.is_err(), "attached already");
+    // Attached again without letting go: the new one takes the other's place, and nothing is counted twice.
+    b.acct.attach(b.engine(), b.store(), None).await.unwrap();
+    assert_eq!(b.engine().status().borrow().notebooks.len(), 1);
     converge(&[&a, &b], nb, T).await;
     assert_eq!(texts(&a).iter().filter(|t| *t == "x").count(), 25);
 

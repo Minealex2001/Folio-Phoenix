@@ -866,6 +866,11 @@ impl Account {
     /// Keep a published or joined notebook in sync with `engine`. Returns its cloud id. It needs the
     /// connection only for a notebook with its own password whose key this device does not keep.
     pub async fn attach(&self, engine: &Engine, store: Arc<Mutex<Store>>, unlock: Option<Unlock<'_>>) -> Result<Uuid> {
+        self.attach_as(engine, engine.ticket(), store, unlock).await
+    }
+
+    /// [`Account::attach`] with the ticket of whoever opened the store ([`Engine::attach_as`]).
+    pub async fn attach_as(&self, engine: &Engine, ticket: crate::engine::Ticket, store: Arc<Mutex<Store>>, unlock: Option<Unlock<'_>>) -> Result<Uuid> {
         let id = cloud_notebook(&store).await?.context("this notebook was never published or joined")?;
         let access = match self.kept_access(id, &store).await? {
             Some(a) => a,
@@ -875,7 +880,7 @@ impl Account {
                 a
             }
         };
-        engine.attach(NotebookSync { notebook: id, access, store }).await?;
+        engine.attach_as(ticket, NotebookSync { notebook: id, access, store }).await?;
         Ok(id)
     }
 

@@ -6,11 +6,17 @@
 //! It speaks plain `ws://` and `http://` (the dev server on 127.0.0.1); TLS (`wss://`, `https://`,
 //! behind Caddy) is C3d. The account routes (codes, OPAQUE, account keys) are [`WsTransport`]
 //! methods used by `account.rs`; the engine needs only the [`Transport`] trait.
+//!
+//! **Nothing waits for ever.** An HTTP transfer that moves no byte for [`HTTP_STALL`] fails (there is
+//! no limit on the total: a big upload on a slow line goes on as long as it advances), and a
+//! WebSocket over which nothing at all arrives for [`WS_SILENCE`] is dropped. Both count as
+//! [`Unreachable`]. A call whose future is dropped stops its transfer at the next piece.
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::Uuid;
@@ -64,6 +70,12 @@ pub trait Transport: Send + Sync + 'static {
     fn delete_notebook(&self, notebook: Uuid) -> impl Future<Output = Result<()>> + Send;
     fn get_blob(&self, notebook: Uuid, blob: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
     fn put_blob(&self, notebook: Uuid, blob: &str, sealed: Vec<u8>) -> impl Future<Output = Result<()>> + Send;
+    /// Ends when whoever owns the transport wants its calls given up (the engine, asked to let go of
+    /// a notebook). Most transports never do.
+    #[doc(hidden)]
+    fn interrupted(&self) -> impl Future<Output = ()> + Send {
+        std::future::pending()
+    }
 }
 
 // ------------------------------------------------------------------ real
@@ -73,23 +85,74 @@ pub trait Transport: Send + Sync + 'static {
 pub struct WsTransport {
     base: String,
     session: String,
-    agent: ureq::Agent,
+    /// Shared by every clone. Each new WebSocket starts it afresh ([`Transport::connect`]).
+    agent: Arc<Mutex<ureq::Agent>>,
+    stall: Duration,
+    silence: Duration,
 }
 
 /// Biggest HTTP body read (a snapshot): what the server allows plus room.
 const MAX_HTTP_BODY: u64 = 600 * 1024 * 1024;
 
+/// An HTTP transfer in which no byte moves for this long fails. It is per read and per write on the
+/// socket (ureq's `timeout_per_read` / `timeout_per_write`), not for the whole body. After a big upload the
+/// wait for the answer is twice as long: it also covers what the system still has to send.
+pub const HTTP_STALL: Duration = Duration::from_secs(60);
+
+/// The server sends a ping every 30 s; three missed in a row and the connection is taken for dead.
+pub const WS_SILENCE: Duration = Duration::from_secs(90);
+
+/// Tells the blocking half of a call that nobody waits for it any more.
+struct Abandon(Arc<AtomicBool>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A request body that ends with an error once the call is abandoned.
+struct Upload {
+    bytes: std::io::Cursor<Vec<u8>>,
+    abandoned: Arc<AtomicBool>,
+}
+
+impl std::io::Read for Upload {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.abandoned.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("the call was given up"));
+        }
+        self.bytes.read(buf)
+    }
+}
+
+/// How long since `last`, on the clock that says more. The monotonic clock stops while the computer sleeps on
+/// Linux and macOS; the wall clock does not, and a connection is as dead after a night asleep.
+fn silent_for(last: (Instant, SystemTime)) -> Duration {
+    last.0.elapsed().max(last.1.elapsed().unwrap_or_default())
+}
+
 impl WsTransport {
     pub fn new(base: &str, session: &str) -> WsTransport {
-        let agent = ureq::Agent::config_builder()
+        Self::with_limits(base, session, HTTP_STALL, WS_SILENCE)
+    }
+
+    /// [`WsTransport::new`] with other values for [`HTTP_STALL`] and [`WS_SILENCE`] (tests).
+    pub fn with_limits(base: &str, session: &str, stall: Duration, silence: Duration) -> WsTransport {
+        WsTransport { base: base.trim_end_matches('/').to_string(), session: session.to_string(), agent: Arc::new(Mutex::new(Self::new_agent(stall))), stall, silence }
+    }
+
+    fn new_agent(stall: Duration) -> ureq::Agent {
+        ureq::Agent::config_builder()
             .http_status_as_error(false)
             .proxy(None)
             .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")))
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_recv_response(Some(Duration::from_secs(120)))
+            .timeout_per_read(Some(stall))
+            .timeout_per_write(Some(stall))
             .build()
-            .new_agent();
-        WsTransport { base: base.trim_end_matches('/').to_string(), session: session.to_string(), agent }
+            .new_agent()
     }
 
     /// Whether the server still knows this session (`false`: log in again; a dev server started
@@ -123,9 +186,14 @@ impl WsTransport {
 
     async fn call_with(&self, method: &'static str, path: &str, body: Option<(&'static str, Vec<u8>)>, auth: bool, got: Option<Arc<dyn Fn(u64) + Send + Sync>>) -> Result<(u16, Vec<u8>)> {
         let url = format!("{}{}", self.base, path);
-        let agent = self.agent.clone();
+        let agent = self.agent.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let slow_answer = self.stall * 2;
         let token = auth.then(|| format!("Bearer {}", self.session));
+        let abandoned = Arc::new(AtomicBool::new(false));
+        let _guard = Abandon(abandoned.clone());
         tokio::task::spawn_blocking(move || -> Result<(u16, Vec<u8>)> {
+            let path_only = url.rsplit_once("//").map_or(url.as_str(), |x| x.1).to_string();
+            let unreachable = |e: ureq::Error| Unreachable(format!("{method} {path_only}: {e}"));
             let resp = match (method, body) {
                 ("GET", _) => {
                     let mut r = agent.get(&url);
@@ -147,23 +215,38 @@ impl WsTransport {
                         r = r.header("Authorization", t);
                     }
                     let (ct, bytes) = b.unwrap_or(("application/octet-stream", Vec::new()));
-                    r.header("Content-Type", ct).send(bytes)
+                    let len = bytes.len();
+                    if len > 1024 * 1024 {
+                        r = r.config().timeout_per_read(Some(slow_answer)).build();
+                    }
+                    let up = Upload { bytes: std::io::Cursor::new(bytes), abandoned: abandoned.clone() };
+                    r.header("Content-Type", ct).header("Content-Length", len.to_string()).send(ureq::SendBody::from_owned_reader(up))
                 }
             }
-            .map_err(|e| Unreachable(format!("{method} {path_only}: {e}", path_only = url.rsplit_once("//").map_or(url.as_str(), |x| x.1))))?;
+            .map_err(unreachable)?;
             let status = resp.status().as_u16();
-            let body = resp.into_body().into_with_config().limit(MAX_HTTP_BODY);
-            let Some(got) = got.filter(|_| status == 200) else {
-                return Ok((status, body.read_to_vec()?));
-            };
-            let (mut r, mut bytes, mut buf) = (body.reader(), Vec::new(), vec![0u8; 64 * 1024]);
+            let got = got.filter(|_| status == 200);
+            let mut r = resp.into_body().into_with_config().limit(MAX_HTTP_BODY).reader();
+            let (mut bytes, mut buf) = (Vec::new(), vec![0u8; 64 * 1024]);
             loop {
-                let n = std::io::Read::read(&mut r, &mut buf)?;
+                if abandoned.load(Ordering::Relaxed) {
+                    bail!("the call was given up");
+                }
+                let n = match std::io::Read::read(&mut r, &mut buf) {
+                    Ok(n) => n,
+                    Err(e) => match ureq::Error::from(e) {
+                        e @ ureq::Error::BodyExceedsLimit(_) => return Err(e.into()),
+                        // Cut or stalled half way: the line, not the server.
+                        e => return Err(unreachable(e).into()),
+                    },
+                };
                 if n == 0 {
                     return Ok((status, bytes));
                 }
                 bytes.extend_from_slice(&buf[..n]);
-                got(n as u64);
+                if let Some(got) = &got {
+                    got(n as u64);
+                }
             }
         })
         .await
@@ -233,6 +316,9 @@ fn error_text(status: u16, bytes: &[u8]) -> String {
 
 impl Transport for WsTransport {
     async fn connect(&self) -> Result<Channels> {
+        // The connections kept for HTTP may be as dead as the one being replaced (after a sleep, or
+        // another network): using one would wait for the stall limit before finding out.
+        *self.agent.lock().unwrap_or_else(|e| e.into_inner()) = Self::new_agent(self.stall);
         let url = format!("{}/ws", self.base.replacen("http://", "ws://", 1).replacen("https://", "wss://", 1));
         let mut cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
         cfg.max_message_size = Some(MAX_HTTP_BODY as usize);
@@ -242,19 +328,36 @@ impl Transport for WsTransport {
         let (mut sink, mut stream) = ws.split();
         let (to_server, mut from_engine) = mpsc::channel::<ClientMsg>(256);
         let (to_engine, from_server) = mpsc::channel::<ServerMsg>(1024);
+        let silence = self.silence;
         tokio::spawn(async move {
             use tokio_tungstenite::tungstenite::Message;
-            loop {
-                tokio::select! {
-                    m = from_engine.recv() => match m {
-                        Some(m) => {
-                            if sink.send(Message::Binary(wire::encode(&m).into())).await.is_err() {
+            // Both ways at once, so a send that no longer goes anywhere does not hide the silence.
+            let up = async {
+                while let Some(m) = from_engine.recv().await {
+                    if sink.send(Message::Binary(wire::encode(&m).into())).await.is_err() {
+                        break;
+                    }
+                }
+            };
+            let down = async {
+                let mut last = (Instant::now(), SystemTime::now());
+                let mut check = tokio::time::interval((silence / 6).clamp(Duration::from_millis(10), Duration::from_secs(5)));
+                check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    let f = tokio::select! {
+                        // First what arrived: after a sleep it may have been waiting here.
+                        biased;
+                        f = stream.next() => f,
+                        _ = check.tick() => {
+                            if silent_for(last) >= silence {
+                                folio_log::info("sync: nothing from the server for too long; connection dropped", &[("limit_ms", (silence.as_millis() as i64).into())]);
                                 break;
                             }
+                            continue;
                         }
-                        None => break,
-                    },
-                    f = stream.next() => match f {
+                    };
+                    // Whatever it is: the server's pings, and the WebSocket's own.
+                    match f {
                         Some(Ok(Message::Binary(b))) => match wire::decode::<ServerMsg>(&b) {
                             Ok(m) => {
                                 if to_engine.send(m).await.is_err() {
@@ -268,10 +371,17 @@ impl Transport for WsTransport {
                         },
                         Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                         Some(Ok(_)) => {}
-                    },
+                    }
+                    // After handing it over: a busy engine is not a silent server.
+                    last = (Instant::now(), SystemTime::now());
                 }
+            };
+            tokio::select! {
+                _ = up => {}
+                _ = down => {}
             }
-            let _ = sink.close().await;
+            drop(to_engine);
+            let _ = tokio::time::timeout(Duration::from_secs(2), sink.close()).await;
         });
         Ok(Channels { tx: to_server, rx: from_server })
     }
@@ -514,6 +624,11 @@ impl HubState {
             ClientMsg::Subscribe { subs } => self.subscribe(conn, subs, &mut out),
             ClientMsg::Push { notebook, batch } => {
                 let counter = folio_cloud_proto::seal::parse(&batch).map(|p| p.header.counter).unwrap_or(0);
+                let max = memory_limits().max_batch_bytes;
+                if batch.len() as u64 > max {
+                    out.push((conn, ServerMsg::Rejected { notebook, counter, reason: Reject::TooLarge { max } }));
+                    return out;
+                }
                 let v = self.batches.entry(notebook).or_default();
                 let seq = v.last().map_or(0, |b| b.seq) + 1;
                 v.push(StoredBatch { seq, sealed: batch.clone() });

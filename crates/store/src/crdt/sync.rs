@@ -10,6 +10,15 @@
 //! document). An entry merged by the outbox compaction gets a new seq and is sent again: the
 //! receiver skips what it has.
 //!
+//! An entry over the size asked for (a very large page pasted or imported is one change) goes in
+//! **parts**: each is the entry's document exported for a range of its operations (Loro slices a
+//! change, so a single long text too), in an order in which nothing comes before what it depends
+//! on. The entry itself stays as it is (the document may still need it to load); how far it went
+//! is kept in kv `local.sync.outbox_part` after each part's ack ([`Store::sync_outbox_part_acked`]).
+//! A crash between parts sends at most one part again, which the receivers have already and skip.
+//! A receiver shows the page growing part by part. What cannot be cut is one operation: a single
+//! value that is not text (one JSON string of an `extra` key, the points of one stroke).
+//!
 //! **Members.** In C2 the server's roster is the truth (C3 signs it): [`Store::sync_apply_roster`]
 //! makes the `members` table say the same. A notebook made here before it went to the cloud has
 //! the implicit owner `local`; the first roster renames it to this device's account (in
@@ -18,7 +27,8 @@
 
 use std::collections::HashSet;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
+use loro::{ExportMode, ID, IdSpan, LoroDoc, VersionVector};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use super::remote::{envelope, ext_ids};
@@ -28,6 +38,13 @@ use crate::store::{KV_SYNC_MEMBER, LOCAL_MEMBER, log_op, now_ms};
 
 /// kv key of the last outbox seq the server acknowledged (device-local).
 pub(crate) const KV_OUTBOX_ACKED: &str = "local.sync.outbox_acked";
+
+/// kv key of how far the first unacknowledged entry went, if it goes in parts (device-local): its
+/// seq (i64, little endian) and the version its parts reach.
+const KV_OUTBOX_PART: &str = "local.sync.outbox_part";
+
+/// Entries up to this size are never cut: a part costs loading the whole document.
+const MIN_SPLIT: usize = 64 * 1024;
 
 /// Local changes not yet acknowledged by the server.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,6 +66,85 @@ pub struct OutboxBatch {
     /// Bytes of CRDT changes in it (before the envelope).
     pub change_bytes: usize,
     pub envelope: Vec<u8>,
+    /// Only a part of entry `upto_seq`, with more to come: after the ack, pass this to
+    /// [`Store::sync_outbox_part_acked`] instead of calling [`Store::sync_outbox_acked`].
+    pub part: Option<Vec<u8>>,
+}
+
+/// The operations of `doc` from `from` to `to`, cut into runs of one author, in an order where each
+/// comes after everything it depends on (Lamport order).
+fn runs(doc: &LoroDoc, from: &VersionVector, to: &VersionVector) -> Result<Vec<IdSpan>> {
+    let mut v = Vec::new();
+    for (peer, end) in to.iter() {
+        let mut at = from.get(peer).copied().unwrap_or(0);
+        while at < *end {
+            let c = doc.get_change(ID::new(*peer, at)).context("a change of the outbox is not in its document")?;
+            let stop = (c.id.counter + c.len as i32).min(*end);
+            v.push((c.lamport as i64 + (at - c.id.counter) as i64, *peer, IdSpan::new(*peer, at, stop)));
+            at = stop;
+        }
+    }
+    v.sort_by_key(|(lamport, peer, _)| (*lamport, *peer));
+    Ok(v.into_iter().map(|(_, _, s)| s).collect())
+}
+
+/// The first `n` operations of `runs`.
+fn take_ops(runs: &[IdSpan], mut n: usize) -> Vec<IdSpan> {
+    let mut out = Vec::new();
+    for s in runs {
+        if n == 0 {
+            break;
+        }
+        let len = ((s.counter.end - s.counter.start) as usize).min(n);
+        out.push(IdSpan::new(s.peer, s.counter.start, s.counter.start + len as i32));
+        n -= len;
+    }
+    out
+}
+
+/// The next part of `change` (an update of `doc`) after `from`: its bytes, at most `max` unless one
+/// operation alone is bigger, and the version it reaches (`None`: it was the last).
+fn next_part(doc: &LoroDoc, change: &[u8], from: Option<VersionVector>, max: usize) -> Result<(Vec<u8>, Option<VersionVector>)> {
+    let meta = LoroDoc::decode_import_blob_meta(change, false).context("reading an outbox entry")?;
+    let from = from.unwrap_or(meta.partial_start_vv);
+    let runs = runs(doc, &from, &meta.partial_end_vv)?;
+    let total: usize = runs.iter().map(|s| (s.counter.end - s.counter.start) as usize).sum();
+    let export = |n: usize| -> Result<Vec<u8>> { Ok(doc.export(ExportMode::updates_in_range(take_ops(&runs, n)))?) };
+    // Every size tried exports it, so a guess that fits and is not too small is good enough.
+    let (mut fits, mut over) = (None, total + 1);
+    let mut n = total;
+    loop {
+        let b = export(n)?;
+        let len = b.len();
+        if len <= max || n <= 1 {
+            let done = n == total || n + 1 >= over || len * 2 >= max;
+            fits = Some((n, b));
+            if done {
+                break;
+            }
+            n = (n * 2).min(over - 1);
+        } else {
+            over = n;
+            let low = fits.as_ref().map_or(0, |(n, _)| *n);
+            if low * 2 >= n || low + 1 >= n {
+                if low > 0 {
+                    break;
+                }
+            }
+            // By proportion, but always closing in.
+            let guess = (n as f64 * (max as f64 / len as f64) * 0.9) as usize;
+            n = guess.clamp(low + 1, (low + n).div_ceil(2).min(n - 1).max(low + 1));
+        }
+    }
+    let (n, bytes) = fits.expect("the loop ends with a part");
+    if n >= total {
+        return Ok((bytes, None));
+    }
+    let mut upto = from;
+    for s in take_ops(&runs, n) {
+        upto.set_end(ID::new(s.peer, s.counter.end));
+    }
+    Ok((bytes, Some(upto)))
 }
 
 /// One member as the server lists it.
@@ -77,7 +173,8 @@ impl Store {
     }
 
     /// The unacknowledged outbox entries, oldest first, as one envelope of at most about
-    /// `max_bytes` of changes (always at least one entry, however big). `None`: nothing to send.
+    /// `max_bytes` of changes (always at least one entry; one too big alone goes in parts, see
+    /// [`OutboxBatch::part`]). `None`: nothing to send.
     pub fn sync_outbox_batch(&self, max_bytes: usize) -> Result<Option<OutboxBatch>> {
         self.require(Action::Read)?;
         let acked = self.outbox_acked()?;
@@ -91,6 +188,15 @@ impl Store {
                 break;
             }
             upto = r.get(0)?;
+            if docs.is_empty() && change.len() > max_bytes.max(MIN_SPLIT) {
+                let doc_id: String = r.get(1)?;
+                if let Some(doc) = super::io::load_plain(&self.conn, &doc_id)? {
+                    let (bytes, part) = next_part(&doc, &change, self.outbox_part(upto)?, max_bytes.max(MIN_SPLIT))?;
+                    let n = bytes.len();
+                    let env = envelope(&self.conn, &self.actor.member, &self.actor.device, vec![(doc_id, bytes)])?;
+                    return Ok(Some(OutboxBatch { upto_seq: upto, entries: 1, change_bytes: n, envelope: env, part: part.map(|v| v.encode()) }));
+                }
+            }
             bytes += change.len();
             docs.push((r.get(1)?, change));
         }
@@ -99,7 +205,25 @@ impl Store {
         }
         let entries = docs.len();
         let env = envelope(&self.conn, &self.actor.member, &self.actor.device, docs)?;
-        Ok(Some(OutboxBatch { upto_seq: upto, entries, change_bytes: bytes, envelope: env }))
+        Ok(Some(OutboxBatch { upto_seq: upto, entries, change_bytes: bytes, envelope: env, part: None }))
+    }
+
+    /// How far entry `seq` went in parts.
+    fn outbox_part(&self, seq: i64) -> Result<Option<VersionVector>> {
+        let Some(v) = self.kv_get(KV_OUTBOX_PART)? else { return Ok(None) };
+        let Some((s, vv)) = v.split_first_chunk::<8>() else { return Ok(None) };
+        if i64::from_le_bytes(*s) != seq {
+            return Ok(None);
+        }
+        Ok(VersionVector::decode(vv).ok())
+    }
+
+    /// The server stored a part of entry `seq` ([`OutboxBatch::part`]): the next batch goes on after it.
+    pub fn sync_outbox_part_acked(&mut self, seq: i64, part: &[u8]) -> Result<()> {
+        self.require(Action::LocalDevice)?;
+        let mut v = seq.to_le_bytes().to_vec();
+        v.extend_from_slice(part);
+        self.kv_set(KV_OUTBOX_PART, &v)
     }
 
     /// Take the notebook out of the cloud: this copy belongs to whoever has it, alone, as if it had never been
@@ -140,6 +264,7 @@ impl Store {
             .unwrap_or(0);
         if upto_seq > acked {
             tx.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![KV_OUTBOX_ACKED, upto_seq.to_string().into_bytes()])?;
+            tx.execute("DELETE FROM kv WHERE key = ?1", [KV_OUTBOX_PART])?;
         }
         let mark = upto_seq.max(acked);
         let n = tx.execute(
@@ -281,8 +406,19 @@ impl Store {
         Ok(changed)
     }
 
+    /// Whether this notebook's meeting recordings go to its other devices. The owner decided they do not
+    /// unless the person says so for the notebook (docs/PLAN_FOLIO_CLOUD.md, 6.6). This is where that switch
+    /// will be read; until it exists, they never do. When it is turned on, both ends have to look for
+    /// attachments again (the engine does on attaching the notebook).
+    fn sync_meeting_audio(&self) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Hashes of the attachments the notebook's blocks and pages point at (`attachments/<sha256>…`
-    /// in a block's text or in any string of a block's or page's `extra`).
+    /// in a block's text or in any string of a block's or page's `extra`) that its devices share: this one
+    /// sends those it has and asks for those it lacks. A meeting's recording (`url` of a `meeting_note`; a
+    /// trimmed one replaces it there) is not among them ([`Store::sync_meeting_audio`]) unless
+    /// another block uses it too.
     pub fn sync_attachments_referenced(&self) -> Result<Vec<String>> {
         self.require(Action::Read)?;
         fn walk(v: &serde_json::Value, out: &mut HashSet<String>) {
@@ -298,7 +434,8 @@ impl Store {
             }
         }
         let mut out = HashSet::new();
-        let mut st = self.conn.prepare("SELECT text, extra FROM blocks UNION ALL SELECT '', extra FROM pages")?;
+        let recordings = self.sync_meeting_audio()?;
+        let mut st = self.conn.prepare("SELECT text, extra, kind FROM blocks UNION ALL SELECT '', extra, '' FROM pages")?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
             let text: String = r.get(0)?;
@@ -306,7 +443,12 @@ impl Store {
                 out.insert(h);
             }
             if let Some(extra) = r.get::<_, Option<String>>(1)? {
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&extra) {
+                if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&extra) {
+                    if !recordings && r.get::<_, String>(2)? == "meeting_note" {
+                        if let Some(m) = v.as_object_mut() {
+                            m.remove("url");
+                        }
+                    }
                     walk(&v, &mut out);
                 }
             }
@@ -512,6 +654,170 @@ mod tests {
         let mut b = store(&dir, "b", crate::LOCAL_MEMBER);
         b.crdt_import(&a.sync_outbox_batch(1 << 24).unwrap().unwrap().envelope).unwrap();
         assert_eq!(b.load_blocks("bulk1").unwrap()[0].text, "imported");
+    }
+
+    /// Text zstd and Loro cannot shrink much, with marks and characters of several bytes.
+    fn prose(n: usize, seed: u64) -> String {
+        let mut x = seed | 1;
+        let mut s = String::with_capacity(n + 8);
+        while s.len() < n {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            match x % 23 {
+                0 => s.push_str(" ñ"),
+                1 => s.push_str(" 𝄞"),
+                2 => s.push_str(" **b** "),
+                _ => s.push(char::from(b'a' + (x >> 32) as u8 % 26)),
+            }
+        }
+        s
+    }
+
+    /// Send everything waiting in `a` to `b`, in batches of `max`. Returns how many there were.
+    fn drain(a: &mut Store, b: &mut Store, max: usize) -> usize {
+        let mut n = 0;
+        while let Some(batch) = a.sync_outbox_batch(max).unwrap() {
+            assert!(batch.change_bytes <= max.max(super::MIN_SPLIT), "{} bytes", batch.change_bytes);
+            let rep = b.crdt_import(&batch.envelope).unwrap();
+            assert!(rep.rejected.is_empty() && !rep.pending, "{rep:?}");
+            match &batch.part {
+                Some(p) => a.sync_outbox_part_acked(batch.upto_seq, p).unwrap(),
+                None => a.sync_outbox_acked(batch.upto_seq).unwrap(),
+            }
+            n += 1;
+        }
+        n
+    }
+
+    fn same(a: &Store, b: &Store, page: &str) {
+        assert_eq!(a.crdt_digest().unwrap(), b.crdt_digest().unwrap());
+        assert_eq!(a.load_blocks(page).unwrap(), b.load_blocks(page).unwrap());
+        assert!(b.check_crdt_consistency().unwrap().is_empty());
+        assert!(b.crdt_conflicts().unwrap().is_empty());
+    }
+
+    /// One long text, many blocks, and edits after them: in parts, with the sender closed between two of them
+    /// and a part sent twice.
+    #[test]
+    fn a_change_over_the_limit_goes_in_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = store(&dir, "a", crate::LOCAL_MEMBER);
+        let mut b = store(&dir, "b", crate::LOCAL_MEMBER);
+        let page = a.create_page(None, "P").unwrap().id;
+        let b0 = format!("{page}_b0");
+        let long = prose(500_000, 7);
+        a.update_block_text(&page, &b0, &long).unwrap();
+        let blocks: Vec<Block> = (0..1500)
+            .map(|i| Block { id: format!("k{i}"), kind: "paragraph".into(), text: prose(200, i + 1), depth: 0, checked: None, extra: Default::default() })
+            .collect();
+        let big = crate::NewPage { id: "bulk".into(), parent: None, title: "Bulk".into(), emoji: None, extra: Default::default(), blocks, attachment_refs: Vec::new() };
+        a.insert_pages(&[big], &|| false).unwrap();
+        a.sync_build_missing().unwrap();
+        a.update_block_text(&page, &b0, &format!("{long} and the end")).unwrap();
+        a.update_block_text("bulk", "k3", "edited after").unwrap();
+        // The first big part goes twice (its ack was lost), then the sender is opened again.
+        let mut parts = 0;
+        loop {
+            let batch = a.sync_outbox_batch(100_000).unwrap().unwrap();
+            b.crdt_import(&batch.envelope).unwrap();
+            let Some(p) = &batch.part else {
+                a.sync_outbox_acked(batch.upto_seq).unwrap();
+                continue;
+            };
+            assert_eq!(a.sync_outbox_batch(100_000).unwrap().unwrap().envelope.len(), batch.envelope.len(), "the same part until its ack");
+            b.crdt_import(&batch.envelope).unwrap();
+            a.sync_outbox_part_acked(batch.upto_seq, p).unwrap();
+            parts += 1;
+            if parts == 2 {
+                break;
+            }
+        }
+        drop(a);
+        let o = StoreOptions { synchronous: Synchronous::Off, device: Some("a".into()), member: crate::LOCAL_MEMBER.into(), ..Default::default() };
+        let mut a = Store::open(dir.path().join("a.db"), o).unwrap();
+        assert!(drain(&mut a, &mut b, 100_000) > 3);
+        same(&a, &b, &page);
+        same(&a, &b, "bulk");
+        assert_eq!(a.kv_get(super::KV_OUTBOX_PART).unwrap(), None);
+        // Going on from there, both ways.
+        b.update_block_text("bulk", "k9", "from b").unwrap();
+        drain(&mut b, &mut a, 1 << 20);
+        same(&a, &b, "bulk");
+    }
+
+    /// Cut at every single operation, in documents with marks, moves, deletions, JSON and two authors: nothing
+    /// waits for something later, and the end is the same.
+    #[test]
+    fn parts_may_end_at_any_operation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = store(&dir, "a", crate::LOCAL_MEMBER);
+        let mut b = store(&dir, "b", crate::LOCAL_MEMBER);
+        let page = a.create_page(None, "P").unwrap().id;
+        let b0 = format!("{page}_b0");
+        a.update_block_text(&page, &b0, "a **bold _both_** and `code` [link](https://x.test) ñ𝄞").unwrap();
+        a.insert_block(&page, Some(&b0), None, &Block { id: "t".into(), kind: "task".into(), text: r#"{"title":"do **it**","subtasks":[{"id":"s1","title":"one"}]}"#.into(), depth: 0, checked: None, extra: Default::default() }).unwrap();
+        b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+        b.update_block_text(&page, &b0, "a **bold _both_** and more ==marks== here").unwrap();
+        a.crdt_import(&b.crdt_export_all().unwrap()).unwrap();
+        a.update_block_text(&page, &b0, "**all bold now** and more").unwrap();
+        a.insert_block(&page, None, None, &Block { id: "z".into(), kind: "bulleted_list".into(), text: "~~z~~".into(), depth: 1, checked: None, extra: Default::default() }).unwrap();
+        a.delete_block(&page, "t").unwrap();
+        for id in a.crdt_doc_ids().unwrap() {
+            let doc = crate::crdt::io::load_plain(&a.conn, &id).unwrap().unwrap();
+            let all = doc.export(loro::ExportMode::all_updates()).unwrap();
+            let runs = super::runs(&doc, &Default::default(), &doc.oplog_vv()).unwrap();
+            let total: usize = runs.iter().map(|s| (s.counter.end - s.counter.start) as usize).sum();
+            assert!(total > 0);
+            let step = crate::crdt::io::new_doc();
+            let mut from = None;
+            let mut n = 0;
+            loop {
+                // A limit nothing fits in: one operation each time.
+                let (bytes, next) = super::next_part(&doc, &all, from, 1).unwrap();
+                let st = step.import(&bytes).unwrap();
+                assert!(st.pending.is_none(), "{id}: operation {n} waits for a later one");
+                let _ = step.get_deep_value();
+                n += 1;
+                from = next;
+                if from.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(n, total);
+            assert_eq!(step.get_deep_value(), doc.get_deep_value());
+            assert_eq!(step.oplog_vv(), doc.oplog_vv());
+            for cut in 1..total {
+                let half = crate::crdt::io::new_doc();
+                let first = doc.export(loro::ExportMode::updates_in_range(super::take_ops(&runs, cut))).unwrap();
+                assert!(half.import(&first).unwrap().pending.is_none());
+                if id.starts_with("page:") {
+                    let _ = crate::crdt::page::PageView::read(&half);
+                }
+                half.import(&all).unwrap();
+                assert_eq!(half.get_deep_value(), doc.get_deep_value(), "{id} cut at {cut}");
+            }
+        }
+    }
+
+    /// A meeting's recording stays on its device; anything else, and a recording another block uses, does not.
+    #[test]
+    fn recordings_are_not_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = store(&dir, "a", crate::LOCAL_MEMBER);
+        let page = a.create_page(None, "P").unwrap().id;
+        let audio = a.add_attachment_bytes(b"RIFF synthetic", Some("m.wav"), Some("audio/wav")).unwrap();
+        let image = a.add_attachment_bytes(b"picture", Some("i.png"), Some("image/png")).unwrap();
+        let mut extra = serde_json::Map::new();
+        extra.insert("url".into(), audio.v1_relative_path().into());
+        extra.insert("other".into(), serde_json::json!({ "shot": image.v1_relative_path() }));
+        a.insert_block(&page, None, None, &Block { id: "m".into(), kind: "meeting_note".into(), text: "Speaker 1: hello".into(), depth: 0, checked: None, extra: extra.clone().into_iter().collect() }).unwrap();
+        assert_eq!(a.sync_attachments_referenced().unwrap(), vec![image.hash.clone()]);
+        extra.remove("other");
+        a.insert_block(&page, None, None, &Block { id: "f".into(), kind: "audio".into(), text: String::new(), depth: 0, checked: None, extra: extra.into_iter().collect() }).unwrap();
+        let mut both = vec![audio.hash, image.hash];
+        both.sort();
+        assert_eq!(a.sync_attachments_referenced().unwrap(), both);
     }
 
     #[test]

@@ -87,6 +87,10 @@ pwsh -NoProfile -File ./x.ps1 test -p folio-store --lib -- crdt::sync roles
   dispositivos y rosters (firmas, pin, vuelta atrás, traspaso, roles por época) y `proptest` en cada analizador.
 - `folio-sync`: dispositivo (fichero y llavero), secretos en fichero, formato de la clave de recuperación y el motor contra el
   relé en memoria (`MemoryHub`) con claves de verdad.
+- `folio-sync/tests/reliability.rs`: el motor cuando algo falla, con un transporte que corta, rechaza o se cuelga: adjuntos
+  pendientes tras reiniciar o publicar, un cambio de más de 10 MB (va en partes), una libreta que falla sin parar a la otra,
+  soltar una libreta con una llamada a medias, una apertura vieja que termina tarde, transferencias y WebSocket parados,
+  y que la grabación de una reunión no sale del equipo (`Store::sync_meeting_audio` es donde irá el interruptor).
 - `folio-cloud/tests/account.rs`: crear la cuenta y entrar en un segundo dispositivo; contraseña equivocada rechazada y
   bloqueada; entrar con la clave de recuperación y poner una contraseña nueva; códigos que caducan, se gastan y tienen
   límite; una lista de dispositivos falsificada por el servidor (editando su base de datos), rechazada al entrar y al unirse.

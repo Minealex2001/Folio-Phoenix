@@ -5,14 +5,21 @@
 //!   (~300 ms of typing in one batch), the attachments they point at are uploaded, then the
 //!   changes are sealed with a fresh device counter and pushed. One batch is in flight at a time;
 //!   the outbox is marked sent only after the server's `ack` (a batch not acknowledged is pushed
-//!   again, sealed the same, after a reconnection: the server recognises the counter).
+//!   again, sealed the same, after a reconnection: the server recognises the counter). A change too
+//!   big for one batch goes in parts (`folio_store`, `crdt/sync.rs`).
+//! - **Attachments.** What was uploaded is written in the store (kv `local.sync.blob.<hash>`); all of them are
+//!   looked over once after every attach, not only when there are changes to send, so one left behind
+//!   (refused, then Folio closed; or a notebook published with images) goes up.
 //! - **Down.** Each batch is checked against the **signed** roster and device lists (the device is
 //!   in the signed list of an account that could write in the batch's key epoch, the batch's seq is
 //!   inside that epoch's window, the signature, the counter above the last one of that device, the
 //!   envelope's sender is the device's account), opened with that epoch's key and given to
 //!   `Store::crdt_import_with`, which checks the authors against the writers of that epoch, the
 //!   clock and the conflicts. The cursor (the last contiguous seq handled) is kept in the store's
-//!   kv `local.sync.cursor`.
+//!   kv `local.sync.cursor`. A batch that could not be looked at (the roster cannot be read, the store
+//!   fails) is never counted as handled: the notebook stops listening (`Nb::hold_off`) and asks again
+//!   from its cursor later. A batch with a hole before it is not imported either (Loro would keep it
+//!   waiting only in memory).
 //! - **Keys.** The roster is verified with the owner pinned on first sight (kv `local.sync.owner`)
 //!   and each member's device list with that member's identity key (versions pinned in
 //!   `local.sync.devices.<account>`, so the server cannot roll them back). Each epoch's notebook key
@@ -21,12 +28,23 @@
 //! - **Snapshots.** On `need_snapshot`, a writer uploads the whole notebook sealed with the snapshot
 //!   key, covering up to its cursor. On `cursor_too_old` the device takes that snapshot and goes on
 //!   from there.
-//! - Reconnects with exponential backoff and jitter, then resumes from the cursors.
+//! - Reconnects with exponential backoff and jitter, then resumes from the cursors. Only the line or the
+//!   session failing drops the connection, which every notebook shares; anything else is that
+//!   notebook's problem alone.
+//! - **Letting go.** Commands are handled one at a time, between two steps of the work. Detaching,
+//!   stopping and going offline do not wait for the network: while one of them is waiting, every
+//!   network call (`Gate`) ends at once with `Interrupted`, the step under way unwinds without
+//!   having changed anything (a message half handled is handled again, whole) and the command
+//!   runs. What the store is doing is always finished: it is never dropped half way.
+//! - **Tickets.** Every attach has a [`Ticket`], later ones higher: one that arrives late never replaces nor
+//!   detaches a newer one.
 //! - **Events.** [`Engine::events`]: which pages of which notebook other devices' changes touched
 //!   ([`SyncEvent`]), so a UI can read them again; and the account's own notices (a new device asks for
 //!   help, passkeys changed). For these the engine stays connected without any notebook too.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,17 +53,17 @@ use folio_cloud_proto::seal::{self, Counters};
 use std::collections::{HashMap, HashSet};
 
 use folio_cloud_proto::account::DeviceList;
-use folio_cloud_proto::api::LinkRequest;
+use folio_cloud_proto::api::{CreateNotebook, LinkRequest, MemberKeys, PutRoster, RosterBundle};
 use folio_cloud_proto::crypto::X25519Pair;
 use folio_cloud_proto::roster::{self, OwnerPin, Recipient, Roster};
-use folio_cloud_proto::wire::{self, ClientMsg, Limits, Reject, Role, ServerMsg, Sub, WHOLE_NOTEBOOK};
+use folio_cloud_proto::wire::{self, BatchPage, ClientMsg, Limits, Reject, Role, ServerMsg, Sub, WHOLE_NOTEBOOK};
 use folio_cloud_proto::{Kind, NotebookKeys, Uuid};
 use folio_store::{ImportAuth, RosterEntry, Store};
 use sha2::Digest as _;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::device::Device;
-use crate::transport::{Channels, Rejected, Transport, http_status};
+use crate::transport::{Channels, Rejected, Transport, Unreachable, http_status};
 
 pub(crate) const KV_NOTEBOOK: &str = "local.sync.notebook";
 const KV_CURSOR: &str = "local.sync.cursor";
@@ -60,6 +78,11 @@ pub(crate) const KV_OWN_PASSWORD: &str = "local.sync.own_password";
 const MAX_BATCH_PLAIN: usize = 256 * 1024 * 1024;
 const MAX_SNAPSHOT_PLAIN: usize = 2 * 1024 * 1024 * 1024 - 1;
 const MAX_BLOB_PLAIN: usize = 512 * 1024 * 1024;
+
+/// How long attachments go up before changes and the other notebooks have their turn.
+const BLOB_TURN: Duration = Duration::from_millis(500);
+/// How many times in a row a notebook asks for a batch the server jumps over before it says so.
+const HOLE_TRIES: u32 = 3;
 
 /// What opens this account's envelopes of a notebook: the account identity's X25519 key (notebook
 /// without its own password) or the member key of that notebook (own password).
@@ -91,6 +114,8 @@ pub(crate) struct Verified {
     pub roster: Roster,
     /// Account → its verified devices, the removed ones too.
     devices: HashMap<Uuid, HashMap<Uuid, KnownDevice>>,
+    /// The notebook's last seq, as the server said with this roster.
+    head: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -136,6 +161,57 @@ impl std::error::Error for SessionOver {}
 
 fn session_over(e: &anyhow::Error) -> bool {
     e.is::<SessionOver>() || http_status(e) == Some(401)
+}
+
+/// Someone waits for the engine to let go (see the module comment): the call was given up, not refused.
+#[derive(Debug)]
+struct Interrupted;
+
+impl std::fmt::Display for Interrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("interrupted")
+    }
+}
+
+impl std::error::Error for Interrupted {}
+
+/// The WebSocket is over.
+#[derive(Debug)]
+struct Closed;
+
+impl std::fmt::Display for Closed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("connection closed")
+    }
+}
+
+impl std::error::Error for Closed {}
+
+/// The server answered, and said no to the whole connection.
+#[derive(Debug)]
+struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Context of what failed while reading the roster.
+#[derive(Debug)]
+struct RosterTrouble;
+
+impl std::fmt::Display for RosterTrouble {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the roster could not be read")
+    }
+}
+
+/// The line, the session or the engine itself: nothing to do with the notebook at hand.
+fn of_connection(e: &anyhow::Error) -> bool {
+    session_over(e) || e.is::<Unreachable>() || e.is::<Closed>() || e.is::<Interrupted>()
 }
 
 /// Why a notebook, or the whole engine, is not syncing: what the interface shows and offers.
@@ -273,20 +349,35 @@ pub enum SyncEvent {
 /// should then read everything again).
 const EVENTS_BUFFER: usize = 256;
 
+/// Names one attachment of a notebook to an engine. Later tickets are higher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Ticket(u64);
+
 enum Cmd {
-    Attach(NotebookSync, oneshot::Sender<Result<()>>),
-    Detach(Uuid, oneshot::Sender<()>),
+    Attach(NotebookSync, Ticket, oneshot::Sender<Result<()>>),
+    /// The attachment with that ticket (`only`), or whatever is there. Attaches up to that ticket still to
+    /// come are refused.
+    Detach { notebook: Uuid, ticket: Ticket, only: bool, done: oneshot::Sender<()> },
     Nudge,
     SetOnline(bool),
     Stop,
 }
 
+impl Cmd {
+    /// Must not wait for the network (counted in [`Engine::urgent`] until it was handled).
+    fn urgent(&self) -> bool {
+        matches!(self, Cmd::Detach { .. } | Cmd::Stop | Cmd::SetOnline(false))
+    }
+}
+
 /// The running engine. Dropping it stops it.
 pub struct Engine {
     cmd: mpsc::UnboundedSender<Cmd>,
+    /// Urgent commands not handled yet.
+    urgent: Arc<watch::Sender<u32>>,
+    tickets: AtomicU64,
     status: watch::Receiver<SyncStatus>,
     events: broadcast::Sender<SyncEvent>,
-    task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Engine {
@@ -294,23 +385,74 @@ impl Engine {
         let (cmd, rx) = mpsc::unbounded_channel();
         let (status_tx, status) = watch::channel(SyncStatus { state: SyncState::Connecting, conflicts: 0, notebooks: BTreeMap::new() });
         let (events, _) = broadcast::channel(EVENTS_BUFFER);
-        let core = Core { t: Arc::new(transport), device, cfg, nbs: Vec::new(), limits: None, online: true, connected: false, offline_since: None, error: None, status_tx, events: events.clone(), stopping: false, server_minor: 0, ended: false, listed: false };
-        let task = tokio::spawn(core.run(rx));
-        Engine { cmd, status, events, task: Some(task) }
+        let (urgent, waiting) = watch::channel(0);
+        let urgent = Arc::new(urgent);
+        let core = Core {
+            t: Arc::new(Gate { t: transport, waiting }),
+            urgent: urgent.clone(),
+            device,
+            cfg,
+            nbs: Vec::new(),
+            released: HashMap::new(),
+            limits: None,
+            online: true,
+            connected: false,
+            welcomed: false,
+            offline_since: None,
+            error: None,
+            refused: false,
+            status_tx,
+            events: events.clone(),
+            stopping: false,
+            server_minor: 0,
+            ended: false,
+            listed: false,
+        };
+        tokio::spawn(core.run(rx));
+        Engine { cmd, urgent, tickets: AtomicU64::new(0), status, events }
     }
 
-    /// Start syncing a notebook (published or joined before, see `bootstrap`).
+    fn send(&self, c: Cmd) -> Result<()> {
+        // Counted first: the network lets go, then the engine waits for the command.
+        if c.urgent() {
+            self.urgent.send_modify(|n| *n += 1);
+        }
+        self.cmd.send(c).map_err(|_| anyhow!("the sync engine stopped"))
+    }
+
+    /// The ticket of an attach that begins now. Take it before opening the notebook's file.
+    pub fn ticket(&self) -> Ticket {
+        Ticket(self.tickets.fetch_add(1, Ordering::SeqCst) + 1)
+    }
+
+    /// Start syncing a notebook (published or joined before, see `bootstrap`). One attached before is
+    /// replaced: the engine lets go of its store.
     pub async fn attach(&self, nb: NotebookSync) -> Result<()> {
+        self.attach_as(self.ticket(), nb).await
+    }
+
+    /// [`Engine::attach`] with a ticket taken before. Refused if a newer one was attached or let go meanwhile.
+    pub async fn attach_as(&self, ticket: Ticket, nb: NotebookSync) -> Result<()> {
         let (tx, rx) = oneshot::channel();
-        self.cmd.send(Cmd::Attach(nb, tx)).map_err(|_| anyhow!("the sync engine stopped"))?;
+        self.send(Cmd::Attach(nb, ticket, tx))?;
         rx.await.map_err(|_| anyhow!("the sync engine stopped"))?
     }
 
     /// Stop syncing a notebook and let go of its store. When this returns the engine holds no connection
-    /// to its file. Not attached: nothing to do.
+    /// to its file. It does not wait for the network. Not attached: nothing to do.
     pub async fn detach(&self, notebook: Uuid) -> Result<()> {
-        let (tx, rx) = oneshot::channel();
-        self.cmd.send(Cmd::Detach(notebook, tx)).map_err(|_| anyhow!("the sync engine stopped"))?;
+        self.let_go(notebook, Ticket(self.tickets.load(Ordering::SeqCst)), false).await
+    }
+
+    /// [`Engine::detach`] only for the attachment with this ticket, or for it when it comes, if it did not
+    /// yet. A newer one stays.
+    pub async fn detach_as(&self, notebook: Uuid, ticket: Ticket) -> Result<()> {
+        self.let_go(notebook, ticket, true).await
+    }
+
+    async fn let_go(&self, notebook: Uuid, ticket: Ticket, only: bool) -> Result<()> {
+        let (done, rx) = oneshot::channel();
+        self.send(Cmd::Detach { notebook, ticket, only, done })?;
         rx.await.map_err(|_| anyhow!("the sync engine stopped"))
     }
 
@@ -326,25 +468,106 @@ impl Engine {
 
     /// Local changes were just written: look at the outbox now instead of at the next tick.
     pub fn nudge(&self) {
-        let _ = self.cmd.send(Cmd::Nudge);
+        let _ = self.send(Cmd::Nudge);
     }
 
     /// Go offline (drop the connection, do not reconnect) or back online.
     pub fn set_online(&self, online: bool) {
-        let _ = self.cmd.send(Cmd::SetOnline(online));
+        let _ = self.send(Cmd::SetOnline(online));
     }
 
-    pub async fn stop(mut self) {
-        let _ = self.cmd.send(Cmd::Stop);
-        if let Some(t) = self.task.take() {
-            let _ = t.await;
-        }
+    pub async fn stop(self) {
+        self.shutdown().await;
+    }
+
+    /// Stop it although others still hold it. When this returns it holds no store. It does not wait for the
+    /// network.
+    pub async fn shutdown(&self) {
+        let _ = self.send(Cmd::Stop);
+        // `Core::run` lets go of everything before its end of the channel.
+        self.cmd.closed().await;
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        let _ = self.cmd.send(Cmd::Stop);
+        let _ = self.send(Cmd::Stop);
+    }
+}
+
+/// The engine's transport: its calls end at once with [`Interrupted`] while an urgent command waits.
+/// Whatever the call was doing may still reach the server; every one can be repeated. (`connect` is not
+/// cut here: [`Core::serve`] listens to the commands meanwhile.)
+struct Gate<T> {
+    t: T,
+    waiting: watch::Receiver<u32>,
+}
+
+impl<T: Transport> Gate<T> {
+    async fn run<R>(&self, f: impl Future<Output = Result<R>> + Send) -> Result<R> {
+        tokio::select! {
+            biased;
+            _ = self.interrupted() => Err(Interrupted.into()),
+            r = f => r,
+        }
+    }
+}
+
+impl<T: Transport> Transport for Gate<T> {
+    async fn connect(&self) -> Result<Channels> {
+        self.t.connect().await
+    }
+
+    async fn create_notebook(&self, req: CreateNotebook) -> Result<()> {
+        self.run(self.t.create_notebook(req)).await
+    }
+
+    async fn roster(&self, notebook: Uuid) -> Result<RosterBundle> {
+        self.run(self.t.roster(notebook)).await
+    }
+
+    async fn put_roster(&self, notebook: Uuid, req: PutRoster) -> Result<()> {
+        self.run(self.t.put_roster(notebook, req)).await
+    }
+
+    async fn member_keys(&self, notebook: Uuid) -> Result<MemberKeys> {
+        self.run(self.t.member_keys(notebook)).await
+    }
+
+    async fn batches_after(&self, notebook: Uuid, after: u64) -> Result<BatchPage> {
+        self.run(self.t.batches_after(notebook, after)).await
+    }
+
+    async fn get_snapshot(&self, notebook: Uuid, doc_key: &str) -> Result<Option<Vec<u8>>> {
+        self.run(self.t.get_snapshot(notebook, doc_key)).await
+    }
+
+    async fn get_snapshot_with(&self, notebook: Uuid, doc_key: &str, got: Arc<dyn Fn(u64) + Send + Sync>) -> Result<Option<Vec<u8>>> {
+        self.run(self.t.get_snapshot_with(notebook, doc_key, got)).await
+    }
+
+    async fn put_snapshot(&self, notebook: Uuid, doc_key: &str, sealed: Vec<u8>) -> Result<()> {
+        self.run(self.t.put_snapshot(notebook, doc_key, sealed)).await
+    }
+
+    async fn delete_notebook(&self, notebook: Uuid) -> Result<()> {
+        self.run(self.t.delete_notebook(notebook)).await
+    }
+
+    async fn get_blob(&self, notebook: Uuid, blob: &str) -> Result<Option<Vec<u8>>> {
+        self.run(self.t.get_blob(notebook, blob)).await
+    }
+
+    async fn put_blob(&self, notebook: Uuid, blob: &str, sealed: Vec<u8>) -> Result<()> {
+        self.run(self.t.put_blob(notebook, blob, sealed)).await
+    }
+
+    async fn interrupted(&self) {
+        let mut w = self.waiting.clone();
+        let gone = w.wait_for(|n| *n > 0).await.is_err();
+        if gone {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -369,7 +592,26 @@ impl<T> Ctx<'_, T> {
     }
 }
 
-/// Run `f` on the store, on a blocking thread.
+impl<T: Transport> Ctx<'_, T> {
+    /// Work that holds nothing of the notebook, given up like a network call.
+    async fn unless_interrupted<R>(&self, f: impl Future<Output = Result<R>> + Send) -> Result<R> {
+        tokio::select! {
+            biased;
+            _ = self.t.interrupted() => Err(Interrupted.into()),
+            r = f => r,
+        }
+    }
+
+    async fn seal(&self, kind: Kind, keys: Arc<NotebookKeys>, counter: u64, aux: Vec<u8>, plain: Vec<u8>) -> Result<Vec<u8>> {
+        self.unless_interrupted(seal_blocking(kind, keys, self.device.clone(), counter, aux, plain)).await
+    }
+
+    async fn send(&self, tx: &mpsc::Sender<ClientMsg>, m: ClientMsg) -> Result<()> {
+        self.unless_interrupted(async { tx.send(m).await.map_err(|_| Closed.into()) }).await
+    }
+}
+
+/// Run `f` on the store, on a blocking thread. Never dropped before it ends inside the engine.
 pub(crate) async fn blocking<R: Send + 'static>(store: &Arc<Mutex<Store>>, f: impl FnOnce(&mut Store) -> Result<R> + Send + 'static) -> Result<R> {
     let s = store.clone();
     tokio::task::spawn_blocking(move || {
@@ -428,8 +670,19 @@ fn sha256_of_hex(h: &str) -> Option<[u8; 32]> {
 struct InFlight {
     counter: u64,
     upto_seq: i64,
+    /// Only a part of that entry ([`folio_store::OutboxBatch::part`]).
+    part: Option<Vec<u8>>,
     sealed: Vec<u8>,
     sent: bool,
+}
+
+/// The attachments being looked over: what is left to send, and what was refused so far.
+#[derive(Default)]
+struct Sweep {
+    todo: VecDeque<String>,
+    refused: Option<Trouble>,
+    /// Changes went out meanwhile: they may point at others.
+    again: bool,
 }
 
 /// A checked and opened sealed object.
@@ -446,6 +699,7 @@ fn member_ids(s: HashSet<Uuid>) -> HashSet<String> {
 /// One notebook's sync state.
 pub(crate) struct Nb {
     pub id: Uuid,
+    ticket: Ticket,
     access: NotebookAccess,
     /// Epoch → keys (only the epochs this account has an envelope for).
     keyring: BTreeMap<u32, Arc<NotebookKeys>>,
@@ -467,6 +721,14 @@ pub(crate) struct Nb {
     blob_trouble: Option<Trouble>,
     blob_retry: Option<Instant>,
     blob_wait: Duration,
+    sweep: Option<Sweep>,
+    /// Every attachment was looked over since the notebook was attached.
+    swept: bool,
+    /// What there is to send was looked at since the notebook was attached: before that it is not said to be up
+    /// to date.
+    looked: bool,
+    /// Times in a row the server jumped over the batch after the cursor.
+    holes: u32,
     last_maint: Option<Instant>,
     want_blobs: bool,
     dirty: bool,
@@ -489,6 +751,7 @@ impl Nb {
         }
         Ok(Nb {
             id,
+            ticket: Ticket(0),
             access: ns.access,
             keyring: BTreeMap::new(),
             store: ns.store,
@@ -506,6 +769,10 @@ impl Nb {
             blob_trouble: None,
             blob_retry: None,
             blob_wait: Duration::ZERO,
+            sweep: None,
+            swept: false,
+            looked: false,
+            holes: 0,
             last_maint: None,
             want_blobs: true,
             dirty: false,
@@ -571,7 +838,7 @@ impl Nb {
                 self.went_well(Step::Roster);
                 Ok(true)
             }
-            Err(e) if session_over(&e) || e.is::<crate::transport::Unreachable>() => Err(e),
+            Err(e) if of_connection(&e) => Err(e),
             Err(e) => {
                 folio_log::warn("sync: roster not usable", &[("notebook", folio_log::text(self.id.to_string())), ("error", folio_log::err(&e))]);
                 self.fail(Step::Roster, SyncProblem::of(&e), format!("roster: {e}"));
@@ -581,6 +848,39 @@ impl Nb {
         }
     }
 
+    /// Something about this notebook went wrong and its batches cannot be handled now: it stops listening
+    /// and asks again from its cursor after a while, so nothing is skipped. The other notebooks go on. `Err`:
+    /// the connection or the session is what failed.
+    async fn hold_off<T: Transport>(&mut self, ctx: &Ctx<'_, T>, tx: &mpsc::Sender<ClientMsg>, can_unsubscribe: bool, step: Step, e: anyhow::Error) -> Result<()> {
+        if of_connection(&e) {
+            return Err(e);
+        }
+        folio_log::warn("sync: notebook held off", &[("notebook", folio_log::text(self.id.to_string())), ("cursor", (self.cursor as i64).into()), ("error", folio_log::err(&e))]);
+        self.fail(step, SyncProblem::of(&e), format!("{e:#}"));
+        self.blocked_until = Some(Instant::now() + ctx.cfg.retry_refused);
+        self.caught_up = false;
+        if std::mem::take(&mut self.subscribed) && can_unsubscribe {
+            // An older server goes on sending; what comes meanwhile is ignored.
+            ctx.send(tx, ClientMsg::Unsubscribe { notebooks: vec![self.id] }).await?;
+        }
+        Ok(())
+    }
+
+    /// Ask for everything after the cursor.
+    async fn subscribe<T: Transport>(&mut self, ctx: &Ctx<'_, T>, tx: &mpsc::Sender<ClientMsg>) -> Result<()> {
+        ctx.send(tx, ClientMsg::Subscribe { subs: vec![Sub { notebook: self.id, cursor: self.cursor }] }).await?;
+        self.subscribed = true;
+        self.caught_up = false;
+        Ok(())
+    }
+
+    /// Batches before `seq` did not come. (This device's own batch may be stored and its ack still to come.)
+    fn hole_before(&self, seq: u64) -> bool {
+        let known = self.seen.range(..seq).count() as u64;
+        let missing = seq.saturating_sub(self.cursor + 1).saturating_sub(known);
+        missing > u64::from(self.in_flight.as_ref().is_some_and(|f| f.sent))
+    }
+
     fn mark_seen(&mut self, seq: u64) {
         if seq <= self.cursor {
             return;
@@ -588,6 +888,7 @@ impl Nb {
         self.seen.insert(seq);
         while self.seen.remove(&(self.cursor + 1)) {
             self.cursor += 1;
+            self.holes = 0;
         }
         self.dirty = true;
     }
@@ -661,28 +962,24 @@ impl Nb {
         if member != me.to_string() && r.member(&me).and_then(|m| m.role_now(&r)).is_some() {
             bail!("the notebook store writes as another member; open it as the account");
         }
-        self.verified = Some(Verified { roster: r, devices });
+        self.verified = Some(Verified { roster: r, devices, head: bundle.head });
         Ok(())
     }
 
     /// Check a sealed object against the signed roster and device lists, and open it. `seq`: where a
     /// batch is stored (its epoch's window is checked). The outer `Err`: it could not be checked now (the
-    /// roster could not be fetched); the inner one: it is refused.
+    /// roster could not be fetched, or is not to be trusted); the inner one: it is refused for good.
     pub(crate) async fn check_and_open<T: Transport>(&mut self, ctx: &Ctx<'_, T>, sealed: &[u8], kind: Kind, seq: Option<u64>, max: usize) -> Result<Result<Opened, String>> {
         if let Some(fresh) = self.needs_roster(sealed) {
             if fresh {
-                if let Err(e) = self.refresh_roster(ctx).await {
-                    if !e.is::<Untrusted>() {
-                        return Err(e.context("the roster could not be read"));
-                    }
-                    return Ok(Err(format!("roster unavailable: {e}")));
-                }
+                self.refresh_roster(ctx).await.map_err(|e| e.context(RosterTrouble))?;
             }
         }
         Ok(self.open_checked(ctx, sealed, kind, seq, max))
     }
 
-    /// Whether the object names a device or an epoch added since the roster was fetched. (An epoch the
+    /// Whether the object names a device or an epoch added since the roster was fetched, or covers more than
+    /// there was then. (An epoch the
     /// roster already lists without a key for this account will not get one by fetching again.)
     fn needs_roster(&self, sealed: &[u8]) -> Option<bool> {
         let h = seal::parse(sealed).ok()?.header.clone();
@@ -690,7 +987,8 @@ impl Nb {
             None => true,
             Some(v) => {
                 let late = v.device(&h.device).is_some_and(|(_, d)| d.last_counter.is_some_and(|l| h.kind == Kind::Batch && h.counter > l));
-                v.device(&h.device).is_none() || late || (!self.keyring.contains_key(&h.epoch) && h.epoch > v.roster.epoch())
+                let ahead = h.kind == Kind::Snapshot && h.counter > v.head;
+                v.device(&h.device).is_none() || late || ahead || (!self.keyring.contains_key(&h.epoch) && h.epoch > v.roster.epoch())
             }
         })
     }
@@ -722,6 +1020,23 @@ impl Nb {
                 return Err(format!("a batch of epoch {} stored after that epoch ended", h.epoch));
             }
         }
+        if kind == Kind::Snapshot {
+            // Its counter is the last seq it covers, and the cursor will jump there: never past the last batch
+            // of the epoch it is sealed in (a new epoch's snapshot may well end before that epoch began),
+            // nor past what the server holds.
+            //
+            // What is left: a snapshot of a removed device is accepted, because it may be the only one that
+            // covers the batches already compacted. Its counter is a seq, so the device's last counter says
+            // nothing about it. That device, with help from the server (which refuses its uploads), could
+            // give a new snapshot sealed with the keys it had: whoever takes it gets content of
+            // someone who could write in that epoch, and skips at most the rest of that epoch.
+            if !r.in_window(h.epoch, h.counter) {
+                return Err(format!("a snapshot of epoch {} that covers batches after that epoch ended", h.epoch));
+            }
+            if h.counter > v.head {
+                return Err(format!("a snapshot that covers up to {} of {} batches", h.counter, v.head));
+            }
+        }
         let keys = self.keyring.get(&h.epoch).cloned().ok_or_else(|| format!("no key for epoch {}", h.epoch))?;
         p.verify(&device.ed25519).map_err(|e| e.to_string())?;
         let plain = p.open(&keys, max).map_err(|e| e.to_string())?;
@@ -737,11 +1052,12 @@ impl Nb {
 
     /// Handle batch `seq`: verify, open, import (or refuse), and advance the cursor. An `Err` is a
     /// local failure (the store): the batch is not counted as handled and comes again.
-    pub(crate) async fn apply_batch<T: Transport>(&mut self, ctx: &Ctx<'_, T>, seq: u64, sealed: Vec<u8>) -> Result<()> {
+    pub(crate) async fn apply_batch<T: Transport>(&mut self, ctx: &Ctx<'_, T>, seq: u64, sealed: impl AsRef<[u8]> + Send) -> Result<()> {
+        let sealed = sealed.as_ref();
         if seq <= self.cursor || self.seen.contains(&seq) {
             return Ok(());
         }
-        match self.check_and_open(ctx, &sealed, Kind::Batch, Some(seq), MAX_BATCH_PLAIN).await? {
+        match self.check_and_open(ctx, sealed, Kind::Batch, Some(seq), MAX_BATCH_PLAIN).await? {
             Ok(Opened::Own) => {}
             Ok(Opened::Plain { device, counter, epoch, plain }) => match self.counters.check(device, counter) {
                 Err(r) => folio_log::warn("sync: batch refused", &[("seq", (seq as i64).into()), ("reason", folio_log::text(r.to_string()))]),
@@ -811,7 +1127,7 @@ impl Nb {
         let upto = self.cursor;
         let keys = self.current_keys().context("no key for the current epoch")?;
         let (env, _) = blocking(&self.store, |s| s.sync_snapshot()).await?;
-        let sealed = seal_blocking(Kind::Snapshot, keys, ctx.device.clone(), upto, WHOLE_NOTEBOOK.as_bytes().to_vec(), env).await?;
+        let sealed = ctx.seal(Kind::Snapshot, keys, upto, WHOLE_NOTEBOOK.as_bytes().to_vec(), env).await?;
         let n = sealed.len();
         match ctx.t.put_snapshot(self.id, WHOLE_NOTEBOOK, sealed).await {
             Ok(()) => folio_log::info("sync: snapshot uploaded", &[("notebook", folio_log::text(self.id.to_string())), ("upto", (upto as i64).into()), ("bytes", n.into())]),
@@ -821,56 +1137,80 @@ impl Nb {
         Ok(())
     }
 
-    /// Upload the attachments the notebook points at that the server does not have from here. One the
-    /// server refuses does not stop the others, nor the text: it is sent again later.
+    /// Upload the attachments the notebook points at that the server does not have from here, for a while
+    /// ([`BLOB_TURN`]); the next call goes on. One that cannot go up now (refused, unreadable here) does not
+    /// stop the others, nor the text: it is sent again later. `Err`: the connection.
     async fn upload_attachments<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
-        let todo: Vec<String> = blocking(&self.store, |s| {
-            let mut v = Vec::new();
-            for h in s.sync_attachments_referenced()? {
-                if s.attachment_info(&h)?.is_some() && s.kv_get(&format!("{KV_BLOB_UP}{h}"))?.is_none() {
-                    v.push(h);
+        if self.sweep.is_none() {
+            let todo: VecDeque<String> = blocking(&self.store, |s| {
+                let mut v = VecDeque::new();
+                for h in s.sync_attachments_referenced()? {
+                    if s.attachment_info(&h)?.is_some() && s.kv_get(&format!("{KV_BLOB_UP}{h}"))?.is_none() {
+                        v.push_back(h);
+                    }
                 }
-            }
-            Ok(v)
-        })
-        .await?;
-        let Some(keys) = self.current_keys() else { return Ok(()) };
-        let mut refused = None;
-        for h in todo {
-            let Some(sha) = sha256_of_hex(&h) else { continue };
-            let h2 = h.clone();
-            let plain = blocking(&self.store, move |s| {
-                let info = s.attachment_info(&h2)?.context("attachment vanished")?;
-                let bytes = s.read_attachment(&h2)?;
-                Ok(encode_attachment(info.original_name.as_deref(), &info.mime, &bytes))
+                Ok(v)
             })
             .await?;
-            let blob = keys.blob_id(&sha);
-            let sealed = seal_blocking(Kind::Attachment, keys.clone(), ctx.device.clone(), 0, blob.as_bytes().to_vec(), plain).await?;
-            let n = sealed.len();
-            if let Err(e) = ctx.t.put_blob(self.id, &blob, sealed).await {
-                let Some(Rejected(r)) = e.downcast_ref::<Rejected>() else { return Err(e) };
-                if matches!(r, Reject::WrongEpoch { .. }) {
-                    // The keys moved on; the batch that follows finds out and reads the roster.
-                    return Ok(());
-                }
-                folio_log::warn("sync: attachment refused by the server", &[("bytes", n.into()), ("reason", folio_log::text(r.to_string()))]);
-                refused = Some(Trouble { step: Step::Push, problem: SyncProblem::of_reject(r), text: r.to_string() });
-                continue;
-            }
-            let key = format!("{KV_BLOB_UP}{h}");
-            blocking(&self.store, move |s| s.kv_set(&key, b"1")).await?;
-            folio_log::debug("sync: attachment uploaded", &[("bytes", n.into())]);
+            self.sweep = Some(Sweep { todo, ..Default::default() });
         }
-        if refused.is_some() {
+        let started = Instant::now();
+        while let Some(h) = self.sweep.as_ref().and_then(|s| s.todo.front().cloned()) {
+            if started.elapsed() >= BLOB_TURN {
+                return Ok(());
+            }
+            let Some(keys) = self.current_keys() else { return Ok(()) };
+            let epoch = self.verified.as_ref().map(|v| v.roster.epoch());
+            let refused = match self.upload_attachment(ctx, keys, &h).await {
+                Ok(()) => None,
+                Err(e) if of_connection(&e) => return Err(e),
+                Err(e) => {
+                    if matches!(e.downcast_ref::<Rejected>(), Some(Rejected(Reject::WrongEpoch { .. }))) {
+                        // The keys moved on: again with the new ones.
+                        if !self.update_roster(ctx).await? || self.verified.as_ref().map(|v| v.roster.epoch()) != epoch {
+                            return Ok(());
+                        }
+                    }
+                    folio_log::warn("sync: attachment not uploaded", &[("error", folio_log::err(&e))]);
+                    let text = e.downcast_ref::<Rejected>().map_or_else(|| format!("{e:#}"), |r| r.0.to_string());
+                    Some(Trouble { step: Step::Push, problem: SyncProblem::of(&e), text })
+                }
+            };
+            let s = self.sweep.as_mut().expect("a sweep under way");
+            s.todo.pop_front();
+            s.refused = refused.or(s.refused.take());
+        }
+        let s = self.sweep.take().unwrap_or_default();
+        self.swept = true;
+        if s.refused.is_some() {
             // Sending an attachment only to be refused is expensive: wait longer each time.
             self.blob_wait = if self.blob_wait.is_zero() { ctx.cfg.retry_refused } else { (self.blob_wait * 2).min(ctx.cfg.retry_refused * 20) };
             self.blob_retry = Some(Instant::now() + self.blob_wait);
         } else {
             self.blob_wait = Duration::ZERO;
             self.blob_retry = None;
+            self.swept = !s.again;
         }
-        self.blob_trouble = refused;
+        self.blob_trouble = s.refused;
+        Ok(())
+    }
+
+    async fn upload_attachment<T: Transport>(&mut self, ctx: &Ctx<'_, T>, keys: Arc<NotebookKeys>, h: &str) -> Result<()> {
+        let Some(sha) = sha256_of_hex(h) else { return Ok(()) };
+        let h2 = h.to_string();
+        let plain = blocking(&self.store, move |s| {
+            let info = s.attachment_info(&h2)?.context("attachment vanished")?;
+            let bytes = s.read_attachment(&h2)?;
+            Ok(encode_attachment(info.original_name.as_deref(), &info.mime, &bytes))
+        })
+        .await?;
+        let blob = keys.blob_id(&sha);
+        let sealed = ctx.seal(Kind::Attachment, keys, 0, blob.as_bytes().to_vec(), plain).await?;
+        let n = sealed.len();
+        ctx.t.put_blob(self.id, &blob, sealed).await?;
+        let key = format!("{KV_BLOB_UP}{h}");
+        blocking(&self.store, move |s| s.kv_set(&key, b"1")).await?;
+        folio_log::debug("sync: attachment uploaded", &[("bytes", n.into())]);
         Ok(())
     }
 
@@ -893,9 +1233,14 @@ impl Nb {
             let ids: Vec<String> = self.keyring.values().rev().map(|k| k.blob_id(&sha)).collect();
             let mut found = None;
             for blob in ids {
-                if let Some(b) = ctx.t.get_blob(self.id, &blob).await? {
-                    found = Some(b);
-                    break;
+                match ctx.t.get_blob(self.id, &blob).await {
+                    Ok(Some(b)) => {
+                        found = Some(b);
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(e) if of_connection(&e) => return Err(e),
+                    Err(e) => folio_log::warn("sync: attachment not downloaded", &[("error", folio_log::err(&e))]),
                 }
             }
             let Some(sealed) = found else {
@@ -942,7 +1287,7 @@ impl Nb {
         }
         if let Some(f) = &mut self.in_flight {
             if !f.sent {
-                tx.send(ClientMsg::Push { notebook: self.id, batch: f.sealed.clone() }).await.map_err(|_| anyhow!("connection closed"))?;
+                ctx.send(tx, ClientMsg::Push { notebook: self.id, batch: f.sealed.clone() }).await?;
                 f.sent = true;
             }
             return Ok(());
@@ -955,16 +1300,21 @@ impl Nb {
             blocking(&self.store, |s| s.sync_build_missing()).await?;
             if self.want_blobs {
                 if let Err(e) = self.download_attachments(ctx).await {
+                    if e.is::<Interrupted>() {
+                        return Err(e);
+                    }
                     folio_log::warn("sync: attachment download failed", &[("error", folio_log::err(&e))]);
                 }
             }
         }
-        if self.blob_retry.is_some_and(|t| Instant::now() >= t) {
+        let sweep = self.sweep.is_some() || self.blob_retry.map_or(!self.swept, |t| Instant::now() >= t);
+        if sweep {
             self.upload_attachments(ctx).await?;
         }
         let p = blocking(&self.store, |s| s.sync_outbox_pending()).await?;
         self.pending = p.entries;
         if p.entries == 0 {
+            self.went_well(Step::Push);
             return Ok(());
         }
         if let Some(o) = p.oldest_ms {
@@ -972,31 +1322,59 @@ impl Nb {
                 return Ok(());
             }
         }
-        if self.blob_retry.is_none() {
+        if !sweep && self.blob_retry.is_none() {
             self.upload_attachments(ctx).await?;
         }
         let max = ctx.cfg.max_change_bytes.min((limits.max_batch_bytes / 2) as usize).max(1);
         let Some(b) = blocking(&self.store, move |s| s.sync_outbox_batch(max)).await? else { return Ok(()) };
         let Some(keys) = self.current_keys() else { return Ok(()) };
         let counter = ctx.device.next_counter()?;
-        let sealed = seal_blocking(Kind::Batch, keys, ctx.device.clone(), counter, Vec::new(), b.envelope).await?;
+        let sealed = ctx.seal(Kind::Batch, keys, counter, Vec::new(), b.envelope).await?;
         if sealed.len() as u64 > limits.max_batch_bytes {
+            // One operation this big (the store cuts everything else, see `crdt/sync.rs`).
             self.fail(Step::Push, SyncProblem::TooLarge { max: limits.max_batch_bytes }, format!("a change of {} bytes is larger than the server's batch limit", sealed.len()));
             self.blocked_until = Some(Instant::now() + Duration::from_secs(60));
             return Ok(());
         }
-        tx.send(ClientMsg::Push { notebook: self.id, batch: sealed.clone() }).await.map_err(|_| anyhow!("connection closed"))?;
-        folio_log::debug("sync: batch pushed", &[("entries", b.entries.into()), ("bytes", sealed.len().into()), ("counter", (counter as i64).into())]);
-        self.in_flight = Some(InFlight { counter, upto_seq: b.upto_seq, sealed, sent: true });
+        if let Some(s) = &mut self.sweep {
+            s.again = true;
+        }
+        ctx.send(tx, ClientMsg::Push { notebook: self.id, batch: sealed.clone() }).await?;
+        folio_log::debug("sync: batch pushed", &[("entries", b.entries.into()), ("bytes", sealed.len().into()), ("counter", (counter as i64).into()), ("part", b.part.is_some().into())]);
+        self.in_flight = Some(InFlight { counter, upto_seq: b.upto_seq, part: b.part, sealed, sent: true });
         Ok(())
+    }
+
+    /// [`Nb::maybe_push`]; what fails here only stops this notebook's sending for a while. `Err`: the connection.
+    async fn push_or_wait<T: Transport>(&mut self, ctx: &Ctx<'_, T>, tx: &mpsc::Sender<ClientMsg>, limits: &Limits) -> Result<()> {
+        let mut r = self.maybe_push(ctx, tx, limits).await;
+        if r.is_ok() {
+            r = self.persist().await;
+        }
+        match r {
+            Err(e) if !of_connection(&e) => {
+                self.push_failed(ctx, e);
+                Ok(())
+            }
+            r => {
+                self.looked |= r.is_ok() && self.subscribed;
+                r
+            }
+        }
+    }
+
+    fn push_failed<T>(&mut self, ctx: &Ctx<'_, T>, e: anyhow::Error) {
+        folio_log::warn("sync: could not send", &[("notebook", folio_log::text(self.id.to_string())), ("error", folio_log::err(&e))]);
+        self.fail(Step::Push, SyncProblem::of(&e), format!("{e:#}"));
+        self.blocked_until = Some(Instant::now() + ctx.cfg.retry_refused);
     }
 
     fn status(&self) -> NotebookStatus {
         let trouble = self.trouble.as_ref().or(self.blob_trouble.as_ref());
         NotebookStatus {
             cursor: self.cursor,
-            pending_changes: self.pending.max(usize::from(self.in_flight.is_some())),
-            caught_up: self.caught_up,
+            pending_changes: self.pending.max(usize::from(self.in_flight.is_some())) + self.sweep.as_ref().map_or(0, |s| s.todo.len()),
+            caught_up: self.caught_up && self.looked,
             conflicts: self.conflicts,
             error: trouble.map(|t| t.text.clone()),
             problem: trouble.map(|t| t.problem.clone()),
@@ -1005,15 +1383,23 @@ impl Nb {
 }
 
 struct Core<T: Transport> {
-    t: Arc<T>,
+    t: Arc<Gate<T>>,
+    /// Urgent commands not handled yet ([`Engine::send`] counts them).
+    urgent: Arc<watch::Sender<u32>>,
     device: Arc<Device>,
     cfg: EngineConfig,
     nbs: Vec<Nb>,
+    /// Attaches of a notebook up to this ticket come too late.
+    released: HashMap<Uuid, Ticket>,
     limits: Option<Limits>,
     online: bool,
     connected: bool,
+    /// The last connection got as far as the server's welcome.
+    welcomed: bool,
     offline_since: Option<i64>,
     error: Option<String>,
+    /// `error` is the server's answer, not the lack of one.
+    refused: bool,
     status_tx: watch::Sender<SyncStatus>,
     events: broadcast::Sender<SyncEvent>,
     stopping: bool,
@@ -1047,9 +1433,14 @@ impl<T: Transport> Core<T> {
                 }
                 continue;
             }
-            match self.serve(&mut cmds).await {
-                Ok(true) => backoff = self.cfg.backoff_min,
-                Ok(false) => {}
+            self.welcomed = false;
+            let r = self.serve(&mut cmds).await;
+            let refused = r.as_ref().is_err_and(|e| e.is::<Refused>());
+            if self.welcomed && !refused {
+                backoff = self.cfg.backoff_min;
+            }
+            match r {
+                Ok(()) => {}
                 Err(e) if session_over(&e) => {
                     folio_log::warn("sync: the server ended this device's session", &[("error", folio_log::err(&e))]);
                     self.ended = true;
@@ -1058,6 +1449,7 @@ impl<T: Transport> Core<T> {
                 Err(e) => {
                     folio_log::info("sync: connection lost", &[("error", folio_log::err(&e))]);
                     self.error = Some(e.to_string());
+                    self.refused = refused;
                 }
             }
             self.connected = false;
@@ -1065,6 +1457,9 @@ impl<T: Transport> Core<T> {
                 nb.subscribed = false;
                 nb.caught_up = false;
                 nb.blob_retry = nb.blob_retry.map(|_| Instant::now());
+                if nb.sweep.take().is_some() {
+                    nb.swept = false;
+                }
                 if let Some(f) = &mut nb.in_flight {
                     f.sent = false;
                 }
@@ -1096,48 +1491,83 @@ impl<T: Transport> Core<T> {
         for nb in &mut self.nbs {
             let _ = nb.persist().await;
         }
+        // Everything is let go of before the channel, which is what `Engine::shutdown` waits for.
+        drop(self);
+        drop(cmds);
     }
 
-    fn ctx(&self) -> Ctx<'_, T> {
+    fn ctx(&self) -> Ctx<'_, Gate<T>> {
         Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None }
     }
 
+    /// Handle the urgent commands waiting, if any, and those before them.
+    async fn settle(&mut self, cmds: &mut mpsc::UnboundedReceiver<Cmd>, tx: Option<&mpsc::Sender<ClientMsg>>) {
+        while !self.stopping && *self.urgent.borrow() > 0 {
+            match cmds.recv().await {
+                Some(c) => self.command(c, tx).await,
+                None => self.stopping = true,
+            }
+        }
+    }
+
     async fn command(&mut self, c: Cmd, tx: Option<&mpsc::Sender<ClientMsg>>) {
+        let urgent = c.urgent();
         match c {
-            Cmd::Attach(ns, reply) => {
-                let r = self.attach(ns, tx).await;
+            Cmd::Attach(ns, ticket, reply) => {
+                let r = self.attach(ns, ticket, tx).await;
                 let _ = reply.send(r);
             }
-            Cmd::Detach(id, reply) => {
-                if let Some(i) = self.nbs.iter().position(|n| n.id == id) {
+            Cmd::Detach { notebook, ticket, only, done } => {
+                let r = self.released.entry(notebook).or_insert(ticket);
+                *r = (*r).max(ticket);
+                if let Some(i) = self.nbs.iter().position(|n| n.id == notebook && (!only || n.ticket == ticket)) {
                     let mut nb = self.nbs.remove(i);
                     if let Some(tx) = tx.filter(|_| self.server_minor >= wire::MINOR_UNSUBSCRIBE) {
-                        // An older server goes on sending; what comes for it is ignored.
-                        let _ = tx.send(ClientMsg::Unsubscribe { notebooks: vec![id] }).await;
+                        // An older server, or one not listening, goes on sending; what comes for it is ignored.
+                        let _ = tx.try_send(ClientMsg::Unsubscribe { notebooks: vec![notebook] });
                     }
                     if let Err(e) = nb.persist().await {
                         folio_log::warn("sync: could not write the cursor of a notebook being closed", &[("error", folio_log::err(&e))]);
                     }
+                    drop(nb);
                     self.publish();
                 }
-                let _ = reply.send(());
+                let _ = done.send(());
             }
             Cmd::Nudge => {}
             Cmd::SetOnline(o) => self.online = o,
             Cmd::Stop => self.stopping = true,
         }
+        if urgent {
+            self.urgent.send_modify(|n| *n = n.saturating_sub(1));
+        }
     }
 
-    async fn attach(&mut self, ns: NotebookSync, tx: Option<&mpsc::Sender<ClientMsg>>) -> Result<()> {
-        if self.nbs.iter().any(|n| n.id == ns.notebook) {
-            bail!("notebook already attached");
+    async fn attach(&mut self, ns: NotebookSync, ticket: Ticket, tx: Option<&mpsc::Sender<ClientMsg>>) -> Result<()> {
+        let id = ns.notebook;
+        if self.released.get(&id).is_some_and(|r| *r >= ticket) {
+            bail!("the notebook was let go of before it was attached");
+        }
+        let old = self.nbs.iter().position(|n| n.id == id);
+        if let Some(old) = old.map(|i| &mut self.nbs[i]) {
+            if old.ticket >= ticket {
+                bail!("the notebook was attached again meanwhile");
+            }
+            old.persist().await?;
         }
         let mut nb = Nb::load(ns, false).await?;
+        nb.ticket = ticket;
+        if let Some(i) = old {
+            // It holds a store opened before this one.
+            self.nbs.remove(i);
+            folio_log::info("sync: notebook attached again; the earlier store is let go of", &[("notebook", folio_log::text(id.to_string()))]);
+        }
         if let Some(tx) = tx {
-            // It is attached whatever happens: its status says what is wrong. With no connection after
-            // all, it subscribes when there is one again.
-            if nb.update_roster(&self.ctx()).await.is_ok() && !nb.gone() {
-                nb.subscribed = tx.send(ClientMsg::Subscribe { subs: vec![Sub { notebook: nb.id, cursor: nb.cursor }] }).await.is_ok();
+            // It is attached whatever happens: its status says what is wrong. If it could not subscribe now
+            // (no connection after all, someone waiting), `push_all` does.
+            let ctx = self.ctx();
+            if matches!(nb.update_roster(&ctx).await, Ok(true)) && !nb.gone() {
+                let _ = nb.subscribe(&ctx, tx).await;
             }
         }
         self.nbs.push(nb);
@@ -1145,9 +1575,32 @@ impl<T: Transport> Core<T> {
         Ok(())
     }
 
-    /// One connection, until it drops (`Err`), the engine stops or goes offline (`Ok(false)`).
-    /// `Ok(true)`: it had been up (reset the backoff).
-    async fn serve(&mut self, cmds: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<bool> {
+    /// Before saying hello: this device in the account's list, and every notebook's roster read. Returns the
+    /// notebooks to subscribe to.
+    async fn prepare(&mut self) -> Result<Vec<(Ticket, Sub)>> {
+        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None };
+        if let (false, Some(k)) = (self.listed, &self.cfg.keeper) {
+            match ctx.unless_interrupted(k.ensure_listed()).await {
+                Ok(()) => self.listed = true,
+                Err(e) if session_over(&e) || e.is::<Interrupted>() => return Err(e),
+                Err(e) => folio_log::warn("sync: could not check the account's device list", &[("error", folio_log::err(&e))]),
+            }
+        }
+        let mut subs = Vec::new();
+        for nb in self.nbs.iter_mut().filter(|n| !n.deleted()) {
+            if nb.update_roster(&ctx).await? && !nb.gone() {
+                subs.push((nb.ticket, Sub { notebook: nb.id, cursor: nb.cursor }));
+            }
+        }
+        Ok(subs)
+    }
+
+    fn over(&self) -> bool {
+        self.stopping || !self.online
+    }
+
+    /// One connection, until it drops (`Err`), the engine stops or goes offline (`Ok`).
+    async fn serve(&mut self, cmds: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<()> {
         self.publish();
         let t = self.t.clone();
         let connecting = t.connect();
@@ -1161,64 +1614,102 @@ impl<T: Transport> Core<T> {
                     None => self.stopping = true,
                 },
             }
-            if self.stopping || !self.online {
-                return Ok(false);
+            if self.over() {
+                return Ok(());
             }
             self.publish();
         };
-        {
-            let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None };
-            if let (false, Some(k)) = (self.listed, &self.cfg.keeper) {
-                match k.ensure_listed().await {
-                    Ok(()) => self.listed = true,
-                    Err(e) if session_over(&e) => return Err(e),
-                    Err(e) => folio_log::warn("sync: could not check the account's device list", &[("error", folio_log::err(&e))]),
-                }
+        let subs = loop {
+            self.settle(cmds, None).await;
+            if self.over() {
+                return Ok(());
             }
-            for nb in self.nbs.iter_mut().filter(|n| !n.deleted()) {
-                nb.update_roster(&ctx).await?;
+            match self.prepare().await {
+                Err(e) if e.is::<Interrupted>() => {}
+                r => break r?,
             }
-        }
-        let subs = self.nbs.iter().filter(|n| !n.gone()).map(|n| Sub { notebook: n.id, cursor: n.cursor }).collect();
-        tx.send(ClientMsg::Hello { minor: wire::PROTO_MINOR, device: self.device.id(), session: self.cfg.session.clone(), subs }).await.map_err(|_| anyhow!("connection closed"))?;
-        let welcome = tokio::time::timeout(Duration::from_secs(15), rx.recv()).await.context("no welcome from the server")?;
+        };
+        let hello = ClientMsg::Hello { minor: wire::PROTO_MINOR, device: self.device.id(), session: self.cfg.session.clone(), subs: subs.iter().map(|(_, s)| s.clone()).collect() };
+        tx.try_send(hello).map_err(|_| Closed)?;
+        let late = tokio::time::sleep(Duration::from_secs(15));
+        tokio::pin!(late);
+        let welcome = loop {
+            tokio::select! {
+                m = rx.recv() => break m,
+                _ = &mut late => bail!("no welcome from the server"),
+                c = cmds.recv() => match c {
+                    Some(c) => self.command(c, None).await,
+                    None => self.stopping = true,
+                },
+            }
+            if self.over() {
+                return Ok(());
+            }
+        };
         match welcome {
             Some(ServerMsg::Welcome { limits, minor, .. }) => {
                 self.limits = Some(limits);
                 self.server_minor = minor;
             }
             Some(ServerMsg::Error { code: wire::ErrorCode::Unauthorized, .. }) => return Err(SessionOver.into()),
-            Some(ServerMsg::Error { code, message }) => bail!("server refused the connection: {code:?}: {message}"),
+            Some(ServerMsg::Error { code, message }) => return Err(Refused(format!("server refused the connection: {code:?}: {message}")).into()),
             Some(_) => bail!("the server did not start with welcome"),
             None => bail!("connection closed before welcome"),
         }
+        self.welcomed = true;
         self.connected = true;
         self.offline_since = None;
         self.error = None;
-        for nb in self.nbs.iter_mut().filter(|n| !n.gone()) {
-            nb.subscribed = true;
+        self.refused = false;
+        let mut left = Vec::new();
+        for (ticket, s) in subs {
+            match self.nbs.iter_mut().find(|n| n.id == s.notebook) {
+                Some(nb) if nb.ticket == ticket => nb.subscribed = !nb.gone(),
+                // Attached again meanwhile: `push_all` subscribes it.
+                Some(_) => {}
+                None => left.push(s.notebook),
+            }
+        }
+        if !left.is_empty() && self.server_minor >= wire::MINOR_UNSUBSCRIBE {
+            let _ = tx.try_send(ClientMsg::Unsubscribe { notebooks: left });
         }
         folio_log::info("sync: connected", &[("notebooks", self.nbs.len().into())]);
         self.publish();
         let mut tick = tokio::time::interval(self.cfg.tick);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // A message whose handling was interrupted: handled again after the commands.
+        let mut held: Option<ServerMsg> = None;
         loop {
-            tokio::select! {
-                m = rx.recv() => match m {
-                    Some(m) => self.on_msg(m, &tx).await?,
-                    None => bail!("connection closed"),
-                },
-                c = cmds.recv() => {
-                    match c {
-                        Some(c) => self.command(c, Some(&tx)).await,
-                        None => self.stopping = true,
+            self.settle(cmds, Some(&tx)).await;
+            if self.over() {
+                return Ok(());
+            }
+            let r = if let Some(m) = held.take() {
+                let r = self.on_msg(&m, &tx).await;
+                held = r.as_ref().is_err_and(|e| e.is::<Interrupted>()).then_some(m);
+                r
+            } else {
+                tokio::select! {
+                    m = rx.recv() => {
+                        held = Some(m.ok_or(Closed)?);
+                        continue;
                     }
-                    if self.stopping || !self.online {
-                        return Ok(false);
+                    c = cmds.recv() => {
+                        match c {
+                            Some(c) => self.command(c, Some(&tx)).await,
+                            None => self.stopping = true,
+                        }
+                        if self.over() {
+                            return Ok(());
+                        }
+                        self.push_all(&tx).await
                     }
-                    self.push_all(&tx).await?;
-                },
-                _ = tick.tick() => self.push_all(&tx).await?,
+                    _ = tick.tick() => self.push_all(&tx).await,
+                }
+            };
+            match r {
+                Err(e) if !e.is::<Interrupted>() => return Err(e),
+                _ => {}
             }
             self.publish();
         }
@@ -1229,50 +1720,74 @@ impl<T: Transport> Core<T> {
         let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None };
         for nb in &mut self.nbs {
             if !nb.subscribed && !nb.gone() && nb.blocked_until.is_none_or(|t| Instant::now() >= t) && nb.update_roster(&ctx).await? {
-                // Attached, or refused, when the server could not be asked.
-                tx.send(ClientMsg::Subscribe { subs: vec![Sub { notebook: nb.id, cursor: nb.cursor }] }).await.map_err(|_| anyhow!("connection closed"))?;
-                nb.subscribed = true;
+                // Attached when the server could not be asked, refused, or held off.
+                nb.subscribe(&ctx, tx).await?;
             }
-            nb.maybe_push(&ctx, tx, &limits).await?;
-            nb.persist().await?;
+            nb.push_or_wait(&ctx, tx, &limits).await?;
         }
         Ok(())
     }
 
-    async fn on_msg(&mut self, m: ServerMsg, tx: &mpsc::Sender<ClientMsg>) -> Result<()> {
+    /// Handle one message. Interrupted, it is handled again whole: every arm can be repeated.
+    async fn on_msg(&mut self, m: &ServerMsg, tx: &mpsc::Sender<ClientMsg>) -> Result<()> {
         let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None };
-        let find = |nbs: &mut Vec<Nb>, id: Uuid| nbs.iter_mut().position(|n| n.id == id);
+        let find = |nbs: &[Nb], id: &Uuid| nbs.iter().position(|n| n.id == *id);
+        let quiet = self.server_minor >= wire::MINOR_UNSUBSCRIBE;
         match m {
             ServerMsg::Batch { notebook, seq, batch } => {
-                if let Some(i) = find(&mut self.nbs, notebook) {
-                    self.nbs[i].apply_batch(&ctx, seq, batch).await?;
-                    self.nbs[i].persist().await?;
+                if let Some(i) = find(&self.nbs, notebook) {
+                    let nb = &mut self.nbs[i];
+                    if !nb.subscribed {
+                        // Held off, or sent for an earlier subscription: it comes again from the cursor.
+                        return Ok(());
+                    }
+                    if nb.hole_before(*seq) {
+                        if nb.caught_up {
+                            nb.subscribe(&ctx, tx).await?;
+                        }
+                        return Ok(());
+                    }
+                    let mut r = nb.apply_batch(&ctx, *seq, batch).await;
+                    if r.is_ok() {
+                        r = nb.persist().await;
+                    }
+                    if let Err(e) = r {
+                        let step = if e.is::<RosterTrouble>() { Step::Roster } else { Step::Catchup };
+                        nb.hold_off(&ctx, tx, quiet, step, e).await?;
+                    }
                 }
             }
             ServerMsg::Ack { notebook, counter, seq } => {
-                if let Some(i) = find(&mut self.nbs, notebook) {
+                if let Some(i) = find(&self.nbs, notebook) {
                     let nb = &mut self.nbs[i];
-                    if nb.in_flight.as_ref().is_some_and(|f| f.counter == counter) {
-                        let f = nb.in_flight.take().expect("checked");
-                        let upto = f.upto_seq;
-                        blocking(&nb.store, move |s| s.sync_outbox_acked(upto)).await?;
-                        nb.mark_seen(seq);
+                    if let Some(f) = nb.in_flight.take_if(|f| f.counter == *counter) {
+                        nb.mark_seen(*seq);
+                        let (upto, part) = (f.upto_seq, f.part);
+                        let r = blocking(&nb.store, move |s| match &part {
+                            Some(p) => s.sync_outbox_part_acked(upto, p),
+                            None => s.sync_outbox_acked(upto).map(|_| ()),
+                        })
+                        .await;
+                        if let Err(e) = r {
+                            // Still in the outbox: sent again, and skipped by whoever has it.
+                            nb.push_failed(&ctx, e);
+                            return Ok(());
+                        }
                         nb.went_well(Step::Push);
-                        nb.persist().await?;
                         let limits = self.limits.clone().expect("welcome came first");
-                        nb.maybe_push(&ctx, tx, &limits).await?;
+                        nb.push_or_wait(&ctx, tx, &limits).await?;
                     }
                 }
             }
             ServerMsg::Rejected { notebook, counter, reason } => {
-                if let Some(i) = find(&mut self.nbs, notebook) {
+                if let Some(i) = find(&self.nbs, notebook) {
                     let nb = &mut self.nbs[i];
-                    if !nb.in_flight.as_ref().is_some_and(|f| f.counter == counter) {
+                    if !nb.in_flight.as_ref().is_some_and(|f| f.counter == *counter) {
                         return Ok(());
                     }
                     folio_log::warn("sync: push refused", &[("notebook", folio_log::text(notebook.to_string())), ("reason", folio_log::text(reason.to_string()))]);
                     let now = Instant::now();
-                    match &reason {
+                    match reason {
                         Reject::RateLimited { retry_after_ms } => {
                             nb.blocked_until = Some(now + Duration::from_millis(*retry_after_ms));
                             if let Some(f) = &mut nb.in_flight {
@@ -1287,11 +1802,11 @@ impl<T: Transport> Core<T> {
                         Reject::WrongEpoch { .. } => {
                             // The keys moved on: the changes stay in the outbox and go out again
                             // sealed with the new epoch's key.
-                            nb.in_flight = None;
                             nb.update_roster(&ctx).await?;
+                            nb.in_flight = None;
                         }
                         _ => {
-                            nb.fail(Step::Push, SyncProblem::of_reject(&reason), reason.to_string());
+                            nb.fail(Step::Push, SyncProblem::of_reject(reason), reason.to_string());
                             nb.blocked_until = Some(now + self.cfg.retry_refused);
                             if let Some(f) = &mut nb.in_flight {
                                 f.sent = false;
@@ -1300,30 +1815,58 @@ impl<T: Transport> Core<T> {
                     }
                 }
             }
-            ServerMsg::CaughtUp { notebook, .. } => {
-                if let Some(i) = find(&mut self.nbs, notebook) {
-                    self.nbs[i].caught_up = true;
-                    self.nbs[i].went_well(Step::Catchup);
+            ServerMsg::CaughtUp { notebook, seq } => {
+                if let Some(i) = find(&self.nbs, notebook) {
+                    let nb = &mut self.nbs[i];
+                    if !nb.subscribed {
+                        return Ok(());
+                    }
+                    if nb.cursor < *seq {
+                        // Something before `seq` never came (or this is the end of an earlier subscription).
+                        nb.holes += 1;
+                        if nb.holes < HOLE_TRIES {
+                            return nb.subscribe(&ctx, tx).await;
+                        }
+                        nb.holes = 0;
+                        let e = anyhow!("the server does not send batch {} of {seq}", nb.cursor + 1);
+                        return nb.hold_off(&ctx, tx, quiet, Step::Catchup, e).await;
+                    }
+                    nb.caught_up = true;
+                    nb.went_well(Step::Catchup);
                 }
             }
             ServerMsg::CursorTooOld { notebook, .. } => {
-                if let Some(i) = find(&mut self.nbs, notebook) {
+                if let Some(i) = find(&self.nbs, notebook) {
                     let nb = &mut self.nbs[i];
-                    folio_log::info("sync: cursor older than the server's history; taking the snapshot", &[("notebook", folio_log::text(notebook.to_string())), ("cursor", (nb.cursor as i64).into())]);
-                    if !nb.resync_from_snapshot(&ctx).await? {
-                        nb.fail(Step::Catchup, SyncProblem::Other, "the server has no snapshot to catch up from".into());
+                    if !nb.subscribed {
                         return Ok(());
                     }
-                    nb.persist().await?;
-                    tx.send(ClientMsg::Subscribe { subs: vec![Sub { notebook, cursor: nb.cursor }] }).await.map_err(|_| anyhow!("connection closed"))?;
+                    folio_log::info("sync: cursor older than the server's history; taking the snapshot", &[("notebook", folio_log::text(notebook.to_string())), ("cursor", (nb.cursor as i64).into())]);
+                    let before = nb.cursor;
+                    let mut r = match nb.resync_from_snapshot(&ctx).await {
+                        Ok(true) if nb.cursor > before => Ok(()),
+                        Ok(true) => Err(anyhow!("the server's snapshot does not reach what it deleted")),
+                        Ok(false) => Err(anyhow!("the server has no snapshot to catch up from")),
+                        Err(e) => Err(e),
+                    };
+                    if r.is_ok() {
+                        r = nb.persist().await;
+                    }
+                    match r {
+                        Ok(()) => nb.subscribe(&ctx, tx).await?,
+                        Err(e) => nb.hold_off(&ctx, tx, quiet, Step::Catchup, e).await?,
+                    }
                 }
             }
             ServerMsg::NeedSnapshot { notebook, doc_key, .. } => {
                 if doc_key == WHOLE_NOTEBOOK {
-                    if let Some(i) = find(&mut self.nbs, notebook) {
+                    if let Some(i) = find(&self.nbs, notebook) {
                         let nb = &mut self.nbs[i];
                         if nb.may_write(self.cfg.account) {
                             if let Err(e) = nb.upload_snapshot(&ctx).await {
+                                if e.is::<Interrupted>() {
+                                    return Err(e);
+                                }
                                 folio_log::warn("sync: snapshot upload failed", &[("error", folio_log::err(&e))]);
                             }
                         }
@@ -1331,34 +1874,33 @@ impl<T: Transport> Core<T> {
                 }
             }
             ServerMsg::MemberChanged { notebook } | ServerMsg::KeysChanged { notebook, .. } => {
-                if let Some(i) = find(&mut self.nbs, notebook) {
+                if let Some(i) = find(&self.nbs, notebook) {
                     let nb = &mut self.nbs[i];
                     if nb.update_roster(&ctx).await? {
                         nb.blocked_until = None;
                         if !nb.subscribed {
                             // A member again.
-                            tx.send(ClientMsg::Subscribe { subs: vec![Sub { notebook, cursor: nb.cursor }] }).await.map_err(|_| anyhow!("connection closed"))?;
-                            nb.subscribed = true;
+                            nb.subscribe(&ctx, tx).await?;
                         }
                     }
                 }
             }
             ServerMsg::SubscribeRefused { notebook, reason } => {
-                if let Some(i) = find(&mut self.nbs, notebook) {
+                if let Some(i) = find(&self.nbs, notebook) {
                     folio_log::warn("sync: subscription refused", &[("notebook", folio_log::text(notebook.to_string())), ("reason", folio_log::text(reason.to_string()))]);
-                    self.nbs[i].fail(Step::Roster, SyncProblem::of_reject(&reason), reason.to_string());
+                    self.nbs[i].fail(Step::Roster, SyncProblem::of_reject(reason), reason.to_string());
                     self.nbs[i].subscribed = false;
                     self.nbs[i].blocked_until = Some(Instant::now() + self.cfg.retry_refused);
                 }
             }
             ServerMsg::Ping { nonce } => {
-                let _ = tx.send(ClientMsg::Pong { nonce }).await;
+                let _ = tx.try_send(ClientMsg::Pong { nonce: *nonce });
             }
-            ServerMsg::LinkRequested(r) => ctx.emit(SyncEvent::LinkRequested(r)),
-            ServerMsg::LinkEnded { link } => ctx.emit(SyncEvent::LinkEnded { link }),
+            ServerMsg::LinkRequested(r) => ctx.emit(SyncEvent::LinkRequested(r.clone())),
+            ServerMsg::LinkEnded { link } => ctx.emit(SyncEvent::LinkEnded { link: *link }),
             ServerMsg::PasskeysChanged => ctx.emit(SyncEvent::PasskeysChanged),
             ServerMsg::Error { code: wire::ErrorCode::Unauthorized, .. } => return Err(SessionOver.into()),
-            ServerMsg::Error { code, message } => bail!("server error {code:?}: {message}"),
+            ServerMsg::Error { code, message } => return Err(Refused(format!("server error {code:?}: {message}")).into()),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } | ServerMsg::Presence { .. } => {}
         }
         Ok(())
@@ -1371,7 +1913,7 @@ impl<T: Transport> Core<T> {
         let of_notebooks = || notebooks.values().find_map(|n| Some(SyncState::Error { reason: n.error.clone()?, problem: n.problem.clone().unwrap_or(SyncProblem::Other) }));
         let state = if self.ended {
             SyncState::Error { reason: SessionOver.to_string(), problem: SyncProblem::SessionEnded }
-        } else if !self.online || (!connected && self.offline_since.is_some()) {
+        } else if !self.online || (!connected && self.offline_since.is_some() && !self.refused) {
             SyncState::Offline { since_ms: self.offline_since.unwrap_or_else(folio_log::now_ms) }
         } else if let Some(e) = of_notebooks().or_else(|| Some(SyncState::Error { reason: self.error.clone()?, problem: SyncProblem::Other })) {
             e
@@ -1494,6 +2036,51 @@ mod tests {
         assert_eq!(st.notebooks[&nb].cursor, 3);
         ea.stop().await;
         eb.stop().await;
+    }
+
+    /// A snapshot moves the cursor to what it says it covers: only as far as its epoch goes, and no further than
+    /// the server's own head.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_snapshot_covers_only_its_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (da, db) = (device(&dir.path().join("a")), device(&dir.path().join("b")));
+        let (acc, nb) = (Uuid::new_v4(), Uuid::new_v4());
+        let hub = MemoryHub::new();
+        let id = Identity::generate();
+        let listed = |d: &Arc<Device>| ListedDevice { id: d.id(), ed25519: d.public_key(), added_ms: 0 };
+        hub.set_device_list(acc, DeviceList { account: acc, version: 1, devices: vec![listed(&da), listed(&db)], removed: vec![] }.sign(&id.ed25519));
+        let (k1, k2) = (NotebookKey::generate(), NotebookKey::generate());
+        let r1 = Roster::new(nb, acc, id.public(), None, &k1);
+        // Epoch 2 begins at batch 4.
+        let mut r2 = r1.next();
+        r2.rotate(&k2, 4, &[]);
+        let env = |r: &Roster, k: &NotebookKey, epoch: u32| roster::envelopes_for(r, k, epoch).unwrap().into_iter().map(|(account, sealed)| EnvelopePut { account, epoch, sealed }).collect::<Vec<_>>();
+        let t = hub.transport(acc);
+        t.create_notebook(CreateNotebook { notebook: nb, roster: r1.sign(acc, &id.ed25519), envelopes: env(&r1, &k1, 1), slots: Vec::new() }).await.unwrap();
+        t.put_roster(nb, PutRoster { roster: r2.sign(acc, &id.ed25519), envelopes: env(&r2, &k2, 2) }).await.unwrap();
+        let ch = t.connect().await.unwrap();
+        for _ in 0..6 {
+            ch.tx.send(ClientMsg::Push { notebook: nb, batch: vec![1] }).await.unwrap();
+        }
+        while hub.head(nb) < 6 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let opts = StoreOptions { synchronous: Synchronous::Off, ..Default::default() };
+        let mut s = Store::create(dir.path().join("a.db"), opts.clone()).unwrap();
+        s.sync_apply_roster(&acc.to_string(), &[folio_store::RosterEntry { member: acc.to_string(), role: folio_store::Role::Owner }]).unwrap();
+        s.create_page(None, "P").unwrap();
+        let (env, _) = s.sync_snapshot().unwrap();
+        let cfg = cfg(acc);
+        let ctx = Ctx { t: &t, device: &db, account: acc, cfg: &cfg, events: None, got: None };
+        for (epoch, key, upto, ok) in [(1, &k1, 3, true), (1, &k1, 4, false), (1, &k1, 5, false), (2, &k2, 3, true), (2, &k2, 6, true), (2, &k2, 7, false), (2, &k2, u64::MAX, false)] {
+            let store = Arc::new(Mutex::new(Store::create(dir.path().join(format!("{epoch}-{upto}.db")), opts.clone()).unwrap()));
+            let mut n = Nb::load(NotebookSync { notebook: nb, access: access(acc, &id), store }, true).await.unwrap();
+            let sealed = seal_blocking(Kind::Snapshot, Arc::new(key.keys(nb, epoch)), da.clone(), upto, WHOLE_NOTEBOOK.as_bytes().to_vec(), env.clone()).await.unwrap();
+            t.put_snapshot(nb, WHOLE_NOTEBOOK, sealed).await.unwrap();
+            let r = n.resync_from_snapshot(&ctx).await;
+            assert_eq!(r.is_ok(), ok, "epoch {epoch} up to {upto}: {r:?}");
+            assert_eq!(n.cursor, if ok { upto } else { 0 });
+        }
     }
 
     #[test]
