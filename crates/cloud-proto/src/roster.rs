@@ -213,6 +213,17 @@ pub struct OwnerPin {
     pub ed25519: [u8; 32],
     /// The newest roster version accepted.
     pub version: u64,
+    /// Who signed that version when it was not `account`: the owner that handed the notebook over in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_by: Option<Signer>,
+}
+
+/// An account and its signing key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signer {
+    pub account: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub ed25519: [u8; 32],
 }
 
 impl Roster {
@@ -364,43 +375,64 @@ impl Roster {
     ///
     /// Returns the roster and the pin to store.
     pub fn verify(signed: &[u8], notebook: Uuid, pin: Option<&OwnerPin>, handovers: &[Vec<u8>]) -> Result<(Roster, OwnerPin), RosterError> {
-        let (_, unverified) = Roster::peek(signed)?;
+        let (signer, unverified) = Roster::peek(signed)?;
         if unverified.notebook != notebook {
             return Err(RosterError::WrongNotebook);
         }
         let mut pin = match pin {
-            Some(p) => p.clone(),
+            Some(p) => {
+                // Follow handovers signed by the owner of the moment. Those this device is already past were
+                // signed by owners it no longer knows; the last may be the roster itself, checked below.
+                let mut pin = p.clone();
+                for h in handovers {
+                    let (_, old) = Roster::peek(h)?;
+                    if old.notebook != notebook || old.version <= pin.version || old.version >= unverified.version {
+                        continue;
+                    }
+                    let (by, r) = Roster::verify_with(h, &pin.ed25519)?;
+                    if by == pin.account && r.owner != pin.account {
+                        pin = pin.handed_over(&r)?;
+                    }
+                }
+                pin
+            }
+            // First sight: whoever signed it is trusted.
             None => {
-                let m = unverified.member(&unverified.owner).ok_or(RosterError::Malformed("owner not a member"))?;
-                OwnerPin { account: unverified.owner, ed25519: m.identity.ed25519, version: 0 }
+                let m = unverified.member(&signer).ok_or(RosterError::Malformed("signer not a member"))?;
+                OwnerPin { account: signer, ed25519: m.identity.ed25519, version: 0, handed_by: None }
             }
         };
-        // Follow handovers signed by the owner of the moment.
-        for h in handovers {
-            let (signer, r) = Roster::verify_with(h, &pin.ed25519)?;
-            if r.notebook != notebook || signer != pin.account || r.version <= pin.version || r.version > unverified.version {
-                continue;
-            }
-            if r.owner != pin.account {
-                let m = r.member(&r.owner).ok_or(RosterError::Malformed("new owner not a member"))?;
-                pin = OwnerPin { account: r.owner, ed25519: m.identity.ed25519, version: r.version };
-            }
+        if unverified.version < pin.version {
+            return Err(RosterError::Rollback { seen: pin.version, got: unverified.version });
         }
-        let (signer, r) = Roster::verify_with(signed, &pin.ed25519).map_err(|e| if e == RosterError::BadSignature { RosterError::BadSigner } else { e })?;
-        if signer != pin.account {
+        // The version already accepted, again: signed by who signed it then.
+        let by = match &pin.handed_by {
+            Some(s) if unverified.version == pin.version => s.clone(),
+            _ => Signer { account: pin.account, ed25519: pin.ed25519 },
+        };
+        let (signer, r) = Roster::verify_with(signed, &by.ed25519).map_err(|e| if e == RosterError::BadSignature { RosterError::BadSigner } else { e })?;
+        if signer != by.account {
             return Err(RosterError::BadSigner);
         }
-        if r.version < pin.version {
-            return Err(RosterError::Rollback { seen: pin.version, got: r.version });
+        if r.version == pin.version {
+            return if r.owner == pin.account { Ok((r, pin)) } else { Err(RosterError::BadSigner) };
         }
         if r.owner != pin.account {
             // This roster itself hands the notebook over.
-            let m = r.member(&r.owner).ok_or(RosterError::Malformed("new owner not a member"))?;
-            pin = OwnerPin { account: r.owner, ed25519: m.identity.ed25519, version: r.version };
+            pin = pin.handed_over(&r)?;
         } else {
             pin.version = r.version;
+            pin.handed_by = None;
         }
         Ok((r, pin))
+    }
+}
+
+impl OwnerPin {
+    /// The pin after `r`, signed by this owner, gave the notebook to another.
+    fn handed_over(&self, r: &Roster) -> Result<OwnerPin, RosterError> {
+        let m = r.member(&r.owner).ok_or(RosterError::Malformed("new owner not a member"))?;
+        Ok(OwnerPin { account: r.owner, ed25519: m.identity.ed25519, version: r.version, handed_by: Some(Signer { account: self.account, ed25519: self.ed25519 }) })
     }
 }
 
@@ -486,7 +518,7 @@ mod tests {
         let s1 = r1.sign(a, &ia.ed25519);
         let (got, pin) = Roster::verify(&s1, nb(), None, &[]).unwrap();
         assert_eq!(got, r1);
-        assert_eq!(pin, OwnerPin { account: a, ed25519: ia.public().ed25519, version: 1 });
+        assert_eq!(pin, OwnerPin { account: a, ed25519: ia.public().ed25519, version: 1, handed_by: None });
         // The server swaps in a roster signed by a member (b) adding c: refused.
         let mut forged = r1.next();
         forged.set_role(c, Identity::generate().public(), None, Some(Role::Editor));
@@ -515,6 +547,28 @@ mod tests {
         // A device that missed version 3 follows the handover chain.
         Roster::verify(&s4, nb(), Some(&pin2), std::slice::from_ref(&s3)).unwrap();
         assert_eq!(Roster::verify(&s4, nb(), Some(&pin2), &[]).unwrap_err(), RosterError::BadSigner);
+        // The chain stays there: devices past it, and those that see the notebook for the first time.
+        Roster::verify(&s4, nb(), Some(&pin3), std::slice::from_ref(&s3)).unwrap();
+        assert_eq!(Roster::verify(&s4, nb(), None, std::slice::from_ref(&s3)).unwrap().1.account, b);
+        // The roster that hands it over, fetched again before there is another, and at first sight.
+        let (_, again) = Roster::verify(&s3, nb(), Some(&pin3), std::slice::from_ref(&s3)).unwrap();
+        assert_eq!(again, pin3);
+        assert_eq!(Roster::verify(&s3, nb(), None, std::slice::from_ref(&s3)).unwrap().1, pin3);
+        let stored: OwnerPin = from_cbor(&to_cbor(&pin3), 4096).unwrap();
+        assert_eq!(stored, pin3);
+        // The same version by anyone else, or one the old owner signs later: refused.
+        let ix = Identity::generate();
+        let mut forged = r3.clone();
+        forged.members.push(RosterMember { account: Uuid::from_bytes([9; 16]), identity: ix.public(), member_key: None, roles: vec![RoleSpan { from_epoch: 1, role: Some(Role::Editor) }] });
+        assert_eq!(Roster::verify(&forged.sign(Uuid::from_bytes([9; 16]), &ix.ed25519), nb(), Some(&pin3), &[]).unwrap_err(), RosterError::BadSigner);
+        assert_eq!(Roster::verify(&r3.next().sign(a, &ia.ed25519), nb(), Some(&pin3), &[]).unwrap_err(), RosterError::BadSigner);
+        // And back to a, signed by b.
+        let mut r5 = r3.next().next();
+        r5.owner = a;
+        r5.set_role(a, ia.public(), None, Some(Role::Owner));
+        r5.set_role(b, ib.public(), None, Some(Role::Editor));
+        let s5 = r5.sign(b, &ib.ed25519);
+        assert_eq!(Roster::verify(&s5, nb(), Some(&pin2), &[s3.clone(), s5.clone()]).unwrap().1.account, a);
         // A handover signed by the new owner itself (not the old one): refused.
         let s3b = r3.sign(b, &ib.ed25519);
         assert_eq!(Roster::verify(&s3b, nb(), Some(&pin2), &[]).unwrap_err(), RosterError::BadSigner);
@@ -542,7 +596,7 @@ mod tests {
         fn parsers_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..4096)) {
             let _ = Roster::peek(&bytes);
             let _ = Roster::verify(&bytes, nb(), None, &[]);
-            let pin = OwnerPin { account: nb(), ed25519: [9; 32], version: 1 };
+            let pin = OwnerPin { account: nb(), ed25519: [9; 32], version: 1, handed_by: None };
             let _ = Roster::verify(&bytes, nb(), Some(&pin), std::slice::from_ref(&bytes));
             let pair = X25519Pair::generate();
             let _ = open_envelope(&bytes, &pair, nb(), 1, nb(), Recipient::Identity, &[0; 32]);
@@ -554,7 +608,7 @@ mod tests {
             let ia = Identity::generate();
             let r = Roster::new(nb(), a, ia.public(), None, &NotebookKey::generate());
             let s = r.sign(a, &ia.ed25519);
-            let pin = OwnerPin { account: a, ed25519: ia.public().ed25519, version: 1 };
+            let pin = OwnerPin { account: a, ed25519: ia.public().ed25519, version: 1, handed_by: None };
             let mut t = s.clone();
             let i = i % t.len();
             t[i] ^= 1 << bit;

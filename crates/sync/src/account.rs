@@ -81,6 +81,8 @@ pub enum AccountError {
     NotFolioCloud,
     /// This change needs [`Account::confirm_password`] first (it lasts ten minutes).
     ConfirmPassword,
+    /// [`Account::transfer_ownership`]: that member's account is not in use or has no room.
+    CannotTakeNotebook,
     /// Closed or timed out, or there was no passkey to use.
     PasskeyCancelled,
     /// This device already has a passkey of the account.
@@ -124,6 +126,7 @@ impl std::fmt::Display for AccountError {
             AccountError::NoSpace { .. } => "the account's space is full",
             AccountError::NotFolioCloud => "that is not a Folio Cloud server",
             AccountError::ConfirmPassword => "confirm the encryption password first",
+            AccountError::CannotTakeNotebook => "that account cannot take the notebook",
             AccountError::PasskeyCancelled => "no passkey was used",
             AccountError::PasskeyAlreadyThere => "this device already has a passkey of the account",
             AccountError::PasskeyRefused => "the passkey was not accepted",
@@ -944,7 +947,7 @@ impl Account {
     /// on. It gets the key of every epoch this account holds, so it reads the history too.
     pub async fn add_member(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>, email: &str, role: Role) -> Result<Uuid> {
         if role == Role::Owner {
-            bail!("handing the notebook over is not done here");
+            bail!("use transfer_ownership");
         }
         let card: AccountCard = self.t.cbor::<(), _>("GET", &format!("/accounts/lookup?email={}", url_escape(&normalize(email))), None, true).await?;
         let (r, _) = self.verified_roster(notebook, store).await?;
@@ -993,6 +996,33 @@ impl Account {
                     tokio::time::sleep(std::time::Duration::from_millis(50 << attempt)).await;
                 }
                 Err(e) => return Err(e),
+            }
+        }
+        unreachable!("the loop returns")
+    }
+
+    /// Make the member `to` the notebook's owner; this account stays as an editor. Only `to` can undo it. Needs
+    /// [`Account::confirm_password`] first, and `to` needs room for the notebook
+    /// ([`AccountError::CannotTakeNotebook`]).
+    pub async fn transfer_ownership(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>, to: Uuid) -> Result<()> {
+        if to == self.account {
+            bail!("already the owner");
+        }
+        for attempt in 0..5 {
+            let (r, _) = self.verified_roster(notebook, store).await?;
+            let new = r.member(&to).filter(|m| m.role_now(&r).is_some()).context("not a member of the notebook")?.identity;
+            let mut next = r.next();
+            next.owner = to;
+            next.set_role(to, new, None, Some(Role::Owner));
+            next.set_role(self.account, self.identity.public(), None, Some(Role::Editor));
+            match self.t.put_roster(notebook, PutRoster { roster: next.sign(self.account, &self.identity.ed25519), envelopes: Vec::new() }).await {
+                Ok(()) => {
+                    folio_log::info("sync: notebook handed over", &[("notebook", folio_log::text(notebook.to_string())), ("to", folio_log::text(to.to_string()))]);
+                    return Ok(());
+                }
+                Err(e) if http_status(&e) == Some(409) && attempt < 4 => tokio::time::sleep(std::time::Duration::from_millis(50 << attempt)).await,
+                Err(e) if http_status(&e) == Some(422) => return Err(AccountError::CannotTakeNotebook.into()),
+                Err(e) => return Err(needs_password(e)),
             }
         }
         unreachable!("the loop returns")

@@ -275,7 +275,7 @@ async fn only_who_is_invited_can_make_an_account() {
     let all = p.get("/api/invites");
     assert_eq!(find(&all, "new@example.test")["state"], "sent");
     assert_eq!(find(&all, "x@mail-fails.test")["state"], "failed");
-    assert_eq!(p.get("/api/overview")["problems"], json!(["mail"]));
+    assert_eq!(problems(&p.get("/api/overview")), ["mail"]);
     let e = p.get("/api/server")["errors"].clone();
     assert_eq!((&e[0]["kind"], &e[0]["detail"]), (&json!("mail"), &json!("SMTP 535")));
 
@@ -350,6 +350,11 @@ async fn a_suspended_account_stops_and_goes_on_where_it_was() {
     Client::another_device(&srv, &a, "again").await;
 }
 
+/// What the panel warns of, but for the disk of the computer the tests run on.
+fn problems(overview: &Value) -> Vec<&str> {
+    overview["problems"].as_array().unwrap().iter().filter_map(|p| p.as_str()).filter(|p| *p != "disk").collect()
+}
+
 async fn shared(srv: &Server) -> (Client, Uuid, String) {
     let mut a = Client::signup(srv, "a@example.test", "a").await;
     a.create_local();
@@ -409,6 +414,68 @@ async fn a_deleted_account_can_come_back_for_30_days_and_then_it_is_gone() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_hands_over_what_it_shares_before_its_account_goes() {
+    use folio_sync::AccountError;
+    let srv = Server::start(PANEL);
+    let mut p = Panel::open(&srv);
+    let (a, nb, page) = shared(&srv).await;
+    let mut b = Client::signup(&srv, "b@example.test", "b").await;
+    a.add_member(nb, &b, Role::Reader).await;
+    b.join(nb).await;
+    b.start(nb).await;
+    converge(&[&a, &b], nb, T).await;
+
+    let path = format!("/api/accounts/{}", a.account);
+    let delete = |p: &mut Panel| {
+        p.confirm();
+        p.call("DELETE", &path, Value::Null)
+    };
+    assert_eq!(code_of(&delete(&mut p)), (409, "shared"));
+    assert_eq!(p.ok("GET", &path, Value::Null)["books"][0]["shared"], json!(true));
+
+    // Not to someone outside, nor to someone without room or suspended.
+    let store = a.store();
+    let give = |to| a.acct.transfer_ownership(nb, Some(&store), to);
+    let why = |r: anyhow::Result<()>| r.unwrap_err().downcast::<AccountError>().unwrap();
+    a.acct.confirm_password(a.password.as_bytes()).await.unwrap();
+    let c = Client::signup(&srv, "c@example.test", "c").await;
+    assert!(give(c.account).await.is_err());
+    let of_b = format!("/api/accounts/{}", b.account);
+    srv.db().set_quota(b.account, Some(1)).unwrap();
+    assert_eq!(why(give(b.account).await), AccountError::CannotTakeNotebook);
+    srv.db().set_quota(b.account, None).unwrap();
+    p.ok("POST", &format!("{of_b}/suspend"), json!({}));
+    assert_eq!(why(give(b.account).await), AccountError::CannotTakeNotebook);
+    p.ok("POST", &format!("{of_b}/resume"), json!({}));
+    give(b.account).await.unwrap();
+
+    // Both devices follow, more than once: the handover stays in what the server sends.
+    let role = |c: &Client| c.read(|s| s.role());
+    wait_until(T, "the roles change", || role(&b) == Some(folio_store::Role::Owner) && role(&a) == Some(folio_store::Role::Editor)).await;
+    a.edit(|s| s.insert_block(&page, None, None, &block("e", "paragraph", "by the editor")).unwrap());
+    b.edit(|s| s.insert_block(&page, None, None, &block("o", "paragraph", "by the owner")).unwrap());
+    converge(&[&a, &b], nb, T).await;
+    assert!(a.acct.remove_member(nb, Some(&store), b.account).await.is_err(), "no longer its notebook");
+    b.add_member(nb, &c, Role::Reader).await;
+    b.edit(|s| s.insert_block(&page, None, None, &block("o2", "paragraph", "later")).unwrap());
+    converge(&[&a, &b], nb, T).await;
+    // Someone who sees it for the first time after the handover.
+    let mut c = c;
+    c.join(nb).await;
+    c.start(nb).await;
+    converge(&[&a, &b, &c], nb, T).await;
+
+    assert_eq!(p.ok("GET", &path, Value::Null)["books"], json!([]));
+    delete(&mut p);
+    assert_eq!(p.account(a.account)["state"], "deleting");
+    // One on its way out does not hold the other back.
+    p.confirm();
+    p.ok("DELETE", &format!("/api/accounts/{}", c.account), Value::Null);
+    p.confirm();
+    p.ok("DELETE", &of_b, Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn limits_and_the_administrators_own_account() {
     let srv = Server::start(PANEL);
     let mut p = Panel::open(&srv);
@@ -465,7 +532,8 @@ async fn a_backup_restores_to_a_server_where_everything_works() {
     assert_eq!(p.ok("POST", &format!("/api/backups/{}/check", l[0]["id"].as_str().unwrap()), json!({})), json!({ "ok": true }));
     assert_eq!(p.call("POST", "/api/backups/..%2F..%2Fetc/check", json!({})).0, 404);
     let o = p.get("/api/overview");
-    assert_eq!((&o["backup"]["configured"], &o["backup"]["failed"], &o["problems"]), (&json!(true), &json!(false), &json!([])));
+    assert_eq!((&o["backup"]["configured"], &o["backup"]["failed"]), (&json!(true), &json!(false)));
+    assert!(problems(&o).is_empty());
 
     // Fewer copies: it asks when some would go.
     while list(&mut p).len() < 8 {

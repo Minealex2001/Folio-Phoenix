@@ -140,6 +140,7 @@ cloud-acct-err-exists = Este correo ya tiene cuenta.
 cloud-acct-err-no-account = Este correo no tiene cuenta.
 cloud-acct-err-notebook-password = Esta libreta tiene su propia contraseña.
 cloud-acct-err-confirm = Confirma antes tu contraseña.
+cloud-acct-err-cannot-take = Esa persona no puede quedarse la libreta: no tiene sitio o su cuenta no está activa.
 cloud-acct-err-passkey-cancelled = No se ha usado ninguna passkey.
 cloud-acct-err-passkey-there = Este equipo ya tiene una passkey de tu cuenta.
 cloud-acct-err-passkey-refused = El servidor no reconoce esa passkey.

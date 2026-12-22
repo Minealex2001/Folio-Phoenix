@@ -878,6 +878,20 @@ impl Db {
         Ok(n as u64)
     }
 
+    pub fn notebook_bytes(&self, notebook: Uuid) -> Result<u64> {
+        let n: i64 = self.conn.query_row("SELECT bytes FROM notebooks WHERE id = ?1", [notebook.to_string()], |r| r.get(0))?;
+        Ok(n.max(0) as u64)
+    }
+
+    /// Whether `account` is in use: neither suspended nor on its way out.
+    pub fn is_active(&self, account: Uuid) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ?1 AND suspended_at IS NULL AND delete_after IS NULL AND deleted_at IS NULL)",
+            [account.to_string()],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn owner_of(&self, notebook: Uuid) -> Result<Option<Uuid>> {
         Ok(self.conn.query_row("SELECT owner_id FROM notebooks WHERE id = ?1 AND deleted_at IS NULL", [notebook.to_string()], |r| uuid_of(r.get(0)?)).optional()?)
     }

@@ -53,10 +53,10 @@ Los errores son `{"code": "…", "message": "…"}`: 401 `signed_out`, 403 `conf
 | `PUT /api/registration` | `{open}` | `{}` |
 | `GET /api/accounts` | | `{default_limit, accounts: [Account]}` |
 | `PUT /api/default-limit` | `{bytes}` | `{}` |
-| `GET /api/accounts/{id}` | | `Account` y además `{books: [{bytes, last}], attachments, devices: [Device]}` |
+| `GET /api/accounts/{id}` | | `Account` y además `{books: [{bytes, last, shared}], attachments, devices: [Device]}` |
 | `PUT /api/accounts/{id}/limit` | `{bytes}` (nulo: el de todos) | `{}` |
 | `POST /api/accounts/{id}/suspend`, `/resume`, `/undelete` | `{}` | `{}` |
-| `DELETE /api/accounts/{id}` **confirma** | | `{delete_at}`: 30 días |
+| `DELETE /api/accounts/{id}` **confirma** | | `{delete_at}`: 30 días; 409 `shared` si tiene libretas compartidas sin pasar a otra persona |
 | `DELETE /api/accounts/{id}/devices/{device}`; `DELETE /api/accounts/{id}/devices` (todos) | | `{}` |
 | `GET /api/server` | | ver abajo |
 | `POST /api/backups` | `{}` | `{}` (empieza; se sigue con `GET /api/server`); 409 si ya hay una en marcha o no hay carpeta |
@@ -102,10 +102,11 @@ entrar con contraseña en un servidor restaurado, así que hay que guardarla apa
 ## Decisiones tomadas al programarlo (el dueño puede cambiarlas)
 
 - **Registro cerrado** en un servidor de verdad, abierto con `--dev`. A quien no está invitado se le contesta lo mismo que a los demás;
-  solo lo sabe quien abre su correo («no tienes invitación»). Las invitaciones caducan a los 14 días.
-- **Borrar una cuenta** la suspende 30 días y luego borra sus datos y las libretas suyas, también para quienes las compartían (cada uno
-  conserva la copia de su equipo). Queda una fila sin correo ni claves privadas, solo con las públicas, para que los demás puedan
+  solo lo sabe quien abre su correo («no tienes invitación»). Las invitaciones caducan a los 14 días (confirmado por el dueño).
+- **Borrar una cuenta** (dueño, 2026-12-22): antes su dueño tiene que pasar a otra persona cada libreta que comparte; mientras tenga
+  alguna, no se puede borrar. Luego se suspende 30 días y se borran sus datos y sus libretas, solo del servidor: las copias de los
+  equipos se quedan. Queda una fila sin correo ni claves privadas, solo con las públicas, para que los demás puedan
   seguir comprobando lo que esa persona escribió en libretas de otros.
 - El espacio de cada cuenta cuenta solo sus libretas, no las que le comparten.
-- Se ven los nombres de los equipos. El registro de cambios se guarda un año.
+- Se ven los nombres de los equipos (confirmado por el dueño). El registro de cambios se guarda un año.
 - Puede haber varios administradores.

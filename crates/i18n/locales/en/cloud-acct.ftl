@@ -140,6 +140,7 @@ cloud-acct-err-exists = This email already has an account.
 cloud-acct-err-no-account = This email has no account.
 cloud-acct-err-notebook-password = This notebook has its own password.
 cloud-acct-err-confirm = Confirm your password first.
+cloud-acct-err-cannot-take = That person can't take the notebook: there is no room or their account isn't active.
 cloud-acct-err-passkey-cancelled = No passkey was used.
 cloud-acct-err-passkey-there = This computer already has a passkey of your account.
 cloud-acct-err-passkey-refused = The server doesn't recognise that passkey.

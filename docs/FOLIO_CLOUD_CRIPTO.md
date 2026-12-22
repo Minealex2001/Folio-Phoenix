@@ -339,7 +339,9 @@ que no abre (movido de otra libreta, o cambiado) se da por desconocido.
 - Cada dispositivo fija el dueño la primera vez que ve la libreta (kv `local.sync.owner`, del dispositivo: cuenta, clave
   Ed25519 y versión) y rechaza después un roster sin firmar, firmado por otra clave o con una versión menor. Si el dueño
   es esta misma cuenta, su clave tiene que ser la de la identidad abierta con la AK. Un traspaso de propiedad lo firma el
-  dueño anterior y el servidor guarda la cadena (`roster_handovers`); está en el formato, sin flujo en la app todavía.
+  dueño anterior y el servidor guarda la cadena (`roster_handovers`). `Account::transfer_ownership` lo hace: pide la contraseña, solo a un miembro con la cuenta activa y con
+  sitio, y el anterior queda de editor. Quien ve la libreta por primera vez después se fía del dueño de ese momento. El equipo guarda también
+  quién firmó el traspaso (`handed_by`), para poder comprobar esa misma versión otra vez.
 - También se fijan las versiones de las listas de dispositivos de los miembros (`local.sync.devices.<cuenta>`): el servidor
   no puede devolver una más vieja.
 - El rol se comprueba **por época**: un lote se acepta solo si lo firma un dispositivo de la lista firmada de una cuenta que
@@ -377,10 +379,10 @@ Lo que un servidor malicioso **sí** podría hacer y queda pendiente:
 
 ## Pendiente
 
-- TLS delante del servidor y el envío real de correos (C3d).
+- Probar el envío real de correos por SMTP.
 - Rotar la AK y la identidad al quitar un dispositivo («Un equipo robado, después de quitarlo»).
 - Passkeys: probarlas con Windows Hello (lo hace el dueño), la vía nativa de macOS (con la app firmada y el dominio asociado), aviso
-  por correo al añadir una, y rotar la AK al quitar una. Detrás de Caddy los límites por IP verían la del proxy: C3d.
+  por correo al añadir una, y rotar la AK al quitar una. Detrás de un proxy, los límites por IP necesitan `--trusted-proxy`.
 - Añadir miembros a una libreta con contraseña propia (necesita que el invitado cree su MK: invitaciones, C7). Un equipo que
   abrió una libreta con su clave de recuperación ya puede ponerle otra contraseña.
-- Traspaso de propiedad desde la app (el formato y el servidor ya lo admiten).
+- Traspaso de propiedad: hecho en `folio-sync` y en el servidor; la pantalla, con «Compartir».

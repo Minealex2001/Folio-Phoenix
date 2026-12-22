@@ -1207,6 +1207,9 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - **Hecho (2026-12-22):** panel de administración (`docs/FOLIO_CLOUD_PANEL.md`), copias del servidor, copia de la base antes de
   actualizarlo, conexión segura en la app y límites por dirección detrás de un proxy.
 - Cuenta: borrar con 30 días de margen, descargar mis datos y cambiar el correo **(nuevo)**. Hace falta antes de invitar a nadie.
+  Decidido por el dueño (2026-12-22): antes de borrar la cuenta hay que pasar a otra persona cada libreta que se comparte (el servidor
+  ya lo exige y `folio-sync` ya la pasa; la pantalla de pasarla va con «Compartir»). Se borra solo del servidor: las copias de los
+  equipos se quedan.
 - Correos: el código en el idioma de cada uno, y avisos de passkey o equipo nuevo.
 - Avisar al llegar al 80 % del espacio y al llenarse **(propuesta)**.
 - Paso de Folio Cloud en el primer uso, con «Ahora no» por defecto **(nuevo)**.

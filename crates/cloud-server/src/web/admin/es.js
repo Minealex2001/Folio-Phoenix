@@ -36,6 +36,7 @@ const T_ES = {
   "err.conflict": "Ha cambiado mientras tanto. Míralo otra vez.",
   "err.bad": "El servidor no lo ha aceptado.",
   "err.origin": "Esta dirección no es la del panel. Míralo en la configuración del servidor.",
+  "err.shared": "Antes tiene que pasar a otra persona las libretas que comparte.",
   "err.internal": "Algo ha fallado en el servidor. Prueba otra vez.",
   "err.confirm": "No se ha confirmado. Prueba otra vez.",
   "err.unsupported": "Este navegador no puede usar passkeys aquí.",
@@ -213,6 +214,7 @@ const T_ES = {
   "one.all_devices": "Todos los equipos",
   "one.sign_out_all": "Cerrar todas…",
   "one.no_devices": "Sin sesiones abiertas.",
+  "one.book_shared": "Compartida · {ago}",
   "one.section": "Cuenta",
   "one.resume": "Reactivar",
   "one.resume_text": "Volverá a sincronizar.",
@@ -224,6 +226,7 @@ const T_ES = {
   "one.delete": "Borrar",
   "one.delete_do": "Borrar…",
   "one.delete_text": "Con 30 días para arrepentirse.",
+  "one.delete_shared": {one: "Antes tiene que pasar a otra persona la libreta que comparte.", other: "Antes tiene que pasar a otra persona las {n} libretas que comparte."},
 
   "limit.title": "Límite de espacio",
   "limit.text": "Ocupa {size}.",
@@ -245,7 +248,6 @@ const T_ES = {
   "delete.title": "¿Borrar a {email}?",
   "delete.text": "Se borra el {date}. Hasta entonces se puede cancelar.",
   "delete.copy": "Se pierde su copia en el servidor: {books}, {size}.",
-  "delete.shared": "Lo que comparte deja de sincronizarse.",
   "delete.kept": "Lo que hay en sus equipos no se toca.",
 
   "srv.disk": "Disco",

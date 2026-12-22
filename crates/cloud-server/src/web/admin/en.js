@@ -36,6 +36,7 @@ const T_EN = {
   "err.conflict": "It changed in the meantime. Take another look.",
   "err.bad": "The server did not accept it.",
   "err.origin": "This is not the panel's address. Check the server settings.",
+  "err.shared": "They have to hand over the notebooks they share first.",
   "err.internal": "Something failed on the server. Try again.",
   "err.confirm": "Not confirmed. Try again.",
   "err.unsupported": "This browser cannot use passkeys here.",
@@ -213,6 +214,7 @@ const T_EN = {
   "one.all_devices": "All devices",
   "one.sign_out_all": "Sign out all…",
   "one.no_devices": "No open sessions.",
+  "one.book_shared": "Shared · {ago}",
   "one.section": "Account",
   "one.resume": "Reactivate",
   "one.resume_text": "It will sync again.",
@@ -224,6 +226,7 @@ const T_EN = {
   "one.delete": "Delete",
   "one.delete_do": "Delete…",
   "one.delete_text": "With 30 days to change your mind.",
+  "one.delete_shared": {one: "They have to hand over the notebook they share first.", other: "They have to hand over the {n} notebooks they share first."},
 
   "limit.title": "Storage limit",
   "limit.text": "Uses {size}.",
@@ -245,7 +248,6 @@ const T_EN = {
   "delete.title": "Delete {email}?",
   "delete.text": "It will be deleted on {date}. Until then you can cancel.",
   "delete.copy": "Their copy on the server is lost: {books}, {size}.",
-  "delete.shared": "What they share stops syncing.",
   "delete.kept": "What is on their devices is not touched.",
 
   "srv.disk": "Disk",

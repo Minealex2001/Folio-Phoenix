@@ -388,10 +388,14 @@ impl Db {
         Ok(v)
     }
 
-    /// Size and last change of each notebook the account owns, oldest first, and the bytes of its attachments.
+    /// Size and last change of each notebook the account owns and whether others are in it, oldest first, and the bytes of its attachments.
     pub fn books_of(&self, account: Uuid) -> Result<(Vec<Value>, u64)> {
-        let mut st = self.conn.prepare("SELECT bytes, COALESCE(changed_at, created_at) FROM notebooks WHERE owner_id = ?1 AND deleted_at IS NULL ORDER BY created_at, id")?;
-        let books = st.query_map([account.to_string()], |r| Ok(json!({ "bytes": r.get::<_, i64>(0)?, "last": r.get::<_, i64>(1)? })))?.collect::<rusqlite::Result<_>>()?;
+        let mut st = self.conn.prepare(
+            "SELECT bytes, COALESCE(changed_at, created_at),
+               EXISTS(SELECT 1 FROM members m JOIN accounts a ON a.id = m.account_id WHERE m.notebook_id = n.id AND m.account_id <> n.owner_id AND a.delete_after IS NULL AND a.deleted_at IS NULL)
+             FROM notebooks n WHERE owner_id = ?1 AND deleted_at IS NULL ORDER BY created_at, id",
+        )?;
+        let books = st.query_map([account.to_string()], |r| Ok(json!({ "bytes": r.get::<_, i64>(0)?, "last": r.get::<_, i64>(1)?, "shared": r.get::<_, bool>(2)? })))?.collect::<rusqlite::Result<_>>()?;
         let files: i64 = self.conn.query_row(
             "SELECT COALESCE(SUM(b.bytes), 0) FROM blobs b JOIN notebooks n ON n.id = b.notebook_id WHERE n.owner_id = ?1 AND n.deleted_at IS NULL",
             [account.to_string()],

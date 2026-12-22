@@ -84,6 +84,7 @@ fn account(e: &AccountError) -> Shown {
         AccountError::NoAccount => tr!("cloud-acct-err-no-account"),
         AccountError::NeedsNotebookPassword => tr!("cloud-acct-err-notebook-password"),
         AccountError::ConfirmPassword => tr!("cloud-acct-err-confirm"),
+        AccountError::CannotTakeNotebook => tr!("cloud-acct-err-cannot-take"),
         AccountError::PasskeyCancelled => tr!("cloud-acct-err-passkey-cancelled"),
         AccountError::PasskeyAlreadyThere => tr!("cloud-acct-err-passkey-there"),
         AccountError::PasskeyRefused => tr!("cloud-acct-err-passkey-refused"),
@@ -117,7 +118,7 @@ mod tests {
         use AccountError::*;
         let all = [
             WrongCode, CodeGone, WrongPassword { left: None }, WrongPassword { left: Some(0) }, WrongPassword { left: Some(3) }, WrongRecoveryKey, Locked { retry_after_ms: 90_000 }, AccountExists, NoAccount, NeedsNotebookPassword,
-            ConfirmPassword, PasskeyCancelled, PasskeyAlreadyThere, PasskeyRefused, PasskeyExpired, PasskeyFailed, TooManyPasskeys, PasskeysOff,
+            ConfirmPassword, CannotTakeNotebook, PasskeyCancelled, PasskeyAlreadyThere, PasskeyRefused, PasskeyExpired, PasskeyFailed, TooManyPasskeys, PasskeysOff,
             NoSpace { used: 2, quota: 1 }, NotFolioCloud, BrowserFailed, BadLinkCode, LinkExhausted, LinkExpired, LinkCancelled, LinkTaken, LinkTampered,
         ];
         let texts: std::collections::BTreeSet<String> = all.iter().map(|e| account(e).now().unwrap().to_string()).collect();

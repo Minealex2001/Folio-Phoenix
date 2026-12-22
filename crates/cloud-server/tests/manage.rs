@@ -343,6 +343,7 @@ async fn a_deleted_notebook_is_gone_from_the_server_only() {
     // The password first: the proof given when making the account is kept in memory only.
     srv.restart();
     assert_eq!(why(&a.acct.delete_notebook(nb).await.unwrap_err()), Some(&AccountError::ConfirmPassword));
+    assert_eq!(why(&a.acct.transfer_ownership(nb, Some(&a.store()), m.account).await.unwrap_err()), Some(&AccountError::ConfirmPassword));
     assert_eq!(a.acct.notebooks().await.unwrap().len(), 1);
     a.acct.confirm_password(a.password.as_bytes()).await.unwrap();
     let files = |k: &str| srv.dir.path().join("blobs").join(k).join(nb.to_string()).exists();

@@ -125,7 +125,7 @@ async function api(method, path, body, signal) {
   }
 }
 const SAID = {offline: 'err.offline', wait: 'err.wait', gone: 'err.gone', conflict: 'err.conflict', bad: 'err.bad', origin: 'err.origin', confirm: 'err.confirm',
-  cancelled: 'err.confirm', refused: 'login.refused', unsupported: 'err.unsupported', wrong_code: 'first.wrong', code_gone: 'first.gone', exists: 'make.exists', signed_out: 'err.signed_out'};
+  cancelled: 'err.confirm', refused: 'login.refused', unsupported: 'err.unsupported', wrong_code: 'first.wrong', code_gone: 'first.gone', exists: 'make.exists', shared: 'err.shared', signed_out: 'err.signed_out'};
 const said = e => t(SAID[e.code] || 'err.internal');
 
 const PATHS = {overview: '/overview', invites: '/invites', accounts: '/accounts', server: '/server'};
@@ -325,17 +325,17 @@ const V = {
   account() {
     const k = 'account/' + S.arg, a = data(k), back = `<a class="back" href="#/accounts">${ic('chevron-left')}${T('nav.accounts')}</a>`;
     if (!a) return back + (S.d[k]?.st === 'gone' ? empty('user', t('one.gone')) : S.d[k]?.st === 'error' ? failed() : skeleton(2) + skeleton(3));
-    const p = frac(a), del = a.state === 'deleting', id = a.id;
+    const p = frac(a), del = a.state === 'deleting', id = a.id, shared = a.books.filter(b => b.shared).length;
     return back + `<header class="top"><span class="avatar lg">${esc([...a.email][0].toUpperCase())}</span><div class="tt"><h1 class="mail" tabindex="-1">${esc(a.email)}</h1><div class="sub">${badge(a) || chip(t('one.active'), 'acc')}<span>${T('one.since', {date: date(a.since)})}</span></div></div></header>`
       + (del ? callout('dang', 'trash-2', t('one.deleting', {date: date(a.delete_at, 1)}), t('one.deleting_text'), btn(t('one.undelete'), 'undelete', {arg: id, busy: S.busy.has('undelete')}), 'del') : '')
       + sec(t('one.space'), grp([row(t('size.of', {a: size(a.used), b: size(a.limit)}), p >= 1 ? t('one.full') : '', btn(t('one.limit'), 'limit', {arg: id}), {belowH: bar(p, tone(p))}),
         row(t('one.attachments'), '', val(size(a.attachments)))]))
-      + (!a.books.length ? '' : sec(t('n.books', {n: a.books.length}), grp(a.books.map((b, i) => row(t('one.book', {i: i + 1}), ago(b.last), val(size(b.bytes)), {icon: 'book-open'})))))
+      + (!a.books.length ? '' : sec(t('n.books', {n: a.books.length}), grp(a.books.map((b, i) => row(t('one.book', {i: i + 1}), b.shared ? t('one.book_shared', {ago: ago(b.last)}) : ago(b.last), val(size(b.bytes)), {icon: 'book-open'})))))
       + sec(t('one.devices'), a.devices.length ? grp(a.devices.map(d => row(d.label, d.connected ? t('one.connected') : ago(d.last), btn(t('one.sign_out'), 'kick', {v: 'sm', arg: d.id, al: t('one.sign_out_of', {device: d.label})}), {icon: 'monitor', id: d.id}))
         .concat(a.devices.length > 1 ? [row(t('one.all_devices'), '', btn(t('one.sign_out_all'), 'kickAll', {v: 'sm'}))] : [])) : empty('monitor', t('one.no_devices')))
       + (a.admin || del ? '' : sec(t('one.section'), grp([
         a.state === 'suspended' ? row(t('one.resume'), t('one.resume_text'), btn(t('one.resume'), 'resume', {busy: S.busy.has('resume')})) : row(t('one.suspend'), t('one.suspend_text'), btn(t('one.suspend_do'), 'suspend')),
-        row(t('one.delete'), t('one.delete_text'), btn(t('one.delete_do'), 'del', {v: 'dan'}))])));
+        shared ? row(t('one.delete'), t('one.delete_shared', {n: shared})) : row(t('one.delete'), t('one.delete_text'), btn(t('one.delete_do'), 'del', {v: 'dan'}))])));
   },
 
   server() {
@@ -640,7 +640,7 @@ const ACT = {
   resume: () => run('resume', async () => { await onAccount('POST', '/resume'); await reload(); toast(t('one.resumed')); }),
   del() { const a = acct(), line = (k, x, c = '') => `<div class="${c}">${ic(x)}<span>${k}</span></div>`;
     ask({icon: 'trash-2', dang: 1, key: 1, title: t('delete.title', {email: a.email}), text: t('delete.text', {date: date(Date.now() + GRACE_DAYS * DAY, 1)}), ok: t('one.delete'),
-      bodyH: `<div class="lines">${line(T('delete.copy', {books: t('n.books', {n: a.books.length}), size: size(a.used)}), 'x')}${line(T('delete.shared'), 'x')}${line(T('delete.kept'), 'check', 'keep')}</div>`,
+      bodyH: `<div class="lines">${line(T('delete.copy', {books: t('n.books', {n: a.books.length}), size: size(a.used)}), 'x')}${line(T('delete.kept'), 'check', 'keep')}</div>`,
       run: async s => { const r = await onAccount('DELETE', '', {}, s); await reload(); toast(t('one.deleting', {date: date(r.delete_at, 1)})); $('#main').scrollTo({top: 0, behavior: calm.matches ? 'auto' : 'smooth'}); }}); },
   undelete: () => run('undelete', async () => { await onAccount('POST', '/undelete'); await fold('del'); await reload(); toast(t('one.undeleted')); }),
 

@@ -646,7 +646,7 @@ pub async fn create_notebook(State(app): State<Arc<App>>, headers: HeaderMap, b:
     let res = app
         .db(move |db| {
             let Some(identity) = db.identity_of(acc)? else { return Ok(Err(plain(StatusCode::NOT_FOUND, "no keys"))) };
-            let pin = OwnerPin { account: acc, ed25519: identity.ed25519, version: 0 };
+            let pin = OwnerPin { account: acc, ed25519: identity.ed25519, version: 0, handed_by: None };
             let r = match Roster::verify(&req.roster, id, Some(&pin), &[]) {
                 Ok((r, _)) => r,
                 Err(e) => return Ok(Err(plain(StatusCode::BAD_REQUEST, &format!("roster: {e}")))),
@@ -800,6 +800,8 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
     let who = ready(&app, &headers).await?;
     let req: PutRoster = body(&b)?;
     let acc = who.account;
+    let proven = has_reauth(&app, &who.token_hash, &opaque::owner_account(acc));
+    let quota = app.cfg.quota_bytes;
     let (epoch_changed, epoch) = app
         .db(move |db| {
             let Some(owner) = db.owner_of(id)? else { return Ok(Err(HttpErr::from(Reject::UnknownNotebook))) };
@@ -809,13 +811,22 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
             let (Some(identity), Some((_, version, _)), Some(nb)) = (db.identity_of(owner)?, db.roster(id)?, db.notebook(id)?) else {
                 return Ok(Err(HttpErr::from(Reject::UnknownNotebook)));
             };
-            let pin = OwnerPin { account: owner, ed25519: identity.ed25519, version };
+            let pin = OwnerPin { account: owner, ed25519: identity.ed25519, version, handed_by: None };
             let r = match Roster::verify(&req.roster, id, Some(&pin), &[]) {
                 Ok((r, _)) => r,
                 Err(e) => return Ok(Err(plain(StatusCode::BAD_REQUEST, &format!("roster: {e}")))),
             };
             if r.own_password != db.own_password(id)? {
                 return Ok(Err(plain(StatusCode::BAD_REQUEST, "a notebook does not change between own password and none")));
+            }
+            // Handing it over cannot be undone by who does it, and its space is the new owner's from now on.
+            if r.owner != owner {
+                if !proven {
+                    return Ok(Err(needs_reauth()));
+                }
+                if db.role(id, r.owner)?.is_none() || !db.is_active(r.owner)? || db.used_bytes(r.owner)? + db.notebook_bytes(id)? > db.quota_of(r.owner, quota)? {
+                    return Ok(Err(plain(StatusCode::UNPROCESSABLE_ENTITY, "that account cannot take the notebook (not a member, not in use, or without room)")));
+                }
             }
             let changed = r.epoch() != nb.epoch;
             let env = if changed {
