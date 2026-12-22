@@ -25,7 +25,7 @@ const OPAQUE_WRAP_SALT: &[u8] = b"folio-cloud/opaque-wrap/v1";
 const DEVICE_LIST_CTX: &[u8] = b"folio-cloud/device-list/v1\0";
 /// Largest signed device list accepted.
 pub const MAX_DEVICE_LIST: usize = 64 * 1024;
-/// Most devices in a list.
+/// Most devices in a list, and most removed ones it remembers.
 pub const MAX_DEVICES: usize = 256;
 
 /// The account key. Wiped on drop.
@@ -49,6 +49,11 @@ impl AccountKey {
     /// a device that opened the AK with the recovery key uses it to register a new password.
     pub fn proof(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
         crypto::hkdf32(&self.0[..], AK_SALT, &[b"proof", account.as_bytes()])
+    }
+
+    /// Seals the account's names for its notebooks (`names.rs`).
+    pub(crate) fn names_key(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
+        crypto::hkdf32(&self.0[..], AK_SALT, &[b"notebook-names", account.as_bytes()])
     }
 
     fn identity_key(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
@@ -266,6 +271,18 @@ pub struct ListedDevice {
     pub added_ms: i64,
 }
 
+/// A device taken out of the account. What it sealed before stays good (other devices may not have read it
+/// yet), so its key stays, with the last counter the server had seen from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedDevice {
+    pub id: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub ed25519: [u8; 32],
+    pub removed_ms: i64,
+    /// Batches with a higher counter are refused.
+    pub last_counter: u64,
+}
+
 /// The devices of an account, signed by its identity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceList {
@@ -273,6 +290,8 @@ pub struct DeviceList {
     /// Grows by one with each change; clients refuse a version older than one they have seen.
     pub version: u64,
     pub devices: Vec<ListedDevice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<RemovedDevice>,
 }
 
 /// A signed document: the CBOR body as signed, and the signature over it.
@@ -308,15 +327,23 @@ impl DeviceList {
         let mut l = self.clone();
         l.version += 1;
         l.devices.retain(|d| d.id != id);
+        l.removed.retain(|d| d.id != id);
         l.devices.push(ListedDevice { id, ed25519, added_ms: now_ms });
         l
     }
 
-    /// This list without `device`, one version up.
-    pub fn without_device(&self, id: &Uuid) -> DeviceList {
+    /// This list with `device` removed, one version up. The oldest removals are forgotten past
+    /// [`MAX_DEVICES`].
+    pub fn without_device(&self, id: &Uuid, last_counter: u64, now_ms: i64) -> DeviceList {
         let mut l = self.clone();
         l.version += 1;
-        l.devices.retain(|d| d.id != *id);
+        if let Some(d) = self.device(id) {
+            l.devices.retain(|d| d.id != *id);
+            l.removed.retain(|d| d.id != *id);
+            l.removed.push(RemovedDevice { id: d.id, ed25519: d.ed25519, removed_ms: now_ms, last_counter });
+            let over = l.removed.len().saturating_sub(MAX_DEVICES);
+            l.removed.drain(..over);
+        }
         l
     }
 
@@ -334,13 +361,13 @@ impl DeviceList {
         }
         crypto::verify(identity_ed25519, DEVICE_LIST_CTX, &s.body, &s.sig)?;
         let l: DeviceList = from_cbor(&s.body, MAX_DEVICE_LIST)?;
-        if l.account != account || l.devices.len() > MAX_DEVICES || l.version == 0 {
+        if l.account != account || l.devices.len() > MAX_DEVICES || l.removed.len() > MAX_DEVICES || l.version == 0 {
             return Err(KeyError::Malformed);
         }
-        let mut ids: Vec<Uuid> = l.devices.iter().map(|d| d.id).collect();
+        let mut ids: Vec<Uuid> = l.devices.iter().map(|d| d.id).chain(l.removed.iter().map(|d| d.id)).collect();
         ids.sort();
         ids.dedup();
-        if ids.len() != l.devices.len() {
+        if ids.len() != l.devices.len() + l.removed.len() {
             return Err(KeyError::Malformed);
         }
         Ok(l)
@@ -416,7 +443,7 @@ mod tests {
     fn device_list_signature() {
         let acc = Uuid::from_bytes([3; 16]);
         let id = Identity::generate();
-        let l = DeviceList { account: acc, version: 1, devices: vec![] }.with_device(Uuid::from_bytes([9; 16]), [1; 32], 5);
+        let l = DeviceList { account: acc, version: 1, devices: vec![], removed: vec![] }.with_device(Uuid::from_bytes([9; 16]), [1; 32], 5);
         assert_eq!(l.version, 2);
         let s = l.sign(&id.ed25519);
         assert_eq!(DeviceList::verify(&s, acc, &id.public().ed25519).unwrap(), l);
@@ -428,6 +455,36 @@ mod tests {
         forged.body = to_cbor(&l.with_device(Uuid::from_bytes([8; 16]), [2; 32], 6));
         assert_eq!(DeviceList::verify(&to_cbor(&forged), acc, &id.public().ed25519).unwrap_err(), KeyError::Signature);
         assert!(DeviceList::verify(&vec![0u8; MAX_DEVICE_LIST + 1], acc, &id.public().ed25519).is_err());
+    }
+
+    #[test]
+    fn a_removed_device_is_remembered() {
+        let acc = Uuid::from_bytes([3; 16]);
+        let (d1, d2) = (Uuid::from_bytes([1; 16]), Uuid::from_bytes([2; 16]));
+        let id = Identity::generate();
+        let l = DeviceList { account: acc, version: 1, devices: vec![], removed: vec![] }.with_device(d1, [1; 32], 5).with_device(d2, [2; 32], 6);
+        let r = l.without_device(&d2, 9, 7);
+        assert_eq!((r.version, r.device(&d2)), (4, None));
+        assert_eq!(r.removed, vec![RemovedDevice { id: d2, ed25519: [2; 32], removed_ms: 7, last_counter: 9 }]);
+        assert_eq!(DeviceList::verify(&r.sign(&id.ed25519), acc, &id.public().ed25519).unwrap(), r);
+        // Signed in again: only among the devices.
+        let back = r.with_device(d2, [2; 32], 8);
+        assert!(back.removed.is_empty() && back.device(&d2).is_some());
+        // Both at once is refused.
+        let mut both = r.clone();
+        both.devices.push(ListedDevice { id: d2, ed25519: [2; 32], added_ms: 0 });
+        assert_eq!(DeviceList::verify(&both.sign(&id.ed25519), acc, &id.public().ed25519).unwrap_err(), KeyError::Malformed);
+        // A full history of removals still fits in a signed list.
+        let mut full = l;
+        for i in 0..600u32 {
+            let d = Uuid::new_v4();
+            full = full.with_device(d, [i as u8; 32], i64::MAX).without_device(&d, u64::MAX, i64::MAX);
+        }
+        while full.devices.len() < MAX_DEVICES {
+            full = full.with_device(Uuid::new_v4(), [0; 32], i64::MAX);
+        }
+        assert_eq!(full.removed.len(), MAX_DEVICES);
+        DeviceList::verify(&full.sign(&id.ed25519), acc, &id.public().ed25519).unwrap();
     }
 
     proptest! {
@@ -446,7 +503,7 @@ mod tests {
         fn flipped_bits_are_refused(i in 0usize..10_000, bit in 0u8..8) {
             let acc = Uuid::from_bytes([3; 16]);
             let id = Identity::generate();
-            let l = DeviceList { account: acc, version: 1, devices: vec![ListedDevice { id: acc, ed25519: [1; 32], added_ms: 0 }] };
+            let l = DeviceList { account: acc, version: 1, devices: vec![ListedDevice { id: acc, ed25519: [1; 32], added_ms: 0 }], removed: vec![] };
             let s = l.sign(&id.ed25519);
             let mut t = s.clone();
             let i = i % t.len();

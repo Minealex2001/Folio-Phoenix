@@ -16,6 +16,8 @@ pub trait BlobStore: Send + Sync {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>>;
     /// Delete `key` (no error if it is not there).
     fn delete(&self, key: &str) -> Result<()>;
+    /// Delete everything under `prefix` (a whole key part: `snap/<notebook>`).
+    fn delete_all(&self, prefix: &str) -> Result<()>;
 }
 
 /// Objects as files under a folder.
@@ -44,6 +46,13 @@ impl DiskBlobStore {
 }
 
 impl BlobStore for DiskBlobStore {
+    fn delete_all(&self, prefix: &str) -> Result<()> {
+        match fs::remove_dir_all(self.path(prefix)?) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
     fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
         let dest = self.path(key)?;
         if let Some(dir) = dest.parent() {

@@ -1,9 +1,9 @@
-# Folio Cloud: desarrollo (fases C2a a C3b)
+# Folio Cloud: desarrollo (fases C2a a C3c)
 
 Cómo arrancar el servidor de desarrollo, cómo correr las pruebas y dónde queda cada cosa. El plan está en
 `docs/PLAN_FOLIO_CLOUD.md`; las cuentas y las claves (formatos, etiquetas, qué ve el servidor), en
-`docs/FOLIO_CLOUD_CRIPTO.md`. Esto es solo la parte práctica. Todavía no hay interfaz: la app solo lo usa en compilaciones
-de depuración y detrás de variables de entorno (al final).
+`docs/FOLIO_CLOUD_CRIPTO.md`. Esto es solo la parte práctica. Cómo probarlo con dos ventanas de Folio, al
+final.
 
 ## Las piezas
 
@@ -100,7 +100,7 @@ pwsh -NoProfile -File ./x.ps1 test -p folio-store --lib -- crdt::sync roles
 - `folio-cloud/tests/links.rs` (C3b): código bueno, malo, agotado, caducado, repetido y cancelado por cada lado; otra cuenta; y un
   proxy que cambia cada mensaje.
 - `folio-cloud/tests/page_browser.rs` (C3b, no corre sola): la página en un navegador de verdad, ver abajo.
-- `folio-cloud/tests/dev_flow.rs`: lo que hace la app con `FOLIO_SYNC_DEV` (crear la cuenta, reutilizar la sesión, volver a
+- `folio-cloud/tests/dev_flow.rs`: dos carpetas de datos con la misma cuenta (crearla, reutilizar la sesión, volver a
   entrar sin ella, contraseña que falta o equivocada, publicar, unirse y sincronizar).
 - `folio-cloud/tests/sync.rs`: arranca el binario real con `--dev --listen 127.0.0.1:0` en una carpeta temporal y prueba
   con dos y tres dispositivos (cada uno, una libreta `folio-store` y su motor): ediciones a la vez de texto, bloques, una
@@ -153,80 +153,69 @@ otro de la misma libreta) en p50 y p99, y lotes guardados y reenvíos por segund
 `FOLIO_LOAD_PER_NOTEBOOK`, `FOLIO_LOAD_EVERY_MS` y `FOLIO_LOAD_SECS`. En Linux y macOS, antes, `ulimit -n 8192`. Cliente y
 servidor van en la misma máquina, así que los números son una cota de lo que aguanta, no una medición de producción.
 
-## Dos Folio sincronizando (desarrollo)
+## Dos Folio sincronizando
 
-Dos ventanas de Folio en el mismo PC, cada una con su carpeta de datos y la misma cuenta (dos dispositivos de la misma
-persona), mantienen una libreta igual a través de un `folio-cloud --dev` local, con la cuenta y las claves de verdad
-(C3a). **Solo en compilaciones de depuración**: en una de publicación las variables no se leen. Sin interfaz (las
-pantallas de entrar y el indicador de sincronización son C3c).
+Dos ventanas en el mismo PC, cada una con su carpeta de datos y la misma cuenta (dos dispositivos de la misma persona),
+con un `folio-cloud --dev` local. Todo se hace con la interfaz; las variables `FOLIO_SYNC_*` y `cloud_dev.rs` ya no existen.
 
-### Variables
+### Qué servidor usa la app
 
-| Variable | Qué hace |
-|---|---|
-| `FOLIO_SYNC_DEV=http://127.0.0.1:8787` | Lo enciende: la dirección del servidor de desarrollo. |
-| `FOLIO_SYNC_EMAIL` | La cuenta (por defecto `dev@folio.test`). El mismo correo en las dos ventanas = una persona con dos dispositivos. |
-| `FOLIO_SYNC_PASSWORD` | La contraseña de cifrado de la cuenta. **Obligatoria, sin valor por defecto**: sin ella la sincronización se queda apagada y el registro lo dice. La primera ventana crea la cuenta con ella; las demás entran con la misma. |
-| `FOLIO_SYNC_JOIN=<id de libreta en la nube>` | Al arrancar, abre la libreta local unida a esa libreta de la nube; si no hay ninguna, la crea desde el servidor («Libreta sincronizada»). |
-| `FOLIO_TEST_NO_KEYRING=1` | Opcional: guarda la clave de cuenta, la sesión y la clave del dispositivo en `<datos>/cloud/secrets.json` en vez del llavero del sistema (así no quedan entradas en el llavero al borrar la carpeta). |
+`https://api.folio.com.es`, salvo que se elija otro en Ajustes › Folio Cloud › Servidor (solo sin sesión). Se guarda en
+`<datos>/cloud/server.json` al pulsar «Probar» y contestar: `{"kind":"folio"}` o `{"kind":"own","base":"http://127.0.0.1:8787"}`.
+Sin `https://` solo vale este mismo equipo. En las pruebas se puede escribir ese fichero antes de abrir Folio.
 
-`FOLIO_SYNC_SECRET` ya no existe (las claves de cada libreta son las de la cuenta, en sobres). El código lo lee la app del
-servidor de desarrollo (`GET /dev/last-code`); con un servidor sin `--dev` no se puede entrar todavía (falta la pantalla).
-
-### Qué hace la app (`crates/app/src/cloud_dev.rs`)
-
-- La primera vez en una carpeta de datos: pide un código, lo lee del servidor y entra con la contraseña (o crea la cuenta
-  si el correo no tiene ninguna). Las siguientes veces usa la sesión guardada; si el servidor ya no la conoce, vuelve a
-  entrar.
-- Al abrir una libreta (antes de abrir su lector y su escritor): si no está en la nube, la publica (sin contraseña propia)
-  con un id nuevo, lo escribe en el registro (`sync: notebook published`) y en `<datos>/cloud/last-published.txt`.
-- Con la libreta ya en la ventana, arranca un motor (`folio-sync`) con su propia conexión al almacén. Cerrar, cambiar de
-  libreta o bloquearla lo para.
-- Lo que llega de la otra ventana: recarga el árbol si cambió, y si cambió la página abierta la vuelve a abrir donde
-  estaba, pero no mientras se escribe en ella: espera a que lleve un segundo quieta y el escritor haya guardado.
-
-### Probarlo con dos ventanas
+### Preparar
 
 En PowerShell, desde la raíz de `Octavo`:
 
 ```powershell
 pwsh -NoProfile -File ./x.ps1 build -p folio-app -p folio-cloud
-$base = Join-Path $env:TEMP 'folio-sync-dev'
-New-Item -ItemType Directory -Force "$base\server", "$base\a", "$base\b" | Out-Null
+$base = Join-Path $env:TEMP 'folio-cloud-prueba'
+New-Item -ItemType Directory -Force "$base\server", "$base\a\cloud", "$base\b\cloud" | Out-Null
+'{"kind":"own","base":"http://127.0.0.1:8787"}' | Set-Content "$base\a\cloud\server.json", "$base\b\cloud\server.json"
+$env:FOLIO_TEST_NO_KEYRING = '1'      # las claves, en <datos>\cloud\secrets.json y no en el llavero
+$env:FOLIO_BACKUP_DIR = "$base\copias"
 
-# 1. El servidor (escribe «listening on 127.0.0.1:8787»)
 $srv = Start-Process .\target\debug\folio-cloud.exe -ArgumentList '--dev', '--data-dir', "$base\server" -PassThru
-
-# 2. La contraseña de esta prueba: se pide, no se escribe en ningún fichero
-$env:FOLIO_SYNC_PASSWORD = Read-Host 'Contraseña de cifrado para la prueba' -MaskInput
-$env:FOLIO_SYNC_DEV = 'http://127.0.0.1:8787'
-$env:FOLIO_TEST_NO_KEYRING = '1'
-
-# 3. Ventana A: crea la cuenta y una libreta (FOLIO_AUTO_NOTEBOOK), y la publica
-$env:FOLIO_AUTO_NOTEBOOK = '1'
 $a = Start-Process .\target\debug\folio.exe -ArgumentList '--data-dir', "$base\a" -PassThru
-# Unos segundos después:
-$id = (Get-Content "$base\a\cloud\last-published.txt").Trim()
-
-# 4. Ventana B: entra en la misma cuenta (mismo correo y contraseña) y se une a esa libreta
-Remove-Item Env:FOLIO_AUTO_NOTEBOOK
-$env:FOLIO_SYNC_JOIN = $id
 $b = Start-Process .\target\debug\folio.exe -ArgumentList '--data-dir', "$base\b" -PassThru
-Remove-Item Env:FOLIO_SYNC_JOIN, Env:FOLIO_SYNC_DEV, Env:FOLIO_SYNC_PASSWORD, Env:FOLIO_TEST_NO_KEYRING
-
-# Al acabar: cerrar las dos ventanas y el servidor (solo estos PID) y borrar las carpetas
-Stop-Process -Id $a.Id, $b.Id, $srv.Id
-Remove-Item -Recurse -Force $base
 ```
 
-Qué se espera: B abre «Libreta sincronizada» con las páginas de A. Escribir en una página de A aparece en B en
-alrededor de un segundo (300 ms del escritor, 150 ms del motor, el servidor, 300 ms para juntar cambios en la otra
-ventana); si B tiene esa página abierta y nadie escribe en ella, se recarga en su sitio. Crear, renombrar, mover o
-mandar a la papelera una página se ve en el árbol de la otra. Lo mismo de B hacia A. Los registros de cada ventana
-(`<datos>\logs`) dicen `sync: account created` (A) o `sync: device signed in` (B), `sync: engine started`,
-`sync: batch pushed`, `crdt: changes imported` y `sync: remote changes shown`. Volver a abrir A o B sigue desde donde
-estaba (cursor y sesión guardados). Sin `FOLIO_SYNC_PASSWORD` el registro dice
-`sync: FOLIO_SYNC_DEV is set but FOLIO_SYNC_PASSWORD is not` y no sincroniza.
+### Recorrido
+
+1. **A:** crear una libreta. Ajustes › Folio Cloud › «Crear cuenta…» con un correo inventado. El código no se manda; se pide con
+   `(Invoke-RestMethod 'http://127.0.0.1:8787/dev/last-code?email=<correo>').code`.
+2. **A:** Ajustes › Libreta y seguridad › «Sincronizar esta libreta». Si está cifrada pide su contraseña y enseña una clave de
+   recuperación para Folio Cloud. Abajo, junto a «Guardado», pone «Sincronizado».
+3. **B:** Ajustes › Folio Cloud › «Entrar…» con el mismo correo. Después, menú de libretas › «En Folio Cloud…» › «Añadir» › «Abrir».
+4. Escribir en una y mirar la otra: tarda alrededor de un segundo. Si la página está abierta y nadie escribe en ella, se
+   recarga en su sitio.
+5. Parar el servidor: «Sin conexión» en las dos. Escribir, volver a arrancarlo y ver que se juntan.
+
+Al acabar: `Stop-Process -Id $a.Id, $b.Id, $srv.Id` y `Remove-Item -Recurse -Force $base`.
+
+### Una carpeta con la sesión ya abierta
+
+Para capturas y pruebas sin pasar por los diálogos (con `FOLIO_TEST_NO_KEYRING=1` también al abrir Folio):
+
+```powershell
+pwsh -NoProfile -File ./x.ps1 run -p folio-sync --example signed_in -- http://127.0.0.1:8787 "$base\a" ana@example.test "$base\clave.txt" "PC de Ana"
+```
+
+Crea la cuenta si no existe. La contraseña se lee del fichero; si no está, genera una y la escribe ahí. Con el mismo fichero y
+otra carpeta, entra como segundo dispositivo.
+
+### Dónde está en la app (`crates/app/src/cloud/`)
+
+- `mod.rs`: la cuenta, el motor y la libreta abierta. `live.rs`: los cambios de otros equipos en la ventana.
+- `notebooks.rs`: subir, dejar de sincronizar y traer una libreta. Lo que baja se monta en `<datos>/cloud/joining` y solo pasa
+  a `notebooks` cuando está entero; lo que quede ahí se borra al arrancar.
+- `<libreta>/cloud.json` repite el id de la nube, para saber qué libretas están aquí sin abrirlas (una cifrada y bloqueada no
+  se puede leer). Va con la carpeta a la papelera; una copia de seguridad no lo lleva. Si la libreta está en la papelera,
+  «Añadir» la recupera en vez de bajar otra.
+- `settings_ui.rs`, `status_ui.rs`, `notebooks_dialog.rs`, `sync_dialog.rs`: Ajustes, barra de estado, «En Folio Cloud» y los
+  diálogos de una libreta. `account_dialog.rs`: crear la cuenta y entrar.
+- Solo sincroniza la libreta abierta.
 
 ### Límites conocidos
 
@@ -236,9 +225,20 @@ estaba (cursor y sesión guardados). Sin `FOLIO_SYNC_PASSWORD` el registro dice
   añadido en ese bloque. En bloques distintos de la misma página no pasa. Arreglo pendiente: aplicar los cambios remotos
   dentro del editor abierto en vez de recargar la página.
 - Recargar la página quita el cursor de donde estaba (el desplazamiento se conserva).
-- Sin indicador de estado ni de conflictos en pantalla; los conflictos se guardan como en C1 y C2a.
-- La app solo publica libretas sin contraseña propia y solo entra con códigos de un servidor `--dev`.
 - macOS y Linux: «solo compila» (el código no tiene nada propio de Windows, pero no se ha probado en ellos).
+
+## Los diálogos de cuenta (C3c)
+
+`crates/app/src/cloud/account_dialog/`. Para abrirlos sin pasar por Ajustes, solo en depuración:
+
+- `FOLIO_START_CLOUD=create|signin|confirm|password|key|passkey`: abre ese diálogo al arrancar; con comas, uno detrás de
+  otro (`signin,password`). El servidor se elige con `<datos>/cloud/server.json`
+  (`{"kind":"own","base":"http://127.0.0.1:8801"}`).
+- `FOLIO_TEST_PASSKEY_PAGE=<fichero>`: la dirección de la página de la passkey se escribe ahí y no se abre ni el navegador
+  ni Windows Hello. La prueba `play_page` de `folio-cloud` (no corre sola) hace de navegador con una passkey de software:
+  misma variable, y `FOLIO_TEST_PASSKEY_PRF=no` para una que no abre las claves. Termina al crear `page.stop` al lado.
+- «Confirma tu contraseña» no sale tras crear la cuenta ni tras escribir la contraseña (vale diez minutos): entrar con la
+  passkey y añadir otra (`FOLIO_START_CLOUD=signin,passkey`).
 
 ## Para la interfaz (C3c)
 

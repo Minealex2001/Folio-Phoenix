@@ -4,7 +4,6 @@
 //! |---|---|
 //! | `GET /status` | service status (JSON) |
 //! | `GET /ws` | the device's WebSocket (`ws.rs`) |
-//! | `GET /notebooks` | the caller's notebooks with role and head (JSON) |
 //! | `GET /notebooks/{id}/batches?after=N&limit=M` | polling fallback (CBOR [`BatchPage`]) |
 //! | `PUT/GET /notebooks/{id}/snapshots/{doc_key}` | the latest sealed snapshot of a document |
 //! | `PUT/GET /blobs/{notebook}/{blob}` | sealed attachments |
@@ -117,9 +116,16 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/link/{id}/grant", post(link::grant))
         .route("/link/{id}/done", post(link::done))
         .route("/link/{id}/cancel", post(link::cancel))
+        .route("/account/info", get(acct::account_info))
+        .route("/devices", get(acct::list_devices))
         .route("/devices/{id}", delete(acct::revoke_device))
         .route("/accounts/lookup", get(acct::lookup))
-        .route("/notebooks", post(acct::create_notebook).get(list_notebooks))
+        .route("/notebooks", post(acct::create_notebook).get(acct::list_notebooks))
+        .route("/notebooks/{id}", delete(acct::delete_notebook))
+        .route("/notebooks/{id}/name", put(acct::put_name))
+        .route("/notebooks/{id}/size", get(acct::join_size))
+        .route("/notebooks/{id}/prove", post(acct::prove_start))
+        .route("/notebooks/{id}/prove/finish", post(acct::prove_finish))
         .route("/notebooks/{id}/roster", get(acct::get_roster).put(acct::put_roster))
         .route("/notebooks/{id}/keys", get(acct::member_keys))
         .route("/notebooks/{id}/slots", put(acct::put_member_slots))
@@ -158,6 +164,7 @@ async fn status(State(app): State<Arc<App>>) -> Response {
         proto_major: wire::PROTO_MAJOR,
         proto_minor: wire::PROTO_MINOR,
         dev: app.cfg.dev,
+        passkeys: app.passkeys.is_some(),
         connections: app.connections(),
         rss_bytes: memory_stats::memory_stats().map(|m| m.physical_mem as u64),
     })
@@ -167,13 +174,6 @@ async fn status(State(app): State<Arc<App>>) -> Response {
 async fn ws(State(app): State<Arc<App>>, up: WebSocketUpgrade) -> Response {
     let max = app.cfg.max_batch_bytes as usize + 64 * 1024;
     up.max_message_size(max).max_frame_size(max).on_upgrade(move |socket| crate::ws::run(app, socket))
-}
-
-async fn list_notebooks(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
-    let who = auth_ready(&app, &headers).await?;
-    let v = app.db(move |db| db.notebooks_of(who.account)).await?;
-    let out: Vec<serde_json::Value> = v.into_iter().map(|(id, role, head)| serde_json::json!({ "id": id, "role": role, "head": head })).collect();
-    Ok(axum::Json(out).into_response())
 }
 
 #[derive(Deserialize)]
@@ -217,17 +217,22 @@ async fn put_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id,
     let len = body.len() as u64;
     let res = app
         .db(move |db| {
-            let (h, nb) = match crate::check_sealed(db, &app2.cfg, &who, id, Kind::Snapshot, Some(doc_key.as_bytes()), &body, app2.cfg.max_snapshot_bytes) {
+            let (h, nb) = match crate::check_sealed(db, &who, id, Kind::Snapshot, Some(doc_key.as_bytes()), &body, app2.cfg.max_snapshot_bytes) {
                 Ok(v) => v,
                 Err(r) => return Ok(Err(r)),
             };
             if h.counter > nb.head {
                 return Ok(Err(Reject::BadHeader { detail: format!("snapshot covers up to {} but the notebook is at {}", h.counter, nb.head) }));
             }
-            if let Some((stored, _, _)) = db.snapshot(id, &doc_key)? {
+            let mut replaced = 0;
+            if let Some((stored, _, bytes)) = db.snapshot(id, &doc_key)? {
                 if h.counter < stored {
                     return Ok(Err(Reject::StaleSnapshot { stored_upto: stored }));
                 }
+                replaced = bytes;
+            }
+            if let Err(r) = crate::check_space(db, &app2.cfg, id, len.saturating_sub(replaced)) {
+                return Ok(Err(r));
             }
             let key = format!("snap/{id}/{}-{}", doc_key_hex(&doc_key), Uuid::new_v4().simple());
             app2.blobs.put(&key, &body)?;
@@ -269,11 +274,14 @@ async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blo
     let len = body.len() as u64;
     let created = app
         .db(move |db| {
-            if let Err(r) = crate::check_sealed(db, &app2.cfg, &who, id, Kind::Attachment, Some(blob.as_bytes()), &body, app2.cfg.max_blob_bytes) {
+            if let Err(r) = crate::check_sealed(db, &who, id, Kind::Attachment, Some(blob.as_bytes()), &body, app2.cfg.max_blob_bytes) {
                 return Ok(Err(r));
             }
             if db.has_blob(id, &blob)? {
                 return Ok(Ok(false));
+            }
+            if let Err(r) = crate::check_space(db, &app2.cfg, id, len) {
+                return Ok(Err(r));
             }
             app2.blobs.put(&format!("blob/{id}/{blob}"), &body)?;
             db.put_blob(id, &blob, len)?;

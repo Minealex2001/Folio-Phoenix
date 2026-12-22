@@ -4,6 +4,8 @@
 //!   network call goes through [`Cloud::run`], which runs it on a small tokio runtime made on first use:
 //!   a Folio nobody signed in never starts it, nor touches the network or the keychain.
 //! - `live.rs`: the open notebook in the engine, and other devices' changes shown in the window.
+//! - `settings_ui.rs`, `status_ui.rs`, `notebooks_dialog.rs`, `sync_dialog.rs`: Ajustes › Folio Cloud, the status
+//!   bar, «En Folio Cloud» and the dialogs of one notebook.
 //! - `notebooks.rs`: put the open notebook in the cloud, stop syncing it, bring one from the cloud.
 //!
 //! Every handle of a notebook file uses the file's own device id (kv `local.device_id`), the engine's
@@ -18,6 +20,9 @@ pub mod conflicts;
 pub mod live;
 pub mod notebooks;
 pub mod notebooks_dialog;
+pub mod settings_ui;
+pub mod status_ui;
+pub mod sync_dialog;
 pub mod ui;
 
 use std::future::Future;
@@ -139,6 +144,8 @@ pub struct Cloud {
     status: SyncStatus,
     /// Space, address and recovery key, as the server last said ([`Cloud::refresh_info`]).
     pub info: Option<AccountInfo>,
+    /// Why [`Cloud::info`] could not be read the last time (for the person).
+    pub info_failed: Option<String>,
     open: Option<OpenNotebook>,
     /// Bumped whenever the open notebook changes: an attach that ends later is undone.
     generation: u64,
@@ -165,7 +172,8 @@ impl Cloud {
     /// `data`: the data folder. Reads which account it has, if any; opens it in the background.
     pub fn new(data: PathBuf, cx: &mut Context<Self>) -> Self {
         let server = Server::load(&data);
-        let mut me = Self { data, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, open: None, generation: 0, _watch: None, _task: None };
+        notebooks::clear_unfinished(&data);
+        let mut me = Self { data, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, generation: 0, _watch: None, _task: None };
         match folio_sync::account::saved_account(&me.data) {
             Ok(Some((base, email))) => {
                 // The account says which server it is on.
@@ -219,6 +227,14 @@ impl Cloud {
         };
         let mut j = Joined(rt.spawn(f));
         cx.background_spawn(async move { (&mut j.0).await.map_err(|e| anyhow!("the task stopped: {e}"))? })
+    }
+
+    /// [`Cloud::run`] with the account; signed out it fails.
+    pub fn with_account<T: Send + 'static, F: Future<Output = Result<T>> + Send + 'static>(&mut self, f: impl FnOnce(Arc<Account>) -> F, cx: &mut Context<Self>) -> Task<Result<T>> {
+        match self.account() {
+            Some(a) => self.run(f(a), cx),
+            None => Task::ready(Err(anyhow!("no account"))),
+        }
     }
 
     // ---------------------------------------------------------------- the account
@@ -323,12 +339,20 @@ impl Cloud {
             Ok(i) => {
                 this.update(cx, |this, cx| {
                     this.info = Some(i);
+                    this.info_failed = None;
                     cx.emit(CloudEvent::Account);
                     cx.notify();
                 })
                 .ok();
             }
-            Err(e) => crate::diag::info("cloud: could not read the account's details", &[("error", crate::diag::err(&e))]),
+            Err(e) => {
+                crate::diag::info("cloud: could not read the account's details", &[("error", crate::diag::err(&e))]);
+                this.update(cx, |this, cx| {
+                    this.info_failed = Some(sync_dialog::error_text(&e));
+                    cx.notify();
+                })
+                .ok();
+            }
         })
         .detach();
     }
@@ -349,9 +373,35 @@ impl Cloud {
             e.set_online(true);
             e.nudge();
         }
-        if self.open.as_ref().is_some_and(|o| o.problem.is_some()) {
+        self.retry_open(cx);
+    }
+
+    /// Try again to give the open notebook to the engine, if it could not take it.
+    fn retry_open(&mut self, cx: &mut Context<Self>) {
+        if self.open.as_mut().is_some_and(|o| o.problem.take().is_some()) {
             self.attach_open(cx);
+            cx.emit(CloudEvent::Status);
+            cx.notify();
         }
+    }
+
+    /// Open the keys of the open notebook, which has its own password in the cloud, and start syncing it.
+    pub fn unlock_open(&mut self, unlock: notebooks::NotebookUnlock, cx: &mut Context<Self>) -> Task<Result<()>> {
+        let Some(id) = self.open.as_ref().and_then(|o| o.cloud) else { return Task::ready(Err(anyhow!("no synced notebook"))) };
+        let t = self.with_account(
+            move |a| async move {
+                let u = match &unlock {
+                    notebooks::NotebookUnlock::Password(p) => folio_sync::Unlock::Password(p.as_bytes()),
+                    notebooks::NotebookUnlock::Recovery { key, .. } => folio_sync::Unlock::Recovery(key),
+                };
+                a.access(id, Some(u)).await.map(|_| ())
+            },
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            t.await?;
+            this.update(cx, |this, cx| this.retry_open(cx))
+        })
     }
 
     fn stop_engine(&mut self) {
@@ -425,12 +475,33 @@ impl Cloud {
         crate::diag::info("cloud: notebook released", &[("in_time", ok.into())]);
     }
 
+    /// The server could not be reached when the notebook opened: the engine does not have it, so nobody else
+    /// would try again.
+    fn retry_later(&mut self, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(20)).await;
+            this.update(cx, |this, cx| {
+                if this.generation == generation {
+                    this.retry_open(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn attach_open(&mut self, cx: &mut Context<Self>) {
         let Some(db) = self.open.as_ref().map(|o| o.db.clone()) else { return };
         let (account, engine) = (self.account(), self.engine.clone());
         let generation = self.generation;
         let db2 = db.clone();
-        let t = cx.background_spawn(async move { crate::keys::open_store(&db2, live::store_opts()).and_then(|s| Ok((folio_sync::account::linked_notebook(&s)?, s))) });
+        let t = cx.background_spawn(async move { 
+            let s = crate::keys::open_store(&db2, live::store_opts())?;
+            let id = folio_sync::account::linked_notebook(&s)?;
+            notebooks::note_link(&db2, id);
+            anyhow::Ok((id, s))
+        });
         cx.spawn(async move |this, cx| {
             let (id, store) = match t.await {
                 Ok((Some(id), s)) => (id, Arc::new(Mutex::new(s))),
@@ -463,7 +534,11 @@ impl Cloud {
                 }
                 if let (Err(e), Some(o)) = (r, &mut this.open) {
                     crate::diag::warn("cloud: the open notebook could not start syncing", &[("error", crate::diag::err(&e))]);
+                    let offline = sync_dialog::is_offline(&e);
                     o.problem = Some(Arc::new(e));
+                    if offline {
+                        this.retry_later(cx);
+                    }
                 }
                 cx.emit(CloudEvent::Status);
                 cx.notify();

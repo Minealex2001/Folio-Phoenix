@@ -1,0 +1,655 @@
+//! Ajustes › Folio Cloud: the account, its devices and passkeys, its keys and the server; and
+//! «Sincronizar esta libreta», which Ajustes › Libreta y seguridad shows too.
+
+use std::time::Duration;
+
+use folio_cloud_proto::api::PasskeyInfo;
+use folio_i18n::tr;
+use folio_sync::{DeviceInfo, ServerInfo};
+use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection};
+use folio_ui::motion::{fade_in, replay_id};
+use folio_ui::prelude::*;
+use folio_ui::primitives::{Avatar, Button, Chip, ProgressBar, Switch, Tone};
+use folio_ui::surfaces::CalloutTone;
+use folio_ui::{Tokens, tokens};
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Entity, FontWeight, Render, SharedString, Subscription, Task, WeakEntity, Window, div};
+
+use super::notebooks_dialog::{Load, fold_away, tile};
+use super::status_ui::{OpenState, open_state};
+use super::sync_dialog::{Ask, error_line, error_text, is_offline};
+use super::ui::AccountFlow;
+use super::{Cloud, CloudEvent, FOLIO_SERVER, Server, Session, tidy_server};
+use crate::app::FolioApp;
+use crate::field::{FieldEvent, TextField};
+use crate::recovery_pdf::spanish_date;
+
+/// The sub-pages, under the category in the sidebar while signed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudPage {
+    Account,
+    Devices,
+    Security,
+    Server,
+}
+
+impl CloudPage {
+    pub const ALL: [CloudPage; 4] = [CloudPage::Account, CloudPage::Devices, CloudPage::Security, CloudPage::Server];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CloudPage::Account => folio_i18n::tr_static!("cloud-set-page-account"),
+            CloudPage::Devices => folio_i18n::tr_static!("cloud-set-page-devices"),
+            CloudPage::Security => folio_i18n::tr_static!("cloud-set-page-security"),
+            CloudPage::Server => folio_i18n::tr_static!("cloud-set-page-server"),
+        }
+    }
+}
+
+/// «Probar».
+enum Probe {
+    No,
+    Asking,
+    Answers(ServerInfo),
+    Failed(String),
+}
+
+/// A row that folds away after what it shows was removed.
+#[derive(Clone, PartialEq, Eq)]
+enum Gone {
+    Passkey(String),
+    Device(folio_cloud_proto::Uuid),
+}
+
+pub struct CloudSettings {
+    app: WeakEntity<FolioApp>,
+    cloud: Entity<Cloud>,
+    page: CloudPage,
+    /// «Propio» is chosen (its address may not be saved yet).
+    own: bool,
+    f_server: Entity<TextField>,
+    probe: Probe,
+    probe_task: Option<Task<()>>,
+    passkeys: Load<Vec<PasskeyInfo>>,
+    devices: Load<Vec<DeviceInfo>>,
+    notebooks: Load<usize>,
+    gone: Option<Gone>,
+    load_task: Option<Task<()>>,
+    gone_task: Option<Task<()>>,
+    _subs: Vec<Subscription>,
+}
+
+impl CloudSettings {
+    pub fn new(app: WeakEntity<FolioApp>, cloud: Entity<Cloud>, cx: &mut Context<Self>) -> Self {
+        let f_server = cx.new(|cx| TextField::plain("cset-server", "https://folio.ejemplo.org", cx).icon(IconName::Server).max_chars(300));
+        let server = cloud.read(cx).server().clone();
+        if let Server::Own(b) = &server {
+            f_server.update(cx, |f, cx| f.set_value(b, cx));
+        }
+        let subs = vec![
+            cx.subscribe(&f_server, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit => this.try_server(cx),
+                FieldEvent::Changed => {
+                    this.probe = Probe::No;
+                    this.probe_task = None;
+                    cx.notify();
+                }
+                FieldEvent::Escape => {}
+            }),
+            cx.subscribe(&cloud, |this, cloud, ev: &CloudEvent, cx| {
+                match ev {
+                    CloudEvent::Account if cloud.read(cx).account().is_none() => {
+                        this.page = CloudPage::Account;
+                        this.passkeys = Load::Waiting;
+                        this.devices = Load::Waiting;
+                        this.notebooks = Load::Waiting;
+                    }
+                    // Signing in, and publishing or deleting a notebook, end here: the counts change with them.
+                    CloudEvent::Account | CloudEvent::PasskeysChanged => this.load(cx),
+                    _ => {}
+                }
+                cx.notify();
+            }),
+        ];
+        let mut me = Self {
+            app,
+            own: server != Server::Folio,
+            cloud,
+            page: CloudPage::Account,
+            f_server,
+            probe: Probe::No,
+            probe_task: None,
+            passkeys: Load::Waiting,
+            devices: Load::Waiting,
+            notebooks: Load::Waiting,
+            gone: None,
+            load_task: None,
+            gone_task: None,
+            _subs: subs,
+        };
+        me.load(cx);
+        me
+    }
+
+    /// The sub-page on screen; `None` while signed out (there is one page).
+    pub fn page(&self, cx: &gpui::App) -> Option<CloudPage> {
+        self.cloud.read(cx).account().map(|_| self.page)
+    }
+
+    pub fn set_page(&mut self, p: CloudPage, cx: &mut Context<Self>) {
+        self.page = p;
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    /// Ask the server again for what the page shows (it is on screen again).
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.cloud.update(cx, |c, cx| c.refresh_info(cx));
+        self.load(cx);
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        if self.cloud.read(cx).account().is_none() {
+            return;
+        }
+        fn shown<T>(r: anyhow::Result<T>, old: &mut Load<T>) {
+            match r {
+                Ok(v) => *old = Load::Ready(v),
+                Err(e) => {
+                    crate::diag::info("cloud: could not read a part of the account", &[("error", crate::diag::err(&e))]);
+                    *old = Load::Failed(error_text(&e));
+                }
+            }
+        }
+        let (keys, devices, nbs) = self.cloud.update(cx, |c, cx| {
+            (
+                c.with_account(|a| async move { a.passkeys().await }, cx),
+                c.with_account(|a| async move { a.devices().await }, cx),
+                c.with_account(|a| async move { Ok(a.notebooks().await?.len()) }, cx),
+            )
+        });
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let (keys, devices, nbs) = (keys.await, devices.await, nbs.await);
+            this.update(cx, |this, cx| {
+                shown(keys, &mut this.passkeys);
+                shown(devices, &mut this.devices);
+                shown(nbs, &mut this.notebooks);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Ask something of the app, which may be on its way here: never while it is updating this view.
+    fn app(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut FolioApp, &mut Context<FolioApp>) + 'static) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            app.update(cx, f).ok();
+        });
+    }
+
+    // ---------------------------------------------------------------- the server
+
+    fn choose_server(&mut self, own: bool, cx: &mut Context<Self>) {
+        self.own = own;
+        self.probe = Probe::No;
+        self.probe_task = None;
+        if !own {
+            self.save_server(Server::Folio, cx);
+        }
+        cx.notify();
+    }
+
+    fn save_server(&mut self, s: Server, cx: &mut Context<Self>) {
+        if let Err(e) = self.cloud.update(cx, |c, cx| c.set_server(s, cx)) {
+            crate::diag::error("cloud: could not save the server", &[("error", crate::diag::err(&e))]);
+            self.probe = Probe::Failed(tr!("cloud-set-server-not-saved"));
+        }
+    }
+
+    /// «Propio» with an address that has not answered: signing in now would go to another server.
+    fn server_pending(&self, cx: &gpui::App) -> bool {
+        self.own && !matches!(self.cloud.read(cx).server(), Server::Own(b) if tidy_server(self.f_server.read(cx).value()).as_ref() == Some(b))
+    }
+
+    /// «Probar»: ask that address who it is; if it is a Folio Cloud, use it.
+    fn try_server(&mut self, cx: &mut Context<Self>) {
+        let Some(base) = tidy_server(self.f_server.read(cx).value()) else {
+            self.f_server.update(cx, |f, cx| f.fail(cx));
+            self.probe = Probe::Failed(tr!("cloud-set-server-bad"));
+            cx.notify();
+            return;
+        };
+        self.probe = Probe::Asking;
+        let b = base.clone();
+        let t = self.cloud.update(cx, |c, cx| c.run(async move { folio_sync::manage::probe_server(&b).await }, cx));
+        self.probe_task = Some(cx.spawn(async move |this, cx| {
+            let r = t.await;
+            this.update(cx, |this, cx| {
+                match r {
+                    Ok(i) => {
+                        this.probe = Probe::Answers(i);
+                        this.save_server(Server::Own(base), cx);
+                    }
+                    Err(e) => {
+                        crate::diag::info("cloud: a server did not answer", &[("error", crate::diag::err(&e))]);
+                        this.probe = Probe::Failed(if is_offline(&e) { tr!("cloud-set-server-silent") } else { error_text(&e) });
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn server_section(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let me = cx.entity();
+        let seg = Segmented::new("cset-which", vec![("Folio".into(), None), (tr!("cloud-set-server-own").into(), None)], usize::from(self.own))
+            .on_select(move |i, _, cx| me.update(cx, |this, cx| this.choose_server(i == 1, cx)));
+        let mut row = SettingsRow::new(tr!("cloud-set-page-server")).description(tr!("cloud-set-server-sub")).control(seg);
+        if self.own {
+            let asking = matches!(self.probe, Probe::Asking);
+            let said: Option<AnyElement> = match &self.probe {
+                Probe::No | Probe::Asking => None,
+                Probe::Answers(i) => Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space_1_5)
+                        .text_size(t.text_sm)
+                        .text_color(t.accent_text)
+                        .child(Icon::new(IconName::CircleCheck).size(t.icon_sm).color(t.accent_text))
+                        .child(tr!("cloud-set-server-answers", version = i.version.as_str()))
+                        .into_any_element(),
+                ),
+                Probe::Failed(e) => Some(error_line(e.clone().into(), t).into_any_element()),
+            };
+            row = row.below(fade_in(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_2)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_2)
+                            .child(div().flex_1().min_w_0().child(self.f_server.clone()))
+                            .child(Button::new("cset-probe", tr!("cloud-set-server-try")).outline().busy(asking).disabled(asking || self.f_server.read(cx).is_empty()).on_click(cx.listener(|this, _, _, cx| this.try_server(cx)))),
+                    )
+                    .children(said),
+                "cset-own",
+                t,
+            ));
+        }
+        SettingsSection::new(tr!("cloud-set-page-server")).child(SettingsGroup::new().row(row)).into_any_element()
+    }
+
+    // ---------------------------------------------------------------- pages
+
+    fn signed_out(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let wait = self.server_pending(cx);
+        let buttons = div()
+            .flex()
+            .gap(t.space_2)
+            .child(Button::new("cset-in", tr!("cloud-set-sign-in")).outline().disabled(wait).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_account(AccountFlow::SignIn, cx)))))
+            .child(Button::new("cset-new", tr!("cloud-set-create")).primary().disabled(wait).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_account(AccountFlow::Create, cx)))));
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_6)
+            .child(
+                SettingsSection::new(tr!("shell-settings-cat-cloud"))
+                    .child(div().px(t.space_1).text_color(t.text_muted).child(tr!("cloud-set-intro")))
+                    .child(SettingsGroup::new().row(SettingsRow::new(tr!("cloud-set-page-account")).description(tr!("cloud-set-no-session")).control(buttons))),
+            )
+            .child(self.server_section(t, cx))
+            .into_any_element()
+    }
+
+    /// The server ended the session: the account is still this one, its notebooks stopped syncing.
+    fn ended(&self, email: String, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let buttons = div()
+            .flex()
+            .gap(t.space_2)
+            .child(Button::new("cset-forget", tr!("cloud-set-sign-out")).ghost().on_click(cx.listener(|this, _, _, cx| this.ask_sign_out(cx))))
+            .child(Button::new("cset-again", tr!("cloud-set-sign-in")).primary().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_account(AccountFlow::SignIn, cx)))));
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_6)
+            .child(Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).text(tr!("cloud-set-ended")))
+            .child(SettingsSection::new(tr!("cloud-set-page-account")).child(SettingsGroup::new().row(SettingsRow::new(email).control(buttons))))
+            .child(self.server_fixed(t, cx))
+            .into_any_element()
+    }
+
+    fn ask_sign_out(&self, cx: &mut Context<Self>) {
+        let cloud = self.cloud.clone();
+        self.app(cx, move |a, cx| {
+            a.cloud_ask(
+                |cx| {
+                    Ask::new(IconName::LogOut, tr!("cloud-set-out-title"), tr!("cloud-set-out-sub"), tr!("cloud-set-out-title"), cx).run(move |cx| {
+                        let t = cloud.update(cx, |c, cx| c.sign_out(cx));
+                        // The keys leave this computer whatever the server says.
+                        cx.background_spawn(async move {
+                            if let Err(e) = t.await {
+                                crate::diag::info("cloud: signed out without telling the server", &[("error", crate::diag::err(&e))]);
+                            }
+                            Ok(())
+                        })
+                    })
+                },
+                cx,
+            )
+        });
+    }
+
+    fn account_page(&self, email: String, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let info = self.cloud.read(cx).info.clone();
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(t.space_3)
+            .px(t.space_4)
+            .py(t.space_3_5)
+            .child(Avatar::new(email.clone()).soft())
+            .child(div().flex_1().min_w_0().truncate().text_size(t.text_md).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(email))
+            .child(Button::new("cset-out", tr!("cloud-set-sign-out")).on_click(cx.listener(|this, _, _, cx| this.ask_sign_out(cx))));
+        let mut g = SettingsGroup::new().row(head);
+        if let Some(i) = info {
+            let size = super::sync_dialog::space_label;
+            let mut space = SettingsRow::new(tr!("cloud-set-space"));
+            space = if i.quota_bytes > 0 {
+                let f = (i.used_bytes as f64 / i.quota_bytes as f64).min(1.) as f32;
+                let tone = if f >= 0.9 { Tone::Danger } else { Tone::Accent };
+                space
+                    .description(tr!("cloud-set-space-of", used = size(i.used_bytes).as_str(), total = size(i.quota_bytes).as_str()))
+                    .below(ProgressBar::new(f).tone(tone).animated("cset-space"))
+            } else {
+                space.description(size(i.used_bytes))
+            };
+            g = g.row(space);
+        }
+        let count = match &self.notebooks {
+            Load::Waiting => tr!("common-loading"),
+            Load::Ready(n) => tr!("cloud-set-notebooks-count", count = *n as i64),
+            Load::Failed(e) => e.clone(),
+        };
+        let see = Button::new("cset-list", tr!("cloud-set-see")).outline().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_notebooks(cx))));
+        let mut col = div().flex().flex_col().gap(t.space_6).child(SettingsSection::new(tr!("cloud-set-page-account")).child(g));
+        if let Some(row) = self.sync_row(false, cx) {
+            col = col.child(SettingsSection::new(tr!("cloud-set-this-notebook")).child(SettingsGroup::new().row(row)));
+        }
+        col.child(SettingsSection::new(tr!("cloud-set-notebooks")).child(SettingsGroup::new().row(SettingsRow::new(tr!("cloud-set-list-title")).description(count).control(see))))
+            .into_any_element()
+    }
+
+    /// A row of a thing that can be removed, with its confirmation.
+    #[allow(clippy::too_many_arguments)]
+    fn thing_row(&self, id: String, icon: IconName, title: String, sub: String, here: bool, what: Option<Gone>, confirm: String, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let folding = what.is_some() && what == self.gone;
+        let remove = what.map(|what| {
+            let name = title.clone();
+            Button::new(SharedString::from(format!("cset-rm-{id}")), tr!("common-remove")).sm().on_click(cx.listener(move |this, _, _, cx| this.ask_remove(what.clone(), name.clone(), confirm.clone(), cx)))
+        });
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(t.space_3)
+            .px(t.space_4)
+            .py(t.space_3)
+            .child(tile(icon, t))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_0_5)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_2)
+                            .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(title))
+                            .children(here.then(|| Chip::new(tr!("cloud-set-this-device")).selected(true))),
+                    )
+                    .child(div().text_size(t.text_sm).text_color(t.text_muted).child(sub)),
+            )
+            .children(remove);
+        fold_away(row, folding, SharedString::from(format!("cset-fold-{id}")), t)
+    }
+
+    fn ask_remove(&self, what: Gone, name: String, sub: String, cx: &mut Context<Self>) {
+        let (me, cloud) = (cx.weak_entity(), self.cloud.clone());
+        self.app(cx, move |a, cx| {
+            let gone = what.clone();
+            a.cloud_ask(
+                |cx| {
+                    Ask::new(IconName::Trash2, tr!("cloud-set-remove-title", name = name.as_str()), sub, tr!("common-remove"), cx)
+                        .run(move |cx| {
+                            let what = what.clone();
+                            cloud.update(cx, |c, cx| {
+                                c.with_account(
+                                    move |a| async move {
+                                        match what {
+                                            Gone::Device(id) => a.remove_device(id).await,
+                                            Gone::Passkey(id) => {
+                                                let l = a.passkeys().await?;
+                                                match l.iter().find(|p| p.credential.to_string() == id) {
+                                                    Some(p) => a.remove_passkey(&p.credential).await,
+                                                    None => Ok(()),
+                                                }
+                                            }
+                                        }
+                                    },
+                                    cx,
+                                )
+                            })
+                        })
+                        .after(move |cx| {
+                            me.update(cx, |this, cx| this.fold(gone, cx)).ok();
+                        })
+                },
+                cx,
+            )
+        });
+    }
+
+    fn fold(&mut self, what: Gone, cx: &mut Context<Self>) {
+        self.gone = Some(what.clone());
+        let hold = tokens(cx).motion_slow;
+        self.gone_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(hold + Duration::from_millis(20)).await;
+            this.update(cx, |this, cx| {
+                this.gone = None;
+                match &what {
+                    Gone::Passkey(id) => {
+                        if let Load::Ready(l) = &mut this.passkeys {
+                            l.retain(|p| p.credential.to_string() != *id);
+                        }
+                    }
+                    Gone::Device(id) => {
+                        if let Load::Ready(l) = &mut this.devices {
+                            l.retain(|d| d.id != *id);
+                        }
+                    }
+                }
+                this.load(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Loading, or why there is no list, with «Reintentar».
+    fn unread<T>(&self, l: &Load<T>, id: &'static str, cx: &mut Context<Self>) -> SettingsRow {
+        match l {
+            Load::Failed(e) => SettingsRow::new(e.clone()).control(Button::new(id, tr!("common-retry")).sm().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.load(cx)))),
+            _ => SettingsRow::new(tr!("common-loading")),
+        }
+    }
+
+    fn devices_page(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let day = |ms: i64| spanish_date(ms + crate::clock::Clock::now().offset_ms);
+        let mut keys = SettingsGroup::new();
+        match &self.passkeys {
+            Load::Ready(l) => {
+                for (i, p) in l.iter().enumerate() {
+                    let sub = match p.last_used_ms {
+                        Some(ms) => tr!("cloud-set-used", date = day(ms).as_str()),
+                        None => tr!("cloud-set-created", date = day(p.created_ms).as_str()),
+                    };
+                    let what = Some(Gone::Passkey(p.credential.to_string()));
+                    keys = keys.row(self.thing_row(format!("pk{i}"), IconName::KeyRound, p.label.clone(), sub, false, what, tr!("cloud-set-remove-passkey-sub"), t, cx));
+                }
+                keys = keys.row(
+                    SettingsRow::new(if l.is_empty() { tr!("cloud-set-no-passkeys") } else { tr!("cloud-set-another-passkey") })
+                        .control(Button::new("cset-pk-add", tr!("cloud-set-add-passkey")).outline().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.cloud_add_passkey(cx))))),
+                );
+            }
+            l => keys = keys.row(self.unread(l, "cset-pk-retry", cx)),
+        }
+        let mut devs = SettingsGroup::new();
+        match &self.devices {
+            Load::Ready(l) => {
+                for (i, d) in l.iter().enumerate() {
+                    let sub = match d.last_seen_ms {
+                        Some(ms) if !d.this_device => tr!("cloud-set-seen", date = day(ms).as_str()),
+                        _ => tr!("cloud-set-added", date = day(d.added_ms).as_str()),
+                    };
+                    let what = (!d.this_device).then_some(Gone::Device(d.id));
+                    devs = devs.row(self.thing_row(format!("dev{i}"), device_icon(&d.label), d.label.clone(), sub, d.this_device, what, tr!("cloud-set-remove-device-sub"), t, cx));
+                }
+            }
+            l => devs = devs.row(self.unread(l, "cset-dev-retry", cx)),
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_6)
+            .child(SettingsSection::new("Passkeys").child(keys))
+            .child(SettingsSection::new(tr!("cloud-set-page-devices")).child(devs))
+            .into_any_element()
+    }
+
+    fn security_page(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let key = self.cloud.read(cx).info.as_ref().map(|i| i.recovery_ms);
+        let (desc, button) = match key {
+            Some(Some(ms)) => (tr!("cloud-set-key-created", date = spanish_date(ms + crate::clock::Clock::now().offset_ms).as_str()), tr!("cloud-set-key-new")),
+            Some(None) => (tr!("cloud-set-key-none"), tr!("cloud-set-key-make")),
+            None => (self.cloud.read(cx).info_failed.clone().unwrap_or_else(|| tr!("common-loading")), tr!("cloud-set-key-new")),
+        };
+        SettingsSection::new(tr!("cloud-set-page-security"))
+            .child(
+                SettingsGroup::new()
+                    .row(
+                        SettingsRow::new(tr!("cloud-set-password"))
+                            .description(tr!("cloud-set-password-sub"))
+                            .control(Button::new("cset-pw", tr!("cloud-set-change")).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.cloud_change_password(cx))))),
+                    )
+                    .row(
+                        SettingsRow::new(tr!("cloud-set-recovery-key"))
+                            .description(desc)
+                            .control(Button::new("cset-key", button).disabled(key.is_none()).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.cloud_new_recovery_key(cx))))),
+                    ),
+            )
+            .map(|s| div().flex().flex_col().gap(t.space_6).child(s))
+            .into_any_element()
+    }
+
+    /// Which server, while there is a session: it cannot change.
+    fn server_fixed(&self, _t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let c = self.cloud.read(cx);
+        let title = match c.server() {
+            Server::Folio => format!("Folio · {}", FOLIO_SERVER.trim_start_matches("https://")),
+            Server::Own(b) => b.trim_start_matches("https://").to_string(),
+        };
+        let state = match (c.session(), &c.status().state) {
+            (Session::In(_), folio_sync::SyncState::Offline { .. }) => tr!("cloud-set-st-offline"),
+            (Session::In(_), folio_sync::SyncState::Connecting) => tr!("cloud-set-server-connecting"),
+            (Session::In(_), _) => tr!("cloud-set-server-connected"),
+            _ => tr!("cloud-set-no-session"),
+        };
+        SettingsSection::new(tr!("cloud-set-page-server"))
+            .child(SettingsGroup::new().row(SettingsRow::new(title).description(state)).row(SettingsRow::new(tr!("cloud-set-server-change")).description(tr!("cloud-set-server-change-sub"))))
+            .into_any_element()
+    }
+
+    /// «Sincronizar esta libreta». `chip`: with «Solo esta libreta» (in Libreta y seguridad). `None`: no
+    /// notebook open.
+    fn sync_row(&self, chip: bool, cx: &mut Context<Self>) -> Option<SettingsRow> {
+        let c = self.cloud.read(cx);
+        let open = c.open_notebook()?;
+        let mut row = SettingsRow::new(tr!("cloud-set-sync-row"));
+        if chip {
+            row = row.badge(crate::notebook_prefs::chip());
+        }
+        if c.account().is_none() {
+            return Some(match c.session() {
+                Session::Opening { .. } => row.description(tr!("common-loading")).control(Switch::new("cset-sync", open.cloud.is_some()).disabled(true)),
+                _ => row
+                    .description(if open.cloud.is_some() { tr!("cloud-set-sync-stopped") } else { tr!("cloud-set-no-session") })
+                    .control(Button::new("cset-sync-in", tr!("cloud-set-sign-in")).outline().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_account(AccountFlow::SignIn, cx))))),
+            });
+        }
+        let state = open_state(c);
+        let line = state.as_ref().map_or_else(|| tr!("cloud-set-sync-off"), OpenState::line);
+        let me = cx.entity();
+        let sw = Switch::new("cset-sync", state.is_some()).on_change(move |on, _, cx| me.update(cx, |this, cx| this.app(cx, move |a, cx| a.cloud_sync_toggle(on, cx))));
+        let unlock = matches!(state, Some(OpenState::NeedsPassword))
+            .then(|| Button::new("cset-unlock", tr!("cloud-set-open-go")).sm().icon(IconName::Lock).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.cloud_unlock_open(cx)))));
+        Some(row.description(line).control(div().flex().items_center().gap_2().children(unlock).child(sw)))
+    }
+
+    /// The section of Ajustes › Libreta y seguridad.
+    pub fn notebook_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let row = self.sync_row(true, cx)?;
+        Some(SettingsSection::new(tr!("shell-settings-cat-cloud")).child(SettingsGroup::new().row(row)).into_any_element())
+    }
+}
+
+/// The label is what the device called itself («Folio en PC-ANA», «iPhone»).
+fn device_icon(label: &str) -> IconName {
+    let l = label.to_lowercase();
+    if ["iphone", "android", "pixel", "galaxy"].iter().any(|w| l.contains(w)) { IconName::Smartphone } else { IconName::Laptop }
+}
+
+impl Render for CloudSettings {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let session = self.cloud.read(cx).session().clone();
+        let (key, body) = match session {
+            Session::None => (0, self.signed_out(&t, cx)),
+            Session::Ended { email } => (1, self.ended(email, &t, cx)),
+            Session::Opening { email } => {
+                (2, SettingsSection::new(tr!("cloud-set-page-account")).child(SettingsGroup::new().row(SettingsRow::new(email).description(tr!("common-loading")))).into_any_element())
+            }
+            Session::In(a) => {
+                let body = match self.page {
+                    CloudPage::Account => self.account_page(a.email.clone(), &t, cx),
+                    CloudPage::Devices => self.devices_page(&t, cx),
+                    CloudPage::Security => self.security_page(&t, cx),
+                    CloudPage::Server => self.server_fixed(&t, cx),
+                };
+                (3 + self.page as usize, body)
+            }
+        };
+        // Signing in or out changes the page under the same category: it fades in like the others.
+        fade_in(div().w_full().child(body), replay_id("cset-pane", key), &t).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phones_have_their_icon() {
+        assert_eq!(device_icon("iPhone de Ana"), IconName::Smartphone);
+        assert_eq!(device_icon("Folio en PC"), IconName::Laptop);
+    }
+}

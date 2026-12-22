@@ -15,9 +15,17 @@
 //! | `GET /account/keys` | – | [`AccountKeys`] |
 //! | `PUT /account/slots` | [`PutSlots`] | – |
 //! | `PUT /account/devices` | [`PutDeviceList`] | – |
-//! | `DELETE /devices/{id}` | – | – |
+//! | `GET /account/info` | – | [`AccountSpace`] |
+//! | `GET /devices` | – | [`Devices`] |
+//! | `DELETE /devices/{id}` | – | [`DeviceRevoked`] |
 //! | `GET /accounts/lookup?email=` | – | [`AccountCard`] |
 //! | `POST /notebooks` | [`CreateNotebook`] | – |
+//! | `GET /notebooks` | – | [`Notebooks`] |
+//! | `DELETE /notebooks/{id}` | – | – |
+//! | `GET /notebooks/{id}/size` | – | [`JoinSize`] |
+//! | `PUT /notebooks/{id}/name` | [`PutName`] | – |
+//! | `POST /notebooks/{id}/prove` | – | [`MemberChallenge`] |
+//! | `POST /notebooks/{id}/prove/finish` | [`MemberProof`] | – |
 //! | `GET /notebooks/{id}/roster` | – | [`RosterBundle`] |
 //! | `PUT /notebooks/{id}/roster` | [`PutRoster`] | – |
 //! | `GET /notebooks/{id}/keys` | – | [`MemberKeys`] |
@@ -106,6 +114,10 @@ pub struct OpaqueReply {
     pub login: Option<Uuid>,
     #[serde(with = "serde_bytes")]
     pub message: Vec<u8>,
+    /// Login only: tries left if this one is wrong (0: the password locks for a while). The client is
+    /// the one that finds the password wrong, so it is told here.
+    #[serde(default)]
+    pub tries_left: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +126,10 @@ pub struct OpaqueFinish {
     pub login: Option<Uuid>,
     #[serde(with = "serde_bytes")]
     pub message: Vec<u8>,
+    /// Registering over an existing password only: the new slot, stored together with the new record, so
+    /// there is never a password whose slot it does not open.
+    #[serde(default)]
+    pub slot: Option<Slot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +251,88 @@ pub struct MemberKeys {
     pub own_password: bool,
     pub envelopes: Vec<EnvelopeOut>,
     pub slots: Vec<Slot>,
+}
+
+// ------------------------------------------------------------------ the account's space, devices and notebooks
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSpace {
+    pub email: String,
+    /// What the notebooks it owns take, as stored (sealed).
+    pub used_bytes: u64,
+    pub quota_bytes: u64,
+    /// When the recovery key's slot was put.
+    pub recovery_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceRow {
+    pub id: Uuid,
+    pub label: String,
+    pub added_ms: i64,
+    pub last_seen_ms: Option<i64>,
+    pub revoked: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Devices {
+    pub devices: Vec<DeviceRow>,
+}
+
+/// The device can do nothing more here. Answered again for one revoked before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceRevoked {
+    /// The highest counter stored from it, for [`crate::account::RemovedDevice`].
+    pub last_counter: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotebookRow {
+    pub id: Uuid,
+    pub role: crate::wire::Role,
+    pub own_password: bool,
+    pub bytes: u64,
+    /// The last batch stored (its creation, if none).
+    pub changed_ms: i64,
+    pub head: u64,
+    /// This account's name for it (`names.rs`).
+    #[serde(with = "serde_bytes")]
+    pub name: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notebooks {
+    pub notebooks: Vec<NotebookRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutName {
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
+}
+
+/// What joining a notebook downloads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinSize {
+    pub snapshot_bytes: u64,
+    /// The batches the snapshot does not cover.
+    pub batch_bytes: u64,
+}
+
+/// Prove the member key of an own-password notebook (to replace the password it is kept under): a random
+/// value sealed to its public half, which the roster lists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberChallenge {
+    pub challenge: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberProof {
+    pub challenge: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub value: Vec<u8>,
 }
 
 // ------------------------------------------------------------------ passkeys

@@ -1,0 +1,133 @@
+# Folio Cloud: Ajustes › Folio Cloud, «Sincronizar esta libreta», la barra de estado y «En Folio Cloud».
+# (Crear la cuenta y entrar: otro fichero.)
+
+cloud-set-intro = Tus libretas en todos tus equipos, cifradas de extremo a extremo.
+cloud-set-page-account = Cuenta
+cloud-set-page-devices = Dispositivos
+cloud-set-page-security = Seguridad
+cloud-set-page-server = Servidor
+cloud-set-no-session = Sin sesión.
+cloud-set-sign-in = Entrar…
+cloud-set-create = Crear cuenta…
+cloud-set-sign-out = Cerrar sesión…
+cloud-set-ended = La sesión de este equipo ha terminado. Entra otra vez para seguir sincronizando.
+
+cloud-set-out-title = Cerrar sesión
+cloud-set-out-sub = Se quitan las claves de este equipo. Tus libretas siguen aquí.
+
+cloud-set-space = Espacio
+cloud-set-space-of = { $used } de { $total }
+cloud-set-this-notebook = Esta libreta
+cloud-set-notebooks = Libretas
+cloud-set-notebooks-count = { $count ->
+    [0] Ninguna libreta en tu cuenta
+    [one] 1 libreta en tu cuenta
+   *[other] { $count } libretas en tu cuenta
+}
+cloud-set-see = Ver…
+
+cloud-set-this-device = Este equipo
+cloud-set-no-passkeys = No tienes ninguna passkey.
+cloud-set-another-passkey = Otra passkey
+cloud-set-add-passkey = Añadir…
+cloud-set-used = Usada el { $date }
+cloud-set-created = Creada el { $date }
+cloud-set-seen = Visto el { $date }
+cloud-set-added = Añadido el { $date }
+cloud-set-remove-title = ¿Quitar «{ $name }»?
+cloud-set-remove-passkey-sub = Ya no servirá para entrar.
+cloud-set-remove-device-sub = Dejará de sincronizar y tendrá que volver a entrar.
+
+cloud-set-password = Contraseña de cifrado
+cloud-set-password-sub = Abre tus claves en un equipo nuevo.
+cloud-set-change = Cambiar…
+cloud-set-recovery-key = Clave de recuperación
+cloud-set-key-created = Creada el { $date }. Si generas otra, esta deja de valer.
+cloud-set-key-none = No tienes ninguna.
+cloud-set-key-new = Generar una nueva…
+cloud-set-key-make = Crear…
+
+cloud-set-server-sub = Dónde se guardan tus libretas cifradas.
+cloud-set-server-own = Propio
+cloud-set-server-try = Probar
+cloud-set-server-answers = Responde · Folio Cloud { $version }
+cloud-set-server-silent = No responde. Revisa la dirección.
+cloud-set-server-other = Ahí no hay un servidor de Folio Cloud.
+cloud-set-server-bad = Esa dirección no vale. Tiene que empezar por https://.
+cloud-set-server-not-saved = No se pudo guardar.
+cloud-set-server-connected = Conectado
+cloud-set-server-connecting = Conectando…
+cloud-set-server-change = Cambiar de servidor
+cloud-set-server-change-sub = Cierra sesión primero.
+
+cloud-set-sync-row = Sincronizar esta libreta
+cloud-set-sync-off = Solo en este equipo.
+cloud-set-sync-stopped = Parada: no hay sesión.
+cloud-set-wait-meeting = Espera a que termine la reunión.
+cloud-set-unlink-title = ¿Dejar de sincronizar?
+cloud-set-unlink-sub = La libreta se queda en este equipo y en Folio Cloud, como esté ahora.
+cloud-set-unlink-gone = La libreta se queda en este equipo.
+cloud-set-unlink-go = Dejar de sincronizar
+cloud-set-publish-sub = Escribe su contraseña. También la protegerá en Folio Cloud.
+cloud-set-publish-go = Sincronizar
+cloud-set-publish-working = Subiendo la libreta…
+cloud-set-publish-failed = No se pudo subir
+cloud-set-key-title = Clave de recuperación
+cloud-set-key-sub = Abre esta libreta en Folio Cloud si olvidas su contraseña. No se vuelve a mostrar.
+cloud-set-key-sheet = { $name } (Folio Cloud)
+cloud-set-password-not-changed = En Folio Cloud la libreta sigue con la contraseña anterior.
+
+cloud-set-st-synced = Sincronizado
+cloud-set-st-working = Sincronizando…
+cloud-set-st-offline = Sin conexión
+cloud-set-st-error = Error al sincronizar
+cloud-set-st-password = Falta la contraseña
+cloud-set-st-ended = Sesión terminada
+cloud-set-st-conflicts = { $count ->
+    [one] 1 conflicto
+   *[other] { $count } conflictos
+}
+cloud-set-pop-synced = Todo sincronizado
+cloud-set-pop-conflicts = Hay conflictos
+cloud-set-pop-conflict-list = Conflictos
+cloud-set-pop-now = Sincronizar ahora
+cloud-set-nb-synced = Al día
+cloud-set-nb-uploading = { $count ->
+    [one] Subiendo 1 cambio
+   *[other] Subiendo { $count } cambios
+}
+cloud-set-nb-on-open = Al abrirla
+
+cloud-set-list-menu = En Folio Cloud…
+cloud-set-list-title = En Folio Cloud
+cloud-set-list-empty = Aún no hay libretas
+cloud-set-list-empty-sub = Activa «Sincronizar esta libreta» en Ajustes › Libreta y seguridad.
+cloud-set-list-here = En este equipo
+cloud-set-list-shared = Compartida contigo
+cloud-set-list-unnamed = Libreta sin nombre
+cloud-set-list-delete = Borrar de Folio Cloud
+cloud-set-list-added = «{ $name }» ya está en este equipo.
+cloud-set-list-add-failed = No se pudo añadir «{ $name }». { $error }
+cloud-set-open-title = Abrir «{ $name }»
+cloud-set-open-sub = Esta libreta tiene su propia contraseña.
+cloud-set-open-go = Desbloquear
+cloud-set-open-by-key = Usar clave de recuperación
+cloud-set-open-by-password = Volver a la contraseña
+cloud-set-open-new-password = Contraseña nueva en este equipo
+cloud-set-delete-title = ¿Borrar «{ $name }» de Folio Cloud?
+cloud-set-delete-sub = No se puede deshacer. Las copias de tus equipos se quedan, sin sincronizar.
+cloud-set-delete-go = Borrar
+
+cloud-set-err-offline = No hay conexión con el servidor.
+cloud-set-err-quota = No queda espacio en tu cuenta.
+cloud-set-err-member = Ya no puedes cambiar esta libreta.
+cloud-set-err-gone = Ya no está en Folio Cloud.
+cloud-set-err-large = Hay un cambio demasiado grande para subirlo.
+cloud-set-err-key = Esa no es la clave de recuperación.
+cloud-set-err-needs-password = Hace falta la contraseña de la libreta.
+cloud-set-err-wait = { $minutes ->
+    [one] Demasiados intentos. Espera 1 minuto.
+   *[other] Demasiados intentos. Espera { $minutes } minutos.
+}
+cloud-set-err-sync = No se pudo sincronizar
+cloud-set-err-other = Algo ha fallado. Prueba otra vez.

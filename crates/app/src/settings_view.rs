@@ -69,6 +69,7 @@ enum Cat {
     Editor,
     Security,
     Backups,
+    Cloud,
     Quill,
     Meetings,
     Integrations,
@@ -76,12 +77,13 @@ enum Cat {
     About,
 }
 
-const CATS: [(Cat, IconName); 10] = [
+const CATS: [(Cat, IconName); 11] = [
     (Cat::General, IconName::SlidersHorizontal),
     (Cat::Appearance, IconName::Sun),
     (Cat::Editor, IconName::Type),
     (Cat::Security, IconName::ShieldCheck),
     (Cat::Backups, IconName::Cloud),
+    (Cat::Cloud, IconName::CloudCheck),
     (Cat::Quill, IconName::Quill),
     (Cat::Meetings, IconName::Video),
     (Cat::Integrations, IconName::Link),
@@ -97,6 +99,7 @@ impl Cat {
             Cat::Editor => "editor",
             Cat::Security => "security",
             Cat::Backups => "backups",
+            Cat::Cloud => "cloud",
             Cat::Quill => "quill",
             Cat::Meetings => "meetings",
             Cat::Integrations => "integrations",
@@ -113,6 +116,7 @@ impl Cat {
             Cat::Editor => folio_i18n::tr_static!("shell-settings-cat-editor"),
             Cat::Security => folio_i18n::tr_static!("shell-settings-cat-security"),
             Cat::Backups => folio_i18n::tr_static!("shell-settings-cat-backups"),
+            Cat::Cloud => folio_i18n::tr_static!("shell-settings-cat-cloud"),
             Cat::Quill => folio_i18n::tr_static!("shell-settings-cat-quill"),
             Cat::Meetings => folio_i18n::tr_static!("shell-settings-cat-meetings"),
             Cat::Integrations => folio_i18n::tr_static!("shell-settings-cat-integrations"),
@@ -186,6 +190,8 @@ pub struct SettingsView {
     /// «Integraciones» of the open notebook (the app owns it; see `integrations_view.rs`).
     pub(crate) integ: Option<Entity<crate::integrations_view::IntegrationsView>>,
     integ_sub: Option<Subscription>,
+    /// «Folio Cloud», and «Sincronizar esta libreta» (see `cloud/settings_ui.rs`).
+    cloud: Option<(Entity<crate::cloud::settings_ui::CloudSettings>, Subscription)>,
     /// Ajustes › Reuniones › Grabación: the open device dropdown (see `meeting_settings.rs`).
     pub(crate) dev_menu: crate::meeting_settings::DeviceMenu,
 }
@@ -237,6 +243,7 @@ impl SettingsView {
             crash_note: Default::default(),
             integ: None,
             integ_sub: None,
+            cloud: None,
             dev_menu: Default::default(),
         };
         let hold = tokens(cx).motion_base;
@@ -272,6 +279,18 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// «Folio Cloud» (the app makes it: its rows ask the app for dialogs).
+    pub(crate) fn set_cloud(&mut self, v: Entity<crate::cloud::settings_ui::CloudSettings>, cx: &mut Context<Self>) {
+        // Its sub-pages are in this sidebar, and a row of it in «Libreta y seguridad».
+        let sub = cx.observe(&v, |_, _, cx| cx.notify());
+        self.cloud = Some((v, sub));
+    }
+
+    /// Show «Folio Cloud» (from the status bar).
+    pub(crate) fn open_cloud(&mut self, cx: &mut Context<Self>) {
+        self.select(Cat::Cloud, cx);
+    }
+
     /// Show «Copias de seguridad» (from the status bar after a failed backup).
     pub fn open_backups(&mut self, cx: &mut Context<Self>) {
         self.select(Cat::Backups, cx);
@@ -291,8 +310,50 @@ impl SettingsView {
             self.cat = c;
             self.about.sub = false;
             self.cat_epoch += 1;
+            if let (Cat::Cloud, Some((v, _))) = (c, &self.cloud) {
+                v.update(cx, |v, cx| v.refresh(cx));
+            }
             cx.notify();
         }
+    }
+
+    /// The sub-pages of «Folio Cloud» under it in the sidebar while signed in (same look as `quill_subnav`).
+    fn cloud_subnav(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use gpui::AnimationExt as _;
+        let current = self.cloud.as_ref()?.0.read(cx).page(cx)?;
+        let mut col = div().flex().flex_col().gap(t.space_0_5).ml(t.space_5).pl(t.space_2).border_l_1().border_color(t.border_subtle);
+        for (i, page) in crate::cloud::settings_ui::CloudPage::ALL.into_iter().enumerate() {
+            let on = page == current;
+            col = col.child(
+                div()
+                    .id(SharedString::from(format!("set-cloud-sub-{i}")))
+                    .flex()
+                    .items_center()
+                    .h(t.control_md)
+                    .px(t.space_2_5)
+                    .rounded(t.radius_md)
+                    .cursor_pointer()
+                    .text_size(t.text_sm)
+                    .bg(if on { t.surface_hover } else { gpui::transparent_black() })
+                    .text_color(if on { t.text_strong } else { t.text_muted })
+                    .when(on, |d| d.font_weight(FontWeight::MEDIUM))
+                    .hover(|s| if on { s } else { s.bg(t.surface_hover).text_color(t.text) })
+                    .child(page.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let Some((v, _)) = this.cloud.as_ref().filter(|_| !on) else { return };
+                        v.update(cx, |v, cx| v.set_page(page, cx));
+                        this.cat_epoch += 1;
+                        cx.notify();
+                    })),
+            );
+        }
+        if t.reduce_motion {
+            return Some(col.into_any_element());
+        }
+        Some(
+            // (not replayed when only the page changes)
+            col.with_animation("set-cloud-sub", folio_ui::motion::anim(t, t.motion_base, t.ease_out), |d, v| d.opacity(v).mt(px(-6. * (1. - v)))).into_any_element(),
+        )
     }
 
     /// The sub-pages of «Quill e IA» under it in the sidebar: indented, with a guide line, sliding in.
@@ -624,6 +685,7 @@ impl SettingsView {
                 .into_any_element();
         }
         let quick = Self::quick_row(&nb, cx);
+        let cloud = self.cloud.as_ref().and_then(|(v, _)| v.update(cx, |v, cx| v.notebook_section(cx)));
         let dialog = |kind: DialogKind| {
             Self::bind(cx, move |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::Dialog(kind)))
         };
@@ -706,6 +768,8 @@ impl SettingsView {
             col = col.child(SettingsSection::new(folio_i18n::tr_static!("shell-settings-recovery")).child(SettingsGroup::new().row(rec)));
         }
 
+        col = col.children(cloud);
+
         let remote = Switch::new("set-remote", s.remote_images)
             .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.remote_images = v, cx)));
         col = col.child(
@@ -739,6 +803,10 @@ impl SettingsView {
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
+            Cat::Cloud => match &self.cloud {
+                Some((v, _)) => v.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
             Cat::Meetings => SettingsSection::new(crate::meeting_settings::settings_page(cx).label()).child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), &self.dev_menu, cx)).into_any_element(),
             // Each sub-page of «Quill e IA» on its own (the sidebar lists them under it).
             Cat::Quill => {
@@ -804,6 +872,9 @@ impl Render for SettingsView {
             // «Quill e IA» opens its sub-pages under it, indented, only while it is selected.
             if c == Cat::Quill && on {
                 list = list.child(self.quill_subnav(&t, cx));
+            }
+            if c == Cat::Cloud && on {
+                list = list.children(self.cloud_subnav(&t, cx));
             }
             if c == Cat::Meetings && on {
                 list = list.child(self.meetings_subnav(&t, cx));
@@ -939,6 +1010,9 @@ mod tests {
         assert!(filter_categories("zzz").is_empty());
         let hits = filter_categories("icloud");
         assert_eq!(hits.iter().map(|&i| CATS[i].0).collect::<Vec<_>>(), [Cat::Integrations]);
+        for q in ["Folio Cloud", "sincronizar", "passkey"] {
+            assert_eq!(filter_categories(q).iter().map(|&i| CATS[i].0).collect::<Vec<_>>(), [Cat::Cloud], "{q}");
+        }
         let hits = filter_categories("nightly");
         assert_eq!(hits.iter().map(|&i| CATS[i].0).collect::<Vec<_>>(), [Cat::About]);
     }

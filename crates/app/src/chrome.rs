@@ -725,6 +725,9 @@ impl FolioApp {
             }
         };
         let mut bar = StatusBar::new().left(save);
+        if let Some(item) = self.cloud_status_item(t, cx) {
+            bar = bar.left(item);
+        }
         let mut dev: Vec<String> = Vec::new();
         if crate::trace::enabled() && matches!(page.state, PageState::Ready) {
             dev.push(format!("{} bloques", page.block_count()));
@@ -902,6 +905,12 @@ impl FolioApp {
                         this.show_onboarding(false, cx);
                     },
                 )));
+                if self.cloud.read(cx).account().is_some() {
+                    menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("cloud-set-list-menu")).icon(IconName::Cloud).on_click(cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.open_cloud_notebooks(cx);
+                    })));
+                }
                 menu = menu
                     .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-restore-from-a-file")).icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
                         this.close_menu(cx);

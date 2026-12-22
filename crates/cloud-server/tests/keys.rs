@@ -103,7 +103,7 @@ async fn a_notebook_with_its_own_password_opens_on_another_device() {
     assert_eq!(e.downcast_ref::<AccountError>(), Some(&AccountError::NeedsNotebookPassword));
     let wrong = new_password("wrong");
     let e = a2.acct.join(nb, Some(Unlock::Password(wrong.as_bytes())), &a2.store_path(), a2.opts()).await.err().unwrap();
-    assert_eq!(e.downcast_ref::<AccountError>(), Some(&AccountError::WrongPassword));
+    assert_eq!(e.downcast_ref::<AccountError>(), Some(&AccountError::WrongPassword { left: Some(9) }));
     a2.join_with(nb, Some(Unlock::Password(nb_password.as_bytes()))).await;
     assert!(has_block(&a2, &page, "x"));
 

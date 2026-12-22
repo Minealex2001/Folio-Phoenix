@@ -64,6 +64,32 @@ impl Server {
     }
 }
 
+impl Server {
+    /// Stop it, as if the network went.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Start it again on the same port with the same data.
+    pub fn restart(&mut self) {
+        self.kill();
+        let addr = self.base.trim_start_matches("http://").to_string();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_folio-cloud"))
+            .args(["--dev", "--listen", &addr, "--data-dir"])
+            .arg(self.dir.path())
+            .args(["--codes-per-email", "1000", "--codes-per-ip", "100000"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("folio-cloud starts again");
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert!(lines.any(|l| l.unwrap().starts_with("listening on ")));
+        std::thread::spawn(move || for _ in lines {});
+        self.child = child;
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         if std::thread::panicking() {
@@ -87,6 +113,7 @@ pub fn fast_cfg(account: Uuid, session: &str) -> EngineConfig {
     c.backoff_min = Duration::from_millis(50);
     c.backoff_max = Duration::from_millis(400);
     c.maintenance_every = Duration::from_millis(150);
+    c.retry_refused = Duration::from_millis(300);
     c
 }
 

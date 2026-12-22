@@ -106,6 +106,25 @@ pub fn open_envelope(sealed: &[u8], pair: &X25519Pair, notebook: Uuid, epoch: u3
     Ok(nk)
 }
 
+const MEMBER_PROOF_INFO: &[u8] = b"folio-cloud/member-proof/v1";
+
+fn proof_aad(notebook: Uuid, account: Uuid, public: &[u8; 32]) -> Vec<u8> {
+    [notebook.as_bytes().as_slice(), account.as_bytes(), public].concat()
+}
+
+/// A random value only the holder of the member key can read (`api::MemberChallenge`). Its own HPKE info:
+/// an envelope passed off as a challenge does not open.
+pub fn seal_member_challenge(notebook: Uuid, account: Uuid, public: &[u8; 32], value: &[u8; 32]) -> Result<Vec<u8>, KeyError> {
+    crypto::hpke_seal(public, MEMBER_PROOF_INFO, &proof_aad(notebook, account, public), value)
+}
+
+pub fn open_member_challenge(sealed: &[u8], pair: &X25519Pair, notebook: Uuid, account: Uuid) -> Result<Vec<u8>, KeyError> {
+    if sealed.len() != ENVELOPE_LEN {
+        return Err(KeyError::Malformed);
+    }
+    Ok(crypto::hpke_open(pair, MEMBER_PROOF_INFO, &proof_aad(notebook, account, &pair.public()), sealed)?.to_vec())
+}
+
 /// One epoch of the notebook.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EpochInfo {

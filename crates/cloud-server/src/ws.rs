@@ -33,6 +33,10 @@ async fn send(sink: &mut Sink, msg: &ServerMsg) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn unauthorized() -> ServerMsg {
+    ServerMsg::Error { code: ErrorCode::Unauthorized, message: "unknown session or device".into() }
+}
+
 struct Conn {
     app: Arc<App>,
     who: Authed,
@@ -69,20 +73,29 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
                 return Ok(());
             }
         };
-        let who = match app.db(move |db| db.session(&session)).await? {
+        let s2 = session.clone();
+        let who = match app.db(move |db| db.session(&s2)).await? {
             Some(w) if w.device == device => w,
             _ => {
-                send(&mut sink, &ServerMsg::Error { code: ErrorCode::Unauthorized, message: "unknown session or device".into() }).await?;
+                send(&mut sink, &unauthorized()).await?;
                 return Ok(());
             }
         };
+        let c = conn.insert(Conn { app: app.clone(), who: who.clone(), id: app.hub.conn_id(), tx: ConnTx { tx: tx.clone(), overflow: overflow.clone() }, subs: HashMap::new() });
+        app.hub.join_device(who.device, c.id, c.tx.clone());
+        let (d2, acc) = (app.cfg.quota_bytes, who.account);
+        // Checked again now that a removal would reach this connection.
+        let (still, quota) = app.db(move |db| Ok((db.session(&session)?.is_some(), db.quota_of(acc, d2)?))).await?;
+        if !still {
+            send(&mut sink, &unauthorized()).await?;
+            return Ok(());
+        }
         send(
             &mut sink,
-            &ServerMsg::Welcome { minor: wire::PROTO_MINOR, account: who.account, server_time_ms: crate::db::now_ms(), limits: app.cfg.limits() },
+            &ServerMsg::Welcome { minor: wire::PROTO_MINOR, account: who.account, server_time_ms: crate::db::now_ms(), limits: app.cfg.limits(quota) },
         )
         .await?;
         folio_log::debug("cloud: device connected", &[("device", folio_log::text(who.device.to_string())), ("subs", subs.len().into())]);
-        let c = conn.insert(Conn { app: app.clone(), who, id: app.hub.conn_id(), tx: ConnTx { tx: tx.clone(), overflow: overflow.clone() }, subs: HashMap::new() });
         if minor >= wire::MINOR_ACCOUNT {
             // Registered first, then the requests already open: one may come twice, none is missed.
             app.hub.join_account(c.who.account, c.id, c.tx.clone());
@@ -109,6 +122,7 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
                     }
                 },
                 f = rx.recv() => match f {
+                    Some(Fwd::DeviceRevoked) => return send(&mut sink, &unauthorized()).await,
                     Some(f) => c.forward(&mut sink, f).await?,
                     None => return Ok(()),
                 },
@@ -123,6 +137,7 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
     }
     if let Some(c) = conn {
         app.hub.leave_account(c.who.account, c.id);
+        app.hub.leave_device(c.who.device, c.id);
         app.hub.leave(c.id, c.subs.keys().copied().collect::<Vec<_>>());
     }
     let _ = sink.close().await;
@@ -203,6 +218,13 @@ impl Conn {
             }
             Fwd::MemberChanged { notebook } => send(sink, &ServerMsg::MemberChanged { notebook }).await?,
             Fwd::KeysChanged { notebook, epoch } => send(sink, &ServerMsg::KeysChanged { notebook, epoch }).await?,
+            Fwd::Deleted { notebook } => {
+                self.app.hub.leave(self.id, [notebook]);
+                if self.subs.remove(&notebook).is_some() {
+                    send(sink, &ServerMsg::SubscribeRefused { notebook, reason: Reject::UnknownNotebook }).await?;
+                }
+            }
+            Fwd::DeviceRevoked => {}
             // The device that asks is not asked to help itself.
             Fwd::Account(m) => match &*m {
                 ServerMsg::LinkRequested(r) if r.device == self.who.device => {}
@@ -228,6 +250,12 @@ impl Conn {
         match msg {
             ClientMsg::Push { notebook, batch } => self.push(sink, notebook, batch).await?,
             ClientMsg::Subscribe { subs } => self.subscribe(sink, subs).await?,
+            ClientMsg::Unsubscribe { notebooks } => {
+                self.app.hub.leave(self.id, notebooks.iter().copied());
+                notebooks.iter().for_each(|nb| {
+                    self.subs.remove(nb);
+                });
+            }
             ClientMsg::Ping { nonce } => send(sink, &ServerMsg::Pong { nonce }).await?,
             ClientMsg::Pong { .. } | ClientMsg::Presence { .. } => {}
             ClientMsg::Hello { .. } => {
@@ -249,10 +277,18 @@ impl Conn {
         let res = self
             .app
             .db(move |db| {
-                let (h, _) = match crate::check_sealed(db, &app.cfg, &who, notebook, Kind::Batch, Some(&[]), &b2, app.cfg.max_batch_bytes) {
+                let (h, _) = match crate::check_sealed(db, &who, notebook, Kind::Batch, Some(&[]), &b2, app.cfg.max_batch_bytes) {
                     Ok(v) => v,
                     Err(r) => return Ok(Err(r)),
                 };
+                if db.device_revoked(who.device)? {
+                    return Ok(Err(Reject::WrongDevice));
+                }
+                if !db.has_batch(notebook, who.device, h.counter, &b2)? {
+                    if let Err(r) = crate::check_space(db, &app.cfg, notebook, b2.len() as u64) {
+                        return Ok(Err(r));
+                    }
+                }
                 let out = db.push(notebook, who.device, h.epoch, h.counter, &b2)?;
                 // Forwarded while the database is still held: forwards leave in seq order, so the
                 // other connections rarely see a gap they must fill from the database.

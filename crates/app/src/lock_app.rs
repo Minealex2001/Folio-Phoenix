@@ -406,7 +406,8 @@ impl FolioApp {
 
     // -- the other security screens ---------------------------------------------------------------
 
-    fn close_settings_and_dialogs(&mut self, _cx: &mut Context<Self>) {
+    fn close_settings_and_dialogs(&mut self, cx: &mut Context<Self>) {
+        self.cloud_dialogs_leave(cx);
         self.sec.settings = None;
         self.sec.settings_sub = None;
         self.sec.dialog = None;
@@ -528,10 +529,13 @@ impl FolioApp {
             return;
         }
         let (settings, nb) = (self.settings.clone(), self.notebook_security());
+        let (app, cloud) = (cx.weak_entity(), self.cloud.clone());
+        let cloud = cx.new(|cx| crate::cloud::settings_ui::CloudSettings::new(app, cloud, cx));
         let view = cx.new(|cx| SettingsView::new(settings, nb, cx));
         view.update(cx, |v, cx| {
             v.set_autostart(autostart, cx);
             v.set_integrations(integ, cx);
+            v.set_cloud(cloud, cx);
         });
         self.sec.settings_sub = Some(cx.subscribe(&view, |this, view, ev: &SettingsEvent, cx| match ev {
             SettingsEvent::Changed(s, sys) => this.settings_changed(s.clone(), *sys, cx),
@@ -594,6 +598,7 @@ impl FolioApp {
                 this.sec.busy = false;
                 this.reopen_converted(cx);
             }
+            DialogEvent::PasswordChanged(new) => this.cloud_password_changed(new.clone(), cx),
             DialogEvent::Changed => {
                 this.refresh_settings_view(cx);
                 this.refresh_quick(cx);
@@ -736,6 +741,9 @@ impl FolioApp {
         if let Some(v) = &self.sec.lock {
             out.push(v.clone().into_any_element());
         }
+        // A new computer asking for its code: over the lock too.
+        out.extend(self.render_sticky_toasts(cx));
+        out.extend(self.cloud_help_overlay());
         // The end of the first use leaves over what it opened.
         if let Some(v) = self.sec.onboarding.as_ref().filter(|_| handing) {
             out.push(v.clone().into_any_element());

@@ -5,9 +5,10 @@
 //!   per address and per IP address per hour. A code signs a device in; it never gives keys.
 //! - OPAQUE: register and log in for the account (`acct:<id>`) or for a notebook's own password
 //!   (`nb:<notebook>:<account>`). Every login start counts as a failure until it finishes well;
-//!   after 5 the record locks (15 min, doubling). Replacing an existing record needs a successful
-//!   login of the same record on this session in the last 10 minutes (or, for the account, the
-//!   account-key proof after a recovery-key sign-in).
+//!   after 10 in a row the record locks (15 min, doubling with each further one); nothing is
+//!   ever deleted. Replacing an existing record needs, on this session and in the last 10 minutes, a
+//!   successful login of the same record, or a proof of the key it keeps (the account key; the member
+//!   key of a notebook).
 //! - account keys, slots, signed device list; notebooks with a signed roster and envelopes.
 //!
 //! What the server checks is only what keeps it consistent (sizes, versions, signatures against
@@ -23,12 +24,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use folio_cloud_proto::account::{DeviceList, SlotKind};
 use folio_cloud_proto::api::{
-    AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, DevCode, EmailStart, EmailVerify, MemberKeys, OpaqueFinish, OpaqueReply, OpaqueScope,
+    AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, DevCode, DeviceRevoked, Devices, EmailStart, EmailVerify, MemberChallenge, MemberKeys, MemberProof, Notebooks, PutName, OpaqueFinish, OpaqueReply, OpaqueScope,
     OpaqueStart, PutDeviceList, PutRoster, PutSlots, Reauth, RosterBundle, SessionInfo, SignedDevices, Slot,
 };
 use folio_cloud_proto::crypto::{WRAP_OVERHEAD, ct_eq, hex};
 use folio_cloud_proto::opaque;
-use folio_cloud_proto::roster::{ENVELOPE_LEN, MAX_MEMBERS, OwnerPin, Roster};
+use folio_cloud_proto::roster::{self, ENVELOPE_LEN, MAX_MEMBERS, OwnerPin, Roster};
 use folio_cloud_proto::wire::{self, Reject, Role};
 use folio_cloud_proto::Uuid;
 use hmac::{KeyInit as _, Mac as _};
@@ -240,7 +241,7 @@ pub async fn register_start(State(app): State<Arc<App>>, headers: HeaderMap, b: 
     let owner = owner_of_scope(&who, req.scope);
     may_replace(&app, &who, &owner).await?;
     let message = app.setup.opaque.register_start(&owner, &req.message).map_err(|_| plain(StatusCode::BAD_REQUEST, "bad OPAQUE message"))?;
-    Ok(cbor(wire::encode(&OpaqueReply { login: None, message })))
+    Ok(cbor(wire::encode(&OpaqueReply { login: None, message, tries_left: None })))
 }
 
 pub async fn register_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
@@ -249,8 +250,27 @@ pub async fn register_finish(State(app): State<Arc<App>>, headers: HeaderMap, b:
     let owner = owner_of_scope(&who, req.scope);
     may_replace(&app, &who, &owner).await?;
     let record = opaque::server_register_finish(&req.message).map_err(|_| plain(StatusCode::BAD_REQUEST, "bad OPAQUE message"))?;
-    let o = owner.clone();
-    app.db(move |db| db.put_opaque_record(&o, &record)).await?;
+    let (o, acc) = (owner.clone(), who.account);
+    let nb = match req.scope {
+        OpaqueScope::Account => None,
+        OpaqueScope::Notebook(nb) => Some(nb),
+    };
+    if let Some(s) = &req.slot {
+        check_slots(std::slice::from_ref(s), false)?;
+        if s.kind != SlotKind::Opaque || !who.ready {
+            return Err(plain(StatusCode::BAD_REQUEST, "bad slot"));
+        }
+    }
+    app.db(move |db| {
+        let Some(slot) = &req.slot else { return db.put_opaque_record(&o, &record).map(Ok) };
+        if let Some(nb) = nb {
+            if let Err(r) = crate::check_member(db, nb, acc) {
+                return Ok(Err(HttpErr::from(r)));
+            }
+        }
+        db.replace_opaque_record(&o, &record, acc, nb, slot).map(Ok)
+    })
+    .await??;
     // The new password counts as proven for this session (so its slot can be put right after).
     grant_reauth(&app, &who.token_hash, &owner);
     folio_log::info("auth: password registered", &[("account", folio_log::text(who.account.to_string())), ("scope", folio_log::text(scope_tag(req.scope)))]);
@@ -270,10 +290,13 @@ pub async fn login_start(State(app): State<Arc<App>>, headers: HeaderMap, b: Byt
     let owner = owner_of_scope(&who, req.scope);
     let o = owner.clone();
     let (gate, record) = app.db(move |db| Ok((db.login_attempt(&o)?, db.opaque_record(&o)?))).await?;
-    if let LoginGate::LockedFor { ms } = gate {
-        folio_log::warn("auth: password login locked", &[("account", folio_log::text(who.account.to_string())), ("ms", ms.into())]);
-        return Err(HttpErr::from(Reject::RateLimited { retry_after_ms: ms as u64 }));
-    }
+    let tries_left = match gate {
+        LoginGate::Open { left } => left,
+        LoginGate::LockedFor { ms } => {
+            folio_log::warn("auth: password login locked", &[("account", folio_log::text(who.account.to_string())), ("ms", ms.into())]);
+            return Err(HttpErr::from(Reject::RateLimited { retry_after_ms: ms as u64 }));
+        }
+    };
     let (message, state) = app.setup.opaque.login_start(&owner, record.as_deref(), &req.message).map_err(|_| plain(StatusCode::BAD_REQUEST, "bad OPAQUE message"))?;
     let id = Uuid::new_v4();
     {
@@ -284,7 +307,7 @@ pub async fn login_start(State(app): State<Arc<App>>, headers: HeaderMap, b: Byt
         }
         m.insert(id, PendingLogin { owner, token_hash: who.token_hash.clone(), state, until: Instant::now() + LOGIN_WAIT });
     }
-    Ok(cbor(wire::encode(&OpaqueReply { login: Some(id), message })))
+    Ok(cbor(wire::encode(&OpaqueReply { login: Some(id), message, tries_left })))
 }
 
 pub async fn login_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
@@ -392,6 +415,7 @@ pub async fn put_device_list(State(app): State<Arc<App>>, headers: HeaderMap, b:
     let who = ready(&app, &headers).await?;
     let req: PutDeviceList = body(&b)?;
     let acc = who.account;
+    let proven = has_reauth(&app, &who.token_hash, &opaque::owner_account(acc));
     let notebooks = app
         .db(move |db| {
             let Some(identity) = db.identity_of(acc)? else { return Ok(Err(plain(StatusCode::NOT_FOUND, "no keys"))) };
@@ -401,6 +425,10 @@ pub async fn put_device_list(State(app): State<Arc<App>>, headers: HeaderMap, b:
             };
             if list.version != db.device_list_version(acc)? + 1 {
                 return Ok(Err(plain(StatusCode::CONFLICT, "device list version is not the next one")));
+            }
+            let before = db.account_keys(acc)?.and_then(|k| DeviceList::verify(&k.2, acc, &identity.ed25519).ok());
+            if before.is_some_and(|b| b.devices.iter().any(|d| list.device(&d.id).is_none())) && !proven {
+                return Ok(Err(plain(StatusCode::FORBIDDEN, "log in with the encryption password first")));
             }
             db.put_device_list(acc, &req.signed, list.version)?;
             Ok(Ok(db.notebook_ids_of(acc)?))
@@ -416,12 +444,31 @@ pub async fn put_device_list(State(app): State<Arc<App>>, headers: HeaderMap, b:
 pub async fn revoke_device(State(app): State<Arc<App>>, headers: HeaderMap, Path(device): Path<Uuid>) -> Res {
     let who = ready(&app, &headers).await?;
     let acc = who.account;
-    let ok = app.db(move |db| db.revoke_device(acc, device)).await?;
-    if !ok {
-        return Err(plain(StatusCode::NOT_FOUND, "no such device"));
+    if device == who.device {
+        return Err(plain(StatusCode::BAD_REQUEST, "a device does not remove itself: sign out"));
     }
+    if !has_reauth(&app, &who.token_hash, &opaque::owner_account(acc)) {
+        return Err(plain(StatusCode::FORBIDDEN, "log in with the encryption password first"));
+    }
+    let Some(last_counter) = app.db(move |db| db.revoke_device(acc, device)).await? else {
+        return Err(plain(StatusCode::NOT_FOUND, "no such device"));
+    };
+    app.hub.revoke_device(device);
     folio_log::info("auth: device revoked", &[("account", folio_log::text(acc.to_string())), ("device", folio_log::text(device.to_string()))]);
-    Ok(StatusCode::OK.into_response())
+    Ok(cbor(wire::encode(&DeviceRevoked { last_counter })))
+}
+
+pub async fn list_devices(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
+    let who = ready(&app, &headers).await?;
+    let devices = app.db(move |db| db.devices_of(who.account)).await?;
+    Ok(cbor(wire::encode(&Devices { devices })))
+}
+
+pub async fn account_info(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
+    let who = ready(&app, &headers).await?;
+    let quota = app.cfg.quota_bytes;
+    let space = app.db(move |db| db.space(who.account, quota)).await?.ok_or_else(|| plain(StatusCode::NOT_FOUND, "no such account"))?;
+    Ok(cbor(wire::encode(&space)))
 }
 
 pub async fn lookup(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<EmailQuery>) -> Res {
@@ -495,6 +542,104 @@ pub async fn create_notebook(State(app): State<Arc<App>>, headers: HeaderMap, b:
         })
         .await??;
     folio_log::info("cloud: notebook registered", &[("notebook", folio_log::text(id.to_string())), ("own_password", res.into())]);
+    Ok(StatusCode::OK.into_response())
+}
+
+pub async fn list_notebooks(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
+    let who = ready(&app, &headers).await?;
+    let notebooks = app.db(move |db| db.notebooks_of(who.account)).await?;
+    Ok(cbor(wire::encode(&Notebooks { notebooks })))
+}
+
+pub async fn join_size(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Res {
+    let who = ready(&app, &headers).await?;
+    let size = app
+        .db(move |db| {
+            if let Err(r) = crate::check_member(db, id, who.account) {
+                return Ok(Err(r));
+            }
+            db.join_size(id).map(Ok)
+        })
+        .await??;
+    Ok(cbor(wire::encode(&size)))
+}
+
+pub async fn put_name(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: PutName = body(&b)?;
+    if !folio_cloud_proto::names::valid_len(req.sealed.len()) {
+        return Err(plain(StatusCode::BAD_REQUEST, "bad sealed name"));
+    }
+    app.db(move |db| {
+        if let Err(r) = crate::check_member(db, id, who.account) {
+            return Ok(Err(r));
+        }
+        db.put_name(who.account, id, &req.sealed).map(Ok)
+    })
+    .await??;
+    Ok(StatusCode::OK.into_response())
+}
+
+/// Delete the notebook and everything stored for it. Only its owner.
+pub async fn delete_notebook(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Res {
+    let who = ready(&app, &headers).await?;
+    let blobs = app.blobs.clone();
+    app.db(move |db| {
+        let Some(owner) = db.owner_of(id)? else { return Ok(Err(HttpErr::from(Reject::UnknownNotebook))) };
+        if owner != who.account {
+            return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner deletes a notebook")));
+        }
+        db.delete_notebook(id)?;
+        // A file that cannot be deleted now goes when the server next starts.
+        if let Err(e) = crate::delete_files(&*blobs, id) {
+            folio_log::error("cloud: deleting a notebook's files failed", &[("notebook", folio_log::text(id.to_string())), ("error", folio_log::err(&e))]);
+        }
+        Ok(Ok(()))
+    })
+    .await??;
+    folio_log::info("cloud: notebook deleted", &[("notebook", folio_log::text(id.to_string()))]);
+    app.hub.forward(id, 0, Fwd::Deleted { notebook: id });
+    Ok(StatusCode::OK.into_response())
+}
+
+/// A value sealed to the member key: who sends it back holds the key, and may replace the password it is
+/// kept under.
+pub async fn prove_start(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Res {
+    let who = ready(&app, &headers).await?;
+    let acc = who.account;
+    let key = app
+        .db(move |db| {
+            if let Err(r) = crate::check_member(db, id, acc) {
+                return Ok(Err(HttpErr::from(r)));
+            }
+            Ok(db.member_pub(id, acc)?.ok_or_else(|| plain(StatusCode::BAD_REQUEST, "the notebook has no password of its own")))
+        })
+        .await??;
+    let value = folio_cloud_proto::crypto::random::<32>();
+    let sealed = roster::seal_member_challenge(id, acc, &key, &value).map_err(|_| plain(StatusCode::BAD_REQUEST, "bad member key"))?;
+    let challenge = Uuid::new_v4();
+    let mut m = app.logins.lock().unwrap_or_else(|e| e.into_inner());
+    m.retain(|_, p| p.until > Instant::now());
+    if m.len() > 100_000 {
+        return Err(HttpErr::from(Reject::RateLimited { retry_after_ms: 1000 }));
+    }
+    let owner = format!("prove:{}", opaque::owner_notebook(id, acc));
+    m.insert(challenge, PendingLogin { owner, token_hash: who.token_hash.clone(), state: Zeroizing::new(value.to_vec()), until: Instant::now() + LOGIN_WAIT });
+    drop(m);
+    Ok(cbor(wire::encode(&MemberChallenge { challenge, sealed })))
+}
+
+pub async fn prove_finish(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: MemberProof = body(&b)?;
+    let owner = opaque::owner_notebook(id, who.account);
+    let pending = app.logins.lock().unwrap_or_else(|e| e.into_inner()).remove(&req.challenge);
+    let ok = pending.is_some_and(|p| p.owner == format!("prove:{owner}") && p.token_hash == who.token_hash && !p.expired() && ct_eq(&p.state, &req.value));
+    if !ok {
+        folio_log::warn("auth: member key proof refused", &[("notebook", folio_log::text(id.to_string()))]);
+        return Err(plain(StatusCode::UNAUTHORIZED, "wrong member key"));
+    }
+    grant_reauth(&app, &who.token_hash, &owner);
     Ok(StatusCode::OK.into_response())
 }
 

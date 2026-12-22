@@ -23,8 +23,10 @@ use uuid::Uuid;
 pub const PROTO_MAJOR: u8 = 1;
 /// 1: account messages (`LinkRequested`, `LinkEnded`, `PasskeysChanged`), sent only to clients whose `hello`
 /// says at least [`MINOR_ACCOUNT`] (an unknown message does not decode).
-pub const PROTO_MINOR: u16 = 1;
+/// 2: `Unsubscribe`, sent only to servers whose `welcome` says at least [`MINOR_UNSUBSCRIBE`].
+pub const PROTO_MINOR: u16 = 2;
 pub const MINOR_ACCOUNT: u16 = 1;
+pub const MINOR_UNSUBSCRIBE: u16 = 2;
 
 /// The snapshot document key that covers the whole notebook. Only a snapshot under this key lets
 /// the server drop the batches it covers (see `folio-cloud`'s compaction).
@@ -43,6 +45,8 @@ pub enum ClientMsg {
     Hello { minor: u16, device: Uuid, session: String, subs: Vec<Sub> },
     /// More notebooks on the same connection.
     Subscribe { subs: Vec<Sub> },
+    /// Nothing more of these on this connection.
+    Unsubscribe { notebooks: Vec<Uuid> },
     /// A sealed batch (kind `Batch`) for a notebook.
     Push {
         notebook: Uuid,
@@ -234,6 +238,9 @@ pub struct Status {
     pub proto_major: u8,
     pub proto_minor: u16,
     pub dev: bool,
+    /// Passkeys work here (the server has a public address).
+    #[serde(default)]
+    pub passkeys: bool,
     pub connections: u64,
     /// Resident memory of the server process, when the system tells.
     pub rss_bytes: Option<u64>,

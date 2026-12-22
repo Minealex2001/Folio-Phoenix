@@ -12,7 +12,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::api::{CreateNotebook, MemberKeys, PutRoster, RosterBundle, SignedDevices};
 use folio_cloud_proto::wire::{self, ApiError, BatchPage, ClientMsg, Limits, Reject, ServerMsg, StoredBatch};
@@ -51,7 +51,17 @@ pub trait Transport: Send + Sync + 'static {
     /// Polling fallback: batches after `after`.
     fn batches_after(&self, notebook: Uuid, after: u64) -> impl Future<Output = Result<BatchPage>> + Send;
     fn get_snapshot(&self, notebook: Uuid, doc_key: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
+    /// [`Transport::get_snapshot`] calling `got` with the bytes received since the last call.
+    fn get_snapshot_with(&self, notebook: Uuid, doc_key: &str, got: Arc<dyn Fn(u64) + Send + Sync>) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send {
+        async move {
+            let s = self.get_snapshot(notebook, doc_key).await?;
+            got(s.as_ref().map_or(0, |s| s.len() as u64));
+            Ok(s)
+        }
+    }
     fn put_snapshot(&self, notebook: Uuid, doc_key: &str, sealed: Vec<u8>) -> impl Future<Output = Result<()>> + Send;
+    /// Delete the notebook (its owner).
+    fn delete_notebook(&self, notebook: Uuid) -> impl Future<Output = Result<()>> + Send;
     fn get_blob(&self, notebook: Uuid, blob: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
     fn put_blob(&self, notebook: Uuid, blob: &str, sealed: Vec<u8>) -> impl Future<Output = Result<()>> + Send;
 }
@@ -108,6 +118,10 @@ impl WsTransport {
     }
 
     pub(crate) async fn call(&self, method: &'static str, path: &str, body: Option<(&'static str, Vec<u8>)>, auth: bool) -> Result<(u16, Vec<u8>)> {
+        self.call_with(method, path, body, auth, None).await
+    }
+
+    async fn call_with(&self, method: &'static str, path: &str, body: Option<(&'static str, Vec<u8>)>, auth: bool, got: Option<Arc<dyn Fn(u64) + Send + Sync>>) -> Result<(u16, Vec<u8>)> {
         let url = format!("{}{}", self.base, path);
         let agent = self.agent.clone();
         let token = auth.then(|| format!("Bearer {}", self.session));
@@ -136,10 +150,21 @@ impl WsTransport {
                     r.header("Content-Type", ct).send(bytes)
                 }
             }
-            .map_err(|e| anyhow!("{method} {path_only}: {e}", path_only = url.rsplit_once("//").map_or(url.as_str(), |x| x.1)))?;
+            .map_err(|e| Unreachable(format!("{method} {path_only}: {e}", path_only = url.rsplit_once("//").map_or(url.as_str(), |x| x.1))))?;
             let status = resp.status().as_u16();
-            let bytes = resp.into_body().with_config().limit(MAX_HTTP_BODY).read_to_vec()?;
-            Ok((status, bytes))
+            let body = resp.into_body().into_with_config().limit(MAX_HTTP_BODY);
+            let Some(got) = got.filter(|_| status == 200) else {
+                return Ok((status, body.read_to_vec()?));
+            };
+            let (mut r, mut bytes, mut buf) = (body.reader(), Vec::new(), vec![0u8; 64 * 1024]);
+            loop {
+                let n = std::io::Read::read(&mut r, &mut buf)?;
+                if n == 0 {
+                    return Ok((status, bytes));
+                }
+                bytes.extend_from_slice(&buf[..n]);
+                got(n as u64);
+            }
         })
         .await
         .context("HTTP task")?
@@ -173,6 +198,18 @@ impl std::fmt::Display for HttpError {
 }
 
 impl std::error::Error for HttpError {}
+
+/// The server did not answer: no connection, or it is not there (inside the `anyhow::Error` of a call).
+#[derive(Clone, Debug)]
+pub struct Unreachable(pub String);
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreachable {}
 
 /// The HTTP status of an error from a transport call, if it was an HTTP refusal.
 pub fn http_status(e: &anyhow::Error) -> Option<u16> {
@@ -268,6 +305,19 @@ impl Transport for WsTransport {
         }
         Self::check(s, &b)?;
         Ok(Some(b))
+    }
+
+    async fn get_snapshot_with(&self, notebook: Uuid, doc_key: &str, got: Arc<dyn Fn(u64) + Send + Sync>) -> Result<Option<Vec<u8>>> {
+        let (s, b) = self.call_with("GET", &format!("/notebooks/{notebook}/snapshots/{doc_key}"), None, true, Some(got)).await?;
+        if s == 404 && serde_json::from_slice::<ApiError>(&b).is_ok_and(|e| e.reject.is_none()) {
+            return Ok(None);
+        }
+        Self::check(s, &b)?;
+        Ok(Some(b))
+    }
+
+    async fn delete_notebook(&self, notebook: Uuid) -> Result<()> {
+        self.cbor::<(), ()>("DELETE", &format!("/notebooks/{notebook}"), None, true).await
     }
 
     async fn put_snapshot(&self, notebook: Uuid, doc_key: &str, sealed: Vec<u8>) -> Result<()> {
@@ -434,6 +484,15 @@ impl Transport for MemoryTransport {
         Ok(())
     }
 
+    async fn delete_notebook(&self, notebook: Uuid) -> Result<()> {
+        let mut s = self.hub.inner.lock().unwrap();
+        s.rosters.remove(&notebook);
+        s.batches.remove(&notebook);
+        s.snapshots.retain(|k, _| k.0 != notebook);
+        s.blobs.retain(|k, _| k.0 != notebook);
+        Ok(())
+    }
+
     async fn get_blob(&self, notebook: Uuid, blob: &str) -> Result<Option<Vec<u8>>> {
         Ok(self.hub.inner.lock().unwrap().blobs.get(&(notebook, blob.to_string())).cloned())
     }
@@ -466,6 +525,13 @@ impl HubState {
                 }
             }
             ClientMsg::Ping { nonce } => out.push((conn, ServerMsg::Pong { nonce })),
+            ClientMsg::Unsubscribe { notebooks } => {
+                for nb in notebooks {
+                    if let Some(v) = self.subs.get_mut(&nb) {
+                        v.retain(|c| *c != conn);
+                    }
+                }
+            }
             ClientMsg::Pong { .. } | ClientMsg::Presence { .. } => {}
         }
         out

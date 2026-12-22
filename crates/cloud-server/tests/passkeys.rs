@@ -86,7 +86,7 @@ async fn a_passkey_without_prf_only_signs_in() {
     assert!(!opens && !a.acct.passkeys().await.unwrap()[0].opens_keys);
     let (_d, p) = place();
     let SignIn::Locked(s) = account::sign_in_with_passkey(&srv.base, &soft.provider(), 0, &p, "b").await.unwrap() else { panic!("opened without PRF") };
-    assert_eq!(why(s.unlock(Unlock::Password(new_password("wrong").as_bytes())).await.unwrap_err()), AccountError::WrongPassword);
+    assert_eq!(why(s.unlock(Unlock::Password(new_password("wrong").as_bytes())).await.unwrap_err()), AccountError::WrongPassword { left: Some(9) });
     assert_eq!(s.unlock(Unlock::Password(a.password.as_bytes())).await.unwrap().account, a.account);
 }
 

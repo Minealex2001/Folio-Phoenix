@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use folio_cloud::Config;
 
 const HELP: &str = "\
-folio-cloud: the Folio Cloud server (phase C3b, development).
+folio-cloud: the Folio Cloud server (phase C3c, development).
 
 Usage: folio-cloud --data-dir <folder> [options]
 
@@ -37,7 +37,7 @@ Usage: folio-cloud --data-dir <folder> [options]
   --max-blob-bytes <n>       largest sealed attachment (default 67108864)
   --rate <n>                 batches per second per account (default 50)
   --burst <n>                batches allowed above the rate in a burst (default 200)
-  --quota-bytes <n>          storage per account, a stub until plans exist (default 1073741824)
+  --quota-bytes <n>          storage per account without a limit of its own (default 1073741824, 1 GiB)
   --snapshot-every <n>       ask for a snapshot after this many batches (default 500)
   --retention-secs <n>       keep batches covered by a snapshot this long (default 2592000, 30 days)
   --compact-every-secs <n>   how often compaction runs (default 600)

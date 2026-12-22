@@ -24,13 +24,26 @@ use crate::transport::Transport;
 /// Register `ns` on the server with `create` (its signed roster and envelopes) and upload its first
 /// snapshot.
 pub async fn publish<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, ns: NotebookSync, create: CreateNotebook) -> Result<()> {
-    let ctx = Ctx { t, device, account: cfg.account, cfg, events: None };
+    let ctx = Ctx { t, device, account: cfg.account, cfg, events: None, got: None };
     if create.notebook != ns.notebook {
         bail!("the roster is for another notebook");
     }
+    let id = ns.notebook;
     t.create_notebook(create).await.context("registering the notebook")?;
+    let r = first_upload(&ctx, ns).await;
+    if r.is_err() {
+        // Nothing half-made stays there (the store is not linked to it yet).
+        if let Err(e) = t.delete_notebook(id).await {
+            folio_log::warn("sync: an unfinished notebook stays on the server", &[("notebook", folio_log::text(id.to_string())), ("error", folio_log::err(&e))]);
+        }
+    }
+    r
+}
+
+async fn first_upload<T: Transport>(ctx: &Ctx<'_, T>, ns: NotebookSync) -> Result<()> {
+    let (t, device) = (ctx.t, ctx.device);
     let mut nb = Nb::load(ns, true).await?;
-    nb.refresh_roster(&ctx).await?;
+    nb.refresh_roster(ctx).await?;
     let (env, max_seq) = blocking(&nb.store, |s| s.sync_snapshot()).await?;
     let keys = nb.current_keys().context("no notebook key after publishing")?;
     let dev = device.clone();
@@ -57,12 +70,25 @@ pub async fn publish<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConf
 /// `local.device_id`, the one every later handle opened with `None` uses too, so all handles of the
 /// file write as one device (one CRDT peer). The store's device id is not the sync device's id:
 /// the server knows the sync device (it signs the batches), the store's id names the CRDT peer.
-pub async fn join<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, notebook: Uuid, access: NotebookAccess, path: &Path, opts: StoreOptions) -> Result<Arc<Mutex<Store>>> {
-    let ctx = Ctx { t, device, account: cfg.account, cfg, events: None };
+///
+/// `got`: told the bytes received since the last call.
+#[allow(clippy::too_many_arguments)]
+pub async fn join<T: Transport>(
+    t: &T,
+    device: &Arc<Device>,
+    cfg: &EngineConfig,
+    notebook: Uuid,
+    access: NotebookAccess,
+    path: &Path,
+    opts: StoreOptions,
+    got: Option<Arc<dyn Fn(u64) + Send + Sync>>,
+) -> Result<Arc<Mutex<Store>>> {
+    let ctx = Ctx { t, device, account: cfg.account, cfg, events: None, got: got.clone() };
     let p = path.to_path_buf();
     let store = tokio::task::spawn_blocking(move || Store::create(&p, opts)).await??;
     let store = Arc::new(Mutex::new(store));
     let mut nb = Nb::load(NotebookSync { notebook, access, store: store.clone() }, true).await?;
+    nb.joining = true;
     nb.refresh_roster(&ctx).await?;
     nb.resync_from_snapshot(&ctx).await?;
     loop {
@@ -72,7 +98,11 @@ pub async fn join<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig,
         }
         let n = page.batches.len();
         for b in page.batches {
+            let bytes = b.sealed.len() as u64;
             nb.apply_batch(&ctx, b.seq, b.sealed).await?;
+            if let Some(g) = &got {
+                g(bytes);
+            }
         }
         nb.persist().await?;
         if n == 0 || nb.cursor >= page.head {

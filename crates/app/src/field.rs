@@ -113,6 +113,23 @@ impl Caret {
     }
 }
 
+/// `text` in groups of four (at most `max` letters and digits) and where the caret at byte `caret` ends up.
+fn grouped(text: &str, caret: usize, max: usize) -> (Zeroizing<String>, usize) {
+    let before = text[..caret.min(text.len())].chars().filter(char::is_ascii_alphanumeric).count();
+    let mut out = Zeroizing::new(String::with_capacity(max + max / 4));
+    let mut at = 0;
+    for (i, c) in text.chars().filter(char::is_ascii_alphanumeric).take(max).enumerate() {
+        if i > 0 && i % 4 == 0 {
+            out.push('-');
+        }
+        out.push(c.to_ascii_uppercase());
+        if i < before {
+            at = out.len();
+        }
+    }
+    (out, at)
+}
+
 impl EventEmitter<FieldEvent> for TextField {}
 
 impl Focusable for TextField {
@@ -212,6 +229,33 @@ impl TextField {
         self.invalid = false;
         cx.emit(FieldEvent::Changed);
         cx.notify();
+    }
+
+    /// Show the text as groups of four letters and digits joined by dashes (a recovery key, a code), at most
+    /// `max` of them. The caret stays after the same character. Call it on every [`FieldEvent::Changed`].
+    pub fn regroup(&mut self, max: usize, cx: &mut Context<Self>) {
+        let (text, caret) = grouped(&self.value, self.caret.head, max);
+        if *text != *self.value {
+            self.value = text;
+            self.caret = Caret::at(caret);
+            cx.notify();
+        }
+    }
+
+    /// Keep only the digits, at most `max` (a mailed code pasted with the words around it). The caret goes to
+    /// the end. Call it on every [`FieldEvent::Changed`].
+    pub fn keep_digits(&mut self, max: usize, cx: &mut Context<Self>) {
+        let text: Zeroizing<String> = Zeroizing::new(self.value.chars().filter(char::is_ascii_digit).take(max).collect());
+        if *text != *self.value {
+            self.value = text;
+            cx.notify();
+        }
+        self.caret = Caret::at(self.value.len());
+    }
+
+    /// The field shows as wrong ([`TextField::fail`]) and nothing was typed since.
+    pub fn is_invalid(&self) -> bool {
+        self.invalid
     }
 
     /// Select the whole text (typing then replaces it).
@@ -688,7 +732,22 @@ impl Render for TextField {
 
 #[cfg(test)]
 mod tests {
-    use super::Caret;
+    use super::{Caret, grouped};
+
+    #[test]
+    fn a_key_groups_itself_and_the_caret_follows() {
+        let g = |t: &str, c: usize| {
+            let (s, at) = grouped(t, c, 12);
+            (s.to_string(), at)
+        };
+        assert_eq!(g("abcde", 5), ("ABCD-E".into(), 6));
+        assert_eq!(g(" ab cd-ef gh ijkl mnop", 22), ("ABCD-EFGH-IJKL".into(), 14), "pasted with spaces, cut at the end");
+        // «x» typed after the B.
+        assert_eq!(g("ABxCD-EFGH", 3), ("ABXC-DEFG-H".into(), 3));
+        // The dash deleted: it comes back, with the caret before it.
+        assert_eq!(g("ABCDEFGH", 4), ("ABCD-EFGH".into(), 4));
+        assert_eq!(g("", 0), (String::new(), 0));
+    }
 
     #[test]
     fn the_caret_moves_selects_and_collapses_like_a_text_field() {

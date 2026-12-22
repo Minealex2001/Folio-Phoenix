@@ -1,5 +1,5 @@
 //! Who is subscribed to which notebook, for forwarding batches and roster changes, and which
-//! connections each account has, for its own notices. A connection
+//! connections each account and each device has, for its own notices. A connection
 //! whose queue is full is told to close (it reconnects and catches up from its cursor): one slow
 //! device never holds the others back.
 
@@ -19,6 +19,10 @@ pub enum Fwd {
     Batch { notebook: Uuid, seq: u64, bytes: Arc<Vec<u8>> },
     MemberChanged { notebook: Uuid },
     KeysChanged { notebook: Uuid, epoch: u32 },
+    /// The notebook is no longer on the server.
+    Deleted { notebook: Uuid },
+    /// This device was taken out of the account: say so and close.
+    DeviceRevoked,
     /// For every connection of an account, whatever it is subscribed to.
     Account(Arc<ServerMsg>),
 }
@@ -33,6 +37,7 @@ pub struct ConnTx {
 pub struct Hub {
     subs: Mutex<HashMap<Uuid, HashMap<u64, ConnTx>>>,
     accounts: Mutex<HashMap<Uuid, HashMap<u64, ConnTx>>>,
+    devices: Mutex<HashMap<Uuid, HashMap<u64, ConnTx>>>,
     next: AtomicU64,
 }
 
@@ -58,6 +63,19 @@ impl Hub {
 
     pub fn leave_account(&self, account: Uuid, conn: u64) {
         leave(&self.accounts, account, conn);
+    }
+
+    pub fn join_device(&self, device: Uuid, conn: u64, tx: ConnTx) {
+        self.devices.lock().unwrap_or_else(|e| e.into_inner()).entry(device).or_default().insert(conn, tx);
+    }
+
+    pub fn leave_device(&self, device: Uuid, conn: u64) {
+        leave(&self.devices, device, conn);
+    }
+
+    /// End the device's connections.
+    pub fn revoke_device(&self, device: Uuid) {
+        send(&self.devices, device, 0, Fwd::DeviceRevoked);
     }
 
     /// Send `fwd` to every connection of `notebook` except `except` (0: none).

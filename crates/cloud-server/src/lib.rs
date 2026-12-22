@@ -85,7 +85,7 @@ pub struct Config {
     /// Batches per second per account (sustained), and the burst allowed above it.
     pub batches_per_sec: u32,
     pub batch_burst: u32,
-    /// Storage per account (the notebooks it owns). A stub until plans exist (C9).
+    /// Storage per account (the notebooks it owns), for the accounts without a limit of their own.
     pub quota_bytes: u64,
     /// Ask for a whole-notebook snapshot after this many batches since the last one.
     pub snapshot_every: u64,
@@ -124,13 +124,14 @@ impl Config {
         }
     }
 
-    pub fn limits(&self) -> Limits {
+    /// What a device is told; `quota`: its account's.
+    pub fn limits(&self, quota: u64) -> Limits {
         Limits {
             max_batch_bytes: self.max_batch_bytes,
             max_snapshot_bytes: self.max_snapshot_bytes,
             max_blob_bytes: self.max_blob_bytes,
             batches_per_sec: self.batches_per_sec,
-            quota_bytes: self.quota_bytes,
+            quota_bytes: quota,
         }
     }
 }
@@ -161,6 +162,10 @@ impl App {
         std::fs::create_dir_all(&cfg.data_dir).with_context(|| format!("creating {}", cfg.data_dir.display()))?;
         let db = Db::open(&cfg.data_dir.join("folio-cloud.db"))?;
         let blobs = Arc::new(blob::DiskBlobStore::new(cfg.data_dir.join("blobs"))?);
+        // Files left by a deletion that did not finish.
+        for nb in db.deleted_notebooks()? {
+            delete_files(&*blobs, nb)?;
+        }
         let setup = setup_key::SetupKey::load_or_create(&cfg.setup_key.clone().unwrap_or_else(|| cfg.data_dir.join("server-setup.key")))?;
         let mailer: Arc<dyn mail::Mailer> = match (&cfg.smtp, cfg.dev) {
             (Some(s), _) => Arc::new(mail::SmtpMailer::new(s)?),
@@ -238,7 +243,6 @@ impl App {
 /// `bytes` may be stored by `who` in `notebook`.
 pub(crate) fn check_sealed(
     db: &Db,
-    cfg: &Config,
     who: &db::Authed,
     notebook: Uuid,
     kind: folio_cloud_proto::Kind,
@@ -278,12 +282,24 @@ pub(crate) fn check_sealed(
         return Err(Reject::WrongEpoch { expected: nb.epoch });
     }
     p.verify(&who.device_key).map_err(|_| Reject::BadSignature)?;
+    Ok((p.header.clone(), nb))
+}
+
+/// Is there room for `more` bytes in the space of the notebook's owner?
+pub(crate) fn check_space(db: &Db, cfg: &Config, notebook: Uuid, more: u64) -> Result<(), Reject> {
     let owner = db.owner_of(notebook).map_err(internal)?.ok_or(Reject::UnknownNotebook)?;
     let used = db.used_bytes(owner).map_err(internal)?;
-    if used + bytes.len() as u64 > cfg.quota_bytes {
-        return Err(Reject::QuotaExceeded { quota: cfg.quota_bytes, used });
+    let quota = db.quota_of(owner, cfg.quota_bytes).map_err(internal)?;
+    if more > 0 && used.saturating_add(more) > quota {
+        return Err(Reject::QuotaExceeded { quota, used });
     }
-    Ok((p.header.clone(), nb))
+    Ok(())
+}
+
+/// Delete the files of a deleted notebook.
+pub(crate) fn delete_files(blobs: &dyn blob::BlobStore, notebook: Uuid) -> Result<()> {
+    blobs.delete_all(&format!("snap/{notebook}"))?;
+    blobs.delete_all(&format!("blob/{notebook}"))
 }
 
 fn internal(e: anyhow::Error) -> Reject {

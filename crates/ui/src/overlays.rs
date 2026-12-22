@@ -33,11 +33,11 @@ use std::rc::Rc;
 use gpui::{
     Anchor, AnimationExt, AnyElement, App, ClickEvent, Div, Edges, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
-    anchored, deferred, div, prelude::FluentBuilder, px, relative, transparent_black,
+    anchored, canvas, deferred, div, prelude::FluentBuilder, px, relative, transparent_black,
 };
 
 use crate::interact::{Feel, GlideState, Handler, Live, alive, glide, handler, interactive, lively};
-use crate::motion::{Edge, Presence, anim, blend, fade_in, glided_bool, leave, pop_in, replay_id, slide_in, stagger, tween_bool};
+use crate::motion::{Edge, Presence, anim, blend, fade_in, glided, glided_bool, leave, pop_in, replay_id, slide_in, stagger, tween_bool};
 use crate::primitives::{Button, ButtonVariant, ControlSize, Counter, IconButton, Kbd, Tooltip};
 use crate::{Icon, IconName, Tokens, mix, tokens};
 
@@ -1198,9 +1198,16 @@ pub struct Dialog {
     layer: bool,
     leaving: bool,
     epoch: usize,
+    step: Option<(usize, bool)>,
     on_backdrop: Option<ClickHandler>,
     actions: Vec<AnyElement>,
     children: Vec<AnyElement>,
+}
+
+/// What a stepped [`Dialog`] remembers between frames: the height its body asks for, the step it opened at.
+struct StepSize {
+    natural: Option<Pixels>,
+    first: usize,
 }
 
 impl Dialog {
@@ -1214,10 +1221,17 @@ impl Dialog {
             layer: false,
             leaving: false,
             epoch: 0,
+            step: None,
             on_backdrop: None,
             actions: Vec::new(),
             children: Vec::new(),
         }
+    }
+    /// A dialog of several steps: changing `n` slides the new contents in (from the right going `forward`,
+    /// else from the left), and the body's height glides whenever its contents change size.
+    pub fn step(mut self, n: usize, forward: bool) -> Self {
+        self.step = Some((n, forward));
+        self
     }
     /// Card width (default: `dialog_width`).
     pub fn width(mut self, width: Pixels) -> Self {
@@ -1308,19 +1322,21 @@ impl RenderOnce for Dialog {
         if let (Some(h), false) = (self.on_backdrop, self.leaving) {
             backdrop = backdrop.on_click(move |e, w, cx| h(e, w, cx));
         }
-        let card = raised(&t)
-            .id("dialog-card")
-            .occlude()
-            .w(self.width.unwrap_or(t.dialog_width))
-            .max_w(relative(0.94))
-            .max_h(relative(0.9))
-            .rounded(t.radius_lg)
-            .p(t.space_5)
+        let step = self.step.map(|(n, forward)| {
+            let size = window.use_keyed_state("dialog-step-size", cx, |_, _| StepSize { natural: None, first: n });
+            let (natural, first) = (size.read(cx).natural, size.read(cx).first);
+            let height = natural.map(|h| px(glided("dialog-step-h", &t, f32::from(h), t.motion_slow, 0., window, cx)));
+            // The first step comes in with the card.
+            ((n != first).then_some((n, forward)), size, height)
+        });
+        let stepped = step.is_some();
+        let bare = self.title.is_empty() && self.icon.is_none();
+        let contents = div()
             .flex()
             .flex_col()
+            .min_h_0()
             .gap(t.space_3)
-            .text_color(t.text)
-            .child({
+            .children((!bare).then(|| {
                 let heading = div()
                     .flex()
                     .flex_col()
@@ -1358,7 +1374,7 @@ impl RenderOnce for Dialog {
                         .into_any_element(),
                     None => heading.into_any_element(),
                 }
-            })
+            }))
             .child(
                 // The body scrolls when the card would not fit the window (the card is capped at 90 % of
                 // it; title and actions stay put). GPUI pitfall: a scrolling column whose only child is
@@ -1367,7 +1383,10 @@ impl RenderOnce for Dialog {
                     .id("dialog-body")
                     .flex()
                     .flex_col()
-                    .flex_1()
+                    .map(|d| match step.as_ref().and_then(|s| s.2) {
+                        Some(h) => d.flex_initial().h(h),
+                        None => d.flex_1(),
+                    })
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(
@@ -1379,10 +1398,47 @@ impl RenderOnce for Dialog {
                             .text_size(t.text_md)
                             .line_height(relative(t.line_relaxed))
                             .text_color(t.text_secondary)
-                            .children(self.children),
+                            .relative()
+                            .children(self.children)
+                            .children(step.as_ref().map(|(_, size, _)| {
+                                let size = size.clone();
+                                canvas(
+                                    move |b, window, cx| {
+                                        if size.read(cx).natural != Some(b.size.height) {
+                                            size.update(cx, |s, _| s.natural = Some(b.size.height));
+                                            window.request_animation_frame();
+                                        }
+                                    },
+                                    |_, _, _, _| (),
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                            })),
                     ),
             )
             .child(div().flex().flex_none().justify_end().gap(t.space_2).pt(t.space_2).children(self.actions));
+        let contents = match step.and_then(|s| s.0) {
+            Some((n, forward)) => {
+                let edge = if forward { Edge::Right } else { Edge::Left };
+                slide_in(contents, replay_id("dialog-step-in", n), &t, edge, t.space_4, t.motion_slow).into_any_element()
+            }
+            None => contents.into_any_element(),
+        };
+        let card = raised(&t)
+            .id("dialog-card")
+            .occlude()
+            .w(self.width.unwrap_or(t.dialog_width))
+            .max_w(relative(0.94))
+            .max_h(relative(0.9))
+            .rounded(t.radius_lg)
+            .p(t.space_5)
+            .flex()
+            .flex_col()
+            .when(stepped, |d| d.overflow_hidden())
+            .text_color(t.text)
+            .child(contents);
         // Entrance: backdrop fades, card pops. Leave: backdrop fades out (opacity only, so its
         // `absolute` positioning survives), card sinks.
         let el = if self.leaving {

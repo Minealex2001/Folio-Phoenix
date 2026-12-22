@@ -566,6 +566,8 @@ impl FolioApp {
         this.quill_subscribe(cx);
         this.offer_crash_report(cx);
         this.offer_relocate(cx);
+        #[cfg(debug_assertions)]
+        this.cloud_start_dialog(cx);
         this._status_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(120)).await;

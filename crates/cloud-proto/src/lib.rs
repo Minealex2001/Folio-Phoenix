@@ -33,6 +33,7 @@ pub mod api;
 pub mod crypto;
 pub mod keys;
 pub mod link;
+pub mod names;
 pub mod opaque;
 pub mod prf;
 pub mod recovery;

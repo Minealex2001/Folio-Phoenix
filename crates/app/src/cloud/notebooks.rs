@@ -1,7 +1,12 @@
 //! A notebook into the cloud, out of it, and from it to this computer. These need the notebook's file for
 //! themselves: the window lets go of it (as an in-place encryption does) and opens it again after.
+//!
+//! The notebook's file says which cloud notebook it is (kv `local.sync.notebook`), but an encrypted one that
+//! is locked cannot be read, so a small `cloud.json` next to it repeats the id (it is no secret: the server
+//! knows it). It is written when the notebook opens, goes with the folder to the trash and back, and a backup
+//! does not carry it: a restored copy is another notebook.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result};
@@ -42,6 +47,7 @@ impl FolioApp {
             }
             let store = Arc::new(Mutex::new(crate::keys::open_store(&db, store_opts())?));
             let (id, _, key) = account.publish(store, password.as_ref().map(|p| p.as_bytes()), password.is_some()).await?;
+            note_link(&db, Some(id));
             if let Err(e) = account.name_notebook(id, &name).await {
                 crate::diag::warn("cloud: the notebook is in the cloud without its name", &[("error", crate::diag::err(&e))]);
             }
@@ -55,9 +61,80 @@ impl FolioApp {
             return Task::ready(Err(anyhow::anyhow!("no notebook or no account")));
         };
         self.exclusive(cx, async move {
-            let store = Arc::new(Mutex::new(crate::keys::open_store(&db, store_opts())?));
-            account.unlink(store).await
+            unlink(&account, &db).await
         })
+    }
+
+    /// The person deleted this notebook from the cloud: its copies on this computer stop syncing now (a
+    /// locked one cannot be written; it says so when it opens).
+    pub(crate) fn cloud_forget_deleted(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let (open, account) = {
+            let c = self.cloud.read(cx);
+            (c.open_notebook().is_some_and(|o| o.cloud == Some(id)), c.account())
+        };
+        if open && !self.sec.busy && !self.meet.busy() {
+            let t = self.cloud_unlink_open(cx);
+            cx.spawn(async move |_, _| {
+                if let Err(e) = t.await {
+                    crate::diag::warn("cloud: could not unlink a deleted notebook", &[("error", crate::diag::err(&e))]);
+                }
+            })
+            .detach();
+            return;
+        }
+        let Some(account) = account else { return };
+        self.cloud.update(cx, |c, cx| {
+            let data = c.data_dir().to_path_buf();
+            c.run(
+                async move {
+                    for (nb, n) in local_copies(&data) {
+                        if nb == id && (!crate::keys::is_encrypted(&n.db) || crate::keys::is_unlocked(&n.db)) {
+                            unlink(&account, &n.db).await?;
+                        }
+                    }
+                    Ok(())
+                },
+                cx,
+            )
+            .detach();
+        });
+    }
+
+    /// The password of the open notebook changed on this computer: change it in the cloud too, if the
+    /// notebook has its own there.
+    pub(crate) fn cloud_password_changed(&mut self, password: Zeroizing<String>, cx: &mut Context<Self>) {
+        let Some((id, account)) = ({
+            let c = self.cloud.read(cx);
+            c.open_notebook().and_then(|o| o.cloud).zip(c.account())
+        }) else {
+            return;
+        };
+        let password = Arc::new(password);
+        let pw = password.clone();
+        let t = self.cloud.update(cx, |c, cx| {
+            c.run(
+                async move {
+                    if account.notebooks().await?.iter().any(|n| n.id == id && n.own_password) {
+                        account.set_notebook_password(id, pw.as_bytes()).await?;
+                    }
+                    Ok(())
+                },
+                cx,
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let Err(e) = t.await else { return };
+            this.update(cx, |this, cx| {
+                if e.downcast_ref() == Some(&folio_sync::AccountError::ConfirmPassword) {
+                    let again = move |a: &mut FolioApp, cx: &mut Context<FolioApp>| a.cloud_password_changed(password.as_ref().clone(), cx);
+                    return this.cloud_confirm_password(Box::new(again), cx);
+                }
+                crate::diag::warn("cloud: the notebook keeps its old password in the cloud", &[("error", crate::diag::err(&e))]);
+                this.toast_error(folio_i18n::tr!("cloud-set-password-not-changed"), cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Run `f` with no connection of the window to the open notebook, then open it again, as it was.
@@ -95,69 +172,205 @@ impl FolioApp {
 }
 
 impl Cloud {
-    /// The local copies of the account's notebooks: cloud id and notebook. An encrypted one that is locked
-    /// cannot say; it is left out.
+    /// The local copies of the account's notebooks: cloud id and notebook, encrypted or not.
     pub fn local_copies(&self, cx: &Context<Self>) -> Task<Vec<(Uuid, NotebookInfo)>> {
         let data = self.data_dir().to_path_buf();
         cx.background_spawn(async move { local_copies(&data) })
     }
 }
 
+async fn unlink(account: &Account, db: &Path) -> Result<()> {
+    let store = Arc::new(Mutex::new(crate::keys::open_store(db, store_opts())?));
+    account.unlink(store).await?;
+    note_link(db, None);
+    Ok(())
+}
+
+fn link_file(dir: &Path) -> PathBuf {
+    dir.join("cloud.json")
+}
+
+/// Write down (or forget) which cloud notebook the one at `db` is. Best effort: it is written again the next
+/// time the notebook opens.
+pub(super) fn note_link(db: &Path, id: Option<Uuid>) {
+    let Some(dir) = db.parent() else { return };
+    if read_link(dir) == id {
+        return;
+    }
+    let f = link_file(dir);
+    let r = match id {
+        Some(id) => std::fs::write(&f, serde_json::json!({ "notebook": id.to_string() }).to_string()),
+        None => std::fs::remove_file(&f),
+    };
+    if let Err(e) = r.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+        crate::diag::warn("cloud: could not note which notebook this is", &[("error", crate::diag::err(&e))]);
+    }
+}
+
+fn read_link(dir: &Path) -> Option<Uuid> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(link_file(dir)).ok()?).ok()?;
+    v.get("notebook")?.as_str()?.parse().ok()
+}
+
 fn local_copies(data: &Path) -> Vec<(Uuid, NotebookInfo)> {
-    notebooks::list(data)
-        .into_iter()
-        .filter(|n| !crate::keys::is_encrypted(&n.db) || crate::keys::is_unlocked(&n.db))
-        .filter_map(|n| {
-            let s = crate::keys::open_store(&n.db, store_opts()).ok()?;
-            Some((folio_sync::account::linked_notebook(&s).ok()??, n))
-        })
-        .collect()
+    notebooks::list(data).into_iter().filter_map(|n| Some((read_link(&n.dir)?, n))).collect()
+}
+
+/// The copy of a cloud notebook in the notebook trash.
+pub(super) fn in_trash(data: &Path, id: Uuid) -> Option<String> {
+    notebooks::list_trash(data).into_iter().find(|t| read_link(&t.dir) == Some(id)).map(|t| t.id)
+}
+
+/// Where notebooks are built while they come down: out of the list until they are whole.
+fn joining_dir(data: &Path) -> PathBuf {
+    data.join("cloud").join("joining")
+}
+
+/// What a download that was cut short by closing Folio left behind.
+pub(super) fn clear_unfinished(data: &Path) {
+    let dir = joining_dir(data);
+    if dir.is_dir()
+        && let Err(e) = std::fs::remove_dir_all(&dir)
+    {
+        crate::diag::warn("cloud: could not clear unfinished downloads", &[("error", crate::diag::err(&e))]);
+    }
 }
 
 async fn join(account: &Account, data: &Path, nb: CloudNotebook, unlock: Option<NotebookUnlock>, progress: Arc<dyn Fn(u64, u64) + Send + Sync>) -> Result<NotebookInfo> {
-    let copies = {
+    let id = nb.id;
+    let here = {
         let data = data.to_path_buf();
-        tokio::task::spawn_blocking(move || local_copies(&data)).await?
+        tokio::task::spawn_blocking(move || {
+            if let Some((_, n)) = local_copies(&data).into_iter().find(|(i, _)| *i == id) {
+                return Ok(Some(n));
+            }
+            // In the notebook trash: that one comes back, instead of a second copy next to it.
+            let Some(trashed) = in_trash(&data, id) else { return Ok(None) };
+            notebooks::restore_from_trash(&data, &trashed)?;
+            anyhow::Ok(notebooks::list(&data).into_iter().find(|n| n.id == trashed))
+        })
+        .await??
     };
-    if let Some((_, n)) = copies.into_iter().find(|(id, _)| *id == nb.id) {
+    if let Some(n) = here {
         return Ok(n);
     }
     crate::paths::guard_not_old_app_data(data).map_err(|e| anyhow::anyhow!(e))?;
     let name = nb.name.clone().unwrap_or_else(|| folio_i18n::tr!("data-notebooks-synced-name"));
-    let info = notebooks::create(data, &name)?;
+    let made = notebooks::create(&joining_dir(data), &name)?;
     // Whatever stops it (an error, or the person cancelling, which drops this future) leaves nothing half made.
-    let mut half = Half(Some(info.clone()));
-    let r = async {
-        let u = match &unlock {
-            None => None,
-            Some(NotebookUnlock::Password(p)) => Some(Unlock::Password(p.as_bytes())),
-            Some(NotebookUnlock::Recovery { key, .. }) => Some(Unlock::Recovery(key)),
-        };
-        drop(account.join_with_progress(nb.id, u, &info.db, store_opts(), progress).await?);
-        // Its own password protects it here too.
-        if let Some(NotebookUnlock::Password(p) | NotebookUnlock::Recovery { password: p, .. }) = unlock {
-            let db = info.db.clone();
-            tokio::task::spawn_blocking(move || crate::keys::encrypt(&db, &p)).await??;
-        }
-        anyhow::Ok(())
-    }
-    .await;
-    r?;
-    half.0 = None;
+    let _half = Half(made.clone());
+    let u = match &unlock {
+        None => None,
+        Some(NotebookUnlock::Password(p)) => Some(Unlock::Password(p.as_bytes())),
+        Some(NotebookUnlock::Recovery { key, .. }) => Some(Unlock::Recovery(key)),
+    };
+    drop(account.join_with_progress(id, u, &made.db, store_opts(), progress).await?);
+    let data = data.to_path_buf();
+    // Not cancelled from here on: it takes a moment and leaves the notebook whole.
+    let info = tokio::task::spawn_blocking(move || finish_join(&data, &made, id, unlock)).await??;
     crate::diag::info("cloud: notebook brought from the cloud", &[("id", crate::diag::text(&info.id))]);
     Ok(info)
 }
 
-/// The folder of a notebook being brought: goes away unless it was finished. Only ever the folder
-/// `join` just made inside our own data folder.
-struct Half(Option<NotebookInfo>);
+/// Protect a notebook that came down with its own password, and put it among the others.
+fn finish_join(data: &Path, made: &NotebookInfo, id: Uuid, unlock: Option<NotebookUnlock>) -> Result<NotebookInfo> {
+    let password = unlock.map(|u| match u {
+        NotebookUnlock::Password(p) | NotebookUnlock::Recovery { password: p, .. } => p,
+    });
+    if let Some(p) = &password {
+        let r = crate::keys::encrypt(&made.db, p);
+        crate::keys::forget(&made.db);
+        r?;
+    }
+    note_link(&made.db, Some(id));
+    // It must not become the one Folio opens at start.
+    notebooks::mark_unopened(made)?;
+    let dir = crate::paths::notebooks_dir(data).join(&made.id);
+    std::fs::create_dir_all(crate::paths::notebooks_dir(data))?;
+    // Windows may hold a file a moment longer (an antivirus, the search index).
+    let mut tries = 0;
+    while let Err(e) = std::fs::rename(&made.dir, &dir) {
+        tries += 1;
+        if tries == 20 {
+            return Err(e).context("putting the notebook among the others");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let info = NotebookInfo { db: dir.join("notebook.db"), dir, last_opened_ms: 0, ..made.clone() };
+    if let Some(p) = &password {
+        // The password was just typed: «Abrir» does not ask for it again.
+        if let Err(e) = crate::keys::unlock_with_password(&info.db, p) {
+            crate::diag::warn("cloud: a notebook that came down did not open with its password", &[("error", crate::diag::err(&e))]);
+        }
+    }
+    Ok(info)
+}
+
+/// The folder a notebook is built in: goes away unless it was moved to its place. Only ever the folder
+/// `join` just made under [`joining_dir`].
+struct Half(NotebookInfo);
 
 impl Drop for Half {
     fn drop(&mut self) {
-        if let Some(i) = &self.0 {
-            if let Err(e) = std::fs::remove_dir_all(&i.dir) {
-                crate::diag::warn("cloud: could not remove a half-made notebook", &[("id", crate::diag::text(&i.id)), ("error", crate::diag::err(&e))]);
-            }
+        let dir = self.0.dir.clone();
+        if !dir.exists() {
+            return;
         }
+        // A cancelled download may still be writing: its last call ends in a moment.
+        std::thread::spawn(move || {
+            for _ in 0..50 {
+                match std::fs::remove_dir_all(&dir) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(200)),
+                    _ => return,
+                }
+            }
+            crate::diag::warn("cloud: a half-made notebook stays until Folio starts again", &[]);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_link_goes_with_the_folder() {
+        let d = tempfile::TempDir::new().unwrap();
+        let n = notebooks::create(d.path(), "x").unwrap();
+        std::fs::write(&n.db, b"").unwrap();
+        assert!(local_copies(d.path()).is_empty());
+        let id = Uuid::new_v4();
+        note_link(&n.db, Some(id));
+        assert_eq!(local_copies(d.path()).iter().map(|c| c.0).collect::<Vec<_>>(), [id]);
+        notebooks::move_to_trash(d.path(), &n.id, 1).unwrap();
+        assert!(local_copies(d.path()).is_empty());
+        assert_eq!(in_trash(d.path(), id), Some(n.id.clone()));
+        assert_eq!(in_trash(d.path(), Uuid::new_v4()), None);
+        notebooks::restore_from_trash(d.path(), &n.id).unwrap();
+        note_link(&n.db, None);
+        note_link(&n.db, None);
+        assert!(local_copies(d.path()).is_empty());
+    }
+
+    #[test]
+    fn unfinished_downloads_are_not_notebooks() {
+        let d = tempfile::TempDir::new().unwrap();
+        let n = notebooks::create(&joining_dir(d.path()), "x").unwrap();
+        std::fs::write(&n.db, b"").unwrap();
+        assert!(notebooks::list(d.path()).is_empty());
+        clear_unfinished(d.path());
+        assert!(!n.dir.exists());
+    }
+
+    #[test]
+    fn a_finished_download_is_listed_and_not_the_last_opened() {
+        let d = tempfile::TempDir::new().unwrap();
+        let made = notebooks::create(&joining_dir(d.path()), "x").unwrap();
+        std::fs::write(&made.db, b"").unwrap();
+        let id = Uuid::new_v4();
+        let info = finish_join(d.path(), &made, id, None).unwrap();
+        assert!(info.db.is_file() && !made.dir.exists());
+        let l = local_copies(d.path());
+        assert_eq!((l[0].0, l[0].1.id.as_str(), l[0].1.last_opened_ms), (id, info.id.as_str(), 0));
     }
 }

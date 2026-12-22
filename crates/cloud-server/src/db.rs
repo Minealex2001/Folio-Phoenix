@@ -12,15 +12,26 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::account::{CredId, IdentityPublic, SlotKind};
-use folio_cloud_proto::api::{EnvelopeOut, PasskeyInfo, Slot};
+use folio_cloud_proto::api::{AccountSpace, DeviceRow, EnvelopeOut, JoinSize, NotebookRow, PasskeyInfo, Slot};
 use folio_cloud_proto::wire::{Role, StoredBatch};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 /// 1: C2a. 2: C3a (accounts with keys, codes, OPAQUE, signed rosters, envelopes). A C2 database
 /// holds only development accounts without keys: it is refused, not migrated. 3: C3b (passkeys; a new
-/// table, so 2 is migrated).
-const SCHEMA_VERSION: i64 = 3;
+/// table, so 2 is migrated). 4: C3c (space per account, notebook names, when a notebook last changed).
+const SCHEMA_VERSION: i64 = 4;
+
+/// Added in 4. `quota_bytes`: this account's own limit (NULL: the server's default). `sealed`: the name
+/// an account gives a notebook, sealed with its account key.
+const SCHEMA_4: &str = "
+ALTER TABLE accounts ADD COLUMN quota_bytes INTEGER;
+ALTER TABLE notebooks ADD COLUMN changed_at INTEGER;
+UPDATE notebooks SET changed_at = (SELECT MAX(received_at) FROM batches b WHERE b.notebook_id = notebooks.id);
+CREATE TABLE notebook_names (
+  account_id TEXT, notebook_id TEXT, sealed BLOB NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (account_id, notebook_id)
+);
+";
 
 /// Added in 3. `passkey`: webauthn-rs's credential (public key, counter, flags) as JSON.
 const SCHEMA_3: &str = "
@@ -85,6 +96,9 @@ CREATE TABLE blobs (notebook_id TEXT, blob_id TEXT, bytes INTEGER NOT NULL, crea
 /// Sessions last this long without use (renewed when used).
 pub const SESSION_TTL_MS: i64 = 90 * 24 * 3600 * 1000;
 
+/// How exact a device's `last_seen` is.
+const SEEN_EVERY_MS: i64 = 5 * 60 * 1000;
+
 pub fn now_ms() -> i64 {
     folio_log::now_ms()
 }
@@ -105,11 +119,12 @@ pub enum CodeCheck {
 /// An OPAQUE record's lock state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoginGate {
-    Open,
+    /// `left`: tries left if this one turns out wrong (`None`: there is no such record).
+    Open { left: Option<u32> },
     LockedFor { ms: i64 },
 }
 
-/// Wrong password attempts allowed before the record locks, and the first lock.
+/// Wrong passwords in a row before the record locks, and the first lock. Nothing is ever deleted.
 pub const LOGIN_TRIES: i64 = 10;
 pub const LOCK_MS: i64 = 15 * 60 * 1000;
 const MAX_LOCK_MS: i64 = 24 * 3600 * 1000;
@@ -157,9 +172,11 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if v == 0 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA} {SCHEMA_3} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
+            conn.execute_batch(&format!("BEGIN; {SCHEMA} {SCHEMA_3} {SCHEMA_4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
         } else if v == 2 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA_3} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
+            conn.execute_batch(&format!("BEGIN; {SCHEMA_3} {SCHEMA_4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
+        } else if v == 3 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA_4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
         } else if v < SCHEMA_VERSION {
             bail!("the database is of an older development build (schema {v}): it only holds development accounts without keys; delete the data folder and start again");
         } else if v > SCHEMA_VERSION {
@@ -194,13 +211,17 @@ impl Db {
         Ok(self.conn.query_row("SELECT id FROM accounts WHERE email = ?1", [email], |r| uuid_of(r.get(0)?)).optional()?)
     }
 
-    /// Register a device of `account` (or find it again with the same key). Returns false if the id
-    /// belongs to another account or another key.
+    /// Register a device of `account` (or find it again with the same key: one removed before is back).
+    /// Returns false if the id belongs to another account or another key.
     pub fn register_device(&self, account: Uuid, device: Uuid, key: &[u8; 32], label: &str) -> Result<bool> {
         let existing: Option<(String, Vec<u8>)> =
             self.conn.query_row("SELECT account_id, ed25519 FROM devices WHERE id = ?1", [device.to_string()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         match existing {
-            Some((acc, k)) => Ok(acc == account.to_string() && k == key),
+            Some((acc, k)) if acc == account.to_string() && k == key => {
+                self.conn.execute("UPDATE devices SET revoked_at = NULL, label = ?2 WHERE id = ?1", params![device.to_string(), label])?;
+                Ok(true)
+            }
+            Some(_) => Ok(false),
             None => {
                 self.conn.execute(
                     "INSERT INTO devices(id, account_id, ed25519, label, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -223,22 +244,23 @@ impl Db {
             "INSERT INTO sessions(token_hash, device_id, expires_at) VALUES (?1, ?2, ?3)",
             params![token_hash(&token), device.to_string(), now_ms() + SESSION_TTL_MS],
         )?;
+        self.conn.execute("UPDATE devices SET last_seen = ?2 WHERE id = ?1", params![device.to_string(), now_ms()])?;
         Ok(token)
     }
 
     /// The device and account of a live session (renewed), or `None`.
     pub fn session(&self, token: &str) -> Result<Option<Authed>> {
         let h = token_hash(token);
-        let row: Option<(String, String, Vec<u8>, i64, bool)> = self
+        let row: Option<(String, String, Vec<u8>, i64, bool, Option<i64>)> = self
             .conn
             .query_row(
-                "SELECT d.id, d.account_id, d.ed25519, s.expires_at, a.sealed_identity IS NOT NULL FROM sessions s JOIN devices d ON d.id = s.device_id
+                "SELECT d.id, d.account_id, d.ed25519, s.expires_at, a.sealed_identity IS NOT NULL, d.last_seen FROM sessions s JOIN devices d ON d.id = s.device_id
                  JOIN accounts a ON a.id = d.account_id WHERE s.token_hash = ?1 AND d.revoked_at IS NULL",
                 [&h],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             )
             .optional()?;
-        let Some((dev, acc, key, exp, ready)) = row else { return Ok(None) };
+        let Some((dev, acc, key, exp, ready, seen)) = row else { return Ok(None) };
         let now = now_ms();
         if exp < now {
             return Ok(None);
@@ -246,6 +268,8 @@ impl Db {
         // Renew at most once an hour (a write per request is not needed).
         if exp - now < SESSION_TTL_MS - 3600 * 1000 {
             self.conn.execute("UPDATE sessions SET expires_at = ?2 WHERE token_hash = ?1", params![h, now + SESSION_TTL_MS])?;
+        }
+        if seen.is_none_or(|s| now - s > SEEN_EVERY_MS) {
             self.conn.execute("UPDATE devices SET last_seen = ?2 WHERE id = ?1", params![dev, now])?;
         }
         let Ok(key) = <[u8; 32]>::try_from(key.as_slice()) else { return Ok(None) };
@@ -257,14 +281,52 @@ impl Db {
         Ok(())
     }
 
-    /// Revoke a device of `account` and end its sessions. Returns false if it is not the account's.
-    pub fn revoke_device(&self, account: Uuid, device: Uuid) -> Result<bool> {
-        let n = self.conn.execute(
-            "UPDATE devices SET revoked_at = ?3 WHERE id = ?1 AND account_id = ?2 AND revoked_at IS NULL",
-            params![device.to_string(), account.to_string(), now_ms()],
-        )?;
-        self.conn.execute("DELETE FROM sessions WHERE device_id = ?1", [device.to_string()])?;
-        Ok(n > 0)
+    /// Revoke a device of `account` and end its sessions (again, for one already revoked). Returns the
+    /// highest counter stored from it, or `None` if it is not the account's.
+    pub fn revoke_device(&mut self, account: Uuid, device: Uuid) -> Result<Option<u64>> {
+        let tx = self.conn.transaction()?;
+        let dev = device.to_string();
+        let n = tx.execute("UPDATE devices SET revoked_at = COALESCE(revoked_at, ?3) WHERE id = ?1 AND account_id = ?2", params![dev, account.to_string(), now_ms()])?;
+        if n == 0 {
+            return Ok(None);
+        }
+        tx.execute("DELETE FROM sessions WHERE device_id = ?1", [&dev])?;
+        let last: i64 = tx.query_row("SELECT COALESCE(MAX(last), 0) FROM device_counters WHERE device_id = ?1", [&dev], |r| r.get(0))?;
+        tx.commit()?;
+        Ok(Some(last as u64))
+    }
+
+    pub fn device_revoked(&self, device: Uuid) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT revoked_at IS NOT NULL FROM devices WHERE id = ?1", [device.to_string()], |r| r.get(0)).optional()?.unwrap_or(true))
+    }
+
+    pub fn devices_of(&self, account: Uuid) -> Result<Vec<DeviceRow>> {
+        let mut st = self.conn.prepare("SELECT id, COALESCE(label, ''), created_at, last_seen, revoked_at IS NOT NULL FROM devices WHERE account_id = ?1 ORDER BY created_at, id")?;
+        let v = st
+            .query_map([account.to_string()], |r| Ok(DeviceRow { id: uuid_of(r.get(0)?)?, label: r.get(1)?, added_ms: r.get(2)?, last_seen_ms: r.get(3)?, revoked: r.get(4)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    // ------------------------------------------------------------ space
+
+    /// The account's limit: its own, or the server's `default`.
+    pub fn quota_of(&self, account: Uuid, default: u64) -> Result<u64> {
+        let own: Option<i64> = self.conn.query_row("SELECT quota_bytes FROM accounts WHERE id = ?1", [account.to_string()], |r| r.get(0)).optional()?.flatten();
+        Ok(own.map_or(default, |q| q.max(0) as u64))
+    }
+
+    /// Give an account its own limit (`None`: back to the server's default). For the admin panel (C3d).
+    pub fn set_quota(&self, account: Uuid, quota: Option<u64>) -> Result<bool> {
+        let q = quota.map(|q| q.min(i64::MAX as u64) as i64);
+        Ok(self.conn.execute("UPDATE accounts SET quota_bytes = ?2 WHERE id = ?1", params![account.to_string(), q])? > 0)
+    }
+
+    pub fn space(&self, account: Uuid, default_quota: u64) -> Result<Option<AccountSpace>> {
+        let Some(email) = self.email_of(account)? else { return Ok(None) };
+        let recovery_ms =
+            self.conn.query_row("SELECT updated_at FROM account_slots WHERE account_id = ?1 AND kind = ?2", params![account.to_string(), SlotKind::Recovery.text()], |r| r.get(0)).optional()?;
+        Ok(Some(AccountSpace { email, used_bytes: self.used_bytes(account)?, quota_bytes: self.quota_of(account, default_quota)?, recovery_ms }))
     }
 
     // ------------------------------------------------------------ email codes
@@ -318,20 +380,42 @@ impl Db {
         Ok(())
     }
 
+    /// Replace a password together with the slot it opens (both or none).
+    pub fn replace_opaque_record(&mut self, owner: &str, record: &[u8], account: Uuid, notebook: Option<Uuid>, slot: &Slot) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO opaque_records(owner, record, failed, locked_until, updated_at) VALUES (?1, ?2, 0, 0, ?3)
+             ON CONFLICT(owner) DO UPDATE SET record = excluded.record, failed = 0, locked_until = 0, updated_at = excluded.updated_at",
+            params![owner, record, now_ms()],
+        )?;
+        match notebook {
+            None => tx.execute(
+                "INSERT OR REPLACE INTO account_slots(account_id, kind, wrapped, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                params![account.to_string(), slot.kind.text(), slot.wrapped, now_ms()],
+            )?,
+            Some(nb) => tx.execute(
+                "INSERT OR REPLACE INTO member_slots(notebook_id, account_id, kind, wrapped) VALUES (?1, ?2, ?3, ?4)",
+                params![nb.to_string(), account.to_string(), slot.kind.text(), slot.wrapped],
+            )?,
+        };
+        tx.commit()?;
+        Ok(())
+    }
+
     /// A login attempt starts: locked records refuse; otherwise the attempt counts as failed until
-    /// it finishes well ([`Db::login_succeeded`]). After [`LOGIN_TRIES`] the record locks for
+    /// it finishes well ([`Db::login_succeeded`]). The [`LOGIN_TRIES`]th wrong one locks the record for
     /// [`LOCK_MS`], doubling with each further failure (at most a day).
     pub fn login_attempt(&self, owner: &str) -> Result<LoginGate> {
         let row: Option<(i64, i64)> = self.conn.query_row("SELECT failed, locked_until FROM opaque_records WHERE owner = ?1", [owner], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-        let Some((failed, locked)) = row else { return Ok(LoginGate::Open) };
+        let Some((failed, locked)) = row else { return Ok(LoginGate::Open { left: None }) };
         let now = now_ms();
         if locked > now {
             return Ok(LoginGate::LockedFor { ms: locked - now });
         }
         let failed = failed + 1;
-        let lock = if failed > LOGIN_TRIES { now + (LOCK_MS << (failed - LOGIN_TRIES - 1).min(10)).min(MAX_LOCK_MS) } else { 0 };
+        let lock = if failed >= LOGIN_TRIES { now + (LOCK_MS << (failed - LOGIN_TRIES).min(10)).min(MAX_LOCK_MS) } else { 0 };
         self.conn.execute("UPDATE opaque_records SET failed = ?2, locked_until = ?3 WHERE owner = ?1", params![owner, failed, lock])?;
-        Ok(LoginGate::Open)
+        Ok(LoginGate::Open { left: Some((LOGIN_TRIES - failed).max(0) as u32) })
     }
 
     pub fn login_succeeded(&self, owner: &str) -> Result<()> {
@@ -595,16 +679,74 @@ impl Db {
         Ok(r.as_deref().and_then(Role::parse))
     }
 
-    /// Notebooks `account` belongs to, with its role and head seq.
-    pub fn notebooks_of(&self, account: Uuid) -> Result<Vec<(Uuid, Role, u64)>> {
+    /// The public half of `account`'s member key in an own-password notebook.
+    pub fn member_pub(&self, notebook: Uuid, account: Uuid) -> Result<Option<[u8; 32]>> {
+        let k: Option<Vec<u8>> = self
+            .conn
+            .query_row("SELECT member_pub FROM members WHERE notebook_id = ?1 AND account_id = ?2", params![notebook.to_string(), account.to_string()], |r| r.get(0))
+            .optional()?
+            .flatten();
+        Ok(k.and_then(|k| k.try_into().ok()))
+    }
+
+    /// Notebooks `account` belongs to.
+    pub fn notebooks_of(&self, account: Uuid) -> Result<Vec<NotebookRow>> {
         let mut st = self.conn.prepare(
-            "SELECT n.id, m.role, n.head_seq FROM members m JOIN notebooks n ON n.id = m.notebook_id
-             WHERE m.account_id = ?1 AND n.deleted_at IS NULL ORDER BY n.created_at",
+            "SELECT n.id, m.role, n.own_password, n.bytes, COALESCE(n.changed_at, n.created_at), n.head_seq, x.sealed
+             FROM members m JOIN notebooks n ON n.id = m.notebook_id
+             LEFT JOIN notebook_names x ON x.notebook_id = n.id AND x.account_id = m.account_id
+             WHERE m.account_id = ?1 AND n.deleted_at IS NULL ORDER BY n.created_at, n.id",
         )?;
         let v = st
-            .query_map([account.to_string()], |r| Ok((uuid_of(r.get(0)?)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as u64)))?
+            .query_map([account.to_string()], |r| {
+                Ok((r.get::<_, String>(1)?, NotebookRow {
+                    id: uuid_of(r.get(0)?)?,
+                    role: Role::Reader,
+                    own_password: r.get(2)?,
+                    bytes: r.get::<_, i64>(3)?.max(0) as u64,
+                    changed_ms: r.get(4)?,
+                    head: r.get::<_, i64>(5)? as u64,
+                    name: r.get(6)?,
+                }))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(v.into_iter().filter_map(|(n, r, h)| Some((n, Role::parse(&r)?, h))).collect())
+        Ok(v.into_iter().filter_map(|(role, n)| Some(NotebookRow { role: Role::parse(&role)?, ..n })).collect())
+    }
+
+    /// The account's own (sealed) name for a notebook.
+    pub fn put_name(&self, account: Uuid, notebook: Uuid, sealed: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO notebook_names(account_id, notebook_id, sealed, updated_at) VALUES (?1, ?2, ?3, ?4)",
+            params![account.to_string(), notebook.to_string(), sealed, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn join_size(&self, notebook: Uuid) -> Result<JoinSize> {
+        let (upto, _, snapshot_bytes) = self.snapshot(notebook, folio_cloud_proto::wire::WHOLE_NOTEBOOK)?.unwrap_or_default();
+        let batch_bytes: i64 =
+            self.conn.query_row("SELECT COALESCE(SUM(length(body)), 0) FROM batches WHERE notebook_id = ?1 AND seq > ?2", params![notebook.to_string(), upto as i64], |r| r.get(0))?;
+        Ok(JoinSize { snapshot_bytes, batch_bytes: batch_bytes as u64 })
+    }
+
+    /// Delete everything stored for a notebook. Its row stays, empty, so its id is never used again. The
+    /// files are the caller's ([`Db::deleted_notebooks`]).
+    pub fn delete_notebook(&mut self, id: Uuid) -> Result<()> {
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let nb = id.to_string();
+        for t in ["batches", "device_counters", "snapshots", "blobs", "members", "member_slots", "notebook_key_envelopes", "roster_handovers", "notebook_names"] {
+            tx.execute(&format!("DELETE FROM {t} WHERE notebook_id = ?1"), [&nb])?;
+        }
+        tx.execute("DELETE FROM opaque_records WHERE owner LIKE 'nb:' || ?1 || ':%'", [&nb])?;
+        tx.execute("UPDATE notebooks SET deleted_at = ?2, bytes = 0, roster = x'' WHERE id = ?1", params![nb, now_ms()])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn deleted_notebooks(&self) -> Result<Vec<Uuid>> {
+        let mut st = self.conn.prepare("SELECT id FROM notebooks WHERE deleted_at IS NOT NULL")?;
+        let v = st.query_map([], |r| uuid_of(r.get(0)?))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
     }
 
     /// Bytes the notebooks owned by `account` take (what the quota counts).
@@ -614,10 +756,19 @@ impl Db {
     }
 
     pub fn owner_of(&self, notebook: Uuid) -> Result<Option<Uuid>> {
-        Ok(self.conn.query_row("SELECT owner_id FROM notebooks WHERE id = ?1", [notebook.to_string()], |r| uuid_of(r.get(0)?)).optional()?)
+        Ok(self.conn.query_row("SELECT owner_id FROM notebooks WHERE id = ?1 AND deleted_at IS NULL", [notebook.to_string()], |r| uuid_of(r.get(0)?)).optional()?)
     }
 
     // ------------------------------------------------------------ batches
+
+    /// Whether this very batch is stored already (sent again after a lost acknowledgement).
+    pub fn has_batch(&self, notebook: Uuid, device: Uuid, counter: u64, body: &[u8]) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT body = ?4 FROM batches WHERE notebook_id = ?1 AND device_id = ?2 AND counter = ?3", params![notebook.to_string(), device.to_string(), counter as i64, body], |r| r.get(0))
+            .optional()?
+            .unwrap_or(false))
+    }
 
     /// Store a batch: the next seq of the notebook, unless the device's counter did not go up.
     pub fn push(&mut self, notebook: Uuid, device: Uuid, epoch: u32, counter: u64, body: &[u8]) -> Result<PushOutcome> {
@@ -638,7 +789,7 @@ impl Db {
         if counter as i64 <= last {
             return Ok(PushOutcome::Replay { last: last as u64 });
         }
-        let seq: i64 = tx.query_row("UPDATE notebooks SET head_seq = head_seq + 1, bytes = bytes + ?2 WHERE id = ?1 RETURNING head_seq", params![nb, body.len() as i64], |r| r.get(0))?;
+        let seq: i64 = tx.query_row("UPDATE notebooks SET head_seq = head_seq + 1, bytes = bytes + ?2, changed_at = ?3 WHERE id = ?1 RETURNING head_seq", params![nb, body.len() as i64, now_ms()], |r| r.get(0))?;
         tx.execute(
             "INSERT INTO batches(notebook_id, seq, device_id, epoch, counter, received_at, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![nb, seq, dev, epoch, counter as i64, now_ms(), body],
@@ -713,7 +864,7 @@ impl Db {
 
     /// Notebooks with a whole-notebook snapshot covering batches not yet compacted.
     pub fn compactable(&self, whole: &str) -> Result<Vec<(Uuid, u64)>> {
-        let mut st = self.conn.prepare("SELECT s.notebook_id, s.upto_seq FROM snapshots s JOIN notebooks n ON n.id = s.notebook_id WHERE s.doc_key = ?1 AND s.upto_seq > n.compacted_upto")?;
+        let mut st = self.conn.prepare("SELECT s.notebook_id, s.upto_seq FROM snapshots s JOIN notebooks n ON n.id = s.notebook_id WHERE s.doc_key = ?1 AND s.upto_seq > n.compacted_upto AND n.deleted_at IS NULL")?;
         let v = st.query_map([whole], |r| Ok((uuid_of(r.get(0)?)?, r.get::<_, i64>(1)? as u64)))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
@@ -736,7 +887,7 @@ impl Db {
 
     /// Notebooks of which `account` is a member (to tell their subscribers a device was added).
     pub fn notebook_ids_of(&self, account: Uuid) -> Result<Vec<Uuid>> {
-        Ok(self.notebooks_of(account)?.into_iter().map(|n| n.0).collect())
+        Ok(self.notebooks_of(account)?.into_iter().map(|n| n.id).collect())
     }
 }
 
@@ -744,21 +895,33 @@ impl Db {
 mod tests {
     use super::*;
 
-    /// A C3a database (schema 2) opens, keeps what it had and gets the passkeys.
+    /// A C3a or C3b database (schema 2, 3) opens, keeps what it had and gets what is new.
     #[test]
-    fn schema_2_is_migrated() {
+    fn schemas_2_and_3_are_migrated() {
+        migrated(2, SCHEMA);
+        migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
+    }
+
+    fn migrated(from: i64, schema: &str) {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("x.db");
+        let nb = Uuid::new_v4();
         let id = Uuid::new_v4();
         {
             let c = Connection::open(&p).unwrap();
-            c.execute_batch(&format!("{SCHEMA} PRAGMA user_version = 2;")).unwrap();
+            c.execute_batch(&format!("{schema} PRAGMA user_version = {from};")).unwrap();
             c.execute("INSERT INTO accounts(id, email, created_at, email_verified) VALUES (?1, 'a@example.test', 1, 1)", [id.to_string()]).unwrap();
+            c.execute("INSERT INTO notebooks(id, owner_id, epoch, created_at, roster, roster_version) VALUES (?1, ?2, 1, 5, x'00', 1)", [nb.to_string(), id.to_string()]).unwrap();
+            c.execute("INSERT INTO members(notebook_id, account_id, role, added_at) VALUES (?1, ?2, 'owner', 5)", [nb.to_string(), id.to_string()]).unwrap();
+            c.execute("INSERT INTO batches VALUES (?1, 1, 'd', 1, 1, 77, x'0102')", [nb.to_string()]).unwrap();
         }
         for _ in 0..2 {
             let db = Db::open(&p).unwrap();
             assert_eq!(db.email_of(id).unwrap().as_deref(), Some("a@example.test"));
             assert!(db.passkeys_of(id).unwrap().is_empty());
+            let n = db.notebooks_of(id).unwrap();
+            assert_eq!((n.len(), n[0].id, n[0].changed_ms, n[0].name.clone()), (1, nb, 77, None));
+            assert_eq!(db.quota_of(id, 9).unwrap(), 9);
             assert_eq!(db.conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
         }
     }

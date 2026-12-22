@@ -44,29 +44,32 @@ async fn wrong_password_is_refused_then_locked() {
     let srv = Server::start(&[]);
     let a = Client::signup(&srv, "locked@example.test", "a").await;
     let wrong = new_password("wrong");
-    let mut locked = false;
-    for _ in 0..8 {
-        let (_d, place) = place();
-        let c = code(&srv, &a.email).await;
-        match account::sign_in(&srv.base, &a.email, &c, Unlock::Password(wrong.as_bytes()), &place, "x").await {
-            Ok(_) => panic!("a wrong password signed in"),
-            Err(e) => match account_error(&e) {
-                Some(AccountError::WrongPassword) => {}
-                Some(AccountError::Locked { retry_after_ms }) => {
-                    assert!(*retry_after_ms > 60_000, "locked for minutes, not {retry_after_ms} ms");
-                    locked = true;
-                    break;
-                }
-                other => panic!("unexpected {other:?}: {e:#}"),
-            },
-        }
-    }
-    assert!(locked, "too many wrong passwords lock the password login");
-    // While locked, even the right password waits.
     let (_d, place) = place();
     let c = code(&srv, &a.email).await;
-    let e = account::sign_in(&srv.base, &a.email, &c, Unlock::Password(a.password.as_bytes()), &place, "x").await.unwrap_err();
-    assert!(matches!(account_error(&e), Some(AccountError::Locked { .. })), "{e:#}");
+    let s = account::sign_in_code(&srv.base, &a.email, &c, &place, "x").await.unwrap();
+    // The right one in between starts the count again.
+    let e = s.unlock(Unlock::Password(wrong.as_bytes())).await.unwrap_err();
+    assert_eq!(account_error(&e), Some(&AccountError::WrongPassword { left: Some(9) }));
+    a.acct.confirm_password(a.password.as_bytes()).await.unwrap();
+    // Ten in a row, counting down, then minutes.
+    for left in (0..10).rev() {
+        let e = s.unlock(Unlock::Password(wrong.as_bytes())).await.unwrap_err();
+        assert_eq!(account_error(&e), Some(&AccountError::WrongPassword { left: Some(left) }), "{e:#}");
+    }
+    // While locked, even the right password waits.
+    let e = s.unlock(Unlock::Password(a.password.as_bytes())).await.unwrap_err();
+    let Some(AccountError::Locked { retry_after_ms }) = account_error(&e) else { panic!("{e:#}") };
+    assert!((14 * 60_000..=15 * 60_000).contains(retry_after_ms), "{retry_after_ms} ms");
+    // Nothing was deleted: once the lock is over (its time moved back here), it opens.
+    srv.db().conn().execute("UPDATE opaque_records SET locked_until = 1", []).unwrap();
+    // One more wrong one locks at once, for twice as long.
+    let e = s.unlock(Unlock::Password(wrong.as_bytes())).await.unwrap_err();
+    assert_eq!(account_error(&e), Some(&AccountError::WrongPassword { left: Some(0) }));
+    let e = s.unlock(Unlock::Password(wrong.as_bytes())).await.unwrap_err();
+    let Some(AccountError::Locked { retry_after_ms }) = account_error(&e) else { panic!("{e:#}") };
+    assert!((29 * 60_000..=30 * 60_000).contains(retry_after_ms), "{retry_after_ms} ms");
+    srv.db().conn().execute("UPDATE opaque_records SET locked_until = 1", []).unwrap();
+    assert_eq!(s.unlock(Unlock::Password(a.password.as_bytes())).await.unwrap().account, a.account);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -95,7 +98,7 @@ async fn recovery_key_signs_in_and_sets_a_new_password() {
     let (_d3, p3) = place();
     let c = code(&srv, email).await;
     let e = account::sign_in(&srv.base, email, &c, Unlock::Password(first.as_bytes()), &p3, "c").await.unwrap_err();
-    assert_eq!(account_error(&e), Some(&AccountError::WrongPassword));
+    assert!(matches!(account_error(&e), Some(AccountError::WrongPassword { .. })));
     let c = code(&srv, email).await;
     let d = account::sign_in(&srv.base, email, &c, Unlock::Password(second.as_bytes()), &p3, "c").await.unwrap();
     assert_eq!(d.identity_public(), a.identity_public());
@@ -140,7 +143,7 @@ async fn a_device_list_forged_by_the_server_is_refused() {
     // The server swaps A's list for one listing a device of its own, signed by a key it made.
     let fake = Identity::generate();
     let rogue = folio_cloud_proto::crypto::Ed25519Pair::generate();
-    let forged = DeviceList { account: a.account, version: 9, devices: vec![ListedDevice { id: folio_cloud_proto::Uuid::new_v4(), ed25519: rogue.public(), added_ms: 0 }] }.sign(&fake.ed25519);
+    let forged = DeviceList { account: a.account, version: 9, devices: vec![ListedDevice { id: folio_cloud_proto::Uuid::new_v4(), ed25519: rogue.public(), added_ms: 0 }], removed: vec![] }.sign(&fake.ed25519);
     srv.db().put_device_list(a.account, &forged, 9).unwrap();
     // A new device of A refuses it while signing in.
     let (_d, place) = place();

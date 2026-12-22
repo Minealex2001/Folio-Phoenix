@@ -1,4 +1,4 @@
-# Folio Cloud: cuentas y claves (fases C3a y C3b)
+# Folio Cloud: cuentas y claves (fases C3a, C3b y C3c)
 
 Qué claves hay, cómo se guardan y se reparten, con qué formato y qué puede ver el servidor. El plan está en
 `docs/PLAN_FOLIO_CLOUD.md` (§ 6); el sellado de lotes, instantáneas y adjuntos (C2a) sigue igual y está en
@@ -6,9 +6,9 @@ Qué claves hay, cómo se guardan y se reparten, con qué formato y qué puede v
 una primitiva conocida con etiquetas fijas, sin construcciones propias. La única composición nuestra es la confirmación de
 clave que `spake2` no trae (abajo, «Usar un equipo con sesión»).
 
-Código: `crates/cloud-proto/src/{crypto,opaque,account,recovery,roster,prf,link,api}.rs` (formatos, sin E/S),
+Código: `crates/cloud-proto/src/{crypto,opaque,account,names,recovery,roster,prf,link,api}.rs` (formatos, sin E/S),
 `crates/cloud-server/src/{account,mail,setup_key,passkey,desktop,link}.rs` y `src/web/` (servidor),
-`crates/sync/src/{account,secrets,device,engine,link}.rs` y `src/passkey/` (dispositivo).
+`crates/sync/src/{account,manage,secrets,device,engine,link}.rs` y `src/passkey/` (dispositivo).
 
 ## Bibliotecas
 
@@ -71,7 +71,9 @@ o la clave privada de un miembro).
   Perderlo invalida todas las contraseñas (se entra con la clave de recuperación); robarlo junto con la base de datos
   permite probar contraseñas sin conexión, al ritmo de Argon2id.
 - Rutas: `POST /opaque/register/start|finish`, `POST /opaque/login/start|finish`, con `scope` = cuenta o libreta. Intentos de
-  entrada limitados por registro: tras 5 fallos seguidos, bloqueo de 15 minutos que se dobla con cada fallo (hasta 24 h).
+  entrada limitados por registro: al décimo fallo seguido, bloqueo de 15 minutos que se dobla con cada fallo (hasta 24 h); nunca se borra nada. `OpaqueReply.tries_left` dice al cliente cuántos intentos quedan si este falla.
+- Al sustituir un registro, el registro nuevo y la ranura nueva van en la misma petición (`OpaqueFinish.slot`) y el servidor los
+  cambia en la misma transacción: nunca queda una contraseña que abre la sesión y no la clave.
 - Sustituir un registro ya existente, cambiar las ranuras de la cuenta o las de un miembro exige haber demostrado la AK o la
   contraseña en los últimos 10 minutos con esa sesión (`POST /account/reauth` con la prueba de la AK, o un login OPAQUE).
 - La clave de exportación (64 bytes) de OPAQUE nunca sale del dispositivo; de ella sale la clave que envuelve la ranura.
@@ -121,6 +123,29 @@ nueva (`Account::reset_password`: `reauth` con la AK, registro OPAQUE nuevo y ra
 Lista de dispositivos: CBOR `Signed { body, signer, sig }`, con `body` = CBOR `{account, version, devices: [{id, ed25519,
 added_ms}]}` y `sig` = Ed25519(identidad, `folio-cloud/device-list/v1\0` ‖ body), comprobada con `verify_strict`. Máximo
 64 KiB y 256 dispositivos.
+
+**Quitar un dispositivo** (C3c, `Account::remove_device`; exige haber demostrado la contraseña en los últimos 10 minutos):
+
+1. `DELETE /devices/{id}`: el servidor cierra su sesión y su conexión, y contesta con el último contador que le aceptó.
+2. La lista se firma sin él; pasa a `removed: [{id, ed25519, removed_ms, last_counter}]` (campo que las versiones anteriores
+   ignoran). Los demás siguen aceptando sus lotes hasta ese contador, y ninguno posterior aunque el servidor lo guarde. Si vuelve a
+   entrar, sale de `removed`.
+3. Las libretas que son de esta cuenta cambian de época.
+
+Se puede repetir si se corta a medias. **No cambia la AK**: un equipo que la tuviera guardada y pudiera leer también el correo de la
+cuenta volvería a entrar. `last_counter` lo dice el servidor. Una instantánea sellada por un equipo quitado se acepta.
+
+**Clave de recuperación nueva** (`Account::new_recovery_key`, misma exigencia): sustituye la ranura; la anterior deja de abrir.
+
+## Abrir la cuenta sin conexión (C3c)
+
+`<datos>/cloud/account.json`, formato 2: servidor, correo, ids, las públicas de la identidad y la **identidad privada sellada con la AK**
+(la misma envoltura que guarda el servidor). La AK y la sesión siguen solo en el llavero, así que el fichero solo no abre nada.
+`Account::resume_local` la abre y comprueba que sus públicas son las fijadas. Un fichero de formato 1 pide una conexión, una vez.
+Con conexión, el motor comprueba que el equipo sigue en la lista firmada; si el servidor ya no acepta la sesión (401), avisa una
+vez y no vuelve a intentarlo.
+
+El kv `local.sync.own_password` de la libreta (`0` o `1`) dice, también sin conexión, si se abre con la identidad o con la MK del llavero.
 
 ## Passkeys (C3b)
 
@@ -238,6 +263,29 @@ Solo para recuperar el acceso: el equipo nuevo ya entró en la cuenta (correo o 
   siguen leyendo con su NK. Un miembro que entra después recibe los sobres de todas las épocas que tiene el dueño (lee el
   historial); su rol empieza en la época actual.
 
+- **Cambiar la contraseña de una libreta** (C3c, `Account::set_notebook_password`): la prueba es tener la MK. `POST
+  /notebooks/{id}/prove` da un reto al azar de 32 bytes sellado a la MK pública del roster (HPKE como los sobres, info
+  `folio-cloud/member-proof/v1`, AAD = libreta ‖ cuenta); devolverlo abierto autoriza 10 minutos a sustituir el registro y la ranura
+  de esa libreta. La MK, los sobres y la clave de recuperación de la libreta no cambian.
+
+## Nombres de las libretas (C3c)
+
+Cada cuenta pone el suyo a cada libreta; los demás miembros no lo ven. Clave = HKDF-SHA256(AK, sal `folio-cloud/account-key/v1`, info
+`notebook-names` ‖ cuenta). Texto = longitud (u16 BE) ‖ UTF-8 ‖ ceros hasta 64, 256 o 1024 bytes. Envoltura `1` ‖ nonce (24) ‖
+XChaCha20-Poly1305 con AD `folio-cloud/notebook-name/v1\0` ‖ cuenta ‖ libreta. El servidor solo acepta esos tres tamaños. Un nombre
+que no abre (movido de otra libreta, o cambiado) se da por desconocido.
+
+## Espacio y borrado (C3c)
+
+- **Espacio:** 1 GB por cuenta (`--quota-bytes`), o el de la cuenta si tiene uno propio (`accounts.quota_bytes`). Cuenta lo sellado
+  de las libretas de las que es dueña. Lotes, instantáneas y adjuntos que no caben se rechazan con `QuotaExceeded {quota, used}`
+  (HTTP 507). El dispositivo no pierde nada: lo guarda, lo dice (`SyncProblem::NoSpace`) y lo reintenta. Un adjunto rechazado no
+  detiene el texto.
+- **Borrar una libreta** (`DELETE /notebooks/{id}`, solo su dueño): se borran lotes, instantáneas, adjuntos, sobres, nombres, miembros y
+  registros. Queda el id, para que los demás equipos sepan que se borró (`SyncProblem::Deleted`) y no se pueda reutilizar. Las copias
+  de los equipos se quedan.
+- **Dejar de sincronizar** (`Account::unlink`): solo cambia el fichero del equipo, que vuelve a ser una libreta local de su dueño.
+
 ## Roster firmado
 
 - CBOR `Signed` con `body` = `{notebook, version, owner, own_password, epochs: [{epoch, from_seq, key_check}], members:
@@ -261,6 +309,7 @@ Solo para recuperar el acceso: el equipo nuevo ya entró en la cuenta (correo o 
 Ve: correos, ids de cuentas, dispositivos, libretas y miembros; claves públicas (identidades, dispositivos, MK); los
 rosters y listas de dispositivos (firmados, en claro: quién es miembro de qué, con qué rol y desde qué época); tamaños
 (rellenados por tramos), horas y número de lotes; IP de las conexiones; si una libreta tiene contraseña propia; los
+tamaño en tres tramos del nombre de cada libreta y si tiene; espacio usado; etiqueta y último uso de cada equipo; los
 registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al ritmo de Argon2id).
 
 También ve las credenciales de las passkeys (clave pública, id, nombre, último uso y si tienen ranura) y, al usar un equipo con
@@ -268,7 +317,7 @@ sesión, qué equipos hablan, el localizador, los mensajes de SPAKE2 y la AK env
 
 No ve: la salida PRF (salvo que sirva una página cambiada: «Lo que la página no protege»), los 8 caracteres secretos del código
 entre equipos, contraseñas ni claves de exportación, la AK, la identidad privada, las MK, las NK, el contenido de lotes,
-instantáneas y adjuntos, nombres de páginas ni de ficheros, las claves de recuperación ni los códigos (solo su HMAC).
+instantáneas y adjuntos, nombres de libretas, de páginas ni de ficheros, las claves de recuperación ni los códigos (solo su HMAC).
 
 Lo que un servidor malicioso **sí** podría hacer y queda pendiente:
 
@@ -279,15 +328,14 @@ Lo que un servidor malicioso **sí** podría hacer y queda pendiente:
   (el servidor no puede fabricar una que abra), pero no hay pin previo.
 - Dejar de entregar cosas (lotes, rosters nuevos, sobres): se nota como falta de sincronización, no se puede ocultar un
   cambio de forma silenciosa a quien tiene el pin.
-- Revocar un dispositivo (`DELETE /devices/{id}`) quita su sesión; volver a firmar la lista sin él lo hace un dispositivo
-  de la cuenta. Los lotes de un dispositivo que ya no está en la lista dejan de verificarse para quien se une después si no
-  están ya en una instantánea.
+- Mentir en el espacio usado, en la última vez que se vio un equipo o en el `last_counter` de uno quitado.
 
 ## Pendiente
 
-- TLS delante del servidor y el envío real de correos (C3d), pantallas en la app (C3c).
+- TLS delante del servidor y el envío real de correos (C3d).
+- Rotar la AK al quitar un dispositivo.
 - Passkeys: probarlas con Windows Hello (lo hace el dueño), la vía nativa de macOS (con la app firmada y el dominio asociado), aviso
   por correo al añadir una, y rotar la AK al quitar una. Detrás de Caddy los límites por IP verían la del proxy: C3d.
-- Añadir miembros a una libreta con contraseña propia (necesita que el invitado cree su MK: invitaciones, C7) y restablecer
-  la contraseña de una libreta con su clave de recuperación.
+- Añadir miembros a una libreta con contraseña propia (necesita que el invitado cree su MK: invitaciones, C7). Un equipo que
+  abrió una libreta con su clave de recuperación ya puede ponerle otra contraseña.
 - Traspaso de propiedad desde la app (el formato y el servidor ya lo admiten).

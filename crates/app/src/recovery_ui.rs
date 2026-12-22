@@ -61,7 +61,7 @@ pub fn key_panel(
                         .on_click(on_copy),
                 )
                 .children(copied.then(|| {
-                    div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("data-security-key-clipboard-note"))
+                    div().flex_1().min_w_0().text_size(t.text_xs).text_color(t.text_faint).child(tr!("data-security-key-clipboard-note"))
                 })),
         )
 }
@@ -102,8 +102,29 @@ pub fn save_pdf<V: 'static>(
     key: Zeroizing<String>,
     done: impl FnOnce(&mut V, Result<Option<PathBuf>, String>, &mut Context<V>) + 'static,
 ) {
+    save_sheet(cx, false, notebook, created_ms, key, done);
+}
+
+/// [`save_pdf`] for the recovery key of a Folio Cloud account.
+pub fn save_account_pdf<V: 'static>(
+    cx: &mut Context<V>,
+    email: String,
+    key: Zeroizing<String>,
+    done: impl FnOnce(&mut V, Result<Option<PathBuf>, String>, &mut Context<V>) + 'static,
+) {
+    save_sheet(cx, true, email, keys::now_ms(), key, done);
+}
+
+fn save_sheet<V: 'static>(
+    cx: &mut Context<V>,
+    account: bool,
+    notebook: String,
+    created_ms: i64,
+    key: Zeroizing<String>,
+    done: impl FnOnce(&mut V, Result<Option<PathBuf>, String>, &mut Context<V>) + 'static,
+) {
     let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_RECOVERY_PDF_PATH").map(PathBuf::from) } else { None };
-    let ask = if forced.is_none() { Some(cx.prompt_for_new_path(&default_dir(), Some(&recovery_pdf::suggested_file_name(&notebook)))) } else { None };
+    let ask = if forced.is_none() { Some(cx.prompt_for_new_path(&default_dir(), Some(&if account { recovery_pdf::suggested_file_name(&tr!("cloud-acct-pdf-file")) } else { recovery_pdf::suggested_file_name(&notebook) }))) } else { None };
     cx.spawn(async move |this, cx| {
         let path = match (forced, ask) {
             (Some(p), _) => Some(p),
@@ -125,7 +146,7 @@ pub fn save_pdf<V: 'static>(
         let target = path.clone();
         let res = cx
             .background_spawn(async move {
-                let info = SheetInfo { notebook_name: &notebook, created_ms };
+                let info = SheetInfo { notebook_name: &notebook, created_ms, account };
                 recovery_pdf::save(&target, &info, &key)
             })
             .await;

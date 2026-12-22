@@ -1,5 +1,5 @@
 //! `folio-sync`: Folio Cloud's sync engine on the device, without UI (docs/PLAN_FOLIO_CLOUD.md 5;
-//! phases C2–C3b). The app uses it only behind debug-only variables (`dev`).
+//! phases C2–C3c).
 //!
 //! - [`account`]: the account on this device (sign-in code, OPAQUE password, recovery key, account
 //!   key, identity, signed device list) and the notebooks' keys (signed rosters, epochs, envelopes).
@@ -14,7 +14,7 @@
 //!   snapshots; reconnects; status for a future status bar).
 //! - [`bootstrap`]: put a local notebook in the cloud ([`bootstrap::publish`]) and build it on a new
 //!   device from the server ([`bootstrap::join`]).
-//! - [`dev`]: the app's development wiring (sign-in code read from a `--dev` server).
+//! - [`dev`]: the sign-in code read from a `--dev` server (development and tests).
 //!
 //! **Portability boundary.** The protocol and the crypto are in `folio-cloud-proto` (no tokio, no
 //! files). This crate is the desktop side: tokio, sockets, SQLite through `folio-store`. A web or
@@ -35,9 +35,9 @@ pub mod transport;
 
 pub use account::{Account, AccountError, CodeChecked, NewAccount, Place, SignIn, SignedIn, Unlock};
 pub use device::{Device, DeviceKeyStore, FileKeyStore, SecretKeyStore};
-pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookSync, SyncEvent, SyncState, SyncStatus};
+pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookSync, SyncEvent, SyncProblem, SyncState, SyncStatus};
 pub use link::{LinkGuest, LinkHost};
 pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
 pub use passkey::page::Browser;
 pub use passkey::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};
-pub use transport::{HttpError, MemoryHub, MemoryTransport, Rejected, Transport, WsTransport, http_status};
+pub use transport::{HttpError, MemoryHub, MemoryTransport, Rejected, Transport, Unreachable, WsTransport, http_status};

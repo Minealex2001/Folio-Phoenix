@@ -49,6 +49,8 @@ pub enum DialogEvent {
     ReleaseConnections,
     /// The notebook changed on disk: open it again.
     Reopen,
+    /// The password changed to this one (a synced notebook changes it in the cloud too).
+    PasswordChanged(Zeroizing<String>),
     /// Something Ajustes shows changed (recovery key status).
     Changed,
     /// Replace this dialog by another one.
@@ -235,12 +237,13 @@ impl SecDialog {
                 self.busy = true;
                 cx.notify();
                 self.task = Some(cx.spawn(async move |this, cx| {
-                    let res = cx.background_spawn(async move { keys::change_password(&db, &cur, &new) }).await;
+                    let res = cx.background_spawn(async move { keys::change_password(&db, &cur, &new).map(|_| new) }).await;
                     this.update(cx, |this, cx| {
                         this.busy = false;
                         match res {
-                            Ok(()) => {
+                            Ok(new) => {
                                 crate::diag::info("unlock: password changed", &[]);
+                                cx.emit(DialogEvent::PasswordChanged(new));
                                 this.wipe(cx);
                                 this.phase = Phase::Done;
                                 cx.emit(DialogEvent::Changed);
