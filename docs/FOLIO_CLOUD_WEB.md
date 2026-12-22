@@ -1,13 +1,17 @@
-# Folio Cloud para la página web: cuentas y suscripciones
+# La página web de Folio: cuentas, planes, pagos y descargas
 
-**Para quién es:** la IA (o persona) que hace la página web de Folio dentro de la web de Minealex Games. No hace falta leer
-nada más del repositorio para empezar.
+**Para quién es:** la IA (o persona) que hace la página web de Folio en **https://minealexgames.com** (`/es/folio`, `/en/folio`; Next.js
+en Vercel). Es la **página principal de Folio**: descargas, actualizaciones, planes de Folio Cloud, pagos y la cuenta. No hace falta
+leer nada más del repositorio para empezar.
 **Fecha:** 2026-12-22. **Servidor:** `folio-cloud` 0.1.0, protocolo 1.2.
+
+**En una frase:** la persona entra en minealexgames.com **con la misma cuenta que usa en la app Folio**, y allí ve su plan, lo paga y
+lo gestiona. No hay una cuenta aparte de Minealex Games.
 
 ## 0. Lee esto primero
 
 1. **El servidor existe, pero todavía no tiene nada para la web.** No hay inicio de sesión web, pagos, planes ni CORS.
-   La sección 3 dice qué hay hoy; las secciones 4 a 7 son el **contrato propuesto**, que se construirá en `folio-cloud`.
+   La sección 3 dice qué hay hoy; las secciones 4 a 6 son el **contrato propuesto**, que se construirá en `folio-cloud`.
    Todo lo marcado **[POR HACER]** devuelve hoy 404.
 2. **Las cuentas son de Folio, no de la web.** La web no guarda contraseñas, no crea su propia tabla de usuarios con clave y
    no manda códigos de acceso. Usa «Iniciar sesión con Folio», como se usa «Iniciar sesión con Google».
@@ -20,7 +24,8 @@ nada más del repositorio para empezar.
 
 | Parte de la web | ¿Se puede hacer ya? |
 |---|---|
-| Páginas de presentación, descargas, ayuda y textos legales | Sí |
+| Presentación, ayuda y textos legales | Sí |
+| Descargas y novedades de cada versión | Sí, con datos reales (sección 7) |
 | Diseño de «Planes», «Mi cuenta» y «Licencias» con datos de mentira (secciones 5 y 6) | Sí, detrás de una capa que luego se cambie por la real |
 | Iniciar sesión de verdad | No: falta la sección 4 en el servidor |
 | Cobrar | No: falta la sección 6 y elegir proveedor de pago |
@@ -28,7 +33,7 @@ nada más del repositorio para empezar.
 ## 1. Las piezas
 
 ```text
- Navegador ──► Web de Minealex Games ──(servidor a servidor)──► folio-cloud ◄── avisos firmados ── Proveedor de pago
+ Navegador ──► minealexgames.com ──(servidor a servidor)──► folio-cloud ◄── avisos firmados ── Proveedor de pago
      │                                                              ▲
      └── entra en su cuenta en la página de Folio ──────────────────┤
                                                                     │
@@ -39,11 +44,22 @@ nada más del repositorio para empezar.
 |---|---|
 | **Folio** | La app de notas. Funciona entera sin cuenta |
 | **Folio Cloud** (`folio-cloud`) | Servidor propio en Rust con SQLite: cuentas, sincronización cifrada y, más adelante, planes. Estará en `https://api.folio.com.es`. **Aún no está publicado** |
-| **Página web de Folio** | Lo que vas a hacer tú, en el dominio de Minealex Games |
+| **Página web de Folio** | Lo que vas a hacer tú, en `https://minealexgames.com/{es,en}/folio` |
 | **Folio web** | La app Folio en el navegador. Es **otro proyecto**; no la hagas ni la mezcles con esta web |
 
-La web necesita **una parte de servidor** (por ejemplo, rutas de API de su framework). Una web solo estática no puede guardar
-el secreto de cliente ni los tokens con seguridad.
+Las llamadas a `folio-cloud` se hacen desde **la parte de servidor de Next.js** (*route handlers*, *server actions* o componentes de
+servidor), nunca desde componentes de cliente: ahí van el secreto de cliente y los tokens.
+
+**Páginas previstas** (los nombres son una propuesta; adáptalos a los que ya tenga la web):
+
+| Página | Qué es | Sesión |
+|---|---|---|
+| `/{idioma}/folio` | Presentación | No |
+| `/{idioma}/folio/descargas` | Descargas y novedades (sección 7) | No |
+| `/{idioma}/folio/planes` | Planes y precios, del catálogo | No; para comprar, sí |
+| `/{idioma}/folio/cuenta` | Correo, plan, espacio, facturas y licencias | Sí |
+| `/{idioma}/folio/activar` | Aprobar un servidor de empresa | Sí |
+| `/api/folio/auth/callback` | Vuelta del inicio de sesión | – |
 
 ## 2. Cómo es una cuenta de Folio
 
@@ -54,8 +70,11 @@ el secreto de cliente ni los tokens con seguridad.
 - **La contraseña de cifrado no es una contraseña web.** De ella salen las claves de las notas. El servidor no la conoce ni la
   puede restablecer. La web no debe pedirla **jamás**, ni ofrecer «¿Has olvidado tu contraseña?». Si alguien la pierde, se
   recupera desde Folio, con su clave de recuperación, una passkey o un equipo que tenga la sesión abierta.
-- **Las passkeys están atadas a `folio.com.es`.** No funcionan en páginas del dominio de Minealex Games. Es una de las razones
+- **Las passkeys están atadas a `folio.com.es`.** No funcionan en páginas de `minealexgames.com`. Es una de las razones
   de que el inicio de sesión ocurra en una página de Folio y no en un formulario tuyo.
+
+**Con qué se entra en la web:** correo con código o passkey, a elegir. La contraseña no se usa para entrar en la web, porque es la que
+abre las notas. Es la misma cuenta en todos los casos.
 
 ## 3. La API que existe hoy
 
@@ -100,7 +119,7 @@ framework y no lo programes a mano.
 | Rutas previstas | `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/jwks` |
 | Tipo de cliente | Confidencial: `client_id` + `client_secret`, este solo en el servidor de la web |
 | Permisos (*scopes*) | `openid email account:read billing licenses` |
-| Dirección de vuelta | Exacta y registrada antes. Por ejemplo, `https://<web>/auth/folio/callback` |
+| Dirección de vuelta | `https://minealexgames.com/api/folio/auth/callback` (exacta y registrada antes; en desarrollo, `http://localhost:3000/api/folio/auth/callback`) |
 
 **Pasos:**
 
@@ -214,7 +233,7 @@ Decide por `code`. `message` está en inglés y es para el registro: el texto qu
 2. Tu servidor llama a `POST /web/v1/checkout`, con una cabecera `Idempotency-Key` nueva por cada intento:
 
    ```json
-   {"price_id": "<id de precio>", "seats": 1, "return_url": "https://<web>/cuenta?pago=ok", "cancel_url": "https://<web>/planes"}
+   {"price_id": "<id de precio>", "seats": 1, "return_url": "https://minealexgames.com/es/folio/cuenta?pago=ok", "cancel_url": "https://minealexgames.com/es/folio/planes"}
    ```
 
    Respuesta: `{"url": "https://…", "expires_ms": 1800000000000}`.
@@ -228,18 +247,46 @@ Decide por `code`. `message` está en inglés y es para el registro: el texto qu
 
 Cambiar de plan, tarjeta, facturas y cancelar: con `POST /web/v1/portal` (`{"return_url": "…"}` → `{"url": "…"}`).
 
-La app abrirá la web desde «Mejorar plan». Prevé `https://<web>/planes`, y que aguante parámetros de más sin romperse.
+La app abrirá la web desde «Mejorar plan». Prevé `/{idioma}/folio/planes`, y que aguante parámetros de más sin romperse.
 
 ### Licencias de servidor propio (empresas)
 
 - Es un **pago único por versión mayor** (1.x, 2.x), no una suscripción, por tamaño: hasta 10 editores, hasta 50 o ilimitado.
 - **Activación:** el servidor de la empresa enseña una dirección de la web y un código corto. El administrador abre
-  `https://<web>/activar`, entra con la cuenta que compró la licencia, escribe el código, ve qué servidor lo pide y lo aprueba.
+  `/{idioma}/folio/activar`, entra con la cuenta que compró la licencia, escribe el código, ve qué servidor lo pide y lo aprueba.
 - La página tiene que enseñar los datos del servidor **antes** de aprobar y avisar de que solo se apruebe si la persona acaba
   de instalarlo. No aceptes el código directamente desde la dirección sin esa confirmación.
 - Particulares y familias se lo alojan gratis, sin licencia, con 6 cuentas como máximo.
 
-## 7. Reglas de producto que la web debe respetar
+## 7. Descargas y actualizaciones **[EXISTE HOY]**
+
+- **La web enseña y enlaza; los ficheros están en GitHub Releases** del repositorio público `Minealex2001/Folio-Phoenix`.
+- **La app se actualiza sola** desde un índice firmado en GitHub. Solo acepta descargas de GitHub y comprueba la firma, así que
+  **la web no participa en la actualización**. No copies los instaladores a la web ni cambies de sitio el índice: las apps ya
+  instaladas dejarían de actualizarse.
+- **Canales:** `nightly` (pruebas, se instala aparte), `beta` y `stable`. Hoy solo hay publicada una Nightly. Enseña cada canal
+  solo si tiene versión, y recomienda el más estable que haya.
+
+**De dónde sacar los datos,** sin sesión:
+
+`GET https://api.github.com/repos/Minealex2001/Folio-Phoenix/releases`
+
+- Pídelo desde el servidor y guárdalo en caché (unos 10 minutos): GitHub limita las peticiones sin cuenta.
+- Ignora la versión con etiqueta `update-index` y los borradores. `body` trae las notas en Markdown: límpialas antes de pintarlas.
+- **No escribas nombres de fichero a mano**, porque llevan la versión. Reconócelos por el final:
+
+| Sistema | Fichero que ofrecer |
+|---|---|
+| Windows (x64) | `-windows-x64-setup.exe` |
+| macOS (Apple Silicon) | `-macos-arm64.dmg` (no el `.app.zip`, que es del actualizador) |
+| Linux (x64) | `-linux-x86_64.AppImage` |
+| Comprobación | `SHA256SUMS` |
+
+- Puede faltar algún sistema en una versión recién salida: enseña los que haya y no des un enlace roto.
+- Los instaladores **todavía no llevan firma de Windows ni de Apple**, así que el sistema avisará al abrirlos. Dilo en la página, sin
+  pedir que se desactive ninguna protección.
+
+## 8. Reglas de producto que la web debe respetar
 
 Decidido por el dueño:
 
@@ -261,7 +308,7 @@ Propuesto y **sin confirmar**; no lo publiques como definitivo:
 En ese borrador, los dispositivos son ilimitados y quien solo lee no paga. Las funciones de la columna «Idea» **no están todas
 hechas**: no las anuncies como disponibles sin preguntarlo.
 
-## 8. Seguridad: obligatorio
+## 9. Seguridad: obligatorio
 
 - Secretos (`client_secret`, clave de la sesión) solo en variables de entorno del servidor. Nunca en el repositorio, en el
   navegador ni en el registro.
@@ -272,7 +319,7 @@ hechas**: no las anuncies como disponibles sin preguntarlo.
 - Guarda lo mínimo: el `sub` y la sesión. Plan, correo y espacio se piden a Folio cada vez (como mucho, 1 minuto en memoria).
 - Botones de borrar cuenta: **todavía no**. Se añadirá con su ruta, 30 días de margen y pidiendo entrar otra vez.
 
-## 9. Cómo trabajar mientras falta el servidor
+## 10. Cómo trabajar mientras falta el servidor
 
 Pon todo lo de Folio detrás de **un solo módulo** con dos versiones, elegidas por una variable de entorno:
 
@@ -283,11 +330,10 @@ Pon todo lo de Folio detrás de **un solo módulo** con dos versiones, elegidas 
 El modo `mock` no debe poder activarse en producción. Variables previstas: `FOLIO_ISSUER`, `FOLIO_CLIENT_ID`,
 `FOLIO_CLIENT_SECRET`, `FOLIO_REDIRECT_URI`.
 
-## 10. Pendiente de decidir
+## 11. Pendiente de decidir
 
 | Qué | Quién |
 |---|---|
-| Dirección exacta de la web (se registra como dirección de vuelta) y si tiene parte de servidor | Dueño |
 | Proveedor de pago: Stripe (el IVA lo lleva el dueño) o un vendedor legal como Paddle o Lemon Squeezy (lo llevan ellos) | Dueño, con su gestoría |
 | Planes y precios definitivos; precio de las licencias de 50 editores e ilimitada | Dueño |
 | Condiciones de uso, privacidad, reembolsos y desistimiento | Dueño |
@@ -303,4 +349,5 @@ El modo `mock` no debe poder activarse en producción. Variables previstas: `FOL
 - OAuth 2.0, buenas prácticas de seguridad (RFC 9700): https://www.rfc-editor.org/rfc/rfc9700
 - PKCE (RFC 7636): https://www.rfc-editor.org/rfc/rfc7636
 - Activación con código corto (RFC 8628): https://www.rfc-editor.org/rfc/rfc8628
-- En el repositorio de Folio: `docs/PLAN_FOLIO_CLOUD.md` (§§ 7.9 y 9) y `docs/FOLIO_CLOUD_CRIPTO.md`.
+- API de versiones de GitHub: https://docs.github.com/en/rest/releases/releases
+- En el repositorio de Folio: `docs/ACTUALIZACIONES.md`, `docs/PLAN_FOLIO_CLOUD.md` (§§ 7.9 y 9) y `docs/FOLIO_CLOUD_CRIPTO.md`.

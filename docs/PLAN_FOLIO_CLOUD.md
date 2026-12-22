@@ -1315,10 +1315,10 @@ Notas:
   - **C3d**: beta cerrada. Imagen de Docker básica y TLS detrás de Caddy, envío real de correo, **panel de administración con
     invitaciones** (7.8), límite de espacio por cuenta, borrar del servidor los adjuntos que ya no se usan (hoy se quedan),
     copias del servidor y la prueba del dueño con dos PC.
-    - **Inicio de sesión con Folio para la web** (decidido por el dueño el 2026-12-22): la página web de Folio va en la web de Minealex
-      Games y usa las cuentas de Folio. OpenID Connect con PKCE, página de acceso en el servidor de Folio y `GET /web/v1/account`
+    - **Inicio de sesión con Folio para la web** (decidido por el dueño el 2026-12-22): la página principal de Folio es
+      minealexgames.com (descargas, planes, pagos y cuenta) y se entra con la cuenta de Folio. OpenID Connect con PKCE, página de acceso en el servidor de Folio y `GET /web/v1/account`
       (correo, plan y espacio). Sus tokens solo valen para `/web/v1/*`. Durante la beta, la página de acceso respeta las
-      invitaciones. Contrato: `docs/FOLIO_CLOUD_WEB.md`, §§ 4 y 5. Falta la dirección exacta de la web.
+      invitaciones. Contrato: `docs/FOLIO_CLOUD_WEB.md`, §§ 4 y 5.
     - Catálogo, compra, portal y licencias de ese contrato (§§ 5 y 6) siguen en C9.
 - **C3a hecho el 2026-12-21** (sin interfaz; en la app solo en depuración, con `FOLIO_SYNC_PASSWORD`):
   - Formatos y claves en `docs/FOLIO_CLOUD_CRIPTO.md`; cómo probarlo en `docs/FOLIO_CLOUD_DESARROLLO.md`.
