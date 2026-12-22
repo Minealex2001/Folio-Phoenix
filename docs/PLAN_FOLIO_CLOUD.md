@@ -1199,7 +1199,7 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - Aviso claro cuando la app o el servidor son demasiado antiguos, y copia de la base antes de actualizar el servidor **(propuesta)**.
 - Del dueño: privacidad y condiciones de uso, antes de invitar a otras personas.
 
-**C3e, lo que falta por sincronizar** **(fase nueva)**. Hoy viajan las páginas, las bases de datos, los lienzos y los adjuntos.
+**C3e, lo que falta por sincronizar** **(fase nueva)**. Al acabarla se invita a otras personas a la beta (dueño, 2026-12-22). Hoy viajan las páginas, las bases de datos, los lienzos y los adjuntos.
 - Calendarios propios y sus eventos **(nuevo)**.
 - Memoria, conversaciones e índice de Quill **(nuevo; decidido por el dueño el 2026-12-20)**.
 - Ajustes «Solo esta libreta» **(nuevo)**.
@@ -1480,6 +1480,5 @@ Las de los dos primeros borradores ya están contestadas (ver «Decisiones del d
 5. **Quill en libretas compartidas:** las conversaciones y la memoria van en la libreta. ¿Son de cada miembro (privadas,
    cifradas solo para él) o de todos? Propuesta: las conversaciones, de cada miembro; la memoria sacada de las páginas, de
    todos; la sacada de los chats, de quien chateó.
-6. **¿Invitar a otras personas al acabar la C3d o después de la C3e?** Propuesta: después. En la C3d prueba el dueño con sus dos PC;
-   sin la C3e, a los demás les faltarían el calendario y Quill en el segundo equipo.
+6. **Invitar a otras personas: resuelta el 2026-12-22:** después de la C3e. En la C3d prueba el dueño con sus dos PC.
 7. **PRF por el navegador en escritorio** (7.5): **resuelta el 2026-12-21:** también con la página del servidor.
