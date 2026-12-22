@@ -230,7 +230,7 @@ pub fn assert_not_stored(dir: &std::path::Path, secrets: &[(&str, Vec<u8>)]) {
     for f in all {
         let Ok(content) = std::fs::read(&f) else { continue };
         db |= content.starts_with(b"SQLite format 3");
-        log |= find(&content, b"auth: device signed in");
+        log |= find(&content, b"auth: device signed in") || find(&content, b"admin: signed in");
         for (name, s) in secrets {
             for form in [s.clone(), hex(s).into_bytes(), hex(s).to_uppercase().into_bytes(), b64url(s).into_bytes(), b64url(s).replace('-', "+").replace('_', "/").into_bytes()] {
                 assert!(!find(&content, &form), "{name} is in {}", f.display());

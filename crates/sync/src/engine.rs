@@ -189,7 +189,7 @@ impl std::error::Error for Closed {}
 
 /// The server answered, and said no to the whole connection.
 #[derive(Debug)]
-struct Refused(String);
+struct Refused(String, SyncProblem);
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -227,16 +227,23 @@ pub enum SyncProblem {
     Removed,
     /// The server no longer accepts this device: sign in again. Not tried again.
     SessionEnded,
+    /// The server's administrator suspended the account. It is tried again every so often.
+    Suspended,
     Other,
 }
 
 impl SyncProblem {
+    fn of_code(c: &wire::ErrorCode) -> SyncProblem {
+        if *c == wire::ErrorCode::Suspended { SyncProblem::Suspended } else { SyncProblem::Other }
+    }
+
     fn of_reject(r: &Reject) -> SyncProblem {
         match r {
             Reject::QuotaExceeded { quota, used } => SyncProblem::NoSpace { used: *used, quota: *quota },
             Reject::TooLarge { max } => SyncProblem::TooLarge { max: *max },
             Reject::UnknownNotebook => SyncProblem::Deleted,
             Reject::NotMember => SyncProblem::Removed,
+            Reject::Suspended => SyncProblem::Suspended,
             _ => SyncProblem::Other,
         }
     }
@@ -402,6 +409,7 @@ impl Engine {
             welcomed: false,
             offline_since: None,
             error: None,
+            problem: SyncProblem::Other,
             refused: false,
             status_tx,
             events: events.clone(),
@@ -1425,6 +1433,8 @@ struct Core<T: Transport> {
     welcomed: bool,
     offline_since: Option<i64>,
     error: Option<String>,
+    /// What `error` is.
+    problem: SyncProblem,
     /// `error` is the server's answer, not the lack of one.
     refused: bool,
     status_tx: watch::Sender<SyncStatus>,
@@ -1476,6 +1486,7 @@ impl<T: Transport> Core<T> {
                 Err(e) => {
                     folio_log::info("sync: connection lost", &[("error", folio_log::err(&e))]);
                     self.error = Some(e.to_string());
+                    self.problem = e.downcast_ref::<Refused>().map_or(SyncProblem::Other, |r| r.1.clone());
                     self.refused = refused;
                 }
             }
@@ -1679,7 +1690,7 @@ impl<T: Transport> Core<T> {
                 self.server_minor = minor;
             }
             Some(ServerMsg::Error { code: wire::ErrorCode::Unauthorized, .. }) => return Err(SessionOver.into()),
-            Some(ServerMsg::Error { code, message }) => return Err(Refused(format!("server refused the connection: {code:?}: {message}")).into()),
+            Some(ServerMsg::Error { code, message }) => return Err(Refused(format!("server refused the connection: {code:?}: {message}"), SyncProblem::of_code(&code)).into()),
             Some(_) => bail!("the server did not start with welcome"),
             None => bail!("connection closed before welcome"),
         }
@@ -1927,7 +1938,7 @@ impl<T: Transport> Core<T> {
             ServerMsg::LinkEnded { link } => ctx.emit(SyncEvent::LinkEnded { link: *link }),
             ServerMsg::PasskeysChanged => ctx.emit(SyncEvent::PasskeysChanged),
             ServerMsg::Error { code: wire::ErrorCode::Unauthorized, .. } => return Err(SessionOver.into()),
-            ServerMsg::Error { code, message } => return Err(Refused(format!("server error {code:?}: {message}")).into()),
+            ServerMsg::Error { code, message } => return Err(Refused(format!("server error {code:?}: {message}"), SyncProblem::of_code(code)).into()),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } | ServerMsg::Presence { .. } => {}
         }
         Ok(())
@@ -1942,7 +1953,7 @@ impl<T: Transport> Core<T> {
             SyncState::Error { reason: SessionOver.to_string(), problem: SyncProblem::SessionEnded }
         } else if !self.online || (!connected && self.offline_since.is_some() && !self.refused) {
             SyncState::Offline { since_ms: self.offline_since.unwrap_or_else(folio_log::now_ms) }
-        } else if let Some(e) = of_notebooks().or_else(|| Some(SyncState::Error { reason: self.error.clone()?, problem: SyncProblem::Other })) {
+        } else if let Some(e) = of_notebooks().or_else(|| Some(SyncState::Error { reason: self.error.clone()?, problem: self.problem.clone() })) {
             e
         } else if notebooks.values().any(|n| n.pending_changes > 0) {
             SyncState::Uploading { changes: notebooks.values().map(|n| n.pending_changes).sum() }

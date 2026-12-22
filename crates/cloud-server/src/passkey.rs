@@ -49,10 +49,10 @@ pub(crate) enum Ceremony {
     Register(PasskeyRegistration),
 }
 
-struct Waiting {
-    ceremony: Ceremony,
+pub(crate) struct Waiting {
+    pub(crate) ceremony: Ceremony,
     /// Who may finish it (registrations only): the session that started it.
-    token_hash: Option<Vec<u8>>,
+    pub(crate) token_hash: Option<Vec<u8>>,
     until: Instant,
 }
 
@@ -84,7 +84,7 @@ impl Passkeys {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, w| w.until > Instant::now());
     }
 
-    fn keep(&self, app: &App, ceremony: Ceremony, token_hash: Option<Vec<u8>>) -> Result<Uuid, HttpErr> {
+    pub(crate) fn keep(&self, app: &App, ceremony: Ceremony, token_hash: Option<Vec<u8>>) -> Result<Uuid, HttpErr> {
         let id = Uuid::new_v4();
         let mut m = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
         if m.len() >= MAX_WAITING {
@@ -98,7 +98,7 @@ impl Passkeys {
     }
 
     /// Take a ceremony: it is used up whatever happens next.
-    fn take(&self, id: Uuid) -> Option<Waiting> {
+    pub(crate) fn take(&self, id: Uuid) -> Option<Waiting> {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id).filter(|w| w.until > Instant::now())
     }
 
@@ -153,21 +153,33 @@ impl Passkeys {
     }
 
     async fn login(&self, app: &Arc<App>, ceremony: Ceremony, credential: &str) -> Result<(Uuid, CredId)> {
-        let Ceremony::Login(state) = ceremony else { bail!("another kind of ceremony") };
-        let cred: PublicKeyCredential = serde_json::from_str(credential)?;
-        let (user, id) = self.wa.identify_discoverable_authentication(&cred).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        let id = CredId::from_bytes(id).context("bad credential id")?;
+        let (user, id, cred) = self.whose(credential)?;
         let i2 = id.clone();
         let (account, stored) = app.db(move |db| db.passkey(&i2)).await?.context("unknown passkey")?;
         if account != user {
             bail!("the passkey names another account");
         }
-        let mut pk: Passkey = serde_json::from_str(&stored)?;
-        let res = self.wa.finish_discoverable_authentication_v2(&cred, state, &pk).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        pk.update_credential(&res);
-        let (i2, json) = (id.clone(), serde_json::to_string(&pk)?);
+        let json = self.check_use(ceremony, &cred, &stored)?;
+        let i2 = id.clone();
         app.db(move |db| db.passkey_used(&i2, &json)).await?;
         Ok((account, id))
+    }
+
+    /// Who a credential says it is from: nothing is checked yet ([`Passkeys::check_use`]).
+    pub(crate) fn whose(&self, credential: &str) -> Result<(Uuid, CredId, PublicKeyCredential)> {
+        let cred: PublicKeyCredential = serde_json::from_str(credential)?;
+        let (user, id) = self.wa.identify_discoverable_authentication(&cred).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let id = CredId::from_bytes(id).context("bad credential id")?;
+        Ok((user, id, cred))
+    }
+
+    /// Check the use of a `stored` passkey: what to store in its place.
+    pub(crate) fn check_use(&self, ceremony: Ceremony, cred: &PublicKeyCredential, stored: &str) -> Result<String> {
+        let Ceremony::Login(state) = ceremony else { bail!("another kind of ceremony") };
+        let mut pk: Passkey = serde_json::from_str(stored)?;
+        let res = self.wa.finish_discoverable_authentication_v2(cred, state, &pk).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        pk.update_credential(&res);
+        Ok(serde_json::to_string(&pk)?)
     }
 }
 
@@ -196,7 +208,7 @@ pub(crate) fn enabled(app: &App) -> Result<&Passkeys, HttpErr> {
 }
 
 pub(crate) fn limit(app: &App, peer: SocketAddr) -> Result<(), HttpErr> {
-    if under_limit(app, format!("passkey:{}", peer.ip()), app.cfg.passkeys_per_ip_hour) {
+    if under_limit(app, format!("passkey:{}", crate::proxy::limit_key(peer.ip())), app.cfg.passkeys_per_ip_hour) {
         return Ok(());
     }
     folio_log::warn("auth: passkey ceremonies rate-limited", &[]);
@@ -244,8 +256,11 @@ pub(crate) async fn open_session(app: &Arc<App>, account: Uuid, credential: Cred
             let (Some(email), true) = (db.email_of(account)?, db.passkey(&credential)?.is_some_and(|(a, _)| a == account)) else {
                 return Ok(Err(plain(StatusCode::UNAUTHORIZED, "the passkey was not accepted")));
             };
+            if db.is_suspended(account)? {
+                return Ok(Err(Reject::Suspended.into()));
+            }
             if !db.register_device(account, device, &key, &name)? {
-                return Ok(Err(plain(StatusCode::CONFLICT, "device id belongs to another account or key")));
+                return Ok(Err(crate::account::device_taken()));
             }
             let session = db.new_session(device)?;
             db.prove_session(&token_hash(&session))?;
@@ -271,6 +286,13 @@ pub async fn login_start(State(app): State<Arc<App>>, ConnectInfo(peer): Connect
 pub async fn login_finish(State(app): State<Arc<App>>, b: Bytes) -> Res {
     let pk = enabled(&app)?;
     let req: PasskeyLoginFinish = body(&b)?;
+    // Before the challenge is spent: see [`crate::account::device_taken`].
+    if let Ok((_, id, _)) = pk.whose(&req.credential) {
+        let (device, key) = (req.device, req.device_key);
+        if app.db(move |db| Ok(match db.passkey(&id)? { Some((a, _)) => db.device_taken(Some(a), device, &key)?, None => false })).await? {
+            return Err(crate::account::device_taken());
+        }
+    }
     let Some(w) = pk.take(req.challenge).filter(|w| w.token_hash.is_none()) else {
         return Err(plain(StatusCode::GONE, "no such challenge: start again"));
     };

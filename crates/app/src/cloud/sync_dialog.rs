@@ -51,6 +51,7 @@ pub(super) fn error_text(e: &anyhow::Error) -> String {
             Reject::NotMember | Reject::ReadOnly => tr!("cloud-set-err-member"),
             Reject::UnknownNotebook => tr!("cloud-set-err-gone"),
             Reject::TooLarge { .. } => tr!("cloud-set-err-large"),
+            Reject::Suspended => tr!("cloud-set-err-suspended"),
             Reject::RateLimited { retry_after_ms } => locked(*retry_after_ms),
             _ => tr!("cloud-set-err-other"),
         };
@@ -87,6 +88,7 @@ pub(super) fn problem_text(p: Option<&SyncProblem>) -> String {
         Some(SyncProblem::TooLarge { .. }) => tr!("cloud-set-err-large"),
         Some(SyncProblem::Deleted) => tr!("cloud-set-err-gone"),
         Some(SyncProblem::Removed) => tr!("cloud-set-err-member"),
+        Some(SyncProblem::Suspended) => tr!("cloud-set-err-suspended"),
         Some(SyncProblem::SessionEnded) => tr!("cloud-set-ended"),
         Some(SyncProblem::Other) | None => tr!("cloud-set-err-sync"),
     }

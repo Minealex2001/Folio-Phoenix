@@ -1,0 +1,111 @@
+# Folio Cloud: el panel de administración (C3d)
+
+Lo que el servidor le da a la página del panel, y quién hace qué. Aspecto y textos: la maqueta aprobada, `crates/ui/mockup/admin/`
+(solo la edición «Folio», sin planes, suscripciones ni licencias: eso es C4 y C9). Plan: `PLAN_FOLIO_CLOUD.md`, 7.8.
+
+## Piezas (`crates/cloud-server/src/admin/`)
+
+| Fichero | Qué |
+|---|---|
+| `mod.rs` | Dirección y puerto propios, rutas, cookie, comprobación de origen y anfitrión, estado del panel |
+| `auth.rs` | Primer administrador (código de la terminal), passkeys, sesiones, «confirma que eres tú» |
+| `people.rs` | Invitaciones, registro abierto, cuentas, límites, suspender, borrar |
+| `db.rs` | Las tablas del panel (esquema 6) |
+| `health.rs` | Errores agrupados, disco, correo y avisos al administrador |
+| `backup.rs` | Copias del servidor: hacer, comprobar, guardar las últimas N, restaurar |
+| `../web/admin/` | `index.html`, `admin.css`, `admin.js`, `es.js`, `en.js`, y las fuentes |
+
+## Reglas
+
+- **Puerto aparte**, por defecto `127.0.0.1:8788`; no se abre a internet salvo que se configure (`--admin-listen`, `--admin-url`).
+  Con el valor de fábrica se entra desde el propio servidor o con un túnel SSH (`http://localhost:8788`).
+- El primer administrador se crea en la terminal: `folio-cloud admin create <correo> --data-dir …` escribe un código (15 minutos, 5
+  intentos). El mismo comando sirve si se pierden todas las passkeys.
+- Solo se entra con passkey. La sesión va en una cookie `HttpOnly`, `SameSite=Strict`, y dura 12 horas sin usarla. Lo que la página pide sola (`X-Folio-Alone`) no la alarga.
+- **Confirmar:** lo que borra o no se puede deshacer pide otra vez la passkey. Cada confirmación vale para **una** acción y 2 minutos.
+- Toda petición comprueba el anfitrión (`Host`); las que cambian algo, también `Origin` y que el cuerpo sea JSON.
+- Nada de títulos ni contenido, ni quién comparte con quién. Las libretas salen por orden («Libreta 1»), sin su id.
+- Todo cambio queda en el registro, con quién lo hizo.
+
+## Rutas (JSON; horas en milisegundos UTC; tamaños en bytes)
+
+Los errores son `{"code": "…", "message": "…"}`: 401 `signed_out`, 403 `confirm` (falta confirmar con la passkey), 403 `origin`,
+404 `gone`, 409 `conflict`, 429 `wait`, 400 `bad`, 500 `internal`. La página enseña textos suyos según `code`, nunca `message`.
+
+| Ruta | Pide | Da |
+|---|---|---|
+| `GET /api/state` (sin sesión) | | `{signed_in, email, host, has_admin}`; `email` nulo sin sesión |
+| `POST /api/first/code` (sin sesión) | `{code}` | `{setup, email, options}`; 400 `wrong_code`, 410 `code_gone` |
+| `POST /api/first/finish` (sin sesión) | `{setup, credential, label}` | `{}` y la cookie |
+| `POST /api/login/start` (sin sesión) | `{}` | `{challenge, options}` |
+| `POST /api/login/finish` (sin sesión) | `{challenge, credential}` | `{}` y la cookie; 401 `refused` |
+| `POST /api/logout` | `{}` | `{}` |
+| `POST /api/confirm/start`, `/finish` | como `login` | `{}`: la siguiente acción que lo pida pasa |
+| `GET /api/passkeys` | | `{passkeys: [{id, label, created, last_used, current}]}` |
+| `POST /api/passkeys/start` **confirma** | `{}` | `{setup, options}` |
+| `POST /api/passkeys/finish` | `{setup, credential, label}` | `{}` |
+| `DELETE /api/passkeys/{id}` **confirma** | | `{}`; la última no se puede quitar (409) |
+| `GET /api/overview` | | ver abajo |
+| `GET /api/invites` | | `{open, invites: [{id, email, at, state, account}]}`; `state`: `sent`, `failed`, `accepted`, `expired`; `account` es el id de la cuenta o nulo; más recientes primero |
+| `POST /api/invites` | `{emails: [..]}` | `{added: n, already: [correos], bad: [correos]}` |
+| `POST /api/invites/{id}/resend` | `{}` | la invitación |
+| `DELETE /api/invites/{id}` | | `{}`; una aceptada no se quita (409). Deshacer es volver a invitar con `{"emails":[…],"quiet":true}`: no manda otro correo |
+| `PUT /api/registration` | `{open}` | `{}` |
+| `GET /api/accounts` | | `{default_limit, accounts: [Account]}` |
+| `PUT /api/default-limit` | `{bytes}` | `{}` |
+| `GET /api/accounts/{id}` | | `Account` y además `{books: [{bytes, last}], attachments, devices: [Device]}` |
+| `PUT /api/accounts/{id}/limit` | `{bytes}` (nulo: el de todos) | `{}` |
+| `POST /api/accounts/{id}/suspend`, `/resume`, `/undelete` | `{}` | `{}` |
+| `DELETE /api/accounts/{id}` **confirma** | | `{delete_at}`: 30 días |
+| `DELETE /api/accounts/{id}/devices/{device}`; `DELETE /api/accounts/{id}/devices` (todos) | | `{}` |
+| `GET /api/server` | | ver abajo |
+| `POST /api/backups` | `{}` | `{}` (empieza; se sigue con `GET /api/server`); 409 si ya hay una en marcha o no hay carpeta |
+| `POST /api/backups/{id}/check` | `{}` | `{ok}` |
+| `PUT /api/backups/keep` | `{n}` (7, 14 o 30); **confirma** si baja y hay copias que se borran | `{deleted}` |
+| `POST /api/mail/test` | `{}` | `{ok}`: manda un correo al administrador |
+| `POST /api/errors/{kind}/seen` | `{}` | `{}` |
+| `GET /api/log?kind=&before=` | | `{entries: [{id, at, who, kind, action, args}], more}` de 100 en 100 |
+
+`Account`: `{id, email, since, last, state, delete_at, devices, books, used, limit, own_limit, admin}`. `state`: `active`,
+`suspended`, `deleting`. En el listado, `devices` y `books` son números. `admin`: es la del administrador; no se suspende ni se borra.
+`limit` es el que vale; `own_limit` dice si es suyo. `Device`: `{id, label, last, connected}`.
+
+`GET /api/overview`: `{checked, version, problems: [..], disk: {used, total}, backup: {configured, last, running, failed}, mail: {ok, last},
+connected, accounts, suspended, near_limit, pending_invites, open}`. `problems`: `disk`, `backup`, `mail`. `mail.ok` es nulo si aún no ha
+salido ninguno. «Cerca del límite» es a partir del 80 %; el disco avisa a partir del 90 %.
+
+`GET /api/server`: `{version, disk: {attachments, notebooks, system, free, total}, backup: {configured, keep, running, progress, failed,
+list: [{id, at, bytes, checked}]}, mail: {ok, last, dev}, errors: [{kind, count, first, last, accounts, detail}]}`. `progress` de 0 a 1.
+`system` es lo demás que ocupa el disco. `errors[].kind`: `mail`, `too_large`, `internal`, `backup`; la página pone el título y qué hacer.
+
+Registro: `kind` es `acc`, `inv` o `srv`. `action` y `args` (la página escribe la frase en su idioma): `invite {email}`,
+`invite_resend {email}`, `invite_remove {email}`, `registration {open}`, `limit {email, bytes}` (nulo: el de todos),
+`default_limit {bytes}`, `suspend {email}`, `resume {email}`, `delete {email}`, `undelete {email}`, `deleted {email}` (pasados los 30
+días), `sign_out {email, device}` (`device` nulo: todos), `backup {ok}`, `backup_check {ok}`, `keep {n}`, `mail_test {ok}`,
+`passkey_add {label}`, `passkey_remove {label}`, `admin_new {email}` (`who`: `terminal`), `sign_in {}`. `who` es un correo,
+`terminal` o `server`.
+
+## Copias del servidor y órdenes de terminal
+
+Con `--backup-dir`, una copia al arrancar si toca y otra cada día a `--backup-hour` (hora UTC; por defecto las 3). Cada copia es una
+foto de la base de datos (`VACUUM INTO`) y los ficheros que nombra; los ficheros iguales se guardan una vez para todas. Se lee entera
+antes de darla por buena. Si falla, el administrador recibe un correo. Sin `--backup-dir` no hay copias, y el panel lo dice. **`server-setup.key` no va en la copia**: sin ella no se puede
+entrar con contraseña en un servidor restaurado, así que hay que guardarla aparte.
+
+| Orden | Qué hace |
+|---|---|
+| `folio-cloud admin create <correo> --data-dir <d>` | Código para el primer administrador, otro más, o quien perdió sus passkeys |
+| `folio-cloud admin accounts --data-dir <d>` | Las cuentas, su estado y su espacio |
+| `folio-cloud backup check [<copia>] --backup-dir <c>` | Leer una copia entera |
+| `folio-cloud backup restore [<copia>] --backup-dir <c> --data-dir <vacía>` | Restaurar; nunca sobre datos |
+
+## Decisiones tomadas al programarlo (el dueño puede cambiarlas)
+
+- **Registro cerrado** en un servidor de verdad, abierto con `--dev`. A quien no está invitado se le contesta lo mismo que a los demás;
+  solo lo sabe quien abre su correo («no tienes invitación»). Las invitaciones caducan a los 14 días.
+- **Borrar una cuenta** la suspende 30 días y luego borra sus datos y las libretas suyas, también para quienes las compartían (cada uno
+  conserva la copia de su equipo). Queda una fila sin correo ni claves privadas, solo con las públicas, para que los demás puedan
+  seguir comprobando lo que esa persona escribió en libretas de otros.
+- El espacio de cada cuenta cuenta solo sus libretas, no las que le comparten.
+- Se ven los nombres de los equipos. El registro de cambios se guarda un año.
+- Puede haber varios administradores.

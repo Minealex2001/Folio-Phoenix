@@ -1,4 +1,4 @@
-# Folio Cloud: desarrollo (fases C2a a C3c)
+# Folio Cloud: desarrollo (fases C2a a C3d)
 
 Cómo arrancar el servidor de desarrollo, cómo correr las pruebas y dónde queda cada cosa. El plan está en
 `docs/PLAN_FOLIO_CLOUD.md`; las cuentas y las claves (formatos, etiquetas, qué ve el servidor), en
@@ -39,7 +39,11 @@ pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- --dev --data-dir $env:TEMP\f
   `--public-url https://…` y, si hace falta, `--rp-id`; sin ellos el servidor no ofrece passkeys. Límites: `--passkey-ttl-secs`
   (300), `--passkeys-per-ip` (120 por hora) y `--link-ttl-secs` (300, código entre equipos).
 - Una base de datos de C3a (esquema 2) se migra sola a la 3 (tabla `passkeys`).
-- Solo `http://` y `ws://` todavía (TLS es C3d, detrás de Caddy).
+- El servidor habla `http://`; el TLS lo pone un proxy delante (Caddy). La app habla `https://` y `wss://` con los certificados en los
+  que confía el sistema, y `http://` solo con este mismo equipo. Con proxy, `--trusted-proxy` (sus direcciones, o `private`): sin eso
+  los límites por dirección contarían a todo el mundo como uno.
+- El panel de administración va en otro puerto (`127.0.0.1:8788`; con `--dev`, solo si se da `--admin-listen`): `docs/FOLIO_CLOUD_PANEL.md`.
+  Con `--dev` cualquiera se registra; sin él, solo quien tiene invitación.
 - `--help` lista los límites: tamaño de lote, de instantánea y de adjunto, lotes por segundo y cuenta, cuota (de momento
   solo un tope fijo), cada cuántos lotes se pide una instantánea, retención y cada cuánto se compacta.
 - `GET /status` (sin sesión) devuelve versión, conexiones abiertas y memoria del proceso (`rss_bytes`).
@@ -257,7 +261,7 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 
 ## Por dónde va (2026-12-22)
 
-La C3c está escrita, revisada y probada en Linux (Xvfb, dos ventanas). Para cerrarla solo falta la CI en Windows, macOS y Linux.
+La C3c está cerrada (2026-12-22): probada en Linux (Xvfb, dos ventanas) y con la CI en verde en Windows, macOS y Linux.
 
 Último repaso (2026-12-22):
 
@@ -281,8 +285,16 @@ un equipo («Sesión terminada»; lo que escribe ya no sale), una reunión simul
 y un fichero de Drive, una imagen y un archivo que llegan después de su bloque. Sin ver en la app:
 una imagen dentro de unas columnas, y un miembro que solo lee (los dos, con pruebas automáticas).
 
-Después, la C3d, empezando por el panel (maqueta aprobada en `crates/ui/mockup/admin/`); la imagen de Docker, al final. Qué va en cada fase:
-`docs/PLAN_FOLIO_CLOUD.md`, 10.1. Solo en Windows y con el dueño: Windows Hello.
+**C3d, en marcha** (2026-12-22). Hecho:
+
+- El panel de administración entero (`docs/FOLIO_CLOUD_PANEL.md`): invitaciones, cuentas, límites, copias del servidor, correo, errores y
+  registro. Probado con `tests/admin.rs` y en Chromium contra el servidor real con una passkey virtual. Sin probar: una passkey de
+  verdad, Firefox, Safari y un teléfono.
+- `https`/`wss` en la app y la dirección de quien llama detrás de un proxy (`tests/tls.rs`, solo en Linux).
+- **Entrar con otra cuenta en el mismo equipo** fallaba: el identificador del equipo era de la cuenta anterior. Ahora Folio se hace
+  otro y repite la petición, sin gastar el código ni la passkey.
+
+Lo que queda de la C3d y qué va en cada fase: `docs/PLAN_FOLIO_CLOUD.md`, 10.1. La imagen de Docker, al final. Solo en Windows y con el dueño: Windows Hello.
 
 En Linux no hay `x.ps1`: se usa `cargo` directamente, con `CARGO_PROFILE_DEV_DEBUG=line-tables-only` y las dependencias de sistema de
 `.github/workflows/ci.yml`. Con poco disco, compilar por paquetes (`-p`) y sin `folio-meeting-worker`.

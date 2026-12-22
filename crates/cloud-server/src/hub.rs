@@ -23,6 +23,8 @@ pub enum Fwd {
     Deleted { notebook: Uuid },
     /// This device was taken out of the account: say so and close.
     DeviceRevoked,
+    /// The device's account was suspended: say so and close.
+    Suspended,
     /// For every connection of an account, whatever it is subscribed to.
     Account(Arc<ServerMsg>),
 }
@@ -76,6 +78,20 @@ impl Hub {
     /// End the device's connections.
     pub fn revoke_device(&self, device: Uuid) {
         send(&self.devices, device, 0, Fwd::DeviceRevoked);
+    }
+
+    /// End the connections of a device whose account was suspended.
+    pub fn suspend_device(&self, device: Uuid) {
+        send(&self.devices, device, 0, Fwd::Suspended);
+    }
+
+    pub fn connected(&self, device: Uuid) -> bool {
+        self.devices.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&device)
+    }
+
+    /// How many devices are connected.
+    pub fn devices(&self) -> usize {
+        self.devices.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// Send `fwd` to every connection of `notebook` except `except` (0: none).

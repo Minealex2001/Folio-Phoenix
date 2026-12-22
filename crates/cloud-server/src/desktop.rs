@@ -149,6 +149,17 @@ pub async fn start(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<S
 pub async fn exchange(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
     enabled(&app)?;
     let req: DesktopExchange = body(&b)?;
+    // Before the flow is spent: see [`crate::account::device_taken`].
+    let who = app.flows.with(|m| match m.get(&req.flow)?.done.as_ref()?.outcome {
+        Outcome::Login { account } => Some(account),
+        _ => None,
+    });
+    if let Some(a) = who {
+        let (device, key) = (req.device, req.device_key);
+        if app.db(move |db| db.device_taken(Some(a), device, &key)).await? {
+            return Err(crate::account::device_taken());
+        }
+    }
     // Taken out whatever happens: one try.
     let flow = app.flows.with(|m| m.remove(&req.flow)).filter(|f| f.until > Instant::now()).ok_or_else(gone)?;
     let done = flow.done.filter(|d| d.until > Instant::now()).ok_or_else(gone)?;

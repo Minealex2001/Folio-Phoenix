@@ -41,8 +41,9 @@ use zeroize::Zeroizing;
 
 use crate::App;
 use crate::db::{Authed, CodeCheck, LoginGate};
-use crate::http::{HttpErr, Res, auth, auth_unproven, cbor, plain};
+use crate::http::{HttpErr, Res, auth, auth_any, auth_unproven, cbor, plain};
 use crate::hub::Fwd;
+use crate::mail::Mail;
 
 /// How long a started OPAQUE login waits for its finish.
 const LOGIN_WAIT: Duration = Duration::from_secs(120);
@@ -67,13 +68,18 @@ pub(crate) fn body<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, HttpEr
     wire::decode(b).map_err(|e| plain(StatusCode::BAD_REQUEST, &format!("bad request body: {e}")))
 }
 
-fn normalize_email(e: &str) -> Option<String> {
+pub(crate) fn normalize_email(e: &str) -> Option<String> {
     let e = e.trim().to_lowercase();
     (e.len() <= folio_cloud_proto::api::MAX_EMAIL && e.contains('@') && !e.starts_with('@') && !e.ends_with('@') && !e.chars().any(char::is_whitespace)).then_some(e)
 }
 
+/// The app answers it with a new device id and the same request.
+pub(crate) fn device_taken() -> HttpErr {
+    plain(StatusCode::CONFLICT, "device id belongs to another account or key")
+}
+
 /// A short hash of an address for the log (never the address).
-fn email_tag(email: &str) -> String {
+pub(crate) fn email_tag(email: &str) -> String {
     hex(&Sha256::digest(email.as_bytes())[..6])
 }
 
@@ -181,22 +187,25 @@ fn check_slots(slots: &[Slot], passkeys: bool) -> Result<(), HttpErr> {
 pub async fn email_start(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, b: Bytes) -> Res {
     let req: EmailStart = body(&b)?;
     let email = normalize_email(&req.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;
-    if !under_limit(&app, format!("ip:{}", peer.ip()), app.cfg.codes_per_ip_hour) || !under_limit(&app, format!("email:{email}"), app.cfg.codes_per_email_hour) {
+    if !under_limit(&app, format!("ip:{}", crate::proxy::limit_key(peer.ip())), app.cfg.codes_per_ip_hour) || !under_limit(&app, format!("email:{email}"), app.cfg.codes_per_email_hour) {
         folio_log::warn("auth: code send rate-limited", &[("email", folio_log::text(email_tag(&email)))]);
         return Err(HttpErr::from(Reject::RateLimited { retry_after_ms: 3_600_000 }));
     }
-    let code = Zeroizing::new(new_code());
-    let h = code_hash(&app, &email, &code);
-    let ttl = app.cfg.code_ttl.as_millis() as i64;
-    let e2 = email.clone();
-    app.db(move |db| db.put_code(&e2, &h, ttl)).await?;
-    let (mailer, e3, c3) = (app.mailer.clone(), email.clone(), code.clone());
-    let sent = tokio::task::spawn_blocking(move || mailer.send_code(&e3, &c3)).await.map_err(|e| anyhow::anyhow!("mail task: {e}"))?;
-    if let Err(e) = sent {
-        folio_log::error("auth: sending the code failed", &[("email", folio_log::text(email_tag(&email))), ("error", folio_log::err(&e))]);
+    let (e2, open) = (email.clone(), app.cfg.dev);
+    // The answer is the same for everybody; only the owner of the address learns whether there is a code.
+    let mail = if app.db(move |db| db.may_register(&e2, open)).await? {
+        let code = Zeroizing::new(new_code());
+        let (e2, h, ttl) = (email.clone(), code_hash(&app, &email, &code), app.cfg.code_ttl.as_millis() as i64);
+        app.db(move |db| db.put_code(&e2, &h, ttl)).await?;
+        Mail::Code { code }
+    } else {
+        Mail::NotInvited
+    };
+    let invited = matches!(mail, Mail::Code { .. });
+    if app.mail(&email, mail).await.is_err() {
         return Err(plain(StatusCode::BAD_GATEWAY, "the code could not be sent"));
     }
-    folio_log::info("auth: code sent", &[("email", folio_log::text(email_tag(&email)))]);
+    folio_log::info("auth: code asked", &[("email", folio_log::text(email_tag(&email))), ("invited", invited.into())]);
     Ok(StatusCode::OK.into_response())
 }
 
@@ -208,17 +217,30 @@ pub async fn email_verify(State(app): State<Arc<App>>, b: Bytes) -> Res {
     let tries = app.cfg.code_tries;
     let label: String = req.label.chars().take(64).collect();
     let (device, key) = (req.device, req.device_key);
-    let e2 = email.clone();
+    let (e2, open) = (email.clone(), app.cfg.dev);
     let out = app
         .db(move |db| {
+            // Said before the code is spent: the app tries again with a new device (another account was here).
+            if db.device_taken(db.account_by_email(&e2)?, device, &key)? {
+                return Ok(Err(device_taken()));
+            }
             match db.check_code(&e2, &h, tries)? {
                 CodeCheck::Ok => {}
                 CodeCheck::Wrong => return Ok(Err(plain(StatusCode::UNAUTHORIZED, "wrong code"))),
                 CodeCheck::Gone => return Ok(Err(plain(StatusCode::GONE, "no valid code: ask for a new one"))),
             }
+            if !db.may_register(&e2, open)? {
+                return Ok(Err(plain(StatusCode::GONE, "no valid code: ask for a new one")));
+            }
+            if db.account_by_email(&e2)?.is_some_and(|a| db.is_suspended(a).unwrap_or(true)) {
+                return Ok(Err(Reject::Suspended.into()));
+            }
             let (account, created) = db.account_for_email(&e2)?;
+            if created {
+                db.accept_invite(&e2)?;
+            }
             if !db.register_device(account, device, &key, &label)? {
-                return Ok(Err(plain(StatusCode::CONFLICT, "device id belongs to another account or key")));
+                return Ok(Err(device_taken()));
             }
             let session = db.new_session(device)?;
             let state = if db.account_ready(account)? { AccountState::Ready } else { AccountState::New };
@@ -240,7 +262,7 @@ pub async fn email_verify(State(app): State<Arc<App>>, b: Bytes) -> Res {
 }
 
 pub async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
-    let who = auth_unproven(&app, &headers).await?;
+    let who = auth_any(&app, &headers).await?;
     let h = who.token_hash.clone();
     app.db(move |db| db.delete_session(&h)).await?;
     Ok(StatusCode::OK.into_response())

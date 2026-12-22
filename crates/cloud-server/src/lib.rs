@@ -20,12 +20,14 @@
 //!   in the browser for it; `link.rs`: carrying the account key from a signed-in device to a new one.
 //! - `mail.rs`: sending the codes; `setup_key.rs`: the server's own secrets, outside the database.
 //! - `ws.rs`: one WebSocket per device, subscribed to several notebooks.
+//! - `admin/`: the administration panel, on an address of its own (docs/FOLIO_CLOUD_PANEL.md), and backups.
 //! - `hub.rs`: who is subscribed to what, for forwarding.
 //!
 //! **Development mode** (`--dev`): codes are not mailed but kept for `GET /dev/last-code?email=`.
 //! Without `--dev` that route does not exist and `--smtp-host` is required.
 
 mod account;
+pub mod admin;
 pub mod blob;
 pub mod db;
 mod desktop;
@@ -35,6 +37,7 @@ mod hub;
 mod link;
 pub mod mail;
 mod passkey;
+pub mod proxy;
 pub mod setup_key;
 mod ws;
 
@@ -94,6 +97,15 @@ pub struct Config {
     pub retention: Duration,
     /// How often compaction runs.
     pub compact_every: Duration,
+    /// Where the administration panel listens (`None`: no panel), and the address it is opened at (by default
+    /// `http://localhost:<port>`).
+    pub admin_listen: Option<SocketAddr>,
+    pub admin_url: Option<String>,
+    /// The proxies in front, whose word on who is calling is taken.
+    pub trusted_proxies: proxy::Trusted,
+    /// Where the server's backups go, one every night at this hour (UTC). `None`: none are made.
+    pub backup_dir: Option<PathBuf>,
+    pub backup_hour: u32,
 }
 
 impl Config {
@@ -118,10 +130,15 @@ impl Config {
             max_blob_bytes: 64 * 1024 * 1024,
             batches_per_sec: 50,
             batch_burst: 200,
-            quota_bytes: 1024 * 1024 * 1024,
+            quota_bytes: 1_000_000_000,
             snapshot_every: 500,
             retention: Duration::from_secs(30 * 24 * 3600),
             compact_every: Duration::from_secs(600),
+            admin_listen: Some("127.0.0.1:8788".parse().expect("valid address")),
+            admin_url: None,
+            trusted_proxies: Default::default(),
+            backup_dir: None,
+            backup_hour: 3,
         }
     }
 
@@ -158,6 +175,11 @@ pub struct App {
     pub(crate) passkeys: Option<passkey::Passkeys>,
     pub(crate) flows: desktop::Flows,
     pub(crate) links: link::Links,
+    pub(crate) copies: Option<admin::health::Copies>,
+    /// Held while invitations are mailed.
+    pub(crate) inviting: Mutex<()>,
+    /// The panel's address, once it is up (for the mails to the administrators).
+    pub(crate) admin_url: Mutex<Option<String>>,
 }
 
 impl App {
@@ -179,8 +201,12 @@ impl App {
         if passkeys.is_none() {
             folio_log::warn("cloud: no --public-url: passkeys are off", &[]);
         }
+        let copies = cfg.backup_dir.clone().map(|d| admin::backup::Backups::new(d).context("--backup-dir")).transpose()?.map(admin::health::Copies::new);
         Ok(Arc::new(App {
             cfg,
+            copies,
+            inviting: Mutex::new(()),
+            admin_url: Mutex::new(None),
             passkeys,
             flows: desktop::Flows::default(),
             links: link::Links::default(),
@@ -390,6 +416,21 @@ pub fn compact_once(app: &App) -> Result<usize> {
     Ok(total)
 }
 
+/// What runs every [`Config::compact_every`], on a blocking thread. One step that fails does not hold the others.
+fn every_so_often(app: &App) {
+    let step = |what: &'static str, r: Result<()>| {
+        if let Err(e) = r {
+            folio_log::error("cloud: a periodic task failed", &[("task", what.into()), ("error", folio_log::err(&e))]);
+        }
+    };
+    step("compaction", compact_once(app).map(drop));
+    step("panel", app.db.lock().unwrap_or_else(|e| e.into_inner()).purge_admin());
+    step("accounts", admin::people::purge(app));
+    admin::people::send_invites_now(app);
+    step("backup", admin::health::backup_due(app).and_then(|due| if due { admin::health::make_backup(app, "server").map(drop) } else { Ok(()) }));
+    step("notices", admin::health::alert(app));
+}
+
 /// Bind and serve until Ctrl+C. Prints `listening on <address>` on stdout once ready.
 pub async fn serve(mut cfg: Config) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.listen).await.with_context(|| format!("binding {}", cfg.listen))?;
@@ -398,7 +439,22 @@ pub async fn serve(mut cfg: Config) -> Result<()> {
         // Browsers allow WebAuthn over plain http only on localhost, and not on an IP address.
         cfg.public_url = Some(format!("http://localhost:{}", addr.port()));
     }
+    let panel = match cfg.admin_listen {
+        None => None,
+        Some(at) => {
+            let l = tokio::net::TcpListener::bind(at).await.with_context(|| format!("binding {at} for the administration panel (--admin-listen)"))?;
+            let url = cfg.admin_url.clone().unwrap_or_else(|| format!("http://localhost:{}", l.local_addr().map_or(at.port(), |a| a.port())));
+            Some((l, url))
+        }
+    };
     let app = App::new(cfg)?;
+    let trusted = Arc::new(app.cfg.trusted_proxies.clone());
+    if let Some((l, url)) = panel {
+        let r = admin::router(Arc::new(admin::Admin::new(app.clone(), &url)?)).layer(axum::middleware::from_fn_with_state(trusted.clone(), proxy::caller));
+        folio_log::info("admin: listening", &[("address", folio_log::text(l.local_addr()?.to_string())), ("url", folio_log::text(&url))]);
+        println!("administration panel at {url}");
+        tokio::spawn(async move { axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await });
+    }
     if app.cfg.dev {
         folio_log::warn("cloud: development mode: sign-in codes are readable at /dev/last-code; never use this on a public server", &[]);
         eprintln!("folio-cloud: --dev: sign-in codes are not mailed but readable at GET /dev/last-code. Never use this on a public server.");
@@ -411,19 +467,17 @@ pub async fn serve(mut cfg: Config) -> Result<()> {
         let app = app.clone();
         tokio::spawn(async move {
             let mut t = tokio::time::interval(app.cfg.compact_every);
-            t.tick().await;
             loop {
+                // The first at once: a backup may be late, or an account's time over.
                 t.tick().await;
                 let a = app.clone();
-                match tokio::task::spawn_blocking(move || compact_once(&a)).await {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(e)) => folio_log::error("cloud: compaction failed", &[("error", folio_log::err(&e))]),
-                    Err(e) => folio_log::error("cloud: compaction task failed", &[("error", folio_log::err(&e))]),
+                if let Err(e) = tokio::task::spawn_blocking(move || every_so_often(&a)).await {
+                    folio_log::error("cloud: the periodic tasks failed", &[("error", folio_log::err(&e))]);
                 }
             }
         });
     }
-    let router = http::router(app);
+    let router = http::router(app).layer(axum::middleware::from_fn_with_state(trusted, proxy::caller));
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

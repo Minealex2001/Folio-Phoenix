@@ -7,9 +7,16 @@ use anyhow::{Context, Result, bail};
 use folio_cloud::Config;
 
 const HELP: &str = "\
-folio-cloud: the Folio Cloud server (phase C3c, development).
+folio-cloud: the Folio Cloud server (phase C3d, development).
 
-Usage: folio-cloud --data-dir <folder> [options]
+Usage: folio-cloud --data-dir <folder> [options]            the server
+       folio-cloud admin create <email> --data-dir <folder>
+                             a one-use code (15 minutes) to make a passkey in the administration panel. Also
+                             for an administrator who lost every passkey
+       folio-cloud admin accounts --data-dir <folder>       the accounts, their state and space
+       folio-cloud backup check [<id>] --backup-dir <folder>          read a backup whole (default: the last)
+       folio-cloud backup restore [<id>] --backup-dir <folder> --data-dir <new folder>
+                             into a folder without data; copy the server's own secrets there by hand
 
   --data-dir <folder>        where the database and the sealed blobs live (required)
   --listen <addr:port>       address to listen on (default 127.0.0.1:8787; port 0 = any free port)
@@ -37,10 +44,18 @@ Usage: folio-cloud --data-dir <folder> [options]
   --max-blob-bytes <n>       largest sealed attachment (default 67108864)
   --rate <n>                 batches per second per account (default 50)
   --burst <n>                batches allowed above the rate in a burst (default 200)
-  --quota-bytes <n>          storage per account without a limit of its own (default 1073741824, 1 GiB)
+  --quota-bytes <n>          storage per account without a limit of its own (default 1000000000, 1 GB)
   --snapshot-every <n>       ask for a snapshot after this many batches (default 500)
   --retention-secs <n>       keep batches covered by a snapshot this long (default 2592000, 30 days)
   --compact-every-secs <n>   how often compaction runs (default 600)
+  --trusted-proxy <list>     the proxy in front (Caddy), whose X-Forwarded-For is believed: addresses or ranges
+                             separated by commas, or `private` (this computer and private networks)
+  --admin-listen <addr:port> where the administration panel listens (default 127.0.0.1:8788; with --dev, only if
+                             given), or `none`. Not to be opened to the internet: use an SSH tunnel
+  --admin-url <url>          the address the panel is opened at (default http://localhost:<port>); its passkeys are
+                             tied to its host
+  --backup-dir <folder>      where the server's backups go, better on another disk (default: none are made)
+  --backup-hour <0-23>       when, every night, in UTC (default 3)
   -h, --help                 this text
 
 Once ready it prints `listening on <address>` on standard output. It never opens what devices
@@ -50,6 +65,7 @@ upload: batches, snapshots and attachments arrive sealed with keys it does not h
 fn parse(args: &[String]) -> Result<Option<Config>> {
     let mut cfg = Config::new(PathBuf::new());
     let mut data_dir: Option<PathBuf> = None;
+    let mut admin_given = false;
     let mut smtp = folio_cloud::mail::SmtpConfig { port: 587, ..Default::default() };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -83,8 +99,20 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             "--passkeys-per-ip" => cfg.passkeys_per_ip_hour = num(val(a)?, a)? as u32,
             "--passkey-ttl-secs" => cfg.passkey_ttl = Duration::from_secs(num(val(a)?, a)?.max(1)),
             "--link-ttl-secs" => cfg.link_ttl = Duration::from_secs(num(val(a)?, a)?.max(1)),
+            "--admin-listen" => {
+                let v = val(a)?;
+                cfg.admin_listen = if v == "none" { None } else { Some(v.parse().context("--admin-listen: not an address")?) };
+                admin_given = true;
+            }
+            "--trusted-proxy" => cfg.trusted_proxies = folio_cloud::proxy::Trusted::parse(&val(a)?).context("--trusted-proxy")?,
+            "--admin-url" => cfg.admin_url = Some(val(a)?),
+            "--backup-dir" => cfg.backup_dir = Some(PathBuf::from(val(a)?)),
+            "--backup-hour" => cfg.backup_hour = num(val(a)?, a).ok().filter(|h| *h < 24).context("--backup-hour: from 0 to 23")? as u32,
             other => bail!("unknown option {other} (see --help)"),
         }
+    }
+    if cfg.dev && !admin_given {
+        cfg.admin_listen = None;
     }
     cfg.data_dir = data_dir.context("--data-dir is required (see --help)")?;
     if !smtp.host.is_empty() {
@@ -96,8 +124,50 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
     Ok(Some(cfg))
 }
 
+/// The commands that are not the server: `None` if `args` are the server's.
+fn command(args: &[String]) -> Option<Result<()>> {
+    let area = args.first().filter(|a| matches!(a.as_str(), "admin" | "backup"))?;
+    let (mut words, mut data_dir, mut backup_dir) = (Vec::new(), None, None);
+    let mut it = args[1..].iter();
+    while let Some(a) = it.next() {
+        let to = match a.as_str() {
+            "-h" | "--help" => {
+                print!("{HELP}");
+                return Some(Ok(()));
+            }
+            "--data-dir" => &mut data_dir,
+            "--backup-dir" => &mut backup_dir,
+            o if o.starts_with('-') => return Some(Err(anyhow::anyhow!("unknown option {o} (see --help)"))),
+            _ => {
+                words.push(a.as_str());
+                continue;
+            }
+        };
+        match it.next() {
+            Some(v) => *to = Some(PathBuf::from(v)),
+            None => return Some(Err(anyhow::anyhow!("{a} needs a value"))),
+        }
+    }
+    let data = data_dir.context("--data-dir is required (see --help)");
+    let copies = backup_dir.context("--backup-dir is required (see --help)");
+    Some(match (area.as_str(), words.as_slice()) {
+        ("admin", ["create", email]) => data.and_then(|d| folio_cloud::admin::cli::create(&d, email)),
+        ("admin", ["accounts"]) => data.and_then(|d| folio_cloud::admin::cli::accounts(&d)),
+        ("backup", ["check", id @ ..]) if id.len() < 2 => copies.and_then(|c| folio_cloud::admin::cli::check(&c, id.first().copied())),
+        ("backup", ["restore", id @ ..]) if id.len() < 2 => copies.and_then(|c| folio_cloud::admin::cli::restore(&c, id.first().copied(), &data?)),
+        _ => Err(anyhow::anyhow!("unknown command (see --help)")),
+    })
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(r) = command(&args) {
+        if let Err(e) = r {
+            eprintln!("folio-cloud: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let cfg = match parse(&args) {
         Ok(Some(c)) => c,
         Ok(None) => {

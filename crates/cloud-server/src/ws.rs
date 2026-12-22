@@ -37,6 +37,10 @@ fn unauthorized() -> ServerMsg {
     ServerMsg::Error { code: ErrorCode::Unauthorized, message: "unknown session or device".into() }
 }
 
+fn suspended() -> ServerMsg {
+    ServerMsg::Error { code: ErrorCode::Suspended, message: "the account is suspended".into() }
+}
+
 struct Conn {
     app: Arc<App>,
     who: Authed,
@@ -75,6 +79,10 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
         };
         let s2 = session.clone();
         let who = match app.db(move |db| db.session(&s2)).await? {
+            Some(w) if w.device == device && w.suspended => {
+                send(&mut sink, &suspended()).await?;
+                return Ok(());
+            }
             Some(w) if w.device == device && w.proven => w,
             _ => {
                 send(&mut sink, &unauthorized()).await?;
@@ -85,7 +93,7 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
         app.hub.join_device(who.device, c.id, c.tx.clone());
         let (d2, acc) = (app.cfg.quota_bytes, who.account);
         // Checked again now that a removal would reach this connection.
-        let (still, quota) = app.db(move |db| Ok((db.session(&session)?.is_some_and(|w| w.proven), db.quota_of(acc, d2)?))).await?;
+        let (still, quota) = app.db(move |db| Ok((db.session(&session)?.is_some_and(|w| w.proven && !w.suspended), db.quota_of(acc, d2)?))).await?;
         if !still {
             send(&mut sink, &unauthorized()).await?;
             return Ok(());
@@ -122,6 +130,7 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
                     }
                 },
                 f = rx.recv() => match f {
+                    Some(Fwd::Suspended) => return send(&mut sink, &suspended()).await,
                     Some(Fwd::DeviceRevoked) => return send(&mut sink, &unauthorized()).await,
                     Some(f) => c.forward(&mut sink, f).await?,
                     None => return Ok(()),
@@ -224,7 +233,7 @@ impl Conn {
                     send(sink, &ServerMsg::SubscribeRefused { notebook, reason: Reject::UnknownNotebook }).await?;
                 }
             }
-            Fwd::DeviceRevoked => {}
+            Fwd::DeviceRevoked | Fwd::Suspended => {}
             // The device that asks is not asked to help itself.
             Fwd::Account(m) => match &*m {
                 ServerMsg::LinkRequested(r) if r.device == self.who.device => {}
@@ -315,9 +324,14 @@ impl Conn {
                     send(sink, &need(upto)).await?;
                 }
                 folio_log::debug("cloud: push refused", &[("notebook", folio_log::text(notebook.to_string())), ("reason", folio_log::text(reason.to_string()))]);
+                if matches!(reason, Reject::TooLarge { .. } | Reject::Internal) {
+                    let kind = if reason == Reject::Internal { "internal" } else { "too_large" };
+                    self.app.note_error(kind, Some(self.who.account), "push".into());
+                }
                 return send(sink, &ServerMsg::Rejected { notebook, counter, reason }).await;
             }
             Err(e) => {
+                self.app.note_error("internal", Some(self.who.account), "push".into());
                 folio_log::error("cloud: push failed", &[("error", folio_log::err(&e))]);
                 return send(sink, &ServerMsg::Rejected { notebook, counter, reason: Reject::Internal }).await;
             }

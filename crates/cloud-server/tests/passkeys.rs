@@ -377,3 +377,51 @@ async fn a_server_cannot_send_the_passkey_elsewhere() {
     assert!(account::sign_in_in_browser(&srv.base, &Browser { open: &open, lang: "es" }, &p, "x").await.is_err());
     assert!(!*opened.lock().unwrap());
 }
+
+/// One Folio, used by one account and then by another: each comes in as a device of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_account_can_sign_in_on_the_same_computer() {
+    let srv = Server::start(&[]);
+    let one = Client::signup(&srv, "one@example.test", "a").await;
+    let two = Client::signup(&srv, "two@example.test", "a").await;
+    let soft = Soft::new(Prf::OnCreate);
+    one.acct.add_passkey(&soft.provider(), 0, "PC").await.unwrap();
+    let go = browser(&soft);
+    let b = Browser { open: &go, lang: "en" };
+
+    let (_d, p) = place();
+    let mut seen = Vec::new();
+    for step in 0..6 {
+        let (who, a) = match step {
+            0 | 2 | 4 => {
+                let c = code(&srv, &two.email).await;
+                (&two, account::sign_in(&srv.base, &two.email, &c, account::Unlock::Password(two.password.as_bytes()), &p, "pc").await.unwrap())
+            }
+            1 => {
+                let c = code(&srv, &one.email).await;
+                (&one, account::sign_in(&srv.base, &one.email, &c, account::Unlock::Password(one.password.as_bytes()), &p, "pc").await.unwrap())
+            }
+            3 => (&one, open(account::sign_in_with_passkey(&srv.base, &soft.provider(), 0, &p, "pc").await.unwrap())),
+            _ => (&one, open(account::sign_in_in_browser(&srv.base, &b, &p, "pc").await.unwrap())),
+        };
+        assert_eq!(a.account, who.account);
+        assert!(!seen.contains(&a.device.id()));
+        // It is the one kept, with its session.
+        let kept = Account::resume(&p, &srv.base).await.unwrap().expect("signed in");
+        assert_eq!((kept.account, kept.device.id()), (a.account, a.device.id()));
+        seen.push(a.device.id());
+        // The same account again is the same device.
+        if step == 0 {
+            let id = a.device.id();
+            a.sign_out().await.unwrap();
+            let c = code(&srv, &two.email).await;
+            let a = account::sign_in(&srv.base, &two.email, &c, account::Unlock::Password(two.password.as_bytes()), &p, "pc").await.unwrap();
+            assert_eq!(a.device.id(), id);
+            a.sign_out().await.unwrap();
+        } else {
+            a.sign_out().await.unwrap();
+        }
+    }
+    let kept = std::fs::read_to_string(p.data_dir.join("cloud").join("secrets.json")).unwrap();
+    assert_eq!(seen.iter().filter(|d| kept.contains(&d.to_string())).count(), 1, "the keys of the others are gone");
+}

@@ -53,6 +53,9 @@ pub fn shown(e: &anyhow::Error) -> Shown {
     if let Some(Rejected(Reject::Unproven)) = e.downcast_ref::<Rejected>() {
         return Shown::text(tr!("cloud-acct-err-session"));
     }
+    if let Some(Rejected(Reject::Suspended)) = e.downcast_ref::<Rejected>() {
+        return Shown::text(tr!("cloud-set-err-suspended"));
+    }
     if e.chain().any(|c| c.is::<Unreachable>()) {
         return Shown::text(tr!("cloud-acct-err-offline"));
     }

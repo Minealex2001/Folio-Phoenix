@@ -45,6 +45,13 @@ uuid = { version = "1", features = ["v4", "serde"] }
 # Resident memory for GET /status (load test, admin). MIT OR Apache-2.0.
 memory-stats = "1"
 
+# How much room the disk has (the panel, `admin/disk.rs`); both already in the tree.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 folio-sync = { path = "../sync" }
 folio-store = { path = "../store" }
@@ -62,3 +69,8 @@ async-trait = "0.1"
 # Drives a browser over its DevTools protocol (`page_browser.rs`); the version folio-sync uses.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
 sha2 = "0.11"
+
+# A TLS proxy with a certificate made on the spot (`tls.rs`). Only for tests.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["pem", "aws_lc_rs"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }

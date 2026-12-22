@@ -122,6 +122,7 @@ cloud-set-err-offline = Cannot reach the server.
 cloud-set-err-quota = Your account has no space left.
 cloud-set-err-member = You can no longer change this notebook.
 cloud-set-err-gone = It is no longer in Folio Cloud.
+cloud-set-err-suspended = Your account is suspended. Talk to whoever runs the server.
 cloud-set-err-large = One change is too large to upload.
 cloud-set-err-key = That is not the recovery key.
 cloud-set-err-needs-password = The notebook's password is needed.

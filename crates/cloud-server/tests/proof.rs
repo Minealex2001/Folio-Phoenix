@@ -98,7 +98,7 @@ async fn every_route_is_closed_to_a_code_alone() {
                 let (status, r) = call(&srv, method, &fill(path), &s, vec![]).await;
                 assert_eq!((status, r), (403, Some(Reject::Unproven)), "{method} {path}");
             }
-            Access::Unproven => open.push(format!("{method} {path}")),
+            Access::Any | Access::Unproven => open.push(format!("{method} {path}")),
             Access::Public => {}
         }
     }

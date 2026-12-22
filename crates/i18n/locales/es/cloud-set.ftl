@@ -122,6 +122,7 @@ cloud-set-err-offline = No hay conexión con el servidor.
 cloud-set-err-quota = No queda espacio en tu cuenta.
 cloud-set-err-member = Ya no puedes cambiar esta libreta.
 cloud-set-err-gone = Ya no está en Folio Cloud.
+cloud-set-err-suspended = Tu cuenta está suspendida. Habla con quien lleva el servidor.
 cloud-set-err-large = Hay un cambio demasiado grande para subirlo.
 cloud-set-err-key = Esa no es la clave de recuperación.
 cloud-set-err-needs-password = Hace falta la contraseña de la libreta.

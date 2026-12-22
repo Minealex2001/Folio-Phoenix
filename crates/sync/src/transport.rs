@@ -3,8 +3,8 @@
 //! ([`WsTransport`]) or stay in memory ([`MemoryTransport`], for tests). A P2P transport on the local
 //! network would be a third implementation (later).
 //!
-//! It speaks plain `ws://` and `http://` (the dev server on 127.0.0.1); TLS (`wss://`, `https://`,
-//! behind Caddy) is C3d. The account routes (codes, OPAQUE, account keys) are [`WsTransport`]
+//! It speaks `https://` and `wss://` with the certificates the system trusts, and plain `http://` and
+//! `ws://` for a server on this computer (the app takes no other: `cloud::tidy_server`). The account routes (codes, OPAQUE, account keys) are [`WsTransport`]
 //! methods used by `account.rs`; the engine needs only the [`Transport`] trait.
 //!
 //! **Nothing waits for ever.** An HTTP transfer that moves no byte for [`HTTP_STALL`] fails (there is
@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
@@ -80,7 +80,7 @@ pub trait Transport: Send + Sync + 'static {
 
 // ------------------------------------------------------------------ real
 
-/// The server over WebSocket and HTTP. `base`: `http://host:port`.
+/// The server over WebSocket and HTTP. `base`: `https://host`, or `http://127.0.0.1:port`.
 #[derive(Clone)]
 pub struct WsTransport {
     base: String,
@@ -132,6 +132,22 @@ fn silent_for(last: (Instant, SystemTime)) -> Duration {
     last.0.elapsed().max(last.1.elapsed().unwrap_or_default())
 }
 
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    static P: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
+    P.get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider())).clone()
+}
+
+/// TLS for the WebSocket (made once: on Linux it reads every certificate of the system).
+fn tls() -> Result<Arc<rustls::ClientConfig>> {
+    use rustls_platform_verifier::BuilderVerifierExt as _;
+    static C: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    if let Some(c) = C.get() {
+        return Ok(c.clone());
+    }
+    let c = rustls::ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions()?.with_platform_verifier()?.with_no_client_auth();
+    Ok(C.get_or_init(|| Arc::new(c)).clone())
+}
+
 impl WsTransport {
     pub fn new(base: &str, session: &str) -> WsTransport {
         Self::with_limits(base, session, HTTP_STALL, WS_SILENCE)
@@ -139,11 +155,16 @@ impl WsTransport {
 
     /// [`WsTransport::new`] with other values for [`HTTP_STALL`] and [`WS_SILENCE`] (tests).
     pub fn with_limits(base: &str, session: &str, stall: Duration, silence: Duration) -> WsTransport {
-        WsTransport { base: base.trim_end_matches('/').to_string(), session: session.to_string(), agent: Arc::new(Mutex::new(Self::new_agent(stall))), stall, silence }
+        WsTransport { base: base.trim_end_matches('/').to_string(), session: session.to_string(), agent: Arc::new(Mutex::new(Self::new_agent(base, stall))), stall, silence }
     }
 
-    fn new_agent(stall: Duration) -> ureq::Agent {
+    fn new_agent(base: &str, stall: Duration) -> ureq::Agent {
+        use ureq::tls::{RootCerts, TlsConfig};
         ureq::Agent::config_builder()
+            .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).unversioned_rustls_crypto_provider(provider()).build())
+            // Nothing sends it elsewhere, and never without TLS once with it.
+            .https_only(base.starts_with("https://"))
+            .max_redirects(0)
             .http_status_as_error(false)
             .proxy(None)
             .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")))
@@ -318,11 +339,12 @@ impl Transport for WsTransport {
     async fn connect(&self) -> Result<Channels> {
         // The connections kept for HTTP may be as dead as the one being replaced (after a sleep, or
         // another network): using one would wait for the stall limit before finding out.
-        *self.agent.lock().unwrap_or_else(|e| e.into_inner()) = Self::new_agent(self.stall);
+        *self.agent.lock().unwrap_or_else(|e| e.into_inner()) = Self::new_agent(&self.base, self.stall);
         let url = format!("{}/ws", self.base.replacen("http://", "ws://", 1).replacen("https://", "wss://", 1));
+        let connector = if self.base.starts_with("https://") { tokio_tungstenite::Connector::Rustls(tls()?) } else { tokio_tungstenite::Connector::Plain };
         let mut cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
         cfg.max_message_size = Some(MAX_HTTP_BODY as usize);
-        let (ws, _) = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async_with_config(url, Some(cfg), true))
+        let (ws, _) = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async_tls_with_config(url, Some(cfg), true, Some(connector)))
             .await
             .context("connecting timed out")??;
         let (mut sink, mut stream) = ws.split();

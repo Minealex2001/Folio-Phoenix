@@ -175,18 +175,23 @@ pub struct Device {
 impl Device {
     /// The device kept in `store`, or a new one (new id and key pair) saved there.
     pub fn load_or_create(store: Box<dyn DeviceKeyStore>) -> Result<Device> {
-        let rec = match store.load()? {
-            Some(r) => r,
-            None => {
-                let device = Uuid::new_v4();
-                let kp = SigningKeyPair::generate(device);
-                let rec = DeviceRecord { device, seed: kp.seed(), counter: 0 };
-                store.save(&rec)?;
-                folio_log::info("sync: device identity created", &[("device", folio_log::text(device.to_string()))]);
-                rec
-            }
-        };
-        Ok(Device { signer: SigningKeyPair::from_seed(rec.device, &rec.seed), counter: Mutex::new(rec.counter), store })
+        match store.load()? {
+            Some(rec) => Ok(Device::of(rec, store)),
+            None => Device::create(store),
+        }
+    }
+
+    /// A new device (new id and key pair) saved in `store`, over the one that was there.
+    pub fn create(store: Box<dyn DeviceKeyStore>) -> Result<Device> {
+        let device = Uuid::new_v4();
+        let rec = DeviceRecord { device, seed: SigningKeyPair::generate(device).seed(), counter: 0 };
+        store.save(&rec)?;
+        folio_log::info("sync: device identity created", &[("device", folio_log::text(device.to_string()))]);
+        Ok(Device::of(rec, store))
+    }
+
+    fn of(rec: DeviceRecord, store: Box<dyn DeviceKeyStore>) -> Device {
+        Device { signer: SigningKeyPair::from_seed(rec.device, &rec.seed), counter: Mutex::new(rec.counter), store }
     }
 
     pub fn id(&self) -> Uuid {

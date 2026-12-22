@@ -26,7 +26,8 @@ pub const PROTO_MAJOR: u8 = 1;
 /// 2: `Unsubscribe`, sent only to servers whose `welcome` says at least [`MINOR_UNSUBSCRIBE`].
 /// 3: a session proves itself before it may do anything ([`Reject::Unproven`], [`Reject::ConfirmPassword`],
 /// `POST /account/recover` in place of `POST /account/reauth`).
-pub const PROTO_MINOR: u16 = 3;
+/// 4: suspended accounts ([`Reject::Suspended`], [`ErrorCode::Suspended`]).
+pub const PROTO_MINOR: u16 = 4;
 pub const MINOR_ACCOUNT: u16 = 1;
 pub const MINOR_UNSUBSCRIBE: u16 = 2;
 
@@ -141,6 +142,8 @@ pub enum Reject {
     Unproven,
     /// The password (or the recovery key) must be proved again: it was not in the last minutes.
     ConfirmPassword,
+    /// The server's administrator suspended the account. Nothing is lost; it works again when resumed.
+    Suspended,
     Internal,
 }
 
@@ -161,6 +164,7 @@ impl std::fmt::Display for Reject {
             Reject::StaleSnapshot { stored_upto } => write!(f, "a newer snapshot is stored (up to {stored_upto})"),
             Reject::Unproven => f.write_str("this session has not proved itself yet"),
             Reject::ConfirmPassword => f.write_str("the password must be confirmed first"),
+            Reject::Suspended => f.write_str("the account is suspended"),
             Reject::Internal => f.write_str("server error"),
         }
     }
@@ -173,6 +177,8 @@ pub enum ErrorCode {
     Unauthorized,
     /// A frame that does not decode, or a message out of order.
     BadMessage,
+    /// See [`Reject::Suspended`].
+    Suspended,
 }
 
 /// The account's limits, sent in `welcome`.

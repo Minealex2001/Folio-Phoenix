@@ -153,6 +153,9 @@ pub(crate) fn passkey_error(e: anyhow::Error) -> anyhow::Error {
     if must_confirm(&e) {
         return AccountError::ConfirmPassword.into();
     }
+    if matches!(e.downcast_ref(), Some(Rejected(Reject::Suspended))) {
+        return e;
+    }
     match http_status(&e) {
         Some(401) => AccountError::PasskeyRefused.into(),
         Some(403) => AccountError::ConfirmPassword.into(),
@@ -214,7 +217,20 @@ impl Place {
 
     /// This folder's device (made on first use).
     pub fn device(&self) -> Result<Arc<Device>> {
-        Ok(Arc::new(Device::load_or_create(Box::new(SecretKeyStore::in_data_dir(&self.data_dir, self.secrets.clone())))?))
+        Ok(Arc::new(Device::load_or_create(self.device_store())?))
+    }
+
+    fn device_store(&self) -> Box<SecretKeyStore> {
+        Box::new(SecretKeyStore::in_data_dir(&self.data_dir, self.secrets.clone()))
+    }
+
+    /// Another device in place of `old`: on the server that one is of the account that was here before.
+    pub(crate) fn new_device(&self, old: &Device) -> Result<Arc<Device>> {
+        let d = Device::create(self.device_store())?;
+        for k in [secrets::device_key(old.id()), secrets::session_key(old.id())] {
+            let _ = self.secrets.delete(&k);
+        }
+        Ok(Arc::new(d))
     }
 
     pub(crate) fn put(&self, key: &str, v: &[u8]) -> Result<()> {
@@ -256,13 +272,23 @@ pub async fn request_code(base: &str, email: &str) -> Result<()> {
     WsTransport::new(base, "").cbor("POST", "/auth/email/start", Some(&EmailStart { email: normalize(email) }), false).await
 }
 
-async fn verify_code(base: &str, email: &str, code: &str, device: &Device, label: &str) -> Result<SessionInfo> {
-    let req = EmailVerify { email: normalize(email), code: code.to_string(), device: device.id(), label: label.to_string(), device_key: device.public_key() };
-    WsTransport::new(base, "").cbor("POST", "/auth/email/verify", Some(&req), false).await.map_err(|e| match http_status(&e) {
-        Some(401) => AccountError::WrongCode.into(),
-        Some(410) => AccountError::CodeGone.into(),
-        _ => e,
-    })
+/// Check the code: the session and the device it is for ([`Place::new_device`] if another account was here).
+async fn verify_code(base: &str, email: &str, code: &str, place: &Place, label: &str) -> Result<(SessionInfo, Arc<Device>)> {
+    let t = WsTransport::new(base, "");
+    let mut device = place.device()?;
+    let mut again = true;
+    loop {
+        let req = EmailVerify { email: normalize(email), code: code.to_string(), device: device.id(), label: label.to_string(), device_key: device.public_key() };
+        match t.cbor("POST", "/auth/email/verify", Some(&req), false).await {
+            Ok(info) => return Ok((info, device)),
+            Err(e) => match http_status(&e) {
+                Some(409) if std::mem::take(&mut again) => device = place.new_device(&device)?,
+                Some(401) => return Err(AccountError::WrongCode.into()),
+                Some(410) => return Err(AccountError::CodeGone.into()),
+                _ => return Err(e),
+            },
+        }
+    }
 }
 
 /// Register a password. `replaces`: over an existing one, the secret its slot keeps: both change at once.
@@ -307,8 +333,7 @@ fn slot<'a>(slots: &'a [Slot], kind: SlotKind) -> Option<&'a [u8]> {
 /// (required) and, if `with_recovery`, a recovery key to show once (the caller shows it; skipping
 /// it means a forgotten password loses the account's data).
 pub async fn create_account(base: &str, email: &str, code: &str, password: &[u8], with_recovery: bool, place: &Place, label: &str) -> Result<(Account, Option<RecoveryKey>)> {
-    let device = place.device()?;
-    let info = verify_code(base, email, code, &device, label).await?;
+    let (info, device) = verify_code(base, email, code, place, label).await?;
     if info.state != AccountState::New {
         bail!(AccountError::AccountExists);
     }
@@ -320,8 +345,7 @@ pub async fn create_account(base: &str, email: &str, code: &str, password: &[u8]
 /// Sign this device in to an existing account: the code just mailed, then the encryption password or
 /// the recovery key. The device adds itself to the account's signed device list.
 pub async fn sign_in(base: &str, email: &str, code: &str, unlock: Unlock<'_>, place: &Place, label: &str) -> Result<Account> {
-    let device = place.device()?;
-    let info = verify_code(base, email, code, &device, label).await?;
+    let (info, device) = verify_code(base, email, code, place, label).await?;
     if info.state != AccountState::Ready {
         bail!(AccountError::NoAccount);
     }
@@ -354,8 +378,7 @@ impl std::fmt::Debug for NewAccount {
 
 /// Check the code just mailed to `email`, whether it has an account or not.
 pub async fn check_code(base: &str, email: &str, code: &str, place: &Place, label: &str) -> Result<CodeChecked> {
-    let device = place.device()?;
-    let info = verify_code(base, email, code, &device, label).await?;
+    let (info, device) = verify_code(base, email, code, place, label).await?;
     Ok(match info.state {
         AccountState::New => CodeChecked::New(NewAccount { base: base.to_string(), email: normalize(email), info, device, place: place.clone() }),
         AccountState::Ready => CodeChecked::Ready(SignedIn::new(base, email, info, device, place)?),
@@ -434,8 +457,7 @@ impl SignedIn {
 
 /// Sign in with the code just mailed, without opening the keys yet (to ask another device for them).
 pub async fn sign_in_code(base: &str, email: &str, code: &str, place: &Place, label: &str) -> Result<SignedIn> {
-    let device = place.device()?;
-    let info = verify_code(base, email, code, &device, label).await?;
+    let (info, device) = verify_code(base, email, code, place, label).await?;
     SignedIn::new(base, email, info, device, place)
 }
 
@@ -448,19 +470,25 @@ async fn ask(p: &Arc<dyn PasskeyProvider>, req: PasskeyRequest, create: bool) ->
 
 /// Sign in with a passkey in the system's dialog ([`passkey::native`]). `window`: the window it belongs to.
 pub async fn sign_in_with_passkey(base: &str, provider: &Arc<dyn PasskeyProvider>, window: isize, place: &Place, label: &str) -> Result<SignIn> {
-    let device = place.device()?;
+    let mut device = place.device()?;
     let t = WsTransport::new(base, "");
     let o: PasskeyOptions = t.cbor::<(), _>("POST", "/auth/passkey/login/start", None, false).await.map_err(passkey_error)?;
     let a = ask(provider, passkey::request(base, &o, window)?, false).await?;
-    let req = PasskeyLoginFinish { challenge: o.challenge, credential: a.credential, device: device.id(), label: label.to_string(), device_key: device.public_key() };
-    let s: PasskeySession = t.cbor("POST", "/auth/passkey/login/finish", Some(&req), false).await.map_err(passkey_error)?;
+    let mut req = PasskeyLoginFinish { challenge: o.challenge, credential: a.credential, device: device.id(), label: label.to_string(), device_key: device.public_key() };
+    let mut r = t.cbor("POST", "/auth/passkey/login/finish", Some(&req), false).await;
+    if r.as_ref().is_err_and(|e| http_status(e) == Some(409)) {
+        device = place.new_device(&device)?;
+        (req.device, req.device_key) = (device.id(), device.public_key());
+        r = t.cbor("POST", "/auth/passkey/login/finish", Some(&req), false).await;
+    }
+    let s: PasskeySession = r.map_err(passkey_error)?;
     after_passkey(base, s, a.prf, device, place).await
 }
 
 /// Sign in with a passkey in the server's page.
 pub async fn sign_in_in_browser(base: &str, browser: &Browser<'_>, place: &Place, label: &str) -> Result<SignIn> {
-    let device = place.device()?;
-    let r = page::run(&WsTransport::new(base, ""), base, DesktopPurpose::Login, browser, &device, label).await?;
+    let mut device = place.device()?;
+    let r = page::run(&WsTransport::new(base, ""), base, DesktopPurpose::Login, browser, &mut device, Some(place), label).await?;
     after_passkey(base, r.session.context("the server gave no session")?, r.prf, device, place).await
 }
 
@@ -482,8 +510,7 @@ async fn after_passkey(base: &str, s: PasskeySession, prf: Option<PrfOutput>, de
 /// One code, then whichever applies: sign in with `password` if the address has an account, else
 /// create it (development wiring and tests). `true` when it was created.
 pub async fn sign_in_or_create(base: &str, email: &str, code: &str, password: &[u8], place: &Place, label: &str) -> Result<(Account, bool)> {
-    let device = place.device()?;
-    let info = verify_code(base, email, code, &device, label).await?;
+    let (info, device) = verify_code(base, email, code, place, label).await?;
     match info.state {
         AccountState::Ready => Ok((sign_in_with(base, email, info, device, Unlock::Password(password), place).await?, false)),
         AccountState::New => Ok((create_with(base, email, info, device, password, None, place).await?, true)),
@@ -718,7 +745,7 @@ impl Account {
 
     /// [`Account::add_passkey`] in the server's page.
     pub async fn add_passkey_in_browser(&self, browser: &Browser<'_>, label: &str) -> Result<(CredId, bool)> {
-        let r = page::run(&self.t, &self.base, DesktopPurpose::Register { label: label.to_string() }, browser, &self.device, "").await?;
+        let r = page::run(&self.t, &self.base, DesktopPurpose::Register { label: label.to_string() }, browser, &mut self.device.clone(), None, "").await?;
         let opens = self.keep_prf(&r.credential, r.prf).await;
         Ok((r.credential, opens))
     }

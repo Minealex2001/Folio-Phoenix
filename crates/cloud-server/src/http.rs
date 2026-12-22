@@ -49,7 +49,7 @@ impl From<Reject> for HttpErr {
             Reject::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
             Reject::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Reject::QuotaExceeded { .. } => StatusCode::INSUFFICIENT_STORAGE,
-            Reject::NotMember | Reject::ReadOnly | Reject::WrongDevice | Reject::BadSignature | Reject::Unproven | Reject::ConfirmPassword => StatusCode::FORBIDDEN,
+            Reject::NotMember | Reject::ReadOnly | Reject::WrongDevice | Reject::BadSignature | Reject::Unproven | Reject::ConfirmPassword | Reject::Suspended => StatusCode::FORBIDDEN,
             Reject::UnknownNotebook => StatusCode::NOT_FOUND,
             Reject::BadHeader { .. } | Reject::WrongEpoch { .. } => StatusCode::BAD_REQUEST,
             Reject::CounterReplay { .. } | Reject::StaleSnapshot { .. } => StatusCode::CONFLICT,
@@ -148,8 +148,10 @@ pub enum Access {
     /// No session. (`/ws`: its `hello` needs a proven one. `/auth/desktop/start` and `exchange`: adding a
     /// passkey needs one, signing in does not.)
     Public,
+    /// Any session at all, a suspended account's too: to log out.
+    Any,
     /// Any session, also one with only an email code behind it: what it needs to prove itself, to create the
-    /// account, and to log out. What the route does with a session that is not proven is in its handler.
+    /// account. What the route does with a session that is not proven is in its handler.
     Unproven,
     /// A session that proved itself.
     Proven,
@@ -163,7 +165,7 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/ws", Public),
         ("POST", "/auth/email/start", Public),
         ("POST", "/auth/email/verify", Public),
-        ("POST", "/auth/logout", Unproven),
+        ("POST", "/auth/logout", Any),
         ("POST", "/opaque/register/start", Unproven),
         ("POST", "/opaque/register/finish", Unproven),
         ("POST", "/opaque/login/start", Unproven),
@@ -229,18 +231,29 @@ fn access(method: &str, path: &str) -> Option<Access> {
 /// Applies [`ROUTES`] before the route runs (or reads the body).
 async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
     // Without a matched path there is no such route: the 404 says it.
+    let route = req.extensions().get::<MatchedPath>().map(|p| format!("{} {}", req.method(), p.as_str()));
+    let mut account = None;
     if let Some(path) = req.extensions().get::<MatchedPath>() {
         let checked = match access(req.method().as_str(), path.as_str()) {
             Some(Access::Public) => Ok(()),
-            Some(Access::Unproven) => auth_unproven(&app, req.headers()).await.map(drop),
-            Some(Access::Proven) => auth(&app, req.headers()).await.map(drop),
+            Some(Access::Any) => auth_any(&app, req.headers()).await.map(drop),
+            Some(Access::Unproven) => auth_unproven(&app, req.headers()).await.map(|w| account = Some(w.account)),
+            Some(Access::Proven) => auth(&app, req.headers()).await.map(|w| account = Some(w.account)),
             None => Err(plain(StatusCode::METHOD_NOT_ALLOWED, "no such route")),
         };
         if let Err(e) = checked {
             return e.into_response();
         }
     }
-    next.run(req).await
+    let r = next.run(req).await;
+    if let Some(route) = route {
+        match r.status() {
+            StatusCode::INTERNAL_SERVER_ERROR => app.note_error("internal", account, route),
+            StatusCode::PAYLOAD_TOO_LARGE => app.note_error("too_large", account, route),
+            _ => {}
+        }
+    }
+    r
 }
 
 /// The caller, with a session that proved itself.
@@ -255,6 +268,15 @@ pub(crate) async fn auth(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, 
 /// The caller, even if only an email code is behind its session: for the routes marked
 /// [`Access::Unproven`], which must decide what such a session may do.
 pub(crate) async fn auth_unproven(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
+    let who = auth_any(app, headers).await?;
+    if who.suspended {
+        return Err(Reject::Suspended.into());
+    }
+    Ok(who)
+}
+
+/// The caller, even of a suspended account ([`Access::Any`]).
+pub(crate) async fn auth_any(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())

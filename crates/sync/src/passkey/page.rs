@@ -5,6 +5,7 @@
 //! The PRF output comes sealed to a key made for this one request, with the exchange of the code: it is
 //! never in an address, and the server cannot read it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -19,9 +20,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
 use super::same_server;
-use crate::account::{AccountError, passkey_error};
+use crate::account::{AccountError, Place, passkey_error};
 use crate::device::Device;
-use crate::transport::WsTransport;
+use crate::transport::{WsTransport, http_status};
 
 /// How long the person has in the browser (the server's own limit is the same).
 const WAIT: Duration = Duration::from_secs(300);
@@ -40,7 +41,8 @@ pub(crate) struct PageResult {
 }
 
 /// Run the page for `purpose` and collect what it did. Dropping the future stops waiting.
-pub(crate) async fn run(t: &WsTransport, base: &str, purpose: DesktopPurpose, browser: &Browser<'_>, device: &Device, label: &str) -> Result<PageResult> {
+/// `place`: for a sign-in, where `device` is replaced if it was of another account.
+pub(crate) async fn run(t: &WsTransport, base: &str, purpose: DesktopPurpose, browser: &Browser<'_>, device: &mut Arc<Device>, place: Option<&Place>, label: &str) -> Result<PageResult> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.context("opening a local port for the browser's answer")?;
     let port = listener.local_addr()?.port();
     let (state, verifier) = (b64url(&random::<32>()[..]), b64url(&random::<32>()[..]));
@@ -65,8 +67,14 @@ pub(crate) async fn run(t: &WsTransport, base: &str, purpose: DesktopPurpose, br
     let origin = s.url.split("/auth/desktop").next().unwrap_or(base);
     let done = format!("{origin}/auth/desktop/done?lang={}", if browser.lang.starts_with("es") { "es" } else { "en" });
     let code = tokio::time::timeout(WAIT, wait(listener, state, done)).await.map_err(|_| AccountError::PasskeyExpired)??.ok_or(AccountError::PasskeyCancelled)?;
-    let req = DesktopExchange { flow: s.flow, code, verifier, device: device.id(), label: label.to_string(), device_key: device.public_key() };
-    let r: DesktopResult = t.cbor("POST", "/auth/desktop/exchange", Some(&req), registers).await.map_err(passkey_error)?;
+    let mut req = DesktopExchange { flow: s.flow, code, verifier, device: device.id(), label: label.to_string(), device_key: device.public_key() };
+    let mut r = t.cbor("POST", "/auth/desktop/exchange", Some(&req), registers).await;
+    if let (Some(place), true) = (place, r.as_ref().is_err_and(|e| http_status(e) == Some(409))) {
+        *device = place.new_device(device)?;
+        (req.device, req.device_key) = (device.id(), device.public_key());
+        r = t.cbor("POST", "/auth/desktop/exchange", Some(&req), registers).await;
+    }
+    let r: DesktopResult = r.map_err(passkey_error)?;
     let prf = r.sealed_prf.as_deref().and_then(|b| open_prf(&key, s.flow, &r.credential, b));
     Ok(PageResult { session: r.session, credential: r.credential, prf })
 }
