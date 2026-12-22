@@ -1217,7 +1217,7 @@ fn block_ord(tx: &Connection, page: &str, id: &str) -> Result<(i64, String)> {
         .ok_or_else(|| anyhow!("block not found"))
 }
 
-fn block_seq(conn: &Connection, page: &str, id: &str) -> Result<Option<i64>> {
+pub(crate) fn block_seq(conn: &Connection, page: &str, id: &str) -> Result<Option<i64>> {
     Ok(conn
         .prepare_cached("SELECT seq FROM blocks WHERE page_id = ?1 AND id = ?2")?
         .query_row(params![page, id], |r| r.get(0))
@@ -1236,17 +1236,17 @@ pub(crate) fn fresh_block_id(page_id: &str) -> String {
     format!("{page_id}_r{}", uuid::Uuid::new_v4().simple())
 }
 
-fn update_text(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, text: &str) -> Result<()> {
+pub(crate) fn update_text(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, text: &str) -> Result<()> {
     tx.prepare_cached("UPDATE blocks SET text = ?1 WHERE seq = ?2")?.execute(params![text, seq])?;
     crate::links::process_dirty(tx)?;
     log_op(tx, actor, Some(page), Some(id), "block.text", Some(&serde_json::json!({ "text": text }).to_string()))
 }
 
-fn patch_is_empty(p: &BlockPatch) -> bool {
+pub(crate) fn patch_is_empty(p: &BlockPatch) -> bool {
     p.text.is_none() && p.kind.is_none() && p.depth.is_none() && p.checked.is_none() && p.extra.is_none()
 }
 
-fn update_fields(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, patch: &BlockPatch) -> Result<()> {
+pub(crate) fn update_fields(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, patch: &BlockPatch) -> Result<()> {
     use rusqlite::types::Value as Sql;
     let mut sets: Vec<&str> = Vec::new();
     let mut vals: Vec<Sql> = Vec::new();

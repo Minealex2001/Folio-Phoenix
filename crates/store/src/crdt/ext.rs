@@ -35,10 +35,11 @@ pub(crate) fn genesis(id: &str, shape: Shape, text: &str) -> Result<Option<LoroD
     let Some(o) = json::parse_doc(text) else { return Ok(None) };
     let o = json::strip_local(shape, o);
     let doc = io::new_doc();
-    doc.set_peer_id(io::h64(&[b"folio-genesis-2", id.as_bytes(), text.as_bytes()]))?;
+    doc.set_peer_id(io::h64(&[b"folio-genesis-3", id.as_bytes(), text.as_bytes()]))?;
     // Building deletes nothing, so the clock is never read.
     let mut clock = || -> Result<String> { Ok(String::new()) };
-    let mut cx = json::Sync::new(shape, &o, &mut clock);
+    let mut cx = json::Sync::new(shape, &o, 0, &mut clock);
+    cx.fresh = true;
     json::sync_root(&doc.get_map("root"), &o, None, &mut cx)?;
     doc.commit();
     Ok(Some(doc))

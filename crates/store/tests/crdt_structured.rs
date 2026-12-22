@@ -543,6 +543,99 @@ fn performance_of_a_cell_edit_and_a_node_move_on_big_blocks() {
     assert!(total_cv / n < Duration::from_millis(60), "node move took {:?}", total_cv / n);
 }
 
+#[test]
+fn a_cell_a_card_and_a_subtask_set_twice_are_asked() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b, page) = pair(&dir, &[block("db", "database", &sample_db().encode()), block("tk", "task", TASK)]);
+    let task = |s: &mut Store, f: &dyn Fn(&mut Value)| {
+        let mut t = value_of(s, &page, "tk");
+        f(&mut t);
+        s.update_block_text(&page, "tk", &t.to_string()).unwrap();
+    };
+    edit_db(&mut a, &page, "db", |d| {
+        d.rows[0].values.insert("p_status".into(), json!("Hecho"));
+    });
+    edit_db(&mut b, &page, "db", |d| {
+        d.rows[0].values.insert("p_status".into(), json!("En curso"));
+    });
+    task(&mut a, &|t| {
+        t["columnId"] = json!("doing");
+        t["status"] = json!("in_progress");
+        t["subtasks"][0]["dueDate"] = json!("2027-01-01");
+    });
+    task(&mut b, &|t| {
+        t["columnId"] = json!("done");
+        t["status"] = json!("done");
+        t["title"] = json!("title");
+        t["subtasks"][0]["dueDate"] = json!("2027-01-02");
+    });
+    sync(&mut a, &mut b);
+    converged(&a, &b, &page, &["db", "tk"]);
+    let c = a.crdt_conflicts().unwrap();
+    let mut at: Vec<_> = c.iter().map(|c| (c.block_id.as_deref().unwrap(), c.item.as_deref(), c.field.as_deref().unwrap(), c.values.len())).collect();
+    at.sort();
+    assert_eq!(at, [("db", Some("rows/r1"), "p_status", 2), ("tk", None, "columnId", 2), ("tk", Some("subtasks/s1"), "dueDate", 2)]);
+    let place = c.iter().find(|c| c.field.as_deref() == Some("columnId")).unwrap();
+    assert!(place.values.iter().any(|v| v.value == json!({"columnId": "doing", "status": "in_progress"}) && v.here));
+    // Column and status go together.
+    let t = value_of(&a, &page, "tk");
+    assert_eq!(t["columnId"] == "done", t["status"] == "done");
+    // Typing in the title leaves the questions waiting; each choice settles one, on both sides.
+    task(&mut a, &|t| t["title"] = json!("title!"));
+    assert_eq!(a.crdt_conflicts().unwrap().len(), 3);
+    for c in a.crdt_conflicts().unwrap() {
+        let v = c.values.iter().find(|v| !v.shown).unwrap();
+        assert!(a.resolve_value_conflict(c.id, &v.value).unwrap());
+    }
+    assert!(a.crdt_conflicts().unwrap().is_empty());
+    sync(&mut a, &mut b);
+    converged(&a, &b, &page, &["db", "tk"]);
+    assert!(b.crdt_conflicts().unwrap().is_empty());
+    let was = db_of(&a, &page, "db").row("r1").unwrap().values.get("p_status").cloned();
+    // A row deleted with a question in it, and back with «undo».
+    edit_db(&mut a, &page, "db", |d| {
+        d.rows[0].values.insert("p_status".into(), json!("x"));
+    });
+    edit_db(&mut b, &page, "db", |d| {
+        d.rows[0].values.insert("p_status".into(), json!("y"));
+    });
+    sync(&mut a, &mut b);
+    assert_ne!(was, db_of(&a, &page, "db").row("r1").unwrap().values.get("p_status").cloned());
+    let before = db_of(&a, &page, "db");
+    edit_db(&mut a, &page, "db", |d| {
+        d.rows.remove(0);
+    });
+    assert!(a.crdt_conflicts().unwrap().is_empty());
+    edit_db(&mut a, &page, "db", |d| *d = before);
+    assert_eq!(a.crdt_conflicts().unwrap().len(), 1);
+    sync(&mut a, &mut b);
+    converged(&a, &b, &page, &["db", "tk"]);
+}
+
+#[test]
+fn several_values_of_a_cell_are_one_value() {
+    let dir = TempDir::new().unwrap();
+    let mut d0 = sample_db();
+    d0.properties.push(Property::new("p_multi", "m", PropType::MultiSelect));
+    d0.rows[0].values.insert("p_multi".into(), json!(["a"]));
+    let (mut a, mut b, page) = pair(&dir, &[block("db", "database", &d0.encode())]);
+    for (s, v) in [(&mut a, json!(["a", "b"])), (&mut b, json!(["a", "c"]))] {
+        edit_db(s, &page, "db", |d| {
+            d.rows[0].values.insert("p_multi".into(), v);
+        });
+    }
+    sync(&mut a, &mut b);
+    converged(&a, &b, &page, &["db"]);
+    let v: Vec<Value> = a.crdt_conflicts().unwrap()[0].values.iter().map(|v| v.value.clone()).collect();
+    assert!(v.contains(&json!(["a", "b"])) && v.contains(&json!(["a", "c"])));
+    // The column goes: its question too.
+    edit_db(&mut a, &page, "db", |d| d.properties.retain(|p| p.id != "p_multi"));
+    assert!(a.crdt_conflicts().unwrap().is_empty());
+    sync(&mut a, &mut b);
+    assert!(b.crdt_conflicts().unwrap().is_empty());
+    converged(&a, &b, &page, &["db"]);
+}
+
 // ------------------------------------------------------------------ random convergence
 
 #[derive(Clone, Debug)]
@@ -561,6 +654,7 @@ enum Op {
     NodeText { i: u8, pos: u8, ch: u8 },
     AddEdge { i: u8, j: u8 },
     DelEdge { i: u8 },
+    Task { field: u8, v: u8 },
 }
 
 #[derive(Clone, Debug)]
@@ -586,6 +680,7 @@ fn op() -> impl Strategy<Value = Op> {
         3 => (b(), b(), b()).prop_map(|(i, pos, ch)| Op::NodeText { i, pos, ch }),
         2 => (b(), b()).prop_map(|(i, j)| Op::AddEdge { i, j }),
         1 => b().prop_map(|i| Op::DelEdge { i }),
+        4 => (b(), b()).prop_map(|(field, v)| Op::Task { field, v }),
     ]
 }
 
@@ -684,6 +779,35 @@ fn apply(s: &mut Store, page: &str, dev: usize, op: &Op, n: &mut usize) {
                 d.edges.push(Edge::new(format!("e{fresh}"), a, b, EdgeStyle::Arrow));
             }
         }),
+        Op::Task { field, v } => {
+            let mut t: Value = serde_json::from_str(&text_of(s, page, "tk")).unwrap();
+            let o = t.as_object_mut().unwrap();
+            let v = *v as usize % 4;
+            match field % 5 {
+                0 => {
+                    let col = ["todo", "doing", "done", "todo"][v];
+                    o.insert("columnId".into(), json!(col));
+                    o.insert("status".into(), json!(["todo", "in_progress", "done", "todo"][v]));
+                }
+                1 if v == 0 => {
+                    o.shift_remove("dueDate");
+                }
+                1 => {
+                    o.insert("dueDate".into(), json!(format!("2026-12-0{v}")));
+                }
+                2 => {
+                    o.insert("tags".into(), json!(vec!["x"; v]));
+                }
+                3 => {
+                    o["subtasks"][0]["dueDate"] = json!(format!("2027-01-0{v}"));
+                }
+                _ => {
+                    let was = o["title"].as_str().unwrap_or("").to_string();
+                    o.insert("title".into(), json!(type_into(&was, *field, v as u8 + 1)));
+                }
+            }
+            s.update_block_text(page, "tk", &t.to_string()).unwrap();
+        }
         Op::DelEdge { i } => edit_cv(s, page, "cv", |d| {
             if !d.edges.is_empty() {
                 d.edges.remove(*i as usize % d.edges.len());
@@ -691,6 +815,8 @@ fn apply(s: &mut Store, page: &str, dev: usize, op: &Op, n: &mut usize) {
         }),
     }
 }
+
+const TASK: &str = r#"{"v":4,"title":"t","status":"todo","columnId":"todo","subtasks":[{"id":"s1","title":"sub","status":"todo"}]}"#;
 
 fn check_all(s: &[Store], page: &str) -> Result<(), String> {
     for x in s {
@@ -717,6 +843,7 @@ proptest! {
         let page = s[0].create_page(None, "start").unwrap().id;
         s[0].insert_block(&page, None, None, &block("db", "database", &sample_db().encode())).unwrap();
         s[0].insert_block(&page, Some("db"), None, &block("cv", "canvas", &sample_cv().encode())).unwrap();
+        s[0].insert_block(&page, Some("cv"), None, &block("tk", "task", TASK)).unwrap();
         let bytes = s[0].crdt_export_all().unwrap();
         s[1].crdt_import(&bytes).unwrap();
         s[2].crdt_import(&bytes).unwrap();
@@ -751,7 +878,7 @@ proptest! {
         exchange(&mut s);
         // Everyone lists the same conflicts.
         let list = |x: &Store| {
-            let mut v: Vec<_> = x.crdt_conflicts().unwrap().into_iter().map(|c| (c.block_id, c.item)).collect();
+            let mut v: Vec<_> = x.crdt_conflicts().unwrap().into_iter().map(|c| (c.block_id, c.item, c.field, c.values.iter().map(|v| (v.value.to_string(), v.shown)).collect::<Vec<_>>())).collect();
             v.sort();
             v
         };
@@ -759,13 +886,24 @@ proptest! {
         for x in &s[1..] {
             prop_assert_eq!(&list(x), &l0);
         }
-        // A person settles them on one device (keeping half, deleting the rest).
-        let mut keep = true;
-        for c in s[0].crdt_conflicts().unwrap() {
-            s[0].resolve_conflict(c.id, if keep { Resolution::Keep } else { Resolution::Delete }).unwrap();
-            keep = !keep;
-        }
+        // Two people settle them at once, each their way. A choice inside a row the other one deletes is a
+        // conflict of its own: one more round.
+        let settle = |s: &mut Store, mut keep: bool| {
+            for c in s.crdt_conflicts().unwrap() {
+                match (c.values.first(), c.values.last()) {
+                    (Some(a), Some(b)) => s.resolve_value_conflict(c.id, if keep { &a.value } else { &b.value }).unwrap(),
+                    _ => s.resolve_conflict(c.id, if keep { Resolution::Keep } else { Resolution::Delete }).unwrap(),
+                };
+                keep = !keep;
+            }
+        };
+        settle(&mut s[0], true);
+        settle(&mut s[1], false);
         exchange(&mut s);
+        for _ in 0..3 {
+            settle(&mut s[2], true);
+            exchange(&mut s);
+        }
         for x in &s {
             prop_assert!(x.crdt_conflicts().unwrap().is_empty());
         }
@@ -774,7 +912,7 @@ proptest! {
         }
         let d0 = s[0].crdt_digest().unwrap();
         for x in &s[1..] {
-            for id in ["db", "cv"] {
+            for id in ["db", "cv", "tk"] {
                 prop_assert_eq!(value_of(x, &page, id), value_of(&s[0], &page, id));
             }
             prop_assert_eq!(&x.crdt_digest().unwrap(), &d0);

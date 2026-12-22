@@ -39,6 +39,8 @@
 //!   `update_block_fields`, `update_block_fields_row`, `rename_page`, `move_page`, `set_page_icon`,
 //!   `insert_block_between`, `insert_block`, `delete_block`, `delete_block_row`, `move_block`,
 //!   `run_in_tx` (test hook), `kv_set` (see below)
+//! - merge.rs: `edit_block_text`, `edit_block_fields`
+//! - crdt/remote.rs: `resolve_conflict`, `resolve_value_conflict`, `set_device_name`
 //! - bulk.rs: `insert_pages`, `insert_pages_gathering`
 //! - pagemeta.rs: `set_page_field`, `create_folder`, `dissolve_folder`
 //! - sections.rs: `ensure_sections` (only when it has something to do), `create_section`, `delete_section`
@@ -95,6 +97,7 @@
 //!   `remove_slot`
 //! - store.rs: `repair_block_ids`, `kv_set` of a key starting with `local.` or `ui.`, `hlc_now`, `hlc_observe`
 //! - crdt/sync.rs (Folio Cloud C2): `sync_outbox_acked` (this device's outbox mark),
+//!   `sync_unlink` (this copy leaves the cloud: whoever has the file owns it),
 //!   `sync_apply_roster` (the server's members list; C3 checks the owner's signature on it),
 //!   `sync_put_attachment` (keeping an attachment a synced block already points at)
 //!
@@ -296,6 +299,7 @@ mod tests {
             ("history.rs", include_str!("history.rs")),
             ("links.rs", include_str!("links.rs")),
             ("meetings.rs", include_str!("meetings.rs")),
+            ("merge.rs", include_str!("merge.rs")),
             ("members.rs", include_str!("members.rs")),
             ("oldvault.rs", include_str!("oldvault.rs")),
             ("order.rs", include_str!("order.rs")),

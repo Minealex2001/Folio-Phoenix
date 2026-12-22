@@ -14,6 +14,7 @@ use super::ext;
 use super::io::{self, BRow, Loaded, PRow};
 use super::nb::{self, NbView};
 use super::page::{self, DocBlock, PageView};
+use super::values::{self, Dispute};
 use crate::Store;
 use crate::order;
 use crate::roles::{Action, Role};
@@ -32,9 +33,34 @@ pub enum ConflictKind {
     /// An item of a block's JSON document (a database row, property or view, a canvas node, edge,
     /// stroke or group, a subtask…) deleted on one device and edited on another.
     Item,
+    /// Two values set at the same time in one field (`values.rs`): one shows until a person picks.
+    Value,
 }
 
-/// Something deleted on one device and edited on another: kept in the view until a person decides.
+/// A device that changed something, and whose it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictSide {
+    pub member: String,
+    pub device: String,
+    /// What that device calls itself ([`Store::set_device_name`]), if it said so.
+    pub name: Option<String>,
+}
+
+/// One of the values of a [`ConflictKind::Value`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictValue {
+    /// What was set (`null`: it was removed). For a task's column, an object with `columnId` and `status`.
+    pub value: serde_json::Value,
+    /// Who set it.
+    pub by: Vec<ConflictSide>,
+    /// Set on this device.
+    pub here: bool,
+    /// The one that shows meanwhile.
+    pub shown: bool,
+}
+
+/// Something that needs a person: deleted on one device and edited on another (kept in the view until
+/// someone decides), or set to two values at once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CrdtConflict {
     pub id: i64,
@@ -44,8 +70,17 @@ pub struct CrdtConflict {
     pub block_id: Option<String>,
     /// For an item: its path in the block's document (`rows/<id>`, `nodes/<id>`,
     /// `columns/0/blocks/<id>`…; `~1` stands for `/` and `~0` for `~` inside a key or id).
+    ///
+    /// For a value: the item its field is in (a database row, a subtask), if it is in one.
     pub item: Option<String>,
     pub detected_at: i64,
+    /// For a value: the field. A key of the task or to-do (`dueDate`, `priority`…; `columnId` for a
+    /// card's place), the id of the column of a database, `tags` or the id of a property of the page.
+    pub field: Option<String>,
+    /// For a value: what each side set (two or more).
+    pub values: Vec<ConflictValue>,
+    /// The other side: who deleted it, or who set the other value.
+    pub other: Option<ConflictSide>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,7 +281,8 @@ fn assign_keys(target: &[String], have: &HashMap<String, String>) -> Vec<String>
     out.into_iter().map(|k| k.expect("every key assigned")).collect()
 }
 
-/// Pass 2: insert, move and update the rows so they show what the document holds. Returns rows changed.
+/// Pass 2: insert, move and update the rows so they show what the document holds. Returns rows changed
+/// (a conflict listed or gone counts: the page shows it).
 fn upsert_blocks(conn: &Connection, plan: &PagePlan) -> Result<usize> {
     let rows = io::block_rows(conn, &plan.page)?;
     let by_id: HashMap<&str, &BRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
@@ -313,28 +349,56 @@ fn upsert_blocks(conn: &Connection, plan: &PagePlan) -> Result<usize> {
         .collect::<rusqlite::Result<_>>()?;
     for l in listed {
         if !keep.contains(l.as_str()) {
-            conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'block' AND page_id = ?1 AND block_id = ?2")?.execute(params![plan.page, l])?;
+            n += conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'block' AND page_id = ?1 AND block_id = ?2")?.execute(params![plan.page, l])?;
         }
     }
     for id in ids {
-        conn.prepare_cached("INSERT OR IGNORE INTO crdt_conflicts(kind, page_id, block_id, detected_at) VALUES ('block', ?1, ?2, ?3)")?
-            .execute(params![plan.page, id, now_ms()])?;
+        let by = target.iter().find(|b| b.id == id).and_then(|b| b.deleted_by).map(|p| p as i64);
+        n += list_conflict(conn, "block", &plan.page, &id, by)?;
     }
-    sync_item_conflicts(conn, &plan.page, &target)?;
+    n += sync_item_conflicts(conn, &plan.page, &target)?;
     Ok(n)
 }
 
-/// The item conflicts listed for a page follow what its blocks' documents say (blocks whose own
+/// List a conflict (with the device that deleted it). Returns 1 if it was not there.
+fn list_conflict(conn: &Connection, kind: &str, page: &str, block: &str, by: Option<i64>) -> Result<usize> {
+    let n = conn
+        .prepare_cached("INSERT OR IGNORE INTO crdt_conflicts(kind, page_id, block_id, detected_at, peer) VALUES (?1, ?2, ?3, ?4, ?5)")?
+        .execute(params![kind, page, block, now_ms(), by])?;
+    if n == 0 {
+        conn.prepare_cached("UPDATE crdt_conflicts SET peer = ?4 WHERE kind = ?1 AND page_id = ?2 AND block_id = ?3 AND peer IS NOT ?4")?
+            .execute(params![kind, page, block, by])?;
+    }
+    Ok(n)
+}
+
+/// The item conflicts and the conflicts between values listed for a page follow what its blocks' documents say (blocks whose own
 /// document is not here keep what is listed).
-fn sync_item_conflicts(conn: &Connection, page: &str, blocks: &[&DocBlock]) -> Result<()> {
-    let mut want: HashSet<String> = HashSet::new();
+fn sync_item_conflicts(conn: &Connection, page: &str, blocks: &[&DocBlock]) -> Result<usize> {
+    let mut n = 0;
+    let mut want: HashMap<String, Option<u64>> = HashMap::new();
     let mut unknown: HashSet<&str> = HashSet::new();
     for b in blocks {
         if b.json.is_none() && b.ext.is_some() {
             unknown.insert(b.id.as_str());
         }
-        for p in &b.items {
-            want.insert(super::item_key(&b.id, p));
+        for (p, by) in &b.items {
+            want.insert(super::item_key(&b.id, p), *by);
+        }
+        if !unknown.contains(b.id.as_str()) {
+            n += usize::from(super::list_disputes(conn, page, &b.id, &b.disputes)?);
+        }
+    }
+    // Conflicts between values of blocks that are not here any more.
+    let shown: HashSet<&str> = blocks.iter().map(|b| b.id.as_str()).collect();
+    let values: Vec<String> = conn
+        .prepare_cached("SELECT block_id FROM crdt_conflicts WHERE kind = 'value' AND page_id = ?1")?
+        .query_map([page], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for l in values {
+        let block = l.split('\u{1f}').next().unwrap_or("");
+        if !block.is_empty() && !shown.contains(block) {
+            n += conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'value' AND page_id = ?1 AND block_id = ?2")?.execute(params![page, l])?;
         }
     }
     let listed: Vec<String> = conn
@@ -343,15 +407,14 @@ fn sync_item_conflicts(conn: &Connection, page: &str, blocks: &[&DocBlock]) -> R
         .collect::<rusqlite::Result<_>>()?;
     for l in &listed {
         let block = l.split('\u{1f}').next().unwrap_or("");
-        if !want.contains(l) && !unknown.contains(block) {
-            conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1 AND block_id = ?2")?.execute(params![page, l])?;
+        if !want.contains_key(l) && !unknown.contains(block) {
+            n += conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1 AND block_id = ?2")?.execute(params![page, l])?;
         }
     }
-    for k in want {
-        conn.prepare_cached("INSERT OR IGNORE INTO crdt_conflicts(kind, page_id, block_id, detected_at) VALUES ('item', ?1, ?2, ?3)")?
-            .execute(params![page, k, now_ms()])?;
+    for (k, by) in want {
+        n += list_conflict(conn, "item", page, &k, by.map(|p| p as i64))?;
     }
-    Ok(())
+    Ok(n)
 }
 
 /// Read the own documents of the blocks of `view` that have one (from `done`, else the file).
@@ -438,8 +501,9 @@ fn materialize_nb(conn: &Connection, doc: &LoroDoc, before: &HashSet<String>, to
             touched.insert(r.id.clone());
             n += 1;
         } else {
-            conn.prepare_cached("INSERT OR IGNORE INTO crdt_conflicts(kind, page_id, block_id, detected_at) VALUES ('page', ?1, '', ?2)")?
-                .execute(params![r.id, now_ms()])?;
+            let by = nb::node_of(doc, &r.id).and_then(|t| nb::meta(doc, t)).and_then(|m| m.get_last_editor("purged"));
+            list_conflict(conn, "page", &r.id, "", by.map(|p| p as i64))?;
+            touched.insert(r.id.clone());
             folio_log::info("crdt: page deleted elsewhere but changed here; kept as a conflict", &[("page", folio_log::text(&r.id))]);
         }
     }
@@ -458,7 +522,14 @@ fn materialize_nb(conn: &Connection, doc: &LoroDoc, before: &HashSet<String>, to
         }
     }
     let mut created = Vec::new();
+    let listed: HashSet<String> = conn
+        .prepare_cached("SELECT page_id FROM crdt_conflicts WHERE kind = 'value' AND block_id >= char(31) AND block_id < char(32)")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     for p in &view.pages {
+        if (!p.disputes.is_empty() || listed.contains(&p.id)) && super::list_disputes(conn, &p.id, "", &p.disputes)? {
+            touched.insert(p.id.clone());
+        }
         let key = keys.get(&p.id).cloned().unwrap_or_else(|| "a0".into());
         let extra = serde_json::to_string(&p.extra)?;
         match by_id.get(p.id.as_str()) {
@@ -875,36 +946,151 @@ impl Store {
         Ok(rep)
     }
 
-    /// Things deleted on one device and edited on another, waiting for a person.
+    /// What waits for a person: things deleted on one device and edited on another, and fields two
+    /// devices set at once.
     pub fn crdt_conflicts(&self) -> Result<Vec<CrdtConflict>> {
-        let v = self
+        type Row = (i64, String, String, String, i64, Option<i64>, Option<String>);
+        let rows: Vec<Row> = self
             .conn
-            .prepare("SELECT id, kind, page_id, block_id, detected_at FROM crdt_conflicts ORDER BY id")?
-            .query_map([], |r| {
-                let kind: String = r.get(1)?;
-                let block: String = r.get(3)?;
-                let (kind, block, item) = match kind.as_str() {
-                    "page" => (ConflictKind::Page, None, None),
-                    "item" => {
-                        let (b, i) = block.split_once('\u{1f}').unwrap_or((block.as_str(), ""));
-                        (ConflictKind::Item, Some(b.to_string()), Some(i.to_string()))
-                    }
-                    _ => (ConflictKind::Block, (!block.is_empty()).then_some(block), None),
-                };
-                Ok(CrdtConflict { id: r.get(0)?, kind, page_id: r.get(2)?, block_id: block, item, detected_at: r.get(4)? })
-            })?
+            .prepare("SELECT id, kind, page_id, block_id, detected_at, peer, data FROM crdt_conflicts ORDER BY id")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        Ok(v)
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let names = io::load_plain(&self.conn, nb::DOC)?.map(|d| d.get_map(nb::DEVICES));
+        let name = |p: u64| match names.as_ref()?.get(&format!("{p:016x}"))? {
+            loro::ValueOrContainer::Value(loro::LoroValue::String(s)) => Some(s.to_string()),
+            _ => None,
+        };
+        let who: HashMap<u64, ConflictSide> =
+            io::all_peers(&self.conn)?.into_iter().map(|(p, member, device)| (p, ConflictSide { member, device, name: name(p) })).collect();
+        let me = io::device_peer(&self.actor.device);
+        let mut out = Vec::with_capacity(rows.len());
+        for (id, kind, page_id, key, detected_at, peer, data) in rows {
+            let mut c = CrdtConflict {
+                id,
+                kind: ConflictKind::Block,
+                page_id,
+                block_id: None,
+                item: None,
+                detected_at,
+                field: None,
+                values: Vec::new(),
+                other: peer.and_then(|p| who.get(&(p as u64)).cloned()),
+            };
+            match kind.as_str() {
+                "page" => c.kind = ConflictKind::Page,
+                "item" => {
+                    let (b, i) = key.split_once('\u{1f}').unwrap_or((key.as_str(), ""));
+                    (c.kind, c.block_id, c.item) = (ConflictKind::Item, Some(b.to_string()), Some(i.to_string()));
+                }
+                "value" => {
+                    let Some(d) = data.as_deref().and_then(|d| serde_json::from_str::<Dispute>(d).ok()) else { continue };
+                    c.kind = ConflictKind::Value;
+                    c.block_id = key.split('\u{1f}').next().filter(|b| !b.is_empty()).map(String::from);
+                    c.item = Some(d.at.strip_suffix("/values").unwrap_or(&d.at).to_string()).filter(|a| !a.is_empty());
+                    let field = values::keys_of(&d.reg).next().unwrap_or("");
+                    c.field = Some(match &c.item {
+                        None => field.strip_prefix("x.").or_else(|| field.strip_prefix("v.")).unwrap_or(field).to_string(),
+                        Some(_) => field.to_string(),
+                    });
+                    for (i, s) in d.values.iter().enumerate() {
+                        let peers: Vec<u64> = s.peers.iter().filter_map(|p| u64::from_str_radix(p, 16).ok()).collect();
+                        c.values.push(ConflictValue {
+                            value: s.json(&d.reg),
+                            by: peers.iter().filter_map(|p| who.get(p).cloned()).collect(),
+                            here: peers.contains(&me),
+                            shown: d.shown == Some(i),
+                        });
+                    }
+                    c.other = c.values.iter().filter(|v| !v.here).find_map(|v| v.by.first().cloned());
+                }
+                _ => c.block_id = (!key.is_empty()).then_some(key),
+            }
+            out.push(c);
+        }
+        Ok(out)
     }
 
-    /// Settle a conflict: keep the block or page (with its edits), or delete it after all. The
+    /// Tell the other devices of this notebook what this one is called (its conflicts name it). Returns
+    /// false if they already know, or the notebook has no documents yet.
+    pub fn set_device_name(&mut self, name: &str) -> Result<bool> {
+        self.require(Action::Edit)?;
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut done = super::flush(&tx, &mut self.crdt)?;
+        let st = &mut self.crdt;
+        let key = format!("{:016x}", st.peer);
+        let mut changed = false;
+        if let Some(mut l) = take_doc(&tx, st, &mut done, nb::DOC)? {
+            let m = l.doc.get_map(nb::DEVICES);
+            let v = loro::LoroValue::String(name.to_string().into());
+            changed = !matches!(m.get(&key), Some(loro::ValueOrContainer::Value(x)) if x == v);
+            if changed {
+                st.record_peer(&tx)?;
+                m.insert(&key, v)?;
+                io::save_local(&tx, &mut l)?;
+            }
+            done.push(l);
+        }
+        tx.commit()?;
+        self.crdt.install(done);
+        Ok(changed)
+    }
+
+    /// Settle a conflict between values: the field gets `value` (one of [`CrdtConflict::values`]). Like
+    /// any other change, it settles it on every device. Returns false if there is no such
+    /// conflict, or it has no such value any more.
+    pub fn resolve_value_conflict(&mut self, id: i64, value: &serde_json::Value) -> Result<bool> {
+        self.require(Action::Edit)?;
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Local changes first: one of them may have settled it.
+        let mut done = super::flush(&tx, &mut self.crdt)?;
+        let row: Option<(String, String, Option<String>)> = tx
+            .query_row("SELECT page_id, block_id, data FROM crdt_conflicts WHERE id = ?1 AND kind = 'value'", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        let found = row.and_then(|(p, b, d)| {
+            let d: Dispute = serde_json::from_str(&d?).ok()?;
+            let side = d.values.iter().find(|s| s.json(&d.reg) == *value)?.clone();
+            Some((p, b.split('\u{1f}').next().unwrap_or("").to_string(), d, side))
+        });
+        let Some((pid, bid, d, side)) = found else {
+            tx.commit()?;
+            self.crdt.install(done);
+            return Ok(false);
+        };
+        let st = &mut self.crdt;
+        st.record_peer(&tx)?;
+        if bid.is_empty() {
+            let mut l = take_doc(&tx, st, &mut done, nb::DOC)?.ok_or_else(|| anyhow!("no notebook document"))?;
+            if let Some(m) = nb::node_of(&l.doc, &pid).and_then(|t| nb::meta(&l.doc, t)) {
+                values::choose(&m, &d.reg, &side, st.peer)?;
+                tx.prepare_cached("UPDATE pages SET extra = ?2 WHERE id = ?1")?.execute(params![pid, serde_json::to_string(&nb::extra_of(&m))?])?;
+                super::list_disputes(&tx, &pid, "", &nb::disputes(&m))?;
+            }
+            io::save_local(&tx, &mut l)?;
+            done.push(l);
+        } else {
+            settle_in_block(&tx, st, &mut done, &pid, &bid, &d, &side)?;
+        }
+        let block = (!bid.is_empty()).then_some(bid.as_str());
+        log_op(&tx, &self.actor, Some(&pid), block, "crdt.resolve_value", Some(&serde_json::json!({ "at": d.at, "field": d.reg }).to_string()))?;
+        // The rows changed above are already in the documents.
+        io::clear_all_dirty(&tx)?;
+        tx.commit()?;
+        self.crdt.install(done);
+        Ok(true)
+    }
+
+    /// Settle a conflict: keep the block or page (with its edits), or delete it after all (for one
+    /// between values, see [`Store::resolve_value_conflict`]; here it returns false). The
     /// decision is a CRDT change like any other, so the other devices settle too. Returns false if
     /// there is no such conflict.
     pub fn resolve_conflict(&mut self, id: i64, how: Resolution) -> Result<bool> {
         self.require(Action::Edit)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row: Option<(String, String, String)> = tx
-            .query_row("SELECT kind, page_id, block_id FROM crdt_conflicts WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_row("SELECT kind, page_id, block_id FROM crdt_conflicts WHERE id = ?1 AND kind <> 'value'", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
         let Some((kind, pid, bid)) = row else { return Ok(false) };
         let mut done = super::flush(&tx, &mut self.crdt)?;
@@ -946,6 +1132,7 @@ impl Store {
                 (Resolution::Delete, Some(_)) => {
                     page::soft_delete(&l.doc, &bid, &crate::hlc::tick(&tx)?.encode())?;
                     tx.execute("DELETE FROM blocks WHERE page_id = ?1 AND id = ?2", params![pid, bid])?;
+                    super::clear_item_conflicts(&tx, &pid, &bid)?;
                     log_op(&tx, &self.actor, Some(&pid), Some(&bid), "block.delete", Some("{\"conflict\":true}"))?;
                 }
                 (_, None) => {}
@@ -997,6 +1184,60 @@ pub(super) fn ext_ids(doc: &LoroDoc) -> Vec<String> {
     v.in_order.iter().chain(&v.conflicts_out).filter_map(|b| b.ext.clone()).collect()
 }
 
+/// Document `id`: one of those already loaded by this transaction (taken out of `done`), or from the file.
+fn take_doc(conn: &Connection, st: &mut super::CrdtState, done: &mut Vec<Loaded>, id: &str) -> Result<Option<Loaded>> {
+    match done.iter().position(|l| l.id == id) {
+        Some(i) => Ok(Some(done.remove(i))),
+        None => super::ensure(conn, st, id),
+    }
+}
+
+/// Settle a field of block `bid` with `side`, then write the block's row from its document.
+fn settle_in_block(conn: &Connection, st: &mut super::CrdtState, done: &mut Vec<Loaded>, pid: &str, bid: &str, d: &Dispute, side: &values::Side) -> Result<()> {
+    let mut l = take_doc(conn, st, done, &page::doc_id(pid))?.ok_or_else(|| anyhow!("no such page"))?;
+    let Some(m) = page::block_map(&l.doc, bid) else {
+        done.push(l);
+        return Ok(());
+    };
+    let mut b = DocBlock::read(bid, &m);
+    let mut own = None;
+    if d.at.is_empty() && d.reg.starts_with("x.") {
+        values::choose(&m, &d.reg, side, st.peer)?;
+    } else if let Some(eid) = b.ext.clone() {
+        let mut e = take_doc(conn, st, done, &eid)?.ok_or_else(|| anyhow!("no such block document"))?;
+        if super::json::choose(&e.doc.get_map("root"), &d.at, &d.reg, side, st.peer)? {
+            e.doc.commit();
+            m.insert("rev", ext::version_mark(&e.doc.oplog_vv()))?;
+        }
+        io::save_local(conn, &mut e)?;
+        own = Some(e);
+    } else if let Some(loro::ValueOrContainer::Container(loro::Container::Map(jm))) = m.get("json") {
+        super::json::choose(&jm, &d.at, &d.reg, side, st.peer)?;
+    }
+    io::save_local(conn, &mut l)?;
+    b = DocBlock::read(bid, &m);
+    if let Some(eid) = b.ext.clone() {
+        if own.is_none() {
+            own = take_doc(conn, st, done, &eid)?;
+        }
+        if let Some(e) = &own {
+            b.fill_ext(&e.doc);
+        }
+    }
+    if let Some(r) = io::block_row(conn, pid, bid)? {
+        if !page::text_matches(&r.text, &b) {
+            conn.prepare_cached("UPDATE blocks SET text = ?3 WHERE page_id = ?1 AND id = ?2")?.execute(params![pid, bid, b.text_with(Some(&r.text))])?;
+        }
+        if r.extra != b.extra {
+            conn.prepare_cached("UPDATE blocks SET extra = ?3 WHERE page_id = ?1 AND id = ?2")?.execute(params![pid, bid, extra_to_sql(&b.extra)])?;
+        }
+    }
+    super::list_disputes(conn, pid, bid, &b.disputes)?;
+    done.extend(own);
+    done.push(l);
+    Ok(())
+}
+
 /// Settle an item conflict of block `bid` on page `pid` (see `json::resolve`), then write the block's
 /// text from its document.
 fn resolve_item(conn: &Connection, st: &mut super::CrdtState, done: &mut Vec<Loaded>, pid: &str, bid: &str, path: &str, keep: bool) -> Result<()> {
@@ -1044,12 +1285,14 @@ fn resolve_item(conn: &Connection, st: &mut super::CrdtState, done: &mut Vec<Loa
         .prepare_cached("SELECT block_id FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1 AND substr(block_id, 1, length(?2) + 1) = ?2 || char(31)")?
         .query_map(params![pid, bid], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let want: HashSet<String> = shown.iter().flat_map(|b| b.items.iter().map(|p| super::item_key(&b.id, p))).collect();
+    let want: HashSet<String> = shown.iter().flat_map(|b| b.items.iter().map(|(p, _)| super::item_key(&b.id, p))).collect();
     for k in listed {
         if !want.contains(&k) {
             conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1 AND block_id = ?2")?.execute(params![pid, k])?;
         }
     }
+    // What it holds may have questions of its own: they go with it, or come back.
+    super::list_disputes(conn, pid, bid, &b.disputes)?;
     done.push(l);
     Ok(())
 }

@@ -5,6 +5,10 @@
 //!   per top-level key of the page's `extra` (sections' `isSection`, folders, properties…), and,
 //!   once deleted for ever, `purged` (HLC), `seen` (fingerprint of the meta the purger saw) and
 //!   `seen_doc` (the version of the page document the purger had).
+//!   The page's `properties` are apart, so that two people filling in two of them do not undo each other
+//!   (C3c): `p.<id>` the property without its value (name, type, options…), `v.<id>` its value, or
+//!   `t.<id>` for a property of type text (Loro text), and `po` the order of the ids. Values and `tags` keep who
+//!   set them (`values.rs`). A list that is not of properties with ids stays whole in `x.properties`.
 //! - `page_nodes`: map page id → tree node (`peer:counter`). Folio ids and tree ids are mapped
 //!   explicitly; if a page ever has two nodes (two independent builds merged), the one in this map
 //!   is the page and the other is ignored.
@@ -19,9 +23,155 @@ use loro::{LoroDoc, LoroMap, LoroTree, LoroValue, TreeID, TreeParentId, ValueOrC
 use serde_json::{Map, Value};
 
 use super::io::{self, PRow};
-use super::page::{extra_of, write_extra};
+use super::page::{self, json_to_loro, loro_to_json};
+use super::values::{self, Dispute};
 
 pub(crate) const DOC: &str = "nb";
+/// Root map: what each device (its peer id, 16 hexadecimal digits) calls itself.
+pub(crate) const DEVICES: &str = "devices";
+
+const PROPS: &str = "properties";
+const PROPS_ORDER: &str = "po";
+
+fn props_ok(v: &Value) -> bool {
+    let mut seen = HashSet::new();
+    v.as_array().is_some_and(|a| {
+        a.iter().all(|p| {
+            p.as_object().is_some_and(|o| o.get("type").is_some_and(Value::is_string)) && p.get("id").and_then(Value::as_str).is_some_and(|id| !id.is_empty() && seen.insert(id))
+        })
+    })
+}
+
+/// The `extra` a page's meta holds.
+pub(crate) fn extra_of(m: &LoroMap) -> Map<String, Value> {
+    let mut extra = page::extra_of(m);
+    let LoroValue::List(order) = mval(m, PROPS_ORDER) else { return extra };
+    let mut ids: Vec<String> = Vec::new();
+    for x in order.iter() {
+        if let LoroValue::String(s) = x {
+            if !ids.iter().any(|i| i == s.as_str()) && m.get(&format!("p.{}", s.as_str())).is_some() {
+                ids.push(s.to_string());
+            }
+        }
+    }
+    // Added elsewhere at the same time as this order was written: at the end, the same everywhere.
+    let mut rest: Vec<String> = m.keys().filter_map(|k| k.strip_prefix("p.").map(String::from)).filter(|k| !ids.contains(k)).collect();
+    rest.sort();
+    ids.extend(rest);
+    let mut list = Vec::new();
+    for id in ids {
+        let Value::Object(mut o) = loro_to_json(&mval(m, &format!("p.{id}"))) else { continue };
+        let text = m.get(&format!("t.{id}")).and_then(|v| v.into_container().ok()).and_then(|c| c.into_text().ok());
+        match (text.filter(|_| o.get("type").and_then(Value::as_str) == Some("text")), m.get(&format!("v.{id}"))) {
+            (Some(t), _) => {
+                o.insert("value".into(), Value::String(t.to_string()));
+            }
+            (None, Some(ValueOrContainer::Value(v))) => {
+                o.insert("value".into(), loro_to_json(&v));
+            }
+            _ => {}
+        }
+        o.sort_keys();
+        list.push(Value::Object(o));
+    }
+    if !list.is_empty() {
+        extra.insert(PROPS.into(), Value::Array(list));
+        extra.sort_keys();
+    }
+    extra
+}
+
+/// Make the page's meta say `extra`, touching only what differs. `fresh`: the node has just been made.
+fn write_extra(m: &LoroMap, extra: &Map<String, Value>, fresh: bool, peer: u64) -> Result<()> {
+    let had = extra_of(m);
+    let mut rest = extra.clone();
+    let props = rest.get(PROPS).filter(|v| props_ok(v)).cloned();
+    if props.is_some() || !rest.contains_key(PROPS) {
+        rest.shift_remove(PROPS);
+    }
+    let tags = !fresh && had.get("tags") != extra.get("tags");
+    page::write_extra(m, &rest)?;
+    if tags {
+        values::written(m, "x.tags", peer)?;
+    }
+    let list: Vec<Value> = match props {
+        Some(Value::Array(a)) => a,
+        _ => Vec::new(),
+    };
+    let had = had.get(PROPS).filter(|_| m.get(PROPS_ORDER).is_some());
+    if had.map_or(list.is_empty(), |h| h.as_array() == Some(&list)) {
+        return Ok(());
+    }
+    let ids: HashSet<&str> = list.iter().filter_map(|p| p.get("id").and_then(Value::as_str)).collect();
+    let gone: Vec<String> = m
+        .keys()
+        .filter(|k| ["p.", "v.", "t."].iter().any(|x| k.strip_prefix(x).is_some_and(|id| !ids.contains(id))))
+        .map(|k| k.to_string())
+        .collect();
+    for k in gone {
+        m.delete(&k)?;
+    }
+    if list.is_empty() {
+        m.delete(PROPS_ORDER)?;
+        return Ok(());
+    }
+    for p in &list {
+        let mut o = p.as_object().cloned().unwrap_or_default();
+        let id = o.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let kind = o.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+        let v = o.shift_remove("value");
+        let cfg = format!("p.{id}");
+        let new = m.get(&cfg).is_none();
+        set_if(m, &cfg, json_to_loro(&Value::Object(o)))?;
+        let (vk, tk) = (format!("v.{id}"), format!("t.{id}"));
+        match v {
+            Some(Value::String(s)) if kind == "text" => {
+                if m.get(&vk).is_some() {
+                    m.delete(&vk)?;
+                }
+                // The same text on every device that starts it.
+                let t = m.ensure_mergeable_text(&tk)?;
+                if t.to_string() != s {
+                    t.update(&s, loro::UpdateOptions::default()).map_err(|e| anyhow::anyhow!("text update: {e:?}"))?;
+                }
+            }
+            v => {
+                if m.get(&tk).is_some() {
+                    m.delete(&tk)?;
+                }
+                let want = v.as_ref().map(json_to_loro);
+                let have = match m.get(&vk) {
+                    Some(ValueOrContainer::Value(x)) => Some(x),
+                    _ => None,
+                };
+                if want != have {
+                    match want {
+                        Some(x) => m.insert(&vk, x)?,
+                        None => m.delete(&vk)?,
+                    }
+                    if !new && !fresh && values::page_property_type(&kind) {
+                        values::written(m, &vk, peer)?;
+                    }
+                }
+            }
+        }
+    }
+    let order = Value::Array(list.iter().map(|p| p["id"].clone()).collect());
+    set_if(m, PROPS_ORDER, json_to_loro(&order))
+}
+
+/// The page's fields with several values (`values.rs`): of properties it has, of a type that counts.
+pub(crate) fn disputes(m: &LoroMap) -> Vec<Dispute> {
+    let mut v = values::disputes(m, "");
+    v.retain(|d| match d.reg.strip_prefix("v.") {
+        Some(id) => {
+            loro_to_json(&mval(m, &format!("p.{id}"))).get("type").and_then(Value::as_str).is_some_and(values::page_property_type)
+                && m.get(PROPS_ORDER).is_some()
+        }
+        None => true,
+    });
+    v
+}
 
 pub(crate) fn tree(doc: &LoroDoc) -> LoroTree {
     doc.get_tree("pages")
@@ -99,6 +249,7 @@ pub(crate) struct NbPage {
     /// Own `trashed`, or the nearest ancestor's.
     pub trashed: Option<String>,
     pub extra: Map<String, Value>,
+    pub disputes: Vec<Dispute>,
 }
 
 pub(crate) struct NbView {
@@ -130,6 +281,7 @@ impl NbView {
                     emoji: mstr(&m, "emoji"),
                     trashed: mstr(&m, "trashed"),
                     extra: extra_of(&m),
+                    disputes: disputes(&m),
                 });
             }
             for c in tr.children(TreeParentId::Node(n)).unwrap_or_default().into_iter().rev() {
@@ -207,7 +359,7 @@ fn inherited_trash(doc: &LoroDoc, t: TreeID) -> Option<String> {
 
 /// Write a row's fields into a node's meta, changing only what differs. `trashed` is only written
 /// when the row differs from what the node shows (its own value or an ancestor's).
-fn write_meta(doc: &LoroDoc, t: TreeID, row: &PRow) -> Result<()> {
+fn write_meta(doc: &LoroDoc, t: TreeID, row: &PRow, fresh: bool) -> Result<()> {
     let Some(m) = meta(doc, t) else { return Ok(()) };
     set_if(&m, "id", LoroValue::String(row.id.clone().into()))?;
     set_if(&m, "title", LoroValue::String(row.title.clone().into()))?;
@@ -217,13 +369,13 @@ fn write_meta(doc: &LoroDoc, t: TreeID, row: &PRow) -> Result<()> {
     if shows != row.trashed {
         m.insert("trashed", opt(&row.trashed))?;
     }
-    write_extra(&m, &row.extra)
+    write_extra(&m, &row.extra, fresh, doc.peer_id())
 }
 
 fn create_node(doc: &LoroDoc, row: &PRow, parent: Option<TreeID>) -> Result<TreeID> {
     let t = tree(doc).create(parent)?;
     index(doc).insert(&row.id, tid_str(t))?;
-    write_meta(doc, t, row)?;
+    write_meta(doc, t, row, true)?;
     Ok(t)
 }
 
@@ -261,7 +413,7 @@ pub(crate) fn genesis(rows: &[PRow]) -> Result<LoroDoc> {
         &rows.iter().map(|r| serde_json::json!([r.id, r.parent, r.sort_key, r.title, r.emoji, r.trashed, r.extra])).collect::<Vec<_>>(),
     )?;
     let doc = io::new_doc();
-    doc.set_peer_id(io::h64(&[b"folio-genesis-1", DOC.as_bytes(), canon.as_bytes()]))?;
+    doc.set_peer_id(io::h64(&[b"folio-genesis-2", DOC.as_bytes(), canon.as_bytes()]))?;
     let par = parents(&rows);
     let mut kids: HashMap<Option<String>, Vec<&PRow>> = HashMap::new();
     for r in &rows {
@@ -313,7 +465,7 @@ pub(crate) fn reconcile(
     if !structural {
         for d in dirty {
             if let (Some(Some(r)), Some(t)) = (current.get(&d.id), node_of(doc, &d.id)) {
-                write_meta(doc, t, r)?;
+                write_meta(doc, t, r, false)?;
             }
         }
         return Ok(());
@@ -397,7 +549,7 @@ pub(crate) fn reconcile(
         let list = sibs.get(&par.get(&r.id).cloned().flatten()).cloned().unwrap_or_default();
         place(doc, t, &r.id, want_parent, &list)?;
         // After the move: whether it shows as trashed depends on its new ancestors.
-        write_meta(doc, t, r)?;
+        write_meta(doc, t, r, false)?;
     }
     Ok(())
 }

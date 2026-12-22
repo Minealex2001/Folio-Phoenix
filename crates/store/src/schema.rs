@@ -634,6 +634,13 @@ CREATE TRIGGER crdt_pages_au AFTER UPDATE ON pages BEGIN
 END;
 ";
 
+/// Migration 13 (Folio Cloud C3c, `crdt/values.rs`): conflicts between values (`kind` = 'value',
+/// `block_id` = block, place and field joined by U+001F) and who is on the other side of the others.
+const CONFLICT_VALUES: &str = "
+ALTER TABLE crdt_conflicts ADD COLUMN peer INTEGER;  -- the device that deleted it (crdt_peers)
+ALTER TABLE crdt_conflicts ADD COLUMN data TEXT;     -- 'value': the values and who wrote each (JSON)
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -647,6 +654,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "voices", sql: VOICES },
     Migration { name: "members_and_clock", sql: MEMBERS_AND_CLOCK },
     Migration { name: "crdt", sql: CRDT },
+    Migration { name: "conflict_values", sql: CONFLICT_VALUES },
 ];
 
 pub fn latest_version() -> i64 {

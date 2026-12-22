@@ -34,6 +34,7 @@ use serde_json::{Map, Value};
 
 use super::io;
 use super::page::{json_to_loro, loro_to_json};
+use super::values::{self, Dispute};
 
 const MARK: &str = "\u{0}";
 const ITEMS: &str = "\u{0}items";
@@ -187,36 +188,65 @@ impl Path {
 /// What a sync needs besides the document.
 pub(crate) struct Sync<'a> {
     shape: Shape,
-    /// Database: ids of the properties of type text (their cells are long text).
+    /// Database: ids of the properties of type text (their cells are long text), and of those whose
+    /// cells are values two people may set at once (`values.rs`).
     text_props: HashSet<String>,
+    value_props: HashSet<String>,
+    /// Who writes (the entries of `values.rs` are per device).
+    peer: u64,
+    /// Inside a map made by this very write: nobody can have written in it at the same time.
+    pub fresh: bool,
     hlc: &'a mut dyn FnMut() -> Result<String>,
+    /// An item came back (with whatever dispute it had).
+    pub revived: bool,
     /// Conflicting items settled by this write (deleted again, or edited and so kept).
     pub settled: Vec<String>,
 }
 
 impl<'a> Sync<'a> {
-    pub fn new(shape: Shape, value: &Map<String, Value>, hlc: &'a mut dyn FnMut() -> Result<String>) -> Sync<'a> {
+    pub fn new(shape: Shape, value: &Map<String, Value>, peer: u64, hlc: &'a mut dyn FnMut() -> Result<String>) -> Sync<'a> {
         let mut text_props = HashSet::new();
+        let mut value_props = HashSet::new();
         if shape == Shape::Database {
             for p in value.get("properties").and_then(Value::as_array).into_iter().flatten() {
-                if p.get("type").and_then(Value::as_str) == Some("text") {
-                    if let Some(id) = p.get("id").and_then(Value::as_str) {
-                        text_props.insert(id.to_string());
-                    }
+                let (Some(id), Some(t)) = (p.get("id").and_then(Value::as_str), p.get("type").and_then(Value::as_str)) else { continue };
+                if t == "text" {
+                    text_props.insert(id.to_string());
+                } else if values::cell_type(t) {
+                    value_props.insert(id.to_string());
                 }
             }
         }
-        Sync { shape, text_props, hlc, settled: Vec::new() }
+        Sync { shape, text_props, value_props, peer, fresh: false, hlc, revived: false, settled: Vec::new() }
     }
 
-    fn is_text(&self, p: &[String]) -> bool {
+    /// The register the value at `p` belongs to (see `values.rs`).
+    fn register(&self, p: &[String]) -> Option<String> {
+        let p: Vec<&str> = p.iter().map(String::as_str).collect();
+        match (self.shape, p.as_slice()) {
+            (Shape::Database, ["rows", "*", "values", pid]) if self.value_props.contains(*pid) => Some(pid.to_string()),
+            (Shape::Task, [k]) => values::of_task(k).map(String::from),
+            (Shape::Task, ["subtasks", "*", k]) => values::of_subtask(k).map(String::from),
+            _ => None,
+        }
+    }
+
+    /// The registers of `touched` were written in `m`.
+    fn note(&self, m: &LoroMap, touched: Vec<String>) -> Result<()> {
+        for reg in touched {
+            values::written(m, &reg, self.peer)?;
+        }
+        Ok(())
+    }
+
+    pub fn is_text(&self, p: &[String]) -> bool {
         let p: Vec<&str> = p.iter().map(String::as_str).collect();
         match self.shape {
             Shape::Database => matches!(p.as_slice(), ["rows", "*", "values", pid] if self.text_props.contains(*pid)),
             Shape::Canvas => matches!(p.as_slice(), ["nodes", "*", "text"] | ["nodes", "*", "folioBlockText"]),
             Shape::Task => matches!(
                 p.as_slice(),
-                ["title"] | ["description"] | ["subtasks", "*", "title"] | ["subtasks", "*", "description"] | ["descriptionBlocks", "*", "text"]
+                ["title"] | ["description"] | ["blockedReason"] | ["subtasks", "*", "title"] | ["subtasks", "*", "description"] | ["descriptionBlocks", "*", "text"]
             ),
             Shape::Template => matches!(p.as_slice(), ["blocks", "*", "text"]),
             Shape::Columns => matches!(p.as_slice(), ["columns", "*", "blocks", "*", "text"]),
@@ -237,6 +267,7 @@ pub(crate) fn sync_root(m: &LoroMap, new: &Map<String, Value>, old: Option<&Map<
 pub(crate) fn sync_changes(m: &LoroMap, new: &Map<String, Value>, changes: Vec<super::fast::Change>, cx: &mut Sync) -> Result<()> {
     use super::fast::Change;
     let mut path = Path::default();
+    let mut touched: Vec<String> = Vec::new();
     for c in changes {
         let (k, list) = match c {
             Change::Key(k, old) => {
@@ -246,6 +277,7 @@ pub(crate) fn sync_changes(m: &LoroMap, new: &Map<String, Value>, changes: Vec<s
                 let Some(v) = new.get(&k) else { continue };
                 path.push(&k, &k);
                 sync_slot(&Slot::Key(m, &k), v, old.as_ref(), cx, &mut path)?;
+                touched.extend(cx.register(&path.pat).filter(|r| !touched.contains(r)));
                 path.pop();
                 continue;
             }
@@ -284,11 +316,14 @@ pub(crate) fn sync_changes(m: &LoroMap, new: &Map<String, Value>, changes: Vec<s
                     path.pop();
                 }
             }
-            _ => sync_slot(&Slot::Key(m, &k), &new[&k], None, cx, &mut path)?,
+            _ => {
+                sync_slot(&Slot::Key(m, &k), &new[&k], None, cx, &mut path)?;
+                touched.extend(cx.register(&path.pat).filter(|r| !touched.contains(r)));
+            }
         }
         path.pop();
     }
-    Ok(())
+    cx.note(m, touched)
 }
 
 /// Where a value goes: a key of a map, an element of a list, or the end of a list.
@@ -343,7 +378,14 @@ fn is_coll(m: &LoroMap) -> bool {
 
 fn sync_object(m: &LoroMap, new: &Map<String, Value>, old: Option<&Map<String, Value>>, cx: &mut Sync, path: &mut Path) -> Result<()> {
     let gone: Vec<String> = m.keys().filter(|k| !k.starts_with(MARK) && !new.contains_key(k.as_str())).map(|k| k.to_string()).collect();
+    let mut touched: Vec<String> = Vec::new();
+    let track = !cx.fresh;
     for k in gone {
+        if track {
+            path.push(&k, &k);
+            touched.extend(cx.register(&path.pat).filter(|r| !touched.contains(r)));
+            path.pop();
+        }
         m.delete(&k)?;
     }
     let mut keys: Vec<&String> = new.keys().collect();
@@ -359,15 +401,34 @@ fn sync_object(m: &LoroMap, new: &Map<String, Value>, old: Option<&Map<String, V
             continue;
         }
         path.push(k, k);
-        sync_slot(&Slot::Key(m, k), v, was, cx, path)?;
+        let reg = if track { cx.register(&path.pat).filter(|r| !touched.contains(r)) } else { None };
+        match reg {
+            Some(reg) => {
+                let same = matches!(m.get(k), Some(ValueOrContainer::Value(c)) if c == json_to_loro(v));
+                if !same {
+                    sync_slot(&Slot::Key(m, k), v, was, cx, path)?;
+                    touched.push(reg);
+                }
+            }
+            None => sync_slot(&Slot::Key(m, k), v, was, cx, path)?,
+        }
         path.pop();
     }
-    Ok(())
+    cx.note(m, touched)
+}
+
+/// [`sync_object`] for a map this write has just made.
+fn fill_object(m: &LoroMap, new: &Map<String, Value>, cx: &mut Sync, path: &mut Path) -> Result<()> {
+    let was = std::mem::replace(&mut cx.fresh, true);
+    let r = sync_object(m, new, None, cx, path);
+    cx.fresh = was;
+    r
 }
 
 fn sync_slot(slot: &Slot, v: &Value, old: Option<&Value>, cx: &mut Sync, path: &mut Path) -> Result<()> {
     let cur = slot.current();
-    if cx.shape.opaque(&path.pat) {
+    // (a value two people may set at once is one value, whatever it is made of)
+    if cx.shape.opaque(&path.pat) || cx.register(&path.pat).is_some() {
         return put_value(slot, cur, json_to_loro(v));
     }
     match v {
@@ -375,7 +436,7 @@ fn sync_slot(slot: &Slot, v: &Value, old: Option<&Value>, cx: &mut Sync, path: &
             Some(cm) => sync_object(&cm, o, old.and_then(Value::as_object), cx, path),
             None => {
                 let cm = slot.put_container(LoroMap::new())?;
-                sync_object(&cm, o, None, cx, path)
+                fill_object(&cm, o, cx, path)
             }
         },
         Value::Array(a) => {
@@ -450,12 +511,12 @@ fn put_value(slot: &Slot, cur: Option<ValueOrContainer>, v: LoroValue) -> Result
 }
 
 /// Every element an object with a string `id`, no id twice.
-fn ids_ok(a: &[Value]) -> bool {
+pub(crate) fn ids_ok(a: &[Value]) -> bool {
     let mut seen = HashSet::new();
     a.iter().all(|x| x.get("id").and_then(Value::as_str).is_some_and(|id| !id.is_empty() && seen.insert(id)))
 }
 
-fn id_of(x: &Value) -> &str {
+pub(crate) fn id_of(x: &Value) -> &str {
     x.get("id").and_then(Value::as_str).unwrap_or("")
 }
 
@@ -517,12 +578,13 @@ fn sync_coll(cm: &LoroMap, a: &[Value], old: Option<&[Value]>, cx: &mut Sync, pa
                 ItemState::Gone => {
                     sync_object(&im, obj, None, cx, path)?;
                     undelete(&im)?;
+                    cx.revived = true;
                     added.insert(id.to_string());
                 }
             },
             None => {
                 let im = items.insert_container(id, LoroMap::new())?;
-                sync_object(&im, obj, None, cx, path)?;
+                fill_object(&im, obj, cx, path)?;
                 added.insert(id.to_string());
             }
         }
@@ -685,28 +747,46 @@ fn undelete(im: &LoroMap) -> Result<()> {
 
 // ------------------------------------------------------------------ reading
 
+/// An item in conflict: its path and the device that deleted it.
+pub(crate) type Contested = (String, Option<u64>);
+
 /// A document read back as JSON.
 pub(crate) struct ReadOut {
     pub value: Map<String, Value>,
     /// Items in conflict (paths, see [`Path`]).
-    pub conflicts: Vec<String>,
+    pub conflicts: Vec<Contested>,
+    /// Fields with several values (`values.rs`).
+    pub disputes: Vec<Dispute>,
 }
 
 struct Read {
     shape: Shape,
     path: Path,
-    conflicts: Vec<String>,
+    conflicts: Vec<Contested>,
+    disputes: Vec<Dispute>,
     /// Deleted (not conflicting) item ids, by collection pattern path.
     gone: HashMap<String, HashSet<String>>,
 }
 
 impl Read {
     fn new(shape: Shape) -> Read {
-        Read { shape, path: Path::default(), conflicts: Vec::new(), gone: HashMap::new() }
+        Read { shape, path: Path::default(), conflicts: Vec::new(), disputes: Vec::new(), gone: HashMap::new() }
     }
 
     fn object(&mut self, m: &LoroMap) -> Map<String, Value> {
-        let mut keys: Vec<String> = m.keys().filter(|k| !k.starts_with(MARK)).map(|k| k.to_string()).collect();
+        let mut marks = false;
+        let mut keys: Vec<String> = m
+            .keys()
+            .filter(|k| {
+                let mark = k.starts_with(MARK);
+                marks |= mark;
+                !mark
+            })
+            .map(|k| k.to_string())
+            .collect();
+        if marks {
+            self.disputes.extend(values::disputes(m, &self.path.ptr.join("/")));
+        }
         keys.sort();
         let mut out = Map::new();
         for k in keys {
@@ -761,7 +841,7 @@ impl Read {
             match item_state(&im) {
                 ItemState::Live => out.push((id.clone(), self.item(&im, &id))),
                 ItemState::Conflict => {
-                    self.conflicts.push(self.path.ptr_with(&id));
+                    self.conflicts.push((self.path.ptr_with(&id), im.get_last_editor(DELETED)));
                     out.push((id.clone(), self.item(&im, &id)));
                 }
                 ItemState::Gone => gone.push((str_at(&im, DELETED).unwrap_or_default(), id.clone())),
@@ -773,7 +853,7 @@ impl Read {
             let Some(im) = as_map(items.get(&id)) else { continue };
             match item_state(&im) {
                 ItemState::Conflict => {
-                    self.conflicts.push(self.path.ptr_with(&id));
+                    self.conflicts.push((self.path.ptr_with(&id), im.get_last_editor(DELETED)));
                     let v = self.item(&im, &id);
                     conflicts_out.push((id.clone(), str_at(&im, PREV), v));
                 }
@@ -817,7 +897,42 @@ pub(crate) fn read_root(m: &LoroMap, shape: Shape) -> ReadOut {
     let mut value = rx.object(m);
     fixup(shape, &mut value, &rx.gone);
     rx.conflicts.sort();
-    ReadOut { value, conflicts: rx.conflicts }
+    let mut disputes = rx.disputes;
+    if shape == Shape::Database {
+        // A cell of a column that is gone, or that is of another type now.
+        let live: HashSet<&str> = value
+            .get("properties")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|p| p.get("type").and_then(Value::as_str).is_some_and(values::cell_type))
+            .map(id_of)
+            .collect();
+        disputes.retain(|d| live.contains(d.reg.as_str()));
+    }
+    disputes.sort_by(|a, b| (&a.at, &a.reg).cmp(&(&b.at, &b.reg)));
+    ReadOut { value, conflicts: rx.conflicts, disputes }
+}
+
+/// Settle the field `reg` of the map at `at` with `side` (see `values.rs`). Returns false if it is not there.
+pub(crate) fn choose(root: &LoroMap, at: &str, reg: &str, side: &values::Side, peer: u64) -> Result<bool> {
+    let Some(m) = walk(root, at.split('/').filter(|_| !at.is_empty()).map(unesc)).and_then(|x| as_map(Some(x))) else { return Ok(false) };
+    values::choose(&m, reg, side, peer)?;
+    Ok(true)
+}
+
+/// What is at a concrete path of the document.
+fn walk(root: &LoroMap, segs: impl Iterator<Item = String>) -> Option<ValueOrContainer> {
+    let mut cur = ValueOrContainer::Container(Container::Map(root.clone()));
+    for s in segs {
+        cur = match cur {
+            ValueOrContainer::Container(Container::Map(m)) if is_coll(&m) => coll_parts(&m).ok()?.0.get(&s)?,
+            ValueOrContainer::Container(Container::Map(m)) => m.get(&s)?,
+            ValueOrContainer::Container(Container::MovableList(l)) => l.get(s.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
 }
 
 /// References left dangling by a merge: what the text shows must still be a canvas the app draws.
@@ -857,33 +972,8 @@ fn fixup(shape: Shape, v: &mut Map<String, Value>, gone: &HashMap<String, HashSe
 /// no such item.
 pub(crate) fn resolve(root: &LoroMap, ptr: &str, keep: bool, hlc: &str) -> Result<bool> {
     let segs: Vec<String> = ptr.split('/').map(unesc).collect();
-    let Some((id, walk)) = segs.split_last() else { return Ok(false) };
-    let mut cur = ValueOrContainer::Container(Container::Map(root.clone()));
-    for s in walk {
-        cur = match cur {
-            ValueOrContainer::Container(Container::Map(m)) if is_coll(&m) => {
-                let Ok((items, _)) = coll_parts(&m) else { return Ok(false) };
-                match items.get(s) {
-                    Some(x) => x,
-                    None => return Ok(false),
-                }
-            }
-            ValueOrContainer::Container(Container::Map(m)) => {
-                match m.get(s) {
-                    Some(x) => x,
-                    None => return Ok(false),
-                }
-            }
-            ValueOrContainer::Container(Container::MovableList(l)) => {
-                match s.parse::<usize>().ok().and_then(|i| l.get(i)) {
-                    Some(x) => x,
-                    None => return Ok(false),
-                }
-            }
-            _ => return Ok(false),
-        };
-    }
-    let Some(cm) = as_map(Some(cur)).filter(is_coll) else { return Ok(false) };
+    let Some((id, above)) = segs.split_last() else { return Ok(false) };
+    let Some(cm) = walk(root, above.iter().cloned()).and_then(|x| as_map(Some(x))).filter(is_coll) else { return Ok(false) };
     let (items, order) = coll_parts(&cm)?;
     let Some(im) = as_map(items.get(id)) else { return Ok(false) };
     if item_state(&im) != ItemState::Conflict {
@@ -986,7 +1076,7 @@ mod tests {
             n += 1;
             Ok(format!("{n:020}"))
         };
-        let mut cx = Sync::new(shape, &o, &mut h);
+        let mut cx = Sync::new(shape, &o, 1, &mut h);
         sync_root(&doc.get_map("root"), &o, None, &mut cx).unwrap();
         doc.commit();
     }

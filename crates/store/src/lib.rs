@@ -23,6 +23,7 @@ pub mod synth;
 mod encrypted;
 mod meetings;
 mod members;
+pub mod merge;
 mod pagemeta;
 mod quill;
 mod quill_memory;
@@ -44,7 +45,7 @@ pub use encrypted::{InjectedFailure, recover_conversion};
 pub use calendar::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 pub use meetings::{MeetingRow, PickPage};
 pub use members::Member;
-pub use crdt::{ConflictKind, CrdtConflict, CrdtImportReport, ImportAuth, OutboxBatch, OutboxPending, Resolution, RosterEntry, crdt_envelope_sender};
+pub use crdt::{ConflictKind, ConflictSide, ConflictValue, CrdtConflict, CrdtImportReport, ImportAuth, OutboxBatch, OutboxPending, Resolution, RosterEntry, crdt_envelope_sender};
 pub use roles::{Action, PermissionDenied, Role};
 pub use hlc::{Hlc, HlcStamp};
 pub use quill::{

@@ -9,6 +9,18 @@ use super::nb::{self, NbView};
 use super::page::{self, PageView};
 use crate::Store;
 
+/// Are the conflicts between values listed for a page (its own fields, or those of its blocks) `want`?
+fn same_values(conn: &rusqlite::Connection, page: &str, own: bool, mut want: Vec<(String, String)>) -> Result<bool> {
+    let mut listed: Vec<(String, String)> = conn
+        .prepare_cached("SELECT block_id, COALESCE(data, '') FROM crdt_conflicts WHERE kind = 'value' AND page_id = ?1")?
+        .query_map([page], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    listed.retain(|(k, _)| k.starts_with('\u{1f}') == own);
+    listed.sort();
+    want.sort();
+    Ok(listed == want)
+}
+
 impl Store {
     /// Compare the rows with the documents built so far: every live page and block, its fields, its
     /// text (the same runs, see `page::text_matches`), the block order and the sibling order of
@@ -49,6 +61,10 @@ impl Store {
                 }
                 if r.trashed != p.trashed {
                     bad.push(format!("page {}: trash state differs", p.id));
+                }
+                let want = p.disputes.iter().map(|d| (super::dispute_key("", d), serde_json::to_string(d).unwrap_or_default())).collect();
+                if !same_values(conn, &p.id, true, want)? {
+                    bad.push(format!("page {}: list of values in conflict differs from the document", p.id));
                 }
                 if r.extra != p.extra {
                     bad.push(format!("page {}: extra differs", p.id));
@@ -129,9 +145,14 @@ impl Store {
                 .prepare("SELECT block_id FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1")?
                 .query_map([pid], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
-            let want: HashSet<String> = shown.iter().flat_map(|b| b.items.iter().map(|p| super::item_key(&b.id, p))).collect();
+            let want: HashSet<String> = shown.iter().flat_map(|b| b.items.iter().map(|(p, _)| super::item_key(&b.id, p))).collect();
             if listed != want {
                 bad.push(format!("page {pid}: item conflict list differs from the documents"));
+            }
+            let want: Vec<(String, String)> =
+                shown.iter().flat_map(|b| b.disputes.iter().map(|d| (super::dispute_key(&b.id, d), serde_json::to_string(d).unwrap_or_default()))).collect();
+            if !same_values(conn, pid, false, want)? {
+                bad.push(format!("page {pid}: list of values in conflict differs from the documents"));
             }
         }
         Ok(bad)

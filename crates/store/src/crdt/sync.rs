@@ -102,6 +102,31 @@ impl Store {
         Ok(Some(OutboxBatch { upto_seq: upto, entries, change_bytes: bytes, envelope: env }))
     }
 
+    /// Take the notebook out of the cloud: this copy belongs to whoever has it, alone, as if it had never been
+    /// published (whatever its role there was). In one transaction: the other members leave, the authorship
+    /// of every change goes to the local owner (a notebook published again would be refused by the devices
+    /// that join it if it had changes of someone who is not a member) and what the engine remembers
+    /// (`local.sync.*`) goes. Conflicts waiting for a person stay: both versions are here, and settling them needs no
+    /// server. The other handles of the file must be opened again.
+    pub fn sync_unlink(&mut self) -> Result<()> {
+        self.require(Action::LocalDevice)?;
+        let me = self.actor.member.clone();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if me != LOCAL_MEMBER {
+            tx.execute("DELETE FROM members WHERE member_id <> ?1", [me.as_str()])?;
+            let n = tx.execute("UPDATE members SET member_id = ?1, role = 'owner', sign_key = NULL, added_by = NULL, removed_at = NULL", [LOCAL_MEMBER])?;
+            if n == 0 {
+                tx.execute("INSERT INTO members(member_id, role, added_at) VALUES (?1, 'owner', ?2)", params![LOCAL_MEMBER, now_ms()])?;
+            }
+            tx.execute("UPDATE crdt_peers SET member = ?1", [LOCAL_MEMBER])?;
+        }
+        tx.execute("DELETE FROM kv WHERE key LIKE 'local.sync.%'", [])?;
+        tx.commit()?;
+        self.actor.member = LOCAL_MEMBER.into();
+        self.refresh_role()?;
+        Ok(())
+    }
+
     /// The server stored the outbox entries up to `upto_seq`: move the mark and delete the ones the
     /// documents' snapshots already hold.
     pub fn sync_outbox_acked(&mut self, upto_seq: i64) -> Result<()> {
@@ -414,6 +439,46 @@ mod tests {
         assert_eq!(c.kv_get("local.sync.cursor").unwrap(), None);
         assert_eq!(c.actor().member, "acc-a");
         assert_eq!(c.role(), Some(Role::Owner));
+    }
+
+    /// Unlinked, the copy is its holder's alone: even a reader's, with every change theirs, conflicts still to
+    /// settle and nothing left of the link.
+    #[test]
+    fn unlinking_makes_the_notebook_local_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = store(&dir, "a", crate::LOCAL_MEMBER);
+        let page = a.create_page(None, "P").unwrap().id;
+        let b0 = format!("{page}_b0");
+        a.sync_apply_roster("acc-a", &roster(&[("acc-a", Role::Owner), ("acc-b", Role::Editor)])).unwrap();
+        let mut b = store(&dir, "b", "acc-b");
+        b.sync_apply_roster("acc-b", &roster(&[("acc-a", Role::Owner), ("acc-b", Role::Editor)])).unwrap();
+        b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+        a.delete_block(&page, &b0).unwrap();
+        b.update_block_text(&page, &b0, "still here").unwrap();
+        b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+        assert_eq!(b.crdt_conflicts().unwrap().len(), 1);
+        b.sync_apply_roster("acc-b", &roster(&[("acc-a", Role::Owner), ("acc-b", Role::Reader)])).unwrap();
+        b.kv_set("local.sync.notebook", b"nb-1").unwrap();
+        assert!(b.create_page(None, "no").is_err());
+
+        b.sync_unlink().unwrap();
+        assert_eq!(b.actor().member, crate::LOCAL_MEMBER);
+        assert_eq!(b.role(), Some(Role::Owner));
+        assert!(b.member("acc-a").unwrap().is_none() && b.member("acc-b").unwrap().is_none());
+        assert_eq!(b.kv_get("local.sync.notebook").unwrap(), None);
+        assert_eq!(b.kv_get(crate::KV_SYNC_MEMBER).unwrap(), None);
+        let others: i64 = b.conn.query_row("SELECT COUNT(*) FROM crdt_peers WHERE member <> 'local'", [], |r| r.get(0)).unwrap();
+        assert_eq!(others, 0);
+        let c = b.crdt_conflicts().unwrap();
+        assert!(b.resolve_conflict(c[0].id, crate::Resolution::Keep).unwrap());
+        assert_eq!(b.load_blocks(&page).unwrap()[0].text, "still here");
+        assert!(b.check_crdt_consistency().unwrap().is_empty());
+        // Again, and on a notebook that never was in the cloud: nothing happens.
+        b.sync_unlink().unwrap();
+        assert_eq!(b.role(), Some(Role::Owner));
+        // Published again by someone else.
+        assert!(b.sync_apply_roster("acc-c", &roster(&[("acc-c", Role::Owner)])).unwrap());
+        assert_eq!(b.actor().member, "acc-c");
     }
 
     /// A handle acting as another member than the roster's `me` leaves the mark alone.

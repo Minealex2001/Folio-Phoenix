@@ -11,6 +11,8 @@
 //!   version, written with every local change to it) so that deleting the block while its document
 //!   was edited elsewhere is a conflict like any other.
 //!
+//! - Fields two people may set at once keep who wrote what beside them (`values.rs`).
+//!
 //! Deleting is soft: the id leaves `order`, the map stays. A deleted block whose content no longer
 //! matches `seen` was edited somewhere the deleter had not seen: it is a conflict, and the view
 //! keeps it until someone resolves it.
@@ -26,6 +28,7 @@ use super::fast::{self, ParseCache};
 use super::io::{self, BRow};
 use super::json::{self, Shape};
 use super::text::{self, Content};
+use super::values::{self, Dispute};
 
 pub(crate) fn doc_id(page: &str) -> String {
     format!("page:{page}")
@@ -156,6 +159,8 @@ pub(crate) struct DocBlock {
     pub deleted: Option<String>,
     pub seen: Option<String>,
     pub prev: Option<String>,
+    /// The device that deleted it.
+    pub deleted_by: Option<u64>,
     /// Structured blocks (C1c): the document read back (for a block with its own document, once
     /// [`DocBlock::fill_ext`] has read it).
     pub json: Option<Map<String, Value>>,
@@ -163,7 +168,9 @@ pub(crate) struct DocBlock {
     pub ext: Option<String>,
     pub rev: Option<String>,
     /// Items of the structured document in conflict (paths, see `json.rs`).
-    pub items: Vec<String>,
+    pub items: Vec<json::Contested>,
+    /// Fields with several values, of the structured document or of `extra` (`values.rs`).
+    pub disputes: Vec<Dispute>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,9 +189,11 @@ impl DocBlock {
         let content = text_of(m).map(|t| Content::read(&t)).unwrap_or_else(|| Content::raw(""));
         let kind = string(m, "kind").unwrap_or_default();
         let ext = string(m, "ext");
+        let mut disputes = values::disputes(m, "");
         let (json, items) = match (&ext, m.get("json")) {
             (None, Some(ValueOrContainer::Container(loro::Container::Map(jm)))) => {
                 let r = json::read_root(&jm, Shape::of(&kind).unwrap_or(Shape::Generic));
+                disputes.extend(r.disputes);
                 (Some(r.value), r.conflicts)
             }
             _ => (None, Vec::new()),
@@ -206,10 +215,12 @@ impl DocBlock {
             deleted: string(m, "deleted"),
             seen: string(m, "seen"),
             prev: string(m, "prev"),
+            deleted_by: m.get_last_editor("deleted"),
             json,
             rev: string(m, "rev"),
             ext,
             items,
+            disputes,
         }
     }
 
@@ -222,6 +233,7 @@ impl DocBlock {
         let r = json::read_root(&doc.get_map("root"), self.shape());
         self.json = Some(r.value);
         self.items = r.conflicts;
+        self.disputes.extend(r.disputes);
     }
 
     /// Fingerprint of what a person sees of the block (not its place, not the deletion fields).
@@ -296,6 +308,8 @@ pub(crate) struct Written {
     pub created: bool,
     /// Conflicting items of its structured document settled by this write.
     pub settled: Vec<String>,
+    /// Items of it came back.
+    pub revived: bool,
 }
 
 fn drop_key(m: &LoroMap, k: &str) -> Result<()> {
@@ -321,7 +335,8 @@ pub(crate) fn write_block(
         Some(m) => (m, false),
         None => (blocks(doc).insert_container(&row.id, LoroMap::new())?, true),
     };
-    let mut out = Written { created, settled: Vec::new() };
+    let mut out = Written { created, settled: Vec::new(), revived: false };
+    let peer = doc.peer_id();
     set_if(&m, "kind", LoroValue::String(row.kind.clone().into()))?;
     set_if(&m, "depth", LoroValue::I64(row.depth as i64))?;
     set_if(&m, "checked", row.checked.map_or(LoroValue::Null, LoroValue::Bool))?;
@@ -353,7 +368,16 @@ pub(crate) fn write_block(
     };
     let rich = body.is_none() && text::is_rich_kind(&row.kind);
     set_if(&m, "rich", LoroValue::Bool(rich))?;
+    let picked: Vec<String> = if created {
+        Vec::new()
+    } else {
+        let had = extra_of(&m);
+        values::BLOCK_EXTRA.into_iter().filter(|k| had.get(*k) != row.extra.get(*k)).map(|k| format!("x.{k}")).collect()
+    };
     write_extra(&m, &row.extra)?;
+    for reg in picked {
+        values::written(&m, &reg, peer)?;
+    }
     let prev_ext = string(&m, "ext");
     let (Some(shape), Some(p)) = (shape, body) else {
         // Text (or a JSON kind whose text is not a document this layer converts: kept as it is).
@@ -379,14 +403,15 @@ pub(crate) fn write_block(
         }
     }
     // What the text before says describes the document only if it was this block's document then.
-    let write = |root: &LoroMap, trusted: bool, hlc: &mut dyn FnMut() -> Result<String>, changes: Option<Vec<fast::Change>>| -> Result<Vec<String>> {
-        let mut cx = json::Sync::new(shape, &p.value, hlc);
+    let write = |root: &LoroMap, trusted: bool, fresh: bool, hlc: &mut dyn FnMut() -> Result<String>, changes: Option<Vec<fast::Change>>| -> Result<(Vec<String>, bool)> {
+        let mut cx = json::Sync::new(shape, &p.value, peer, hlc);
+        cx.fresh = fresh;
         match (trusted, changes) {
             (true, Some(ch)) => json::sync_changes(root, &p.value, ch, &mut cx)?,
             (true, None) => json::sync_root(root, &p.value, base.as_ref(), &mut cx)?,
             (false, _) => json::sync_root(root, &p.value, None, &mut cx)?,
         }
-        Ok(cx.settled)
+        Ok((cx.settled, cx.revived))
     };
     match ext::doc_id(shape, &row.id) {
         Some(id) => {
@@ -397,7 +422,7 @@ pub(crate) fn write_block(
                 let (i, seeded) = sink.get(&id, shape, before)?;
                 let l = &sink.docs[i];
                 let vv0 = l.doc.oplog_vv();
-                out.settled = write(&l.doc.get_map("root"), (was && !l.new) || seeded, &mut *hlc, changes)?;
+                (out.settled, out.revived) = write(&l.doc.get_map("root"), (was && !l.new) || seeded, l.new && !seeded, &mut *hlc, changes)?;
                 l.doc.commit();
                 let vv = l.doc.oplog_vv();
                 if vv != vv0 || string(&m, "rev").is_none() {
@@ -412,7 +437,7 @@ pub(crate) fn write_block(
                 Some(ValueOrContainer::Container(loro::Container::Map(jm))) => (jm, true),
                 _ => (m.insert_container("json", LoroMap::new())?, false),
             };
-            out.settled = write(&jm, trusted, &mut *hlc, changes)?;
+            (out.settled, out.revived) = write(&jm, trusted, !trusted, &mut *hlc, changes)?;
         }
     }
     parsed.put(&row.id, p);
@@ -503,8 +528,9 @@ pub(crate) fn genesis(page: &str, rows: &[BRow]) -> Result<LoroDoc> {
             .collect::<Vec<_>>(),
     )?;
     let doc = io::new_doc();
-    // `-2` since C1c (JSON documents are built as structure, so the same rows make other operations).
-    doc.set_peer_id(io::h64(&[b"folio-genesis-2", id.as_bytes(), canon.as_bytes()]))?;
+    // `-2` since C1c (JSON documents are built as structure, so the same rows make other operations);
+    // `-3` since C3c (lists that are one value are kept whole).
+    doc.set_peer_id(io::h64(&[b"folio-genesis-3", id.as_bytes(), canon.as_bytes()]))?;
     let list = order(&doc);
     // Building deletes nothing, so the clock is never read.
     let mut clock = || -> Result<String> { Ok(String::new()) };

@@ -40,12 +40,19 @@ fn consistent(s: &Store) {
 }
 
 /// What a person sees: the page tree and every block, with text compared by its runs.
+/// `extra` with its keys in order: a row that already says the same keeps the order it was written with.
+fn sorted(extra: &serde_json::Map<String, serde_json::Value>) -> serde_json::Value {
+    let mut v = serde_json::Value::Object(extra.clone());
+    v.sort_all_objects();
+    v
+}
+
 fn view(s: &Store) -> Vec<String> {
     let mut out = Vec::new();
     for e in s.page_tree().unwrap() {
-        out.push(format!("page {} parent={:?} depth={} title={:?} emoji={:?} extra={:?}", e.meta.id, e.meta.parent_id.as_deref().filter(|p| !p.is_empty()), e.depth, e.meta.title, e.meta.emoji, e.meta.extra));
+        out.push(format!("page {} parent={:?} depth={} title={:?} emoji={:?} extra={:?}", e.meta.id, e.meta.parent_id.as_deref().filter(|p| !p.is_empty()), e.depth, e.meta.title, e.meta.emoji, sorted(&e.meta.extra)));
         for b in s.load_blocks(&e.meta.id).unwrap() {
-            out.push(format!("  {} {} d{} {:?} {:?} {:?}", b.id, b.kind, b.depth, b.checked, merge_spans(&parse_inline(&b.text)), b.extra));
+            out.push(format!("  {} {} d{} {:?} {:?} {:?}", b.id, b.kind, b.depth, b.checked, merge_spans(&parse_inline(&b.text)), sorted(&b.extra)));
         }
     }
     out
@@ -466,7 +473,7 @@ fn format_11_notebook_migrates_and_builds_documents_on_first_write() {
     let dir = TempDir::new().unwrap();
     let db = old_notebook(&dir, "old", 4);
     let mut s = Store::open(&db, opts("dev")).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 12);
+    assert_eq!(s.schema_version().unwrap(), 13);
     assert!(s.crdt_doc_ids().unwrap().is_empty());
     s.update_block_text("p1", "b2", "**new** text").unwrap();
     assert_eq!(s.crdt_doc_ids().unwrap(), vec!["page:p1".to_string()]);
@@ -660,6 +667,9 @@ enum Op {
     Rename { page: u8, title: u8 },
     Fields { page: u8, block: u8, kind: u8 },
     Purge { page: u8 },
+    Due { page: u8, block: u8, v: u8 },
+    Prop { page: u8, prop: u8, v: u8 },
+    DropProp { page: u8, prop: u8 },
 }
 
 #[derive(Clone, Debug)]
@@ -683,6 +693,9 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (any::<u8>(), any::<u8>()).prop_map(|(page, title)| Op::Rename { page, title }),
         2 => (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(page, block, kind)| Op::Fields { page, block, kind }),
         1 => any::<u8>().prop_map(|page| Op::Purge { page }),
+        2 => (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(page, block, v)| Op::Due { page, block, v }),
+        3 => (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(page, prop, v)| Op::Prop { page, prop, v }),
+        1 => (any::<u8>(), any::<u8>()).prop_map(|(page, prop)| Op::DropProp { page, prop }),
     ]
 }
 
@@ -695,6 +708,208 @@ fn step() -> impl Strategy<Value = Step> {
 
 fn pick<T: Clone>(v: &[T], i: u8) -> Option<T> {
     (!v.is_empty()).then(|| v[i as usize % v.len()].clone())
+}
+
+fn set_due(s: &mut Store, page: &str, block: &str, due: Option<&str>) {
+    let mut extra = s.load_blocks(page).unwrap().into_iter().find(|b| b.id == block).unwrap().extra;
+    match due {
+        Some(d) => {
+            extra.insert("dueDate".into(), d.into());
+        }
+        None => {
+            extra.shift_remove("dueDate");
+        }
+    }
+    s.update_block_fields(page, block, &folio_store::BlockPatch { extra: Some(extra), ..Default::default() }).unwrap();
+}
+
+fn due(s: &Store, page: &str, block: &str) -> Option<String> {
+    s.load_blocks(page).unwrap().into_iter().find(|b| b.id == block)?.extra.get("dueDate")?.as_str().map(String::from)
+}
+
+/// Set property `id` of a page (added if it is not there: `tx` is of type text, the others select), or
+/// remove it.
+fn set_prop(s: &mut Store, page: &str, id: &str, value: Option<&str>) {
+    let mut list = s.page_meta(page).unwrap().unwrap().extra.get("properties").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let at = list.iter().position(|p| p["id"] == id);
+    match (at, value) {
+        (Some(i), Some(v)) => list[i]["value"] = v.into(),
+        (Some(i), None) => {
+            list.remove(i);
+        }
+        (None, Some(v)) => list.push(serde_json::json!({"id": id, "name": id, "type": if id == "tx" { "text" } else { "select" }, "value": v})),
+        (None, None) => {}
+    }
+    s.set_page_field(page, "properties", (!list.is_empty()).then(|| list.into())).unwrap();
+}
+
+fn prop(s: &Store, page: &str, id: &str) -> Option<String> {
+    let m = s.page_meta(page).unwrap()?;
+    m.extra.get("properties")?.as_array()?.iter().find(|p| p["id"] == id)?.get("value")?.as_str().map(String::from)
+}
+
+/// Everything a device lists, without what depends on which device it is.
+type Listed = (String, String, Option<String>, Option<String>, Option<String>, Vec<(String, Vec<String>, bool)>);
+
+fn listed(s: &Store) -> Vec<Listed> {
+    let mut v: Vec<Listed> = s
+        .crdt_conflicts()
+        .unwrap()
+        .into_iter()
+        .map(|c| {
+            let values = c.values.iter().map(|x| (x.value.to_string(), x.by.iter().map(|b| b.device.clone()).collect(), x.shown)).collect();
+            (format!("{:?}", c.kind), c.page_id, c.block_id, c.item, c.field, values)
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// Settle everything a device lists: each value conflict with its value number `n` (modulo).
+fn settle(s: &mut Store, n: usize) {
+    for c in s.crdt_conflicts().unwrap() {
+        if c.kind == ConflictKind::Value {
+            s.resolve_value_conflict(c.id, &c.values[n % c.values.len()].value).unwrap();
+        } else {
+            s.resolve_conflict(c.id, if n % 2 == 0 { Resolution::Keep } else { Resolution::Delete }).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_date_set_to_two_days_at_once_is_asked_and_settled_everywhere() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b, page) = pair(&dir, &[("x", "one"), ("y", "two")]);
+    set_due(&mut a, &page, "x", Some("2026-12-23"));
+    set_due(&mut b, &page, "x", Some("2026-12-27"));
+    set_due(&mut a, &page, "y", Some("2026-12-24"));
+    set_due(&mut b, &page, "y", Some("2026-12-24"));
+    sync(&mut a, &mut b);
+    assert_eq!(due(&a, &page, "x"), due(&b, &page, "x"), "one value shows meanwhile");
+    assert_eq!(listed(&a), listed(&b));
+    for s in [&a, &b] {
+        consistent(s);
+        let c = s.crdt_conflicts().unwrap();
+        assert_eq!(c.len(), 1, "the same day on both sides is not a conflict: {c:?}");
+        let c = &c[0];
+        assert_eq!((c.kind, c.block_id.as_deref(), c.item.as_deref(), c.field.as_deref()), (ConflictKind::Value, Some("x"), None, Some("dueDate")));
+        let me = if std::ptr::eq(s, &a) { "a" } else { "b" };
+        assert_eq!(c.values.len(), 2);
+        assert_eq!(c.values.iter().filter(|v| v.shown).count(), 1);
+        for v in &c.values {
+            assert_eq!(v.here, v.by[0].device == me);
+            assert_eq!(v.value, if v.by[0].device == "a" { "2026-12-23" } else { "2026-12-27" });
+        }
+        assert_ne!(c.other.as_ref().unwrap().device, me);
+    }
+    // The one that does not show is chosen.
+    let c = a.crdt_conflicts().unwrap().remove(0);
+    let pick = c.values.iter().find(|v| !v.shown).unwrap().value.clone();
+    assert!(!a.resolve_value_conflict(c.id, &serde_json::json!("2030-01-01")).unwrap(), "not one of the two");
+    assert!(a.resolve_value_conflict(c.id, &pick).unwrap());
+    assert!(!a.resolve_value_conflict(c.id, &pick).unwrap(), "already settled");
+    assert_eq!(due(&a, &page, "x").as_deref(), pick.as_str());
+    sync(&mut a, &mut b);
+    for s in [&a, &b] {
+        assert!(s.crdt_conflicts().unwrap().is_empty());
+        assert_eq!(due(s, &page, "x").as_deref(), pick.as_str());
+        consistent(s);
+    }
+    assert_eq!(a.crdt_digest().unwrap(), b.crdt_digest().unwrap());
+}
+
+#[test]
+fn setting_the_field_again_or_two_choices_at_once_settle_it() {
+    for twice in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let (mut a, mut b, page) = pair(&dir, &[("x", "one")]);
+        set_due(&mut a, &page, "x", Some("2026-12-23"));
+        set_due(&mut b, &page, "x", None);
+        set_due(&mut b, &page, "x", Some("2026-12-27"));
+        sync(&mut a, &mut b);
+        if twice {
+            settle(&mut a, 0);
+            settle(&mut b, 1);
+        } else {
+            set_due(&mut a, &page, "x", None);
+            assert!(a.crdt_conflicts().unwrap().is_empty(), "settled here at once");
+        }
+        sync(&mut a, &mut b);
+        for s in [&a, &b] {
+            assert!(s.crdt_conflicts().unwrap().is_empty());
+            consistent(s);
+        }
+        assert_eq!(due(&a, &page, "x"), due(&b, &page, "x"));
+        assert_eq!(due(&a, &page, "x").is_some(), twice);
+    }
+}
+
+#[test]
+fn a_value_removed_on_one_side_and_changed_on_the_other_is_asked() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b, page) = pair(&dir, &[("x", "one")]);
+    set_due(&mut a, &page, "x", Some("2026-12-20"));
+    sync(&mut a, &mut b);
+    set_due(&mut a, &page, "x", None);
+    set_due(&mut b, &page, "x", Some("2026-12-27"));
+    sync(&mut a, &mut b);
+    let c = b.crdt_conflicts().unwrap().remove(0);
+    assert!(c.values.iter().any(|v| v.value.is_null() && !v.here));
+    b.resolve_value_conflict(c.id, &serde_json::Value::Null).unwrap();
+    sync(&mut a, &mut b);
+    assert_eq!((due(&a, &page, "x"), due(&b, &page, "x")), (None, None));
+    assert!(a.crdt_conflicts().unwrap().is_empty() && b.crdt_conflicts().unwrap().is_empty());
+}
+
+#[test]
+fn page_properties_set_at_once_do_not_undo_each_other() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b, page) = pair(&dir, &[("x", "one")]);
+    for p in ["pa", "pb", "tx"] {
+        set_prop(&mut a, &page, p, Some("start"));
+    }
+    sync(&mut a, &mut b);
+    // Two different properties: both stay. A text: both letters. The same one: asked.
+    set_prop(&mut a, &page, "pa", Some("A"));
+    set_prop(&mut b, &page, "pb", Some("B"));
+    set_prop(&mut a, &page, "tx", Some("start!"));
+    set_prop(&mut b, &page, "tx", Some("re-start"));
+    sync(&mut a, &mut b);
+    for s in [&a, &b] {
+        assert_eq!((prop(s, &page, "pa").as_deref(), prop(s, &page, "pb").as_deref(), prop(s, &page, "tx").as_deref()), (Some("A"), Some("B"), Some("re-start!")));
+        assert!(s.crdt_conflicts().unwrap().is_empty(), "{:?}", s.crdt_conflicts().unwrap());
+        consistent(s);
+    }
+    set_prop(&mut a, &page, "pa", Some("A2"));
+    set_prop(&mut b, &page, "pa", Some("B2"));
+    sync(&mut a, &mut b);
+    let c = b.crdt_conflicts().unwrap();
+    assert_eq!(c.len(), 1);
+    assert_eq!((c[0].kind, c[0].block_id.as_deref(), c[0].field.as_deref()), (ConflictKind::Value, None, Some("pa")));
+    b.resolve_value_conflict(c[0].id, &serde_json::json!("A2")).unwrap();
+    sync(&mut a, &mut b);
+    for s in [&a, &b] {
+        assert_eq!(prop(s, &page, "pa").as_deref(), Some("A2"));
+        assert!(s.crdt_conflicts().unwrap().is_empty());
+        consistent(s);
+    }
+    assert_eq!(a.crdt_digest().unwrap(), b.crdt_digest().unwrap());
+}
+
+#[test]
+fn conflicts_say_who_is_on_the_other_side() {
+    let dir = TempDir::new().unwrap();
+    let (mut a, mut b, page) = pair(&dir, &[("x", "one"), ("y", "two")]);
+    assert!(a.set_device_name("Portátil").unwrap());
+    assert!(!a.set_device_name("Portátil").unwrap());
+    a.delete_block(&page, "y").unwrap();
+    b.update_block_text(&page, "y", "two, edited").unwrap();
+    sync(&mut a, &mut b);
+    for s in [&a, &b] {
+        let other = s.crdt_conflicts().unwrap()[0].other.clone().unwrap();
+        assert_eq!((other.device.as_str(), other.name.as_deref()), ("a", Some("Portátil")));
+        consistent(s);
+    }
 }
 
 fn apply(s: &mut Store, op: &Op, n: &mut usize) {
@@ -769,6 +984,23 @@ fn apply(s: &mut Store, op: &Op, n: &mut usize) {
                 ..Default::default()
             };
             s.update_block_fields(&p, &b, &patch).unwrap();
+        }
+        Op::Due { page, block, v } => {
+            let Some(p) = pick(&live, *page) else { return };
+            let Some(b) = pick(&ids(s, &p), *block) else { return };
+            set_due(s, &p, &b, (v % 4 > 0).then(|| format!("2026-12-2{}", v % 4)).as_deref());
+        }
+        Op::Prop { page, prop, v } => {
+            let Some(p) = pick(&live, *page) else { return };
+            let id = ["pa", "pb", "tx"][*prop as usize % 3];
+            set_prop(s, &p, id, Some(["A", "B", "C"][*v as usize % 3]));
+            if prop % 5 == 0 {
+                s.set_page_field(&p, "tags", Some(serde_json::json!([format!("t{}", v % 3)]))).unwrap();
+            }
+        }
+        Op::DropProp { page, prop } => {
+            let Some(p) = pick(&live, *page) else { return };
+            set_prop(s, &p, ["pa", "pb", "tx"][*prop as usize % 3], None);
         }
         Op::Purge { page } => {
             let Some(p) = pick(&trashed, *page) else { return };
@@ -845,13 +1077,26 @@ proptest! {
             prop_assert_eq!(&x.crdt_digest().unwrap(), &d0);
             let bad = x.check_crdt_consistency().unwrap();
             prop_assert!(bad.is_empty(), "{:?}", bad);
-            let list = |s: &Store| {
-                let mut v: Vec<_> = s.crdt_conflicts().unwrap().into_iter().map(|c| (c.kind == ConflictKind::Page, c.page_id, c.block_id)).collect();
-                v.sort();
-                v
-            };
-            let (c, c0) = (list(x), list(&s[0]));
-            prop_assert_eq!(c, c0);
+            prop_assert_eq!(listed(x), listed(&s[0]));
+        }
+        // Two people settle everything at once, each their way: nothing left to ask but what one of the two
+        // changed under the other's deletion, and that is settled then.
+        settle(&mut s[0], 0);
+        settle(&mut s[1], 1);
+        exchange(&mut s);
+        for x in &s {
+            prop_assert!(!x.crdt_conflicts().unwrap().iter().any(|c| c.kind == ConflictKind::Value), "{:?}", listed(x));
+        }
+        for _ in 0..4 {
+            settle(&mut s[2], 0);
+            exchange(&mut s);
+        }
+        for x in &s {
+            prop_assert!(x.crdt_conflicts().unwrap().is_empty(), "{:?}", listed(x));
+            prop_assert_eq!(&view(x), &view(&s[0]));
+            prop_assert_eq!(&x.crdt_digest().unwrap(), &s[0].crdt_digest().unwrap());
+            let bad = x.check_crdt_consistency().unwrap();
+            prop_assert!(bad.is_empty(), "{:?}", bad);
         }
     }
 }

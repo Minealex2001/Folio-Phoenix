@@ -93,6 +93,8 @@
 //! 2,000 (`io.rs`): the outbox stays bounded until C2 sends and trims it.
 //!
 //! **Conflicts** (`remote.rs`, table `crdt_conflicts`):
+//! - Two values set at the same time in one field (a date, a priority, a cell…): one shows, both are
+//!   listed until someone picks (`values.rs`, with the fields that count).
 //! - Changing a block or page that waits as a conflict keeps it (it is the person's decision);
 //!   deleting it again deletes it.
 //! - Delete vs edit: deleting a block is soft (out of the order, map kept with a fingerprint of
@@ -119,9 +121,10 @@ pub(crate) mod page;
 mod remote;
 mod sync;
 pub(crate) mod text;
+pub(crate) mod values;
 mod check;
 
-pub use remote::{ConflictKind, CrdtConflict, CrdtImportReport, ImportAuth, Resolution, crdt_envelope_sender};
+pub use remote::{ConflictKind, ConflictSide, ConflictValue, CrdtConflict, CrdtImportReport, ImportAuth, Resolution, crdt_envelope_sender};
 pub use sync::{OutboxBatch, OutboxPending, RosterEntry};
 
 use std::collections::HashSet;
@@ -271,6 +274,9 @@ pub(crate) fn flush(conn: &Connection, st: &mut CrdtState) -> Result<Vec<Loaded>
                 // Deleted for ever (even with no blocks left to mark it): its document goes too.
                 conn.prepare_cached("DELETE FROM crdt_conflicts WHERE page_id = ?1")?.execute([&d.id])?;
                 io::drop_doc(conn, &page::doc_id(&d.id))?;
+            } else if has_disputes(conn, &d.id, "")? {
+                let left = nb::node_of(&l.doc, &d.id).and_then(|t| nb::meta(&l.doc, t)).map(|m| nb::disputes(&m)).unwrap_or_default();
+                list_disputes(conn, &d.id, "", &left)?;
             }
         }
         io::save_local(conn, &mut l)?;
@@ -318,9 +324,48 @@ pub(crate) fn item_key(block: &str, path: &str) -> String {
 
 /// Forget the item conflicts listed for a block (it was deleted).
 pub(crate) fn clear_item_conflicts(conn: &Connection, page: &str, block: &str) -> Result<()> {
-    conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'item' AND page_id = ?1 AND substr(block_id, 1, length(?2) + 1) = ?2 || char(31)")?
+    conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind IN ('item', 'value') AND page_id = ?1 AND substr(block_id, 1, length(?2) + 1) = ?2 || char(31)")?
         .execute(rusqlite::params![page, block])?;
     Ok(())
+}
+
+/// The `block_id` column of a conflict between values: the block (empty for the page itself), the
+/// place in its document and the field.
+fn dispute_key(block: &str, d: &values::Dispute) -> String {
+    format!("{block}\u{1f}{}\u{1f}{}", d.at, d.reg)
+}
+
+/// Are conflicts between values listed for `block` of `page` (empty: for the page itself)?
+fn has_disputes(conn: &Connection, page: &str, block: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM crdt_conflicts WHERE kind = 'value' AND page_id = ?1 AND block_id >= ?2 || char(31) AND block_id < ?2 || char(32)")?
+        .exists(rusqlite::params![page, block])?)
+}
+
+/// Make the conflicts between values listed for `block` of `page` (empty: for the page itself) be
+/// `want`. Returns whether the list changed.
+fn list_disputes(conn: &Connection, page: &str, block: &str, want: &[values::Dispute]) -> Result<bool> {
+    if want.is_empty() && !has_disputes(conn, page, block)? {
+        return Ok(false);
+    }
+    let listed: Vec<String> = conn
+        .prepare_cached("SELECT block_id FROM crdt_conflicts WHERE kind = 'value' AND page_id = ?1 AND block_id >= ?2 || char(31) AND block_id < ?2 || char(32)")?
+        .query_map(rusqlite::params![page, block], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut n = 0;
+    let keys: Vec<String> = want.iter().map(|d| dispute_key(block, d)).collect();
+    for k in listed.iter().filter(|k| !keys.contains(k)) {
+        n += conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'value' AND page_id = ?1 AND block_id = ?2")?.execute(rusqlite::params![page, k])?;
+    }
+    for (k, d) in keys.iter().zip(want) {
+        n += conn
+            .prepare_cached(
+                "INSERT INTO crdt_conflicts(kind, page_id, block_id, detected_at, data) VALUES ('value', ?1, ?2, ?3, ?4)
+                 ON CONFLICT(kind, page_id, block_id) DO UPDATE SET data = excluded.data WHERE data IS NOT excluded.data",
+            )?
+            .execute(rusqlite::params![page, k, crate::store::now_ms(), serde_json::to_string(d)?])?;
+    }
+    Ok(n > 0)
 }
 
 /// Apply the touched rows of one page to its document.
@@ -355,6 +400,19 @@ fn flush_page(
                         conn.prepare_cached("DELETE FROM crdt_conflicts WHERE kind = 'block' AND page_id = ?1 AND block_id = ?2")?
                             .execute(rusqlite::params![pid, r.id])?;
                         add = true;
+                    }
+                }
+                if add || w.revived || has_disputes(conn, pid, &r.id)? {
+                    // Written again, or back with what it had: what is left to ask follows.
+                    if let Some(m) = page::block_map(doc, &r.id) {
+                        let mut b = page::DocBlock::read(&r.id, &m);
+                        if let Some(id) = b.ext.clone() {
+                            if let Some((shape, _)) = ext::parse_id(&id) {
+                                let (i, _) = sink.get(&id, shape, None)?;
+                                b.fill_ext(&sink.docs[i].doc);
+                            }
+                        }
+                        list_disputes(conn, pid, &r.id, &b.disputes)?;
                     }
                 }
                 if add {
