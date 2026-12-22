@@ -349,7 +349,7 @@ pub struct PageView {
     pub(crate) stats_dirty: bool,
     pub(crate) last_change: Instant,
     /// When the person last changed the content (typing, structure…; never a load): a page changed
-    /// by another device is not reloaded under someone typing (`cloud_dev.rs`).
+    /// by another device is not reloaded under someone typing (`cloud/live.rs`).
     pub(crate) last_edit: Option<Instant>,
     /// Ancestors of the page for the breadcrumb, root first.
     pub(crate) crumbs: Vec<(String, SharedString)>,

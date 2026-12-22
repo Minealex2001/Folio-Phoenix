@@ -31,8 +31,7 @@ mod quill;
 mod keys;
 mod quick_unlock;
 mod lock;
-// Folio Cloud C2b: debug-only sync between two windows (FOLIO_SYNC_DEV).
-mod cloud_dev;
+mod cloud;
 mod lock_app;
 mod nbmeta;
 mod onb_scene;

@@ -31,10 +31,10 @@ folio-quill = { path = "../quill" }
 folio-mcp = { path = "../mcp" }
 # Web pages and search for Quill and «Guardar como página» (crates/web).
 folio-web = { path = "../web" }
-# Folio Cloud sync engine and protocol; used only behind the debug-only FOLIO_SYNC_* variables (C2b, cloud_dev.rs).
+# Folio Cloud sync engine and protocol; see src/cloud/.
 folio-sync = { path = "../sync" }
 folio-cloud-proto = { path = "../cloud-proto" }
-# The runtime folio-sync runs on (cloud_dev.rs makes one, only when sync is on). Already in the tree. MIT.
+# The runtime folio-sync runs on (src/cloud/ makes one, only with an account). Already in the tree. MIT.
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 anyhow.workspace = true
 serde.workspace = true

@@ -152,23 +152,22 @@ Referencia: `docs/referencia/cloud-y-cuenta.md`. El servidor Spring, con correo 
   - **Fuera de esta maqueta:** tinta, pagos, familia, privacidad (descargar mis datos, borrar cuenta), publicar y las
     copias en la nube.
 
-## Preguntas abiertas para el dueño
+## Decidido al empezar C3c (2026-12-22)
 
-1. **Icono:** «Copias de seguridad» ya usa la nube (`IconName::Cloud`). Para Folio Cloud la maqueta usa `cloud-check`.
-   ¿Vale, o cambiamos el de las copias?
-2. **«Cerrar sesión»:** la maqueta lo pone en la subpágina Cuenta. ¿Ahí, o al pie de cualquier subpágina?
-3. **Cuenta sin passkey:** Linux no tiene passkeys del sistema. La maqueta deja saltar el paso, y entonces se entra con
-   la contraseña de cifrado o con la clave. ¿Vale, o la passkey es obligatoria?
-4. **Libretas al crear la cuenta:** empiezan sin sincronizar y se eligen en «En Folio Cloud». ¿O se ofrece sincronizar
-   la actual al terminar?
-5. **Dónde vive «Sincronizar esta libreta»:** la maqueta la pone en Libreta y seguridad, con la marca «Solo esta
-   libreta». ¿También dentro de Folio Cloud, o basta con esa?
-6. **Conflictos editar contra editar:** el texto converge solo (Loro); solo chocan los valores (fecha, prioridad,
-   columna). ¿Mostramos esta variante, o solo borrar contra editar?
-7. **Intentos de contraseña:** los cuenta el servidor (OPAQUE). Falta decidir el número y qué pasa al llegar a cero
-   (¿bloqueo temporal?).
-8. **«Sincronizar con la libreta bloqueada»:** va sin línea explicativa a propósito. ¿Hace falta decir dónde queda la
-   clave?
-9. **Cerrar sesión:** ¿quita también las libretas bajadas, o las deja en el equipo? La maqueta las deja.
-10. **Presencia:** ¿avatares y cursores en el editor con la libreta compartida? No están en esta maqueta.
-11. **Compartir:** ¿pasar la propiedad y la huella, visibles siempre o detrás de «Avanzado»?
+El dueño aceptó estas propuestas al decir «Empieza C3c»:
+
+- Al terminar de crear la cuenta, Folio pregunta si sincroniza la libreta abierta.
+- La passkey se recomienda y se puede saltar; entonces se entra con la contraseña de cifrado.
+- «Cerrar sesión» deja las libretas en el equipo; solo dejan de sincronizarse.
+- Contraseña equivocada: 10 intentos y luego 15 minutos de espera. Nunca se borra nada.
+- Conflictos: se pregunta al borrar algo que otro editó y cuando dos personas ponen valores distintos (dos fechas). El
+  texto se junta solo.
+- Quien entra en una libreta compartida ve también lo escrito antes. Presencia, más adelante.
+
+Cambia respecto a la maqueta, por cómo funciona por dentro:
+
+- **La passkey es el último paso**, no el tercero: guarda una llave de la cuenta, y la cuenta no existe hasta tener contraseña.
+- **El código del correo tiene 8 cifras**, no 6.
+
+El resto queda como en la maqueta: icono `cloud-check`, «Cerrar sesión» en Cuenta y «Sincronizar esta libreta» en Libreta
+y seguridad. Compartir se decide en C7.

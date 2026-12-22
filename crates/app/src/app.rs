@@ -201,6 +201,9 @@ pub struct FolioApp {
     pub(crate) meet: crate::meetings_glue::Meet,
     /// Quill: the hub and its views (`quill/`).
     pub(crate) quill: crate::quill::Quill,
+    /// Folio Cloud: the account, its sync engine and their state (`cloud/`).
+    pub(crate) cloud: gpui::Entity<crate::cloud::Cloud>,
+    pub(crate) cloud_ui: crate::cloud::ui::CloudUi,
     /// Meetings from the calendar: notices, prepared notes, the end-of-event question (`cal_meet.rs`).
     pub(crate) calmeet: crate::cal_meet::CalMeet,
     pub(crate) calls: crate::call_detect::Calls,
@@ -469,8 +472,13 @@ impl FolioApp {
         crate::notified::init(settings_dir.as_deref(), crate::clock::Clock::now().now_ms);
         let meet = crate::meetings_glue::Meet::new(page.clone(), cx);
         let upd = crate::updates::UpdateGlue::new(settings_dir.as_deref());
+        let data = startup.data_dir.clone().or_else(|| crate::paths::data_dir().ok()).unwrap_or_default();
+        let cloud = cx.new(|cx| crate::cloud::Cloud::new(data, cx));
+        cx.subscribe(&cloud, |this, _, ev, cx| this.on_cloud_event(ev, cx)).detach();
         let mut this = Self {
             quill,
+            cloud,
+            cloud_ui: Default::default(),
             screens,
             meet,
             page,
@@ -754,7 +762,9 @@ impl FolioApp {
                 self.writer = Some(n.writer);
                 self.quill_notebook(cx);
                 self.start_cal_sync(cx);
-                self.cloud_dev_opened(n.data_dir.clone(), cx);
+                if !self.in_memory {
+                    self.cloud.update(cx, |c, cx| c.opened(n.info.db.clone(), cx));
+                }
                 if let Some(open) = n.panel_open {
                     self.panel = Presence::new(open);
                 }
@@ -793,7 +803,7 @@ impl FolioApp {
 
     /// Write everything out and close the open notebook (the window is left empty).
     pub(crate) fn close_notebook(&mut self, cx: &mut Context<Self>) {
-        crate::cloud_dev::stop();
+        self.cloud.update(cx, |c, _| c.release());
         // Quill lets go of the notebook (its indexer and conversation) before the writer shuts down.
         self.quill.hub.update(cx, |h, cx| h.set_notebook(None, cx));
         self.bk.prefs = None;

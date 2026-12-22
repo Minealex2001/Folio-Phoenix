@@ -110,7 +110,7 @@ pub enum LoginGate {
 }
 
 /// Wrong password attempts allowed before the record locks, and the first lock.
-pub const LOGIN_TRIES: i64 = 5;
+pub const LOGIN_TRIES: i64 = 10;
 pub const LOCK_MS: i64 = 15 * 60 * 1000;
 const MAX_LOCK_MS: i64 = 24 * 3600 * 1000;
 

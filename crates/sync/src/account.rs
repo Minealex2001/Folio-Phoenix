@@ -265,7 +265,9 @@ pub async fn create_account(base: &str, email: &str, code: &str, password: &[u8]
     if info.state != AccountState::New {
         bail!(AccountError::AccountExists);
     }
-    create_with(base, email, info, device, password, with_recovery, place).await
+    let rk = with_recovery.then(RecoveryKey::generate);
+    let a = create_with(base, email, info, device, password, rk.as_ref(), place).await?;
+    Ok((a, rk))
 }
 
 /// Sign this device in to an existing account: the code just mailed, then the encryption password or
@@ -277,6 +279,60 @@ pub async fn sign_in(base: &str, email: &str, code: &str, unlock: Unlock<'_>, pl
         bail!(AccountError::NoAccount);
     }
     sign_in_with(base, email, info, device, unlock, place).await
+}
+
+/// What the code just mailed led to.
+#[derive(Debug)]
+pub enum CodeChecked {
+    /// No account yet: [`NewAccount::create`].
+    New(NewAccount),
+    /// There is one: [`SignedIn::unlock`] or [`SignedIn::start_link`].
+    Ready(SignedIn),
+}
+
+/// An address checked with its code, waiting for its password.
+pub struct NewAccount {
+    base: String,
+    pub email: String,
+    info: SessionInfo,
+    device: Arc<Device>,
+    place: Place,
+}
+
+impl std::fmt::Debug for NewAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewAccount").field("account", &self.info.account).finish_non_exhaustive()
+    }
+}
+
+/// Check the code just mailed to `email`, whether it has an account or not.
+pub async fn check_code(base: &str, email: &str, code: &str, place: &Place, label: &str) -> Result<CodeChecked> {
+    let device = place.device()?;
+    let info = verify_code(base, email, code, &device, label).await?;
+    Ok(match info.state {
+        AccountState::New => CodeChecked::New(NewAccount { base: base.to_string(), email: normalize(email), info, device, place: place.clone() }),
+        AccountState::Ready => CodeChecked::Ready(SignedIn::new(base, email, info, device, place)?),
+    })
+}
+
+impl NewAccount {
+    /// Make the account. `recovery`: a key already shown to the person ([`RecoveryKey::generate`]), or none.
+    pub async fn create(&self, password: &[u8], recovery: Option<&RecoveryKey>) -> Result<Account> {
+        create_with(&self.base, &self.email, self.info.clone(), self.device.clone(), password, recovery, &self.place).await
+    }
+}
+
+/// Forget the account of this data folder: its session, its key and which one it was. Notebooks stay.
+pub fn forget(place: &Place) -> Result<()> {
+    let Some(s) = read_saved(&place.data_dir)? else { return Ok(()) };
+    let _ = place.secrets.delete(&secrets::session_key(s.device));
+    let _ = place.secrets.delete(&secrets::account_key(s.account));
+    std::fs::remove_file(saved_path(&place.data_dir)).context("forgetting the account")
+}
+
+/// The account this data folder is signed in to: server and address (no network, no keys).
+pub fn saved_account(data_dir: &Path) -> Result<Option<(String, String)>> {
+    Ok(read_saved(data_dir)?.map(|s| (s.base, s.email)))
 }
 
 /// A session on this device whose account key is not open yet.
@@ -383,19 +439,18 @@ pub async fn sign_in_or_create(base: &str, email: &str, code: &str, password: &[
     let info = verify_code(base, email, code, &device, label).await?;
     match info.state {
         AccountState::Ready => Ok((sign_in_with(base, email, info, device, Unlock::Password(password), place).await?, false)),
-        AccountState::New => Ok((create_with(base, email, info, device, password, false, place).await?.0, true)),
+        AccountState::New => Ok((create_with(base, email, info, device, password, None, place).await?, true)),
     }
 }
 
-async fn create_with(base: &str, email: &str, info: SessionInfo, device: Arc<Device>, password: &[u8], with_recovery: bool, place: &Place) -> Result<(Account, Option<RecoveryKey>)> {
+async fn create_with(base: &str, email: &str, info: SessionInfo, device: Arc<Device>, password: &[u8], recovery: Option<&RecoveryKey>, place: &Place) -> Result<Account> {
     let t = WsTransport::new(base, &info.session);
     let owner = opaque::owner_account(info.account);
     let ek = opaque_register(&t, OpaqueScope::Account, &owner, password).await?;
     let ak = AccountKey::generate();
     let identity = Identity::generate();
     let mut slots = vec![Slot { kind: SlotKind::Opaque, wrapped: acct::seal_opaque_slot(&ek, Purpose::AccountKey, &owner, ak.bytes()) }];
-    let rk = with_recovery.then(RecoveryKey::generate);
-    if let Some(rk) = &rk {
+    if let Some(rk) = recovery {
         slots.push(Slot { kind: SlotKind::Recovery, wrapped: acct::seal_recovery_slot(rk, Purpose::AccountKey, &owner, ak.bytes()) });
     }
     let list = DeviceList { account: info.account, version: 1, devices: vec![acct::ListedDevice { id: device.id(), ed25519: device.public_key(), added_ms: folio_log::now_ms() }] };
@@ -409,8 +464,8 @@ async fn create_with(base: &str, email: &str, info: SessionInfo, device: Arc<Dev
     t.cbor::<_, ()>("PUT", "/account/setup", Some(&setup), true).await.context("putting the account keys")?;
     let a = Account { base: base.trim_end_matches('/').to_string(), email: normalize(email), account: info.account, session: info.session, device, ak, identity: Arc::new(identity), place: place.clone(), t };
     a.save()?;
-    folio_log::info("sync: account created", &[("account", folio_log::text(a.account.to_string())), ("recovery_key", with_recovery.into())]);
-    Ok((a, rk))
+    folio_log::info("sync: account created", &[("account", folio_log::text(a.account.to_string())), ("recovery_key", recovery.is_some().into())]);
+    Ok(a)
 }
 
 async fn sign_in_with(base: &str, email: &str, info: SessionInfo, device: Arc<Device>, unlock: Unlock<'_>, place: &Place) -> Result<Account> {
@@ -500,11 +555,13 @@ impl Account {
 
     /// Forget this device's session (here and on the server) and its account key.
     pub async fn sign_out(self) -> Result<()> {
+        Arc::new(self).sign_out_shared().await
+    }
+
+    /// [`Account::sign_out`] for an account others still hold (they can do nothing more with it).
+    pub async fn sign_out_shared(self: Arc<Self>) -> Result<()> {
         let _ = self.t.cbor::<(), ()>("POST", "/auth/logout", None, true).await;
-        let _ = self.place.secrets.delete(&secrets::session_key(self.device.id()));
-        let _ = self.place.secrets.delete(&secrets::account_key(self.account));
-        let _ = std::fs::remove_file(saved_path(&self.place.data_dir));
-        Ok(())
+        forget(&self.place)
     }
 
     pub fn transport(&self) -> WsTransport {

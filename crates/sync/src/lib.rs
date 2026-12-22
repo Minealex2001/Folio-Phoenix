@@ -5,6 +5,7 @@
 //!   key, identity, signed device list) and the notebooks' keys (signed rosters, epochs, envelopes).
 //! - [`passkey`]: a passkey through the system's dialog or the server's page; [`link`]: opening the account on a
 //!   new device with the help of one that has it.
+//! - [`manage`]: the account's space, devices, recovery key and list of notebooks.
 //! - [`secrets`]: where the secrets live (the system keychain; a file only in tests).
 //! - [`device`]: this device's id, Ed25519 key (keychain) and batch counter.
 //! - [`transport`]: [`Transport`], with the real WebSocket + HTTP one and an in-memory one for tests.
@@ -27,14 +28,16 @@ pub mod dev;
 pub mod device;
 pub mod engine;
 pub mod link;
+pub mod manage;
 pub mod passkey;
 pub mod secrets;
 pub mod transport;
 
-pub use account::{Account, AccountError, Place, SignIn, SignedIn, Unlock};
+pub use account::{Account, AccountError, CodeChecked, NewAccount, Place, SignIn, SignedIn, Unlock};
 pub use device::{Device, DeviceKeyStore, FileKeyStore, SecretKeyStore};
 pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookSync, SyncEvent, SyncState, SyncStatus};
 pub use link::{LinkGuest, LinkHost};
+pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
 pub use passkey::page::Browser;
 pub use passkey::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};
 pub use transport::{HttpError, MemoryHub, MemoryTransport, Rejected, Transport, WsTransport, http_status};

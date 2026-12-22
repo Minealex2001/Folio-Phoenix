@@ -325,7 +325,7 @@ impl FolioApp {
 
     /// Write everything queued, then close the writer and the read connection (the key stays).
     pub(crate) fn release_connections(&mut self, cx: &mut Context<Self>) {
-        crate::cloud_dev::stop();
+        self.cloud.update(cx, |c, _| c.release());
         if let Some(w) = self.writer_global.borrow_mut().take() {
             w.shutdown(Duration::from_secs(15));
         }
@@ -617,7 +617,7 @@ impl FolioApp {
     }
 
     /// Open the current notebook again from disk (after an in-place conversion).
-    fn reopen_converted(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reopen_converted(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.notebook_id.clone() else { return };
         self.notebook_id = None;
         self.switch_notebook(&id, cx);
@@ -726,6 +726,7 @@ impl FolioApp {
         if let Some(v) = &self.sec.dialog {
             out.push(v.clone().into_any_element());
         }
+        out.extend(self.cloud_overlays(cx));
         let handing = self.sec.onboarding.as_ref().is_some_and(|v| v.read(cx).is_handing_over());
         if let Some(v) = self.sec.onboarding.as_ref().filter(|_| !handing) {
             out.push(v.clone().into_any_element());

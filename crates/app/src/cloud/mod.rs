@@ -1,0 +1,499 @@
+//! Folio Cloud in the app: the account of this data folder, its sync engine and what the screens show.
+//!
+//! - [`Cloud`] (one entity, `FolioApp::cloud`) owns the account, the engine and the latest status. Every
+//!   network call goes through [`Cloud::run`], which runs it on a small tokio runtime made on first use:
+//!   a Folio nobody signed in never starts it, nor touches the network or the keychain.
+//! - `live.rs`: the open notebook in the engine, and other devices' changes shown in the window.
+//! - `notebooks.rs`: put the open notebook in the cloud, stop syncing it, bring one from the cloud.
+//!
+//! Every handle of a notebook file uses the file's own device id (kv `local.device_id`), the engine's
+//! too, so they are one CRDT peer. The engine holds its own connection to the open notebook: whatever
+//! needs the file for itself calls [`Cloud::release`] first (`release_connections`, closing, locking).
+//!
+//! Development and tests: `docs/FOLIO_CLOUD_DESARROLLO.md`.
+
+pub mod account_dialog;
+pub mod live;
+pub mod notebooks;
+pub mod notebooks_dialog;
+pub mod ui;
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Result, anyhow};
+use folio_cloud_proto::Uuid;
+use folio_cloud_proto::api::LinkRequest;
+use folio_sync::{Account, AccountInfo, Engine, Place, SyncEvent, SyncState, SyncStatus};
+use gpui::prelude::*;
+use gpui::{Context, EventEmitter, Task};
+use serde::{Deserialize, Serialize};
+
+/// The Folio Cloud server.
+pub const FOLIO_SERVER: &str = "https://api.folio.com.es";
+
+/// Which server this data folder uses (`<data>/cloud/server.json`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", tag = "kind", content = "base")]
+pub enum Server {
+    #[default]
+    Folio,
+    /// Someone's own `folio-cloud`: its address, without a final `/`.
+    Own(String),
+}
+
+impl Server {
+    pub fn base(&self) -> &str {
+        match self {
+            Server::Folio => FOLIO_SERVER,
+            Server::Own(b) => b,
+        }
+    }
+
+    fn file(data: &Path) -> PathBuf {
+        data.join("cloud").join("server.json")
+    }
+
+    fn load(data: &Path) -> Server {
+        std::fs::read(Self::file(data)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    fn save(&self, data: &Path) -> Result<()> {
+        let f = Self::file(data);
+        std::fs::create_dir_all(f.parent().expect("a folder"))?;
+        std::fs::write(f, serde_json::to_vec(self)?)?;
+        Ok(())
+    }
+}
+
+/// Tidy a server address as typed (`https://` unless it is this computer). `None`: not an address.
+pub fn tidy_server(text: &str) -> Option<String> {
+    let t = text.trim().trim_end_matches('/');
+    let t = if t.contains("://") { t.to_string() } else { format!("https://{t}") };
+    let u = url_parts(&t)?;
+    let local = matches!(u.1.as_str(), "localhost" | "127.0.0.1" | "[::1]");
+    // Without TLS the server could be anyone: only on this computer.
+    (u.0 == "https" || (u.0 == "http" && local)).then_some(t)
+}
+
+fn url_parts(u: &str) -> Option<(String, String)> {
+    let (scheme, rest) = u.split_once("://")?;
+    if rest.is_empty() || rest.contains(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '@' | '\\')) {
+        return None;
+    }
+    let host = match rest.rsplit_once(':') {
+        Some((h, p)) if !p.contains(']') => {
+            p.parse::<u16>().ok()?;
+            h
+        }
+        _ => rest,
+    };
+    (!host.is_empty()).then(|| (scheme.to_ascii_lowercase(), host.to_ascii_lowercase()))
+}
+
+/// The account of this data folder.
+#[derive(Clone)]
+pub enum Session {
+    /// Not signed in.
+    None,
+    /// Signed in before; its keys are being read.
+    Opening { email: String },
+    In(Arc<Account>),
+    /// The server ended this device's session: sign in again.
+    Ended { email: String },
+}
+
+/// The open notebook, as far as Folio Cloud is concerned.
+#[derive(Clone, Debug)]
+pub struct OpenNotebook {
+    pub db: PathBuf,
+    /// Its id in the cloud; `None`: it is not synced.
+    pub cloud: Option<Uuid>,
+    /// Why the engine does not have it (the screens say it; `NeedsNotebookPassword` among them).
+    pub problem: Option<Arc<anyhow::Error>>,
+}
+
+pub enum CloudEvent {
+    /// Signed in or out, or what is known of the account changed.
+    Account,
+    /// The state of sync changed.
+    Status,
+    /// Other devices changed the open notebook.
+    Applied(live::Pending),
+    /// Another device of the account asks for help to open its keys («Usar un equipo con sesión»).
+    LinkRequested(LinkRequest),
+    LinkEnded(Uuid),
+    PasskeysChanged,
+}
+
+pub struct Cloud {
+    data: PathBuf,
+    rt: Option<Arc<tokio::runtime::Runtime>>,
+    server: Server,
+    session: Session,
+    engine: Option<Arc<Engine>>,
+    status: SyncStatus,
+    /// Space, address and recovery key, as the server last said ([`Cloud::refresh_info`]).
+    pub info: Option<AccountInfo>,
+    open: Option<OpenNotebook>,
+    /// Bumped whenever the open notebook changes: an attach that ends later is undone.
+    generation: u64,
+    _watch: Option<Task<()>>,
+    _task: Option<Task<()>>,
+}
+
+impl EventEmitter<CloudEvent> for Cloud {}
+
+/// A tokio task that ends with whoever waits for it.
+struct Joined<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for Joined<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn no_status() -> SyncStatus {
+    SyncStatus { state: SyncState::Connecting, conflicts: 0, notebooks: Default::default() }
+}
+
+impl Cloud {
+    /// `data`: the data folder. Reads which account it has, if any; opens it in the background.
+    pub fn new(data: PathBuf, cx: &mut Context<Self>) -> Self {
+        let server = Server::load(&data);
+        let mut me = Self { data, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, open: None, generation: 0, _watch: None, _task: None };
+        match folio_sync::account::saved_account(&me.data) {
+            Ok(Some((base, email))) => {
+                // The account says which server it is on.
+                if base != me.server.base() {
+                    me.server = if base == FOLIO_SERVER { Server::Folio } else { Server::Own(base) };
+                }
+                me.session = Session::Opening { email };
+                me.resume(cx);
+            }
+            Ok(None) => {}
+            Err(e) => crate::diag::warn("cloud: could not read which account this folder has", &[("error", crate::diag::err(&e))]),
+        }
+        me
+    }
+
+    fn resume(&mut self, cx: &mut Context<Self>) {
+        let place = self.place();
+        let t = self.run(async move { Account::resume_local(&place).await }, cx);
+        self._task = Some(cx.spawn(async move |this, cx| {
+            let r = t.await;
+            this.update(cx, |this, cx| match r {
+                Ok(Some(a)) => this.signed_in(a, cx),
+                Ok(None) => this.session_ended(cx),
+                Err(e) => {
+                    crate::diag::error("cloud: could not open the account of this folder", &[("error", crate::diag::err(&e))]);
+                    this.session_ended(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn runtime(&mut self) -> Result<Arc<tokio::runtime::Runtime>> {
+        if let Some(rt) = &self.rt {
+            return Ok(rt.clone());
+        }
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build()?;
+        let rt = Arc::new(rt);
+        self.rt = Some(rt.clone());
+        Ok(rt)
+    }
+
+    /// Run a network call. Dropping the task cancels it.
+    pub fn run<T: Send + 'static>(&mut self, f: impl Future<Output = Result<T>> + Send + 'static, cx: &mut Context<Self>) -> Task<Result<T>> {
+        let rt = match self.runtime() {
+            Ok(rt) => rt,
+            Err(e) => {
+                crate::diag::error("cloud: could not start the runtime", &[("error", crate::diag::err(&e))]);
+                return Task::ready(Err(e));
+            }
+        };
+        let mut j = Joined(rt.spawn(f));
+        cx.background_spawn(async move { (&mut j.0).await.map_err(|e| anyhow!("the task stopped: {e}"))? })
+    }
+
+    // ---------------------------------------------------------------- the account
+
+    /// Where the account's keys live on this computer.
+    pub fn place(&self) -> Place {
+        Place::new(&self.data, folio_update::identity().bundle_id)
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data
+    }
+
+    pub fn server(&self) -> &Server {
+        &self.server
+    }
+
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    pub fn account(&self) -> Option<Arc<Account>> {
+        match &self.session {
+            Session::In(a) => Some(a.clone()),
+            _ => None,
+        }
+    }
+
+    /// Use another server. Only while signed out.
+    pub fn set_server(&mut self, s: Server, cx: &mut Context<Self>) -> Result<()> {
+        if !matches!(self.session, Session::None) {
+            return Err(anyhow!("sign out first"));
+        }
+        s.save(&self.data)?;
+        self.server = s;
+        cx.emit(CloudEvent::Account);
+        cx.notify();
+        Ok(())
+    }
+
+    /// The account just created, signed in to, recovered or opened from this computer: start syncing.
+    pub fn signed_in(&mut self, a: Account, cx: &mut Context<Self>) {
+        let a = Arc::new(a);
+        let mut cfg = a.engine_config();
+        // The writer already waits after typing: the engine waits less before sending.
+        cfg.batch_delay = Duration::from_millis(150);
+        let engine = match self.runtime() {
+            Ok(rt) => {
+                let _in = rt.enter();
+                Arc::new(a.start_engine(cfg))
+            }
+            Err(e) => {
+                crate::diag::error("cloud: could not start the runtime", &[("error", crate::diag::err(&e))]);
+                return;
+            }
+        };
+        self.session = Session::In(a);
+        self.status = engine.status().borrow().clone();
+        self.watch(&engine, cx);
+        self.engine = Some(engine);
+        crate::diag::info("cloud: account open, engine started", &[]);
+        self.attach_open(cx);
+        self.refresh_info(cx);
+        cx.emit(CloudEvent::Account);
+        cx.notify();
+    }
+
+    fn session_ended(&mut self, cx: &mut Context<Self>) {
+        let email = match &self.session {
+            Session::In(a) => a.email.clone(),
+            Session::Opening { email } | Session::Ended { email } => email.clone(),
+            Session::None => return,
+        };
+        crate::diag::warn("cloud: this device's session is over", &[]);
+        self.stop_engine();
+        self.session = Session::Ended { email };
+        cx.emit(CloudEvent::Account);
+        cx.notify();
+    }
+
+    /// «Cerrar sesión»: the account's keys leave this computer; its notebooks stay and stop syncing.
+    pub fn sign_out(&mut self, cx: &mut Context<Self>) -> Task<Result<()>> {
+        self.stop_engine();
+        let was = std::mem::replace(&mut self.session, Session::None);
+        self.info = None;
+        cx.emit(CloudEvent::Account);
+        cx.notify();
+        match was {
+            Session::In(a) => self.run(async move { a.sign_out_shared().await }, cx),
+            _ => {
+                let place = self.place();
+                self.run(async move { folio_sync::account::forget(&place) }, cx)
+            }
+        }
+    }
+
+    /// Ask the server for the account's space and dates again.
+    pub fn refresh_info(&mut self, cx: &mut Context<Self>) {
+        let Some(a) = self.account() else { return };
+        let t = self.run(async move { a.info().await }, cx);
+        cx.spawn(async move |this, cx| match t.await {
+            Ok(i) => {
+                this.update(cx, |this, cx| {
+                    this.info = Some(i);
+                    cx.emit(CloudEvent::Account);
+                    cx.notify();
+                })
+                .ok();
+            }
+            Err(e) => crate::diag::info("cloud: could not read the account's details", &[("error", crate::diag::err(&e))]),
+        })
+        .detach();
+    }
+
+    // ---------------------------------------------------------------- the engine
+
+    pub fn status(&self) -> &SyncStatus {
+        &self.status
+    }
+
+    pub fn open_notebook(&self) -> Option<&OpenNotebook> {
+        self.open.as_ref()
+    }
+
+    /// «Sincronizar ahora» / «Reintentar».
+    pub fn sync_now(&mut self, cx: &mut Context<Self>) {
+        if let Some(e) = &self.engine {
+            e.set_online(true);
+            e.nudge();
+        }
+        if self.open.as_ref().is_some_and(|o| o.problem.is_some()) {
+            self.attach_open(cx);
+        }
+    }
+
+    fn stop_engine(&mut self) {
+        self._watch = None;
+        self.generation += 1;
+        if let (Some(e), Some(rt)) = (self.engine.take(), &self.rt) {
+            // The last owner stops it; an attach still running holds the other handle and gives up.
+            let ok = rt.block_on(async {
+                match Arc::try_unwrap(e) {
+                    Ok(e) => tokio::time::timeout(Duration::from_secs(5), e.stop()).await.is_ok(),
+                    Err(_) => false,
+                }
+            });
+            crate::diag::info("cloud: engine stopped", &[("in_time", ok.into())]);
+        }
+        self.status = no_status();
+        if let Some(o) = &mut self.open {
+            o.problem = None;
+        }
+    }
+
+    /// Follow the engine's status and events until it stops.
+    fn watch(&mut self, engine: &Engine, cx: &mut Context<Self>) {
+        let mut status = engine.status();
+        let events = engine.events();
+        let pump = cx.spawn(async move |this, cx| live::pump(this, events, cx).await);
+        self._watch = Some(cx.spawn(async move |this, cx| {
+            let _pump = pump;
+            while status.changed().await.is_ok() {
+                let s = status.borrow_and_update().clone();
+                let ok = this.update(cx, |this, cx| {
+                    if this.status != s {
+                        this.status = s;
+                        cx.emit(CloudEvent::Status);
+                        cx.notify();
+                    }
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    pub(crate) fn on_event(&mut self, ev: SyncEvent, cx: &mut Context<Self>) {
+        match ev {
+            SyncEvent::Applied { .. } => {}
+            SyncEvent::LinkRequested(r) => cx.emit(CloudEvent::LinkRequested(r)),
+            SyncEvent::LinkEnded { link } => cx.emit(CloudEvent::LinkEnded(link)),
+            SyncEvent::PasskeysChanged => cx.emit(CloudEvent::PasskeysChanged),
+            SyncEvent::SessionEnded => self.session_ended(cx),
+        }
+    }
+
+    // ---------------------------------------------------------------- the open notebook
+
+    /// The window has this notebook (opened or unlocked).
+    pub fn opened(&mut self, db: PathBuf, cx: &mut Context<Self>) {
+        self.release();
+        self.open = Some(OpenNotebook { db, cloud: None, problem: None });
+        self.attach_open(cx);
+    }
+
+    /// Let go of the open notebook's file (closing, switching, locking, converting). When this returns the
+    /// engine has no connection to it. Waits at most a few seconds.
+    pub fn release(&mut self) {
+        self.generation += 1;
+        let Some(o) = self.open.take() else { return };
+        let (Some(id), Some(e), Some(rt)) = (o.cloud, &self.engine, &self.rt) else { return };
+        let ok = rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), e.detach(id)).await.is_ok_and(|r| r.is_ok()) });
+        crate::diag::info("cloud: notebook released", &[("in_time", ok.into())]);
+    }
+
+    fn attach_open(&mut self, cx: &mut Context<Self>) {
+        let Some(db) = self.open.as_ref().map(|o| o.db.clone()) else { return };
+        let (account, engine) = (self.account(), self.engine.clone());
+        let generation = self.generation;
+        let db2 = db.clone();
+        let t = cx.background_spawn(async move { crate::keys::open_store(&db2, live::store_opts()).and_then(|s| Ok((folio_sync::account::linked_notebook(&s)?, s))) });
+        cx.spawn(async move |this, cx| {
+            let (id, store) = match t.await {
+                Ok((Some(id), s)) => (id, Arc::new(Mutex::new(s))),
+                Ok((None, _)) => return,
+                Err(e) => return crate::diag::error("cloud: could not open the notebook to sync it", &[("error", crate::diag::err(&e))]),
+            };
+            let run = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return None;
+                }
+                if let Some(o) = &mut this.open {
+                    o.cloud = Some(id);
+                    o.problem = None;
+                }
+                cx.emit(CloudEvent::Status);
+                cx.notify();
+                let (Some(a), Some(e)) = (account, engine) else { return None };
+                let e2 = e.clone();
+                Some((this.run(async move { a.attach(&e2, store, None).await }, cx), e))
+            });
+            let Ok(Some((t, engine))) = run else { return };
+            let r = t.await;
+            this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    // Closed meanwhile: the engine lets go of it too.
+                    if r.is_ok() {
+                        this.run(async move { engine.detach(id).await }, cx).detach();
+                    }
+                    return;
+                }
+                if let (Err(e), Some(o)) = (r, &mut this.open) {
+                    crate::diag::warn("cloud: the open notebook could not start syncing", &[("error", crate::diag::err(&e))]);
+                    o.problem = Some(Arc::new(e));
+                }
+                cx.emit(CloudEvent::Status);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_addresses() {
+        assert_eq!(tidy_server(" cloud.example.com/ ").as_deref(), Some("https://cloud.example.com"));
+        assert_eq!(tidy_server("http://127.0.0.1:8787").as_deref(), Some("http://127.0.0.1:8787"));
+        assert_eq!(tidy_server("http://[::1]:8787").as_deref(), Some("http://[::1]:8787"));
+        for bad in ["", "http://cloud.example.com", "ftp://x", "https://a b", "https://u@h", "https://h:99999", "https://h/path"] {
+            assert_eq!(tidy_server(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_server_is_remembered() {
+        let d = tempfile::TempDir::new().unwrap();
+        assert_eq!(Server::load(d.path()), Server::Folio);
+        let own = Server::Own("https://cloud.example.com".into());
+        own.save(d.path()).unwrap();
+        assert_eq!(Server::load(d.path()), own);
+        Server::Folio.save(d.path()).unwrap();
+        assert_eq!(Server::load(d.path()), Server::Folio);
+    }
+}

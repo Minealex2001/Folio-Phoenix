@@ -168,6 +168,8 @@ pub enum SyncEvent {
     LinkEnded { link: Uuid },
     /// A passkey was added to the account or removed: read the list again.
     PasskeysChanged,
+    /// The server no longer accepts this device's session (removed, or expired): sign in again.
+    SessionEnded,
 }
 
 /// How many events wait for a slow receiver before it is told it lagged (`RecvError::Lagged`: it
@@ -176,6 +178,7 @@ const EVENTS_BUFFER: usize = 256;
 
 enum Cmd {
     Attach(NotebookSync, oneshot::Sender<Result<()>>),
+    Detach(Uuid, oneshot::Sender<()>),
     Nudge,
     SetOnline(bool),
     Stop,
@@ -204,6 +207,14 @@ impl Engine {
         let (tx, rx) = oneshot::channel();
         self.cmd.send(Cmd::Attach(nb, tx)).map_err(|_| anyhow!("the sync engine stopped"))?;
         rx.await.map_err(|_| anyhow!("the sync engine stopped"))?
+    }
+
+    /// Stop syncing a notebook and let go of its store. When this returns the engine holds no connection
+    /// to its file. Not attached: nothing to do.
+    pub async fn detach(&self, notebook: Uuid) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd.send(Cmd::Detach(notebook, tx)).map_err(|_| anyhow!("the sync engine stopped"))?;
+        rx.await.map_err(|_| anyhow!("the sync engine stopped"))
     }
 
     pub fn status(&self) -> watch::Receiver<SyncStatus> {
@@ -874,6 +885,16 @@ impl<T: Transport> Core<T> {
             Cmd::Attach(ns, reply) => {
                 let r = self.attach(ns, tx).await;
                 let _ = reply.send(r);
+            }
+            Cmd::Detach(id, reply) => {
+                if let Some(i) = self.nbs.iter().position(|n| n.id == id) {
+                    let mut nb = self.nbs.remove(i);
+                    if let Err(e) = nb.persist().await {
+                        folio_log::warn("sync: could not write the cursor of a notebook being closed", &[("error", folio_log::err(&e))]);
+                    }
+                    self.publish();
+                }
+                let _ = reply.send(());
             }
             Cmd::Nudge => {}
             Cmd::SetOnline(o) => self.online = o,
