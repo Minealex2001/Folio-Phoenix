@@ -261,6 +261,10 @@ La app abrirá la web desde «Mejorar plan». Prevé `/{idioma}/folio/planes`, y
   `/{idioma}/folio/activar`, entra con la cuenta que compró la licencia, escribe el código, ve qué servidor lo pide y lo aprueba.
 - La página tiene que enseñar los datos del servidor **antes** de aprobar y avisar de que solo se apruebe si la persona acaba
   de instalarlo. No aceptes el código directamente desde la dirección sin esa confirmación.
+- **Una licencia vale para un solo servidor.** Si ya está activada en otro, aprobarla devuelve `already_activated`: di «Esta licencia
+  ya está activada» y que hay que moverla desde el panel del servidor antiguo. Pedir el cambio cuando el antiguo se ha roto se hará
+  desde «Licencias»; su ruta está por definir.
+- Si se devuelve el pago, ese servidor se bloquea.
 - Particulares y familias se lo alojan gratis, sin licencia, con 6 cuentas como máximo.
 
 ## 7. Descargas y actualizaciones **[EXISTE HOY]**

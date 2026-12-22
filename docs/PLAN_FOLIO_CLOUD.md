@@ -950,12 +950,23 @@ Minealex Games vuelve a tener cuentas, propuesta: que entre con la de Folio, y n
     2. al **pasar a una versión mayor** (de la 1.x a la 2.0): el panel avisa al administrador de que actualizar cuesta un
        dinero, paga y se vuelve a activar;
     3. al **ampliar de banda** (de 10 a 50 editores, por ejemplo): paga y se vuelve a comprobar.
+  - **Una licencia, un solo servidor (dueño, 2026-12-22):**
+    - Si ya está activada en otra máquina, la segunda no se activa y dice «Esta licencia ya está activada».
+    - Se puede **migrar**: el servidor antiguo suelta la licencia, deja de funcionar y entonces se activa el nuevo.
+    - Si se devuelve el cobro, **ese servidor se bloquea**.
+  - **[decide el dueño]** Para enterarse de una devolución, el servidor tiene que preguntar a Folio, y eso choca con los tres
+    momentos de arriba. Propuesta: pregunta solo durante los primeros meses, mientras el cobro aún se puede devolver; después la
+    licencia queda fija para siempre y no vuelve a preguntar. Si en esos meses pasa demasiado tiempo sin poder preguntar, avisa y
+    acaba bloqueándose; si no, bastaría con cortarle internet. La alternativa es preguntar siempre.
+  - Propuesta para lo demás:
+    - Bloqueado quiere decir que no sincroniza. No borra nada, el panel dice por qué y deja sacar una copia, y las libretas de cada
+      equipo siguen funcionando. Al pagar otra vez, vuelve.
+    - Si la máquina antigua se ha roto y no puede soltar la licencia, se pide desde la cuenta que la compró y la aprueba el dueño en
+      su panel. La antigua se bloquea en cuanto vuelva a preguntar.
+    - Una copia del servidor restaurada en otra máquina cuenta como otra máquina: hay que migrar.
   - Cómo se haría (propuesta):
     - Si alguien pone la imagen de la 2.0 con una licencia de la 1.x, el servidor lo dice y **no toca los datos** antes de que
       se pague, para que pueda volver a la 1.x sin perder nada.
-    - Cambiar de máquina o reinstalar: se vuelve a iniciar sesión y la activación pasa a la instalación nueva. Restaurar una
-      copia del servidor conserva la licencia.
-    - Tras una devolución no se puede desactivar a distancia; lo cubre el texto de la licencia.
     - El servidor enseña una dirección y un código corto; el administrador entra en la web de Folio y lo confirma allí, como en
       RFC 8628. El servidor de la empresa nunca ve la contraseña ni las claves de esa cuenta.
     - Folio devuelve una **licencia firmada** con una clave del dueño: banda, versión mayor e identificador de esa instalación.
