@@ -291,7 +291,8 @@ El modo `mock` no debe poder activarse en producción. Variables previstas: `FOL
 | Proveedor de pago: Stripe (el IVA lo lleva el dueño) o un vendedor legal como Paddle o Lemon Squeezy (lo llevan ellos) | Dueño, con su gestoría |
 | Planes y precios definitivos; precio de las licencias de 50 editores e ilimitada | Dueño |
 | Condiciones de uso, privacidad, reembolsos y desistimiento | Dueño |
-| Construir las secciones 4, 5 y 6 en `folio-cloud` | Proyecto Folio |
+| Fase C3d (beta cerrada): sección 4 y `GET /web/v1/account` | Proyecto Folio |
+| Fase C9 (pagos): el resto de la sección 5 y la sección 6 | Proyecto Folio |
 
 **Este contrato puede cambiar al construirlo.** Cuando esté hecho, este documento se actualizará, se quitará
 **[POR HACER]** y será la referencia.
