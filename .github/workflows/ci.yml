@@ -362,6 +362,8 @@ jobs:
       - run: docker build -f deploy/docker/Dockerfile -t folio-cloud .
       - run: tools/ci/cloud-image.sh folio-cloud
       - run: tools/ci/cloud-own.sh folio-cloud
+      - run: docker build --target public -f deploy/docker/Dockerfile -t folio-cloud:publico .
+      - run: tools/ci/cloud-own.sh folio-cloud:publico public
 
   # What the web version stands on (crates/web-check), in Chromium.
   web:

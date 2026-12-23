@@ -197,14 +197,15 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   El dueño lo pondrá en su NAS (UGREEN DXP2800 GT, x86-64): `tools/windows/cloud-image.ps1` hace la imagen en su PC y deja el `.tar` con su `compose.yml`. El panel, con
   un nombre solo para la red de casa (`FOLIO_PANEL_DOMAIN`) o
   `tools/windows/cloud-panel.ps1` (túnel SSH). Puertos propios (dueño, 2026-12-23: «que no sean comunes, como Minecraft»): 23650 Folio, 23651 panel,
-  23652 panel de pruebas, 23653/23654 Caddy; el router lleva a esos dos su 80 y su 443, que el certificado necesita.
+  23652 panel de pruebas, 23653/23654 Caddy (forma con opciones: el router lleva a esos dos su 80 y su 443). Con `home` y `public`, solo el 443 del router al 23650.
   **Servidor propio «plug and play»** (dueño, 2026-12-23; antes que la web): un contenedor sin nada que rellenar, asistente en el navegador y Ajustes en el panel.
   Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`). Hecho (2026-12-23): `folio-cloud home` (`crates/cloud-server/src/home/`, contrato en
   `docs/FOLIO_CLOUD_PROPIO.md`, `deploy/propio/`), con contraseña y HTTPS con huella (`cloud-proto/src/pin.rs`, `sync/src/pinned.rs`). El público
   sigue con `deploy/docker/` y sus opciones. La imagen de ghcr.io sale de `cloud-image.yml`, que solo publica desde `master`. Sin probar en un NAS.
   **Instalar sin comandos** (dueño, 2026-12-23, tajante: «tiene que ser lo más fácil posible»): el usuario solo pega el compose; nada de `.env`, permisos,
   secretos ni SSH. Todo lo demás, en el navegador. El servidor público tiene sus ajustes en el panel (`/api/settings`, kv `rules`; los planes siguen mandando
-  en el espacio por persona). Maqueta de instalar y conectar, sin aprobar: `crates/ui/mockup/instalar/`. La web irá en `app.folio.com.es` y se podrá usar sin
+  en el espacio por persona). Maqueta de instalar y conectar, aprobada: `crates/ui/mockup/instalar/`. Hecho (2026-12-23): Folio busca el servidor en la red o basta
+  con la IP (`folio_sync::find`), y el servidor público usa el mismo asistente y contraseña desde casa (`folio-cloud public`, imagen `--target public`). La web irá en `app.folio.com.es` y se podrá usar sin
   cuenta: entonces todo vive en el navegador y se pierde al borrar sus datos (con aviso).
   Entrar en la web con Folio (2026-12-23): `crates/cloud-server/src/oauth/`, solo el servidor (la web es otro repositorio). Una ruta
   para la web lleva `Access::Website`; un token suyo no abre nada más. Beta cerrada en `api.folio.com.es`; pruebas en `cloud-dev`.

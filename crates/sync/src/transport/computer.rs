@@ -36,6 +36,41 @@ pub(crate) async fn probe(base: &str) -> Result<(u16, Vec<u8>)> {
     .context("HTTP task")?
 }
 
+/// `GET /status` of whoever is at `host:port`: the fingerprint of its key, the HTTP status and the body. `None`: there
+/// is somebody, and it does not speak TLS.
+#[allow(clippy::type_complexity)]
+pub(crate) async fn peek(at: &str) -> Result<Option<(String, u16, Vec<u8>)>> {
+    let at = at.to_string();
+    tokio::task::spawn_blocking(move || {
+        let seen = Arc::new(Mutex::new(None));
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .proxy(None)
+            .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")))
+            .timeout_connect(Some(std::time::Duration::from_secs(4)))
+            .timeout_global(Some(PROBE))
+            .build();
+        let r = crate::pinned::agent_for_anyone(config, provider(), seen.clone())?.get(&format!("https://{at}/status")).call();
+        let print = seen.lock().unwrap_or_else(|e| e.into_inner()).take();
+        match (r, print) {
+            (Ok(r), Some(p)) => {
+                let status = r.status().as_u16();
+                Ok(Some((p, status, r.into_body().into_with_config().limit(64 * 1024).read_to_vec().unwrap_or_default())))
+            }
+            (Ok(_), None) => Ok(None),
+            (Err(e), _) => {
+                folio_log::info("sync: no server there", &[("error", folio_log::err(&anyhow::anyhow!("{e}")))]);
+                // It took the call and then did not speak TLS.
+                let open = std::net::ToSocketAddrs::to_socket_addrs(&at).ok().and_then(|mut a| a.next()).is_some_and(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_secs(2)).is_ok());
+                if open { Ok(None) } else { Err(crate::find::FindError::Nobody.into()) }
+            }
+        }
+    })
+    .await
+    .context("HTTP task")?
+}
+
 #[derive(Clone)]
 pub(super) struct Net {
     /// Without the fingerprint.

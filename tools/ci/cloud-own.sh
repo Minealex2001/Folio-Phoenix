@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# A server of one's own, tried whole: `tools/ci/cloud-own.sh [<image>]`, with the image already built and Docker at
+# A server of one's own, tried whole: `tools/ci/cloud-own.sh [<image>]`, and Folio's, which is the same with another
+# word: `tools/ci/cloud-own.sh <image> public`. With the image already built and Docker at
 # hand. It starts deploy/propio/compose.yml as it is, with free ports and folders of its own, and removes all it made.
 set -euo pipefail
 # With `pipefail`, `grep -q` would end the pipe before the other side is done, and that is a failure: no -q here.
 
-image="${1:-folio-cloud}"
+image="${1:-folio-cloud}" edition="${2:-home}"
+case "$edition" in home) kind=own ;; public) kind=folio ;; *) echo "home or public"; exit 2 ;; esac
 here=$(cd "$(dirname "$0")/../.." && pwd)
 dir=$(mktemp -d)
-export COMPOSE_PROJECT_NAME="folio-own-test-$$"
+export COMPOSE_PROJECT_NAME="folio-$edition-test-$$"
 api="${FOLIO_TEST_API_PORT:-18787}" panel="${FOLIO_TEST_PANEL_PORT:-18788}"
 cp "$here/deploy/propio/compose.yml" "$dir/"
 cd "$dir"
@@ -30,7 +32,7 @@ jar=$dir/jar
 call() { curl -fsS --noproxy '*' --retry 10 --retry-delay 1 --retry-all-errors -b "$jar" -c "$jar" -H "Origin: http://127.0.0.1:$panel" -H 'Content-Type: application/json' -X "$1" "http://127.0.0.1:$panel$2" ${3:+-d "$3"}; }
 
 echo "- nothing to fill in: the panel asks for a password"
-call GET /api/state | grep '"edition":"own"' > /dev/null
+call GET /api/state | grep '"edition":"'"$kind"'"' > /dev/null
 curl -fsS --noproxy '*' "http://127.0.0.1:$panel/" | grep '<html' > /dev/null
 pw=$(head -c 12 /dev/urandom | base64 | tr -d '/+=')
 call POST /api/own/password "{\"password\":\"$pw\"}" > /dev/null

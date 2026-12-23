@@ -497,6 +497,8 @@ En Linux no hay `x.ps1`: se usa `cargo` directamente, con `CARGO_PROFILE_DEV_DEB
 cargo run -p folio-cloud -- home --data-dir <carpeta> --backup-dir <otra> --listen 127.0.0.1:23650 --admin-listen 127.0.0.1:23651
 ```
 
+Con `public` en vez de `home`, el servidor público de Folio (planes y personas sin límite), en otra carpeta.
+
 El panel, en `http://127.0.0.1:23651`. Pruebas: `cargo test -p folio-cloud --test home` y, con la imagen hecha, `tools/ci/cloud-own.sh`.
 
 **El certificado, sin internet:** con [Pebble](https://github.com/letsencrypt/pebble) (`-dnsserver` a su `pebble-challtestsrv` con todo a `127.0.0.1`),

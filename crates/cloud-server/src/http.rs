@@ -393,6 +393,7 @@ async fn status(State(app): State<Arc<App>>) -> Response {
         proto_minor: wire::PROTO_MINOR,
         dev: app.cfg.dev,
         passkeys: app.passkeys.is_some(),
+        name: app.home.as_ref().filter(|_| app.is_own()).map(|h| h.settings().name),
         connections: app.connections(),
         rss_bytes: memory_stats::memory_stats().map(|m| m.physical_mem as u64),
     })

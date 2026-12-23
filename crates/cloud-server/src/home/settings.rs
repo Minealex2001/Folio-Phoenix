@@ -13,6 +13,8 @@ const KEY: &str = "home";
 const RULES: &str = "rules";
 /// What only a server of one's own chooses here.
 const NOT_RULES: &[&str] = &["name", "way", "domain", "per_person", "history_days", "books", "lang"];
+/// What the plans say on Folio's server.
+const OF_PLANS: &[&str] = &["per_person", "history_days", "books"];
 /// History that is kept for good: the longest a plan allows.
 const ALWAYS_DAYS: u32 = 3650;
 
@@ -159,9 +161,9 @@ impl Default for Settings {
     }
 }
 
-/// Is this change one that Folio's own server takes?
-pub fn is_rule(field: &str) -> bool {
-    !NOT_RULES.contains(&field)
+/// Is this change one that this server takes?
+pub(crate) fn is_rule(app: &crate::App, field: &str) -> bool {
+    app.is_own() || !(if app.home.is_some() { OF_PLANS } else { NOT_RULES }).contains(&field)
 }
 
 /// A name people can write: letters, digits and hyphens between dots.
@@ -311,16 +313,24 @@ impl Db {
         Ok(())
     }
 
-    pub fn home(&self) -> Result<Settings> {
-        Ok(self.setting(KEY)?.map(|s| serde_json::from_str(&s)).transpose()?.unwrap_or_default())
+    pub fn home(&self, cfg: &crate::Config) -> Result<Settings> {
+        match self.setting(KEY)? {
+            Some(s) => Ok(serde_json::from_str(&s)?),
+            // One that was started with options until now keeps what its panel chose.
+            None if cfg.folio && self.setting(RULES)?.is_some() => Ok(Settings { ready: false, ..self.rules(cfg)? }),
+            None if cfg.folio => Ok(Settings { log_days: 365, ..Default::default() }),
+            None => Ok(Settings::default()),
+        }
     }
 
-    /// Keep the settings, which rule from now on.
-    pub fn set_home(&mut self, s: &Settings) -> Result<()> {
+    /// Keep the settings, which rule from now on. `folio`: the plans are not theirs.
+    pub fn set_home(&mut self, s: &Settings, folio: bool) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?1, ?2)", [KEY, &serde_json::to_string(s)?])?;
         tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('backup_keep', ?1)", [s.backup.keep.to_string()])?;
-        tx.execute("UPDATE plans SET published = ?1, draft = NULL WHERE id = ?2", [&serde_json::to_string(&s.plan())?, FREE])?;
+        if !folio {
+            tx.execute("UPDATE plans SET published = ?1, draft = NULL WHERE id = ?2", [&serde_json::to_string(&s.plan())?, FREE])?;
+        }
         tx.commit()?;
         self.policy = s.into();
         Ok(())

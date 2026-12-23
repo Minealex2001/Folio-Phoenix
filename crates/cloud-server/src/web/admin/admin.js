@@ -59,6 +59,10 @@ const MIN = 6e4, DAY = 864e5, KB = 1e3, MB = 1e6, GB = 1e9, REFRESH = 30000, INV
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
 // The edition somebody hosts at home has its own screens, in own.js (docs/FOLIO_CLOUD_PROPIO.md).
 const own = () => S.me?.edition === 'own';
+// A panel opened with a password and not with a passkey, and the first run of its server.
+const pw = () => S.me?.password !== undefined;
+const firstRun = () => pw() && !(S.me.password && S.me.signed_in && S.me.ready);
+const setKey = () => pw() ? 'own' : 'settings';
 
 const S = {
   me: null, boot: '', route: '', arg: '', lang: '', theme: '', after: '',
@@ -131,7 +135,7 @@ async function api(method, path, body, signal) {
 }
 const SAID = {offline: 'err.offline', wait: 'err.wait', gone: 'err.gone', conflict: 'err.conflict', bad: 'err.bad', origin: 'err.origin', confirm: 'err.confirm',
   cancelled: 'err.confirm', refused: 'login.refused', unsupported: 'err.unsupported', wrong_code: 'first.wrong', code_gone: 'first.gone', no_admin: 'first.no_admin', exists: 'make.exists', shared: 'err.shared', signed_out: 'err.signed_out'};
-const said = e => t(own() && e.code === 'refused' ? 'own.wrong_password' : SAID[e.code] || 'err.internal');
+const said = e => t(pw() && e.code === 'refused' ? 'own.wrong_password' : SAID[e.code] || 'err.internal');
 
 const PATHS = {own: '/own', settings: '/settings', codes: '/own/codes', restorable: '/own/restorable', overview: '/overview', invites: '/invites', accounts: '/accounts', plans: '/plans', server: '/server'};
 const pathOf = k => PATHS[k] || (k.startsWith('account/') ? '/accounts/' + encodeURIComponent(k.slice(8)) : '/log?kind=' + k.slice(4));
@@ -151,7 +155,7 @@ async function load(k) {
   render(first && needs()[0] === k ? 'fresh' : '');
 }
 const drop = (...ks) => ks.forEach(k => { if (S.d[k]) S.d[k].seq++; });
-const needs = () => own() ? OWN.needs() : ({home: ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], plans: ['plans', 'overview'], plan: ['plans', 'overview'], server: S.arg ? ['settings', 'server', 'overview'] : ['server', 'overview', 'settings'], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
+const needs = () => own() || S.route === 'setup' ? OWN.needs() : ({home: pw() ? ['overview', 'own'] : ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], plans: ['plans', 'overview'], plan: ['plans', 'overview'], server: S.arg ? [setKey(), 'server', 'overview'] : ['server', 'overview', setKey()], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
 const reload = () => Promise.all(needs().map(load));
 const inNet = () => S.me?.signed_in;
 
@@ -169,7 +173,7 @@ function watchCopy(k, v) {
   if (!S.copying) return;
   S.copying = false;
   for (const x of ['server', 'overview']) if (x !== k && data(x)) { data(x).backup.running = false; load(x); }
-  load(own() ? 'own' : 'settings');
+  load(setKey());
   v.backup.failed ? toast(t('srv.not_done'), {bad: 1}) : toast(t('srv.done'));
 }
 let asking = false;
@@ -217,7 +221,7 @@ async function prove(route, signal) {
   const c = await webauthn('get', options, signal);
   await send('POST', route + '/finish', {challenge, credential: encode(c)});
 }
-const confirmMe = signal => own() ? OWN.confirm(signal) : prove('/confirm', signal);
+const confirmMe = signal => pw() ? OWN.confirm(signal) : prove('/confirm', signal);
 function keyName(c) { // what to call it in the list
   const via = c.response.getTransports?.() ?? [], ua = navigator.userAgent;
   if (via.includes('hybrid') && !via.includes('internal')) return t('keys.phone');
@@ -246,7 +250,7 @@ const guard = (k, n, f) => data(k) ? f(data(k)) : S.d[k]?.st === 'error' ? faile
 const select = (label, a, id, al, c = '') => `<button type="button" class="select ${c}" id="${id}" data-act="${a}" aria-haspopup="menu" aria-expanded="false"${al ? ` aria-label="${esc(al)}"` : ''}>${esc(label)}${ic('chevron-down', 14)}</button>`;
 const inviteBtn = () => btn(t('invite.do'), 'invite', {v: 'pri', icon: 'user-plus'});
 const copyBtn = () => btn(t(running() ? 'srv.going' : 'srv.go'), 'backup', {busy: running() || S.busy.has('backup')});
-const mailBtn = () => btn(t(S.busy.has('mail') ? 'srv.mail_going' : 'srv.mail_go'), 'mail', {busy: S.busy.has('mail')});
+const mailBtn = () => pw() ? link(t('own.test_go'), '#/server/mail') : btn(t(S.busy.has('mail') ? 'srv.mail_going' : 'srv.mail_go'), 'mail', {busy: S.busy.has('mail')});
 const errLine = (m, id = '') => `<div class="err" role="alert"${id ? ` id="${id}"` : ''}>${ic('circle-alert', 14)}<span>${esc(m)}</span></div>`;
 const gerr = () => S.gateErr ? errLine(S.gateErr) : '';
 const gate = (h, p, inner) => `<div class="gate-in"><div class="hd">${ic('leaf', 34)}<h1 tabindex="-1">${esc(h)}</h1><p>${esc(p)}</p></div>${inner}</div>`;
@@ -268,7 +272,7 @@ function backupCallout(b) {
 
 const V = {
   boot: () => S.boot === 'home' ? `<div class="gate-in">${empty('house', t('own.home_only'))}</div>` : S.boot === 'error' ? `<div class="gate-in">${failed()}</div>` : `<div role="status">${ic('loader-circle', 24, 'spin')}<span class="sr">${T('state.loading')}</span></div>`,
-  login: () => own() ? OWN.login() : gate('Folio Cloud', t('login.sub'), `${btn(t(S.busy.has('gate') ? 'login.busy' : 'login.go'), 'enter', {v: 'pri lg', icon: 'key-round', busy: S.busy.has('gate')})}${gerr()}<button type="button" class="link" data-act="lost">${T('login.lost')}</button>`),
+  login: () => pw() ? OWN.login() : gate('Folio Cloud', t('login.sub'), `${btn(t(S.busy.has('gate') ? 'login.busy' : 'login.go'), 'enter', {v: 'pri lg', icon: 'key-round', busy: S.busy.has('gate')})}${gerr()}<button type="button" class="link" data-act="lost">${T('login.lost')}</button>`),
   first: () => S.step === 'code'
     ? gate(t('first.title'), t('first.text'), `<label class="field code ${S.gateErr ? 'bad' : ''}"><span class="sr">${T('first.field')}</span><input id="fc" maxlength="9" placeholder="····-····" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"></label>${gerr()}${btn(t(S.busy.has('gate') ? 'first.busy' : 'first.go'), 'code', {v: 'pri lg', id: 'fcGo', dis: S.code.length < 8, busy: S.busy.has('gate')})}<button type="button" class="link" data-act="again">${T('first.again')}</button>${S.me.has_admin ? `<a class="link" href="#/login">${T('first.have')}</a>` : ''}`)
     : gate(t('make.title'), t('make.text', {email: S.setup.email}), `${btn(t(S.busy.has('gate') ? 'make.busy' : 'make.go'), 'register', {v: 'pri lg', icon: 'key-round', busy: S.busy.has('gate')})}${gerr()}`),
@@ -284,12 +288,14 @@ const V = {
       <div class="sub"><span>${T('home.checked', {ago: ago(o.checked)})}</span><button type="button" class="ib" data-act="check" aria-label="${T('home.check')}" title="${T('home.check')}">${ic('refresh-cw', 14, S.busy.has('check') ? 'spin' : '')}</button></div></div>${inviteBtn()}</header>`
       + (has('disk') ? callout('warn', 'hard-drive', t('home.disk_title'), t('home.disk_text'), link(t('home.disk_see'), '#/server'), 'b-disk') : '')
       + (has('backup') ? backupCallout(b) : '')
+      + OWN.keyWarn()
       + (has('mail') ? callout('warn', 'mail', t('home.mail_title'), t('home.mail_text'), link(t('inv.mail_see'), '#/server/mail'), 'b-mail') : '')
       + sec(t('nav.server'), grp([
         row(t('home.disk'), '', val(t('size.of', {a: size(o.disk.used), b: size(o.disk.total)})), {href: '#/server', icon: 'hard-drive', cls: bad('disk'), belowH: bar(o.disk.used / o.disk.total, has('disk') ? 'warn' : '')}),
         row(t('home.backup'), '', val(copy), {href: '#/server', icon: 'download', cls: bad('backup')}),
         row(t('home.mail'), '', val(t(has('mail') ? 'home.mail_bad' : o.mail.ok == null ? 'home.mail_unknown' : 'home.mail_ok')), {href: '#/server', icon: 'mail', cls: bad('mail')}),
-        row(t('home.version'), '', val(o.version), {href: '#/server', icon: 'server'})]))
+        row(t('home.version'), '', val(o.version), {href: '#/server', icon: 'server'}),
+        ...(pw() ? [row(t('own.set.net'), '', val(data('own')?.address.url || ''), {href: '#/server/net', icon: 'globe'})] : [])]))
       + sec(t('home.people'), grp([
         row(t('home.connected'), '', val(num(o.connected)), {href: '#/accounts', icon: 'activity'}),
         row(t('nav.accounts'), details, val(num(o.accounts)), {href: '#/accounts', icon: 'users'}),
@@ -514,7 +520,7 @@ function render(how = '') {
   if (how === 'enter') { for (const k in segPos) delete segPos[k]; v.innerHTML = V[screen](); } else morph(v, V[screen]());
   if (how) v.className = how;
   widths(v); placeSegs(); renderNav();
-  if (own() || (S.route === 'server' && S.arg)) OWN.after(how);
+  if (pw() || (S.route === 'server' && S.arg)) OWN.after(how);
   const q = $('#q'); if (q && q.value !== S.q) q.value = S.q;
   if (menu?.at.isConnected) { menu.at.classList.add('open'); menu.at.setAttribute('aria-expanded', 'true'); } else closeMenu();
   if (mine && !v.contains(document.activeElement) && !$('#layers .backdrop:not(.leaving)')) ((sel && $(sel, v)) || $('h1', v))?.focus({preventScroll: true});
@@ -525,7 +531,7 @@ function renderNav() {
   morph(el, '<span class="nav-pill"></span>' + (own() ? OWN.nav : NAV).map(([k, i]) => `<a class="navi ${k === (own() ? OWN.navOn() : cur) ? 'on' : ''}" href="#/${k}" data-row="${k}"${k === (own() ? OWN.navOn() : cur) ? ' aria-current="page"' : ''} aria-label="${T('nav.' + k)}">${ic(i)}<span class="t">${T('nav.' + k)}</span>${k === 'server' && look ? `<span class="dot" title="${T('nav.look')}"></span>` : ''}</a>`).join(''));
   const mail = S.me?.email || '', me = $('#me'); me.setAttribute('aria-label', mail);
   morph(me, `<span class="avatar">${esc(([...mail][0] || '').toUpperCase())}</span><span>${esc(mail)}</span>${ic('chevron-up', 14)}`);
-  if (own()) OWN.who(me);
+  if (pw()) OWN.who(me);
   const on = $('.navi.on', el), p = $('.nav-pill', el);
   if (on?.offsetWidth) { const first = !p.style.width; if (first) p.style.transition = 'none'; p.style.width = on.offsetWidth + 'px'; p.style.height = on.offsetHeight + 'px'; p.style.transform = `translate(${on.offsetLeft}px,${on.offsetTop}px)`; if (first) { p.offsetWidth; p.style.transition = ''; } }
 }
@@ -533,7 +539,7 @@ const go = r => { location.hash = '#/' + r; };
 function route(err = '') {
   closeMenu(); $$('.backdrop').forEach(b => b._close?.(null));
   if (!S.me || S.restarting) return render('enter');
-  if (own()) return OWN.route(err);
+  if (own() || firstRun() || (pw() && /^#\/setup\/(address|mail)$/.test(location.hash))) return OWN.route(err);
   const [r, a] = location.hash.replace(/^#\//, '').split('/');
   let to = [...NAV.map(n => n[0]), 'account', 'plan', 'login', 'first'].includes(r) ? r : 'home';
   const out = to === 'login' || to === 'first';
@@ -602,7 +608,7 @@ function working(d, close, signal, work) {
 // o.key: an action that cannot be undone; it asks for the passkey first.
 // The own edition asks for the password only when the server does (api()).
 const ask = o => layer(`${head(o.icon, o.title, o.text, o.dang)}${o.bodyH || ''}<div class="dlg-actions"><button type="button" class="btn" data-x>${T('do.cancel')}</button><button type="button" class="btn ${o.dang ? 'dan' : 'pri'}" id="ok">${o.key ? ic('key-round') : ''}<span>${esc(o.ok)}</span></button></div>`,
-  (d, close, signal) => { $('#ok', d).onclick = working(d, close, signal, async () => { if (o.key && !own()) await confirmMe(signal); if (signal.aborted) return; await o.run(signal); }); });
+  (d, close, signal) => { $('#ok', d).onclick = working(d, close, signal, async () => { if (o.key && !pw()) await confirmMe(signal); if (signal.aborted) return; await o.run(signal); }); });
 
 let menu = null;
 function closeMenu(back) { if (!menu) return; const m = menu; menu = null; m.el.classList.add('leaving'); m.at.classList.remove('open'); m.at.setAttribute('aria-expanded', 'false'); setTimeout(() => m.el.remove(), 160); if (back) m.at.focus(); }
@@ -789,7 +795,7 @@ const ACT = {
   seen: k => run('seen' + k, async () => { await api('POST', `/errors/${encodeURIComponent(k)}/seen`); await fold(k); if (S.openErr === k) S.openErr = ''; await reload(); }),
   more: () => run('more', async () => { const k = needs()[0], e = S.d[k], r = await api('GET', pathOf(k) + '&before=' + encodeURIComponent(e.v.entries.at(-1).id)); e.v = {entries: [...e.v.entries, ...r.entries], more: r.more}; }),
 
-  me(_, b) { showMenu(b, [...(own() ? [] : [{head: S.me.email}, {k: 'keys', icon: 'key-round', t: t('me.passkeys')}]), {k: 'dark', icon: 'moon', t: t('me.dark'), on: S.theme === 'dark'}, {k: 'light', icon: 'sun', t: t('me.light'), on: S.theme === 'light'}, '-',
+  me(_, b) { showMenu(b, [...(pw() ? [] : [{head: S.me.email}, {k: 'keys', icon: 'key-round', t: t('me.passkeys')}]), {k: 'dark', icon: 'moon', t: t('me.dark'), on: S.theme === 'dark'}, {k: 'light', icon: 'sun', t: t('me.light'), on: S.theme === 'light'}, '-',
     {head: t('me.language')}, {k: 'es', t: T_ES['lang.name'], on: S.lang === 'es'}, {k: 'en', t: T_EN['lang.name'], on: S.lang === 'en'}, '-', {k: 'out', icon: 'log-out', t: t('me.out')}], i => {
     if (i.k === 'keys') return keysDlg();
     if (i.k === 'out') return run('out', async () => { await send('POST', '/logout'); signedOut(true); S.after = ''; });

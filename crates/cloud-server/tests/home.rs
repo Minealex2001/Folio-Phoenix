@@ -38,8 +38,12 @@ fn agent() -> ureq::Agent {
 
 impl Home {
     fn start(data: &Path, backups: &Path) -> Home {
+        Home::start_as("home", data, backups)
+    }
+
+    fn start_as(edition: &str, data: &Path, backups: &Path) -> Home {
         let mut child = Command::new(env!("CARGO_BIN_EXE_folio-cloud"))
-            .args(["home", "--listen", "127.0.0.1:0", "--admin-listen", "127.0.0.1:0", "--data-dir"])
+            .args([edition, "--listen", "127.0.0.1:0", "--admin-listen", "127.0.0.1:0", "--data-dir"])
             .arg(data)
             .arg("--backup-dir")
             .arg(backups)
@@ -343,4 +347,67 @@ fn a_forgotten_password_is_changed_with_the_code_of_the_log() {
     h.no("POST", "/api/own/forgot/finish", json!({ "code": code, "password": old }), "code_gone");
     h.no("POST", "/api/own/login", json!({ "password": old }), "refused");
     h.ok("POST", "/api/own/login", json!({ "password": new }));
+}
+
+#[test]
+fn folio_finds_it_and_shows_the_code_of_its_panel() {
+    use folio_sync::{AccountError, find};
+    let (data, copies) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut h = Home::start(data.path(), copies.path());
+    h.ok("POST", "/api/own/password", json!({ "password": new_password() }));
+    let a = h.ok("GET", "/api/own", Value::Null)["address"].clone();
+    let print = a["fingerprint"].as_str().unwrap().to_string();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let look = |t: &str| rt.block_on(find::look(t));
+
+    // Just the address: Folio shows the code, to be compared.
+    let f = look(&h.folio).unwrap();
+    assert_eq!((f.confirm.as_deref(), f.address.as_str(), f.name.as_deref()), (Some(&*print), &*h.folio, Some("Folio")));
+    assert_eq!(f.base, format!("https://{}#{print}", h.folio));
+    // What it keeps is what the rest of Folio connects with.
+    assert_eq!(rt.block_on(folio_sync::manage::probe_server(&f.base)).unwrap(), f.info);
+    // The whole address of the panel already says it.
+    assert_eq!(look(a["connect"].as_str().unwrap()).unwrap().confirm, None);
+    // Another one's code is not taken.
+    let other = if print.starts_with('A') { print.replacen('A', "B", 1) } else { format!("A{}", &print[1..]) };
+    let e = look(&format!("{}#{other}", h.folio)).unwrap_err();
+    assert!(matches!(e.downcast_ref(), Some(AccountError::Unproven)), "{e:#}");
+    // Something that is not Folio.
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = l.local_addr().unwrap().to_string();
+    std::thread::spawn(move || l.incoming().flatten().for_each(|mut c| drop(std::io::Write::write_all(&mut c, b"hello\r\n"))));
+    assert_eq!(look(&at).unwrap_err().downcast_ref(), Some(&find::FindError::Other));
+}
+
+#[test]
+fn folios_own_server_is_set_up_the_same_way_and_keeps_its_plans() {
+    let (data, copies) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    {
+        let mut h = Home::start_as("public", data.path(), copies.path());
+        let st = h.ok("GET", "/api/state", Value::Null);
+        assert_eq!([&st["edition"], &st["password"], &st["ready"]], [&json!("folio"), &json!(false), &json!(false)]);
+        assert_eq!(h.call("GET", "/api/plans", Value::Null).0, 401);
+        h.ok("POST", "/api/own/password", json!({ "password": new_password() }));
+        let plans = h.ok("GET", "/api/plans", Value::Null);
+        // Passkeys need a name with a certificate: here a password opens it.
+        assert_eq!(h.call("POST", "/api/login/start", json!({})).0, 404);
+        assert_eq!(h.call("GET", "/api/settings", Value::Null).0, 404);
+        let v = h.ok("GET", "/api/own", Value::Null);
+        assert!(v["seats"].is_null() && v["settings"]["per_person"].is_null() && v["settings"]["way"] == "home", "{v}");
+        h.no("PUT", "/api/own", json!({ "per_person": 1_000_000_000 }), "bad");
+        h.ok("PUT", "/api/own", json!({ "space_max": 2_000_000_000u64, "name": "Folio" }));
+        h.ok("POST", "/api/own/finish", json!({}));
+        assert_eq!(h.ok("GET", "/api/plans", Value::Null), plans, "its plans are not the wizard's");
+        // More people than a server of one's own has room for.
+        let many: Vec<String> = (0..9).map(|i| format!("p{i}@example.org")).collect();
+        assert_eq!(h.ok("POST", "/api/invites", json!({ "emails": many, "quiet": true }))["added"], 9);
+        // Publishing asks for the password again, and so does the mail, which carries the codes.
+        h.no("POST", "/api/plans/publish", json!({}), "confirm");
+        h.no("PUT", "/api/own", json!({ "mail": { "from": "a@example.org" } }), "confirm");
+        assert!(h.ok("GET", "/api/overview", Value::Null)["problems"].as_array().unwrap().contains(&json!("mail")));
+        assert!(!h.ok("GET", "/api/own", Value::Null)["key_saved"].as_bool().unwrap());
+    }
+    // Started as one's own, it would write over the plans: it does not start.
+    let out = Command::new(env!("CARGO_BIN_EXE_folio-cloud")).args(["home", "--listen", "127.0.0.1:0", "--admin-listen", "127.0.0.1:0", "--data-dir"]).arg(data.path()).arg("--backup-dir").arg(copies.path()).output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("other kind of server"));
 }

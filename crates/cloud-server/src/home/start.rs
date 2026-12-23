@@ -15,6 +15,10 @@ pub(super) const WAITING: &str = "restored";
 pub(super) const WHOLE: &str = "whole";
 pub(super) const DB_FILE: &str = "folio-cloud.db";
 pub(super) const KEY_FILE: &str = "server-setup.key";
+const EDITION: &str = "home_edition";
+/// Folio's server and the domain its passkeys are of, which its web shares. Changing it would lose every passkey.
+const FOLIO: &str = "api.folio.com.es";
+const FOLIO_PASSKEYS: &str = "folio.com.es";
 /// Without a limit: more than any disk, and still a number the page can write.
 const NO_LIMIT: u64 = (1 << 53) - 1;
 
@@ -102,13 +106,24 @@ pub(crate) fn configure(cfg: &mut Config) -> Result<Settings> {
     std::fs::create_dir_all(&cfg.data_dir).with_context(|| format!("creating {}", cfg.data_dir.display()))?;
     finish_restore(&cfg.data_dir)?;
     let mut db = Db::open(&cfg.data_dir.join(DB_FILE))?;
-    let s = db.home()?;
-    db.set_home(&s)?;
-    cfg.quota_bytes = NO_LIMIT;
+    // Started as the other edition, one's own would write over Folio's plans.
+    let edition = if cfg.folio { "folio" } else { "own" };
+    match db.setting(EDITION)? {
+        Some(e) => anyhow::ensure!(e == edition, "this folder is of the other kind of server ({e})"),
+        None => db.set_setting(EDITION, edition)?,
+    }
+    let s = db.home(cfg)?;
+    db.set_home(&s, cfg.folio)?;
+    if !cfg.folio {
+        cfg.quota_bytes = NO_LIMIT;
+    }
     (cfg.public_url, cfg.rp_id) = (None, None);
     cfg.trusted_proxies = Default::default();
     if s.way != Way::Home {
         cfg.public_url = Some(format!("https://{}", s.domain));
+    }
+    if cfg.folio && s.domain == FOLIO {
+        cfg.rp_id = Some(FOLIO_PASSKEYS.into());
     }
     if s.way == Way::Proxy {
         cfg.trusted_proxies = crate::proxy::Trusted::parse("private")?;

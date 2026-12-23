@@ -23,6 +23,8 @@ use crate::mail::{Mail, Mailer as _, SmtpMailer};
 /// How long the code for a forgotten password is good, and the tries it stands.
 const FORGOT: Duration = Duration::from_secs(15 * 60);
 const FORGOT_TRIES: u32 = 5;
+/// The key was taken out of here once.
+const KEY_SAVED: &str = "home_key_saved";
 const MIN_PASSWORD: usize = 10;
 /// Wrong passwords before it makes one wait, and the longest wait.
 const TRIES: u32 = 5;
@@ -129,7 +131,7 @@ pub async fn password(State(a): State<Arc<Admin>>, Body(req): Body<Password>) ->
                 return Ok(false);
             }
             // Now that somebody is here: half of what is free, up to 500 GB.
-            let mut s = db.home()?;
+            let mut s = db.home(&app.cfg)?;
             let free = disk::space(&app.cfg.data_dir).unwrap_or_default().free;
             let step = if free < 20_000_000_000 { 1_000_000_000 } else { 10_000_000_000 };
             s.space_max.get_or_insert((free / 2 / step * step).clamp(1_000_000_000, 500_000_000_000));
@@ -303,9 +305,9 @@ pub async fn restore(State(a): State<Arc<Admin>>, Body(req): Body<Restore>) -> R
 // ------------------------------------------------------------------ settings
 
 /// The settings, everywhere they rule.
-fn keep(app: &App, db: &mut crate::db::Db, s: Settings) -> anyhow::Result<()> {
+pub(crate) fn keep(app: &App, db: &mut crate::db::Db, s: Settings) -> anyhow::Result<()> {
     let Some(h) = &app.home else { return app.set_rules(db, s) };
-    db.set_home(&s)?;
+    db.set_home(&s, app.cfg.folio)?;
     *h.settings.write().unwrap_or_else(|e| e.into_inner()) = s;
     Ok(())
 }
@@ -346,7 +348,7 @@ fn state(app: &App, host: &str) -> anyhow::Result<Value> {
     let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut v = serde_json::to_value(&s)?;
     if let Some(o) = v.as_object_mut() {
-        o.retain(|k, _| k != "ready" && (app.home.is_some() || is_rule(k)));
+        o.retain(|k, _| k != "ready" && is_rule(app, k));
         o["mail"]["has_password"] = json!(!s.mail.password.is_empty());
         o["mail"].as_object_mut().map(|m| m.remove("password"));
     }
@@ -376,7 +378,8 @@ fn state(app: &App, host: &str) -> anyhow::Result<Value> {
     let (url, connect) = address(app, &s, &host);
     for (k, v) in [
         ("address", json!({ "url": url, "connect": connect, "fingerprint": (s.way == Way::Home).then(|| h.certs.fingerprint()), "cert_until": (s.way == Way::Domain).then(|| h.certs.until(&s.domain)).flatten() })),
-        ("seats", json!(SEATS)),
+        ("seats", json!(app.is_own().then_some(SEATS))),
+        ("key_saved", json!(db.setting(KEY_SAVED)?.is_some())),
         ("people", json!(db.seats_taken()?)),
         ("restarting", json!(h.restarting.load(Ordering::SeqCst))),
     ] {
@@ -417,7 +420,7 @@ pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
     }
     let app = a.app.clone();
     let fields: Vec<String> = change.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
-    if app.home.is_none() && !fields.iter().all(|f| is_rule(f)) {
+    if !fields.iter().all(|f| is_rule(&app, f)) {
         return Err(AdminErr::bad("no such setting"));
     }
     let restart = blocking(move || {
@@ -440,7 +443,7 @@ pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
         // While the wizard runs there is nothing to lose.
         let fewer = new.backup.keep < old.backup.keep && made > new.backup.keep;
         // Whoever chooses the mail of Folio's server reads the codes people sign in with.
-        let mail = app.home.is_none() && old.mail != new.mail;
+        let mail = !app.is_own() && old.mail != new.mail;
         let gone = mail || fewer || old.deletes(&new) || (old.books && !new.books);
         if old.ready && gone && !db.take_confirmation(&who.token_hash)? {
             return Ok(Err(AdminErr::confirm()));
@@ -569,6 +572,7 @@ pub async fn key(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
             return Ok(None);
         }
         db.log_admin(&who.email, "srv", "key", json!({}))?;
+        db.set_setting(KEY_SAVED, "1")?;
         let at = app.cfg.setup_key.clone().unwrap_or_else(|| app.cfg.data_dir.join(start::KEY_FILE));
         Ok(Some(std::fs::read(at)?))
     })
@@ -587,7 +591,7 @@ pub async fn diagnostics(State(a): State<Arc<Admin>>) -> Res {
         let (accounts, books) = db.live_counts()?;
         let mut t = String::new();
         writeln!(t, "folio-cloud {} ({} {})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)?;
-        writeln!(t, "edition {}, way {:?}, mail {}, alerts {:?}, backups {} {:?} keep {}", if app.home.is_some() { "own" } else { "folio" }, s.way, app.has_mail(), s.alerts.to, s.backup.on, s.backup.every, s.backup.keep)?;
+        writeln!(t, "edition {}, way {:?}, mail {}, alerts {:?}, backups {} {:?} keep {}", if app.is_own() { "own" } else { "folio" }, s.way, app.has_mail(), s.alerts.to, s.backup.on, s.backup.every, s.backup.keep)?;
         writeln!(t, "accounts {accounts}, notebooks {books}, used {}, limit {:?}, disk {} free {}", db.all_used()?, s.space_max, space.total, space.free)?;
         writeln!(t, "connected {}, mail {:?}, backup failed {:?}", app.connections(), db.mail_state()?, db.setting("backup_failed")?)?;
         for e in db.server_errors()? {

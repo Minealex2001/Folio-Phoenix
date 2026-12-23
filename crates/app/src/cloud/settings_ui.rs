@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use folio_cloud_proto::api::PasskeyInfo;
 use folio_i18n::tr;
-use folio_sync::{DeviceInfo, ServerInfo};
+use folio_sync::DeviceInfo;
+use folio_sync::find::{self, FindError, Found};
 use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection};
 use folio_ui::motion::{fade_in, replay_id};
 use folio_ui::prelude::*;
@@ -18,9 +19,9 @@ use gpui::{AnyElement, Context, Entity, FontWeight, Render, SharedString, Subscr
 use super::notebooks_dialog::{Load, fold_away, tile};
 use super::account_dialog::Yours;
 use super::status_ui::{OpenState, open_state};
-use super::sync_dialog::{Ask, error_line, error_text, is_offline};
+use super::sync_dialog::{Ask, error_text, is_offline};
 use super::ui::AccountFlow;
-use super::{Cloud, CloudEvent, Server, Session, folio_server, other_builds, tidy_server};
+use super::{Cloud, CloudEvent, Server, Session, folio_server, other_builds};
 use crate::app::FolioApp;
 use crate::field::{FieldEvent, TextField};
 use crate::recovery_pdf::spanish_date;
@@ -50,12 +51,18 @@ impl CloudPage {
     }
 }
 
-/// «Probar».
-enum Probe {
-    No,
+/// «Propio», step by step.
+enum Own {
+    /// Looking in the network of the house.
+    Searching,
+    Found(Vec<Found>),
+    /// Asking the typed address who it is.
     Asking,
-    Answers(ServerInfo),
-    Failed(String),
+    /// Is it theirs? `changed`: at that address there was another server before.
+    Confirm { it: Found, changed: bool },
+    Failed(String, Option<String>),
+    /// The saved one; with what it said, if it has been asked now.
+    Chosen(Option<Found>),
 }
 
 /// A row that folds away after what it shows was removed.
@@ -72,8 +79,10 @@ pub struct CloudSettings {
     /// «Propio» is chosen (its address may not be saved yet).
     own: bool,
     f_server: Entity<TextField>,
-    probe: Probe,
-    probe_task: Option<Task<()>>,
+    at: Own,
+    /// Changes with `at`, for the animations.
+    at_epoch: usize,
+    find_task: Option<Task<()>>,
     passkeys: Load<Vec<PasskeyInfo>>,
     devices: Load<Vec<DeviceInfo>>,
     notebooks: Load<usize>,
@@ -83,19 +92,33 @@ pub struct CloudSettings {
     _subs: Vec<Subscription>,
 }
 
+/// Why there is no server there, and what to do about it.
+fn why_not(e: &anyhow::Error, host: &str) -> (String, Option<String>) {
+    match e.downcast_ref::<FindError>() {
+        Some(FindError::Address) => (tr!("cloud-set-server-bad"), None),
+        Some(FindError::Bare) => (tr!("cloud-set-server-bare"), Some(tr!("cloud-set-server-bare-sub"))),
+        Some(FindError::Other) => (tr!("cloud-set-server-other"), Some(tr!("cloud-set-server-silent-sub"))),
+        Some(FindError::Nobody) => (tr!("cloud-set-server-silent", host = host), Some(tr!("cloud-set-server-silent-sub"))),
+        None if is_offline(e) => (tr!("cloud-set-server-silent", host = host), Some(tr!("cloud-set-server-silent-sub"))),
+        None => (error_text(e), None),
+    }
+}
+
 impl CloudSettings {
     pub fn new(app: WeakEntity<FolioApp>, cloud: Entity<Cloud>, cx: &mut Context<Self>) -> Self {
-        let f_server = cx.new(|cx| TextField::plain("cset-server", "https://folio.ejemplo.org", cx).icon(IconName::Server).max_chars(300));
+        let f_server = cx.new(|cx| TextField::plain("cset-server", "192.168.1.2", cx).icon(IconName::Server).max_chars(300));
         let server = cloud.read(cx).server().clone();
         if let Server::Own(b) = &server {
-            f_server.update(cx, |f, cx| f.set_value(b, cx));
+            f_server.update(cx, |f, cx| f.set_value(find::shown(b), cx));
         }
         let subs = vec![
             cx.subscribe(&f_server, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Submit => this.try_server(cx),
                 FieldEvent::Changed => {
-                    this.probe = Probe::No;
-                    this.probe_task = None;
+                    // What it said was of another address; a search goes on.
+                    if matches!(this.at, Own::Failed(..) | Own::Asking) {
+                        this.go(Own::Found(Vec::new()), cx);
+                    }
                     cx.notify();
                 }
                 FieldEvent::Escape => {}
@@ -121,8 +144,9 @@ impl CloudSettings {
             cloud,
             page: CloudPage::Account,
             f_server,
-            probe: Probe::No,
-            probe_task: None,
+            at: Own::Chosen(None),
+            at_epoch: 0,
+            find_task: None,
             passkeys: Load::Waiting,
             devices: Load::Waiting,
             notebooks: Load::Waiting,
@@ -195,104 +219,181 @@ impl CloudSettings {
     // ---------------------------------------------------------------- the server
 
     fn choose_server(&mut self, own: bool, cx: &mut Context<Self>) {
+        if own == self.own {
+            return;
+        }
         self.own = own;
-        self.probe = Probe::No;
-        self.probe_task = None;
-        if !own {
+        self.find_task = None;
+        if own {
+            self.search(cx);
+        } else {
             self.save_server(Server::Folio, cx);
         }
         cx.notify();
     }
 
-    fn save_server(&mut self, s: Server, cx: &mut Context<Self>) {
-        if let Err(e) = self.cloud.update(cx, |c, cx| c.set_server(s, cx)) {
-            crate::diag::error("cloud: could not save the server", &[("error", crate::diag::err(&e))]);
-            self.probe = Probe::Failed(tr!("cloud-set-server-not-saved"));
+    fn save_server(&mut self, s: Server, cx: &mut Context<Self>) -> bool {
+        let r = self.cloud.update(cx, |c, cx| c.set_server(s, cx));
+        if let Err(e) = &r {
+            crate::diag::error("cloud: could not save the server", &[("error", crate::diag::err(e))]);
+            self.go(Own::Failed(tr!("cloud-set-server-not-saved"), None), cx);
         }
+        r.is_ok()
     }
 
-    /// «Propio» with an address that has not answered: signing in now would go to another server.
-    fn server_pending(&self, cx: &gpui::App) -> bool {
-        self.own && !matches!(self.cloud.read(cx).server(), Server::Own(b) if tidy_server(self.f_server.read(cx).value()).as_ref() == Some(b))
+    fn go(&mut self, to: Own, cx: &mut Context<Self>) {
+        self.at = to;
+        self.at_epoch += 1;
+        self.find_task = None;
+        cx.notify();
     }
 
-    /// «Probar»: ask that address who it is; if it is a Folio Cloud, use it.
-    fn try_server(&mut self, cx: &mut Context<Self>) {
-        let Some(base) = tidy_server(self.f_server.read(cx).value()) else {
-            self.f_server.update(cx, |f, cx| f.fail(cx));
-            self.probe = Probe::Failed(tr!("cloud-set-server-bad"));
-            cx.notify();
-            return;
-        };
-        if other_builds(&base, folio_server()) {
-            self.probe = Probe::Failed(tr!("cloud-set-server-edition"));
-            cx.notify();
-            return;
-        }
-        self.probe = Probe::Asking;
-        let b = base.clone();
-        let t = self.cloud.update(cx, |c, cx| c.run(async move { folio_sync::manage::probe_server(&b).await }, cx));
-        self.probe_task = Some(cx.spawn(async move |this, cx| {
-            let r = t.await;
+    /// «Propio» with no server chosen: signing in now would go to another one.
+    fn server_pending(&self) -> bool {
+        self.own && !matches!(self.at, Own::Chosen(_))
+    }
+
+    /// Look for the servers of the house.
+    fn search(&mut self, cx: &mut Context<Self>) {
+        self.go(Own::Searching, cx);
+        let t = self.cloud.update(cx, |c, cx| c.run(async move { Ok(find::search().await) }, cx));
+        self.find_task = Some(cx.spawn(async move |this, cx| {
+            let found = t.await.unwrap_or_default();
             this.update(cx, |this, cx| {
-                match r {
-                    Ok(i) => {
-                        this.probe = Probe::Answers(i);
-                        this.save_server(Server::Own(base), cx);
-                    }
-                    Err(e) => {
-                        crate::diag::info("cloud: a server did not answer", &[("error", crate::diag::err(&e))]);
-                        this.probe = Probe::Failed(if is_offline(&e) { tr!("cloud-set-server-silent") } else { error_text(&e) });
-                    }
-                }
-                cx.notify();
+                crate::diag::info("cloud: looked for servers in the network", &[("found", found.len().into())]);
+                this.go(Own::Found(found), cx);
             })
             .ok();
         }));
-        cx.notify();
+    }
+
+    /// «Conectar»: ask the typed address who it is.
+    fn try_server(&mut self, cx: &mut Context<Self>) {
+        let text = self.f_server.read(cx).value().trim().to_string();
+        let Some(host) = find::base_of(&text) else {
+            self.f_server.update(cx, |f, cx| f.fail(cx));
+            self.go(Own::Failed(tr!("cloud-set-server-bad"), None), cx);
+            return;
+        };
+        if other_builds(&host, folio_server()) {
+            self.go(Own::Failed(tr!("cloud-set-server-edition"), None), cx);
+            return;
+        }
+        self.go(Own::Asking, cx);
+        let asked = text.clone();
+        let t = self.cloud.update(cx, |c, cx| c.run(async move { find::look(&asked).await }, cx));
+        self.find_task = Some(cx.spawn(async move |this, cx| {
+            let r = t.await;
+            this.update(cx, |this, cx| match r {
+                Ok(f) => this.meet(f, cx),
+                Err(e) => {
+                    crate::diag::info("cloud: no server at that address", &[("error", crate::diag::err(&e))]);
+                    let (what, more) = why_not(&e, host.trim_start_matches("https://"));
+                    this.go(Own::Failed(what, more), cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// One was found: confirm it, unless something else vouches for it.
+    fn meet(&mut self, f: Found, cx: &mut Context<Self>) {
+        if f.confirm.is_none() {
+            return self.choose(f, cx);
+        }
+        let changed = match self.cloud.read(cx).server() {
+            Server::Own(b) if *b == f.base => return self.choose(f, cx),
+            Server::Own(b) => find::shown(b) == f.address,
+            Server::Folio => false,
+        };
+        self.go(Own::Confirm { it: f, changed }, cx);
+    }
+
+    fn choose(&mut self, f: Found, cx: &mut Context<Self>) {
+        if self.save_server(Server::Own(f.base.clone()), cx) {
+            self.f_server.update(cx, |t, cx| t.set_value(&f.address, cx));
+            self.go(Own::Chosen(Some(f)), cx);
+        }
     }
 
     fn server_section(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity();
         let seg = Segmented::new("cset-which", vec![("Folio".into(), None), (tr!("cloud-set-server-own").into(), None)], usize::from(self.own))
             .on_select(move |i, _, cx| me.update(cx, |this, cx| this.choose_server(i == 1, cx)));
-        let mut row = SettingsRow::new(tr!("cloud-set-page-server")).description(tr!("cloud-set-server-sub")).control(seg);
+        let mut g = SettingsGroup::new().row(SettingsRow::new(tr!("cloud-set-page-server")).description(tr!("cloud-set-server-sub")).control(seg));
         if self.own {
-            let asking = matches!(self.probe, Probe::Asking);
-            let said: Option<AnyElement> = match &self.probe {
-                Probe::No | Probe::Asking => None,
-                Probe::Answers(i) => Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(t.space_1_5)
-                        .text_size(t.text_sm)
-                        .text_color(t.accent_text)
-                        .child(Icon::new(IconName::CircleCheck).size(t.icon_sm).color(t.accent_text))
-                        .child(tr!("cloud-set-server-answers", version = i.version.as_str()))
-                        .into_any_element(),
-                ),
-                Probe::Failed(e) => Some(error_line(e.clone().into(), t).into_any_element()),
-            };
-            row = row.below(fade_in(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(t.space_2)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(t.space_2)
-                            .child(div().flex_1().min_w_0().child(self.f_server.clone()))
-                            .child(Button::new("cset-probe", tr!("cloud-set-server-try")).outline().busy(asking).disabled(asking || self.f_server.read(cx).is_empty()).on_click(cx.listener(|this, _, _, cx| this.try_server(cx)))),
-                    )
-                    .children(said),
-                "cset-own",
-                t,
-            ));
+            for (i, row) in self.own_rows(t, cx).into_iter().enumerate() {
+                g = g.row(fade_in(div().child(row), replay_id(SharedString::from(format!("cset-own-{i}")), self.at_epoch), t));
+            }
+            if !matches!(self.at, Own::Chosen(_) | Own::Confirm { .. }) {
+                let asking = matches!(self.at, Own::Asking);
+                let label = if matches!(self.at, Own::Failed(..)) { tr!("cloud-set-server-try") } else { tr!("cloud-set-server-connect") };
+                let button = Button::new("cset-probe", label).outline().busy(asking).disabled(asking || self.f_server.read(cx).is_empty()).on_click(cx.listener(|this, _, _, cx| this.try_server(cx)));
+                g = g.row(div().flex().items_center().gap(t.space_2).px(t.space_4).py(t.space_3).child(div().flex_1().min_w_0().child(self.f_server.clone())).child(button));
+            }
         }
-        SettingsSection::new(tr!("cloud-set-page-server")).child(SettingsGroup::new().row(row)).into_any_element()
+        SettingsSection::new(tr!("cloud-set-page-server")).child(g).into_any_element()
+    }
+
+    /// Where it is, under «Propio».
+    fn own_rows(&self, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let again = |label: String, cx: &mut Context<Self>| Button::new("cset-search", label).ghost().on_click(cx.listener(|this, _, _, cx| this.search(cx)));
+        let named = |f: &Found| SettingsRow::new(f.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "Folio Cloud".into())).description(format!("{} · Folio Cloud {}", f.address, f.info.version));
+        match &self.at {
+            Own::Searching => vec![
+                SettingsRow::new(tr!("cloud-set-server-searching"))
+                    .control(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.text_muted).spin(true))
+                    .into_any_element(),
+            ],
+            Own::Asking => Vec::new(),
+            Own::Found(v) if v.is_empty() => {
+                vec![SettingsRow::new(tr!("cloud-set-server-none")).description(tr!("cloud-set-server-type")).control(again(tr!("cloud-set-server-again"), cx)).into_any_element()]
+            }
+            Own::Found(v) => v
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let it = f.clone();
+                    let go = Button::new(SharedString::from(format!("cset-found-{i}")), tr!("cloud-set-server-connect")).primary().on_click(cx.listener(move |this, _, _, cx| this.meet(it.clone(), cx)));
+                    named(f).control(go).into_any_element()
+                })
+                .collect(),
+            Own::Confirm { it, changed } => {
+                let f = it.clone();
+                let code = div()
+                    .py(t.space_4)
+                    .rounded(t.radius_md)
+                    .bg(t.surface_sunken)
+                    .text_center()
+                    .font_family(t.mono.clone())
+                    .text_size(t.text_xl)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_strong)
+                    .child(it.confirm.clone().unwrap_or_default());
+                let buttons = div()
+                    .flex()
+                    .justify_end()
+                    .gap(t.space_2)
+                    .child(Button::new("cset-not", tr!("cloud-set-server-not-mine")).on_click(cx.listener(|this, _, _, cx| this.search(cx))))
+                    .child(Button::new("cset-yes", tr!("cloud-set-server-mine")).primary().on_click(cx.listener(move |this, _, _, cx| this.choose(f.clone(), cx))));
+                let (title, sub) = if *changed { (tr!("cloud-set-server-changed"), tr!("cloud-set-server-changed-sub")) } else { (tr!("cloud-set-server-confirm"), tr!("cloud-set-server-confirm-sub")) };
+                vec![SettingsRow::new(title).description(sub).below(div().flex().flex_col().gap(t.space_3).child(code).child(buttons)).into_any_element()]
+            }
+            Own::Failed(what, more) => {
+                let mut row = SettingsRow::new(what.clone()).control(again(tr!("cloud-set-server-search"), cx));
+                if let Some(m) = more {
+                    row = row.description(m.clone());
+                }
+                vec![row.into_any_element()]
+            }
+            Own::Chosen(f) => {
+                let row = match (f, self.cloud.read(cx).server()) {
+                    (Some(f), _) => named(f).badge(Chip::new(tr!("cloud-set-server-connected")).selected(true)),
+                    (None, s) => SettingsRow::new(find::shown(s.base()).to_string()),
+                };
+                vec![row.control(again(tr!("cloud-set-change"), cx)).into_any_element()]
+            }
+        }
     }
 
     // ---------------------------------------------------------------- pages
@@ -301,7 +402,7 @@ impl CloudSettings {
         if let Some(g) = self.cloud.read(cx).going().cloned() {
             return self.going(g, t, cx);
         }
-        let wait = self.server_pending(cx);
+        let wait = self.server_pending();
         let buttons = div()
             .flex()
             .gap(t.space_2)
@@ -629,7 +730,7 @@ impl CloudSettings {
         let c = self.cloud.read(cx);
         let title = match c.server() {
             Server::Folio => format!("Folio · {}", folio_server().trim_start_matches("https://")),
-            Server::Own(b) => b.trim_start_matches("https://").to_string(),
+            Server::Own(b) => find::shown(b).to_string(),
         };
         let state = match (c.session(), &c.status().state) {
             (Session::In(_), folio_sync::SyncState::Offline { .. }) => tr!("cloud-set-st-offline"),

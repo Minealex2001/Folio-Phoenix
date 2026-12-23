@@ -277,6 +277,9 @@ pub struct Status {
     /// Passkeys work here (the server has a public address).
     #[serde(default)]
     pub passkeys: bool,
+    /// What whoever runs it called it, on a server of one's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub connections: u64,
     /// Resident memory of the server process, when the system tells.
     pub rss_bytes: Option<u64>,

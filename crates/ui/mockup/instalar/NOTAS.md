@@ -1,6 +1,6 @@
 # Instalar y conectar un servidor propio: notas de la maqueta (2026-12-23)
 
-**Propuesta, sin aprobar.** Sale de lo que le pasó al dueño al instalarlo en su NAS. Usa el CSS del panel.
+**Aprobada por el dueño el 2026-12-23**, con contraseña desde casa también en el servidor público. Sale de lo que le pasó al dueño al instalarlo en su NAS. Usa el CSS del panel.
 
 ## Lo que hacen los demás (documentación oficial, leída el 2026-12-23)
 

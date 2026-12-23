@@ -2,7 +2,7 @@
 //! TLS key (`https://192.168.1.20:23650#K7QM-2XVD-9RTH-4WPA`, `folio_cloud_proto::pin`), and it is that key or
 //! nothing. The certificate's name and dates say nothing here, and are not looked at.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use folio_cloud_proto::pin::{fingerprint, parse_fingerprint};
@@ -29,6 +29,41 @@ pub(crate) fn unproven(e: &ureq::Error) -> bool {
         ureq::Error::Io(e) => e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()).is_some_and(tls),
         _ => false,
     }
+}
+
+/// Takes any certificate and says whose it was: only to ask a server who it is (`find.rs`), never to tell it anything.
+#[derive(Debug)]
+struct Anyone {
+    seen: Arc<Mutex<Option<String>>>,
+    provider: Arc<CryptoProvider>,
+}
+
+impl ServerCertVerifier for Anyone {
+    fn verify_server_cert(&self, cert: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
+        let key = rustls::server::ParsedCertificate::try_from(cert)?.subject_public_key_info();
+        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(fingerprint(key.as_ref()));
+        Ok(ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// An agent that notes in `seen` the fingerprint of whoever answers.
+pub(crate) fn agent_for_anyone(config: ureq::config::Config, provider: Arc<CryptoProvider>, seen: Arc<Mutex<Option<String>>>) -> Result<ureq::Agent> {
+    let v = Arc::new(Anyone { seen, provider: provider.clone() });
+    Ok(with(config, Arc::new(ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions()?.dangerous().with_custom_certificate_verifier(v).with_no_client_auth())))
+}
+
+fn with(config: ureq::config::Config, c: Arc<ClientConfig>) -> ureq::Agent {
+    use ureq::unversioned::transport::TcpConnector;
+    ureq::Agent::with_parts(config, ().chain(TcpConnector::default()).chain(Tls(c)), ureq::unversioned::resolver::DefaultResolver::default())
 }
 
 #[derive(Debug)]
@@ -127,10 +162,7 @@ impl Transport for Wrapped {
 pub(crate) fn agent(config: ureq::config::Config, print: Option<&str>, provider: Arc<CryptoProvider>) -> ureq::Agent {
     match print.map(|p| tls(p, provider)) {
         None => config.new_agent(),
-        Some(Ok(c)) => {
-            use ureq::unversioned::transport::TcpConnector;
-            ureq::Agent::with_parts(config, ().chain(TcpConnector::default()).chain(Tls(c)), ureq::unversioned::resolver::DefaultResolver::default())
-        }
+        Some(Ok(c)) => with(config, c),
         // The provider has no version of TLS: every call says so.
         Some(Err(_)) => unreachable!("the provider this program is built with has TLS 1.2 and 1.3"),
     }

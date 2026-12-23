@@ -74,7 +74,7 @@ fn health(app: &App) -> anyhow::Result<Health> {
     if app.copies.is_some() && backups_on && (backup_failed || old) {
         problems.push("backup".into());
     }
-    if mail.0 == Some(false) || (app.home.is_none() && !app.has_mail()) {
+    if mail.0 == Some(false) || (!app.is_own() && !app.has_mail()) {
         problems.push("mail".into());
     }
     Ok(Health { disk, copies, backup_failed, mail, problems })
@@ -93,7 +93,7 @@ pub async fn overview(State(a): State<Arc<Admin>>) -> Res {
     let v = blocking(&a.app, |app| {
         let mut h = health(app)?;
         // A real server without copies: said here, not by mail every time.
-        if app.copies.is_none() && !app.cfg.dev && app.home.is_none() {
+        if app.copies.is_none() && !app.cfg.dev && !app.is_own() {
             h.problems.push("backup".into());
         }
         let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
@@ -225,7 +225,7 @@ pub async fn set_keep(State(a): State<Arc<Admin>>, Extension(who): Extension<Adm
         }
         let mut s = app.settings();
         s.backup.keep = req.n;
-        app.set_rules(&mut db, s)?;
+        crate::home::routes::keep(app, &mut db, s)?;
         db.log_admin(&who.email, "srv", "keep", json!({ "n": req.n }))?;
         drop(db);
         // While one is being made, its end deletes the ones too many.

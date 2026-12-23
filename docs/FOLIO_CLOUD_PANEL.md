@@ -17,6 +17,8 @@ Lo que el servidor le da a la página del panel, y quién hace qué. Aspecto y t
 
 ## Reglas
 
+- **Con `folio-cloud public`** (2026-12-23) se entra con contraseña y solo desde la red de casa, con el asistente del servidor propio
+  (`FOLIO_CLOUD_PROPIO.md`). Lo de la passkey, el código de la terminal y Caddy que sigue es la forma con opciones.
 - **Puerto aparte**, por defecto `127.0.0.1:23651`; no se abre a internet salvo que se configure (`--admin-listen`, `--admin-url`).
   Con el valor de fábrica se entra desde el propio servidor o con un túnel SSH (`http://localhost:23651`; en Windows, `tools/windows/cloud-panel.ps1`).
 - **Desde la red de casa** (`deploy/docker`): `FOLIO_PANEL_DOMAIN` le da un nombre con HTTPS, que la passkey necesita, y Caddy solo deja pasar

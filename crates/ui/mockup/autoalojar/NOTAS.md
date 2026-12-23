@@ -47,6 +47,7 @@ El espacio máximo cuenta solo los datos; las copias van aparte, porque lo norma
 1. Publicar la imagen ya compilada en GitHub (`ghcr.io`), pública y gratis.
 2. Entrar al panel con contraseña en los servidores propios. Hoy solo se entra con passkey, y un navegador no las admite en
    `http://192.168.1.20`. La contraseña viajaría sin cifrar por la red de casa. El servidor de Folio seguiría solo con passkey.
+   (Cambiado por el dueño el 2026-12-23: el público también, con contraseña y solo desde casa.)
 3. Correo opcional en casa.
 4. «Solo en casa», sin dominio.
 

@@ -123,6 +123,8 @@ pub struct Config {
     pub backup_hour: u32,
     /// A server of one's own: its settings rule over these options ([`home`]).
     pub home: bool,
+    /// With `home`: Folio's own server, with its plans and open to anyone, set up and administered the same way.
+    pub folio: bool,
     /// Where its certificate is asked for (`None`: Let's Encrypt).
     pub acme_directory: Option<String>,
 }
@@ -162,6 +164,7 @@ impl Config {
             backup_dir: None,
             backup_hour: 3,
             home: false,
+            folio: false,
             acme_directory: None,
         }
     }
@@ -206,7 +209,7 @@ pub struct App {
     pub(crate) inviting: Mutex<()>,
     /// The panel's address, once it is up (for the mails to the administrators).
     pub(crate) admin_url: Mutex<Option<String>>,
-    /// `None`: Folio's own server.
+    /// `None`: a server started with options, whose panel is opened with a passkey.
     pub(crate) home: Option<Arc<home::Home>>,
     /// What the panel of Folio's own server changes (a server of one's own has them in `home`).
     rules: RwLock<home::settings::Settings>,
@@ -285,6 +288,11 @@ impl App {
             Some(h) => h.settings(),
             None => self.rules.read().unwrap_or_else(|e| e.into_inner()).clone(),
         }
+    }
+
+    /// A server of one's own: no plans, a few people.
+    pub(crate) fn is_own(&self) -> bool {
+        self.home.is_some() && !self.cfg.folio
     }
 
     pub(crate) fn mailer(&self) -> Arc<dyn mail::Mailer> {

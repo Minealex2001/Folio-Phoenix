@@ -35,7 +35,7 @@ mod web;
 #[cfg(not(target_arch = "wasm32"))]
 use computer::Net;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use computer::probe;
+pub(crate) use computer::{peek, probe};
 #[cfg(target_arch = "wasm32")]
 use web::Net;
 #[cfg(target_arch = "wasm32")]

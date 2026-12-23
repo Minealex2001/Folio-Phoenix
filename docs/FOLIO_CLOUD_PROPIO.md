@@ -1,7 +1,8 @@
 # Servidor propio de Folio Cloud: contrato
 
 Decidido por el dueño el 2026-12-23. Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`). Un solo contenedor que se
-arranca sin rellenar nada; lo demás se hace en el navegador. El servidor de Folio usa el mismo programa y no cambia nada.
+arranca sin rellenar nada; lo demás se hace en el navegador. El servidor público de Folio es el mismo
+con otra palabra, `public` (al final de este documento).
 
 ## Arrancar
 
@@ -62,11 +63,12 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
   "disk": {"total": 4000000000000, "free": 2800000000000, "folio": 86000000000},
   "backup": {"folder": true, "same_disk": false, "last": 1798048162000, "bytes": 84000000000},
   "address": {"url": "192.168.1.20:23650", "connect": "192.168.1.20:23650#K7QM-…", "fingerprint": "K7QM-…", "cert_until": null},
-  "sessions": 2, "seats": 6, "people": 3,
+  "sessions": 2, "seats": 6, "people": 3, "key_saved": true,
   "version": {"current": "1.0.0", "latest": null, "checked": null}
 }
 ```
 
+- `key_saved`: la llave se ha descargado alguna vez; mientras no, el panel lo recuerda.
 - `way`: `home` (certificado propio y huella), `domain` (certificado de Let's Encrypt) o `proxy` (HTTP; el certificado lo pone el proxy).
 - `per_person` y `file_max`: `null` es sin límite. `history_days: 0`: siempre. `tz`: minutos sobre UTC, los pone el navegador.
 - `alerts.to`: `none`, `mail`, `ntfy` o `webhook`; con los dos últimos, `url`.
@@ -88,3 +90,25 @@ se pide por ese mismo puerto (TLS-ALPN-01), así que basta con llevar a él el 4
 
 - Que el servidor lea una libreta: igual que siempre, no tiene con qué.
 - Más de 6 personas: es el límite de la edición gratuita, y lo cumple el servidor.
+
+## Cómo lo encuentra Folio
+
+`folio_sync::find` (Ajustes › Folio Cloud › Servidor › Propio; maqueta aprobada `crates/ui/mockup/instalar/`):
+
+- **Buscar:** Folio llama al puerto 23650 de los 254 vecinos de la red de casa y se queda con los que contestan como Folio Cloud. No sale de esa red.
+- **Escribir:** basta `192.168.1.2`. También vale la dirección del panel copiada del navegador, y la entera con `#código`, que ya no pregunta.
+- **Confirmar:** la primera vez enseña el código (la huella) para compararlo con el del panel. Se guarda con la dirección y se comprueba siempre.
+  Hasta entonces solo se pregunta `GET /status`, sin mandar nada de la persona.
+- Un nombre de internet se comprueba con su certificado y no lleva código.
+
+## El servidor público de Folio
+
+`folio-cloud public` (imagen `--target public`): el mismo asistente, la misma contraseña y el mismo HTTPS. Cambia esto:
+
+- `edition: "folio"`: tiene planes, invitaciones, registro abierto y personas sin límite (`seats: null`).
+- `per_person`, `history_days` y `books` no se admiten: los dicen los planes.
+- El panel contesta solo a direcciones de la red de casa. Cambiar el correo y publicar planes piden la contraseña otra vez.
+- Con el nombre `api.folio.com.es`, las passkeys de las cuentas son de `folio.com.es`.
+- Una carpeta de datos de una edición no arranca con la otra.
+
+La forma anterior (`deploy/docker/compose.yml`, con opciones, Caddy y passkey en el panel) sigue funcionando.

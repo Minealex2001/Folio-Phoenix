@@ -12,6 +12,7 @@ folio-cloud: the Folio Cloud server (phase C3d, development).
 Usage: folio-cloud --data-dir <folder> [options]            the server
        folio-cloud home [options]                           a server of one's own: nothing to fill in, the rest is done
                              in the browser (panel on port 23651). By default --data-dir /data --backup-dir /copias
+       folio-cloud public [options]                         the same, for Folio's own server: with plans and for anyone
        folio-cloud home password [--data-dir <folder>]      a new password for its panel, if it was lost
        folio-cloud admin create <email> --data-dir <folder>
                              a one-use code (15 minutes) to make a passkey in the administration panel. Also
@@ -85,8 +86,9 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
     let mut cfg = Config::new(PathBuf::new());
     let mut data_dir: Option<PathBuf> = None;
     let args = match args.split_first() {
-        Some((a, rest)) if a == "home" => {
+        Some((a, rest)) if a == "home" || a == "public" => {
             cfg.home = true;
+            cfg.folio = a == "public";
             data_dir = Some("/data".into());
             cfg.backup_dir = Some("/copias".into());
             cfg.listen = "0.0.0.0:23650".parse().expect("valid address");

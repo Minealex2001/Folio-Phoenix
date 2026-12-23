@@ -109,21 +109,6 @@ impl Server {
     }
 }
 
-/// Tidy a server address as typed (`https://` unless it is this computer). `None`: not an address.
-pub fn tidy_server(text: &str) -> Option<String> {
-    let t = text.trim().trim_end_matches('/');
-    let t = if t.contains("://") { t.to_string() } else { format!("https://{t}") };
-    let u = url_parts(&t)?;
-    // A server at home, known by its key (`folio_cloud_proto::pin`): written in its one way.
-    if let Some((base, print)) = t.split_once('#') {
-        let print = folio_cloud_proto::pin::parse_fingerprint(print)?;
-        return (u.0 == "https").then(|| format!("{}#{print}", base.trim_end_matches('/')));
-    }
-    let local = matches!(u.1.as_str(), "localhost" | "127.0.0.1" | "[::1]");
-    // Without TLS the server could be anyone: only on this computer.
-    (u.0 == "https" || (u.0 == "http" && local)).then_some(t)
-}
-
 fn url_parts(u: &str) -> Option<(String, String)> {
     let (scheme, rest) = u.split_once("://")?;
     let rest = rest.split_once('#').map_or(rest, |(r, _)| r.trim_end_matches('/'));
@@ -1016,24 +1001,13 @@ mod tests {
     }
 
     #[test]
-    fn server_addresses() {
-        assert_eq!(tidy_server(" cloud.example.com/ ").as_deref(), Some("https://cloud.example.com"));
-        assert_eq!(tidy_server("http://127.0.0.1:23650").as_deref(), Some("http://127.0.0.1:23650"));
-        assert_eq!(tidy_server("http://[::1]:23650").as_deref(), Some("http://[::1]:23650"));
-        assert_eq!(tidy_server("192.168.1.20:23650#abcd-efgh-jklm-npqr").as_deref(), Some("https://192.168.1.20:23650#ABCD-EFGH-JKLM-NPQR"));
-        for bad in ["", "192.168.1.20#x", "http://127.0.0.1#ABCD-EFGH-JKLM-NPQR", "http://cloud.example.com", "ftp://x", "https://a b", "https://u@h", "https://h:99999", "https://h/path"] {
-            assert_eq!(tidy_server(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
     fn nightly_never_reaches_the_released_server() {
         use folio_update::Edition;
         assert_eq!(server_for(Edition::Main), RELEASE_SERVER);
         for e in [Edition::Nightly, Edition::Dev] {
             assert_ne!(server_for(e), RELEASE_SERVER);
             for typed in ["api.folio.com.es", "https://API.folio.com.es/", "https://api.folio.com.es.", "api.folio.com.es:443", "api.folio.com.es#ABCD-EFGH-JKLM-NPQR"] {
-                assert!(other_builds(&tidy_server(typed).unwrap(), server_for(e)), "{typed}");
+                assert!(other_builds(&folio_sync::find::base_of(typed).unwrap(), server_for(e)), "{typed}");
             }
             assert!(!other_builds(server_for(e), server_for(e)));
         }

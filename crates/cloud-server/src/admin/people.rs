@@ -39,7 +39,7 @@ pub async fn invite(State(a): State<Arc<Admin>>, Extension(who): Extension<Admin
     if req.emails.is_empty() || req.emails.len() > MAX_AT_ONCE {
         return Err(AdminErr::bad("between 1 and 50 addresses"));
     }
-    let seats = a.app.home.as_ref().map(|_| crate::home::SEATS);
+    let seats = a.app.is_own().then_some(crate::home::SEATS);
     let out = a
         .app
         .db(move |db| {
@@ -79,7 +79,7 @@ pub(crate) fn send_invites_now(app: &App) {
     let waiting = db().unsent_invites().unwrap_or_default();
     let mut failed = 0;
     for (id, email) in waiting {
-        let own = app.home.is_some();
+        let own = app.is_own();
         let server = if own { crate::home::routes::address_for_mail(app) } else { app.cfg.public_url.clone() }.unwrap_or_else(|| format!("http://{}", app.cfg.listen));
         let days = db().policy.invite_ms / super::db::DAY_MS;
         if app.mail_now(&email, &Mail::Invite { server, days, own }).is_ok() {

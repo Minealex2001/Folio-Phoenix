@@ -7,6 +7,7 @@
 //!   new device with the help of one that has it.
 //! - [`manage`]: the account's space, devices, recovery key and list of notebooks; `removals.rs`: taking a device
 //!   out, finished later if it was cut short.
+//! - [`find`]: a server of one's own, in the network of the house or at a typed address.
 //! - [`space`]: what takes the account's space, and its backups.
 //! - [`secrets`]: where the secrets live (the system keychain; a file only in tests).
 //! - [`device`]: this device's id, Ed25519 key (keychain) and batch counter.
@@ -32,6 +33,8 @@ pub mod bootstrap;
 pub mod dev;
 pub mod device;
 pub mod engine;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod find;
 pub mod link;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mailbox;

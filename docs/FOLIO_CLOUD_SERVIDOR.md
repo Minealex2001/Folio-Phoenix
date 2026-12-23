@@ -16,8 +16,9 @@ vez, GitHub crea el paquete en privado: en su página, *Package settings › Cha
    ```
 
 2. Abre `http://<la dirección del NAS>:23651` desde casa. Elige la contraseña y sigue los pasos.
-3. **Guarda la llave** que ofrece al final, en otro sitio: sin ella, al restaurar una copia nadie entra con su contraseña de cifrado.
-4. Copia la dirección que te da (`192.168.1.20:23650#K7QM-…`). En Folio, Ajustes › Folio Cloud › Servidor › Propio, pégala entera.
+3. «Usar lo recomendado», y ya está. **Guarda la llave** cuando el panel te lo recuerde, en otro sitio: sin ella, al restaurar una copia nadie entra
+   con su contraseña de cifrado.
+4. En Folio, Ajustes › Folio Cloud › Servidor › Propio: lo encuentra solo. Si no, escribe la dirección del NAS. Compara el código con el del panel.
 5. Invita a los tuyos desde el Resumen. Sin correo configurado, el código para entrar sale en el panel y se lo dices tú.
 
 **Fuera de casa**, tres formas (Ajustes › Dirección): tu VPN, sin tocar nada; un nombre tuyo, con el puerto **443** del router llevado al **23650** del NAS (el
@@ -31,4 +32,13 @@ certificado se pide y se renueva solo); o un proxy o túnel que ya tengas, apunt
 
 **Pasar a otro equipo:** arranca allí uno nuevo con la carpeta de copias, y en la primera pantalla «Restaurar una copia», con la llave.
 
-Mientras la imagen no esté en GitHub: `docker build -f deploy/docker/Dockerfile -t folio-cloud .` y `image: folio-cloud` en `compose.yml`.
+**Si algo falla**
+
+| Qué ves | Qué hacer |
+|---|---|
+| Folio dice que ahí no contesta nadie | En la app de Docker, mira que el contenedor esté encendido y que tenga el puerto 23650 |
+| Folio no lo encuentra solo | El equipo está en otra red (wifi de invitados, VPN). Escribe la dirección |
+| «Este servidor no es el de siempre» | Lo has reinstalado: compara el código con el del panel |
+| Docker dice que el puerto está ocupado | Cambia el número de la izquierda en `compose.yml` (`23660:23650`) y escribe en Folio la dirección con `:23660` |
+
+Mientras la imagen no esté en GitHub, en Windows `tools\windows\cloud-image.ps1` la deja en un fichero para importar, con su compose. A mano: `docker build -f deploy/docker/Dockerfile -t folio-cloud .` y `image: folio-cloud` en `compose.yml`.

@@ -943,7 +943,10 @@ Minealex Games vuelve a tener cuentas, propuesta: que entre con la de Folio, y n
   - **Que sea «plug and play»** (dueño, 2026-12-23): montar el servidor tiene que ser tan fácil como los demás servicios de Docker, y va
     antes de seguir con la web. Maqueta aprobada (2026-12-23): `crates/ui/mockup/autoalojar/`. En `NOTAS.md`, qué ajustes son nuevos.
     Decidido: la imagen se publica compilada en GitHub, pública y gratis, y al panel de un servidor propio se puede entrar con contraseña
-    (el de Folio, solo con passkey).
+    (el de Folio también desde el 2026-12-23, solo desde casa: «sí a la contraseña desde casa»).
+    **Instalar y conectar** (maqueta aprobada el 2026-12-23, `crates/ui/mockup/instalar/`; hecho): solo se pega el compose; «Usar lo recomendado»
+    acaba el asistente de una vez; Folio busca el servidor en la red o basta con la IP (`crates/sync/src/find.rs`) y enseña su código una vez para
+    compararlo. El servidor público es lo mismo con `folio-cloud public` (imagen `--target public`, sin publicar), con sus planes y sin límite de personas.
     **Hecho (2026-12-23):** `folio-cloud home` (`crates/cloud-server/src/home/`, contrato en `docs/FOLIO_CLOUD_PROPIO.md`): asistente, Ajustes,
     contraseña, HTTPS propio con huella, certificado de Let's Encrypt, restaurar desde el navegador y 6 personas como máximo.
     Folio se conecta con la dirección y su huella (`crates/sync/src/pinned.rs`) en Ajustes › Folio Cloud › Servidor › Propio. Fichero de Docker en

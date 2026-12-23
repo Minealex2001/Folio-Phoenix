@@ -297,10 +297,12 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .with_state(a)
 }
 
-/// What only one of the editions has: coming in with a passkey, plans and open registration are Folio's.
-fn in_edition(path: &str, home: bool) -> bool {
-    const FOLIO: &[&str] = &["/api/first/", "/api/login/", "/api/confirm/", "/api/passkeys", "/api/plans", "/api/registration", "/api/accounts/{id}/plan", "/api/backups/keep", "/api/mail/test", "/api/settings"];
-    if path.starts_with("/api/own") { home } else { !home || !FOLIO.iter().any(|f| path.starts_with(f)) }
+/// What not every server has: a panel opened with a password has no passkeys, and one's own server, no plans.
+fn in_edition(path: &str, app: &App) -> bool {
+    const PASSKEYS: &[&str] = &["/api/first/", "/api/login/", "/api/confirm/", "/api/passkeys", "/api/settings"];
+    const PLANS: &[&str] = &["/api/plans", "/api/registration", "/api/accounts/{id}/plan", "/api/backups/keep", "/api/mail/test"];
+    let of = |all: &[&str]| all.iter().any(|f| path.starts_with(f));
+    if app.home.is_none() { !path.starts_with("/api/own") } else { !of(PASSKEYS) && !(app.is_own() && of(PLANS)) }
 }
 
 fn access(method: &str, path: &str) -> Option<Access> {
@@ -319,8 +321,8 @@ async fn check(a: &Arc<Admin>, req: &mut Request) -> Result<(), AdminErr> {
     let Some(access) = may_come(a, req)? else { return Ok(()) };
     // The page itself comes out, to say why.
     let page = !req.uri().path().starts_with("/api/") || req.uri().path() == "/api/state";
-    if a.app.home.is_some() && !page && !a.app.db(|db| db.has_password()).await? {
-        // Whoever comes first sets the password: only from home.
+    // Whoever comes first sets the password: only from home. The panel of Folio's server, never from anywhere else.
+    if a.app.home.is_some() && !page && (a.app.cfg.folio || !a.app.db(|db| db.has_password()).await?) {
         let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
         if !peer.is_some_and(own::from_home) {
             return Err(AdminErr::new(StatusCode::FORBIDDEN, "home_only", "open it from the network the server is in"));
@@ -352,7 +354,7 @@ fn may_come(a: &Admin, req: &Request) -> Result<Option<Access>, AdminErr> {
         return Err(AdminErr::new(StatusCode::FORBIDDEN, "origin", &format!("open the panel at {}", a.pk.origin)));
     }
     let Some(path) = req.extensions().get::<MatchedPath>() else { return Ok(None) };
-    if !in_edition(path.as_str(), a.app.home.is_some()) {
+    if !in_edition(path.as_str(), &a.app) {
         return Err(AdminErr::gone());
     }
     let access = access(req.method().as_str(), path.as_str()).ok_or_else(|| AdminErr::new(StatusCode::METHOD_NOT_ALLOWED, "bad", "no such route"))?;
@@ -403,7 +405,7 @@ async fn state(State(a): State<Arc<Admin>>, headers: HeaderMap) -> Res {
     if let Some(h) = &a.app.home {
         let s = h.settings();
         let password = a.app.db(|db| db.has_password()).await?;
-        return Ok(Json(json!({ "edition": "own", "signed_in": who.is_some(), "email": null, "host": s.name, "has_admin": password, "password": password, "ready": password && s.ready })).into_response());
+        return Ok(Json(json!({ "edition": if a.app.is_own() { "own" } else { "folio" }, "signed_in": who.is_some(), "email": null, "host": if a.app.is_own() { s.name.clone() } else { public_host(&a.app) }, "has_admin": password, "password": password, "ready": password && s.ready })).into_response());
     }
     let has = a.app.db(|db| db.has_admin()).await?;
     Ok(Json(json!({ "edition": "folio", "signed_in": who.is_some(), "email": who.map(|w| w.email), "host": public_host(&a.app), "has_admin": has })).into_response())
