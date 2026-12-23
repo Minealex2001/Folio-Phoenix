@@ -18,6 +18,7 @@ pub(crate) async fn probe(base: &str) -> Result<(u16, Vec<u8>)> {
     let base = base.to_string();
     tokio::task::spawn_blocking(move || -> Result<(u16, Vec<u8>)> {
         let config = ureq::Agent::config_builder()
+            .tls_config(system_tls())
             .http_status_as_error(false)
             .proxy(None)
             .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")))
@@ -110,6 +111,11 @@ pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     P.get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider())).clone()
 }
 
+/// TLS for HTTP, with the certificates this system trusts. Every agent needs it: without a provider, ureq panics at `https`.
+fn system_tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).unversioned_rustls_crypto_provider(provider()).build()
+}
+
 /// TLS for the WebSocket (made once: on Linux it reads every certificate of the system).
 fn tls() -> Result<Arc<rustls::ClientConfig>> {
     use rustls_platform_verifier::BuilderVerifierExt as _;
@@ -129,9 +135,8 @@ impl Net {
     }
 
     fn new_agent(base: &str, print: Option<&str>, stall: Duration) -> ureq::Agent {
-        use ureq::tls::{RootCerts, TlsConfig};
         let config = ureq::Agent::config_builder()
-            .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).unversioned_rustls_crypto_provider(provider()).build())
+            .tls_config(system_tls())
             // Nothing sends it elsewhere, and never without TLS once with it.
             .https_only(base.starts_with("https://"))
             .max_redirects(0)
@@ -238,5 +243,20 @@ impl Net {
             Ok(_) => Frame::Alive,
         });
         Ok((sink, stream))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A server that hangs up is one that does not answer. Without TLS set up for the agent, this panicked.
+    #[tokio::test]
+    async fn asking_over_https_needs_nothing_from_the_app() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap();
+        std::thread::spawn(move || l.incoming().for_each(drop));
+        let e = probe(&format!("https://{at}")).await.unwrap_err();
+        assert!(e.is::<Unreachable>(), "{e:#}");
     }
 }
