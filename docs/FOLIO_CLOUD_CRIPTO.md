@@ -399,10 +399,33 @@ clave propia: HKDF-SHA256(AK, sal `folio-cloud/account-key/v1`, `notebook-own` �
 - Al desbloquear, todo pasa por las comprobaciones de siempre: firma, lista de dispositivos, rol, época y contador.
 - Los resúmenes de 8 bytes de cada registro solo detectan ficheros estropeados; no protegen de nadie.
 
+## Versiones de las páginas (C4)
+
+`folio_cloud_proto::versions`. Cada versión es un objeto sellado (`Kind::Version = 5`; su `aux`, el id de la versión, y su contador, la hora
+en que se tomó) y una ficha: `wrap(about_key de la época, len u16 || CBOR || ceros)`, rellenada a 256, 1024 o 2048 bytes, con el AD
+`"folio-cloud/version-about/v1\0" || libreta || época || versión`. La ficha dice de qué página es, título, motivo, etiqueta, bloques y equipo.
+
+- Cada equipo sube las que toma y guarda la lista de todas; el contenido solo se baja al abrir una.
+- El servidor borra las que pasan de los días del plan. Al cambiar de época borra las anteriores y cada equipo vuelve a mandar las suyas.
+- Lo que se guarda en el equipo no se recorta nunca por esto.
+
+## Copias de seguridad en la nube (C4)
+
+`folio_cloud_proto::backup`. Es el mismo `.foliobackup` que Folio guarda en una carpeta, sellado con una clave que sale de la **AK**, la cuenta y
+la copia (no de la libreta), en trozos de 8 MiB: `wrap(clave, trozo)`, con el AD `"folio-cloud/backup-piece/v1\0" || cuenta || copia || n || total`.
+El último se rellena a múltiplos de 64 KiB. La ficha (1024 bytes) lleva el nombre de la libreta, el tamaño y el SHA-256 del fichero, la hora, el equipo y si
+pide contraseña. Una libreta con contraseña va además cifrada con ella: la AK sola no la abre.
+
+- Cuenta cuando han llegado todos los trozos (`POST /backups/{id}/done`). Desde ahí, `locked_until`: el servidor no la borra antes por ninguna
+  ruta. Una que se queda a medias se tira al cancelar, o al día.
+- Las copias son de la cuenta: siguen ahí si se borra la libreta de la nube, y se van con la cuenta.
+
 ## Espacio y borrado (C3c)
 
-- **Espacio:** 1 GB por cuenta (`--quota-bytes`), o el de la cuenta si tiene uno propio (`accounts.quota_bytes`). Cuenta lo sellado
-  de las libretas de las que es dueña. Lotes, instantáneas y adjuntos que no caben se rechazan con `QuotaExceeded {quota, used}`
+- **Qué ocupa (C4):** `GET /account/space` lo reparte por libreta en páginas, adjuntos, audio, historial y copias. `POST /notebooks/{id}/clean` quita los adjuntos que
+  ninguna página usa, el audio o el historial. Los adjuntos sin uso se van solos a los 30 días.
+- **Espacio:** el del plan de la cuenta (el de Gratis empieza en 1 GB, `--quota-bytes`), o el suyo si tiene uno propio (`accounts.quota_bytes`).
+  Cuenta lo sellado de las libretas de las que es dueña y sus copias, que no pueden pasar del 80 %. Lotes, instantáneas y adjuntos que no caben se rechazan con `QuotaExceeded {quota, used}`
   (HTTP 507). El dispositivo no pierde nada: lo guarda, lo dice (`SyncProblem::NoSpace`) y lo reintenta. Un adjunto rechazado no
   detiene el texto.
 - **Con la cuenta llena:** antes de rechazar nada, el servidor borra los lotes que ya cubre una instantánea, sin esperar a los 30 días
@@ -442,7 +465,8 @@ Ve: correos, ids de cuentas, dispositivos, libretas y miembros; claves públicas
 rosters y listas de dispositivos (firmados, en claro: quién es miembro de qué, con qué rol y desde qué época); tamaños
 (rellenados por tramos), horas y número de lotes; IP de las conexiones; si una libreta tiene contraseña propia; el
 tamaño en tres tramos del nombre de cada libreta y si tiene; espacio usado; etiqueta y último uso de cada equipo; el
-idioma de la cuenta; los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
+idioma de la cuenta; qué adjuntos son grabaciones de reuniones (C4, para poder decir cuánto ocupan y quitarlas); de cada versión y cada copia, su
+tamaño, su hora, el equipo que la mandó y su libreta (no la página); los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
 ritmo de Argon2id).
 
 También ve las credenciales de las passkeys (clave pública, id, nombre, último uso y si tienen ranura) y, al usar un equipo con

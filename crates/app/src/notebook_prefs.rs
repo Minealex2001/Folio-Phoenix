@@ -26,6 +26,8 @@ pub const KEY: &str = "settings.notebook";
 pub struct NotebookPrefs {
     pub auto_lock_minutes: Option<u32>,
     pub lock_on_minimize: bool,
+    /// «Subir copias a Folio Cloud» (`cloud/copies.rs`).
+    pub cloud_copies: bool,
     /// «Grabar sin preguntar», and the calendars it applies to (they are the notebook's anyway).
     pub cal_auto: bool,
     pub cal_auto_calendars: Vec<String>,
@@ -43,6 +45,7 @@ impl NotebookPrefs {
         json!({
             "autoLockMinutes": self.auto_lock_minutes.unwrap_or(0),
             "lockOnMinimize": self.lock_on_minimize,
+            "cloudCopies": self.cloud_copies,
             "calAuto": self.cal_auto,
             "calAutoCalendars": self.cal_auto_calendars,
             (folio_store::KEY_MEETING_AUDIO): self.meeting_audio,
@@ -62,6 +65,7 @@ impl NotebookPrefs {
                 None => d.auto_lock_minutes,
             },
             lock_on_minimize: v.get("lockOnMinimize").and_then(Value::as_bool).unwrap_or(d.lock_on_minimize),
+            cloud_copies: v.get("cloudCopies").and_then(Value::as_bool).unwrap_or(d.cloud_copies),
             cal_auto: v.get("calAuto").and_then(Value::as_bool).unwrap_or(d.cal_auto),
             cal_auto_calendars: list("calAutoCalendars", &d.cal_auto_calendars),
             meeting_audio: v.get(folio_store::KEY_MEETING_AUDIO).and_then(Value::as_bool).unwrap_or(d.meeting_audio),
@@ -84,10 +88,12 @@ impl Part for Settings {
     fn take(&self, np: &mut NotebookPrefs) {
         np.auto_lock_minutes = self.auto_lock_minutes;
         np.lock_on_minimize = self.lock_on_minimize;
+        np.cloud_copies = self.cloud_copies;
     }
     fn put(&mut self, np: &NotebookPrefs) {
         self.auto_lock_minutes = np.auto_lock_minutes;
         self.lock_on_minimize = np.lock_on_minimize;
+        self.cloud_copies = np.cloud_copies;
     }
 }
 
@@ -184,6 +190,24 @@ pub fn for_file<T: Part>(p: &T) -> T {
         }
     }
     out
+}
+
+/// What is in force is what the notebook holds.
+pub fn saved() -> bool {
+    UNSAVED.load(Ordering::SeqCst) == 0
+}
+
+/// Change one field of a notebook that is not open in the window. One without its own settings has the defaults,
+/// and takes them when it opens.
+pub fn set_closed(db: &Path, field: &str, to: Value) -> anyhow::Result<()> {
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = crate::opener::open_reader(db)?;
+    let Some(mut v) = s.kv_get(KEY)?.and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object) else { return Ok(()) };
+    if v.get(field) != Some(&to) {
+        v[field] = to;
+        s.kv_set(KEY, v.to_string().as_bytes())?;
+    }
+    Ok(())
 }
 
 fn write(db: PathBuf) {
@@ -285,6 +309,7 @@ mod tests {
         let np = NotebookPrefs {
             auto_lock_minutes: Some(5),
             lock_on_minimize: true,
+            cloud_copies: true,
             cal_auto: true,
             cal_auto_calendars: vec!["c".into()],
             meeting_audio: true,

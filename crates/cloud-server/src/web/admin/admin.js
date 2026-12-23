@@ -38,6 +38,9 @@ const ICONS = {
   'shield-check': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/> <path d="m9 12 2 2 4-4"/>',
   'sun': '<circle cx="12" cy="12" r="4"/> <path d="M12 2v2"/> <path d="M12 20v2"/> <path d="m4.93 4.93 1.41 1.41"/> <path d="m17.66 17.66 1.41 1.41"/> <path d="M2 12h2"/> <path d="M20 12h2"/> <path d="m6.34 17.66-1.41 1.41"/> <path d="m19.07 4.93-1.41 1.41"/>',
   'trash-2': '<path d="M10 11v6"/> <path d="M14 11v6"/> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/> <path d="M3 6h18"/> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  'tag': '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+  'pencil': '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  'gift': '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"/>',
   'triangle-alert': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/> <path d="M12 9v4"/> <path d="M12 17h.01"/>',
   'undo-2': '<path d="M9 14 4 9l5-5"/> <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>',
   'user': '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/> <circle cx="12" cy="7" r="4"/>',
@@ -128,7 +131,7 @@ const SAID = {offline: 'err.offline', wait: 'err.wait', gone: 'err.gone', confli
   cancelled: 'err.confirm', refused: 'login.refused', unsupported: 'err.unsupported', wrong_code: 'first.wrong', code_gone: 'first.gone', exists: 'make.exists', shared: 'err.shared', signed_out: 'err.signed_out'};
 const said = e => t(SAID[e.code] || 'err.internal');
 
-const PATHS = {overview: '/overview', invites: '/invites', accounts: '/accounts', server: '/server'};
+const PATHS = {overview: '/overview', invites: '/invites', accounts: '/accounts', plans: '/plans', server: '/server'};
 const pathOf = k => PATHS[k] || (k.startsWith('account/') ? '/accounts/' + encodeURIComponent(k.slice(8)) : '/log?kind=' + k.slice(4));
 const data = k => S.d[k]?.v;
 // Keeps what is on screen while it asks again; only the last answer counts.
@@ -146,7 +149,7 @@ async function load(k) {
   render(first && needs()[0] === k ? 'fresh' : '');
 }
 const drop = (...ks) => ks.forEach(k => { if (S.d[k]) S.d[k].seq++; });
-const needs = () => ({home: ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], server: ['server', 'overview'], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
+const needs = () => ({home: ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], plans: ['plans', 'overview'], plan: ['plans', 'overview'], server: ['server', 'overview'], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
 const reload = () => Promise.all(needs().map(load));
 const inNet = () => S.me?.signed_in;
 
@@ -245,8 +248,8 @@ const gerr = () => S.gateErr ? errLine(S.gateErr) : '';
 const gate = (h, p, inner) => `<div class="gate-in"><div class="hd">${ic('leaf', 34)}<h1 tabindex="-1">${esc(h)}</h1><p>${esc(p)}</p></div>${inner}</div>`;
 
 // ---------- screens ----------
-const NAV = [['home', 'house'], ['invites', 'mail'], ['accounts', 'users'], ['server', 'server'], ['log', 'history']];
-const LOGS = ['', 'acc', 'inv', 'srv'];
+const NAV = [['home', 'house'], ['invites', 'mail'], ['accounts', 'users'], ['plans', 'tag'], ['server', 'server'], ['log', 'history']];
+const LOGS = ['', 'acc', 'inv', 'plan', 'srv'];
 const SORTS = ['last', 'email', 'used', 'devices', 'books'];
 const INV = {sent: ['inv.sent', ''], accepted: ['inv.accepted', 'acc'], expired: ['inv.expired', 'warn'], failed: ['inv.failed', 'dang']};
 const mailBad = () => !!data('overview')?.problems.includes('mail');
@@ -306,20 +309,19 @@ const V = {
 
   accounts() {
     return top_(t('nav.accounts')) + guard('accounts', 6, d => {
-      const A = d.accounts, c = f => A.filter(f).length, def = size(d.default_limit), F = ACC_FILTERS;
-      return grp([row(t('acc.default'), t('acc.default_text'), select(def, 'defMenu', 'defB', t('acc.default_is', {size: def})), {icon: 'hard-drive'})])
-        + (!A.length ? empty('users', t('acc.empty')) : `<div class="tools"><label class="field">${ic('search')}<span class="sr">${T('acc.search')}</span><input id="q" placeholder="${T('acc.search')}" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="ib" id="qx" data-act="clearQ" aria-label="${T('acc.clear')}"${S.q ? '' : ' hidden'}>${ic('x', 14)}</button></label>
+      const A = d.accounts, c = f => A.filter(f).length, F = ACC_FILTERS;
+      return (!A.length ? empty('users', t('acc.empty')) : `<div class="tools"><label class="field">${ic('search')}<span class="sr">${T('acc.search')}</span><input id="q" placeholder="${T('acc.search')}" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="ib" id="qx" data-act="clearQ" aria-label="${T('acc.clear')}"${S.q ? '' : ' hidden'}>${ic('x', 14)}</button></label>
         ${select(t('sort.' + S.sort), 'sortMenu', 'sortB', t('acc.sort', {what: t('sort.' + S.sort)}), 'phone')}</div>`
       + seg('accF', [[t('acc.all'), A.length], [t('acc.active'), c(F[1])], [t('acc.f_suspended'), c(F[2])], [t('acc.near'), c(F[3])]], S.accF)
-      + V.alist(A)); });
+      + V.alist(A, d)); });
   },
-  alist(A) {
+  alist(A, d) {
     const q = S.q.trim().toLowerCase(), by = a => a[S.sort] ?? 0;
     const L = A.filter(a => ACC_FILTERS[S.accF](a) && a.email.toLowerCase().includes(q)).sort((a, b) => { const x = by(a), y = by(b); return (x < y ? -1 : x > y ? 1 : 0) * (S.desc ? -1 : 1); });
     if (!L.length) return q ? empty('search', t('acc.nobody', {q: S.q.trim()}), btn(t('acc.clear'), 'clearQ')) : empty('users', t('state.none_here'));
     const H = (k, label, r) => `<button type="button" data-act="sort" data-arg="${k}" class="${S.sort === k ? 'on' : ''} ${r ? 'r' : ''}" aria-label="${T('acc.sort', {what: label})}">${esc(label)}${S.sort === k ? ic(S.desc ? 'arrow-down' : 'arrow-up', 12) : ''}</button>`;
     return `<div class="grp"><div class="acols">${H('email', t('sort.email'))}${H('last', t('col.last'))}${H('devices', t('sort.devices'), 1)}${H('books', t('sort.books'), 1)}${H('used', t('sort.used'))}</div>${L.map(a => { const p = frac(a), seen = ago(a.last);
-      return `<a class="arow" data-row="${esc(a.id)}" href="#/account/${encodeURIComponent(a.id)}"><span class="em"><span>${esc(a.email)}</span>${badge(a)}</span><span class="c">${esc(seen)}</span><span class="c r num">${num(a.devices)}</span><span class="c r num">${num(a.books)}</span><span class="mm">${esc([seen, t('n.devices', {n: a.devices}), t('n.books', {n: a.books})].join(' · '))}</span><span class="sp num"><span>${T('size.of', {a: size(a.used), b: size(a.limit)})}</span>${bar(p, tone(p))}</span></a>`; }).join('')}</div>`;
+      return `<a class="arow" data-row="${esc(a.id)}" href="#/account/${encodeURIComponent(a.id)}"><span class="em"><span>${esc(a.email)}</span>${badge(a)}${a.plan === 'free' ? '' : chip(planName(d.plans[a.plan]), 'acc')}</span><span class="c">${esc(seen)}</span><span class="c r num">${num(a.devices)}</span><span class="c r num">${num(a.books)}</span><span class="mm">${esc([seen, t('n.devices', {n: a.devices}), t('n.books', {n: a.books})].join(' · '))}</span><span class="sp num"><span>${T('size.of', {a: size(a.used), b: size(a.limit)})}</span>${bar(p, tone(p))}</span></a>`; }).join('')}</div>`;
   },
 
   account() {
@@ -330,12 +332,45 @@ const V = {
       + (del ? callout('dang', 'trash-2', t('one.deleting', {date: date(a.delete_at, 1)}), t('one.deleting_text'), btn(t('one.undelete'), 'undelete', {arg: id, busy: S.busy.has('undelete')}), 'del') : '')
       + sec(t('one.space'), grp([row(t('size.of', {a: size(a.used), b: size(a.limit)}), p >= 1 ? t('one.full') : '', btn(t('one.limit'), 'limit', {arg: id}), {belowH: bar(p, tone(p))}),
         row(t('one.attachments'), '', val(size(a.attachments)))]))
+      + V.accPlan(a)
       + (!a.books.length ? '' : sec(t('n.books', {n: a.books.length}), grp(a.books.map((b, i) => row(t('one.book', {i: i + 1}), b.shared ? t('one.book_shared', {ago: ago(b.last)}) : ago(b.last), val(size(b.bytes)), {icon: 'book-open'})))))
       + sec(t('one.devices'), a.devices.length ? grp(a.devices.map(d => row(d.label, d.connected ? t('one.connected') : ago(d.last), btn(t('one.sign_out'), 'kick', {v: 'sm', arg: d.id, al: t('one.sign_out_of', {device: d.label})}), {icon: 'monitor', id: d.id}))
         .concat(a.devices.length > 1 ? [row(t('one.all_devices'), '', btn(t('one.sign_out_all'), 'kickAll', {v: 'sm'}))] : [])) : empty('monitor', t('one.no_devices')))
       + (a.admin || del ? '' : sec(t('one.section'), grp([
         a.state === 'suspended' ? row(t('one.resume'), t('one.resume_text'), btn(t('one.resume'), 'resume', {busy: S.busy.has('resume')})) : row(t('one.suspend'), t('one.suspend_text'), btn(t('one.suspend_do'), 'suspend')),
         shared ? row(t('one.delete'), t('one.delete_shared', {n: shared})) : row(t('one.delete'), t('one.delete_text'), btn(t('one.delete_do'), 'del', {v: 'dan'}))])));
+  },
+
+  accPlan(a) {
+    const names = data('accounts')?.plans || {}, name = planName(names[a.plan]), g = a.grant && a.grant.plan === a.plan ? a.grant : null;
+    return sec(t('one.plan'), grp([g
+      ? row(name, g.until ? t('one.plan_until', {date: date(g.until, 1)}) : t('one.plan_no_end'), btn(t('one.plan_change'), 'give') + btn(t('one.plan_take'), 'ungive'), {icon: 'gift', badgeH: chip(t('one.plan_given'), 'acc')})
+      : row(name, '', btn(t('one.plan_give'), 'give'), {icon: 'tag'})]));
+  },
+
+  plans() {
+    return top_(t('nav.plans'), btn(t('plan.new'), 'newPlan', {icon: 'plus', busy: S.busy.has('newPlan')})) + guard('plans', 3, d => {
+      const ds = d.plans.filter(p => p.draft);
+      return (ds.length ? callout('info', 'pencil', t('plan.drafts', {n: ds.length}), ds.map(p => planName(p.draft.name)).join(', '), btn(t('plan.review'), 'publish', {v: 'pri'}), 'b-draft') : '')
+        + grp(d.plans.map(p => { const x = p.draft || p.published;
+          return row(planName(x.name), planLine(x, d.default_space).join(' · '), val(heldBy(p.holders)), {href: '#/plan/' + encodeURIComponent(p.id), icon: 'tag', id: p.id, badgeH: p.draft ? chip(t('plan.draft'), 'warn') : ''}); })); });
+  },
+  plan() {
+    const back = `<a class="back" href="#/plans">${ic('chevron-left')}${T('nav.plans')}</a>`, d = data('plans');
+    if (!d) return back + (S.d.plans?.st === 'error' ? failed() : skeleton(2) + skeleton(3));
+    const p = d.plans.find(x => x.id === S.arg);
+    if (!p) return back + empty('tag', t('plan.gone'));
+    const e = editing(p, d), x = e.form, bad = wrong(x);
+    const fld = (f, label, o = {}) => `<label class="fl"><span class="lbl">${T(label)}</span><span class="field ${bad[f] ? 'bad' : ''}"><input data-f="${f}" value="${esc(x[f])}"${o.num ? ' inputmode="decimal"' : ` maxlength="${o.max}"`} autocomplete="off" spellcheck="${!o.num}">${o.suf ? `<span class="note suf">${T(o.suf)}</span>` : ''}</span></label>`;
+    const box = (inner, f = []) => { const m = f.map(k => bad[k]).find(Boolean); return `<div class="grp"><div class="row"><div class="two">${inner}</div>${m ? errLine(t(m)) : ''}</div></div>`; };
+    const space = gb(x.space), over = p.over && !bad.space ? `<div class="note">${T('plan.over', {n: p.over})}</div>` : '';
+    return back + `<header class="top"><div class="tt"><h1 tabindex="-1">${esc(planName(x))}</h1><div class="sub">${p.draft ? chip(t('plan.draft'), 'warn') : chip(t('plan.live'), 'acc')}<span>${esc(heldBy(p.holders))}</span></div></div>${p.draft && p.published ? btn(t('plan.discard'), 'discard', {busy: S.busy.has('discard')}) : ''}${p.draft ? btn(t('plan.review'), 'publish', {v: 'pri', dis: Object.keys(bad).length > 0}) : ''}</header>`
+      + sec(t('plan.name'), box(fld('es', 'plan.es', {max: 40}) + fld('en', 'plan.en', {max: 40}), ['es', 'en']))
+      + sec(t('plan.about'), box(fld('aboutEs', 'plan.es', {max: 200}) + fld('aboutEn', 'plan.en', {max: 200})))
+      + sec(t('one.space'), box(fld('space', 'plan.per_account', {num: 1, suf: 'plan.gb'}), ['space']) + (space ? over : ''))
+      + sec(t('plan.history'), box(fld('history', 'plan.kept', {num: 1, suf: 'plan.days'}), ['history']))
+      + sec(t('plan.backups'), `<div class="grp">${row(t('plan.has_backups'), t('plan.backups_text'), `<button type="button" class="sw ${x.backups ? 'on' : ''}" role="switch" aria-checked="${x.backups}" aria-label="${T('plan.has_backups')}" data-act="planCopies"><i></i></button>`)}<div class="fold ${x.backups ? 'open' : ''}"><div><div class="row"><div class="two">${fld('keep', 'plan.keep', {num: 1, suf: 'plan.copies'})}${fld('lock', 'plan.lock', {num: 1, suf: 'plan.days'})}</div>${bad.keep || bad.lock ? errLine(t(bad.keep || bad.lock)) : ''}</div></div></div></div>`)
+      + (p.id === 'free' ? '' : sec(t('one.section_plan'), grp([row(t('one.delete'), t(p.deletable ? 'plan.nobody' : 'plan.somebody'), btn(t('one.delete_do'), 'delPlan', {v: 'dan', dis: !p.deletable}))])));
   },
 
   server() {
@@ -362,7 +397,7 @@ const V = {
 
   log() {
     const k = needs()[0], today = new Date().toDateString(), yest = new Date(Date.now() - DAY).toDateString();
-    return top_(t('nav.log')) + seg('logF', [[t('log.all')], [t('nav.accounts')], [t('nav.invites')], [t('nav.server')]], S.logF) + guard(k, 6, d => {
+    return top_(t('nav.log')) + seg('logF', [[t('log.all')], [t('nav.accounts')], [t('nav.invites')], [t('nav.plans')], [t('nav.server')]], S.logF) + guard(k, 6, d => {
       const days = []; d.entries.forEach(l => { const key = new Date(l.at).toDateString(); if (days.at(-1)?.key !== key) days.push({key, at: l.at, L: []}); days.at(-1).L.push(l); });
       return (days.length ? days.map(g => sec(g.key === today ? t('time.today') : g.key === yest ? t('time.yesterday') : date(g.at, 1),
         grp(g.L.map(l => { const [icon, text] = phrase(l), who = l.who === 'terminal' || l.who === 'server' ? t('who.' + l.who) : l.who;
@@ -370,15 +405,69 @@ const V = {
         + (d.more ? btn(t('log.more'), 'more', {v: 'more', busy: S.busy.has('more')}) : ''); });
   },
 };
+// ---------- plans ----------
+const heldBy = n => n ? t('plan.holders', {n}) : t('plan.nobody').replace(/\.$/, '');
+const planName = n => n?.[S.lang]?.trim() || n?.es?.trim() || n?.en?.trim() || t('plan.unnamed');
+const planLine = (x, def) => [size(x.space ?? def), t('plan.line_history', {n: x.history_days}), x.backups ? t('plan.line_backups', {n: x.backup_keep, days: t('plan.n_days', {n: x.backup_days})}) : t('plan.line_no_backups')];
+const plain = n => new Intl.NumberFormat(S.lang, {maximumFractionDigits: 6, useGrouping: false}).format(n);
+const gb = s => { s = String(s).trim().replace(',', '.'); return /^\d+(\.\d*)?$|^\.\d+$/.test(s) ? Math.round(+s * GB) : 0; };
+const whole = (s, lo, hi) => { s = String(s).trim(); return /^\d{1,5}$/.test(s) && +s >= lo && +s <= hi ? +s : null; };
+// What is being typed of a plan: it stays as typed until another plan is opened or the draft goes.
+function editing(p, d) {
+  if (S.edit?.id === p.id) return S.edit;
+  const x = p.draft || p.published;
+  S.edit = {id: p.id, was: x, form: {es: x.name.es, en: x.name.en, aboutEs: x.about.es, aboutEn: x.about.en, space: plain((x.space ?? d.default_space) / GB), history: String(x.history_days), backups: x.backups, keep: String(x.backup_keep), lock: String(x.backup_days)}};
+  S.edit.first = S.edit.form.space;
+  return S.edit;
+}
+function wrong(x) {
+  const w = {};
+  if (!x.es.trim() || !x.en.trim()) w[x.es.trim() ? 'en' : 'es'] = 'plan.need_name';
+  if (gb(x.space) < 1048576) w.space = 'limit.number';
+  if (whole(x.history, 0, 3650) === null) w.history = 'plan.need_history';
+  if (x.backups && whole(x.keep, 1, 100) === null) w.keep = 'plan.need_keep';
+  if (x.backups && whole(x.lock, 0, 365) === null) w.lock = 'plan.need_lock';
+  return w;
+}
+function planOf(e) { // the plan as it goes to the server; a number that is not one keeps what there was
+  const x = e.form, was = e.was;
+  return {name: {es: x.es.trim(), en: x.en.trim()}, about: {es: x.aboutEs.trim(), en: x.aboutEn.trim()}, space: x.space === e.first ? was.space : gb(x.space) || was.space,
+    history_days: whole(x.history, 0, 3650) ?? was.history_days, backups: x.backups, backup_keep: whole(x.keep, 1, 100) ?? was.backup_keep, backup_days: whole(x.lock, 0, 365) ?? was.backup_days};
+}
+let saving = null;
+function savePlan() { // a moment after the last key
+  const e = S.edit; clearTimeout(saving);
+  e.dirty = true;
+  saving = setTimeout(() => flushPlan(e), 500);
+}
+async function flushPlan(e) {
+  clearTimeout(saving);
+  if (!e?.dirty) return true;
+  e.dirty = false;
+  try { await api('PUT', `/plans/${encodeURIComponent(e.id)}/draft`, planOf(e)); await load('plans'); return true; } catch (x) { e.dirty = true; if (x.code !== 'signed_out') toast(said(x), {bad: 1}); return false; }
+}
+function changes(p, d) { // what publishing changes of a plan, in words
+  const a = p.published, b = p.draft, out = [], ch = (k, x, y) => { if (x !== y) out.push(t('plan.change', {what: t(k), from: x, to: y})); };
+  if (!a) return [t('plan.is_new'), ...planLine(b, d.default_space)];
+  ch('plan.name', planName(a.name), planName(b.name));
+  if (a.name.es !== b.name.es || a.name.en !== b.name.en) { if (!out.length) out.push(t('plan.name')); }
+  if (a.about.es !== b.about.es || a.about.en !== b.about.en) out.push(t('plan.about'));
+  ch('one.space', size(a.space ?? d.default_space), size(b.space ?? d.default_space));
+  ch('plan.history', t('plan.n_days', {n: a.history_days}), t('plan.n_days', {n: b.history_days}));
+  const c = x => x.backups ? t('plan.line_backups', {n: x.backup_keep, days: t('plan.n_days', {n: x.backup_days})}) : t('plan.no');
+  ch('plan.backups', c(a), c(b));
+  return out;
+}
+
 const ACC_FILTERS = [() => true, a => a.state === 'active', a => a.state === 'suspended', near];
 
-const LOG_ICONS = {invite: 'mail', invite_resend: 'send', invite_remove: 'x', registration: 'users', limit: 'hard-drive', default_limit: 'hard-drive', suspend: 'ban', resume: 'check', delete: 'trash-2', undelete: 'undo-2', deleted: 'trash-2', delete_own: 'trash-2', keep_own: 'undo-2', email_own: 'mail',
+const LOG_ICONS = {invite: 'mail', invite_resend: 'send', invite_remove: 'x', registration: 'users', limit: 'hard-drive', default_limit: 'hard-drive', plan_publish: 'tag', plan_delete: 'trash-2', plan_give: 'gift', plan_take: 'undo-2', suspend: 'ban', resume: 'check', delete: 'trash-2', undelete: 'undo-2', deleted: 'trash-2', delete_own: 'trash-2', keep_own: 'undo-2', email_own: 'mail',
   sign_out: 'log-out', backup: 'download', backup_check: 'check', keep: 'layers', mail_test: 'send', passkey_add: 'key-round', passkey_remove: 'key-round', admin_new: 'user-plus', web_add: 'key-round', web_remove: 'key-round', sign_in: 'shield-check'};
 function phrase(l) { // icon and sentence of one entry of the log
   const a = l.args || {}, no = a.ok === false ? '_bad' : '';
-  const k = {registration: a.open ? 'registration_open' : 'registration_shut', limit: a.bytes == null ? 'limit_all' : 'limit', sign_out: a.device == null ? 'sign_out_all' : 'sign_out'}[l.action] || l.action + no;
+  const k = {registration: a.open ? 'registration_open' : 'registration_shut', limit: a.bytes == null ? 'limit_all' : 'limit', sign_out: a.device == null ? 'sign_out_all' : 'sign_out', plan_give: a.until ? 'plan_give_until' : 'plan_give'}[l.action] || l.action + no;
   if (!LOG_ICONS[l.action] || !T_EN['log.' + k]) return ['activity', t('log.other')];
-  return [no ? 'circle-alert' : LOG_ICONS[l.action], t('log.' + k, {...a, size: a.bytes == null ? '' : size(a.bytes)})];
+  return [no ? 'circle-alert' : LOG_ICONS[l.action], t('log.' + k, {...a, size: a.bytes == null ? '' : size(a.bytes), plan: a.plan ? planName(a.plan) : '', plans: (a.names || []).map(planName).join(', '), name: a.name?.es !== undefined ? planName(a.name) : a.name, until: a.until ? date(a.until) : ''})];
 }
 
 // ---------- painting ----------
@@ -411,7 +500,7 @@ function placeSegs() {
 // how: 'enter' for a new screen, 'fresh' when its data arrives, '' for the rest.
 function render(how = '') {
   const v = $('#view'), f = document.activeElement, mine = f && f !== document.body && v.contains(f), screen = !S.me ? 'boot' : S.route;
-  const sel = !mine ? '' : f.dataset.act ? `[data-act="${f.dataset.act}"]${f.dataset.arg ? `[data-arg="${CSS.escape(f.dataset.arg)}"]` : ''}` : f.id ? '#' + CSS.escape(f.id) : f.matches('a[href]') ? `a[href="${CSS.escape(f.getAttribute('href'))}"]` : '';
+  const sel = !mine ? '' : f.dataset.f ? `[data-f="${f.dataset.f}"]` : f.dataset.act ? `[data-act="${f.dataset.act}"]${f.dataset.arg ? `[data-arg="${CSS.escape(f.dataset.arg)}"]` : ''}` : f.id ? '#' + CSS.escape(f.id) : f.matches('a[href]') ? `a[href="${CSS.escape(f.getAttribute('href'))}"]` : '';
   $('#app').classList.toggle('out', ['boot', 'login', 'first'].includes(screen));
   if (how === 'enter') { for (const k in segPos) delete segPos[k]; v.innerHTML = V[screen](); } else morph(v, V[screen]());
   if (how) v.className = how;
@@ -421,7 +510,7 @@ function render(how = '') {
   if (mine && !v.contains(document.activeElement) && !$('#layers .backdrop:not(.leaving)')) ((sel && $(sel, v)) || $('h1', v))?.focus({preventScroll: true});
 }
 function renderNav() {
-  const el = $('#nav'), cur = S.route === 'account' ? 'accounts' : S.route, look = data('overview')?.problems.length;
+  const el = $('#nav'), cur = S.route === 'account' ? 'accounts' : S.route === 'plan' ? 'plans' : S.route, look = data('overview')?.problems.length;
   el.setAttribute('aria-label', t('nav.label')); $('#host').textContent = S.me?.host || '';
   morph(el, '<span class="nav-pill"></span>' + NAV.map(([k, i]) => `<a class="navi ${k === cur ? 'on' : ''}" href="#/${k}" data-row="${k}"${k === cur ? ' aria-current="page"' : ''} aria-label="${T('nav.' + k)}">${ic(i)}<span class="t">${T('nav.' + k)}</span>${k === 'server' && look ? `<span class="dot" title="${T('nav.look')}"></span>` : ''}</a>`).join(''));
   const mail = S.me?.email || '', me = $('#me'); me.setAttribute('aria-label', mail);
@@ -434,14 +523,15 @@ function route(err = '') {
   closeMenu(); $$('.backdrop').forEach(b => b._close?.(null));
   if (!S.me) return render('enter');
   const [r, a] = location.hash.replace(/^#\//, '').split('/');
-  let to = [...NAV.map(n => n[0]), 'account', 'login', 'first'].includes(r) ? r : 'home';
+  let to = [...NAV.map(n => n[0]), 'account', 'plan', 'login', 'first'].includes(r) ? r : 'home';
   const out = to === 'login' || to === 'first';
   if (!inNet() && !out) { S.after = location.hash; to = 'login'; }
   if (!inNet() && !S.me.has_admin) to = 'first';
   if (inNet() && out) to = 'home';
   if (to !== r) history.replaceState(null, '', '#/' + to);
   if (to !== S.route) { S.openErr = ''; S.fresh.clear(); }
-  let arg = ''; try { arg = to === 'account' ? decodeURIComponent(a || '') : ''; } catch { /* a broken address: no such account */ }
+  if (S.edit) { flushPlan(S.edit); S.edit = null; }
+  let arg = ''; try { arg = to === 'account' || to === 'plan' ? decodeURIComponent(a || '') : ''; } catch { /* a broken address: no such account */ }
   S.route = to; S.arg = arg; S.gateErr = err;
   if (to === 'first') { S.step = 'code'; S.setup = null; S.code = ''; }
   title(); render('enter'); $('#main').scrollTop = 0; S.refreshed = Date.now();
@@ -599,7 +689,6 @@ async function pass(work, failText) { // the signing-in screens: what fails is s
 }
 const acct = () => data('account/' + S.arg);
 const onAccount = (method, tail, body, signal) => api(method, '/accounts/' + encodeURIComponent(S.arg) + tail, body, signal);
-const setDefault = async bytes => { await api('PUT', '/default-limit', {bytes}); await reload(); };
 
 const ACT = {
   invite: inviteDlg,
@@ -619,10 +708,8 @@ const ACT = {
   clearQ() { S.q = ''; render(); $('#q')?.focus(); },
   sort(k) { if (S.sort === k) S.desc = !S.desc; else { S.sort = k; S.desc = k !== 'email'; } render(); },
   sortMenu(_, b) { showMenu(b, SORTS.map(k => ({k, t: t('sort.' + k), on: S.sort === k})), i => { S.sort = i.k; S.desc = i.k !== 'email'; render(); }); },
-  defMenu(_, b) { const was = data('accounts').default_limit, sizes = [...new Set([500 * MB, GB, 2 * GB, 5 * GB, 10 * GB, was])].sort((x, y) => x - y);
-    showMenu(b, sizes.map(k => ({k, t: size(k), on: was === k})), i => { if (i.k !== was) run('def', async () => { await setDefault(i.k); toast(t('acc.default_is', {size: size(i.k)}), {undo: () => setDefault(was)}); }); }); },
   limit() {
-    const a = acct(), def = data('accounts')?.default_limit, max = data('overview')?.disk.total, was = a.own_limit ? a.limit : null;
+    const a = acct(), def = a.plan_limit, max = data('overview')?.disk.total, was = a.own_limit ? a.limit : null;
     const inGb = b => new Intl.NumberFormat(S.lang, {maximumFractionDigits: 3, useGrouping: false}).format(b / GB), set = async (bytes, s) => { await onAccount('PUT', '/limit', {bytes}, s); await reload(); };
     layer(`${head('hard-drive', t('limit.title'), t('limit.text', {size: size(a.used)}))}<label class="lbl" for="lg">${T('limit.field')}</label><div class="field"><input id="lg" inputmode="decimal" value="${esc(inGb(a.limit))}" autocomplete="off" data-af><span class="note suf">GB</span></div><div class="tools">${def ? `<button type="button" class="btn sm" data-g="${esc(inGb(def))}">${T('limit.default', {size: size(def)})}</button>` : ''}${[1, 5, 10, 25].map(g => `<button type="button" class="btn sm" data-g="${g}">${g} GB</button>`).join('')}</div><div class="note fixed" id="lm" role="status"></div><div class="dlg-actions"><button type="button" class="btn" data-x>${T('do.cancel')}</button><button type="button" class="btn pri" id="ok">${T('do.save')}</button></div>`, (d, close, signal) => {
       const i = $('#lg', d), ok = $('#ok', d), bytes = () => { const s = i.value.trim().replace(',', '.'); return /^\d+(\.\d*)?$|^\.\d+$/.test(s) ? Math.round(+s * GB) : 0; };
@@ -643,6 +730,38 @@ const ACT = {
       bodyH: `<div class="lines">${line(T('delete.copy', {books: t('n.books', {n: a.books.length}), size: size(a.used)}), 'x')}${line(T('delete.kept'), 'check', 'keep')}</div>`,
       run: async s => { const r = await onAccount('DELETE', '', {}, s); await reload(); toast(t('one.deleting', {date: date(r.delete_at, 1)})); $('#main').scrollTo({top: 0, behavior: calm.matches ? 'auto' : 'smooth'}); }}); },
   undelete: () => run('undelete', async () => { await onAccount('POST', '/undelete'); await fold('del'); await reload(); toast(t('one.undeleted')); }),
+
+  newPlan: () => run('newPlan', async () => { const f = data('plans').plans.find(p => p.id === 'free').published, {default_space} = data('plans');
+    const {id} = await api('POST', '/plans', {...f, name: {es: '', en: ''}, about: {es: '', en: ''}, space: f.space ?? default_space}); await load('plans'); go('plan/' + id); }),
+  planCopies() { S.edit.form.backups = !S.edit.form.backups; savePlan(); render(); },
+  discard: () => run('discard', async () => { clearTimeout(saving); S.edit.dirty = false; await api('DELETE', `/plans/${encodeURIComponent(S.arg)}/draft`); S.edit = null; await load('plans'); render('enter'); toast(t('plan.discarded')); }),
+  delPlan() { const p = data('plans').plans.find(x => x.id === S.arg);
+    ask({icon: 'trash-2', dang: 1, key: 1, title: t('plan.delete', {name: planName((p.draft || p.published).name)}), text: t('plan.delete_text'), ok: t('one.delete'),
+      run: async s => { S.edit = null; await api('DELETE', '/plans/' + encodeURIComponent(p.id), {}, s); await load('plans'); go('plans'); toast(t('plan.deleted')); }}); },
+  async publish() {
+    if (S.edit && !await flushPlan(S.edit)) return;
+    const d = data('plans'), ds = d.plans.filter(p => p.draft), broken = ds.find(p => !p.draft.name.es || !p.draft.name.en);
+    if (broken) { toast(t('plan.need_name'), {bad: 1}); return go('plan/' + broken.id); }
+    ask({icon: 'tag', key: 1, title: t('plan.publish_title'), text: t('plan.publish_text'), ok: t('plan.publish'),
+      bodyH: `<div class="grp scroll">${ds.map(p => `<div class="row"><div class="row-title"><span>${esc(planName(p.draft.name))}</span></div><div class="row-d">${changes(p, d).map(esc).join('<br>')}</div><div class="note">${esc(heldBy(p.holders))}</div>${p.over ? errLine(t('plan.over', {n: p.over})) : ''}</div>`).join('')}</div>`,
+      run: async s => { await api('POST', '/plans/publish', {drafts: Object.fromEntries(ds.map(p => [p.id, p.draft]))}, s); S.edit = null; await reload(); render(); toast(t('plan.published')); }}); },
+  async give() {
+    if (!data('plans')) await load('plans');
+    const a = acct(), P = (data('plans')?.plans || []).filter(p => p.published), g = a.grant && a.grant.plan === a.plan ? a.grant : null;
+    if (!P.length) return toast(t('state.failed'), {bad: 1});
+    let to = a.plan, months = g ? g.until ? -1 : 0 : 0;
+    const end = m => { if (m === -1) return g.until; if (!m) return null; const x = new Date(); x.setMonth(x.getMonth() + m); return x.getTime(); };
+    layer(`${head('gift', t('give.title', {email: a.email}), t('give.text'))}<span class="lbl">${T('one.plan')}</span><div class="tools" id="gp"></div><span class="lbl">${T('give.until')}</span><div class="tools" id="gu"></div><div class="note fixed" id="gn" role="status"></div><div class="dlg-actions"><button type="button" class="btn" data-x>${T('do.cancel')}</button><button type="button" class="btn pri" id="ok">${ic('key-round')}<span>${T('give.do')}</span></button></div>`, (d, close, signal) => {
+      const opt = (label, k, on) => `<button type="button" class="btn sm" aria-pressed="${on}" data-k="${esc(k)}">${esc(label)}</button>`;
+      const paint = () => { morph($('#gp', d), P.map(p => opt(planName(p.published.name), p.id, p.id === to)).join(''));
+        morph($('#gu', d), [[0, t('give.no_end')], ...(g?.until ? [[-1, date(g.until)]] : []), [1, t('give.months', {n: 1})], [3, t('give.months', {n: 3})], [6, t('give.months', {n: 6})], [12, t('give.year')]].map(([m, l]) => opt(l, m, m === months)).join(''));
+        const e = end(months); $('#gn', d).textContent = e ? t('give.then', {date: date(e, 1)}) : ''; };
+      $('#gp', d).onclick = e => { const b = e.target.closest('[data-k]'); if (b) { to = b.dataset.k; paint(); } };
+      $('#gu', d).onclick = e => { const b = e.target.closest('[data-k]'); if (b) { months = +b.dataset.k; paint(); } };
+      paint();
+      $('#ok', d).onclick = working(d, close, signal, async () => { await onAccount('PUT', '/plan', {plan: to, until: end(months)}, signal); await reload(); toast(t('give.done', {plan: planName(P.find(p => p.id === to).published.name)})); });
+    }); },
+  ungive() { ask({icon: 'undo-2', key: 1, title: t('take.title', {email: acct().email}), text: t('take.text'), ok: t('take.do'), run: async s => { await onAccount('DELETE', '/plan', {}, s); await reload(); toast(t('take.done')); }}); },
 
   backup: () => run('backup', async () => { await api('POST', '/backups'); drop('server', 'overview'); S.copying = true; render(); await load(needs()[0]); }),
   verify: id => run('verify' + id, async () => { const {ok} = await api('POST', `/backups/${encodeURIComponent(id)}/check`); ok ? S.damaged.delete(id) : S.damaged.add(id); await load('server'); ok ? toast(t('srv.good')) : toast(t('srv.wrong'), {bad: 1}); }),
@@ -674,6 +793,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { S.q = e.target.value; render(); }
+  if (e.target.dataset.f && S.edit) { S.edit.form[e.target.dataset.f] = e.target.value; savePlan(); render(); }
   if (e.target.id === 'fc') { const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); e.target.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v; S.code = v; render(); }
 });
 document.addEventListener('keydown', e => { if (e.target.id === 'fc' && e.key === 'Enter' && S.code.length === 8) ACT.code(); if (e.target.id === 'q' && e.key === 'Escape' && S.q) ACT.clearQ(); });

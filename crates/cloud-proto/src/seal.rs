@@ -50,6 +50,8 @@ pub enum Kind {
     Attachment = 3,
     /// The vectors of a page for Quill's search ([`crate::wire::MINOR_INDEX`]).
     Index = 4,
+    /// A page's version (`versions.rs`, [`crate::wire::MINOR_PLANS`]).
+    Version = 5,
 }
 
 impl Kind {
@@ -59,6 +61,7 @@ impl Kind {
             2 => Some(Kind::Snapshot),
             3 => Some(Kind::Attachment),
             4 => Some(Kind::Index),
+            5 => Some(Kind::Version),
             _ => None,
         }
     }
@@ -229,7 +232,7 @@ pub fn padded_len(kind: Kind, content_len: usize) -> u64 {
             n.div_ceil(16384) * 16384
         }
         // One per page, most of them small: padded like attachments, each would take 64 KiB.
-        Kind::Index => n.next_multiple_of(if n <= 65536 { 4096 } else { 65536 }),
+        Kind::Index | Kind::Version => n.next_multiple_of(if n <= 65536 { 4096 } else { 65536 }),
         Kind::Snapshot | Kind::Attachment => n.div_ceil(65536).max(1) * 65536,
     }
 }

@@ -7,7 +7,7 @@
 //!
 //! Layout of the backup folder:
 //!
-//! - `files/<snap|blob>/<first 2 hex>/<sha256>`: the sealed files, shared by all backups.
+//! - `files/<snap|blob|hist|copy>/<first 2 hex>/<sha256>`: the sealed files, shared by all backups.
 //! - `<id>/folio-cloud.db` and `<id>/manifest.json`: one backup. `id` is the UTC time,
 //!   `YYYYMMDD-HHMMSS`, with `-2`, `-3`… if taken.
 //! - `.partial-<uuid>/`: a backup being made or removed; never listed.
@@ -428,9 +428,15 @@ fn read_db(db: &Path) -> Result<(i64, Vec<(String, u64)>)> {
     if sound != "ok" {
         bail!("integrity check failed: {sound}");
     }
-    let schema = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let schema: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let mut files = Vec::new();
-    for sql in ["SELECT blob_id, bytes FROM snapshots ORDER BY blob_id", "SELECT 'blob/' || notebook_id || '/' || blob_id, bytes FROM blobs ORDER BY 1"] {
+    let mut from = vec!["SELECT blob_id, bytes FROM snapshots ORDER BY blob_id", "SELECT 'blob/' || notebook_id || '/' || blob_id, bytes FROM blobs ORDER BY 1"];
+    if schema >= 10 {
+        from.push("SELECT 'hist/' || notebook_id || '/' || id, bytes FROM versions WHERE about IS NOT NULL ORDER BY 1");
+        // One still coming is not worth keeping: its device sends it again.
+        from.push("SELECT 'copy/' || b.account_id || '/' || b.id || '/' || p.n, p.bytes FROM backup_pieces p JOIN backups b ON b.id = p.backup_id WHERE b.at IS NOT NULL ORDER BY 1");
+    }
+    for sql in from {
         let mut st = conn.prepare(sql)?;
         for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))? {
             files.push(row?);
@@ -439,12 +445,14 @@ fn read_db(db: &Path) -> Result<(i64, Vec<(String, u64)>)> {
     Ok((schema, files))
 }
 
-/// `snap` or `blob`, for a key that is safe as a path (the rule of `DiskBlobStore`).
+/// The first part (`snap`, `blob`, `hist` or `copy`), for a key that is safe as a path (the rule of `DiskBlobStore`).
 fn key_kind(key: &str) -> Result<&'static str> {
     let safe = key.split('/').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
     match key.split_once('/') {
         Some(("snap", _)) if safe => Ok("snap"),
         Some(("blob", _)) if safe => Ok("blob"),
+        Some(("hist", _)) if safe => Ok("hist"),
+        Some(("copy", _)) if safe => Ok("copy"),
         _ => Err(anyhow!("invalid blob key")),
     }
 }

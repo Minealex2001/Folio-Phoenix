@@ -186,7 +186,7 @@ Pantallas 9 a 13, para lo que falta de la C3d. Todo sale de Ajustes › Folio Cl
 - **Primer uso** (`../onboarding/quill.html`): paso «Folio Cloud» después de «En tu equipo», con «Solo en este equipo» elegido. En
   «¿Qué quieres traer?», la primera opción es entrar en Folio Cloud, para quien estrena un segundo equipo.
 
-## Ampliación de la C4: espacio, copias e historial (2026-12-23, sin validar)
+## Ampliación de la C4: espacio, copias e historial (2026-12-23, aprobada por el dueño el mismo día)
 
 Pantallas 15 a 18, hechas a partir de la app real (Ajustes › Copias de seguridad y el panel Historial). Tamaños, días y límites son ejemplos.
 
@@ -201,4 +201,5 @@ Pantallas 15 a 18, hechas a partir de la app real (Ajustes › Copias de segurid
 Qué hacía la app antigua (`docs/referencia/`, K4): copias cifradas en la nube como un paquete incremental, incluidas en la cuenta gratuita (500 MiB),
 con una lista para importarlas y borrarlas. El plan nuevo (9.2) deja las copias fuera de Gratis: es un cambio, por eso se pregunta.
 
-Preguntas: dónde se guardan las copias; si la beta (plan Gratis, 1 GB) las tiene; cuántas copias y cuántos días de protección.
+Decidido por el dueño (2026-12-23): las copias se guardan en el propio servidor, no en otro sitio; la beta (plan Gratis, 1 GB) las tiene;
+7 últimas por libreta y 14 días sin poder borrarse. Hecha en `crates/app/src/cloud/{copies,space_dialog}.rs` e `history_view.rs`.

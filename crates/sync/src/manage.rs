@@ -36,6 +36,8 @@ pub struct AccountInfo {
     pub quota_bytes: u64,
     /// When the recovery key was made; `None`: the account has none.
     pub recovery_ms: Option<i64>,
+    /// `None`: a server from before there were plans.
+    pub plan: Option<folio_cloud_proto::api::PlanInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,7 +92,7 @@ pub async fn probe_server(base: &str) -> Result<ServerInfo> {
 impl Account {
     pub async fn info(&self) -> Result<AccountInfo> {
         let s: AccountSpace = self.t.cbor::<(), _>("GET", "/account/info", None, true).await?;
-        Ok(AccountInfo { email: s.email, used_bytes: s.used_bytes, quota_bytes: s.quota_bytes, recovery_ms: s.recovery_ms })
+        Ok(AccountInfo { email: s.email, used_bytes: s.used_bytes, quota_bytes: s.quota_bytes, recovery_ms: s.recovery_ms, plan: s.plan })
     }
 
     /// The account's devices, this one first, then the last seen.

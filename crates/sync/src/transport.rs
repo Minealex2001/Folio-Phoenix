@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::Uuid;
-use folio_cloud_proto::api::{CreateNotebook, MemberKeys, PutRoster, RosterBundle, SignedDevices, SignedPurge, UsedBlobs, UsedReply};
+use folio_cloud_proto::api::{CreateNotebook, DropVersions, MemberKeys, PutRoster, PutVersion, RosterBundle, SignedDevices, SignedPurge, UsedBlobs, UsedReply, Versions};
 use folio_cloud_proto::wire::{self, ApiError, BatchPage, ClientMsg, Limits, Reject, ServerMsg, StoredBatch, WireError};
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::mpsc;
@@ -74,6 +74,19 @@ pub trait Transport: Send + Sync + 'static {
     fn put_blob(&self, notebook: Uuid, blob: &str, sealed: Vec<u8>) -> impl Future<Output = Result<()>> + Send;
     /// Say which attachments the notebook uses.
     fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> impl Future<Output = Result<UsedReply>> + Send;
+    /// What changed in the pages' versions after change `after`. A transport without them keeps none.
+    fn versions(&self, _notebook: Uuid, _after: u64) -> impl Future<Output = Result<Versions>> + Send {
+        async { Ok(Versions { days: 0, rows: Vec::new(), more: false, last: u64::MAX }) }
+    }
+    fn put_version(&self, _notebook: Uuid, _version: Uuid, _req: PutVersion) -> impl Future<Output = Result<()>> + Send {
+        async { Ok(()) }
+    }
+    fn get_version(&self, _notebook: Uuid, _version: Uuid) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send {
+        async { Ok(None) }
+    }
+    fn drop_versions(&self, _notebook: Uuid, _req: DropVersions) -> impl Future<Output = Result<()>> + Send {
+        async { Ok(()) }
+    }
     /// Delete what is there again under the current keys.
     fn purge(&self, notebook: Uuid, purge: SignedPurge) -> impl Future<Output = Result<()>> + Send;
     /// Ends when whoever owns the transport wants its calls given up (the engine, asked to let go of
@@ -495,6 +508,27 @@ impl Transport for WsTransport {
 
     async fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> Result<UsedReply> {
         self.cbor("PUT", &format!("/notebooks/{notebook}/used"), Some(&used), true).await
+    }
+
+    async fn versions(&self, notebook: Uuid, after: u64) -> Result<Versions> {
+        self.cbor::<(), _>("GET", &format!("/notebooks/{notebook}/history?after={after}"), None, true).await
+    }
+
+    async fn put_version(&self, notebook: Uuid, version: Uuid, req: PutVersion) -> Result<()> {
+        self.cbor("PUT", &format!("/notebooks/{notebook}/history/{version}"), Some(&req), true).await
+    }
+
+    async fn get_version(&self, notebook: Uuid, version: Uuid) -> Result<Option<Vec<u8>>> {
+        let (s, b) = self.call("GET", &format!("/notebooks/{notebook}/history/{version}"), None, true).await?;
+        if s == 404 && serde_json::from_slice::<ApiError>(&b).is_ok_and(|e| e.reject.is_none()) {
+            return Ok(None);
+        }
+        Self::check(s, &b)?;
+        Ok(Some(b))
+    }
+
+    async fn drop_versions(&self, notebook: Uuid, req: DropVersions) -> Result<()> {
+        self.cbor("POST", &format!("/notebooks/{notebook}/history/drop"), Some(&req), true).await
     }
 
     async fn purge(&self, notebook: Uuid, purge: SignedPurge) -> Result<()> {

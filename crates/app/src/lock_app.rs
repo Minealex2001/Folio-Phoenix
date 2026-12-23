@@ -585,6 +585,9 @@ impl FolioApp {
         s.tray_notice_shown |= self.settings.tray_notice_shown;
         // (and the head of Home is changed in Home)
         s.home = self.settings.home.clone();
+        if s.cloud_copies && !self.settings.cloud_copies {
+            self.backup_check_now();
+        }
         self.apply_settings(s, system, cx);
         self.apply_lock_prefs(cx);
     }

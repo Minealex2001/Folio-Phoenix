@@ -143,6 +143,8 @@ pub struct Settings {
     pub auto_lock_minutes: Option<u32>,
     /// Lock an encrypted notebook when the window is minimised.
     pub lock_on_minimize: bool,
+    /// «Subir copias a Folio Cloud».
+    pub cloud_copies: bool,
     /// Closing the main window hides it; Folio stays in the notification area (old app: on).
     pub close_to_tray: bool,
     /// Minimising the main window hides it to the notification area (old app: off).
@@ -251,6 +253,7 @@ impl Default for Settings {
             remote_images: false,
             auto_lock_minutes: Some(DEFAULT_AUTO_LOCK_MINUTES),
             lock_on_minimize: false,
+            cloud_copies: false,
             close_to_tray: true,
             minimize_to_tray: false,
             tray_notice_shown: false,
@@ -286,6 +289,7 @@ impl Settings {
             // 0 means "Nunca".
             "autoLockMinutes": self.auto_lock_minutes.unwrap_or(0),
             "lockOnMinimize": self.lock_on_minimize,
+            "cloudCopies": self.cloud_copies,
             "closeToTray": self.close_to_tray,
             "minimizeToTray": self.minimize_to_tray,
             "trayNoticeShown": self.tray_notice_shown,
@@ -328,7 +332,7 @@ impl Settings {
         if let Some(b) = v.get("lockOnMinimize").and_then(Value::as_bool) {
             s.lock_on_minimize = b;
         }
-        for (key, field) in [("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown), ("crashReports", &mut s.crash_reports), ("driveDeleteOriginalsOnUpload", &mut s.drive_delete_originals)] {
+        for (key, field) in [("cloudCopies", &mut s.cloud_copies), ("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown), ("crashReports", &mut s.crash_reports), ("driveDeleteOriginalsOnUpload", &mut s.drive_delete_originals)] {
             if let Some(b) = v.get(key).and_then(Value::as_bool) {
                 *field = b;
             }

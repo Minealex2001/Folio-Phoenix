@@ -284,6 +284,7 @@ fn device_id(conn: &Connection, db: &Path) -> Result<String> {
         // it the copy could not be edited.
         let n = conn.execute("DELETE FROM kv WHERE key LIKE 'local.sync.%' AND key <> ?1", [KV_SYNC_MEMBER])?;
         conn.execute("DELETE FROM quill_shared", [])?;
+        crate::history_share::forget(conn)?;
         if n > 0 {
             folio_log::info("store: restored copy unlinked from the cloud", &[("keys", n.into())]);
         }

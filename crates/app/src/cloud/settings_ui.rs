@@ -415,14 +415,12 @@ impl CloudSettings {
         let mut full = matches!(open_state(self.cloud.read(cx)), Some(OpenState::Full));
         if let Some(i) = info {
             let size = super::sync_dialog::space_label;
-            let mut space = SettingsRow::new(tr!("cloud-set-space"));
+            let mut space = SettingsRow::new(tr!("cloud-set-space"))
+                .control(Button::new("cset-what", tr!("cloud-set-what-takes")).outline().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_space(cx)))));
             space = if i.quota_bytes > 0 {
                 let f = (i.used_bytes as f64 / i.quota_bytes as f64).min(1.) as f32;
                 full |= f >= 1.;
                 let tone = if full { Tone::Danger } else if f >= NEARLY_FULL { Tone::Warning } else { Tone::Accent };
-                if full || f >= NEARLY_FULL {
-                    space = space.control(Button::new("cset-what", tr!("cloud-set-what-takes")).outline().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_notebooks(cx)))));
-                }
                 space
                     .description(tr!("cloud-set-space-of", used = size(i.used_bytes).as_str(), total = size(i.quota_bytes).as_str()))
                     .below(ProgressBar::new(f).tone(tone).animated("cset-space"))

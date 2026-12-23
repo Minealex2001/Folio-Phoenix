@@ -16,6 +16,7 @@
 //! | `PUT /account/slots` | [`PutAccountSlots`] | – |
 //! | `PUT /account/devices` | [`PutDeviceList`] | – |
 //! | `GET /account/info` | – | [`AccountSpace`] |
+//! | `GET /account/space` | – | [`SpaceReport`] |
 //! | `POST /account/email/start` | [`ChangeEmail`] | – (409: the address has an account) |
 //! | `POST /account/email/finish` | [`ChangeEmailFinish`] | – |
 //! | `GET /account/export` | – | what the server knows of the account (JSON, to be saved as it comes) |
@@ -29,6 +30,18 @@
 //! | `DELETE /notebooks/{id}` | – | – |
 //! | `GET /notebooks/{id}/size` | – | [`JoinSize`] |
 //! | `PUT /notebooks/{id}/name` | [`PutName`] | – |
+//! | `PUT /notebooks/{id}/used` | [`UsedBlobs`] | [`UsedReply`] |
+//! | `POST /notebooks/{id}/clean` | [`Signed`] [`Clean`] | [`Cleaned`] |
+//! | `GET /notebooks/{id}/history?after=N` | – | [`Versions`] |
+//! | `PUT /notebooks/{id}/history/{version}` | [`PutVersion`] | – |
+//! | `GET /notebooks/{id}/history/{version}` | – | the sealed version |
+//! | `POST /notebooks/{id}/history/drop` | [`DropVersions`] | – |
+//! | `GET /backups` | – | [`Backups`] |
+//! | `POST /backups` | [`StartBackup`] | – |
+//! | `PUT /backups/{id}/piece/{n}` | the sealed piece | – |
+//! | `GET /backups/{id}/piece/{n}` | – | the sealed piece |
+//! | `POST /backups/{id}/done` | – | – |
+//! | `DELETE /backups/{id}` | – | – (409: it is still protected) |
 //! | `POST /notebooks/{id}/prove` | – | [`MemberChallenge`] |
 //! | `POST /notebooks/{id}/prove/finish` | [`MemberProof`] | – |
 //! | `GET /notebooks/{id}/roster` | – | [`RosterBundle`] |
@@ -342,6 +355,167 @@ pub struct AccountSpace {
     pub quota_bytes: u64,
     /// When the recovery key's slot was put.
     pub recovery_ms: Option<i64>,
+    /// From minor 10 on.
+    #[serde(default)]
+    pub plan: Option<PlanInfo>,
+}
+
+/// What the account's plan gives, besides its space. The administrator sets it: nothing here is fixed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanInfo {
+    pub id: String,
+    pub name_es: String,
+    pub name_en: String,
+    /// How long pages' versions are kept (0: not at all).
+    pub history_days: u32,
+    pub backups: Option<BackupPolicy>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupPolicy {
+    /// The backups kept of each notebook, not counting the older ones still protected.
+    pub keep: u32,
+    /// How long nobody can delete a backup.
+    pub lock_days: u32,
+}
+
+/// `GET /account/space`: what takes the account's space.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceReport {
+    pub quota_bytes: u64,
+    pub used_bytes: u64,
+    pub notebooks: Vec<NotebookSpace>,
+}
+
+/// What a notebook the account owns takes. One that is no longer in the cloud has only `backups`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotebookSpace {
+    pub id: Uuid,
+    /// Pages and everything else that is not below.
+    pub pages: u64,
+    pub files: u64,
+    /// Of `files`, what no page uses any more.
+    pub unused: u64,
+    pub audio: u64,
+    pub history: u64,
+    pub backups: u64,
+}
+
+/// What `POST /notebooks/{id}/clean` deletes from the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CleanWhat {
+    /// The attachments no page uses.
+    Unused,
+    /// The recordings of meetings.
+    Audio,
+    /// Pages' versions.
+    History,
+}
+
+/// Signed by a device of the notebook's owner ([`Signed`], [`CLEAN_CTX`]): the session alone does not delete.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clean {
+    pub notebook: Uuid,
+    pub what: CleanWhat,
+    /// When it was asked, in ms: an old one is refused.
+    pub at_ms: i64,
+}
+
+pub const CLEAN_CTX: &[u8] = b"folio-cloud/clean/v1\0";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signed {
+    #[serde(with = "serde_bytes")]
+    pub body: Vec<u8>,
+    /// Ed25519 of the session's device, over the context of what `body` is and `body`.
+    #[serde(with = "serde_bytes")]
+    pub sig: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cleaned {
+    pub bytes: u64,
+}
+
+// ------------------------------------------------------------------ backups
+
+/// `POST /backups`: a backup is about to come. Its place is kept until it is done, or a day.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartBackup {
+    pub id: Uuid,
+    pub notebook: Uuid,
+    /// As it will be stored ([`crate::backup::sealed_len`]).
+    pub bytes: u64,
+    pub pieces: u32,
+    /// [`crate::backup::Sealer::seal_about`].
+    #[serde(with = "serde_bytes")]
+    pub about: Vec<u8>,
+}
+
+/// The account's backups that are whole, newest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backups {
+    /// `None`: its plan has none. The ones there are can still be restored.
+    pub policy: Option<BackupPolicy>,
+    pub backups: Vec<BackupRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupRow {
+    pub id: Uuid,
+    pub notebook: Uuid,
+    pub at_ms: i64,
+    pub bytes: u64,
+    pub pieces: u32,
+    #[serde(with = "serde_bytes")]
+    pub about: Vec<u8>,
+    /// Until then nobody can delete it, the owner of the account neither.
+    pub locked_until_ms: i64,
+    /// The next one that comes will take its place.
+    pub next_out: bool,
+}
+
+// ------------------------------------------------------------------ pages' versions
+
+/// The most versions of one [`Versions`] or [`DropVersions`].
+pub const MAX_VERSIONS: usize = 1000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutVersion {
+    /// [`crate::versions::seal_about`].
+    #[serde(with = "serde_bytes")]
+    pub about: Vec<u8>,
+    /// [`crate::Kind::Version`].
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
+}
+
+/// What changed in the versions of a notebook after the one asked, oldest change first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Versions {
+    /// How long its owner's plan keeps them (0: not at all; there is nothing to send).
+    pub days: u32,
+    pub rows: Vec<VersionRow>,
+    pub more: bool,
+    /// The last change there is. Lower than one a device saw: the server was restored from a backup, and the
+    /// device starts over.
+    pub last: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionRow {
+    /// Goes up with each change of the notebook's versions.
+    pub n: u64,
+    pub id: Uuid,
+    pub at_ms: i64,
+    pub epoch: u32,
+    /// `None`: it is no longer kept.
+    pub about: Option<serde_bytes::ByteBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DropVersions {
+    pub ids: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,6 +571,9 @@ pub struct UsedBlobs {
     /// The last batch the device has: the server takes no list from one that is behind.
     pub cursor: u64,
     pub ids: Vec<String>,
+    /// Of `ids`, the recordings of meetings, so that the account's owner sees what they take. From minor 10 on.
+    #[serde(default)]
+    pub audio: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

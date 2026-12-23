@@ -87,3 +87,4 @@ views-history-total = { $count } en total
 views-history-unknown-block = Bloque «{ $name }»
 views-history-unpin = Quitar el fijado
 views-history-viewing = Estás viendo la versión del { $when }
+views-history-elsewhere = Otro equipo

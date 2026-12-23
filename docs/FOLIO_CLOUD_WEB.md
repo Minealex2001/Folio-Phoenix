@@ -168,7 +168,7 @@ Contenido del `id_token`:
 
 ### `GET /web/v1/account` **[EXISTE HOY]**
 
-Mientras no haya pagos, `plan` es siempre `{"id": "free", "status": "none"}` con lo demás a `null`.
+Mientras no haya pagos, `plan.status` es siempre `none` y lo demás, `null`. `plan.id` es `free` o el plan que el dueño le haya dado a mano.
 
 ```json
 {
@@ -182,7 +182,7 @@ Mientras no haya pagos, `plan` es siempre `{"id": "free", "status": "none"}` con
 ```
 
 - `deletes_ms`: si no es `null`, la persona ha pedido borrar su cuenta y se borrará ese día. Se cancela desde Folio.
-- `plan.id`: `free`, `personal`, `student` o `teams`.
+- `plan.id`: `free`, o el de otro plan. Los crea el dueño en su panel, así que la lista no es cerrada.
 - `plan.status`:
 
 | Valor | Significa | Qué enseña la web |

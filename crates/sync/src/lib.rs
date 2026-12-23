@@ -7,6 +7,7 @@
 //!   new device with the help of one that has it.
 //! - [`manage`]: the account's space, devices, recovery key and list of notebooks; `removals.rs`: taking a device
 //!   out, finished later if it was cut short.
+//! - [`space`]: what takes the account's space, and its backups.
 //! - [`secrets`]: where the secrets live (the system keychain; a file only in tests).
 //! - [`device`]: this device's id, Ed25519 key (keychain) and batch counter.
 //! - [`transport`]: [`Transport`], with the real WebSocket + HTTP one and an in-memory one for tests.
@@ -34,6 +35,7 @@ pub mod manage;
 pub mod passkey;
 mod removals;
 pub mod secrets;
+pub mod space;
 pub mod transport;
 
 pub use account::{Account, AccountError, CodeChecked, NewAccount, Place, SignIn, SignedIn, Unlock};
@@ -41,6 +43,7 @@ pub use device::{Device, DeviceKeyStore, FileKeyStore, SecretKeyStore};
 pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookSync, SyncEvent, SyncProblem, SyncState, SyncStatus};
 pub use link::{LinkGuest, LinkHost};
 pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
+pub use space::CloudBackup;
 pub use passkey::page::Browser;
 pub use passkey::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};
 pub use transport::{HttpError, MemoryHub, MemoryTransport, Rejected, Transport, Unreachable, WsTransport, http_status};

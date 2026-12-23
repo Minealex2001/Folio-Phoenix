@@ -13,6 +13,7 @@ pub(crate) mod db;
 mod disk;
 pub(crate) mod health;
 pub(crate) mod people;
+mod plans;
 
 use std::sync::Arc;
 
@@ -163,7 +164,15 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("DELETE", "/api/invites/{id}", SignedIn),
         ("PUT", "/api/registration", SignedIn),
         ("GET", "/api/accounts", SignedIn),
-        ("PUT", "/api/default-limit", SignedIn),
+        ("GET", "/api/plans", SignedIn),
+        ("POST", "/api/plans", SignedIn),
+        // Less history deletes versions, and less space stops people's notebooks.
+        ("POST", "/api/plans/publish", Confirmed),
+        ("DELETE", "/api/plans/{id}", Confirmed),
+        ("PUT", "/api/plans/{id}/draft", SignedIn),
+        ("DELETE", "/api/plans/{id}/draft", SignedIn),
+        ("PUT", "/api/accounts/{id}/plan", Confirmed),
+        ("DELETE", "/api/accounts/{id}/plan", Confirmed),
         ("GET", "/api/accounts/{id}", SignedIn),
         ("PUT", "/api/accounts/{id}/limit", SignedIn),
         ("POST", "/api/accounts/{id}/suspend", SignedIn),
@@ -206,7 +215,11 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .route("/api/invites/{id}", delete(people::uninvite))
         .route("/api/registration", put(people::registration))
         .route("/api/accounts", get(people::accounts))
-        .route("/api/default-limit", put(people::default_limit))
+        .route("/api/plans", get(plans::list).post(plans::new))
+        .route("/api/plans/publish", post(plans::publish))
+        .route("/api/plans/{id}", delete(plans::delete))
+        .route("/api/plans/{id}/draft", put(plans::draft).delete(plans::discard))
+        .route("/api/accounts/{id}/plan", put(plans::give).delete(plans::take))
         .route("/api/accounts/{id}", get(people::account).delete(people::delete))
         .route("/api/accounts/{id}/limit", put(people::limit))
         .route("/api/accounts/{id}/suspend", post(people::suspend))

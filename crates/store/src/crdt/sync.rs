@@ -308,6 +308,7 @@ impl Store {
         }
         tx.execute("DELETE FROM kv WHERE key LIKE 'local.sync.%'", [])?;
         tx.execute("DELETE FROM quill_shared", [])?;
+        crate::history_share::forget(&tx)?;
         super::own::unlink(&tx)?;
         tx.commit()?;
         self.crdt.own = None;
@@ -504,6 +505,13 @@ impl Store {
         v.sort();
         v.dedup();
         Ok(v)
+    }
+
+    /// Of them, the recordings of meetings that nothing else uses.
+    pub fn sync_attachments_recordings(&self) -> Result<Vec<String>> {
+        self.require(Action::Read)?;
+        let other: HashSet<String> = self.attachments_mentioned(false)?.into_iter().collect();
+        Ok(self.attachments_mentioned(true)?.into_iter().filter(|h| !other.contains(h)).collect())
     }
 
     pub(crate) fn attachments_mentioned(&self, recordings: bool) -> Result<Vec<String>> {

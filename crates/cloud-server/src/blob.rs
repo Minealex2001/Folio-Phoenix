@@ -1,7 +1,8 @@
-//! Where snapshots and attachments live (docs/PLAN_FOLIO_CLOUD.md 7.1): behind [`BlobStore`]. C2
-//! has the local-disk implementation; an S3-compatible one comes later behind the same trait.
+//! Where snapshots and attachments live (docs/PLAN_FOLIO_CLOUD.md 7.1): behind [`BlobStore`]. the
+//! only implementation is the server's own disk (owner, 2026-12-23: nothing is kept anywhere else).
 //!
-//! Keys are `snap/<notebook>/<id>` and `blob/<notebook>/<blob id>`: ids and hex only, never anything
+//! Keys are `snap/<notebook>/<id>`, `blob/<notebook>/<blob id>`, `hist/<notebook>/<version>` and
+//! `copy/<account>/<backup>/<piece>`: ids and hex only, never anything
 //! the user wrote. Everything stored is sealed.
 
 use std::fs;

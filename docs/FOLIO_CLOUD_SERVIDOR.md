@@ -50,7 +50,8 @@ cerrado) y se prueba el correo.
    docker compose cp folio-cloud:/data/server-setup.key .
    ```
 
-2. **Las copias.** Se hace una cada noche. Por defecto van a un volumen de Docker, en el mismo disco: si se rompe, se pierden con lo
+2. **Las copias del servidor.** (No son las que cada persona sube de sus libretas: esas viven en este mismo servidor, en `/data`, y van dentro de
+   estas.) Se hace una cada noche. Por defecto van a un volumen de Docker, en el mismo disco: si se rompe, se pierden con lo
    demás. Mejor en otro: `FOLIO_BACKUPS` en `.env`, con una carpeta que sea del usuario 10001 (`chown 10001:10001 <carpeta>`).
 
 ## Actualizar

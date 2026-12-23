@@ -22,6 +22,7 @@ pub mod account_dialog;
 pub mod boxes;
 pub mod conflict_ui;
 pub mod conflicts;
+pub mod copies;
 mod export;
 mod export_dialog;
 pub mod live;
@@ -30,6 +31,7 @@ pub mod notebooks_dialog;
 mod others;
 pub mod password;
 pub mod settings_ui;
+pub(crate) mod space_dialog;
 pub mod status_ui;
 pub mod sync_dialog;
 pub mod ui;
@@ -204,6 +206,8 @@ pub enum CloudEvent {
     LinkRequested(LinkRequest),
     LinkEnded(Uuid),
     PasskeysChanged,
+    /// The list of the open notebook's versions in the cloud changed.
+    Versions,
     /// The cloud did not take the password put, changed or taken away on this computer.
     PasswordNotChanged,
 }
@@ -497,6 +501,7 @@ impl Cloud {
         let mut cfg = a.engine_config();
         // The writer already waits after typing: the engine waits less before sending.
         cfg.batch_delay = Duration::from_millis(150);
+        cfg.device_name = account_dialog::parts::device_label();
         let engine = match self.runtime() {
             Ok(rt) => {
                 let _in = rt.enter();
@@ -637,7 +642,7 @@ impl Cloud {
         cx.notify();
     }
 
-    pub(super) fn engine(&self) -> Option<Arc<Engine>> {
+    pub(crate) fn engine(&self) -> Option<Arc<Engine>> {
         self.engine.clone()
     }
 
@@ -793,6 +798,11 @@ impl Cloud {
             SyncEvent::LinkRequested(r) => cx.emit(CloudEvent::LinkRequested(r)),
             SyncEvent::LinkEnded { link } => cx.emit(CloudEvent::LinkEnded(link)),
             SyncEvent::PasskeysChanged => cx.emit(CloudEvent::PasskeysChanged),
+            SyncEvent::Versions { notebook } => {
+                if self.open.as_ref().is_some_and(|o| o.cloud == Some(notebook)) {
+                    cx.emit(CloudEvent::Versions);
+                }
+            }
             SyncEvent::SessionEnded => self.session_ended(cx),
         }
     }

@@ -127,6 +127,7 @@ pub fn fast_cfg(account: Uuid, session: &str) -> EngineConfig {
     c.retry_refused = Duration::from_millis(300);
     c.index_every = Duration::from_millis(150);
     c.index_quiet = Duration::ZERO;
+    c.versions_every = Duration::from_millis(150);
     c
 }
 
@@ -173,6 +174,7 @@ impl Client {
             cfg: {
                 let mut c = fast_cfg(acct.account, &acct.session);
                 c.own = acct.engine_config().own;
+                c.device_name = name.into();
                 c
             },
             device: acct.device.clone(),

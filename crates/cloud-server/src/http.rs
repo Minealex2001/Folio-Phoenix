@@ -7,6 +7,7 @@
 //! | `GET /notebooks/{id}/batches?after=N&limit=M` | polling fallback (CBOR [`BatchPage`]) |
 //! | `PUT/GET /notebooks/{id}/snapshots/{doc_key}` | the latest sealed snapshot of a document |
 //! | `PUT/GET /blobs/{notebook}/{blob}` | sealed attachments, and Quill's vectors |
+//! | space, backups, pages' versions | `space.rs`, `copies.rs`, `versions.rs` |
 //! | account, OPAQUE, roster and key routes | `account.rs` (table in `folio_cloud_proto::api`) |
 //! | changing the address, the export, deleting the account | `own.rs` |
 //! | passkeys, the browser page, a new device's request | `passkey.rs`, `desktop.rs`, `link.rs` |
@@ -35,7 +36,7 @@ use serde::Deserialize;
 use crate::App;
 use crate::account as acct;
 use crate::mail::Lang;
-use crate::{desktop, link, oauth, own, passkey};
+use crate::{copies, desktop, link, oauth, own, passkey, space, versions};
 use crate::db::Authed;
 
 pub struct HttpErr(pub StatusCode, pub ApiError);
@@ -77,7 +78,7 @@ pub(crate) fn cbor(bytes: Vec<u8>) -> Response {
     ([(header::CONTENT_TYPE, "application/cbor")], bytes).into_response()
 }
 
-fn octets(bytes: Vec<u8>) -> Response {
+pub(crate) fn octets(bytes: Vec<u8>) -> Response {
     ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
 }
 
@@ -140,6 +141,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/link/{id}/done", post(link::done))
         .route("/link/{id}/cancel", post(link::cancel))
         .route("/account/info", get(acct::account_info))
+        .route("/account/space", get(space::report))
         .route("/account/email/start", post(own::email_start))
         .route("/account/email/finish", post(own::email_finish))
         .route("/account/export", get(own::export))
@@ -153,6 +155,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/notebooks/{id}/name", put(acct::put_name))
         .route("/notebooks/{id}/size", get(acct::join_size))
         .route("/notebooks/{id}/used", put(acct::put_used))
+        .route("/notebooks/{id}/clean", post(space::clean))
+        .route("/notebooks/{id}/history", get(versions::list))
+        .route("/notebooks/{id}/history/drop", post(versions::drop_some))
+        .route("/notebooks/{id}/history/{version}", put(versions::put).get(versions::get))
+        .route("/backups", post(copies::start).get(copies::list))
+        .route("/backups/{id}", delete(copies::delete))
+        .route("/backups/{id}/done", post(copies::done))
+        .route("/backups/{id}/piece/{n}", put(copies::put_piece).get(copies::get_piece))
         .route("/notebooks/{id}/prove", post(acct::prove_start))
         .route("/notebooks/{id}/prove/finish", post(acct::prove_finish))
         .route("/notebooks/{id}/roster", get(acct::get_roster).put(acct::put_roster))
@@ -210,6 +220,7 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/account/passkeys", Proven),
         ("DELETE", "/account/passkeys/{cred}", Proven),
         ("GET", "/account/info", Proven),
+        ("GET", "/account/space", Proven),
         ("POST", "/account/email/start", Proven),
         ("POST", "/account/email/finish", Proven),
         ("GET", "/account/export", Proven),
@@ -262,6 +273,17 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("DELETE", "/notebooks/{id}", Proven),
         ("PUT", "/notebooks/{id}/name", Proven),
         ("GET", "/notebooks/{id}/size", Proven),
+        ("POST", "/notebooks/{id}/clean", Proven),
+        ("GET", "/notebooks/{id}/history", Proven),
+        ("POST", "/notebooks/{id}/history/drop", Proven),
+        ("PUT", "/notebooks/{id}/history/{version}", Proven),
+        ("GET", "/notebooks/{id}/history/{version}", Proven),
+        ("GET", "/backups", Proven),
+        ("POST", "/backups", Proven),
+        ("DELETE", "/backups/{id}", Proven),
+        ("POST", "/backups/{id}/done", Proven),
+        ("PUT", "/backups/{id}/piece/{n}", Proven),
+        ("GET", "/backups/{id}/piece/{n}", Proven),
         ("POST", "/notebooks/{id}/prove", Proven),
         ("POST", "/notebooks/{id}/prove/finish", Proven),
         ("GET", "/notebooks/{id}/roster", Proven),

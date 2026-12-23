@@ -195,8 +195,14 @@ impl Db {
     fn export(&self, account: Uuid, default_quota: u64) -> anyhow::Result<Option<Value>> {
         let id = account.to_string();
         let Some(space) = self.space(account, default_quota)? else { return Ok(None) };
-        let (created, plan, lang): (i64, String, Option<String>) =
-            self.conn.query_row("SELECT created_at, plan, lang FROM accounts WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let (created, lang): (i64, Option<String>) =
+            self.conn.query_row("SELECT created_at, lang FROM accounts WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (plan, _) = self.plan_of(account)?;
+        let backups: Vec<Value> = self
+            .copies(account, None)?
+            .into_iter()
+            .map(|b| json!({ "notebook": b.notebook, "made_ms": b.at_ms, "bytes": b.bytes, "protected_until_ms": b.locked_until_ms }))
+            .collect();
         let invited: Option<i64> = self.conn.query_row("SELECT at FROM invites WHERE email = ?1", [&space.email], |r| r.get(0)).optional()?;
         let devices: Vec<Value> =
             self.devices_of(account)?.into_iter().map(|d| json!({ "id": d.id, "name": d.label, "added_ms": d.added_ms, "last_seen_ms": d.last_seen_ms, "removed": d.revoked })).collect();
@@ -216,6 +222,7 @@ impl Db {
             "devices": devices,
             "passkeys": passkeys,
             "notebooks": notebooks,
+            "backups": backups,
         })))
     }
 }

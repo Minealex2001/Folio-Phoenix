@@ -65,6 +65,9 @@ pub struct AccountRow {
     pub used: u64,
     pub limit: u64,
     pub own_limit: bool,
+    /// Its plan's space, whatever its own limit.
+    pub plan_limit: u64,
+    pub plan: String,
     pub admin: bool,
 }
 
@@ -362,11 +365,11 @@ impl Db {
             "SELECT a.id, a.email, a.created_at, (SELECT MAX(last_seen) FROM devices d WHERE d.account_id = a.id), a.suspended_at IS NOT NULL, a.delete_after, a.quota_bytes,
                (SELECT COUNT(DISTINCT d.id) FROM devices d JOIN sessions s ON s.device_id = d.id WHERE d.account_id = a.id AND s.expires_at > ?2),
                (SELECT COUNT(*) FROM notebooks n WHERE n.owner_id = a.id AND n.deleted_at IS NULL),
-               (SELECT COALESCE(SUM(bytes), 0) FROM notebooks n WHERE n.owner_id = a.id AND n.deleted_at IS NULL),
+               (SELECT COALESCE(SUM(bytes), 0) FROM notebooks n WHERE n.owner_id = a.id AND n.deleted_at IS NULL) + (SELECT COALESCE(SUM(bytes), 0) FROM backups b WHERE b.account_id = a.id),
                EXISTS(SELECT 1 FROM admins x WHERE x.email = a.email)
              FROM accounts a WHERE a.deleted_at IS NULL AND (?1 IS NULL OR a.id = ?1) ORDER BY a.email",
         )?;
-        let v = st
+        let mut v: Vec<AccountRow> = st
             .query_map(params![one.map(|id| id.to_string()), now_ms()], |r| {
                 let (suspended, delete_at, own): (bool, Option<i64>, Option<i64>) = (r.get(4)?, r.get(5)?, r.get(6)?);
                 Ok(AccountRow {
@@ -381,10 +384,20 @@ impl Db {
                     used: r.get::<_, i64>(9)?.max(0) as u64,
                     limit: own.map_or(default, |q| q.max(0) as u64),
                     own_limit: own.is_some(),
+                    plan_limit: 0,
+                    plan: String::new(),
                     admin: r.get(10)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        for r in &mut v {
+            let (id, plan) = self.plan_of(r.id)?;
+            r.plan_limit = plan.space.unwrap_or(default);
+            r.plan = id;
+            if !r.own_limit {
+                r.limit = r.plan_limit;
+            }
+        }
         Ok(v)
     }
 
@@ -461,10 +474,12 @@ impl Db {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM sessions WHERE device_id IN (SELECT id FROM devices WHERE account_id = ?1)", [&id])?;
         tx.execute("UPDATE devices SET label = NULL, revoked_at = COALESCE(revoked_at, ?2) WHERE account_id = ?1", params![id, now_ms()])?;
-        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions"] {
+        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants"] {
             tx.execute(&format!("DELETE FROM {t} WHERE account_id = ?1"), [&id])?;
         }
         tx.execute("DELETE FROM opaque_records WHERE owner = 'acct:' || ?1 OR owner LIKE 'nb:%:' || ?1", [&id])?;
+        tx.execute("DELETE FROM backup_pieces WHERE backup_id IN (SELECT id FROM backups WHERE account_id = ?1)", [&id])?;
+        tx.execute("DELETE FROM backups WHERE account_id = ?1", [&id])?;
         for t in ["email_codes", "invites"] {
             tx.execute(&format!("DELETE FROM {t} WHERE email = (SELECT email FROM accounts WHERE id = ?1)"), [&id])?;
         }

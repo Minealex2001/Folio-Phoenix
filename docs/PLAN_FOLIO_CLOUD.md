@@ -51,7 +51,7 @@ Documentos relacionados:
 ## 0. Resumen en diez líneas
 
 1. **La libreta local sigue mandando.** La nube es un relevo cifrado, no la fuente de verdad (#60).
-2. **Un solo binario en Rust** (`folio-cloud`) con SQLite y los ficheros cifrados en disco o en un almacén S3. Cabe en un
+2. **Un solo binario en Rust** (`folio-cloud`) con SQLite y los ficheros cifrados en su propio disco. Cabe en un
    servidor pequeño. Sin Java, sin PostgreSQL obligatorio, sin MinIO, sin colas aparte.
 3. **El servidor no puede leer ninguna libreta.** Todo va de extremo a extremo: las libretas sin contraseña propia con la
    clave de la cuenta (que sale de la passkey o de la contraseña de cifrado) y las que tienen contraseña, además, con la suya.
@@ -675,13 +675,12 @@ Amenazas que se aceptan y se dicen:
   - `tokio` + `axum` (HTTP y WebSocket);
   - `rusqlite` (ya está en el proyecto);
   - `webauthn-rs` (passkeys);
-  - un trait `BlobStore` con dos implementaciones: disco local y S3 compatible (Cloudflare R2, Backblaze B2, Hetzner Object
-    Storage, MinIO si alguien lo aloja).
+  - un trait `BlobStore`, con el disco local. Sin almacén externo: las copias también se guardan en el servidor (**dueño**, 2026-12-23).
 - **Una base SQLite** en modo WAL para todo lo que no son ficheros grandes: cuentas, dispositivos, miembros, sobres de claves
   y el registro de lotes.
-  - Los lotes son pequeños (cientos de bytes a pocos KiB) y van en la base, no en el almacén de objetos.
+  - Los lotes son pequeños (cientos de bytes a pocos KiB) y van en la base, no como ficheros.
   - Las instantáneas, los adjuntos y las copias, en el `BlobStore`.
-- **Copia del servidor:** Litestream (o `VACUUM INTO` cada N minutos) replica SQLite al almacén de objetos. Si la máquina
+- **Copia del servidor:** cada noche, con el servidor en marcha, a otra carpeta (`--backup-dir`, mejor en otro disco). Si la máquina
   muere, se levanta otra y se restaura en minutos.
 - **Delante, Caddy** (TLS automático) o el proxy del proveedor.
 - **Opcional, más adelante:** PostgreSQL detrás de un trait `Db`, solo si un día hace falta más de una máquina. Hasta entonces,
@@ -700,7 +699,7 @@ Amenazas que se aceptan y se dicen:
 - **Disco:**
   - El de los usuarios (cifrado, con relleno) más el registro de lotes hasta que se compacta (7.4).
   - Las cuotas de los planes lo limitan.
-- **Máquina para empezar:** un servidor virtual pequeño (2 vCPU, 2–4 GB) más un almacén de objetos. Eso basta para el acceso
+- **Máquina para empezar:** un servidor virtual pequeño (2 vCPU, 2–4 GB), con otro disco para las copias del servidor. Eso basta para el acceso
   anticipado y bastante más.
 - **Escalar:**
   1. Primero, una máquina más grande.
@@ -766,7 +765,7 @@ CREATE TABLE entitlements (account_id TEXT, source TEXT,          -- 'stripe' | 
 - **Historial en la nube** (dueño, 2026-12-22; fase C4): es **de cada página** y se ve en el panel Historial de siempre desde
   cualquier equipo.
   - Las versiones que Folio ya guarda (`history_chunks`) se suben selladas. El servidor solo ve la fecha y el tamaño, y borra las que
-    pasan de los días del plan: unos 7 en Gratis y más en Personal, a cambiar por el dueño en su panel.
+    pasan de los días del plan: 7 en Gratis al empezar, a cambiar por el dueño en su panel.
   - El historial guardado en el equipo no se recorta en ningún plan. La libreta entera se recupera con las copias (7.7).
 
 ### 7.5 Protocolo
@@ -788,7 +787,7 @@ CREATE TABLE entitlements (account_id TEXT, source TEXT,          -- 'stripe' | 
 | `POST /notebooks`, `DELETE /notebooks/{id}` | Dar de alta o borrar una libreta en la nube |
 | `GET /notebooks/{id}/batches?after=N` | Respaldo por sondeo |
 | `PUT /notebooks/{id}/used` | Qué adjuntos usa la libreta (un equipo al día y que puede escribir, una vez al día) |
-| `PUT/GET /blobs/{notebook}/{blob}` | Adjuntos e instantáneas (subida directa al almacén con URL firmada cuando es S3) |
+| `PUT/GET /blobs/{notebook}/{blob}` | Adjuntos e instantáneas |
 | `POST /invites`, `POST /invites/{id}/accept`, `DELETE /members/{nb}/{acc}` | Equipos |
 | `PUT/GET/DELETE /backups/...` | Copias |
 | `PUT/DELETE /publish/{slug}` y `GET /p/{slug}` | Publicar y servir lo publicado |
@@ -870,11 +869,15 @@ Dos modos, como pide la #60:
 
 - El cliente sube el `.foliobackup` que ya genera (`crates/store/src/backup.rs`).
   - Si la libreta tiene contraseña, la copia ya va cifrada con ella.
-  - Si no la tiene, se cifra con su NK, que solo abre la clave de la cuenta: también de extremo a extremo (6.4).
-- **Inmutables durante la retención:** el servidor no ofrece borrar antes de `locked_until`. Además, el *bucket* usa bloqueo
-  de objetos (S3 Object Lock en modo *governance* / *compliance*, o lo equivalente del proveedor), y ni con la API se borra
-  antes.
-- Retención y número de copias según el plan. Restaurar siempre como libreta nueva, como hoy.
+  - Con contraseña o sin ella, se sella además con una clave que sale de la **clave de la cuenta** (AK), no de la NK: así se abre aunque
+    la libreta ya no esté en la nube o haya cambiado de claves.
+- **En el propio servidor, sin S3 ni Object Lock (dueño, 2026-12-23).** Mientras una copia está protegida (`locked_until`), el servidor no la
+  borra por ninguna ruta, ni al rotar; solo se va antes con la cuenta entera. Quien controle la máquina sí podría borrarla: por eso las
+  copias del servidor deben ir a otro disco.
+- **7 últimas por libreta, 14 días protegidas (dueño, 2026-12-23)**; los dos números son de cada plan. Con una al día puede haber hasta 14:
+  el tope de 7 solo cuenta para las que ya no están protegidas.
+- Una al día si hubo cambios, por libreta; apagado al principio. Dejan libre un 20 % del espacio de la cuenta, para que nunca paren las notas.
+- Restaurar siempre como libreta nueva, como hoy.
 - **Simulacro en la CI:** crear libreta → copia → subir a un servidor de prueba → bajar → restaurar → comparar.
 
 ### 7.8 Administración: panel y órdenes
@@ -1099,7 +1102,7 @@ Los nombres los decidió el dueño el 2026-12-20. El contenido y los precios son
 | Plan | Precio orientativo | Qué incluye |
 |---|---|---|
 | **Folio** (sin cuenta) | Gratis | La app entera: Quill local o con claves propias, reuniones, copias a carpeta. Sincronización P2P en la red local cuando exista. Sin Folio Cloud |
-| **Gratis** (con cuenta) | Gratis | Sincronización de extremo a extremo; 250-500 MiB; historial de la nube corto (unos 7 días); recibir libretas compartidas. **Sin copias en la nube y sin publicar** |
+| **Gratis** (con cuenta) | Gratis | Sincronización de extremo a extremo; 250-500 MiB; historial de la nube corto (unos 7 días); recibir libretas compartidas. **Sin copias en la nube y sin publicar** (en la beta, 1 GB y con copias: **dueño**, 2026-12-23) |
 | **Personal** | 6 €/mes pagando anual, 8 €/mes mensual | Unos 10 GiB contando adjuntos y copias; copias en Folio Cloud con retención inmutable; historial largo; publicar en la web; compartir libretas propias |
 | **Estudiante** | 3 €/mes pagando anual | Es Personal con descuento: mismas funciones y espacio. Correo universitario, verificado de nuevo cada año. Al dejar de serlo pasa a Personal sin migrar nada |
 | **Teams** (en la nube) | 8 € por editor/mes pagando anual, 10 € mensual | Libretas de equipo con un dueño (la organización), roles, rotación de claves al quitar a alguien, bolsa de espacio común que suma cada editor, quitar a alguien de todas las libretas a la vez y registro de actividad básico. Sin SSO ni auditoría completa |
@@ -1278,8 +1281,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   recuperarla con ella deja la contraseña nueva en los dos sitios. Los demás equipos piden la contraseña, o siguen solos si se
   quitó. Las libretas compartidas, en la C7. Con esto no queda nada por hacer de la C3e.
 
-**C4, copias, historial y planes**
-- Copias en la nube, almacén S3 con bloqueo de borrado y simulacro de restauración.
+**C4, copias, historial y planes**. Hecha el 2026-12-23 (formatos en `docs/FOLIO_CLOUD_CRIPTO.md`, panel en `docs/FOLIO_CLOUD_PANEL.md`)
+- Copias en la nube, en el disco del servidor, con bloqueo de borrado y simulacro de restauración en las pruebas (`tests/space.rs`).
 - Historial de páginas en la nube, con los días de cada plan **(nuevo)**.
 - Planes en el servidor: espacio, días de historial y funciones de cada uno, sin nada fijo en el código **(nuevo)**. Pantalla
   «Planes» del panel del dueño y dar un plan a mano.

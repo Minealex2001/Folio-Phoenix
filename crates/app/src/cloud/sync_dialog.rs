@@ -28,7 +28,7 @@ use crate::recovery_ui;
 // ---------------------------------------------------------------- shared pieces
 
 /// What a cloud error says to the person (the log has the detail).
-pub(super) fn error_text(e: &anyhow::Error) -> String {
+pub(crate) fn error_text(e: &anyhow::Error) -> String {
     if let Some(a) = e.downcast_ref::<AccountError>() {
         return match a {
             AccountError::WrongPassword { .. } => tr!("data-security-dlg-wrong-pw"),
@@ -71,10 +71,11 @@ fn locked(ms: u64) -> String {
     tr!("cloud-set-err-wait", minutes = ms.div_ceil(60_000).max(1) as i64)
 }
 
-/// Space in the cloud, counted as the server does (1 GB = 1024 MB), so a full quota reads «1 GB».
+/// Space in the cloud, counted as the server, its panel and the backups do (1 GB = 1000 MB), so a full quota
+/// reads «1 GB».
 pub(super) fn space_label(bytes: u64) -> String {
-    let b = bytes as f64 / 1024.;
-    let (v, u) = if b >= 1024. * 1024. { (b / (1024. * 1024.), "GB") } else if b >= 1024. { (b / 1024., "MB") } else { (b.ceil(), "kB") };
+    let b = bytes as f64;
+    let (v, u) = if b >= 999.95e6 { (b / 1e9, "GB") } else if b >= 999.5e3 { (b / 1e6, "MB") } else { ((b / 1e3).ceil(), "kB") };
     let v = (v * 10.).round() / 10.;
     format!("{} {u}", folio_i18n::decimal(v, usize::from(v.fract() != 0.)))
 }
@@ -604,7 +605,7 @@ mod tests {
 
     #[test]
     fn space_reads_as_the_server_counts_it() {
-        assert_eq!([0, 1, 300 * 1024, 3 << 19, 1 << 30].map(space_label), ["0 kB", "1 kB", "300 kB", "1,5 MB", "1 GB"]);
+        assert_eq!([0, 1, 300_000, 1_500_000, 1_000_000_000].map(space_label), ["0 kB", "1 kB", "300 kB", "1,5 MB", "1 GB"]);
     }
 
     #[test]

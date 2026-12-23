@@ -482,7 +482,13 @@ async fn limits_and_the_administrators_own_account() {
     let a = Client::signup(&srv, "a@example.test", "a").await;
     let boss = Client::signup(&srv, ADMIN, "boss").await;
     let mb = 1024 * 1024;
-    p.ok("PUT", "/api/default-limit", json!({ "bytes": 5 * mb }));
+    let plans = p.get("/api/plans");
+    let mut free = plans["plans"][0]["published"].clone();
+    free["space"] = json!(5 * mb);
+    p.ok("PUT", "/api/plans/free/draft", free.clone());
+    assert_ne!(a.acct.info().await.unwrap().quota_bytes, 5 * mb, "a draft changes nothing");
+    p.confirm();
+    p.ok("POST", "/api/plans/publish", json!({ "drafts": { "free": free } }));
     assert_eq!(a.acct.info().await.unwrap().quota_bytes, 5 * mb);
     let limit = format!("/api/accounts/{}/limit", a.account);
     p.ok("PUT", &limit, json!({ "bytes": 7 * mb }));
@@ -568,4 +574,47 @@ async fn a_backup_restores_to_a_server_where_everything_works() {
     let store = acct.join(nb, None, &pl.data_dir.join("n.db"), Default::default()).await.unwrap();
     drop(store);
     assert_eq!(acct.info().await.unwrap().email, email);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn plans_are_published_given_and_taken() {
+    let srv = Server::start(PANEL);
+    let mut p = Panel::open(&srv);
+    let a = Client::signup(&srv, "a@example.test", "a").await;
+    let plan = json!({ "name": { "es": "Grande", "en": "Big" }, "about": { "es": "", "en": "" }, "space": 50_000_000_000u64, "history_days": 30, "backups": false, "backup_keep": 7, "backup_days": 14 });
+    let (_, made) = p.call("POST", "/api/plans", plan.clone());
+    let id = made["id"].as_str().unwrap().to_string();
+    let mine = format!("/api/accounts/{}/plan", a.account);
+    p.confirm();
+    assert_eq!(code_of(&p.call("PUT", &mine, json!({ "plan": id, "until": null }))), (404, "gone"), "a draft is nobody's");
+
+    // Not what the administrator saw, or not finished: nothing is published.
+    p.confirm();
+    assert_eq!(code_of(&p.call("POST", "/api/plans/publish", json!({ "drafts": {} }))), (409, "conflict"));
+    let mut bad = plan.clone();
+    bad["name"]["en"] = json!(" ");
+    p.ok("PUT", &format!("/api/plans/{id}/draft"), bad.clone());
+    p.confirm();
+    assert_eq!(code_of(&p.call("POST", "/api/plans/publish", json!({ "drafts": { &id: bad } }))), (400, "bad"));
+    p.ok("PUT", &format!("/api/plans/{id}/draft"), plan.clone());
+    p.confirm();
+    p.ok("POST", "/api/plans/publish", json!({ "drafts": { &id: plan } }));
+
+    p.confirm();
+    p.ok("PUT", &mine, json!({ "plan": id, "until": folio_log::now_ms() + 86_400_000 }));
+    let i = a.acct.info().await.unwrap();
+    let got = i.plan.unwrap();
+    assert_eq!((got.name_en.as_str(), got.history_days, got.backups, i.quota_bytes), ("Big", 30, None, 50_000_000_000));
+    assert_eq!(p.account(a.account)["grant"]["plan"], json!(id));
+    p.confirm();
+    assert_eq!(code_of(&p.call("DELETE", &format!("/api/plans/{id}"), Value::Null)), (409, "conflict"), "somebody has it");
+    p.confirm();
+    p.ok("DELETE", &mine, Value::Null);
+    assert_eq!(a.acct.info().await.unwrap().plan.unwrap().id, "free");
+    p.confirm();
+    p.ok("DELETE", &format!("/api/plans/{id}"), Value::Null);
+    p.confirm();
+    assert_eq!(code_of(&p.call("DELETE", "/api/plans/free", Value::Null)), (409, "conflict"));
+    let log = p.get("/api/log?kind=plan")["entries"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(log, ["plan_delete", "plan_publish"]);
 }

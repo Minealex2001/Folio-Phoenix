@@ -28,6 +28,7 @@
 //! Without `--dev` that route does not exist and `--smtp-host` is required.
 
 mod account;
+mod copies;
 pub mod admin;
 pub mod blob;
 pub mod db;
@@ -41,8 +42,11 @@ mod own;
 pub mod mail;
 pub mod metrics;
 mod passkey;
+pub mod plans;
 pub mod proxy;
 pub mod setup_key;
+mod space;
+mod versions;
 mod ws;
 
 use std::collections::HashMap;
@@ -394,7 +398,17 @@ pub(crate) fn fits_in_place(db: &Db, cfg: &Config, notebook: Uuid, more: u64, up
 /// Delete the files of a deleted notebook.
 pub(crate) fn delete_files(blobs: &dyn blob::BlobStore, notebook: Uuid) -> Result<()> {
     blobs.delete_all(&format!("snap/{notebook}"))?;
-    blobs.delete_all(&format!("blob/{notebook}"))
+    blobs.delete_all(&format!("blob/{notebook}"))?;
+    blobs.delete_all(&format!("hist/{notebook}"))
+}
+
+/// Delete files nothing names any more. One that cannot be deleted is only space.
+pub(crate) fn delete_keys<'a>(blobs: &dyn blob::BlobStore, keys: impl Iterator<Item = &'a str>) {
+    for k in keys {
+        if let Err(e) = blobs.delete(k) {
+            folio_log::error("cloud: deleting a file failed", &[("error", folio_log::err(&e))]);
+        }
+    }
 }
 
 fn internal(e: anyhow::Error) -> Reject {
@@ -458,6 +472,8 @@ fn every_so_often(app: &App) {
     };
     step("compaction", compact_once(app).map(drop));
     step("attachments", delete_unused(app));
+    step("versions", versions::expire(app));
+    step("unfinished backups", copies::forget_unfinished(app));
     step("panel", app.db.lock().unwrap_or_else(|e| e.into_inner()).purge_admin());
     step("accounts", admin::people::purge(app));
     admin::people::send_invites_now(app);

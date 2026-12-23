@@ -1,4 +1,4 @@
-//! The server's SQLite (WAL): docs/PLAN_FOLIO_CLOUD.md 7.3 without plans. Everything
+//! The server's SQLite (WAL): docs/PLAN_FOLIO_CLOUD.md 7.3 (plans, backups and pages' versions: `plans.rs`, `copies.rs`, `versions.rs`). Everything
 //! here is synchronous; the async side calls it on blocking threads behind one mutex (one writer).
 //!
 //! Nothing stored here opens anything: batch bodies are sealed, sessions and email codes are kept as
@@ -12,6 +12,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use crate::mail::Lang;
 use crate::oauth::db::SCHEMA_9;
+use crate::plans::{FREE, SCHEMA_10};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::account::{CredId, IdentityPublic, SlotKind};
 use folio_cloud_proto::api::{AccountSpace, DeviceRow, EnvelopeOut, JoinSize, NotebookRow, PasskeyInfo, Slot};
@@ -26,7 +27,7 @@ use sha2::{Digest, Sha256};
 /// `admin/db.rs`; suspended and deleted accounts). 7: deletion by the account's owner, the language to write to
 /// each account in, and which devices it was told about. 8: attachments nobody uses. 9: the website
 /// (`oauth/db.rs`).
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 
 /// Added in 7. `delete_own`: its owner asked for the deletion (`delete_after`) and may take it back; an
 /// administrator's is not theirs to undo. `lang`: `es` or `en`, NULL until a client says. `known`: the device has
@@ -255,16 +256,11 @@ impl Db {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        // What each older schema still needs.
+        // What each older schema still needs: all that came after it.
+        const STEPS: [&str; 9] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10];
         let steps: Option<&[&str]> = match v {
-            0 => Some(&[SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9]),
-            2 => Some(&[SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9]),
-            3 => Some(&[SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9]),
-            4 => Some(&[SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9]),
-            5 => Some(&[SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9]),
-            6 => Some(&[SCHEMA_7, SCHEMA_8, SCHEMA_9]),
-            7 => Some(&[SCHEMA_8, SCHEMA_9]),
-            8 => Some(&[SCHEMA_9]),
+            0 => Some(&STEPS),
+            2..SCHEMA_VERSION => Some(&STEPS[v as usize - 1..]),
             _ => None,
         };
         if let Some(steps) = steps {
@@ -441,18 +437,21 @@ impl Db {
 
     // ------------------------------------------------------------ space
 
-    /// The limit of the accounts without one of their own: the panel's, or `default` (the server's options).
+    /// The free plan's space, or `default` (the server's options) while it says none.
     pub fn default_limit(&self, default: u64) -> Result<u64> {
-        Ok(self.setting("default_limit")?.and_then(|v| v.parse().ok()).unwrap_or(default))
+        Ok(self.plan(FREE)?.and_then(|p| p.space).unwrap_or(default))
     }
 
-    /// The account's limit: its own, or [`Db::default_limit`].
+    /// The account's limit: its own, or its plan's.
     pub fn quota_of(&self, account: Uuid, default: u64) -> Result<u64> {
         let own: Option<i64> = self.conn.query_row("SELECT quota_bytes FROM accounts WHERE id = ?1", [account.to_string()], |r| r.get(0)).optional()?.flatten();
-        own.map_or_else(|| self.default_limit(default), |q| Ok(q.max(0) as u64))
+        match own {
+            Some(q) => Ok(q.max(0) as u64),
+            None => self.plan_of(account)?.1.space.map_or_else(|| self.default_limit(default), Ok),
+        }
     }
 
-    /// Give an account its own limit (`None`: back to the server's default).
+    /// Give an account its own limit (`None`: back to its plan's).
     pub fn set_quota(&self, account: Uuid, quota: Option<u64>) -> Result<bool> {
         let q = quota.map(|q| q.min(i64::MAX as u64) as i64);
         Ok(self.conn.execute("UPDATE accounts SET quota_bytes = ?2 WHERE id = ?1", params![account.to_string(), q])? > 0)
@@ -460,9 +459,10 @@ impl Db {
 
     pub fn space(&self, account: Uuid, default_quota: u64) -> Result<Option<AccountSpace>> {
         let Some(email) = self.email_of(account)? else { return Ok(None) };
+        let (plan_id, plan) = self.plan_of(account)?;
         let recovery_ms =
             self.conn.query_row("SELECT updated_at FROM account_slots WHERE account_id = ?1 AND kind = ?2", params![account.to_string(), SlotKind::Recovery.text()], |r| r.get(0)).optional()?;
-        Ok(Some(AccountSpace { email, used_bytes: self.used_bytes(account)?, quota_bytes: self.quota_of(account, default_quota)?, recovery_ms }))
+        Ok(Some(AccountSpace { email, used_bytes: self.used_bytes(account)?, quota_bytes: self.quota_of(account, default_quota)?, recovery_ms, plan: Some(plan.info(&plan_id)) }))
     }
 
     // ------------------------------------------------------------ email codes
@@ -932,7 +932,7 @@ impl Db {
     pub fn delete_notebook(&mut self, id: Uuid) -> Result<()> {
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let nb = id.to_string();
-        for t in ["batches", "device_counters", "snapshots", "blobs", "members", "member_slots", "notebook_key_envelopes", "roster_handovers", "notebook_names"] {
+        for t in ["batches", "device_counters", "snapshots", "blobs", "members", "member_slots", "notebook_key_envelopes", "roster_handovers", "notebook_names", "versions"] {
             tx.execute(&format!("DELETE FROM {t} WHERE notebook_id = ?1"), [&nb])?;
         }
         tx.execute("DELETE FROM opaque_records WHERE owner LIKE 'nb:' || ?1 || ':%'", [&nb])?;
@@ -947,9 +947,9 @@ impl Db {
         Ok(v)
     }
 
-    /// Bytes the notebooks owned by `account` take (what the quota counts).
+    /// Bytes the notebooks owned by `account` and its backups take (what the quota counts).
     pub fn used_bytes(&self, account: Uuid) -> Result<u64> {
-        let n: i64 = self.conn.query_row("SELECT COALESCE(SUM(bytes), 0) FROM notebooks WHERE owner_id = ?1 AND deleted_at IS NULL", [account.to_string()], |r| r.get(0))?;
+        let n: i64 = self.conn.query_row("SELECT (SELECT COALESCE(SUM(bytes), 0) FROM notebooks WHERE owner_id = ?1 AND deleted_at IS NULL) + (SELECT COALESCE(SUM(bytes), 0) FROM backups WHERE account_id = ?1)", [account.to_string()], |r| r.get(0))?;
         Ok(n as u64)
     }
 
@@ -1079,21 +1079,25 @@ impl Db {
     }
 
     /// Note which attachments a notebook uses; the others count from now, or from when they were first left out.
-    /// Of `ids`, those that are not here.
-    pub fn note_used(&mut self, notebook: Uuid, ids: &std::collections::HashSet<String>) -> Result<Vec<String>> {
+    /// `audio`: which of them are recordings. Of `ids`, those that are not here.
+    pub fn note_used(&mut self, notebook: Uuid, ids: &std::collections::HashSet<String>, audio: &std::collections::HashSet<String>) -> Result<Vec<String>> {
         let (nb, now) = (notebook.to_string(), now_ms());
         let tx = self.conn.transaction()?;
         let mut missing = ids.clone();
         {
-            let rows: Vec<(String, bool)> = tx
-                .prepare_cached("SELECT blob_id, unused_since IS NOT NULL FROM blobs WHERE notebook_id = ?1")?
-                .query_map([&nb], |r| Ok((r.get(0)?, r.get(1)?)))?
+            let rows: Vec<(String, bool, bool)> = tx
+                .prepare_cached("SELECT blob_id, unused_since IS NOT NULL, kind IS 'audio' FROM blobs WHERE notebook_id = ?1")?
+                .query_map([&nb], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                 .collect::<rusqlite::Result<_>>()?;
+            let mut mark = tx.prepare_cached("UPDATE blobs SET kind = 'audio' WHERE notebook_id = ?1 AND blob_id = ?2")?;
             let mut set = tx.prepare_cached("UPDATE blobs SET unused_since = ?3 WHERE notebook_id = ?1 AND blob_id = ?2")?;
-            for (id, unused) in rows {
+            for (id, unused, known) in rows {
                 missing.remove(&id);
                 // The parts of an attachment go with it.
                 let used = ids.contains(folio_cloud_proto::keys::blob_whole(&id));
+                if !known && audio.contains(folio_cloud_proto::keys::blob_whole(&id)) {
+                    mark.execute(params![nb, id])?;
+                }
                 if used == unused {
                     set.execute(params![nb, id, (!used).then_some(now)])?;
                 }
@@ -1196,15 +1200,16 @@ impl Db {
 mod tests {
     use super::*;
 
-    /// A database of an earlier version (schema 2 to 7) opens, keeps what it had and gets what is new.
+    /// A database of an earlier version (schema 2 to 9) opens, keeps what it had and gets what is new.
     #[test]
-    fn schemas_2_to_7_are_migrated() {
+    fn schemas_2_to_9_are_migrated() {
         migrated(2, SCHEMA);
         migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
         migrated(4, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4}"));
         migrated(5, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5}"));
         migrated(6, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6}"));
         migrated(7, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7}"));
+        migrated(9, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} INSERT INTO settings VALUES ('default_limit', '9');"));
     }
 
     fn migrated(from: i64, schema: &str) {

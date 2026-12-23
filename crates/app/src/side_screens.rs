@@ -31,7 +31,54 @@ impl FolioApp {
     /// The history list is only read while its tab is visible.
     pub(crate) fn sync_history_active(&mut self, cx: &mut Context<Self>) {
         let want = self.panel.is_open() && self.panel_tab == TAB_HISTORY;
+        if want && !self.history.read(cx).is_active()
+            && let Some(e) = self.cloud.read(cx).engine()
+        {
+            // Those of the other computers, now instead of when it is due.
+            e.refresh();
+        }
         self.history.update(cx, |h, cx| h.set_active(want, cx));
+    }
+
+    /// A version that is only in the cloud: bring it, then show it.
+    fn open_cloud_version(&mut self, id: i64, cx: &mut Context<Self>) {
+        let (Some(db), Some(engine), Some(nb)) = (self.db.clone(), self.cloud.read(cx).engine(), self.cloud.read(cx).open_notebook().and_then(|o| o.cloud)) else {
+            self.toast_error(folio_i18n::tr!("cloud-set-err-offline"), cx);
+            return;
+        };
+        self.history.update(cx, |h, cx| h.set_fetching(Some(id), cx));
+        let of = db.clone();
+        let get = self.cloud.update(cx, |c, cx| {
+            c.run(
+                async move {
+                    let uid = tokio::task::spawn_blocking(move || crate::opener::open_reader(&of)?.cloud_version_of(id)).await??;
+                    let Some(uid) = uid.and_then(|u| u.parse().ok()) else { return Ok(None) };
+                    engine.fetch_version(nb, uid).await
+                },
+                cx,
+            )
+        });
+        self.version_task = Some(cx.spawn(async move |this, cx| {
+            let r = get.await;
+            this.update(cx, |this, cx| {
+                this.history.update(cx, |h, cx| {
+                    h.set_fetching(None, cx);
+                    h.refresh(cx);
+                });
+                if this.db.as_ref() != Some(&db) {
+                    return;
+                }
+                match r {
+                    Ok(Some(here)) => this.open_preview(here, cx),
+                    Ok(None) => this.toast_error(folio_i18n::tr!("cloud-set-err-gone"), cx),
+                    Err(e) => {
+                        crate::diag::warn("history: could not bring a version from the cloud", &[("error", crate::diag::err(&e))]);
+                        this.toast_error(crate::cloud::sync_dialog::error_text(&e), cx)
+                    }
+                }
+            })
+            .ok();
+        }));
     }
 
     /// Called from the 120 ms tick: keeps the visible history list fresh.
@@ -45,6 +92,7 @@ impl FolioApp {
 
     pub(crate) fn on_history_event(&mut self, ev: &HistoryEvent, cx: &mut Context<Self>) {
         match ev {
+            HistoryEvent::Open(id) if *id < 0 => self.open_cloud_version(*id, cx),
             HistoryEvent::Open(id) => self.open_preview(*id, cx),
             HistoryEvent::Notice(m) => self.toast_info(m.clone(), cx),
             HistoryEvent::Failed(m) => self.toast_error(m.clone(), cx),

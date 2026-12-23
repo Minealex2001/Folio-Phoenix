@@ -795,6 +795,30 @@ DROP INDEX quill_chunks_source;
 CREATE INDEX quill_chunks_source ON quill_chunks(source_kind, source_id, ord, hash);
 ";
 
+/// Version 18: versions between devices (`history_share.rs`).
+const CLOUD_VERSIONS: &str = "
+ALTER TABLE snapshots ADD COLUMN uid TEXT;                       -- its id in the cloud
+ALTER TABLE snapshots ADD COLUMN origin TEXT;                    -- the device it came from; NULL: taken here
+ALTER TABLE snapshots ADD COLUMN sent INTEGER NOT NULL DEFAULT 0; -- the server has it
+CREATE UNIQUE INDEX snapshots_uid ON snapshots(uid) WHERE uid IS NOT NULL;
+CREATE INDEX snapshots_unsent ON snapshots(created_at) WHERE sent = 0 AND origin IS NULL;
+CREATE TABLE cloud_versions (                -- what the server has of the other devices, and of this one
+  n       INTEGER PRIMARY KEY AUTOINCREMENT,
+  uid     TEXT NOT NULL UNIQUE,
+  page_id TEXT NOT NULL,
+  at      INTEGER NOT NULL,                  -- unix ms
+  reason  TEXT NOT NULL,
+  label   TEXT,
+  blocks  INTEGER NOT NULL,
+  title   TEXT NOT NULL,
+  device  TEXT NOT NULL
+);
+CREATE INDEX cloud_versions_page ON cloud_versions(page_id, at);
+CREATE TABLE cloud_drops (uid TEXT PRIMARY KEY) WITHOUT ROWID; -- sent from here and deleted since: still to be deleted there
+CREATE TRIGGER snapshots_gone AFTER DELETE ON snapshots WHEN OLD.sent = 1 AND OLD.origin IS NULL AND OLD.uid IS NOT NULL
+BEGIN INSERT OR IGNORE INTO cloud_drops(uid) VALUES (OLD.uid); END;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -813,6 +837,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "quill_sync", sql: QUILL_SYNC },
     Migration { name: "own_records", sql: OWN_RECORDS },
     Migration { name: "quill_shared", sql: QUILL_SHARED },
+    Migration { name: "cloud_versions", sql: CLOUD_VERSIONS },
 ];
 
 pub fn latest_version() -> i64 {

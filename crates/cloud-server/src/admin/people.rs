@@ -146,8 +146,9 @@ pub async fn registration(State(a): State<Arc<Admin>>, Extension(who): Extension
 
 pub async fn accounts(State(a): State<Arc<Admin>>) -> Res {
     let d = a.app.cfg.quota_bytes;
-    let (default, rows) = a.app.db(move |db| Ok((db.default_limit(d)?, db.account_rows(None, d)?))).await?;
-    Ok(Json(json!({ "default_limit": default, "accounts": rows })).into_response())
+    let (free, plans, rows) = a.app.db(move |db| Ok((db.default_limit(d)?, db.plans()?, db.account_rows(None, d)?))).await?;
+    let names: serde_json::Map<String, Value> = plans.into_iter().filter_map(|p| Some((p.id, json!(p.published?.name)))).collect();
+    Ok(Json(json!({ "free_space": free, "plans": names, "accounts": rows })).into_response())
 }
 
 fn one(db: &Db, id: Uuid, default: u64) -> anyhow::Result<Option<AccountRow>> {
@@ -156,11 +157,11 @@ fn one(db: &Db, id: Uuid, default: u64) -> anyhow::Result<Option<AccountRow>> {
 
 pub async fn account(State(a): State<Arc<Admin>>, Path(id): Path<Uuid>) -> Res {
     let d = a.app.cfg.quota_bytes;
-    let (row, (books, files), devices) = a
+    let (row, (books, files), devices, grant) = a
         .app
         .db(move |db| {
             let Some(row) = one(db, id, d)? else { return Ok(None) };
-            Ok(Some((row, db.books_of(id)?, db.signed_in_devices(id)?)))
+            Ok(Some((row, db.books_of(id)?, db.signed_in_devices(id)?, db.grant_of(id)?)))
         })
         .await?
         .ok_or_else(AdminErr::gone)?;
@@ -169,6 +170,7 @@ pub async fn account(State(a): State<Arc<Admin>>, Path(id): Path<Uuid>) -> Res {
     v["books"] = books.into();
     v["attachments"] = files.into();
     v["devices"] = devices.into();
+    v["grant"] = grant.map(|(plan, until)| json!({ "plan": plan, "until": until })).into();
     Ok(Json(v).into_response())
 }
 
@@ -182,19 +184,8 @@ fn sane(bytes: u64) -> Result<u64, AdminErr> {
     if (1024 * 1024..1 << 53).contains(&bytes) { Ok(bytes) } else { Err(AdminErr::bad("bad size")) }
 }
 
-pub async fn default_limit(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>, Body(req): Body<Limit>) -> Res {
-    let bytes = sane(req.bytes.ok_or_else(|| AdminErr::bad("a size is needed"))?)?;
-    a.app
-        .db(move |db| {
-            db.set_setting("default_limit", &bytes.to_string())?;
-            db.log_admin(&who.email, "acc", "default_limit", json!({ "bytes": bytes }))
-        })
-        .await?;
-    Ok(done().into_response())
-}
-
 /// Run `f` on an account that is there, and write `action` in the log. `mine`: also on an administrator's own.
-async fn change<T: Send + 'static>(
+pub(super) async fn change<T: Send + 'static>(
     a: &Arc<Admin>,
     who: AdminWho,
     id: Uuid,
@@ -328,6 +319,9 @@ pub(crate) fn purge(app: &App) -> anyhow::Result<()> {
                 folio_log::error("cloud: deleting a notebook's files failed", &[("notebook", folio_log::text(nb.to_string())), ("error", folio_log::err(&e))]);
             }
             app.hub.forward(*nb, 0, Fwd::Deleted { notebook: *nb });
+        }
+        if let Err(e) = app.blobs.delete_all(&crate::copies::folder_of(id)) {
+            folio_log::error("cloud: deleting an account's backups failed", &[("error", folio_log::err(&e))]);
         }
         folio_log::info("cloud: account deleted", &[("account", folio_log::text(id.to_string())), ("notebooks", notebooks.len().into())]);
     }

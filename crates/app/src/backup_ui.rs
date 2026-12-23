@@ -159,6 +159,45 @@ impl SettingsView {
             }
         }
 
+        // -- Folio Cloud --
+        let (mut cloud, mut in_cloud) = (None, None);
+        if let Some(c) = &b.cloud {
+            let on = c.plan.is_ok() && self.settings.cloud_copies;
+            let what = match &c.plan {
+                Ok(()) => folio_i18n::tr!("cloud-copy-daily"),
+                Err(plan) => folio_i18n::tr!("cloud-copy-not-in-plan", plan = plan.as_str()),
+            };
+            let switch = Switch::new("set-bk-cloud", on).disabled(c.plan.is_err()).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.cloud_copies = v, cx)));
+            let mut g = SettingsGroup::new().row(SettingsRow::new(folio_i18n::tr!("cloud-copy-on")).badge(crate::notebook_prefs::chip()).description(what).control(switch));
+            if c.plan.is_ok() {
+                let said = match (&c.running, c.last_ms) {
+                    (Some((s, _)), _) => s.clone(),
+                    (None, Some(ms)) => folio_i18n::tr!("cloud-copy-last", date = backups::date_time_label(ms, b.offset_ms).as_str()),
+                    (None, None) => folio_i18n::tr!("cloud-copy-none"),
+                };
+                let mut row = SettingsRow::new(folio_i18n::tr!("cloud-copy-now")).description(said);
+                row = match &c.running {
+                    Some((_, f)) => row
+                        .control(Button::new("set-bk-cloud-stop", folio_i18n::tr!("common-cancel")).sm().on_click(Self::emit_backup(cx, BackupAction::CloudCancel)))
+                        .below(fade_in(div().w_full().pt(t.space_2).child(ProgressBar::new(*f).animated("set-bk-cloud-bar")), replay_id("set-bk-cloud-run", 1), t)),
+                    None => row.control(Button::new("set-bk-cloud-now", folio_i18n::tr!("cloud-copy-now-btn")).sm().outline().icon(IconName::Cloud).disabled(c.busy || b.meeting_busy).on_click(Self::emit_backup(cx, BackupAction::CloudNow))),
+                };
+                if let (Some(e), None) = (&c.error, &c.running) {
+                    row = row.below(fade_in(red(e.clone()), "set-bk-cloud-err", t));
+                }
+                g = g.row(row);
+            }
+            cloud = Some(SettingsSection::new(folio_i18n::tr!("cloud-set-list-title")).child(g));
+            if !c.rows.is_empty() {
+                let mut g = SettingsGroup::new();
+                for x in &c.rows {
+                    let (restore, delete) = (Self::emit_backup(cx, BackupAction::CloudRestore(x.clone())), Self::emit_backup(cx, BackupAction::CloudDelete(x.clone())));
+                    g = g.row(crate::cloud::copies::copy_row("set-bk-copy", x, c.folding, c.deleting, t, Box::new(restore), Box::new(delete)));
+                }
+                in_cloud = Some(SettingsSection::new(folio_i18n::tr!("cloud-copy-section")).child(fade_in(div().w_full().child(g), "set-bk-cloud-list", t)));
+            }
+        }
+
         // -- list --
         let mut list = SettingsGroup::new();
         if b.list.is_empty() {
@@ -183,6 +222,8 @@ impl SettingsView {
         );
         col = col
             .child(SettingsSection::new(folio_i18n::tr!("data-backup-now-section")).child(SettingsGroup::new().row(now_row)))
+            .children(cloud)
+            .children(in_cloud)
             .child(SettingsSection::new(folio_i18n::tr!("data-backup-list-section")).child(fade_in(div().w_full().child(list), replay_id("set-bk-list", b.list.len()), t)));
 
         // -- delete --
@@ -234,6 +275,11 @@ impl FolioApp {
             let item = StatusItem::new(folio_i18n::tr!("data-backup-status-running", pct = pct)).icon(IconName::LoaderCircle).spin(true).on_click(open(cx));
             out.push(fade_in(div().child(item), replay_id("bk-status-run", 0), t).into_any_element());
         } else if let Some((_, p)) = &self.bk.prefs {
+            let cloud = p.cloud_error.is_some() && self.settings.cloud_copies && self.cloud_copies_pane(cx).is_some_and(|c| c.plan.is_ok() && c.running.is_none());
+            if cloud {
+                let item = StatusItem::new(folio_i18n::tr!("cloud-copy-status-failed")).icon(IconName::CloudOff).color(t.danger).on_click(open(cx));
+                out.push(fade_in(div().child(item), replay_id("bk-status-cloud", 0), t).into_any_element());
+            }
             if p.failed() && p.last_error.as_ref().is_some_and(|e| e.2) {
                 let item = StatusItem::new(folio_i18n::tr!("data-backup-status-failed")).icon(IconName::CircleAlert).color(t.danger).on_click(open(cx));
                 out.push(fade_in(div().child(item), replay_id("bk-status-fail", 0), t).into_any_element());
@@ -335,6 +381,29 @@ impl FolioApp {
         };
         let pct = (flow.prog.fraction() * 100.).round() as u32;
         let (step_ix, dialog) = match &flow.step {
+            RestoreStep::CloudConfirm(b) => {
+                let about = b.about.as_ref();
+                (
+                    5,
+                    Dialog::new(folio_i18n::tr!("data-backup-confirm-title"))
+                        .icon(IconName::Cloud, false)
+                        .subtitle(folio_i18n::tr!("cloud-copy-restore-sub"))
+                        .children(about.map(|a| fact(folio_i18n::tr!("data-backup-fact-notebook"), a.name.clone())))
+                        .child(fact(folio_i18n::tr!("data-backup-fact-date"), backups::date_time_label(about.map_or(b.at_ms, |a| a.made_ms), crate::clock::Clock::now().offset_ms)))
+                        .child(fact(folio_i18n::tr!("data-backup-fact-size"), backups::size_label(b.bytes)))
+                        .children(about.filter(|a| a.locked).map(|_| fact(folio_i18n::tr!("data-backup-fact-encrypted"), folio_i18n::tr!("data-backup-fact-encrypted-yes"))))
+                        .action(Button::new("rs-no-cloud", folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx))))
+                        .action(Button::new("rs-fetch", folio_i18n::tr!("data-backup-restore-as-new")).primary().on_click(cx.listener(|this, _, _, cx| this.fetch_cloud_restore(cx)))),
+                )
+            }
+            RestoreStep::Fetching => (
+                6,
+                Dialog::new(folio_i18n::tr!("cloud-copy-fetching"))
+                    .icon(IconName::Cloud, false)
+                    .subtitle(folio_i18n::tr!("cloud-copy-fetching-sub"))
+                    .child(progress(flow.prog.fraction(), format!("{pct} %")))
+                    .action(Button::new("rs-cancel3", folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx)))),
+            ),
             RestoreStep::Checking => (
                 0,
                 Dialog::new(folio_i18n::tr!("data-backup-checking-title"))

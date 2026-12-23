@@ -1,0 +1,19 @@
+# Backups in the cloud
+cloud-copy-on = Send backups to Folio Cloud
+cloud-copy-daily = One a day, if there were changes.
+cloud-copy-not-in-plan = Not in the { $plan } plan.
+cloud-copy-now = Send one now
+cloud-copy-now-btn = Send now
+cloud-copy-last = Last one: { $date }
+cloud-copy-none = No backups yet.
+cloud-copy-making = Preparing… { $pct }%
+cloud-copy-sending = Sending… { $pct }%
+cloud-copy-section = Backups in Folio Cloud
+cloud-copy-locked = Protected until { $date }
+cloud-copy-next-out = Goes when another arrives
+cloud-copy-err-space = It does not fit: backups leave part of your storage free.
+cloud-copy-err-locked = It is still protected.
+cloud-copy-status-failed = The cloud backup failed
+cloud-copy-restore-sub = A new notebook will be created; none is overwritten.
+cloud-copy-fetching = Downloading the backup…
+cloud-copy-fetching-sub = Then every file is checked.

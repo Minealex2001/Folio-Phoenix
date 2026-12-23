@@ -313,6 +313,9 @@ impl SettingsView {
             if let (Cat::Cloud, Some((v, _))) = (c, &self.cloud) {
                 v.update(cx, |v, cx| v.refresh(cx));
             }
+            if c == Cat::Backups {
+                cx.emit(SettingsEvent::Backup(crate::backups::BackupAction::Shown));
+            }
             cx.notify();
         }
     }

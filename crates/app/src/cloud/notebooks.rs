@@ -265,13 +265,14 @@ pub(super) fn joining_dir(data: &Path) -> PathBuf {
     data.join("cloud").join("joining")
 }
 
-/// What a download that was cut short by closing Folio left behind.
+/// What a download, or a backup on its way, left behind when Folio closed.
 pub(super) fn clear_unfinished(data: &Path) {
-    let dir = joining_dir(data);
-    if dir.is_dir()
-        && let Err(e) = std::fs::remove_dir_all(&dir)
-    {
-        crate::diag::warn("cloud: could not clear unfinished downloads", &[("error", crate::diag::err(&e))]);
+    for dir in [joining_dir(data), super::copies::scratch_dir(data)] {
+        if dir.is_dir()
+            && let Err(e) = std::fs::remove_dir_all(&dir)
+        {
+            crate::diag::warn("cloud: could not clear unfinished downloads", &[("error", crate::diag::err(&e))]);
+        }
     }
 }
 

@@ -300,7 +300,7 @@ pub async fn userinfo(State(app): State<Arc<App>>, headers: HeaderMap) -> Result
     Ok(private(Json(v)))
 }
 
-/// `GET /web/v1/account`. There are no plans to buy yet (C9): everybody has the free one.
+/// `GET /web/v1/account`. There are no plans to buy yet (C9): it has the free one, or the one it was given.
 pub async fn account(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, ApiErr> {
     let s = caller(&app, &headers, "account:read").await?;
     let (id, quota) = (s.account, app.cfg.quota_bytes);
@@ -310,7 +310,7 @@ pub async fn account(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<
         "id": id,
         "email": space.email,
         "state": if ready { "ready" } else { "new" },
-        "plan": { "id": "free", "status": "none", "renews_ms": null, "ends_ms": null, "seats": null },
+        "plan": { "id": space.plan.map_or_else(|| "free".into(), |p| p.id), "status": "none", "renews_ms": null, "ends_ms": null, "seats": null },
         "space": { "used_bytes": space.used_bytes, "quota_bytes": space.quota_bytes },
         "deletes_ms": leaving,
     }))))

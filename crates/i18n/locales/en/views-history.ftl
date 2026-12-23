@@ -87,3 +87,4 @@ views-history-total = { $count } in total
 views-history-unknown-block = Block “{ $name }”
 views-history-unpin = Unpin
 views-history-viewing = You’re viewing the version from { $when }
+views-history-elsewhere = Another computer

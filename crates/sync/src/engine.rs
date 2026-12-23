@@ -53,7 +53,7 @@ use folio_cloud_proto::seal::{self, Counters};
 use std::collections::{HashMap, HashSet};
 
 use folio_cloud_proto::account::{AccountKey, DeviceList};
-use folio_cloud_proto::api::{CreateNotebook, LinkRequest, MAX_PURGE, MemberKeys, PURGE_CTX, Purge, PutRoster, RosterBundle, SignedPurge, UsedBlobs, UsedReply};
+use folio_cloud_proto::api::{CreateNotebook, DropVersions, LinkRequest, MAX_PURGE, MemberKeys, PURGE_CTX, Purge, PutRoster, PutVersion, RosterBundle, SignedPurge, UsedBlobs, UsedReply, Versions};
 use folio_cloud_proto::crypto::X25519Pair;
 use folio_cloud_proto::keys;
 use folio_cloud_proto::roster::{self, OwnerPin, Recipient, Roster};
@@ -334,6 +334,10 @@ pub struct EngineConfig {
     /// How often the pages of Quill's index are looked over, and how long one is left unchanged before its vectors go.
     pub index_every: Duration,
     pub index_quiet: Duration,
+    /// How often the list of the pages' versions is asked for while other devices write.
+    pub versions_every: Duration,
+    /// What this device is called on the versions it takes.
+    pub device_name: String,
     /// The account key: what a notebook keeps only for this account (Quill's conversations and memory) is sealed with
     /// keys made from it. Without it those are passed on unread.
     pub own: Option<AccountKey>,
@@ -357,6 +361,8 @@ impl EngineConfig {
             part_bytes: 32 << 20,
             index_every: Duration::from_secs(30),
             index_quiet: Duration::from_secs(600),
+            versions_every: Duration::from_secs(120),
+            device_name: String::new(),
             own: None,
             keeper: None,
         }
@@ -417,6 +423,8 @@ pub enum SyncEvent {
     },
     /// Attachments the notebook was missing are now in its store. They often come after the blocks that show them.
     Attachments { notebook: Uuid },
+    /// The list of the pages' versions in the cloud changed.
+    Versions { notebook: Uuid },
     /// A new device of the account asks for the keys: offer to show it a code
     /// ([`crate::Account::show_link_code`]). It may come again after a reconnection.
     LinkRequested(LinkRequest),
@@ -445,6 +453,8 @@ enum Cmd {
     Nudge,
     SetOnline(bool),
     SetOpen(Option<Uuid>),
+    Refresh,
+    Version { notebook: Uuid, version: Uuid, reply: oneshot::Sender<Result<Option<i64>>> },
     /// A batch sealed before, of a notebook that is not attached.
     Post { notebook: Uuid, counter: u64, batch: Vec<u8>, reply: oneshot::Sender<Result<u64>> },
     Stop,
@@ -571,6 +581,20 @@ impl Engine {
         let _ = self.send(Cmd::SetOpen(notebook));
     }
 
+    /// Someone is about to look at the pages' versions or at what takes the space: ask for the list of versions, and
+    /// say which attachments are in use, now instead of when it is due.
+    pub fn refresh(&self) {
+        let _ = self.send(Cmd::Refresh);
+    }
+
+    /// Fetch a version that is only in the cloud ([`folio_store::Store::cloud_version_of`]) into the page's history.
+    /// Its id there; `None`: the cloud no longer has it. [`Unreachable`]: there is no connection.
+    pub async fn fetch_version(&self, notebook: Uuid, version: Uuid) -> Result<Option<i64>> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::Version { notebook, version, reply })?;
+        rx.await.map_err(|_| Unreachable("the connection was lost before the server answered".into()))?
+    }
+
     /// Go offline (drop the connection, do not reconnect) or back online.
     pub fn set_online(&self, online: bool) {
         let _ = self.send(Cmd::SetOnline(online));
@@ -612,6 +636,8 @@ impl Drop for Engine {
 /// The engine's transport: its calls end at once with [`Interrupted`] while an urgent command waits.
 /// Whatever the call was doing may still reach the server; every one can be repeated. (`connect` is not
 /// cut here: [`Core::serve`] listens to the commands meanwhile.)
+mod versions;
+
 struct Gate<T> {
     t: T,
     waiting: watch::Receiver<u32>,
@@ -678,6 +704,22 @@ impl<T: Transport> Transport for Gate<T> {
 
     async fn purge(&self, notebook: Uuid, purge: SignedPurge) -> Result<()> {
         self.run(self.t.purge(notebook, purge)).await
+    }
+
+    async fn versions(&self, notebook: Uuid, after: u64) -> Result<Versions> {
+        self.run(self.t.versions(notebook, after)).await
+    }
+
+    async fn put_version(&self, notebook: Uuid, version: Uuid, req: PutVersion) -> Result<()> {
+        self.run(self.t.put_version(notebook, version, req)).await
+    }
+
+    async fn get_version(&self, notebook: Uuid, version: Uuid) -> Result<Option<Vec<u8>>> {
+        self.run(self.t.get_version(notebook, version)).await
+    }
+
+    async fn drop_versions(&self, notebook: Uuid, req: DropVersions) -> Result<()> {
+        self.run(self.t.drop_versions(notebook, req)).await
     }
 
     async fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> Result<UsedReply> {
@@ -961,6 +1003,9 @@ pub(crate) struct Nb {
     last_maint: Option<Instant>,
     /// When to look again at whether the server is due the list of attachments in use.
     used_check: Option<Instant>,
+    /// Someone wants to see what takes the space.
+    used_now: bool,
+    versions: versions::Sharing,
     want_blobs: bool,
     /// Those that were not on the server: when to ask again, and how long was waited last.
     want_again: Option<Instant>,
@@ -1020,6 +1065,8 @@ impl Nb {
             holes: 0,
             last_maint: None,
             used_check: None,
+            used_now: false,
+            versions: Default::default(),
             want_blobs: true,
             want_again: None,
             want_wait: Duration::ZERO,
@@ -1314,7 +1361,7 @@ impl Nb {
         let keys = self.keyring.get(&h.epoch).cloned().ok_or_else(|| format!("no key for epoch {}", h.epoch))?;
         p.verify(&device.ed25519).map_err(|e| e.to_string())?;
         let plain = p.open(&keys, max).map_err(|e| e.to_string())?;
-        if !matches!(kind, Kind::Attachment | Kind::Index) {
+        if !matches!(kind, Kind::Attachment | Kind::Index | Kind::Version) {
             match folio_store::crdt_envelope_sender(&plain) {
                 Ok((member, _)) if member == account.to_string() => {}
                 Ok(_) => return Err("the changes claim another sender than the signing device's account".into()),
@@ -1347,6 +1394,7 @@ impl Nb {
                     }
                     self.conflicts = rep.conflicts;
                     self.want_blobs = true;
+                    self.versions.hear();
                     if rep.tree || rep.calendar || rep.settings || rep.memory || rep.voices || !rep.chats.is_empty() || !rep.pages.is_empty() {
                         ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
                     }
@@ -1651,11 +1699,12 @@ impl Nb {
         }
         let every = ctx.cfg.used_every;
         self.used_check = Some(Instant::now() + every.min(Duration::from_secs(600)));
-        let (due, hashes, own, others, index) = blocking(&self.store, move |s| {
+        let now = std::mem::take(&mut self.used_now);
+        let (due, hashes, recordings, own, others, index) = blocking(&self.store, move |s| {
             let last = s.kv_get(KV_USED_AT)?.and_then(|v| String::from_utf8(v).ok()?.parse::<i64>().ok()).unwrap_or(0);
             // A clock put back does not leave it for later.
-            let due = !(0..every.as_millis() as i64).contains(&(folio_log::now_ms() - last));
-            Ok(if due { (due, s.sync_attachments_used()?, s.sync_own_pictures()?, s.sync_own_files()?, s.sync_index_used()?) } else { Default::default() })
+            let due = now || !(0..every.as_millis() as i64).contains(&(folio_log::now_ms() - last));
+            Ok(if due { (due, s.sync_attachments_used()?, s.sync_attachments_recordings()?, s.sync_own_pictures()?, s.sync_own_files()?, s.sync_index_used()?) } else { Default::default() })
         })
         .await?;
         if !due {
@@ -1664,12 +1713,13 @@ impl Nb {
         // Each under the key of every epoch: it went up with one of them.
         let mut used: Vec<(String, Vec<String>)> =
             hashes.into_iter().filter_map(|h| sha256_of_hex(&h).map(|sha| (h, self.keyring.values().map(|k| k.blob_id(&sha)).collect()))).collect();
+        let audio = recordings.iter().filter_map(|h| sha256_of_hex(h)).flat_map(|sha| self.keyring.values().map(move |k| k.blob_id(&sha))).collect();
         used.extend(own.into_iter().map(|(h, id)| (format!("{OWN}{h}"), vec![id])));
         let index: Vec<(folio_store::IndexPage, Vec<String>)> = index.into_iter().map(|p| (p.clone(), self.index_ids(&p))).collect();
         // Other members' too: this device cannot open them, but they are in use.
         let ids: Vec<String> = used.iter().flat_map(|(_, ids)| ids.iter().cloned()).chain(index.iter().flat_map(|(_, ids)| ids.iter().cloned())).chain(others).collect();
         let n = used.len();
-        let r = match ctx.t.put_used(self.id, UsedBlobs { cursor: self.cursor, ids }).await {
+        let r = match ctx.t.put_used(self.id, UsedBlobs { cursor: self.cursor, ids, audio }).await {
             Ok(r) => r,
             Err(e) if of_connection(&e) => return Err(e),
             Err(e) => {
@@ -2064,6 +2114,7 @@ impl Nb {
             }
         }
         self.quill_index(ctx, writes).await?;
+        self.list_versions(ctx).await?;
         // A reader's device takes the attachments (above) and sends nothing.
         if !writes {
             return Ok(());
@@ -2081,6 +2132,7 @@ impl Nb {
             }
             if self.caught_up && self.sweep.is_none() && self.swept {
                 self.tell_used(ctx).await?;
+                self.send_versions(ctx).await?;
             }
             return Ok(());
         }
@@ -2319,6 +2371,19 @@ impl<T: Transport> Core<T> {
             }
             Cmd::Nudge => self.nbs.iter_mut().for_each(|n| n.looked_at = None),
             Cmd::SetOpen(id) => self.open = Some(id),
+            Cmd::Refresh => self.nbs.iter_mut().for_each(|n| {
+                n.versions.ask_again();
+                (n.used_check, n.used_now) = (None, true);
+                n.looked_at = None;
+            }),
+            Cmd::Version { notebook, version, reply } => {
+                let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None, server_minor: self.server_minor };
+                let r = match self.nbs.iter_mut().find(|n| n.id == notebook) {
+                    Some(nb) if self.connected => nb.fetch_version(&ctx, version).await,
+                    _ => Err(Unreachable("not connected".into()).into()),
+                };
+                let _ = reply.send(r);
+            }
             Cmd::Post { notebook, counter, batch, reply } => match tx.filter(|_| self.connected) {
                 Some(_) if self.nbs.iter().any(|n| n.id == notebook) => {
                     let _ = reply.send(Err(anyhow!("the notebook is attached")));

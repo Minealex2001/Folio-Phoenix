@@ -51,10 +51,15 @@ Los errores son `{"code": "…", "message": "…"}`: 401 `signed_out`, 403 `conf
 | `POST /api/invites/{id}/resend` | `{}` | la invitación |
 | `DELETE /api/invites/{id}` | | `{}`; una aceptada no se quita (409). Deshacer es volver a invitar con `{"emails":[…],"quiet":true}`: no manda otro correo |
 | `PUT /api/registration` | `{open}` | `{}` |
-| `GET /api/accounts` | | `{default_limit, accounts: [Account]}` |
-| `PUT /api/default-limit` | `{bytes}` | `{}` |
-| `GET /api/accounts/{id}` | | `Account` y además `{books: [{bytes, last, shared}], attachments, devices: [Device]}` |
-| `PUT /api/accounts/{id}/limit` | `{bytes}` (nulo: el de todos) | `{}` |
+| `GET /api/accounts` | | `{free_space, plans: {id: nombre}, accounts: [Account]}` |
+| `GET /api/plans` | | `{plans: [{id, published, draft, holders, own_limit, over, deletable}], default_space}`; `over`: a cuántas deja el borrador por encima de su espacio |
+| `POST /api/plans` | `Plan` | `{id}`: un plan nuevo, en borrador |
+| `PUT /api/plans/{id}/draft`; `DELETE /api/plans/{id}/draft` | `Plan`; | `{}`. Un borrador no cambia nada para nadie |
+| `POST /api/plans/publish` **confirma** | `{drafts: {id: Plan}}`, los que vio el administrador | `{}`; 409 si cambiaron mientras. Vale al momento para quien tenga el plan |
+| `DELETE /api/plans/{id}` **confirma** | | `{}`; 409 si alguien lo tiene o es Gratis |
+| `PUT /api/accounts/{id}/plan` **confirma** | `{plan, until}` (`until` nulo: sin fin) | `{}`; `DELETE`, también **confirma**, lo quita y vuelve a Gratis |
+| `GET /api/accounts/{id}` | | `Account` y además `{grant: {plan, until}, books: [{bytes, last, shared}], attachments, devices: [Device]}` |
+| `PUT /api/accounts/{id}/limit` | `{bytes}` (nulo: el de su plan) | `{}` |
 | `POST /api/accounts/{id}/suspend`, `/resume`, `/undelete` | `{}` | `{}` |
 | `DELETE /api/accounts/{id}` **confirma** | | `{delete_at}`: 30 días; 409 `shared` si tiene libretas compartidas sin pasar a otra persona |
 | `DELETE /api/accounts/{id}/devices/{device}`; `DELETE /api/accounts/{id}/devices` (todos) | | `{}` |
@@ -78,9 +83,12 @@ salido ninguno. «Cerca del límite» es a partir del 80 %; el disco avisa a par
 list: [{id, at, bytes, checked}]}, mail: {ok, last, dev}, errors: [{kind, count, first, last, accounts, detail}]}`. `progress` de 0 a 1.
 `system` es lo demás que ocupa el disco. `errors[].kind`: `mail`, `too_large`, `internal`, `backup`; la página pone el título y qué hacer.
 
-Registro: `kind` es `acc`, `inv` o `srv`. `action` y `args` (la página escribe la frase en su idioma): `invite {email}`,
-`invite_resend {email}`, `invite_remove {email}`, `registration {open}`, `limit {email, bytes}` (nulo: el de todos),
-`default_limit {bytes}`, `suspend {email}`, `resume {email}`, `delete {email}`, `undelete {email}`, `deleted {email}` (pasados los 30
+`Plan`: `{name: {es, en}, about: {es, en}, space, history_days, backups, backup_keep, backup_days}`; `space` nulo es el de `--quota-bytes`. Sin precio ni
+venta hasta la C9.
+
+Registro: `kind` es `acc`, `inv`, `srv` o `plan`. `action` y `args` (la página escribe la frase en su idioma): `invite {email}`,
+`invite_resend {email}`, `invite_remove {email}`, `registration {open}`, `limit {email, bytes}` (nulo: el de su plan),
+`plan_publish {names}`, `plan_delete {name}`, `plan_give {email, plan, until}`, `plan_take {email, plan}`, `suspend {email}`, `resume {email}`, `delete {email}`, `undelete {email}`, `deleted {email}` (pasados los 30
 días), `delete_own {email}`, `keep_own {email}` y `email_own {email, from}` (los hace la propia persona, que sale en `who`), `sign_out {email, device}` (`device` nulo: todos), `backup {ok}`, `backup_check {ok}`, `keep {n}`, `mail_test {ok}`,
 `passkey_add {label}`, `passkey_remove {label}`, `admin_new {email}`, `web_add {name}`, `web_remove {name}` (`who`: `terminal`), `sign_in {}`. `who` es un correo,
 `terminal` o `server`.

@@ -211,6 +211,8 @@ pub struct FolioApp {
     pub(crate) history: Entity<HistoryPanel>,
     /// The "Enlaces" tab of the right panel (see `links_view.rs`).
     pub(crate) links: Entity<LinksPanel>,
+    /// Bringing a version from the cloud.
+    pub(crate) version_task: Option<gpui::Task<()>>,
     pub(crate) preview: Option<Entity<PreviewView>>,
     pub(crate) preview_sub: Option<gpui::Subscription>,
     pub(crate) trash_view: Option<Entity<TrashView>>,
@@ -486,6 +488,7 @@ impl FolioApp {
             page,
             history,
             links,
+            version_task: None,
             preview: None,
             preview_sub: None,
             trash_view: None,

@@ -101,6 +101,7 @@
 //!   `sync_apply_roster` (the server's members list; C3 checks the owner's signature on it),
 //!   `sync_put_attachment`, `sync_put_part`, `sync_join_parts` (keeping an attachment a synced block already
 //!   points at)
+//! - history_share.rs: every method (`sync_version*`: what the cloud has of the pages' versions)
 //!
 //! **Read** (everyone, though they write CRDT bookkeeping, like `crdt_export`): crdt/sync.rs
 //! `sync_build_missing`, `sync_snapshot`; crdt/remote.rs `crdt_export`, `crdt_export_all`,
@@ -298,6 +299,7 @@ mod tests {
             ("crdt/sync.rs", include_str!("crdt/sync.rs")),
             ("encrypted.rs", include_str!("encrypted.rs")),
             ("history.rs", include_str!("history.rs")),
+            ("history_share.rs", include_str!("history_share.rs")),
             ("links.rs", include_str!("links.rs")),
             ("meetings.rs", include_str!("meetings.rs")),
             ("merge.rs", include_str!("merge.rs")),

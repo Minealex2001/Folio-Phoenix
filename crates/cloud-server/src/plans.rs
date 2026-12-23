@@ -1,0 +1,186 @@
+//! What each account may use (docs/PLAN_FOLIO_CLOUD.md 9.2): plans, made by the administrator in the panel, and
+//! the plan given by hand to an account. Nothing about a plan is written in the code: the first one, `free`, is
+//! only what a new database starts with.
+//!
+//! A plan has what is published and, while it is being edited, a draft that counts for nothing.
+
+use anyhow::Result;
+use folio_cloud_proto::Uuid;
+use folio_cloud_proto::api::{BackupPolicy, PlanInfo};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use crate::db::{Db, now_ms};
+
+/// The plan of who has no other. It is always there.
+pub const FREE: &str = "free";
+
+/// Schema 10: plans; what each stored file is; the accounts' backups; pages' versions.
+///
+/// `blobs.kind`: `audio`, the recordings of meetings; NULL, anything else (or not said yet).
+/// `versions.about` NULL: a version no longer kept; its row says so to the devices that had it listed.
+/// `backups.at` NULL: still coming.
+pub(crate) const SCHEMA_10: &str = r#"
+CREATE TABLE plans (id TEXT PRIMARY KEY, pos INTEGER NOT NULL, published TEXT, draft TEXT);
+INSERT INTO plans(id, pos, published) VALUES ('free', 0, json_set(
+  '{"name":{"es":"Gratis","en":"Free"},"about":{"es":"","en":""},"space":null,"history_days":7,"backups":true,"backup_keep":7,"backup_days":14}',
+  '$.space', (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'default_limit')));
+DELETE FROM settings WHERE key = 'default_limit';
+CREATE TABLE plan_grants (account_id TEXT PRIMARY KEY, plan TEXT NOT NULL, until INTEGER, at INTEGER NOT NULL);
+ALTER TABLE blobs ADD COLUMN kind TEXT;
+ALTER TABLE notebooks ADD COLUMN versions_n INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE versions (
+  notebook_id TEXT, id TEXT, n INTEGER NOT NULL, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, at INTEGER NOT NULL,
+  bytes INTEGER NOT NULL, about BLOB, gone_at INTEGER, PRIMARY KEY (notebook_id, id)
+) WITHOUT ROWID;
+CREATE INDEX versions_n ON versions(notebook_id, n);
+CREATE TABLE backups (
+  id TEXT PRIMARY KEY, account_id TEXT NOT NULL, notebook_id TEXT NOT NULL, device_id TEXT NOT NULL, started_at INTEGER NOT NULL,
+  at INTEGER, bytes INTEGER NOT NULL, pieces INTEGER NOT NULL, about BLOB NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX backups_account ON backups(account_id);
+CREATE TABLE backup_pieces (backup_id TEXT, n INTEGER, bytes INTEGER NOT NULL, PRIMARY KEY (backup_id, n)) WITHOUT ROWID;
+"#;
+
+/// A text in the languages Folio speaks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Text {
+    pub es: String,
+    pub en: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    pub name: Text,
+    pub about: Text,
+    /// In bytes. `None`: what the server was started with (`--quota-bytes`); only in `free`, until it is edited.
+    pub space: Option<u64>,
+    pub history_days: u32,
+    pub backups: bool,
+    pub backup_keep: u32,
+    pub backup_days: u32,
+}
+
+impl Plan {
+    /// What is wrong with it, if it cannot be published.
+    pub fn problem(&self) -> Option<&'static str> {
+        let short = |t: &str, n: usize| t.chars().count() <= n;
+        if self.name.es.trim().is_empty() || self.name.en.trim().is_empty() || !short(&self.name.es, 40) || !short(&self.name.en, 40) {
+            return Some("name");
+        }
+        if !short(&self.about.es, 200) || !short(&self.about.en, 200) {
+            return Some("about");
+        }
+        if self.space.is_some_and(|b| !(1024 * 1024..1 << 53).contains(&b)) {
+            return Some("space");
+        }
+        if self.history_days > 3650 {
+            return Some("history_days");
+        }
+        if self.backups && !((1..=100).contains(&self.backup_keep) && self.backup_days <= 365) {
+            return Some("backups");
+        }
+        None
+    }
+
+    pub fn policy(&self) -> Option<BackupPolicy> {
+        self.backups.then_some(BackupPolicy { keep: self.backup_keep, lock_days: self.backup_days })
+    }
+
+    pub fn info(&self, id: &str) -> PlanInfo {
+        PlanInfo { id: id.into(), name_es: self.name.es.clone(), name_en: self.name.en.clone(), history_days: self.history_days, backups: self.policy() }
+    }
+}
+
+/// A plan as the panel edits it.
+#[derive(Clone, Debug, Serialize)]
+pub struct PlanRow {
+    pub id: String,
+    /// `None`: never published.
+    pub published: Option<Plan>,
+    pub draft: Option<Plan>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct GrantEnd {
+    pub until: Option<i64>,
+}
+
+fn parse(s: Option<String>) -> Result<Option<Plan>> {
+    Ok(s.map(|s| serde_json::from_str(&s)).transpose()?)
+}
+
+impl Db {
+    pub fn plans(&self) -> Result<Vec<PlanRow>> {
+        let mut st = self.conn.prepare("SELECT id, published, draft FROM plans ORDER BY pos, id")?;
+        let rows: Vec<(String, Option<String>, Option<String>)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+        rows.into_iter().map(|(id, p, d)| Ok(PlanRow { id, published: parse(p)?, draft: parse(d)? })).collect()
+    }
+
+    /// What is published of `id`.
+    pub fn plan(&self, id: &str) -> Result<Option<Plan>> {
+        parse(self.conn.query_row("SELECT published FROM plans WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// The account's plan: the one given to it, the one it has, or `free`.
+    pub fn plan_of(&self, account: Uuid) -> Result<(String, Plan)> {
+        let id = account.to_string();
+        let given: Option<String> = self.conn.query_row("SELECT plan FROM plan_grants WHERE account_id = ?1 AND (until IS NULL OR until > ?2)", params![id, now_ms()], |r| r.get(0)).optional()?;
+        let own: Option<String> = self.conn.query_row("SELECT plan FROM accounts WHERE id = ?1", [&id], |r| r.get(0)).optional()?;
+        for p in given.into_iter().chain(own) {
+            if let Some(plan) = self.plan(&p)? {
+                return Ok((p, plan));
+            }
+        }
+        Ok((FREE.into(), self.plan(FREE)?.unwrap_or_default()))
+    }
+
+    /// The plan given by hand, also one that ended.
+    pub fn grant_of(&self, account: Uuid) -> Result<Option<(String, Option<i64>)>> {
+        Ok(self.conn.query_row("SELECT plan, until FROM plan_grants WHERE account_id = ?1", [account.to_string()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    /// `None`: take it back.
+    pub fn set_grant(&self, account: Uuid, grant: Option<(&str, Option<i64>)>) -> Result<()> {
+        match grant {
+            Some((plan, until)) => self.conn.execute("INSERT OR REPLACE INTO plan_grants(account_id, plan, until, at) VALUES (?1, ?2, ?3, ?4)", params![account.to_string(), plan, until, now_ms()])?,
+            None => self.conn.execute("DELETE FROM plan_grants WHERE account_id = ?1", [account.to_string()])?,
+        };
+        Ok(())
+    }
+
+    /// Keep a draft (`None`: discard it; a plan never published goes with it). A new `id` makes a new plan.
+    pub fn set_draft(&self, id: &str, draft: Option<&Plan>) -> Result<()> {
+        match draft {
+            Some(d) => self.conn.execute(
+                "INSERT INTO plans(id, pos, draft) VALUES (?1, (SELECT COALESCE(MAX(pos), 0) + 1 FROM plans), ?2) ON CONFLICT(id) DO UPDATE SET draft = excluded.draft",
+                params![id, serde_json::to_string(d)?],
+            )?,
+            None => {
+                self.conn.execute("UPDATE plans SET draft = NULL WHERE id = ?1", [id])?;
+                self.conn.execute("DELETE FROM plans WHERE id = ?1 AND published IS NULL", [id])?
+            }
+        };
+        Ok(())
+    }
+
+    /// The drafts count from now on.
+    pub fn publish_plans(&self) -> Result<()> {
+        self.conn.execute("UPDATE plans SET published = draft, draft = NULL WHERE draft IS NOT NULL", [])?;
+        Ok(())
+    }
+
+    /// Whether some account has the plan, or it was given to it (also if that ended).
+    pub fn plan_held(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE plan = ?1 AND deleted_at IS NULL) OR EXISTS(SELECT 1 FROM plan_grants WHERE plan = ?1)",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn delete_plan(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM plans WHERE id = ?1 AND id <> 'free'", [id])?;
+        Ok(())
+    }
+}

@@ -736,6 +736,7 @@ pub async fn put_used(State(app): State<Arc<App>>, headers: HeaderMap, Path(id):
         return Err(plain(StatusCode::BAD_REQUEST, "invalid blob id"));
     }
     let ids: std::collections::HashSet<String> = req.ids.into_iter().collect();
+    let audio: std::collections::HashSet<String> = req.audio.into_iter().collect();
     let reply = app
         .db(move |db| {
             match crate::check_member(db, id, who.account) {
@@ -746,7 +747,7 @@ pub async fn put_used(State(app): State<Arc<App>>, headers: HeaderMap, Path(id):
             if db.notebook(id)?.unwrap_or_default().head != req.cursor {
                 return Ok(Ok(UsedReply { stale: true, missing: Vec::new() }));
             }
-            Ok(Ok(UsedReply { stale: false, missing: db.note_used(id, &ids)? }))
+            Ok(Ok(UsedReply { stale: false, missing: db.note_used(id, &ids, &audio)? }))
         })
         .await??;
     Ok(cbor(wire::encode(&reply)))
@@ -995,6 +996,9 @@ pub async fn purge(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Pa
                 return Ok(Err(plain(StatusCode::CONFLICT, "no snapshot covers those batches")));
             }
             let batches = if p.upto > 0 { db.compact(id, p.upto, i64::MAX)?.0 } else { 0 };
+            // Each device sends its versions again, sealed with the new keys.
+            let old = db.drop_versions(id, crate::versions::Which::BeforeEpoch(nb.epoch))?;
+            crate::delete_keys(&*blobs, old.iter().map(|g| g.0.as_str()));
             let gone = db.delete_blobs(id, &p.blobs)?;
             for g in &gone {
                 // One that cannot be deleted now goes with the notebook.

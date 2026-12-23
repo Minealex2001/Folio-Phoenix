@@ -20,6 +20,8 @@
 //!   server's page for the app.
 //! - [`link`]: the account key from a signed-in device to a new one with a short code (SPAKE2).
 //! - [`roster`]: notebook keys per epoch, envelopes, member keys, signed roster.
+//! - [`backup`]: a notebook's backup, sealed in pieces with the account key.
+//! - [`versions`]: a page's versions (its history), sealed with the notebook keys.
 //! - [`api`]: HTTP bodies of the account and key routes.
 //!
 //! Formats and labels: docs/FOLIO_CLOUD_CRIPTO.md.
@@ -30,6 +32,7 @@
 
 pub mod account;
 pub mod api;
+pub mod backup;
 pub mod crypto;
 pub mod keys;
 pub mod link;
@@ -39,6 +42,7 @@ pub mod prf;
 pub mod recovery;
 pub mod roster;
 pub mod seal;
+pub mod versions;
 pub mod wire;
 
 pub use keys::NotebookKeys;
