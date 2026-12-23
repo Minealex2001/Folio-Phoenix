@@ -666,6 +666,8 @@ impl Store {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate).inspect_err(|e| {
             folio_log::warn("store: attachment cleanup could not start", &[("error", folio_log::err(e))]);
         })?;
+        // The pictures of conversations that came from another device have no reference row.
+        let pictures = crate::crdt::own::pictures(&tx)?;
         let doomed: Vec<(String, i64)> = {
             let mut st = tx.prepare(
                 "SELECT a.hash, a.size, a.touched_at FROM attachments a
@@ -674,6 +676,9 @@ impl Store {
             let mut v = Vec::new();
             let mut q = st.query([])?;
             while let Some(r) = q.next()? {
+                if pictures.binary_search(&r.get(0)?).is_ok() {
+                    continue;
+                }
                 if r.get::<_, i64>(2)? <= cutoff {
                     v.push((r.get::<_, String>(0)?, r.get::<_, i64>(1)?));
                 } else {

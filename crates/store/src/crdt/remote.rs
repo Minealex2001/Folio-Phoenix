@@ -118,6 +118,12 @@ pub struct CrdtImportReport {
     pub calendar: bool,
     /// This person's settings of the notebook changed (kv `settings.notebook`).
     pub settings: bool,
+    /// Conversations of this person with Quill that changed, came or went.
+    pub chats: BTreeSet<String>,
+    /// Quill's memory of this person changed.
+    pub memory: bool,
+    /// Conversations deleted with something still in their documents (`own.rs`).
+    pub(crate) leftovers: BTreeSet<String>,
 }
 
 // ------------------------------------------------------------------ envelope
@@ -908,6 +914,8 @@ impl Store {
                 if io::page_row(&tx, pid)?.is_some() {
                     plans.push(PagePlan { page: pid.to_string(), view: PageView::read(&l.doc) });
                 }
+            } else if id.starts_with("q:") {
+                super::own::materialize(&tx, st, &l.doc, id, &mut rep)?;
             } else if rec::is(id) {
                 let n = rec::materialize(&tx, &l.doc, id, &st.member)?;
                 rep.rows_changed += n;
@@ -978,6 +986,7 @@ impl Store {
         crate::links::process_dirty(&tx)?;
         // The rows just written are the documents' own content, not local changes.
         io::clear_all_dirty(&tx)?;
+        super::own::clear(&tx, &self.crdt, &rep)?;
         rep.conflicts = tx.query_row("SELECT COUNT(*) FROM crdt_conflicts", [], |r| r.get::<_, i64>(0))? as usize;
         tx.commit()?;
         self.crdt.install(done);

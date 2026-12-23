@@ -289,7 +289,10 @@ impl Store {
             tx.execute("UPDATE crdt_peers SET member = ?1", [LOCAL_MEMBER])?;
         }
         tx.execute("DELETE FROM kv WHERE key LIKE 'local.sync.%'", [])?;
+        super::own::unlink(&tx)?;
         tx.commit()?;
+        self.crdt.own = None;
+        self.crdt.cache.clear();
         self.actor.member = LOCAL_MEMBER.into();
         self.refresh_role()?;
         Ok(())
@@ -332,7 +335,7 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         let nb_missing: bool = self.conn.query_row("SELECT NOT EXISTS (SELECT 1 FROM crdt_docs WHERE doc_id = 'nb')", [], |r| r.get(0))?;
         let recs: Vec<&str> = [super::rec::CAL, super::rec::PREFS].into_iter().filter(|d| super::io::stored_version(&self.conn, d).is_ok_and(|v| v.is_none())).collect();
-        if missing.is_empty() && !nb_missing && !super::rec::missing(&self.conn, &recs, &self.crdt.member)? && !super::rec::has_dirty(&self.conn)? {
+        if missing.is_empty() && !nb_missing && !super::rec::missing(&self.conn, &recs, &self.crdt.member)? && !super::rec::has_dirty(&self.conn)? && !super::own::pending(&self.conn, &self.crdt)? {
             return Ok(0);
         }
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;

@@ -15,6 +15,7 @@
 //!   delete-vs-edit still sees the edit); its text entry stays empty.
 //!
 //! - `cal` and `prefs` (C3e): the own calendars, and each person's settings of the notebook (`rec.rs`).
+//! - `q:<member>:…` (C3e): Quill's conversations and memory of each person, sealed for them (`own.rs`).
 //! - Any other id is of a newer version of Folio: kept and passed on as it is, so that a snapshot made here
 //!   does not lose it.
 //!
@@ -121,6 +122,7 @@ pub(crate) mod fast;
 pub(crate) mod io;
 pub(crate) mod json;
 pub(crate) mod nb;
+pub(crate) mod own;
 pub(crate) mod page;
 pub(crate) mod rec;
 mod remote;
@@ -146,6 +148,8 @@ pub(crate) struct CrdtState {
     pub device: String,
     pub cache: Cache,
     peer_recorded: bool,
+    /// The key of what the notebook keeps of its person (`own.rs`); only the sync engine's handle has it.
+    pub own: Option<own::Key>,
     /// The last parse of the JSON texts of a few blocks (see `fast.rs`).
     pub parsed: fast::ParseCache,
     /// How long the last write's CRDT part took (diagnostics, tests).
@@ -156,7 +160,7 @@ pub(crate) struct CrdtState {
 
 impl CrdtState {
     pub fn new(member: &str, device: &str) -> CrdtState {
-        CrdtState { peer: io::device_peer(device), member: member.to_string(), device: device.to_string(), cache: Cache::default(), peer_recorded: false, parsed: fast::ParseCache::default(), last_flush: std::time::Duration::ZERO, place_hint: None }
+        CrdtState { peer: io::device_peer(device), member: member.to_string(), device: device.to_string(), cache: Cache::default(), peer_recorded: false, own: None, parsed: fast::ParseCache::default(), last_flush: std::time::Duration::ZERO, place_hint: None }
     }
 
     fn install(&mut self, docs: Vec<Loaded>) {
@@ -179,7 +183,7 @@ impl CrdtState {
 /// stay dirty for the next write.
 pub(crate) fn commit(tx: Transaction<'_>, st: &mut CrdtState) -> Result<()> {
     let mut tx = tx;
-    let done = if io::has_dirty(&tx)? { flush_guarded(&mut tx, st) } else { Vec::new() };
+    let done = if io::has_dirty(&tx)? || own::pending(&tx, st)? { flush_guarded(&mut tx, st) } else { Vec::new() };
     tx.commit()?;
     st.install(done);
     Ok(())
@@ -254,10 +258,14 @@ fn load_or_build_nb(conn: &Connection, st: &mut CrdtState, dirty: &[io::DirtyPag
 /// handle's cache, once the transaction commits).
 pub(crate) fn flush(conn: &Connection, st: &mut CrdtState) -> Result<Vec<Loaded>> {
     let mut done = Vec::new();
-    if !io::has_dirty(conn)? {
+    let own = own::pending(conn, st)?;
+    if !own && !io::has_dirty(conn)? {
         return Ok(done);
     }
     st.record_peer(conn)?;
+    if own {
+        own::flush(conn, st, &mut done)?;
+    }
     if rec::has_dirty(conn)? {
         rec::flush(conn, st, &mut done)?;
     }

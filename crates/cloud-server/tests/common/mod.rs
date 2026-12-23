@@ -168,7 +168,11 @@ impl Client {
             email: acct.email.clone(),
             password,
             t: acct.transport(),
-            cfg: fast_cfg(acct.account, &acct.session),
+            cfg: {
+                let mut c = fast_cfg(acct.account, &acct.session);
+                c.own = acct.engine_config().own;
+                c
+            },
             device: acct.device.clone(),
             account: acct.account,
             session: acct.session.clone(),

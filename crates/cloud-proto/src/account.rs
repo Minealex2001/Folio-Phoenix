@@ -50,6 +50,11 @@ impl AccountKey {
         crypto::hkdf32(&self.0[..], AK_SALT, &[b"notebook-names", account.as_bytes()])
     }
 
+    /// Seals what a notebook keeps of this person only, Quill's conversations and memory (`folio-store`'s `crdt/own.rs`).
+    pub fn own_key(&self, account: Uuid, notebook: Uuid) -> Zeroizing<[u8; 32]> {
+        crypto::hkdf32(&self.0[..], AK_SALT, &[b"notebook-own", account.as_bytes(), notebook.as_bytes()])
+    }
+
     fn identity_key(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
         crypto::hkdf32(&self.0[..], AK_SALT, &[b"identity", account.as_bytes()])
     }

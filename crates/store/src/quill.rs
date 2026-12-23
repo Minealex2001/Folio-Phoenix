@@ -734,11 +734,9 @@ impl Store {
     pub fn quill_delete_conversation(&mut self, id: &str) -> Result<bool> {
         self.require(Action::QuillData)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM attachment_refs WHERE page_id = ?1", [quill_ref_page(id)])?;
-        tx.execute("DELETE FROM quill_messages WHERE conversation_id = ?1", [id])?;
-        let n = tx.execute("DELETE FROM quill_conversations WHERE id = ?1", [id])?;
+        let there = crate::crdt::own::delete_conversation(&tx, id)?;
         tx.commit()?;
-        Ok(n > 0)
+        Ok(there)
     }
 
     /// Append a message at the end of a conversation (bumps its `updated_at`).
@@ -750,11 +748,18 @@ impl Store {
             bail!("the conversation does not exist");
         }
         let seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq) + 1, 0) FROM quill_messages WHERE conversation_id = ?1", [conversation_id], |r| r.get(0))?;
+        // An answer goes right after its question, whatever another device adds meanwhile.
+        let last: Option<(String, String)> =
+            tx.query_row("SELECT role, pos FROM quill_messages WHERE conversation_id = ?1 ORDER BY seq DESC LIMIT 1", [conversation_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let pos = match last {
+            Some((role, pos)) if role == "user" && m.role == "assistant" => format!("{pos}.1"),
+            _ => crate::hlc::tick(&tx)?.encode(),
+        };
         let citations = if m.citations.is_null() { Value::Array(Vec::new()) } else { m.citations.clone() };
         let status = if m.status.is_empty() { QUILL_MSG_DONE.to_string() } else { m.status.clone() };
         tx.execute(
-            "INSERT INTO quill_messages(conversation_id, seq, role, text, citations, egress, provider, model, status, created_at, extra)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO quill_messages(conversation_id, seq, role, text, citations, egress, provider, model, status, created_at, extra, uid, pos)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 conversation_id,
                 seq,
@@ -766,7 +771,9 @@ impl Store {
                 m.model,
                 status,
                 now,
-                serde_json::to_string(&m.extra)?
+                serde_json::to_string(&m.extra)?,
+                uuid::Uuid::new_v4().simple().to_string(),
+                pos
             ],
         )?;
         let id = tx.last_insert_rowid();

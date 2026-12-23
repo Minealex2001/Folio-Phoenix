@@ -52,7 +52,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::seal::{self, Counters};
 use std::collections::{HashMap, HashSet};
 
-use folio_cloud_proto::account::DeviceList;
+use folio_cloud_proto::account::{AccountKey, DeviceList};
 use folio_cloud_proto::api::{CreateNotebook, LinkRequest, MemberKeys, PutRoster, RosterBundle, UsedBlobs, UsedReply};
 use folio_cloud_proto::crypto::X25519Pair;
 use folio_cloud_proto::roster::{self, OwnerPin, Recipient, Roster};
@@ -70,6 +70,9 @@ pub(crate) const KV_NOTEBOOK: &str = "local.sync.notebook";
 const KV_CURSOR: &str = "local.sync.cursor";
 const KV_COUNTERS: &str = "local.sync.counters";
 const KV_BLOB_UP: &str = "local.sync.blob.";
+/// Before the hash of a picture of this account's conversations with Quill, where attachments are listed: it goes to the
+/// server sealed for this account too, and with another id.
+const OWN: &str = "own/";
 /// When this device last said which attachments the notebook uses (ms).
 const KV_USED_AT: &str = "local.sync.used_at";
 const KV_OWNER: &str = "local.sync.owner";
@@ -307,6 +310,9 @@ pub struct EngineConfig {
     pub retry_refused: Duration,
     /// How often the server is told which attachments a notebook uses.
     pub used_every: Duration,
+    /// The account key: what a notebook keeps only for this account (Quill's conversations and memory) is sealed with
+    /// keys made from it. Without it those are passed on unread.
+    pub own: Option<AccountKey>,
     /// Keeps this device in the account's signed list.
     pub(crate) keeper: Option<Arc<crate::account::Keeper>>,
 }
@@ -324,6 +330,7 @@ impl EngineConfig {
             maintenance_every: Duration::from_secs(2),
             retry_refused: Duration::from_secs(30),
             used_every: Duration::from_secs(24 * 3600),
+            own: None,
             keeper: None,
         }
     }
@@ -372,6 +379,10 @@ pub enum SyncEvent {
         calendar: bool,
         /// This account's settings of the notebook changed.
         settings: bool,
+        /// This account's conversations with Quill that changed, came or went.
+        chats: BTreeSet<String>,
+        /// Quill's memory of this account changed.
+        memory: bool,
     },
     /// Attachments the notebook was missing are now in its store. They often come after the blocks that show them.
     Attachments { notebook: Uuid },
@@ -686,6 +697,13 @@ fn store_role(r: Role) -> folio_store::Role {
 }
 
 /// An attachment's plaintext: `meta_len (u16 BE) || meta JSON {name, mime} || content`.
+/// What this device keeps with the server: the notebook's attachments and, after [`OWN`], this account's own pictures.
+fn attachments(s: &Store) -> Result<Vec<String>> {
+    let mut v = s.sync_attachments_referenced()?;
+    v.extend(s.sync_own_pictures()?.into_iter().map(|p| format!("{OWN}{}", p.0)));
+    Ok(v)
+}
+
 pub(crate) fn encode_attachment(name: Option<&str>, mime: &str, content: &[u8]) -> Vec<u8> {
     let meta = serde_json::to_vec(&serde_json::json!({ "name": name, "mime": mime })).expect("json");
     let mut out = Vec::with_capacity(2 + meta.len() + content.len());
@@ -1015,6 +1033,14 @@ impl Nb {
             bail!("the notebook store writes as another member; open it as the account");
         }
         self.verified = Some(Verified { roster: r, devices, head: bundle.head });
+        // Before anything is applied: what this account keeps in the notebook can be read from now on.
+        if let Some(ak) = &ctx.cfg.own {
+            let key = ak.own_key(me, id);
+            let rep = blocking(&self.store, move |s| s.sync_own(*key)).await?;
+            if rep.memory || !rep.chats.is_empty() {
+                ctx.emit(SyncEvent::Applied { notebook: id, pages: BTreeSet::new(), tree: false, calendar: false, settings: false, chats: rep.chats, memory: rep.memory });
+            }
+        }
         Ok(())
     }
 
@@ -1125,8 +1151,8 @@ impl Nb {
                     }
                     self.conflicts = rep.conflicts;
                     self.want_blobs = true;
-                    if rep.tree || rep.calendar || rep.settings || !rep.pages.is_empty() {
-                        ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree, calendar: rep.calendar, settings: rep.settings });
+                    if rep.tree || rep.calendar || rep.settings || rep.memory || !rep.chats.is_empty() || !rep.pages.is_empty() {
+                        ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory });
                     }
                     folio_log::debug("sync: batch applied", &[("seq", (seq as i64).into()), ("bytes", n.into()), ("rows", rep.rows_changed.into())]);
                 }
@@ -1155,7 +1181,7 @@ impl Nb {
                 })
                 .await?;
                 pages.extend(rep.pages.iter().cloned());
-                ctx.emit(SyncEvent::Applied { notebook: self.id, pages, tree: true, calendar: rep.calendar, settings: rep.settings });
+                ctx.emit(SyncEvent::Applied { notebook: self.id, pages, tree: true, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory });
                 self.conflicts = rep.conflicts;
                 self.want_blobs = true;
                 if upto > self.cursor {
@@ -1196,8 +1222,8 @@ impl Nb {
         if self.sweep.is_none() {
             let todo: VecDeque<String> = blocking(&self.store, |s| {
                 let mut v = VecDeque::new();
-                for h in s.sync_attachments_referenced()? {
-                    if s.attachment_info(&h)?.is_some() && s.kv_get(&format!("{KV_BLOB_UP}{h}"))?.is_none() {
+                for h in attachments(s)? {
+                    if s.attachment_info(h.trim_start_matches(OWN))?.is_some() && s.kv_get(&format!("{KV_BLOB_UP}{h}"))?.is_none() {
                         v.push_back(h);
                     }
                 }
@@ -1248,15 +1274,18 @@ impl Nb {
     }
 
     async fn upload_attachment<T: Transport>(&mut self, ctx: &Ctx<'_, T>, keys: Arc<NotebookKeys>, h: &str) -> Result<()> {
-        let Some(sha) = sha256_of_hex(h) else { return Ok(()) };
-        let h2 = h.to_string();
+        let own = h.starts_with(OWN);
+        let h2 = h.trim_start_matches(OWN).to_string();
+        let Some(sha) = sha256_of_hex(&h2) else { return Ok(()) };
+        let blob = if own { self.own_id(&h2).await?.context("the conversation is gone")? } else { keys.blob_id(&sha) };
+        let id = blob.clone();
         let plain = blocking(&self.store, move |s| {
             let info = s.attachment_info(&h2)?.context("attachment vanished")?;
             let bytes = s.read_attachment(&h2)?;
-            Ok(encode_attachment(info.original_name.as_deref(), &info.mime, &bytes))
+            let plain = encode_attachment(info.original_name.as_deref(), &info.mime, &bytes);
+            if own { s.sync_seal_own(&id, &plain) } else { Ok(plain) }
         })
         .await?;
-        let blob = keys.blob_id(&sha);
         let sealed = ctx.seal(Kind::Attachment, keys, 0, blob.as_bytes().to_vec(), plain).await?;
         let n = sealed.len();
         ctx.t.put_blob(self.id, &blob, sealed).await?;
@@ -1264,6 +1293,12 @@ impl Nb {
         blocking(&self.store, move |s| s.kv_set(&key, b"1")).await?;
         folio_log::debug("sync: attachment uploaded", &[("bytes", n.into())]);
         Ok(())
+    }
+
+    /// The id on the server of a picture of this account's conversations.
+    async fn own_id(&self, hash: &str) -> Result<Option<String>> {
+        let h = hash.to_string();
+        blocking(&self.store, move |s| Ok(s.sync_own_pictures()?.into_iter().find(|p| p.0 == h).map(|p| p.1))).await
     }
 
     /// Tell the server which attachments the notebook uses, once a day ([`EngineConfig::used_every`]): it deletes
@@ -1274,20 +1309,22 @@ impl Nb {
         }
         let every = ctx.cfg.used_every;
         self.used_check = Some(Instant::now() + every.min(Duration::from_secs(600)));
-        let (due, hashes) = blocking(&self.store, move |s| {
+        let (due, hashes, own, others) = blocking(&self.store, move |s| {
             let last = s.kv_get(KV_USED_AT)?.and_then(|v| String::from_utf8(v).ok()?.parse::<i64>().ok()).unwrap_or(0);
             // A clock put back does not leave it for later.
             let due = !(0..every.as_millis() as i64).contains(&(folio_log::now_ms() - last));
-            Ok((due, if due { s.sync_attachments_used()? } else { Vec::new() }))
+            Ok(if due { (due, s.sync_attachments_used()?, s.sync_own_pictures()?, s.sync_own_files()?) } else { Default::default() })
         })
         .await?;
         if !due {
             return Ok(());
         }
         // Each under the key of every epoch: it went up with one of them.
-        let used: Vec<(String, Vec<String>)> =
+        let mut used: Vec<(String, Vec<String>)> =
             hashes.into_iter().filter_map(|h| sha256_of_hex(&h).map(|sha| (h, self.keyring.values().map(|k| k.blob_id(&sha)).collect()))).collect();
-        let ids: Vec<String> = used.iter().flat_map(|(_, ids)| ids.iter().cloned()).collect();
+        used.extend(own.into_iter().map(|(h, id)| (format!("{OWN}{h}"), vec![id])));
+        // Other members' too: this device cannot open them, but they are in use.
+        let ids: Vec<String> = used.iter().flat_map(|(_, ids)| ids.iter().cloned()).chain(others).collect();
         let n = used.len();
         let r = match ctx.t.put_used(self.id, UsedBlobs { cursor: self.cursor, ids }).await {
             Ok(r) => r,
@@ -1335,8 +1372,8 @@ impl Nb {
         let mut told: Option<Instant> = None;
         let missing: Vec<String> = blocking(&self.store, |s| {
             let mut v = Vec::new();
-            for h in s.sync_attachments_referenced()? {
-                if s.attachment_info(&h)?.is_none() {
+            for h in attachments(s)? {
+                if s.attachment_info(h.trim_start_matches(OWN))?.is_none() {
                     v.push(h);
                 }
             }
@@ -1345,9 +1382,15 @@ impl Nb {
         .await?;
         let mut still = false;
         for h in missing {
-            let Some(sha) = sha256_of_hex(&h) else { continue };
+            let own = h.starts_with(OWN);
+            let Some(sha) = sha256_of_hex(h.trim_start_matches(OWN)) else { continue };
             // Uploaded under the key of some epoch: newest first.
-            let ids: Vec<String> = self.keyring.values().rev().map(|k| k.blob_id(&sha)).collect();
+            let ids: Vec<String> = if own {
+                self.own_id(h.trim_start_matches(OWN)).await?.into_iter().collect()
+            } else {
+                self.keyring.values().rev().map(|k| k.blob_id(&sha)).collect()
+            };
+            let own_id = ids.first().filter(|_| own).cloned();
             let mut found = None;
             for blob in ids {
                 match ctx.t.get_blob(self.id, &blob).await {
@@ -1371,6 +1414,16 @@ impl Nb {
                     folio_log::warn("sync: attachment refused", &[("reason", folio_log::text(reason))]);
                     continue;
                 }
+            };
+            let plain = match own_id {
+                Some(id) => match blocking(&self.store, move |s| s.sync_open_own(&id, &plain)).await? {
+                    Some(p) => p.to_vec(),
+                    None => {
+                        folio_log::warn("sync: a picture of a conversation does not open", &[]);
+                        continue;
+                    }
+                },
+                None => plain,
             };
             let (name, mime, content) = decode_attachment(&plain)?;
             if sha2::Sha256::digest(content).as_slice() != sha {
@@ -2149,7 +2202,7 @@ mod tests {
         }
         // B was told which page changed (typing: not a tree change).
         let ev = tokio::time::timeout(Duration::from_secs(5), events_b.recv()).await.expect("an event").unwrap();
-        assert_eq!(ev, SyncEvent::Applied { notebook: nb, pages: BTreeSet::from([page.clone()]), tree: false, calendar: false, settings: false });
+        assert_eq!(ev, SyncEvent::Applied { notebook: nb, pages: BTreeSet::from([page.clone()]), tree: false, calendar: false, settings: false, chats: BTreeSet::new(), memory: false });
         // A new page on A: a tree change on B.
         let p2 = sa.lock().unwrap().create_page(None, "Second").unwrap().id;
         ea.nudge();

@@ -331,6 +331,22 @@ Cada cuenta pone el suyo a cada libreta; los demás miembros no lo ven. Clave = 
 XChaCha20-Poly1305 con AD `folio-cloud/notebook-name/v1\0` ‖ cuenta ‖ libreta. El servidor solo acepta esos tres tamaños. Un nombre
 que no abre (movido de otra libreta, o cambiado) se da por desconocido.
 
+## Lo que una libreta guarda de cada persona (C3e)
+
+Los miembros de una libreta comparten su clave. Las conversaciones y la memoria de Quill van además cifradas valor a valor con una
+clave propia: HKDF-SHA256(AK, sal `folio-cloud/account-key/v1`, `notebook-own` ‖ cuenta ‖ libreta). Código:
+`crates/store/src/crdt/own.rs` y `AccountKey::own_key`.
+
+- Valor = `1` ‖ nonce (24) ‖ XChaCha20-Poly1305(JSON con espacios hasta un múltiplo de 64). Datos asociados:
+  `folio-cloud/own-value/v1\0` ‖ documento ‖ `\0` ‖ entrada: un valor no vale en otro sitio.
+- Solo cuenta lo que escribió esa misma cuenta: otro miembro puede estropear una entrada, no hacerla pasar por suya ni leerla.
+- Los demás miembros ven cuántas conversaciones, mensajes y recuerdos hay, cuándo cambian y su tamaño aproximado, y el
+  identificador al azar de cada uno. De qué páginas aprendió Quill no se ve (va con un resumen con clave).
+- Las fotos de los chats van al servidor como adjuntos aparte, cifradas antes con esa clave (datos asociados `folio-cloud/own-file/v1\0` ‖
+  id). Su id = HKDF-SHA256(clave, sal `folio-cloud/own-file/v1`, SHA-256 del fichero en hexadecimal). Los ids van sin cifrar en el
+  documento, para que los equipos de los demás miembros digan al servidor que siguen en uso y no se borren.
+- La clave no se guarda: se deriva al empezar a sincronizar. Si la AK cambiara, los valores se vuelven a escribir con la nueva.
+
 ## Espacio y borrado (C3c)
 
 - **Espacio:** 1 GB por cuenta (`--quota-bytes`), o el de la cuenta si tiene uno propio (`accounts.quota_bytes`). Cuenta lo sellado

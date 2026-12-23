@@ -32,6 +32,9 @@ pub struct Pending {
     pub calendar: bool,
     /// The notebook's settings of this person.
     pub settings: bool,
+    /// This person's conversations with Quill, and its memory.
+    pub chats: BTreeSet<String>,
+    pub memory: bool,
     /// Attachments arrived.
     pub files: bool,
     /// Events were lost (a slow window): read everything again.
@@ -42,11 +45,13 @@ impl Pending {
     /// Take in a change of a notebook; anything else comes back.
     fn add(&mut self, ev: SyncEvent) -> Option<SyncEvent> {
         match ev {
-            SyncEvent::Applied { pages, tree, calendar, settings, .. } => {
+            SyncEvent::Applied { pages, tree, calendar, settings, chats, memory, .. } => {
                 self.pages.extend(pages);
                 self.tree |= tree;
                 self.calendar |= calendar;
                 self.settings |= settings;
+                self.chats.extend(chats);
+                self.memory |= memory;
                 None
             }
             SyncEvent::Attachments { .. } => {
@@ -58,7 +63,7 @@ impl Pending {
     }
 
     fn is_empty(&self) -> bool {
-        self.pages.is_empty() && !self.tree && !self.calendar && !self.settings && !self.files && !self.all
+        self.pages.is_empty() && !self.tree && !self.calendar && !self.settings && self.chats.is_empty() && !self.memory && !self.files && !self.all
     }
 }
 
@@ -98,6 +103,7 @@ impl FolioApp {
             // The calendar and Home read it again, as when an account brings something.
             self.screens.cal_sync.update(cx, |_, cx| cx.emit(crate::cal_sync::CalSyncEvent::Changed));
         }
+        self.quill.hub.update(cx, |q, cx| q.remote_changed(&p, cx));
         if !p.tree && !p.all && p.pages.is_empty() {
             return;
         }
@@ -121,11 +127,13 @@ impl FolioApp {
 
 /// `FOLIO_TEST_REMOTE=<folder>` (debug): what another copy of the notebook wrote (`crdt_export_all`, as `*.crdt`
 /// files) is merged as it appears there, with no account nor server; and the open notebook's own changes are
-/// left in `out/` for that copy. Files are taken in the order of their names and then removed.
+/// left in `out/` for that copy. With `FOLIO_TEST_REMOTE_OWN` both are the same person, with a test key, so Quill's
+/// conversations and memory travel too. Files are taken in the order of their names and then removed.
 #[cfg(debug_assertions)]
 impl FolioApp {
     pub(crate) fn cloud_test_remote(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = std::env::var_os("FOLIO_TEST_REMOTE").map(std::path::PathBuf::from) else { return };
+        let own = std::env::var_os("FOLIO_TEST_REMOTE_OWN").is_some();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(50)).await;
@@ -137,6 +145,10 @@ impl FolioApp {
                 let _ = std::fs::remove_file(&f);
                 // As the engine does: another connection's changes, without waiting for what is queued here.
                 let rx = w.run_job_now("test remote", move |s| {
+                    if own {
+                        s.sync_apply_roster("test", &[folio_store::RosterEntry { member: "test".into(), role: folio_store::Role::Owner }])?;
+                        s.sync_own([7; 32])?;
+                    }
                     let r = s.crdt_import(&bytes)?;
                     Ok((r, s.crdt_export_all()?))
                 });
@@ -145,7 +157,7 @@ impl FolioApp {
                     Ok(Ok((r, mine))) => {
                         let _ = std::fs::create_dir_all(dir.join("out"));
                         let _ = std::fs::write(dir.join("out").join("app.tmp"), mine).and_then(|()| std::fs::rename(dir.join("out").join("app.tmp"), dir.join("out").join("app.bin")));
-                        let p = Pending { pages: r.pages, tree: r.tree, calendar: r.calendar, settings: r.settings, files: false, all: false };
+                        let p = Pending { pages: r.pages, tree: r.tree, calendar: r.calendar, settings: r.settings, chats: r.chats, memory: r.memory, files: false, all: false };
                         this.update(cx, |app, cx| app.cloud_apply(p, cx)).ok();
                     }
                     Ok(Err(e)) => crate::diag::error("sync: test changes refused", &[("error", crate::diag::text(&e))]),
@@ -207,11 +219,11 @@ mod tests {
         let mut p = Pending::default();
         let nb = Uuid::new_v4();
         assert!(p.is_empty());
-        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["a".to_string()]), tree: false, calendar: false, settings: false }).is_none());
-        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["b".to_string()]), tree: true, calendar: true, settings: false }).is_none());
+        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["a".to_string()]), tree: false, calendar: false, settings: false, chats: BTreeSet::from(["c".to_string()]), memory: false }).is_none());
+        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["b".to_string()]), tree: true, calendar: true, settings: false, chats: BTreeSet::new(), memory: true }).is_none());
         assert_eq!(p.pages.len(), 2);
         assert!(p.tree && p.calendar && !p.settings && !p.all && !p.is_empty());
-        assert!(!p.files);
+        assert!(p.chats.contains("c") && p.memory && !p.files);
         assert!(p.add(SyncEvent::Attachments { notebook: nb }).is_none());
         assert!(p.files);
         assert_eq!(p.add(SyncEvent::PasskeysChanged), Some(SyncEvent::PasskeysChanged));

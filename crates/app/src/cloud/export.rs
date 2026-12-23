@@ -215,10 +215,11 @@ async fn wait(engine: &Engine, id: Uuid, store: &Arc<Mutex<Store>>, tell: &Arc<d
     }
 }
 
-/// Attachments its blocks show and it does not have.
+/// Attachments its blocks (and the conversations with Quill) show and it does not have.
 fn missing(s: &Store) -> Result<usize> {
     let mut n = 0;
-    for h in s.sync_attachments_referenced()? {
+    let own = s.sync_own_pictures()?.into_iter().map(|p| p.0);
+    for h in s.sync_attachments_referenced()?.into_iter().chain(own) {
         n += usize::from(s.attachment_info(&h)?.is_none());
     }
     Ok(n)

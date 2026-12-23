@@ -6,7 +6,9 @@
 //! `copy.db` is made the first time; with `-` as the name it is the app's own notebook (closed), as its
 //! device. `from`: the notebook file to start from (closed), the changes the app left in `out/app.bin`, or `-`. Changes, in the page with the most blocks (blocks are named by their id):
 //! `text:<id>:<text>`, `replace:<id>:<what>:<with>` (or `<what>=><with>`, if they have colons), `add:<id before>:<new id>:<text>`, `del:<id>`,
-//! `move:<id>:<id before>`, `prop:<name>:<value>`, `event:<id>:<title>` (today at 10:00), `unevent:<id>`, `title:<text>`, `purge:` (delete the page for ever).
+//! `move:<id>:<id before>`, `prop:<name>:<value>`, `event:<id>:<title>` (today at 10:00), `unevent:<id>`,
+//! `ask:<conversation title>:<question>:<answer>` (made if there is none), `unchat:<title>`, `memory:<text>` (these three with
+//! `FOLIO_TEST_REMOTE_OWN=1`, here and in the app), `title:<text>`, `purge:` (delete the page for ever).
 
 use anyhow::{Context as _, Result, bail};
 use folio_core::calendar::{ItemData, OwnEvent, Wall, When};
@@ -21,6 +23,10 @@ fn main() -> Result<()> {
     let mut s = if db.exists() { Store::open(db, opts())? } else { Store::create(db, opts())? };
     if name != "-" {
         s.set_device_name(name)?;
+    }
+    if std::env::var_os("FOLIO_TEST_REMOTE_OWN").is_some() {
+        s.sync_apply_roster("test", &[folio_store::RosterEntry { member: "test".into(), role: folio_store::Role::Owner }])?;
+        s.sync_own([7; 32])?;
     }
     if from != "-" {
         let bytes = if from.ends_with(".bin") { std::fs::read(from)? } else { Store::open(std::path::Path::new(from), StoreOptions::default())?.crdt_export_all()? };
@@ -68,6 +74,24 @@ fn main() -> Result<()> {
                 s.cal_put_event(&OwnEvent { id: id.to_string(), calendar_id, data: ItemData::new(*title, at(600), Some(at(660))) })?;
             }
             ("unevent", [id]) => anyhow::ensure!(s.cal_delete_event(id)?, "no such event"),
+            ("ask", [title, q, a]) => {
+                let known = s.quill_list_conversations(Some("chat"), 500)?.into_iter().find(|c| c.title == *title);
+                let conv = match known {
+                    Some(c) => c.id,
+                    None => s.quill_create_conversation(title, "chat", None, &Default::default())?.id,
+                };
+                for (role, text) in [("user", q), ("assistant", a)] {
+                    let m = folio_store::QuillNewMessage { role: role.into(), text: text.to_string(), citations: serde_json::json!([]), status: folio_store::QUILL_MSG_DONE.into(), ..Default::default() };
+                    s.quill_append_message(&conv, &m)?;
+                }
+            }
+            ("unchat", [title]) => {
+                let c = s.quill_list_conversations(Some("chat"), 500)?.into_iter().find(|c| c.title == *title).context("no such chat")?;
+                s.quill_delete_conversation(&c.id)?;
+            }
+            ("memory", _) => {
+                s.quill_memory_add(&folio_store::QuillNewMemory { text: rest.into(), source_kind: "manual".into(), ..Default::default() })?;
+            }
             ("prop", [name, value]) => {
                 let extra = s.page_meta(&page)?.context("no page")?.extra;
                 let mut props = extra.get("properties").cloned().unwrap_or_else(|| serde_json::json!([]));

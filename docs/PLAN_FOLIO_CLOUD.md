@@ -1242,7 +1242,12 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - **Hecho (2026-12-23):** calendarios propios y sus eventos. Los campos se fusionan uno a uno; el horario entero (inicio, fin y
   repetición) cuenta como uno solo. Borrar no se lleva lo que otro cambió a la vez: vuelve, sin preguntar. Un calendario
   borrado sigue si otro le añadió un evento. Mostrar u ocultar un calendario también viaja (revisar en C7).
-- Memoria, conversaciones e índice de Quill **(nuevo; decidido por el dueño el 2026-12-20)**.
+- **Hecho (2026-12-23):** memoria y conversaciones de Quill, con sus fotos. Son **de cada persona** (falta que lo confirme el
+  dueño, sección 13): van a sus otros equipos, cifradas también para los demás miembros de la libreta. Borrar una conversación
+  o un recuerdo lo borra en todos sus equipos, aunque en otro se estuviera escribiendo en ella. Un equipo espera media hora
+  antes de aprender de lo que se escribió en otro, para no aprenderlo dos veces. Quien solo puede leer o comentar una libreta
+  las tiene solo en su equipo.
+- Índice de Quill **(decidido por el dueño el 2026-12-20)**: mientras tanto cada equipo hace el suyo.
 - **Hecho (2026-12-23):** ajustes «Solo esta libreta». Son de cada persona: van a sus otros equipos y nadie más puede cambiarlos.
   No viaja qué servidores MCP externos se usan, porque se configuran en cada equipo. En una libreta compartida solo el
   propietario puede guardarlos (regla de roles de antes); revisarlo en C7.

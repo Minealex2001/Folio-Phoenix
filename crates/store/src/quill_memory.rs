@@ -207,9 +207,9 @@ impl Store {
         anyhow::ensure!(!text.is_empty(), "empty memory");
         let now = now_ms();
         self.conn.execute(
-            "INSERT INTO quill_memories(text, source_kind, source_id, source_label, created_at, updated_at, pinned, provider, model, extra)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9)",
-            params![text, m.source_kind, m.source_id, m.source_label, now, m.pinned as i64, m.provider, m.model, Value::Object(m.extra.clone()).to_string()],
+            "INSERT INTO quill_memories(text, source_kind, source_id, source_label, created_at, updated_at, pinned, provider, model, extra, uid)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![text, m.source_kind, m.source_id, m.source_label, now, m.pinned as i64, m.provider, m.model, Value::Object(m.extra.clone()).to_string(), uuid::Uuid::new_v4().simple().to_string()],
         )?;
         let id = self.conn.last_insert_rowid();
         Ok(self.quill_memory(id)?.expect("just inserted"))

@@ -163,6 +163,8 @@ pub struct Chat {
     /// The meeting (its page) this conversation asks about: its questions use the model of «Preguntas sobre una
     /// reunión» while that page is the context.
     pub meeting: Option<String>,
+    /// Another device changed it while an answer was being written here.
+    pub stale: bool,
 }
 
 struct Running {
@@ -1255,6 +1257,9 @@ impl QuillHub {
                     if shown && this.chat.summary.as_ref().is_some_and(|s| !s.saved) {
                         this.save_summary(cx);
                     }
+                    if shown && this.chat.stale {
+                        this.chat_refresh(cx);
+                    }
                     this.load_convs(cx);
                 }
                 Err(e) => {
@@ -1321,6 +1326,81 @@ impl QuillHub {
         }
         self.chat.temporary = on;
         cx.notify();
+    }
+
+    /// Another device of this person changed something of the notebook (Folio Cloud).
+    pub(crate) fn remote_changed(&mut self, p: &crate::cloud::live::Pending, cx: &mut Context<Self>) {
+        self.learn_elsewhere(p.pages.iter().chain(&p.chats).cloned().collect());
+        if p.memory || p.all {
+            self.memory_reload(cx);
+        }
+        if !p.chats.is_empty() || p.all {
+            self.load_convs(cx);
+            if self.chat.conv_id.as_ref().is_some_and(|id| p.all || p.chats.contains(id)) {
+                self.chat_refresh(cx);
+            }
+        }
+    }
+
+    /// The conversation on screen changed on another device: take in what is new, leaving the rest as it is. While
+    /// an answer is being written here it waits for its end (`store_turn`).
+    fn chat_refresh(&mut self, cx: &mut Context<Self>) {
+        self.chat.stale = self.running_here();
+        let (false, Some(nb), Some(id)) = (self.chat.stale, self.nb.clone(), self.chat.conv_id.clone()) else { return };
+        let epoch = self.chat.epoch;
+        let conv = id.clone();
+        let task = cx.background_spawn(async move {
+            let meta = backend::list_conversations(&nb.db)?.into_iter().find(|c| c.id == id);
+            Ok::<_, anyhow::Error>((meta, backend::load_conversation(&nb.db, &id)?, backend::conversation_pages(&nb.db, &id)?, backend::conversation_summary(&nb.db, &id)?))
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| {
+                if this.chat.epoch != epoch || this.chat.conv_id.as_ref() != Some(&conv) {
+                    return;
+                }
+                if this.running_here() {
+                    this.chat.stale = true;
+                    return;
+                }
+                match res {
+                    // deleted there
+                    Ok((None, ..)) => {
+                        this.chat.conv_id = None;
+                        this.new_chat(cx);
+                    }
+                    Ok((Some(meta), turns, pages, summary)) => {
+                        this.chat.title = meta.title;
+                        this.chat.pages = pages;
+                        this.chat.summary = summary;
+                        let mut old = std::mem::take(&mut this.chat.turns);
+                        let more = turns.len() > old.len();
+                        for st in turns {
+                            let msg = st.acts.msg_id;
+                            let of = |t: &UiTurn| t.acts.msg_id.or_else(|| t.slot.lock().ok().and_then(|s| s.as_ref().map(|s| s.1)));
+                            if let Some(i) = old.iter().position(|t| msg.is_some() && of(t) == msg && (t.text == st.answer || !t.stored)) {
+                                this.chat.turns.push(old.remove(i));
+                                continue;
+                            }
+                            let key = this.next_turn;
+                            this.next_turn += 1;
+                            let t = st.into_ui(key);
+                            *t.slot.lock().unwrap_or_else(|e| e.into_inner()) = msg.map(|m| (conv.clone(), m));
+                            this.chat.turns.push(t);
+                        }
+                        // a question that could not be stored stays on screen
+                        this.chat.turns.extend(old.into_iter().filter(|t| !t.stored));
+                        if more {
+                            this.scroll_to_end();
+                        }
+                    }
+                    Err(e) => crate::diag::warn("quill: could not read the chat again", &[("error", crate::diag::err(&e))]),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Show a stored conversation.

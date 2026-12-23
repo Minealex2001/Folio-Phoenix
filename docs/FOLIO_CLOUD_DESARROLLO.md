@@ -275,6 +275,19 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
   `FOLIO_TEST_REMOTE` y `crdt_peer … event:<id>:<título>` / `unevent:<id>`. **Dar a `crdt_peer` una copia de la libreta
   (`notebook.db` y su `-wal`), nunca el fichero que la app tiene abierto**: al cerrarlo, SQLite retira el `-wal` y la app deja de leerlo.
 
+### C3e: memoria y conversaciones de Quill
+
+- `crates/store/src/crdt/own.rs`: documentos `q:<cuenta>:m` (memoria) y `q:<cuenta>:<conversación>`, con cada valor cifrado para su
+  dueño (`docs/FOLIO_CLOUD_CRIPTO.md`). Un mensaje es una sola entrada y viaja cuando la respuesta termina.
+- La clave la tiene solo el acceso del motor (`EngineConfig::own`, `Store::sync_own`). Los demás accesos dejan marcas en
+  `crdt_dirty_own` y el motor las convierte en cambios. Sin clave, el documento se guarda y se reenvía sin leerlo.
+- Migración 15: `uid` en mensajes y recuerdos (su `id` es de cada equipo) y `pos` en los mensajes, que decide su orden; `seq` se
+  vuelve a numerar. No guardar nunca un `id` de mensaje o de recuerdo en algo que viaje.
+- No viajan los vectores ni `quill_changes` (deshacer).
+- Pruebas: `crdt::own` en `folio-store` y `quill_is_each_persons_own` en `crates/cloud-server/tests/sync.rs`. En la app,
+  `FOLIO_TEST_REMOTE` con `FOLIO_TEST_REMOTE_OWN=1` y `crdt_peer … ask:<título>:<pregunta>:<respuesta>`, `unchat:<título>` y
+  `memory:<texto>`.
+
 ### C3d: entrar con Folio en la web
 
 La web (minealexgames.com) es **otro repositorio**; aquí está solo el servidor. Contrato para quien la hace: `docs/FOLIO_CLOUD_WEB.md`.

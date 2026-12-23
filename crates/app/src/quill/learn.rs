@@ -179,14 +179,16 @@ pub struct Timing {
     pub chat_idle_ms: i64,
     pub page_idle_ms: i64,
     pub meeting_settle_ms: i64,
+    /// A source changed on another device waits this long here.
+    pub elsewhere_ms: i64,
     /// Sources last edited before `now - lookback_ms` are not looked at.
     pub lookback_ms: i64,
     pub tick: Duration,
 }
 
 impl Timing {
-    pub const NORMAL: Timing = Timing { chat_idle_ms: 5 * 60_000, page_idle_ms: 10 * 60_000, meeting_settle_ms: 2 * 60_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(30) };
-    pub const FAST: Timing = Timing { chat_idle_ms: 5_000, page_idle_ms: 10_000, meeting_settle_ms: 2_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(2) };
+    pub const NORMAL: Timing = Timing { chat_idle_ms: 5 * 60_000, page_idle_ms: 10 * 60_000, meeting_settle_ms: 2 * 60_000, elsewhere_ms: 30 * 60_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(30) };
+    pub const FAST: Timing = Timing { chat_idle_ms: 5_000, page_idle_ms: 10_000, meeting_settle_ms: 2_000, elsewhere_ms: 30_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(2) };
 
     pub fn current() -> Timing {
         if super::service::debug_env("FOLIO_QUILL_LEARN_FAST").is_some_and(|v| v.trim() != "0") { Self::FAST } else { Self::NORMAL }
@@ -200,6 +202,8 @@ pub struct Candidate {
     pub id: String,
     pub label: String,
     pub stamp: i64,
+    /// The page a meeting is in.
+    pub page: Option<String>,
 }
 
 /// Whether a source changed at `stamp` is ready at `now`. `left`: the user left that conversation.
@@ -222,9 +226,18 @@ pub struct Sched {
     attempted: HashMap<(MemorySourceKind, String), i64>,
     /// Conversations the user left since the last look.
     left: HashSet<String>,
+    /// Sources another device changed, and until when they wait: that device learns them first, and what it learnt
+    /// comes too.
+    elsewhere: HashMap<String, i64>,
 }
 
 impl Sched {
+    /// Changed on another device (page or conversation ids), seen now.
+    pub fn changed_elsewhere(&mut self, ids: impl IntoIterator<Item = String>, now: i64, t: &Timing) {
+        self.elsewhere.retain(|_, until| *until > now);
+        self.elsewhere.extend(ids.into_iter().map(|id| (id, now + t.elsewhere_ms)));
+    }
+
     pub fn leave(&mut self, conv: String) {
         self.left.insert(conv);
     }
@@ -235,6 +248,7 @@ impl Sched {
             .into_iter()
             .filter(|c| on(c.kind))
             .filter(|c| self.attempted.get(&(c.kind, c.id.clone())) != Some(&c.stamp))
+            .filter(|c| ![Some(&c.id), c.page.as_ref()].into_iter().flatten().any(|id| self.elsewhere.get(id).is_some_and(|until| *until > now)))
             .filter(|c| is_due(c.kind, c.stamp, now, c.kind == MemorySourceKind::Chat && self.left.contains(&c.id), t))
             .collect();
         v.sort_by_key(|c| c.stamp);
@@ -266,20 +280,20 @@ fn scan(store: &Store, now: i64, t: &Timing) -> anyhow::Result<Vec<Candidate>> {
     let since = now - t.lookback_ms;
     for c in store.quill_list_conversations(Some("chat"), 200)? {
         if c.updated_at >= since {
-            out.push(Candidate { kind: MemorySourceKind::Chat, id: c.id, label: c.title, stamp: c.updated_at });
+            out.push(Candidate { kind: MemorySourceKind::Chat, id: c.id, label: c.title, stamp: c.updated_at, page: None });
         }
     }
     for p in store.recent_pages(300)? {
         if p.last_edit_ms < since {
             break;
         }
-        out.push(Candidate { kind: MemorySourceKind::Page, id: p.page_id, label: p.title, stamp: p.last_edit_ms });
+        out.push(Candidate { kind: MemorySourceKind::Page, id: p.page_id, label: p.title, stamp: p.last_edit_ms, page: None });
     }
     for m in store.meeting_blocks()? {
         let stamp = m.page_edited_ms.unwrap_or(0);
         if stamp >= since && meeting_finished(&m.block) {
             let title = m.block.extra.get("meetingNoteTitle").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string).unwrap_or(m.page_title);
-            out.push(Candidate { kind: MemorySourceKind::Meeting, id: m.block.id, label: title, stamp });
+            out.push(Candidate { kind: MemorySourceKind::Meeting, id: m.block.id, label: title, stamp, page: Some(m.page_id) });
         }
     }
     Ok(out)
@@ -448,6 +462,8 @@ struct SharedState {
     /// Why `config` is `None` (for the log).
     why_off: &'static str,
     left: Vec<String>,
+    /// Pages and conversations another device changed since the last look.
+    elsewhere: Vec<String>,
     cancel: Option<CancelToken>,
     wake: bool,
 }
@@ -588,6 +604,13 @@ impl QuillHub {
         st.wake = true;
     }
 
+    /// Another device changed these pages and conversations: it learns them, this one only if it does not.
+    pub(crate) fn learn_elsewhere(&mut self, ids: Vec<String>) {
+        if let Some(s) = &self.learner.shared {
+            s.lock().elsewhere.extend(ids);
+        }
+    }
+
     fn on_learn_msg(&mut self, msg: LearnMsg, cx: &mut Context<Self>) {
         match msg {
             LearnMsg::Busy(b) => self.learner.busy = b,
@@ -722,6 +745,10 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
         }
         let (cfg, left) = {
             let mut st = shared.lock();
+            let elsewhere = std::mem::take(&mut st.elsewhere);
+            if !elsewhere.is_empty() {
+                sched.changed_elsewhere(elsewhere, crate::diag::now_ms(), &timing);
+            }
             (st.config.clone(), std::mem::take(&mut st.left))
         };
         for c in left {
@@ -873,7 +900,7 @@ mod tests {
     use super::*;
 
     fn cand(kind: MemorySourceKind, id: &str, stamp: i64) -> Candidate {
-        Candidate { kind, id: id.into(), label: String::new(), stamp }
+        Candidate { kind, id: id.into(), label: String::new(), stamp, page: None }
     }
 
     #[test]

@@ -679,6 +679,59 @@ CREATE TRIGGER crdt_kv_au AFTER UPDATE ON kv WHEN new.key IN ('settings.notebook
 END;
 ";
 
+/// Migration 15 (Folio Cloud C3e, `crdt/own.rs`): Quill's messages and memories get an id that is the same on every
+/// device, messages their place in the conversation (a clock, as text; an answer goes right after its question), and
+/// marks for what changed.
+const QUILL_SYNC: &str = "
+ALTER TABLE quill_messages ADD COLUMN uid TEXT NOT NULL DEFAULT '';
+ALTER TABLE quill_messages ADD COLUMN pos TEXT NOT NULL DEFAULT '';
+UPDATE quill_messages SET uid = lower(hex(randomblob(16))), pos = printf('%012x%08x',
+  (SELECT MAX(max(m.created_at, 0)) FROM quill_messages m WHERE m.conversation_id = quill_messages.conversation_id AND m.seq <= quill_messages.seq), seq);
+CREATE UNIQUE INDEX quill_messages_uid ON quill_messages(uid);
+ALTER TABLE quill_memories ADD COLUMN uid TEXT NOT NULL DEFAULT '';
+UPDATE quill_memories SET uid = lower(hex(randomblob(16)));
+CREATE UNIQUE INDEX quill_memories_uid ON quill_memories(uid);
+CREATE TABLE crdt_dirty_own (
+  conversation TEXT NOT NULL,              -- '' for the memory
+  kind         TEXT NOT NULL,              -- conversation | message | memory | learnt
+  id           TEXT NOT NULL,              -- conversation id, uid, or source_kind/source_id
+  PRIMARY KEY(conversation, kind, id)
+) WITHOUT ROWID;
+CREATE TRIGGER crdt_conversations_ai AFTER INSERT ON quill_conversations BEGIN
+  INSERT INTO crdt_dirty_own VALUES (new.id, 'conversation', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_conversations_au AFTER UPDATE ON quill_conversations BEGIN
+  INSERT INTO crdt_dirty_own VALUES (new.id, 'conversation', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_conversations_ad AFTER DELETE ON quill_conversations BEGIN
+  INSERT INTO crdt_dirty_own VALUES (old.id, 'conversation', old.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_messages_ai AFTER INSERT ON quill_messages BEGIN
+  INSERT INTO crdt_dirty_own VALUES (new.conversation_id, 'message', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_messages_au AFTER UPDATE OF role, text, citations, egress, provider, model, status, extra ON quill_messages BEGIN
+  INSERT INTO crdt_dirty_own VALUES (new.conversation_id, 'message', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_memories_ai AFTER INSERT ON quill_memories BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'memory', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_memories_au AFTER UPDATE OF text, source_kind, source_id, source_label, updated_at, pinned, edited, deleted_at, provider, model, extra ON quill_memories BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'memory', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_memories_ad AFTER DELETE ON quill_memories BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'memory', old.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_learnt_ai AFTER INSERT ON quill_learnt BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'learnt', new.source_kind || '/' || new.source_id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_learnt_au AFTER UPDATE ON quill_learnt BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'learnt', new.source_kind || '/' || new.source_id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_learnt_ad AFTER DELETE ON quill_learnt BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'learnt', old.source_kind || '/' || old.source_id) ON CONFLICT DO NOTHING;
+END;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -694,6 +747,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "crdt", sql: CRDT },
     Migration { name: "conflict_values", sql: CONFLICT_VALUES },
     Migration { name: "dirty_records", sql: DIRTY_RECORDS },
+    Migration { name: "quill_sync", sql: QUILL_SYNC },
 ];
 
 pub fn latest_version() -> i64 {

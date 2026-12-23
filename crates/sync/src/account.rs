@@ -764,7 +764,7 @@ impl Account {
     }
 
     pub fn engine_config(&self) -> EngineConfig {
-        EngineConfig { keeper: Some(Arc::new(self.keeper())), ..EngineConfig::new(self.account, &self.session) }
+        EngineConfig { keeper: Some(Arc::new(self.keeper())), own: Some(self.ak.clone()), ..EngineConfig::new(self.account, &self.session) }
     }
 
     /// Start the sync engine for this account (on the current tokio runtime), and finish the removal of a

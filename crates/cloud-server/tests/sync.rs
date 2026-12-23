@@ -371,6 +371,84 @@ async fn unused_attachments_go_and_come_back() {
     wait_until(T, "the attachment on B", || b.read(|s| s.attachment_info(&gone).unwrap().is_some())).await;
 }
 
+/// Quill's conversations and memory go to the other devices of whoever has them, pictures too, and to nobody else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn quill_is_each_persons_own() {
+    use folio_store::{QUILL_MSG_DONE, QuillMemoryFilter, QuillNewMemory, QuillNewMessage};
+    let srv = Server::start(&["--unused-secs", "2", "--compact-every-secs", "1"]);
+    let mut a = Client::signup(&srv, "a@example.test", "a").await;
+    let mut b = Client::signup(&srv, "b@example.test", "b").await;
+    a.create_local();
+    let ask = |c: &Client, conv: &str, q: &str, picture: Option<&str>| {
+        c.edit(|s| {
+            let mut m = QuillNewMessage { role: "user".into(), text: q.into(), status: QUILL_MSG_DONE.into(), ..Default::default() };
+            if let Some(h) = picture {
+                m.extra.insert("images".into(), serde_json::json!([{ "hash": h, "mime": "image/png" }]));
+            }
+            s.quill_append_message(conv, &m).unwrap();
+        })
+    };
+    let remember = |c: &Client, t: &str| c.edit(|s| s.quill_memory_add(&QuillNewMemory { text: t.into(), source_kind: "manual".into(), ..Default::default() }).unwrap().id);
+    let said = |c: &Client, conv: &str| c.read(|s| s.quill_messages(conv).unwrap().into_iter().map(|m| m.text).collect::<Vec<_>>());
+    let knows = |c: &Client| c.read(|s| s.quill_memory_list(&QuillMemoryFilter::default()).unwrap().into_iter().map(|m| m.text).collect::<std::collections::BTreeSet<_>>());
+    let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<std::collections::BTreeSet<_>>();
+    // From before it was published.
+    let conv = a.edit(|s| s.quill_create_conversation("Chat", "chat", None, &Default::default()).unwrap().id);
+    let picture = a.edit(|s| s.quill_add_chat_image(&conv, b"picture", "image/png").unwrap().hash);
+    ask(&a, &conv, "one", Some(&picture));
+    remember(&a, "a's");
+    let nb = a.publish().await;
+    a.add_member(nb, &b, Role::Editor).await;
+    b.join(nb).await;
+    let mut a2 = Client::another_device(&srv, &a, "a2").await;
+    a2.join(nb).await;
+    assert_eq!(said(&a2, &conv), ["one"]);
+    assert_eq!(knows(&a2), set(&["a's"]));
+    // B's device tells the server all the time which attachments are used: a's picture is not taken for one nobody uses.
+    b.cfg.used_every = Duration::from_millis(200);
+    a.start(nb).await;
+    b.start(nb).await;
+    a2.start(nb).await;
+    wait_until(T, "the picture", || a2.read(|s| s.attachment_info(&picture).unwrap().is_some())).await;
+
+    let id = a.read(|s| s.sync_own_pictures().unwrap().remove(0).1);
+    assert!(b.read(|s| s.sync_own_pictures().unwrap().is_empty() && s.attachment_info(&picture).unwrap().is_none()));
+    let shared = notebook_keys(&a, nb, 1).await.blob_id(&<sha2::Sha256 as sha2::Digest>::digest(b"picture").into());
+    assert!(srv.db().has_blob(nb, &id).unwrap() && !srv.db().has_blob(nb, &shared).unwrap(), "not where b could open it");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(srv.db().has_blob(nb, &id).unwrap(), "still in use");
+
+    // Live, and the app is told.
+    let mut events = a.engine().events();
+    ask(&a2, &conv, "two", None);
+    remember(&a2, "a2's");
+    remember(&b, "b's");
+    wait_until(T, "both on a", || said(&a, &conv) == ["one", "two"] && knows(&a) == set(&["a's", "a2's"])).await;
+    let (mut chat, mut mem) = (false, false);
+    tokio::time::timeout(T, async {
+        while !(chat && mem) {
+            if let SyncEvent::Applied { chats, memory, .. } = events.recv().await.unwrap() {
+                chat |= chats.contains(&conv);
+                mem |= memory;
+            }
+        }
+    })
+    .await
+    .expect("told of the conversation and of the memory");
+    a.edit(|s| s.quill_delete_conversation(&conv).unwrap());
+    wait_until(T, "deleted on a2", || said(&a2, &conv).is_empty()).await;
+    wait_until(T, "its picture to go", || !srv.db().has_blob(nb, &id).unwrap()).await;
+    converge(&[&a, &b, &a2], nb, T).await;
+    assert_eq!(knows(&b), set(&["b's"]));
+    assert!(b.read(|s| s.quill_list_conversations(None, 10).unwrap().is_empty()));
+    for c in [&a, &b, &a2] {
+        assert_eq!(c.read(|s| s.check_crdt_consistency().unwrap()), Vec::<String>::new());
+    }
+    for c in [a, b, a2] {
+        c.engine.unwrap().stop().await;
+    }
+}
+
 /// The own calendars reach everyone; the settings of the notebook, only the devices of whoever set them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn calendars_and_settings() {
