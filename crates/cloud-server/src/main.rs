@@ -51,6 +51,7 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
   --quota-bytes <n>          storage per account without a limit of its own (default 1000000000, 1 GB)
   --snapshot-every <n>       ask for a snapshot after this many batches (default 500)
   --retention-secs <n>       keep batches covered by a snapshot this long (default 2592000, 30 days)
+  --unused-secs <n>          delete attachments no device has used for this long (default 2592000, 30 days)
   --compact-every-secs <n>   how often compaction runs (default 600)
   --trusted-proxy <list>     the proxy in front (Caddy), whose X-Forwarded-For is believed: addresses or ranges
                              separated by commas, or `private` (this computer and private networks)
@@ -90,6 +91,7 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             "--quota-bytes" => cfg.quota_bytes = num(val(a)?, a)?,
             "--snapshot-every" => cfg.snapshot_every = num(val(a)?, a)?,
             "--retention-secs" => cfg.retention = Duration::from_secs(num(val(a)?, a)?),
+            "--unused-secs" => cfg.unused = Duration::from_secs(num(val(a)?, a)?),
             "--compact-every-secs" => cfg.compact_every = Duration::from_secs(num(val(a)?, a)?.max(1)),
             "--setup-key" => cfg.setup_key = Some(PathBuf::from(val(a)?)),
             "--smtp-host" => smtp.host = val(a)?,

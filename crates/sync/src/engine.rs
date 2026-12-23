@@ -53,7 +53,7 @@ use folio_cloud_proto::seal::{self, Counters};
 use std::collections::{HashMap, HashSet};
 
 use folio_cloud_proto::account::DeviceList;
-use folio_cloud_proto::api::{CreateNotebook, LinkRequest, MemberKeys, PutRoster, RosterBundle};
+use folio_cloud_proto::api::{CreateNotebook, LinkRequest, MemberKeys, PutRoster, RosterBundle, UsedBlobs, UsedReply};
 use folio_cloud_proto::crypto::X25519Pair;
 use folio_cloud_proto::roster::{self, OwnerPin, Recipient, Roster};
 use folio_cloud_proto::wire::{self, BatchPage, ClientMsg, Limits, Reject, Role, ServerMsg, Sub, WHOLE_NOTEBOOK};
@@ -70,6 +70,8 @@ pub(crate) const KV_NOTEBOOK: &str = "local.sync.notebook";
 const KV_CURSOR: &str = "local.sync.cursor";
 const KV_COUNTERS: &str = "local.sync.counters";
 const KV_BLOB_UP: &str = "local.sync.blob.";
+/// When this device last said which attachments the notebook uses (ms).
+const KV_USED_AT: &str = "local.sync.used_at";
 const KV_OWNER: &str = "local.sync.owner";
 const KV_DEVICES: &str = "local.sync.devices.";
 /// `1`: the notebook has its own password; `0`: it does not (so a notebook opens with no connection).
@@ -303,6 +305,8 @@ pub struct EngineConfig {
     pub maintenance_every: Duration,
     /// How long after a refusal (no space, say) the same thing is sent again.
     pub retry_refused: Duration,
+    /// How often the server is told which attachments a notebook uses.
+    pub used_every: Duration,
     /// Keeps this device in the account's signed list.
     pub(crate) keeper: Option<Arc<crate::account::Keeper>>,
 }
@@ -319,6 +323,7 @@ impl EngineConfig {
             backoff_max: Duration::from_secs(15),
             maintenance_every: Duration::from_secs(2),
             retry_refused: Duration::from_secs(30),
+            used_every: Duration::from_secs(24 * 3600),
             keeper: None,
         }
     }
@@ -592,6 +597,10 @@ impl<T: Transport> Transport for Gate<T> {
         self.run(self.t.put_blob(notebook, blob, sealed)).await
     }
 
+    async fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> Result<UsedReply> {
+        self.run(self.t.put_used(notebook, used)).await
+    }
+
     async fn interrupted(&self) {
         let mut w = self.waiting.clone();
         let gone = w.wait_for(|n| *n > 0).await.is_err();
@@ -611,6 +620,8 @@ pub(crate) struct Ctx<'a, T> {
     pub events: Option<&'a broadcast::Sender<SyncEvent>>,
     /// Told the bytes of a snapshot as they arrive (joining).
     pub got: Option<Arc<dyn Fn(u64) + Send + Sync>>,
+    /// The connected server's protocol minor (0: not connected).
+    pub server_minor: u16,
 }
 
 impl<T> Ctx<'_, T> {
@@ -760,6 +771,8 @@ pub(crate) struct Nb {
     /// Times in a row the server jumped over the batch after the cursor.
     holes: u32,
     last_maint: Option<Instant>,
+    /// When to look again at whether the server is due the list of attachments in use.
+    used_check: Option<Instant>,
     want_blobs: bool,
     dirty: bool,
 }
@@ -804,6 +817,7 @@ impl Nb {
             looked: false,
             holes: 0,
             last_maint: None,
+            used_check: None,
             want_blobs: true,
             dirty: false,
             joining: false,
@@ -1244,6 +1258,60 @@ impl Nb {
         Ok(())
     }
 
+    /// Tell the server which attachments the notebook uses, once a day ([`EngineConfig::used_every`]): it deletes
+    /// those nobody uses for a month. One it no longer has and is used again here goes up again.
+    async fn tell_used<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
+        if ctx.server_minor < wire::MINOR_USED || self.used_check.is_some_and(|t| Instant::now() < t) {
+            return Ok(());
+        }
+        let every = ctx.cfg.used_every;
+        self.used_check = Some(Instant::now() + every.min(Duration::from_secs(600)));
+        let (due, hashes) = blocking(&self.store, move |s| {
+            let last = s.kv_get(KV_USED_AT)?.and_then(|v| String::from_utf8(v).ok()?.parse::<i64>().ok()).unwrap_or(0);
+            // A clock put back does not leave it for later.
+            let due = !(0..every.as_millis() as i64).contains(&(folio_log::now_ms() - last));
+            Ok((due, if due { s.sync_attachments_used()? } else { Vec::new() }))
+        })
+        .await?;
+        if !due {
+            return Ok(());
+        }
+        // Each under the key of every epoch: it went up with one of them.
+        let used: Vec<(String, Vec<String>)> =
+            hashes.into_iter().filter_map(|h| sha256_of_hex(&h).map(|sha| (h, self.keyring.values().map(|k| k.blob_id(&sha)).collect()))).collect();
+        let ids: Vec<String> = used.iter().flat_map(|(_, ids)| ids.iter().cloned()).collect();
+        let n = used.len();
+        let r = match ctx.t.put_used(self.id, UsedBlobs { cursor: self.cursor, ids }).await {
+            Ok(r) => r,
+            Err(e) if of_connection(&e) => return Err(e),
+            Err(e) => {
+                folio_log::warn("sync: the attachments in use could not be told", &[("error", folio_log::err(&e))]);
+                return Ok(());
+            }
+        };
+        if r.stale {
+            // Something arrived meanwhile: again in a moment.
+            self.used_check = Some(Instant::now() + ctx.cfg.retry_refused);
+            return Ok(());
+        }
+        let missing: BTreeSet<String> = r.missing.into_iter().collect();
+        let gone: Vec<String> = used.into_iter().filter(|(_, ids)| ids.iter().all(|i| missing.contains(i))).map(|(h, _)| h).collect();
+        let again = blocking(&self.store, move |s| {
+            let mut again = 0;
+            for h in gone {
+                again += usize::from(s.kv_delete(&format!("{KV_BLOB_UP}{h}"))?);
+            }
+            s.kv_set(KV_USED_AT, folio_log::now_ms().to_string().as_bytes())?;
+            Ok(again)
+        })
+        .await?;
+        if again > 0 {
+            self.swept = false;
+        }
+        folio_log::debug("sync: attachments in use told", &[("used", n.into()), ("again", again.into())]);
+        Ok(())
+    }
+
     /// Fetch attachments the blocks point at and this device does not have.
     async fn download_attachments<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
         let mut untold = 0;
@@ -1370,6 +1438,9 @@ impl Nb {
         self.pending = p.entries;
         if p.entries == 0 {
             self.went_well(Step::Push);
+            if self.caught_up && self.sweep.is_none() && self.swept {
+                self.tell_used(ctx).await?;
+            }
             return Ok(());
         }
         if let Some(o) = p.oldest_ms {
@@ -1555,7 +1626,7 @@ impl<T: Transport> Core<T> {
     }
 
     fn ctx(&self) -> Ctx<'_, Gate<T>> {
-        Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None }
+        Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None, server_minor: self.server_minor }
     }
 
     /// Handle the urgent commands waiting, if any, and those before them.
@@ -1636,7 +1707,7 @@ impl<T: Transport> Core<T> {
     /// Before saying hello: this device in the account's list, and every notebook's roster read. Returns the
     /// notebooks to subscribe to.
     async fn prepare(&mut self) -> Result<Vec<(Ticket, Sub)>> {
-        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None };
+        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None, server_minor: self.server_minor };
         if let (false, Some(k)) = (self.listed, &self.cfg.keeper) {
             match ctx.unless_interrupted(k.ensure_listed()).await {
                 Ok(()) => self.listed = true,
@@ -1775,7 +1846,7 @@ impl<T: Transport> Core<T> {
 
     async fn push_all(&mut self, tx: &mpsc::Sender<ClientMsg>) -> Result<()> {
         let limits = self.limits.clone().unwrap_or(Limits { max_batch_bytes: 4 << 20, max_snapshot_bytes: 512 << 20, max_blob_bytes: 64 << 20, batches_per_sec: 50, quota_bytes: u64::MAX });
-        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None };
+        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None, server_minor: self.server_minor };
         for nb in &mut self.nbs {
             if !nb.subscribed && !nb.gone() && nb.blocked_until.is_none_or(|t| Instant::now() >= t) && nb.update_roster(&ctx).await? {
                 // Attached when the server could not be asked, refused, or held off.
@@ -1788,7 +1859,7 @@ impl<T: Transport> Core<T> {
 
     /// Handle one message. Interrupted, it is handled again whole: every arm can be repeated.
     async fn on_msg(&mut self, m: &ServerMsg, tx: &mpsc::Sender<ClientMsg>) -> Result<()> {
-        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None };
+        let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None, server_minor: self.server_minor };
         let find = |nbs: &[Nb], id: &Uuid| nbs.iter().position(|n| n.id == *id);
         let quiet = self.server_minor >= wire::MINOR_UNSUBSCRIBE;
         match m {
@@ -2129,7 +2200,7 @@ mod tests {
         s.create_page(None, "P").unwrap();
         let (env, _) = s.sync_snapshot().unwrap();
         let cfg = cfg(acc);
-        let ctx = Ctx { t: &t, device: &db, account: acc, cfg: &cfg, events: None, got: None };
+        let ctx = Ctx { t: &t, device: &db, account: acc, cfg: &cfg, events: None, got: None, server_minor: 0 };
         for (epoch, key, upto, ok) in [(1, &k1, 3, true), (1, &k1, 4, false), (1, &k1, 5, false), (2, &k2, 3, true), (2, &k2, 6, true), (2, &k2, 7, false), (2, &k2, u64::MAX, false)] {
             let store = Arc::new(Mutex::new(Store::create(dir.path().join(format!("{epoch}-{upto}.db")), opts.clone()).unwrap()));
             let mut n = Nb::load(NotebookSync { notebook: nb, access: access(acc, &id), store }, true).await.unwrap();

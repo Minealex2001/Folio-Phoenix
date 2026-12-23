@@ -27,7 +27,7 @@ use axum::response::IntoResponse;
 use folio_cloud_proto::account::{DeviceList, SlotKind};
 use folio_cloud_proto::api::{
     AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, DevCode, DeviceRevoked, Devices, EmailStart, EmailVerify, MemberChallenge, MemberKeys, MemberProof, Notebooks, PutName, OpaqueFinish, OpaqueReply, OpaqueScope,
-    OpaqueStart, PutAccountSlots, PutDeviceList, PutRoster, PutSlots, RecoveryProof, RosterBundle, SessionInfo, SignedDevices, Slot,
+    OpaqueStart, PutAccountSlots, PutDeviceList, PutRoster, PutSlots, RecoveryProof, RosterBundle, SessionInfo, SignedDevices, Slot, UsedBlobs, UsedReply,
 };
 use folio_cloud_proto::crypto::{WRAP_OVERHEAD, ct_eq, hex};
 use folio_cloud_proto::opaque;
@@ -725,6 +725,29 @@ pub async fn join_size(State(app): State<Arc<App>>, headers: HeaderMap, Path(id)
         })
         .await??;
     Ok(cbor(wire::encode(&size)))
+}
+
+pub async fn put_used(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: UsedBlobs = body(&b)?;
+    if !req.ids.iter().all(|i| folio_cloud_proto::keys::is_blob_id(i)) {
+        return Err(plain(StatusCode::BAD_REQUEST, "invalid blob id"));
+    }
+    let ids: std::collections::HashSet<String> = req.ids.into_iter().collect();
+    let reply = app
+        .db(move |db| {
+            match crate::check_member(db, id, who.account) {
+                Ok(r) if r.may_write() => {}
+                Ok(_) => return Ok(Err(Reject::ReadOnly)),
+                Err(r) => return Ok(Err(r)),
+            }
+            if db.notebook(id)?.unwrap_or_default().head != req.cursor {
+                return Ok(Ok(UsedReply { stale: true, missing: Vec::new() }));
+            }
+            Ok(Ok(UsedReply { stale: false, missing: db.note_used(id, &ids)? }))
+        })
+        .await??;
+    Ok(cbor(wire::encode(&reply)))
 }
 
 pub async fn put_name(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {

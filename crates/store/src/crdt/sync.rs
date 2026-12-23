@@ -466,7 +466,21 @@ impl Store {
     /// another block uses it too.
     pub fn sync_attachments_referenced(&self) -> Result<Vec<String>> {
         self.require(Action::Read)?;
-        let recordings = self.sync_meeting_audio()?;
+        self.attachments_mentioned(self.sync_meeting_audio()?)
+    }
+
+    /// Hashes of every attachment something here still uses, recordings and the trash included: what the cloud
+    /// has to keep.
+    pub fn sync_attachments_used(&self) -> Result<Vec<String>> {
+        self.require(Action::Read)?;
+        let mut v = self.attachments_mentioned(true)?;
+        v.extend(self.conn.prepare("SELECT DISTINCT hash FROM attachment_refs")?.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?);
+        v.sort();
+        v.dedup();
+        Ok(v)
+    }
+
+    fn attachments_mentioned(&self, recordings: bool) -> Result<Vec<String>> {
         let mut out = HashSet::new();
         let mut st = self.conn.prepare("SELECT text, extra, kind FROM blocks UNION ALL SELECT '', extra, '' FROM pages")?;
         let mut rows = st.query([])?;

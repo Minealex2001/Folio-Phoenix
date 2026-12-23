@@ -326,3 +326,46 @@ async fn engine_restart_resumes_from_its_cursor() {
         c.engine.unwrap().stop().await;
     }
 }
+
+/// An attachment nobody uses goes from the server, and comes back if it is used again; one in use stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unused_attachments_go_and_come_back() {
+    let srv = Server::start(&["--unused-secs", "2", "--compact-every-secs", "1"]);
+    let mut a = Client::signup(&srv, "ana@example.test", "a").await;
+    a.cfg.used_every = Duration::from_millis(300);
+    a.create_local();
+    let page = a.edit(|s| s.create_page(None, "Page").unwrap().id);
+    let picture = |s: &mut folio_store::Store, name: &str, content: &[u8]| {
+        let h = s.add_attachment_bytes(content, Some("p.png"), Some("image/png")).unwrap().hash;
+        s.insert_block(&page, None, None, &block(name, "image", &format!("attachments/{h}"))).unwrap();
+        h
+    };
+    a.edit(|s| picture(s, "kept", b"kept"));
+    let gone = a.edit(|s| picture(s, "gone", b"gone"));
+    let nb = a.publish().await;
+    a.start(nb).await;
+    let keys = notebook_keys(&a, nb, 1).await;
+    let id = |content: &[u8]| keys.blob_id(&<sha2::Sha256 as sha2::Digest>::digest(content).into());
+    let (kept_id, gone_id) = (id(b"kept"), id(b"gone"));
+    let has = |id: &str| srv.db().has_blob(nb, id).unwrap();
+    let file = |id: &str| srv.dir.path().join(format!("blobs/blob/{nb}/{id}")).exists();
+    wait_until(T, "both on the server", || has(&kept_id) && has(&gone_id)).await;
+    let bytes = || srv.db().stored().unwrap().attachments;
+    // Longer than the time an unused one is given.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(has(&gone_id), "in use: it stays");
+    let before = bytes();
+
+    a.edit(|s| s.delete_block(&page, "gone").unwrap());
+    wait_until(T, "the unused one to go", || !has(&gone_id) && !file(&gone_id)).await;
+    assert!(has(&kept_id) && file(&kept_id));
+    assert!(bytes() < before, "its space is given back");
+
+    // Undone here: up again, and another device gets it.
+    a.edit(|s| s.insert_block(&page, None, None, &block("back", "image", &format!("attachments/{gone}"))).unwrap());
+    wait_until(T, "it is back", || has(&gone_id) && file(&gone_id)).await;
+    let mut b = Client::another_device(&srv, &a, "b").await;
+    b.join(nb).await;
+    b.start(nb).await;
+    wait_until(T, "the attachment on B", || b.read(|s| s.attachment_info(&gone).unwrap().is_some())).await;
+}

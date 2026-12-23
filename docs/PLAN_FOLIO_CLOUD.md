@@ -783,6 +783,7 @@ CREATE TABLE entitlements (account_id TEXT, source TEXT,          -- 'stripe' | 
 | `GET/PUT /notebooks/{id}/slots`, `GET/PUT /notebooks/{id}/keys` | Ranuras del miembro y sobres de NK por época |
 | `POST /notebooks`, `DELETE /notebooks/{id}` | Dar de alta o borrar una libreta en la nube |
 | `GET /notebooks/{id}/batches?after=N` | Respaldo por sondeo |
+| `PUT /notebooks/{id}/used` | Qué adjuntos usa la libreta (un equipo al día y que puede escribir, una vez al día) |
 | `PUT/GET /blobs/{notebook}/{blob}` | Adjuntos e instantáneas (subida directa al almacén con URL firmada cuando es S3) |
 | `POST /invites`, `POST /invites/{id}/accept`, `DELETE /members/{nb}/{acc}` | Equipos |
 | `PUT/GET/DELETE /backups/...` | Copias |
@@ -1224,6 +1225,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   contenido ya descifrado: es una de las medidas en lugar de la revisión externa. Encontraron que un miembro con permiso de
   escritura podía, con un lote dañado, atascar la libreta en los demás equipos o dejar allí una página ilegible. Arreglado:
   se rechaza solo ese documento.
+- **Hecho (2026-12-23):** el servidor borra los adjuntos que nadie usa durante 30 días seguidos (`PUT /notebooks/{id}/used`). Los de la
+  papelera de páginas cuentan como usados; si uno borrado se vuelve a usar, sube otra vez desde el equipo que lo tenga.
 - **Hecho (2026-12-23):** aviso claro cuando la app o el servidor son demasiado antiguos: «Actualiza Folio…» o «El servidor es
   demasiado antiguo…», al probar un servidor, al entrar y al sincronizar.
 - Del dueño: privacidad y condiciones de uso, antes de invitar a otras personas.

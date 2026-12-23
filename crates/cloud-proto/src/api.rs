@@ -352,6 +352,23 @@ pub struct PutName {
     pub sealed: Vec<u8>,
 }
 
+/// `PUT /notebooks/{id}/used`: the attachments a device that may write and is up to date still uses. What nobody uses
+/// for a month is deleted from the server. The ids are all it learns, and it has them already.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsedBlobs {
+    /// The last batch the device has: the server takes no list from one that is behind.
+    pub cursor: u64,
+    pub ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsedReply {
+    /// The device was behind: nothing was taken from its list.
+    pub stale: bool,
+    /// Of `ids`, those the server does not have.
+    pub missing: Vec<String>,
+}
+
 /// What joining a notebook downloads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinSize {

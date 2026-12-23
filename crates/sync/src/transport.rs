@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::Uuid;
-use folio_cloud_proto::api::{CreateNotebook, MemberKeys, PutRoster, RosterBundle, SignedDevices};
+use folio_cloud_proto::api::{CreateNotebook, MemberKeys, PutRoster, RosterBundle, SignedDevices, UsedBlobs, UsedReply};
 use folio_cloud_proto::wire::{self, ApiError, BatchPage, ClientMsg, Limits, Reject, ServerMsg, StoredBatch, WireError};
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::mpsc;
@@ -72,6 +72,8 @@ pub trait Transport: Send + Sync + 'static {
     fn delete_notebook(&self, notebook: Uuid) -> impl Future<Output = Result<()>> + Send;
     fn get_blob(&self, notebook: Uuid, blob: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
     fn put_blob(&self, notebook: Uuid, blob: &str, sealed: Vec<u8>) -> impl Future<Output = Result<()>> + Send;
+    /// Say which attachments the notebook uses.
+    fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> impl Future<Output = Result<UsedReply>> + Send;
     /// Ends when whoever owns the transport wants its calls given up (the engine, asked to let go of
     /// a notebook). Most transports never do.
     #[doc(hidden)]
@@ -488,6 +490,10 @@ impl Transport for WsTransport {
         let (s, b) = self.call("PUT", &format!("/blobs/{notebook}/{blob}"), Some(("application/octet-stream", sealed)), true).await?;
         Self::check(s, &b)
     }
+
+    async fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> Result<UsedReply> {
+        self.cbor("PUT", &format!("/notebooks/{notebook}/used"), Some(&used), true).await
+    }
 }
 
 // ------------------------------------------------------------------ in memory
@@ -650,6 +656,11 @@ impl Transport for MemoryTransport {
     async fn put_blob(&self, notebook: Uuid, blob: &str, sealed: Vec<u8>) -> Result<()> {
         self.hub.inner.lock().unwrap().blobs.insert((notebook, blob.to_string()), sealed);
         Ok(())
+    }
+
+    async fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> Result<UsedReply> {
+        let s = self.hub.inner.lock().unwrap();
+        Ok(UsedReply { stale: false, missing: used.ids.into_iter().filter(|i| !s.blobs.contains_key(&(notebook, i.clone()))).collect() })
     }
 }
 

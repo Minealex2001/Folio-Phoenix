@@ -162,6 +162,10 @@ impl Transport for Flaky {
         self.set(|f| f.blobs.push(blob.to_string()));
         Ok(())
     }
+
+    async fn put_used(&self, nb: Uuid, used: folio_cloud_proto::api::UsedBlobs) -> anyhow::Result<folio_cloud_proto::api::UsedReply> {
+        self.inner.put_used(nb, used).await
+    }
 }
 
 // ---------------------------------------------------------------- one account, its devices, its notebooks

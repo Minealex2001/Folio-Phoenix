@@ -282,6 +282,15 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
   importa, saca la instantánea y la vuelve a leer antes de guardarla. Si algo falla, se rechaza ese documento y el lote sigue.
   Cuesta unos 75 ms más en una página de 5.000 bloques (de 180 a 255 ms).
 
+### C3d: adjuntos sin uso
+
+- Una vez al día (`EngineConfig::used_every`), un equipo al día y con permiso de escritura manda los identificadores de los adjuntos
+  que la libreta usa (`Store::sync_attachments_used`: bloques, páginas, papelera, grabaciones y referencias). El servidor no acepta la
+  lista si al equipo le falta algún lote. Marca los demás con `blobs.unused_since` (esquema 8) y los borra a los 30 días
+  (`--unused-secs`); cualquier lista que los incluya les quita la marca.
+- La respuesta dice cuáles faltan en el servidor: el equipo que los tenga los sube de nuevo. Solo con servidores de `MINOR_USED` (6).
+- Prueba: `unused_attachments_go_and_come_back` en `crates/cloud-server/tests/sync.rs`.
+
 ### C3d: servidores separados y versiones
 
 - El servidor de Folio depende de la edición (`cloud::folio_server`): `api.folio.com.es` para Beta y Estable, `cloud-dev.folio.com.es`

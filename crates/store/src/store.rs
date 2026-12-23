@@ -1061,6 +1061,12 @@ impl Store {
         Ok(())
     }
 
+    /// Remove a kv entry, with the check of [`Store::kv_set`]. Was it there?
+    pub fn kv_delete(&mut self, key: &str) -> Result<bool> {
+        self.require(crate::roles::kv_action(key))?;
+        Ok(self.conn.execute("DELETE FROM kv WHERE key = ?1", [key])? > 0)
+    }
+
     /// Insert `block` between `prev` and `next` (block ids). `prev = None`: directly
     /// before `next`; `next = None`: directly after `prev`; both `None`: at the end.
     /// Errors if `block.id` is already used anywhere in the notebook (an empty id

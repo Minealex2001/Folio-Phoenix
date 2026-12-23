@@ -24,7 +24,7 @@ use crate::transport::Transport;
 /// Register `ns` on the server with `create` (its signed roster and envelopes) and upload its first
 /// snapshot.
 pub async fn publish<T: Transport>(t: &T, device: &Arc<Device>, cfg: &EngineConfig, ns: NotebookSync, create: CreateNotebook) -> Result<()> {
-    let ctx = Ctx { t, device, account: cfg.account, cfg, events: None, got: None };
+    let ctx = Ctx { t, device, account: cfg.account, cfg, events: None, got: None, server_minor: 0 };
     if create.notebook != ns.notebook {
         bail!("the roster is for another notebook");
     }
@@ -83,7 +83,7 @@ pub async fn join<T: Transport>(
     opts: StoreOptions,
     got: Option<Arc<dyn Fn(u64) + Send + Sync>>,
 ) -> Result<Arc<Mutex<Store>>> {
-    let ctx = Ctx { t, device, account: cfg.account, cfg, events: None, got: got.clone() };
+    let ctx = Ctx { t, device, account: cfg.account, cfg, events: None, got: got.clone(), server_minor: 0 };
     let p = path.to_path_buf();
     let store = tokio::task::spawn_blocking(move || Store::create(&p, opts)).await??;
     let store = Arc::new(Mutex::new(store));

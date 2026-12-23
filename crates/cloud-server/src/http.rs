@@ -135,6 +135,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/notebooks/{id}", delete(acct::delete_notebook))
         .route("/notebooks/{id}/name", put(acct::put_name))
         .route("/notebooks/{id}/size", get(acct::join_size))
+        .route("/notebooks/{id}/used", put(acct::put_used))
         .route("/notebooks/{id}/prove", post(acct::prove_start))
         .route("/notebooks/{id}/prove/finish", post(acct::prove_finish))
         .route("/notebooks/{id}/roster", get(acct::get_roster).put(acct::put_roster))
@@ -232,6 +233,7 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/notebooks/{id}/batches", Proven),
         ("PUT", "/notebooks/{id}/snapshots/{doc_key}", Proven),
         ("GET", "/notebooks/{id}/snapshots/{doc_key}", Proven),
+        ("PUT", "/notebooks/{id}/used", Proven),
         ("PUT", "/blobs/{notebook}/{blob}", Proven),
         ("GET", "/blobs/{notebook}/{blob}", Proven),
         ("GET", "/dev/last-code", Public),
@@ -451,6 +453,7 @@ async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blo
                 return Ok(Err(r));
             }
             if db.has_blob(id, &blob)? {
+                db.blob_in_use(id, &blob)?;
                 return Ok(Ok(false));
             }
             if let Err(r) = crate::check_space(db, &app2.cfg, id, len, false) {

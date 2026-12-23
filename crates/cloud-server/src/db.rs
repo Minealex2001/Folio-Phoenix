@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 /// 5: sessions that must prove themselves, and the recovery key's proof. 6: C3d (the admin panel,
 /// `admin/db.rs`; suspended and deleted accounts). 7: deletion by the account's owner, the language to write to
 /// each account in, and which devices it was told about.
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 /// Added in 7. `delete_own`: its owner asked for the deletion (`delete_after`) and may take it back; an
 /// administrator's is not theirs to undo. `lang`: `es` or `en`, NULL until a client says. `known`: the device has
@@ -35,6 +35,9 @@ ALTER TABLE accounts ADD COLUMN lang TEXT;
 ALTER TABLE devices ADD COLUMN known INTEGER NOT NULL DEFAULT 0;
 UPDATE devices SET known = 1;
 ";
+
+/// Added in 8. `unused_since`: no device up to date has said since then that the notebook uses the attachment.
+const SCHEMA_8: &str = "ALTER TABLE blobs ADD COLUMN unused_since INTEGER;";
 
 /// Added in 6. `suspended_at`: nothing of the account works until an administrator resumes it. `deleted_at`: the
 /// account is gone ([`Db::purge_account`]); its row stays without its address, with the public keys the other
@@ -252,12 +255,13 @@ impl Db {
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // What each older schema still needs.
         let steps: Option<&[&str]> = match v {
-            0 => Some(&[SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7]),
-            2 => Some(&[SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7]),
-            3 => Some(&[SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7]),
-            4 => Some(&[SCHEMA_5, SCHEMA_6, SCHEMA_7]),
-            5 => Some(&[SCHEMA_6, SCHEMA_7]),
-            6 => Some(&[SCHEMA_7]),
+            0 => Some(&[SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8]),
+            2 => Some(&[SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8]),
+            3 => Some(&[SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8]),
+            4 => Some(&[SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8]),
+            5 => Some(&[SCHEMA_6, SCHEMA_7, SCHEMA_8]),
+            6 => Some(&[SCHEMA_7, SCHEMA_8]),
+            7 => Some(&[SCHEMA_8]),
             _ => None,
         };
         if let Some(steps) = steps {
@@ -1034,6 +1038,51 @@ impl Db {
         Ok(())
     }
 
+    /// The attachment is being used (it was sent again).
+    pub fn blob_in_use(&self, notebook: Uuid, blob: &str) -> Result<()> {
+        self.conn.execute("UPDATE blobs SET unused_since = NULL WHERE notebook_id = ?1 AND blob_id = ?2 AND unused_since IS NOT NULL", params![notebook.to_string(), blob])?;
+        Ok(())
+    }
+
+    /// Note which attachments a notebook uses; the others count from now, or from when they were first left out.
+    /// Of `ids`, those that are not here.
+    pub fn note_used(&mut self, notebook: Uuid, ids: &std::collections::HashSet<String>) -> Result<Vec<String>> {
+        let (nb, now) = (notebook.to_string(), now_ms());
+        let tx = self.conn.transaction()?;
+        let mut missing = ids.clone();
+        {
+            let rows: Vec<(String, bool)> = tx
+                .prepare_cached("SELECT blob_id, unused_since IS NOT NULL FROM blobs WHERE notebook_id = ?1")?
+                .query_map([&nb], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut set = tx.prepare_cached("UPDATE blobs SET unused_since = ?3 WHERE notebook_id = ?1 AND blob_id = ?2")?;
+            for (id, unused) in rows {
+                let used = missing.remove(&id);
+                if used == unused {
+                    set.execute(params![nb, id, (!used).then_some(now)])?;
+                }
+            }
+        }
+        tx.commit()?;
+        let mut missing: Vec<String> = missing.into_iter().collect();
+        missing.sort();
+        Ok(missing)
+    }
+
+    /// Forget the attachments nobody has used since `cutoff`: their files are the caller's to delete.
+    pub fn forget_unused_blobs(&mut self, cutoff: i64) -> Result<Vec<(Uuid, String, u64)>> {
+        let tx = self.conn.transaction()?;
+        let gone: Vec<(String, String, i64)> = tx
+            .prepare_cached("DELETE FROM blobs WHERE unused_since <= ?1 RETURNING notebook_id, blob_id, bytes")?
+            .query_map([cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (nb, _, bytes) in &gone {
+            tx.execute("UPDATE notebooks SET bytes = MAX(0, bytes - ?2) WHERE id = ?1", params![nb, bytes])?;
+        }
+        tx.commit()?;
+        gone.into_iter().map(|(nb, id, bytes)| Ok((Uuid::parse_str(&nb)?, id, bytes.max(0) as u64))).collect()
+    }
+
     // ------------------------------------------------------------ compaction
 
     /// [`Db::compactable`], only the notebooks `account` owns.
@@ -1089,14 +1138,15 @@ impl Db {
 mod tests {
     use super::*;
 
-    /// A database of an earlier version (schema 2 to 6) opens, keeps what it had and gets what is new.
+    /// A database of an earlier version (schema 2 to 7) opens, keeps what it had and gets what is new.
     #[test]
-    fn schemas_2_to_6_are_migrated() {
+    fn schemas_2_to_7_are_migrated() {
         migrated(2, SCHEMA);
         migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
         migrated(4, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4}"));
         migrated(5, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5}"));
         migrated(6, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6}"));
+        migrated(7, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7}"));
     }
 
     fn migrated(from: i64, schema: &str) {

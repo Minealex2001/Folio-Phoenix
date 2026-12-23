@@ -97,6 +97,8 @@ pub struct Config {
     pub snapshot_every: u64,
     /// Batches covered by a snapshot are deleted once older than this.
     pub retention: Duration,
+    /// An attachment goes when nobody has used it for this long.
+    pub unused: Duration,
     /// How often compaction runs.
     pub compact_every: Duration,
     /// Where the administration panel listens (`None`: no panel), and the address it is opened at (by default
@@ -137,6 +139,7 @@ impl Config {
             quota_bytes: 1_000_000_000,
             snapshot_every: 500,
             retention: Duration::from_secs(30 * 24 * 3600),
+            unused: Duration::from_secs(30 * 24 * 3600),
             compact_every: Duration::from_secs(600),
             metrics_listen: None,
             admin_listen: Some("127.0.0.1:8788".parse().expect("valid address")),
@@ -423,6 +426,23 @@ pub fn compact_once(app: &App) -> Result<usize> {
     Ok(total)
 }
 
+/// Delete the attachments nobody has used for [`Config::unused`].
+fn delete_unused(app: &App) -> Result<()> {
+    // Held until the files are gone: one sent again meanwhile would lose its file.
+    let mut db = app.db.lock().unwrap_or_else(|e| e.into_inner());
+    let gone = db.forget_unused_blobs(db::now_ms() - app.cfg.unused.as_millis() as i64)?;
+    for (nb, id, _) in &gone {
+        // A file that cannot be deleted is only space: nothing names it any more.
+        if let Err(e) = app.blobs.delete(&format!("blob/{nb}/{id}")) {
+            folio_log::error("cloud: deleting an unused attachment failed", &[("notebook", folio_log::text(nb.to_string())), ("error", folio_log::err(&e))]);
+        }
+    }
+    if !gone.is_empty() {
+        folio_log::info("cloud: unused attachments deleted", &[("count", gone.len().into()), ("bytes", gone.iter().map(|g| g.2).sum::<u64>().into())]);
+    }
+    Ok(())
+}
+
 /// What runs every [`Config::compact_every`], on a blocking thread. One step that fails does not hold the others.
 fn every_so_often(app: &App) {
     let step = |what: &'static str, r: Result<()>| {
@@ -431,6 +451,7 @@ fn every_so_often(app: &App) {
         }
     };
     step("compaction", compact_once(app).map(drop));
+    step("attachments", delete_unused(app));
     step("panel", app.db.lock().unwrap_or_else(|e| e.into_inner()).purge_admin());
     step("accounts", admin::people::purge(app));
     admin::people::send_invites_now(app);
