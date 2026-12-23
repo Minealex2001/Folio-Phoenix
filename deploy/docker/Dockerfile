@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# The Folio Cloud server (docs/FOLIO_CLOUD_SERVIDOR.md). From the root of the repository:
+# The Folio Cloud server. From the root of the repository:
 #   docker build -f deploy/docker/Dockerfile -t folio-cloud .
 # One static program and nothing else: no shell, no packages to keep up to date. As it is, a server of one's own
 # (deploy/propio); deploy/docker/compose.yml starts Folio's with its options.

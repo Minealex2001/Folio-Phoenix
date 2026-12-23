@@ -1,7 +1,7 @@
 # La imagen de Docker de Folio Cloud, hecha en este PC y lista para llevarla a otro equipo (un NAS).
 #   pwsh -NoProfile -File tools\windows\cloud-image.ps1 [-Salida <carpeta>] [-Plataforma linux/arm64]
 # Deja en target\folio-cloud-nas: folio-cloud.tar (la imagen) y lo que hay que poner al lado para arrancarla.
-# Hace falta Docker Desktop abierto. No sube nada a ningún sitio. Guía: docs/FOLIO_CLOUD_SERVIDOR.md, «En un NAS».
+# Hace falta Docker Desktop abierto. No sube nada a ningún sitio.
 param(
     [string]$Salida,
     [string]$Plataforma = 'linux/amd64'
@@ -51,4 +51,4 @@ $mb = [math]::Round((Get-Item $tar).Length / 1MB, 1)
 Write-Host ''
 Write-Host "Listo: $Salida"
 Write-Host "  folio-cloud.tar  $mb MB  SHA-256 $((Get-FileHash $tar -Algorithm SHA256).Hash.ToLower())"
-Write-Host 'Copia la carpeta entera al NAS y sigue docs/FOLIO_CLOUD_SERVIDOR.md, «En un NAS».'
+Write-Host 'Copia la carpeta entera al NAS y sigue tu guía.'

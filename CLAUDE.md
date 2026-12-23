@@ -191,7 +191,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:
   los edita el dueño en su panel de administración.
-  Imagen de Docker en `deploy/docker/`; guía del servidor en `docs/FOLIO_CLOUD_SERVIDOR.md`.
+  Imagen de Docker en `deploy/docker/`; guía del servidor propio en `docs/FOLIO_CLOUD_SERVIDOR.md`; la del público la tiene el dueño y no va en el repositorio (dueño, 2026-12-23).
   El dueño lo pondrá en su NAS (UGREEN DXP2800 GT, x86-64): `tools/windows/cloud-image.ps1` hace la imagen en su PC y deja el `.tar` con su `compose.yml`.
   **Servidor propio «plug and play»** (dueño, 2026-12-23; antes que la web): un contenedor sin nada que rellenar, asistente en el navegador y Ajustes en el panel.
   Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`). Hecho (2026-12-23): `folio-cloud home` (`crates/cloud-server/src/home/`, contrato en

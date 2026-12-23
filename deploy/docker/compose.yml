@@ -1,4 +1,4 @@
-# Folio Cloud with Caddy in front (it gets and renews the certificate). Guide: docs/FOLIO_CLOUD_SERVIDOR.md.
+# Folio Cloud with Caddy in front (it gets and renews the certificate).
 name: folio-cloud
 
 services:
