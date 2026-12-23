@@ -14,6 +14,10 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
                              a one-use code (15 minutes) to make a passkey in the administration panel. Also
                              for an administrator who lost every passkey
        folio-cloud admin accounts --data-dir <folder>       the accounts, their state and space
+       folio-cloud admin stats --data-dir <folder>          accounts, notebooks and bytes stored
+       folio-cloud admin account show|suspend|resume|delete|keep <email> --data-dir <folder>
+                             delete: in 30 days, until then `keep` undoes it
+       folio-cloud admin account limit <email> <MB>|default --data-dir <folder>
        folio-cloud backup check [<id>] --backup-dir <folder>          read a backup whole (default: the last)
        folio-cloud backup restore [<id>] --backup-dir <folder> --data-dir <new folder>
                              into a folder without data; copy the server's own secrets there by hand
@@ -54,6 +58,8 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
                              given), or `none`. Not to be opened to the internet: use an SSH tunnel
   --admin-url <url>          the address the panel is opened at (default http://localhost:<port>); its passkeys are
                              tied to its host
+  --metrics-listen <addr:port>
+                             serve GET /metrics (Prometheus) there (default: no). Only for the internal network
   --backup-dir <folder>      where the server's backups go, better on another disk (default: none are made)
   --backup-hour <0-23>       when, every night, in UTC (default 3)
   -h, --help                 this text
@@ -104,6 +110,7 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
                 cfg.admin_listen = if v == "none" { None } else { Some(v.parse().context("--admin-listen: not an address")?) };
                 admin_given = true;
             }
+            "--metrics-listen" => cfg.metrics_listen = Some(val(a)?.parse().context("--metrics-listen: not an address")?),
             "--trusted-proxy" => cfg.trusted_proxies = folio_cloud::proxy::Trusted::parse(&val(a)?).context("--trusted-proxy")?,
             "--admin-url" => cfg.admin_url = Some(val(a)?),
             "--backup-dir" => cfg.backup_dir = Some(PathBuf::from(val(a)?)),
@@ -153,6 +160,8 @@ fn command(args: &[String]) -> Option<Result<()>> {
     Some(match (area.as_str(), words.as_slice()) {
         ("admin", ["create", email]) => data.and_then(|d| folio_cloud::admin::cli::create(&d, email)),
         ("admin", ["accounts"]) => data.and_then(|d| folio_cloud::admin::cli::accounts(&d)),
+        ("admin", ["stats"]) => data.and_then(|d| folio_cloud::admin::cli::stats(&d)),
+        ("admin", ["account", what, email, arg @ ..]) if arg.len() < 2 => data.and_then(|d| folio_cloud::admin::cli::account(&d, what, email, arg.first().copied())),
         ("backup", ["check", id @ ..]) if id.len() < 2 => copies.and_then(|c| folio_cloud::admin::cli::check(&c, id.first().copied())),
         ("backup", ["restore", id @ ..]) if id.len() < 2 => copies.and_then(|c| folio_cloud::admin::cli::restore(&c, id.first().copied(), &data?)),
         _ => Err(anyhow::anyhow!("unknown command (see --help)")),

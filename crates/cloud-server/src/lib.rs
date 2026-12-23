@@ -37,6 +37,7 @@ mod hub;
 mod link;
 mod own;
 pub mod mail;
+pub mod metrics;
 mod passkey;
 pub mod proxy;
 pub mod setup_key;
@@ -101,6 +102,8 @@ pub struct Config {
     /// Where the administration panel listens (`None`: no panel), and the address it is opened at (by default
     /// `http://localhost:<port>`).
     pub admin_listen: Option<SocketAddr>,
+    /// `None`: no `/metrics`.
+    pub metrics_listen: Option<SocketAddr>,
     pub admin_url: Option<String>,
     /// The proxies in front, whose word on who is calling is taken.
     pub trusted_proxies: proxy::Trusted,
@@ -135,6 +138,7 @@ impl Config {
             snapshot_every: 500,
             retention: Duration::from_secs(30 * 24 * 3600),
             compact_every: Duration::from_secs(600),
+            metrics_listen: None,
             admin_listen: Some("127.0.0.1:8788".parse().expect("valid address")),
             admin_url: None,
             trusted_proxies: Default::default(),
@@ -162,6 +166,7 @@ pub struct App {
     pub blobs: Arc<dyn blob::BlobStore>,
     hub: hub::Hub,
     connections: AtomicU64,
+    pub(crate) metrics: metrics::Metrics,
     rate: Mutex<HashMap<Uuid, (f64, Instant)>>,
     snapshot_asked: Mutex<HashMap<Uuid, u64>>,
     /// When a notebook of a full account was last asked for a snapshot to make room.
@@ -215,6 +220,7 @@ impl App {
             blobs,
             hub: hub::Hub::default(),
             connections: AtomicU64::new(0),
+            metrics: Default::default(),
             rate: Mutex::new(HashMap::new()),
             snapshot_asked: Mutex::new(HashMap::new()),
             room_asked: Mutex::new(HashMap::new()),
@@ -455,6 +461,12 @@ pub async fn serve(mut cfg: Config) -> Result<()> {
         folio_log::info("admin: listening", &[("address", folio_log::text(l.local_addr()?.to_string())), ("url", folio_log::text(&url))]);
         println!("administration panel at {url}");
         tokio::spawn(async move { axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await });
+    }
+    if let Some(at) = app.cfg.metrics_listen {
+        let l = tokio::net::TcpListener::bind(at).await.with_context(|| format!("binding {at} for the metrics (--metrics-listen)"))?;
+        println!("metrics at http://{}/metrics", l.local_addr()?);
+        let r = metrics::router(app.clone());
+        tokio::spawn(async move { axum::serve(l, r).await });
     }
     if app.cfg.dev {
         folio_log::warn("cloud: development mode: sign-in codes are readable at /dev/last-code; never use this on a public server", &[]);

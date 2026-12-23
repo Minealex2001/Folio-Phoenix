@@ -27,6 +27,8 @@ pub struct Server {
     pub dir: tempfile::TempDir,
     /// The administration panel's address, with `--admin-listen`.
     pub panel: Option<String>,
+    /// With `--metrics-listen`.
+    pub metrics: Option<String>,
 }
 
 impl Server {
@@ -44,18 +46,21 @@ impl Server {
             .spawn()
             .expect("folio-cloud starts");
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let mut panel = None;
+        let (mut panel, mut metrics) = (None, None);
         let addr = loop {
             let l = lines.next().expect("folio-cloud printed its address").unwrap();
             if let Some(a) = l.strip_prefix("administration panel at ") {
                 panel = Some(a.trim().to_string());
+            }
+            if let Some(a) = l.strip_prefix("metrics at ") {
+                metrics = Some(a.trim().to_string());
             }
             if let Some(a) = l.strip_prefix("listening on ") {
                 break a.trim().to_string();
             }
         };
         std::thread::spawn(move || for _ in lines {});
-        Server { child, base: format!("http://{addr}"), dir, panel }
+        Server { child, base: format!("http://{addr}"), dir, panel, metrics }
     }
 
     /// The server's database, opened next to the running server (tests that play a server

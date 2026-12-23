@@ -257,16 +257,24 @@ pub async fn resume(State(a): State<Arc<Admin>>, Extension(who): Extension<Admin
     Ok(done().into_response())
 }
 
+/// Give the account its date to go. `None`: it owns notebooks others use, which are not taken from them: their owner
+/// hands them over first.
+pub(super) fn delete_later(db: &Db, row: &AccountRow) -> anyhow::Result<Option<i64>> {
+    if db.books_of(row.id)?.0.iter().any(|b| b["shared"] == true) {
+        return Ok(None);
+    }
+    // Asked twice: the first date stands.
+    let at = row.delete_at.unwrap_or_else(|| now_ms() + GRACE_MS);
+    db.set_delete_after(row.id, Some(at))?;
+    Ok(Some(at))
+}
+
 pub async fn delete(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>, Path(id): Path<Uuid>) -> Res {
     let at = change(&a, who, id, false, "delete", move |db, row| {
-        // Notebooks others use are not taken from them: their owner hands them over first.
-        if db.books_of(id)?.0.iter().any(|b| b["shared"] == true) {
-            return Ok(Err(AdminErr::new(axum::http::StatusCode::CONFLICT, "shared", "it owns notebooks others use: they need another owner first")));
-        }
-        // Asked twice: the first date stands.
-        let at = row.delete_at.unwrap_or_else(|| now_ms() + GRACE_MS);
-        db.set_delete_after(id, Some(at))?;
-        Ok(Ok((at, json!({}))))
+        Ok(match delete_later(db, row)? {
+            Some(at) => Ok((at, json!({}))),
+            None => Err(AdminErr::new(axum::http::StatusCode::CONFLICT, "shared", "it owns notebooks others use: they need another owner first")),
+        })
     })
     .await?;
     disconnect(&a.app, id).await?;

@@ -157,6 +157,10 @@ async fn about_a_thousand_clients() {
     println!("load: peak connections {peak_conns}, server peak RSS {:.1} MiB", peak_rss as f64 / 1048576.0);
     println!("load: {acks} batches stored ({:.0}/s), {fwd} forwards measured ({:.0}/s), {} refused", acks as f64 / secs as f64, fwd as f64 / secs as f64, shared.rejected.load(Ordering::Relaxed));
     println!("load: forward latency p50 {:.2} ms, p99 {:.2} ms, max {:.2} ms", pct(0.5), pct(0.99), pct(1.0));
+    if let Ok(max) = std::env::var("FOLIO_LOAD_MAX_MIB") {
+        let max: u64 = max.parse().expect("FOLIO_LOAD_MAX_MIB in MiB");
+        assert!(peak_rss < max * 1048576, "the server used {:.1} MiB, more than {max}", peak_rss as f64 / 1048576.0);
+    }
     assert_eq!(peak_conns as usize, clients, "every client connected");
     assert!(acks > 0 && fwd > 0);
     assert_eq!(shared.rejected.load(Ordering::Relaxed), 0);

@@ -263,6 +263,16 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 
 ## Por dónde va (2026-12-22)
 
+### C3d: métricas, terminal y carga
+
+- `--metrics-listen <dirección>` sirve `GET /metrics` (Prometheus) aparte, apagado por defecto: conexiones, cuentas, libretas, bytes,
+  lotes, memoria y errores. Sin identificadores ni correos. No abrirlo a internet: no pide nada para entrar.
+- `folio-cloud admin stats` y `admin account show|limit|suspend|resume|delete|keep <correo>`, para cuando no hay panel. Van junto al
+  servidor en marcha y quedan en el registro del panel. Suspender o borrar desde la terminal no corta las conexiones ya abiertas
+  hasta que se reinicia el servidor (el panel sí las corta).
+- La CI de Linux corre `tests/load.rs` con 200 equipos durante 10 s (`FOLIO_LOAD_MAX_MIB=250`). Aquí: 52 MiB, p50 1,4 ms, p99 37 ms
+  (compilación de desarrollo).
+
 ### C3d: servidores separados y versiones
 
 - El servidor de Folio depende de la edición (`cloud::folio_server`): `api.folio.com.es` para Beta y Estable, `cloud-dev.folio.com.es`

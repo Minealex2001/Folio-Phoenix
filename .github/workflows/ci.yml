@@ -288,6 +288,16 @@ jobs:
         run: |
           if [ -n "$PURE_ARGS" ]; then cargo test $PURE_ARGS; fi
           if [ "$APP" = true ]; then cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS; fi
+      # A small load of the Folio Cloud server (the full one is by hand: crates/cloud-server/tests/load.rs).
+      - name: Load test (folio-cloud, 200 devices)
+        if: ${{ contains(env.CARGO_ARGS, '--workspace') || contains(env.CARGO_ARGS, '-p folio-cloud ') || endsWith(env.CARGO_ARGS, '-p folio-cloud') }}
+        env:
+          FOLIO_LOAD_CLIENTS: 200
+          FOLIO_LOAD_SECS: 10
+          FOLIO_LOAD_MAX_MIB: 250
+        run: |
+          ulimit -n 8192
+          cargo test -p folio-cloud --test load -- --ignored --nocapture
       # The macOS disk image's background (Quill on the hill, in both languages) is drawn by folio-icons; it needs
       # no Mac, so a mistake shows here and not in the Release. The pictures are kept to look at.
       - name: DMG background picture

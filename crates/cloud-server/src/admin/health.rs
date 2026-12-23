@@ -277,6 +277,7 @@ pub async fn log(State(a): State<Arc<Admin>>, Query(q): Query<LogPage>) -> Res {
 impl App {
     /// Count an error for the panel, without holding the caller up.
     pub(crate) fn note_error(self: &Arc<Self>, kind: &'static str, account: Option<Uuid>, detail: String) {
+        self.metrics.error();
         let app = self.clone();
         tokio::spawn(async move {
             if let Err(e) = app.db(move |db| db.add_error(kind, account, &detail)).await {

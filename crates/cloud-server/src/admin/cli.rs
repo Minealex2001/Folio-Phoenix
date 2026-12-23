@@ -38,6 +38,66 @@ pub fn accounts(data_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn stats(data_dir: &Path) -> Result<()> {
+    let db = open(data_dir)?;
+    let ((accounts, notebooks), stored) = (db.live_counts()?, db.stored()?);
+    println!("accounts\t{accounts}\nnotebooks\t{notebooks}\nnotebook bytes\t{}\nattachment bytes\t{}", stored.notebooks, stored.attachments);
+    Ok(())
+}
+
+/// `admin account <what> <email> [<limit>]`: for when the panel is not at hand.
+pub fn account(data_dir: &Path, what: &str, email: &str, arg: Option<&str>) -> Result<()> {
+    let db = open(data_dir)?;
+    let email = normalize_email(email).context("that is not an address")?;
+    let default = crate::Config::new(Default::default()).quota_bytes;
+    let find = || -> Result<_> { db.account_rows(None, default)?.into_iter().find(|a| a.email == email).context("there is no account with that address") };
+    let row = find()?;
+    if row.admin && matches!(what, "suspend" | "delete") {
+        bail!("an administrator's account");
+    }
+    let (action, mut args) = match (what, arg) {
+        ("show", None) => ("", json!({})),
+        ("limit", Some(l)) => {
+            let bytes = if l == "default" { None } else { Some(l.parse::<u64>().ok().and_then(|mb| mb.checked_mul(1_000_000)).context("the limit is in MB, or `default`")?) };
+            db.set_quota(row.id, bytes)?;
+            ("limit", json!({ "bytes": bytes }))
+        }
+        ("suspend", None) => {
+            db.set_suspended(row.id, true)?;
+            ("suspend", json!({}))
+        }
+        ("resume", None) => {
+            db.set_suspended(row.id, false)?;
+            ("resume", json!({}))
+        }
+        ("delete", None) => {
+            super::people::delete_later(&db, &row)?.context("it owns notebooks others use: they need another owner first")?;
+            ("delete", json!({}))
+        }
+        ("keep", None) => {
+            db.set_delete_after(row.id, None)?;
+            ("undelete", json!({}))
+        }
+        _ => bail!("unknown command (see --help)"),
+    };
+    if !action.is_empty() {
+        args["email"] = email.clone().into();
+        db.log_admin("terminal", "acc", action, args)?;
+    }
+    let (row, (books, files)) = (find()?, db.books_of(row.id)?);
+    println!("{}\nstate\t{}\nused\t{} of {} bytes\ndevices\t{}\nattachments\t{files} bytes", row.email, row.state, row.used, row.limit, row.devices);
+    if let Some(at) = row.delete_at {
+        println!("deleted in\t{} days", (at - crate::db::now_ms()).max(0) / super::db::DAY_MS);
+    }
+    for b in books {
+        println!("notebook\t{} bytes{}", b["bytes"], if b["shared"] == true { "\tshared" } else { "" });
+    }
+    if matches!(what, "suspend" | "delete") {
+        println!("\nA running server lets go of its connected devices when it is restarted.");
+    }
+    Ok(())
+}
+
 pub fn check(backup_dir: &Path, id: Option<&str>) -> Result<()> {
     let b = Backups::new(backup_dir.to_path_buf())?;
     let id = match id {

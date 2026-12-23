@@ -515,6 +515,15 @@ impl Db {
         Ok(())
     }
 
+    /// Accounts and notebooks there are.
+    pub fn live_counts(&self) -> Result<(u64, u64)> {
+        Ok(self.conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM accounts WHERE deleted_at IS NULL), (SELECT COUNT(*) FROM notebooks WHERE deleted_at IS NULL)",
+            [],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+        )?)
+    }
+
     pub fn stored(&self) -> Result<Stored> {
         let (all, files): (i64, i64) = self.conn.query_row(
             "SELECT (SELECT COALESCE(SUM(bytes), 0) FROM notebooks WHERE deleted_at IS NULL), (SELECT COALESCE(SUM(bytes), 0) FROM blobs)",

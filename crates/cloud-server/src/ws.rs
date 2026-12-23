@@ -205,6 +205,7 @@ impl Conn {
             for b in page {
                 last = b.seq;
                 send(sink, &ServerMsg::Batch { notebook: nb, seq: b.seq, batch: b.sealed }).await?;
+                self.app.metrics.sent();
             }
             if upto.is_some() || n < BACKLOG_PAGE {
                 return Ok(last);
@@ -223,6 +224,7 @@ impl Conn {
                     self.send_from_db(sink, notebook, last, Some(seq - 1)).await?;
                 }
                 send(sink, &ServerMsg::Batch { notebook, seq, batch: bytes.as_ref().clone() }).await?;
+                self.app.metrics.sent();
                 self.subs.insert(notebook, seq);
             }
             Fwd::MemberChanged { notebook } => send(sink, &ServerMsg::MemberChanged { notebook }).await?,
@@ -279,10 +281,12 @@ impl Conn {
         // The counter, for the answer, even when the batch is refused.
         let counter = folio_cloud_proto::seal::parse(&batch).map(|p| p.header.counter).unwrap_or(0);
         if let Err(reason) = self.app.rate_check(self.who.account) {
+            self.app.metrics.refused();
             return send(sink, &ServerMsg::Rejected { notebook, counter, reason }).await;
         }
         let (app, who, conn) = (self.app.clone(), self.who.clone(), self.id);
         let b2 = Arc::new(batch);
+        let size = b2.len();
         let res = self
             .app
             .db(move |db| {
@@ -320,6 +324,7 @@ impl Conn {
         let (out, snap, room) = match res {
             Ok(Ok(v)) => v,
             Ok(Err((reason, room))) => {
+                self.app.metrics.refused();
                 if let Some(upto) = room {
                     send(sink, &need(upto)).await?;
                 }
@@ -338,6 +343,7 @@ impl Conn {
         };
         match out {
             PushOutcome::Stored { seq } => {
+                self.app.metrics.stored(size);
                 send(sink, &ServerMsg::Ack { notebook, counter, seq }).await?;
                 if let Some(last) = self.subs.get_mut(&notebook) {
                     if seq == *last + 1 {

@@ -1218,7 +1218,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - **Hecho en la app (2026-12-23):** servidores separados. Beta y Estable usan `api.folio.com.es`; la Nightly y las compilaciones de
   desarrollo, `cloud-dev.folio.com.es` (nombre propuesto; falta crearlo), y tampoco dejan escribir a mano la dirección del otro.
   Falta desplegarlos.
-- Órdenes de terminal, métricas internas y prueba de carga en la CI **(nuevo)**.
+- **Hecho (2026-12-23):** órdenes de terminal (`admin stats` y `admin account show|limit|suspend|resume|delete|keep`), métricas internas
+  (`--metrics-listen`, apagadas por defecto y en su propia dirección) y prueba de carga en la CI de Linux (200 equipos, 10 s).
 - Pruebas con datos aleatorios (*fuzzing*) del formato de lotes y sobres **(nuevo)**: es una de las medidas en lugar de la revisión externa.
 - **Hecho (2026-12-23):** aviso claro cuando la app o el servidor son demasiado antiguos: «Actualiza Folio…» o «El servidor es
   demasiado antiguo…», al probar un servidor, al entrar y al sincronizar.
