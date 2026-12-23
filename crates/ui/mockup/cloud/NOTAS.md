@@ -185,3 +185,20 @@ Pantallas 9 a 13, para lo que falta de la C3d. Todo sale de Ajustes › Folio Cl
 - **Espacio:** la barra cambia de color al 80 %; lleno, lo dice la barra de estado y Ajustes. Los cambios se quedan en el equipo.
 - **Primer uso** (`../onboarding/quill.html`): paso «Folio Cloud» después de «En tu equipo», con «Solo en este equipo» elegido. En
   «¿Qué quieres traer?», la primera opción es entrar en Folio Cloud, para quien estrena un segundo equipo.
+
+## Ampliación de la C4: espacio, copias e historial (2026-12-23, sin validar)
+
+Pantallas 15 a 18, hechas a partir de la app real (Ajustes › Copias de seguridad y el panel Historial). Tamaños, días y límites son ejemplos.
+
+- **Qué ocupa (15).** «Ver qué ocupa» sale siempre en Ajustes › Folio Cloud › Cuenta, no solo al 80 %. Reparte el espacio en Páginas, Adjuntos,
+  Audio de reuniones, Historial y Copias, y por libreta. Dentro de cada una: «Liberar» lo que ya no está en ninguna página, quitar el audio
+  de la nube, vaciar el historial de la nube y ver las copias. Lo de los equipos no se toca.
+- **Copias en la nube (16).** En Ajustes › Copias de seguridad, por libreta. Propuesta: una al día si hubo cambios. Cada copia dice hasta cuándo está
+  protegida; mientras, no se puede borrar (ni nadie con la sesión robada). Restaurar crea siempre una libreta nueva.
+- **Plan Gratis (17).** El interruptor sale apagado y lo dice. Sin precios ni botón de compra.
+- **Historial (18).** El panel de siempre. Una versión hecha en otro equipo lleva una nube y el nombre del equipo; lo demás es igual.
+
+Qué hacía la app antigua (`docs/referencia/`, K4): copias cifradas en la nube como un paquete incremental, incluidas en la cuenta gratuita (500 MiB),
+con una lista para importarlas y borrarlas. El plan nuevo (9.2) deja las copias fuera de Gratis: es un cambio, por eso se pregunta.
+
+Preguntas: dónde se guardan las copias; si la beta (plan Gratis, 1 GB) las tiene; cuántas copias y cuántos días de protección.

@@ -417,6 +417,18 @@ button.sitem.warn:hover{color:#e8b98a} button.sitem.err:hover{color:#ec9a8a}
 .os .osa button{min-width:92px;height:32px;border-radius:4px;border:1px solid #c8c8c8;background:#fff;font-size:13px;color:#1b1b1b}
 .os .osa button.p{background:#1b6ac9;border-color:#1b6ac9;color:#fff}
 .os .mock{display:inline-block;margin-bottom:10px}
+
+/* C4: espacio, copias e historial */
+.stack{display:flex;gap:2px;height:8px;border-radius:99px;overflow:hidden;background:var(--border)}
+.stack i{display:block;height:100%;transition:width var(--slow) var(--out)}
+.leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--text-muted)}
+.leg span{display:inline-flex;align-items:center;gap:6px}.leg b{width:8px;height:8px;border-radius:3px}
+.row.tap{cursor:pointer}.row.tap:hover{background:var(--hover,rgba(128,128,128,.08))}
+.hv{display:flex;flex-direction:column;gap:3px;padding:8px;border-radius:8px;margin:0 -8px}
+.hv:hover{background:var(--hover,rgba(128,128,128,.08))}
+.hv .l{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--text-strong)}.hv .l em{font-style:normal;color:var(--text-muted);font-size:12px}
+.hv .s{font-size:12px;color:var(--text-muted);display:flex;gap:5px;align-items:center}
+.hday{font-size:11px;letter-spacing:.04em;color:var(--text-muted);text-transform:uppercase;margin:14px 0 4px}
 </style>
 </head>
 <body>
@@ -462,10 +474,10 @@ button.sitem.warn:hover{color:#e8b98a} button.sitem.err:hover{color:#ec9a8a}
           <svg width="30" height="30" viewBox="0 0 200 200"><path d="M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z" fill="#f4f3ed"/><path d="M118 58 C112 36 130 18 172 12 C172 36 158 54 134 60 Z" fill="#7d9a45"/><ellipse cx="84" cy="114" rx="9" ry="15" fill="#1b1c19" transform="rotate(18 84 114)"/><ellipse cx="118" cy="122" rx="9" ry="15" fill="#1b1c19" transform="rotate(18 118 122)"/></svg>
         </button>
       </div>
-      <aside class="panel"><div class="panel-h">Esquema<button class="ib sm">%%x|14%%</button></div>
+      <aside class="panel"><div class="panel-h"><span id="panelT">Esquema</span><button class="ib sm">%%x|14%%</button></div>
         <div class="panel-b" id="outline">Esta página aún no tiene títulos. Empieza un bloque con # o ## para crear uno.</div></aside>
       <nav class="rail"><span class="rbar"></span>
-        <button class="ib sel" title="Esquema">%%list%%</button><button class="ib" title="Historial">%%history%%</button>
+        <button class="ib sel" title="Esquema" data-act="panel" data-arg="outline">%%list%%</button><button class="ib" title="Historial" data-act="panel" data-arg="history">%%history%%</button>
         <button class="ib" title="Enlaces">%%link%%</button><button class="ib" title="Grafo">%%git-branch%%</button></nav>
     </div>
   </section>
@@ -840,7 +852,7 @@ CLOUD.account = () => {
   return (S.sync === 'full' ? callout('dang', 'cloud-off', `<div><strong>No queda espacio</strong></div><div style="color:var(--text-muted);margin-top:-4px">Nada se pierde: los cambios se quedan en este equipo hasta que haya sitio.</div>`, 1) : '') +
   section('Cuenta', group([
     row(esc(S.email), 'Plan Gratis', btn('Cerrar sesión…', {v: 'out', act: 'signOut'}), {lead: `<span class="avatar">${S.email[0].toUpperCase()}</span>`}),
-    row('Espacio', used, pct >= 80 ? btn('Ver qué ocupa', {v: 'out', act: 'cloudList'}) : '', {below: `<div class="bar"><i style="width:${pct}%;${tone ? 'background:' + tone : ''}"></i></div>`}),
+    row('Espacio', used, btn('Ver qué ocupa', {v: 'out', act: 'space'}), {below: `<div class="bar"><i style="width:${pct}%;${tone ? 'background:' + tone : ''}"></i></div>`}),
   ])) + section('Esta libreta', group([syncRow('cloud')])) +
   section('Libretas', group([row('En Folio Cloud', `${S.cloud.length} libretas en tu cuenta`, btn('Ver…', {v: 'out', act: 'cloudList'}))])) +
   section('Tus datos', group([
@@ -1434,6 +1446,101 @@ $('#reduceChk').onchange = e => setReduce(e.target.checked);
 $('#syncSel').onchange = e => setSync(e.target.value);
 $('#prfSel').onchange = e => { S.prf = e.target.value === '1'; };
 
+
+// ---------- C4: espacio, copias en la nube e historial ----------
+const mb = n => n >= 1000 ? (n / 1024).toFixed(1).replace('.', ',') + ' GB' : (n < 10 ? n.toFixed(1).replace('.', ',') : Math.round(n)) + ' MB';
+const KINDS = [['pages', 'Páginas', 'var(--accent)'], ['files', 'Adjuntos', '#7f9bb5'], ['audio', 'Audio de reuniones', '#b58f7f'], ['hist', 'Historial', '#a79a6a'], ['copies', 'Copias', '#8d84a8']];
+function resetC4() {
+  S.planCopies = true; S.copiesOn = true; S.limit = 10240;
+  S.use = [
+    {id: 'mine', name: 'My notebook', pages: 3, files: 41, audio: 0, hist: 2, copies: 96, unused: 12},
+    {id: 'personal', name: 'Personal', pages: 6, files: 180, audio: 0, hist: 8, copies: 370, unused: 0},
+    {id: 'trabajo', name: 'Trabajo', enc: true, pages: 14, files: 322, audio: 1180, hist: 31, copies: 1610, unused: 88},
+  ];
+  S.copies = [
+    {id: 'k1', d: '23 dic 2026, 09:12', s: 33, lock: '6 ene'}, {id: 'k2', d: '22 dic 2026, 18:40', s: 32, lock: '5 ene'}, {id: 'k3', d: '8 dic 2026, 20:05', s: 31, lock: null}];
+}
+const sumNb = n => KINDS.reduce((a, [k]) => a + n[k], 0);
+const sumKind = k => S.use.reduce((a, n) => a + n[k], 0);
+function stackBar(get, total) { return `<div class="stack">${KINDS.map(([k, , c]) => `<i style="width:${100 * get(k) / total}%;background:${c}"></i>`).join('')}</div>`; }
+function legend(get) { return `<div class="leg">${KINDS.filter(([k]) => get(k) > 0).map(([k, l, c]) => `<span><b style="background:${c}"></b>${l} ${mb(get(k))}</span>`).join('')}</div>`; }
+const spaceSpec = () => {
+  const used = S.use.reduce((a, n) => a + sumNb(n), 0);
+  return {icon: 'cloud', title: 'Espacio', sub: `${mb(used)} de ${mb(S.limit)}`, width: 560,
+    body: stackBar(sumKind, S.limit) + legend(sumKind) + `<div class="grp">${[...S.use].sort((a, b) => sumNb(b) - sumNb(a)).map(n =>
+      `<div data-act="spaceNb" data-arg="${n.id}">${row(esc(n.name) + (n.enc ? `<span style="color:var(--text-faint)">${ic('lock', 12)}</span>` : ''), mb(sumNb(n)), ic('chevron-right', 14), {cls: 'tap', lead: `<span class="tile sm">${ic('book-open')}</span>`})}</div>`).join('')}</div>`,
+    actions: btn('Cerrar', {act: 'closeDlg'})};
+};
+ACT.space = () => openDlg(spaceSpec());
+ACT.spaceBack = () => stepDlg(spaceSpec(), -1);
+const spaceNbSpec = id => {
+  const n = S.use.find(x => x.id === id), get = k => n[k], tot = sumNb(n) || 1;
+  const act = {
+    files: n.unused ? btn(`Liberar ${mb(n.unused)}`, {sm: 1, v: 'out', act: 'freeFiles', arg: id}) : '',
+    audio: btn('Quitar de la nube…', {sm: 1, v: 'out', act: 'freeKind', arg: 'audio:' + id}),
+    hist: btn('Vaciar…', {sm: 1, v: 'out', act: 'freeKind', arg: 'hist:' + id}),
+    copies: btn('Ver…', {sm: 1, v: 'out', act: 'copiesDlg', arg: id})};
+  const sub = {files: n.unused ? `${mb(n.files)} · ${mb(n.unused)} ya no están en ninguna página` : mb(n.files), copies: mb(n.copies), pages: mb(n.pages), audio: mb(n.audio), hist: mb(n.hist)};
+  return {icon: 'book-open', title: esc(n.name), sub: mb(sumNb(n)), width: 560,
+    body: stackBar(get, tot) + `<div class="grp">${KINDS.filter(([k]) => n[k] > 0).map(([k, l]) => row(l, sub[k], act[k] || '')).join('')}</div>`,
+    actions: `${btn('Volver', {act: 'spaceBack'})}${btn('Cerrar', {act: 'closeDlg'})}`};
+};
+ACT.spaceNb = el => stepDlg(spaceNbSpec(el.dataset.arg), 1);
+ACT.freeFiles = el => { const n = S.use.find(x => x.id === el.dataset.arg); n.files -= n.unused; n.unused = 0; stepDlg(spaceNbSpec(n.id), 1); };
+ACT.freeKind = el => {
+  const [k, id] = el.dataset.arg.split(':'), n = S.use.find(x => x.id === id);
+  const t = k === 'audio' ? ['¿Quitar el audio de la nube?', 'Se queda en los equipos que ya lo tienen.', 'Quitar'] : ['¿Vaciar el historial de la nube?', 'El de este equipo se queda.', 'Vaciar'];
+  openDlg({icon: 'trash-2', danger: true, title: t[0], sub: t[1], actions: `${btn('Cancelar', {act: 'closeDlg'})}${btn(t[2], {v: 'dan', id: 'fkGo'})}`,
+    mount(c) { c.querySelector('#fkGo').onclick = () => { closeDlg(); n[k] = 0; stepDlg(spaceNbSpec(id), 1); }; }});
+};
+const copyRow = c => row(c.d, `${mb(c.s)} · ${c.lock ? `Protegida hasta el ${c.lock}` : 'Se borra al llegar otra'}`,
+  btn('Restaurar…', {sm: 1, v: 'out', act: 'restoreCloud', arg: c.id}) + (c.lock ? '' : btn('Borrar', {sm: 1, act: 'rmCopy', arg: c.id})), {id: 'cp-' + c.id, lead: `<span class="tile sm">${ic('cloud')}</span>`});
+ACT.copiesDlg = el => { const n = S.use.find(x => x.id === (el.dataset.arg || 'mine')) || S.use[0];
+  openDlg({icon: 'cloud', title: `Copias de «${esc(n.name)}»`, sub: 'En Folio Cloud', width: 560, body: `<div class="grp">${S.copies.map(copyRow).join('')}</div>`, actions: btn('Cerrar', {act: 'closeDlg'})}); };
+ACT.rmCopy = el => { const r = el.closest('.row'), id = el.dataset.arg; r.classList.add('collapse'); setTimeout(() => { S.copies = S.copies.filter(c => c.id !== id); r.remove(); }, S.reduce ? 0 : 250); };
+ACT.restoreCloud = el => {
+  const c = S.copies.find(x => x.id === el.dataset.arg);
+  openDlg({icon: 'cloud', title: '¿Restaurar esta copia?', sub: 'Se creará una libreta nueva; no se sobrescribe ninguna.',
+    body: `<div class="grp">${row('Copia del', c.d)}${row('Tamaño', mb(c.s))}</div>`,
+    actions: `${btn('Cancelar', {act: 'closeDlg'})}${btn('Restaurar como libreta nueva', {v: 'pri', id: 'rcGo'})}`,
+    mount(card, d) { card.querySelector('#rcGo').onclick = () => {
+      stepDlg({icon: 'cloud', title: 'Bajando la copia…', sub: 'Luego se comprueba cada archivo.', body: '<div class="bar"><i id="rcBar" style="width:0"></i></div>', actions: btn('Cancelar', {act: 'closeDlg'})}, 1);
+      let v = 0; d.timer = setInterval(() => { v = Math.min(100, v + 9); const b = $('#rcBar'); if (b) b.style.width = v + '%';
+        if (v >= 100) { clearInterval(d.timer); stepDlg({icon: 'circle-check', title: 'Libreta restaurada', sub: `«My notebook (restaurada ${c.d})» ya está entre tus libretas.`, actions: `${btn('Cerrar', {act: 'closeDlg'})}${btn('Abrir', {v: 'pri', act: 'closeDlg'})}`}, 1); } }, 120); }; }});
+};
+ACT.copyNow = el => { el.disabled = true; const d = $('#cloudLast'); let v = 0; const t = setInterval(() => { v += 10; d.textContent = `Subiendo… ${v} %`; if (v >= 100) { clearInterval(t);
+  S.copies.unshift({id: 'n' + Date.now(), d: '23 dic 2026, 14:20', s: 33, lock: '6 ene'}); renderPaneKeep(); } }, 130); };
+function renderPaneKeep() { const y = $('#setScroll')?.scrollTop || 0; renderPane(); const c = $('#setScroll'); if (c) c.scrollTop = y; }
+SW.copies = v => { S.copiesOn = v; setTimeout(renderPaneKeep, S.reduce ? 0 : 160); };
+PANES.backups = () => {
+  afterPane = () => {};
+  const cloud = !S.planCopies ? [row('Subir copias a Folio Cloud', 'No está en el plan Gratis.', sw('copies', false, true), {badge: chipNb()})]
+    : [row('Subir copias a Folio Cloud', 'Una al día, si hubo cambios.', sw('copies', S.copiesOn), {badge: chipNb()}),
+       ...(S.copiesOn ? [row('Subir una ahora', `<span id="cloudLast">Última: ${S.copies[0].d}</span>`, btn('Subir ahora', {v: 'out', act: 'copyNow', icon: 'cloud'}))] : [])];
+  return section('Copias de seguridad', '', 'Una copia es un solo archivo .foliobackup con toda «My notebook»: páginas, historial y adjuntos. Si la libreta está cifrada, la copia también lo está.') +
+    section('Copias automáticas', group([
+      row('Hacer copias automáticas', 'Nunca durante una reunión: se espera a que termine.', sw('bk', true)),
+      row('Frecuencia', 'Se hace una copia cada día si hubo cambios, y también al cerrar o bloquear la libreta. Entre 5 minutos y 30 días.', seg('bkEvery', ['minutos', 'horas', 'días'], 2)),
+      row('Copias que se guardan', 'Se guardan las últimas 10 de esta libreta; la más antigua se borra solo después de comprobar la nueva.', ''),
+      row('Carpeta', 'Documentos/Folio', btn('Cambiar…', {sm: 1, v: 'out'}) + btn('Abrir carpeta', {sm: 1}))])) +
+    section('En Folio Cloud', group(cloud)) +
+    (S.planCopies && S.copies.length ? section('Copias en Folio Cloud', group(S.copies.map(copyRow))) : '') +
+    section('Copias de esta libreta', group([row('23 dic 2026, 09:12', '33 MB · My notebook 2026-12-23 09-12-04.foliobackup', btn('Restaurar…', {sm: 1, v: 'out'})),
+      row('Restaurar desde un archivo', 'Cualquier copia .foliobackup, de esta u otra libreta. Siempre se crea una libreta nueva; no se sobrescribe nada.', btn('Restaurar desde un archivo…', {sm: 1, v: 'out'}))]));
+};
+// Historial: el panel de siempre; lo nuevo es la línea del equipo y la nube.
+const HV = [['Hoy', [['13:53', 'manual', 'Antes de la revisión', '+2 −1', null], ['11:20', 'automática', '', '+5 −0', 'MacBook Air']]], ['Ayer', [['19:04', 'automática', '', '+1 −3', 'MacBook Air'], ['10:31', 'antes de un cambio de Quill', '', '+0 −4', null]]]];
+const OUT0 = $('#outline').innerHTML;
+function showPanel(k) {
+  document.querySelectorAll('.rail .ib').forEach(b => b.classList.toggle('sel', b.dataset.arg === k));
+  $('.rail .rbar').style.transform = k === 'history' ? 'translateY(32px)' : '';
+  $('#panelT').textContent = k === 'history' ? 'Historial' : 'Esquema';
+  $('#outline').innerHTML = k !== 'history' ? OUT0 : `<div class="fadein">${btn('Guardar versión ahora', {v: 'pri', sm: 1, icon: 'history'})}${HV.map(([d, vs]) => `<div class="hday">${d}</div>` + vs.map(([h, r, l, c, dev]) =>
+    `<div class="hv"><div class="l">${h} <em>${r}</em></div>${l ? `<div style="font-size:13px;color:var(--text-strong)">${l}</div>` : ''}<div class="s">${dev ? ic('cloud', 12) + esc(dev) + ' · ' : ''}${c}</div></div>`).join('')).join('')}</div>`;
+}
+ACT.panel = el => showPanel(el.dataset.arg);
+resetC4();
+
 // ---------- pantallas de la maqueta ----------
 const SCREENS = [
   ['Sin cuenta', () => { S.signedIn = false; openSettings('cloud'); }],
@@ -1450,9 +1557,13 @@ const SCREENS = [
   ['Borrar cuenta', () => { S.signedIn = true; openSettings('cloud', 'account'); ACT.deleteAccount(); }],
   ['Sin espacio', () => { S.signedIn = true; S.nbSync[S.current] = true; setSync('full'); openSettings('cloud', 'account'); }],
   ['Compartir', () => { S.signedIn = true; ACT.share(); }],
+  ['Qué ocupa', () => { S.signedIn = true; openSettings('cloud', 'account'); ACT.space(); }],
+  ['Copias en la nube', () => { S.signedIn = true; openSettings('backups'); setTimeout(() => { const c = $('#setScroll'); c.scrollTop = 420; }, 60); }],
+  ['Copias, plan Gratis', () => { S.signedIn = true; S.planCopies = false; openSettings('backups'); setTimeout(() => { const c = $('#setScroll'); c.scrollTop = 420; }, 60); }],
+  ['Historial', () => { S.signedIn = true; S.nbSync[S.current] = true; S.page = 'launch'; renderChrome(); showPanel('history'); }],
 ];
 function resetView(i) {
-  resetAccount(); S.deleting = false; S.lastExport = false; S.email = ACCOUNT; if (['full', 'near'].includes(S.sync)) { S.sync = 'synced'; $('#syncSel').value = 'synced'; } S.notebooks = S.notebooks.filter(n => n.id === 'mine'); S.current = 'mine';
+  resetAccount(); resetC4(); showPanel('outline'); S.deleting = false; S.lastExport = false; S.email = ACCOUNT; if (['full', 'near'].includes(S.sync)) { S.sync = 'synced'; $('#syncSel').value = 'synced'; } S.notebooks = S.notebooks.filter(n => n.id === 'mine'); S.current = 'mine';
   closeMenus(true); while (stack.length) { const d = stack.pop(); clearInterval(d.timer); clearTimeout(d.timeout); d.layer.remove(); }
   if (setEl) { setEl.remove(); setEl = null; }
   document.querySelectorAll('#win .toasts').forEach(t => t.remove());
