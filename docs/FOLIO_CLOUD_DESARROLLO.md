@@ -490,3 +490,15 @@ Lo que queda de la C3d y qué va en cada fase: `docs/PLAN_FOLIO_CLOUD.md`, 10.1.
 
 En Linux no hay `x.ps1`: se usa `cargo` directamente, con `CARGO_PROFILE_DEV_DEBUG=line-tables-only` y las dependencias de sistema de
 `.github/workflows/ci.yml`. Con poco disco, compilar por paquetes (`-p`) y sin `folio-meeting-worker`.
+
+## El servidor propio
+
+```sh
+cargo run -p folio-cloud -- home --data-dir <carpeta> --backup-dir <otra> --listen 127.0.0.1:8787 --admin-listen 127.0.0.1:8788
+```
+
+El panel, en `http://127.0.0.1:8788`. Pruebas: `cargo test -p folio-cloud --test home` y, con la imagen hecha, `tools/ci/cloud-own.sh`.
+
+**El certificado, sin internet:** con [Pebble](https://github.com/letsencrypt/pebble) (`-dnsserver` a su `pebble-challtestsrv` con todo a `127.0.0.1`),
+Folio en el puerto 5001 (`--listen 127.0.0.1:5001`) y `--acme-directory`. Pebble usa un certificado que Folio no acepta: delante, un proxy
+HTTP que mande `X-Forwarded-Proto: http`, y en su `wfe/wfe.go` cambiar `Scheme: "https"` por `"http"` en la comprobación del JWS.

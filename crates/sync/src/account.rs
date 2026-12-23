@@ -81,6 +81,9 @@ pub enum AccountError {
     NoSpace { used: u64, quota: u64 },
     /// Something answered at that address, but not a Folio Cloud server this version can talk to.
     NotFolioCloud,
+    /// It has not the fingerprint of the address, or it has no certificate anybody vouches for and the address
+    /// brings no fingerprint.
+    Unproven,
     /// The server speaks a newer protocol: this Folio has to be updated.
     AppTooOld,
     /// The server speaks an older one: whoever keeps it has to update it.
@@ -137,6 +140,7 @@ impl std::fmt::Display for AccountError {
             AccountError::NeedsNotebookPassword => "this notebook has its own password",
             AccountError::OpensAnotherWay => "the notebook's password was put or taken away on another device",
             AccountError::NoSpace { .. } => "the account's space is full",
+            AccountError::Unproven => "the server cannot prove who it is",
             AccountError::NotFolioCloud => "that is not a Folio Cloud server",
             AccountError::AppTooOld => "this version is too old for the server",
             AccountError::ServerTooOld => "the server is too old for this version",

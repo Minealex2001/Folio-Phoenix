@@ -63,19 +63,23 @@ pub struct CloudNotebook {
 /// Ask a server who it is (Ajustes › Folio Cloud › Servidor › «Probar»). [`Unreachable`]: nobody answers;
 /// [`AccountError::NotFolioCloud`]: something else does.
 pub async fn probe_server(base: &str) -> Result<ServerInfo> {
-    let base = base.trim().trim_end_matches('/').to_string();
+    let (base, print) = crate::pinned::split(base.trim());
+    let base = base.to_string();
     if !(base.starts_with("http://") || base.starts_with("https://")) {
         bail!(AccountError::NotFolioCloud);
     }
     let (status, body) = tokio::task::spawn_blocking(move || -> Result<(u16, Vec<u8>)> {
-        let agent = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .proxy(None)
             .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")))
             .timeout_global(Some(Duration::from_secs(6)))
-            .build()
-            .new_agent();
-        let r = agent.get(&format!("{base}/status")).call().map_err(|e| Unreachable(format!("GET /status: {e}")))?;
+            .build();
+        let agent = crate::pinned::agent(config, print.as_deref(), crate::transport::provider());
+        let r = agent.get(&format!("{base}/status")).call().map_err(|e| match crate::pinned::unproven(&e) {
+            true => anyhow::Error::from(AccountError::Unproven),
+            false => Unreachable(format!("GET /status: {e}")).into(),
+        })?;
         let status = r.status().as_u16();
         // More than this is not a status (and what it is does not matter).
         Ok((status, r.into_body().into_with_config().limit(64 * 1024).read_to_vec().unwrap_or_default()))

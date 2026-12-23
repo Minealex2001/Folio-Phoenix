@@ -50,7 +50,8 @@ pub enum Mail {
     AddressChanged,
     /// Someone asked for a code for an address that has no account and no invitation.
     NotInvited,
-    Invite { server: String },
+    /// `own`: a server of somebody's own, which Folio is told about; `days` it lasts.
+    Invite { server: String, days: i64, own: bool },
     /// A device came in for the first time (its name is looked up when it is written).
     NewDevice { device: folio_cloud_proto::Uuid },
     NewPasskey { label: String },
@@ -144,12 +145,14 @@ impl Mail {
                     "Someone asked to join Folio Cloud with this address. For now it is by invitation only: ask whoever runs the server. If it was not you, do nothing.\n",
                 ),
             ),
-            Mail::Invite { server } => (
+            Mail::Invite { server, days, own } => (
                 t("Te han invitado a Folio Cloud", "You're invited to Folio Cloud"),
                 if es {
-                    format!("Ya puedes sincronizar tus libretas. En Folio, abre Ajustes › Folio Cloud y entra con este correo.\nServidor: {server}\nLa invitación caduca en 14 días.\n")
+                    let how = if *own { "elige «Propio» en Servidor, pega la dirección y entra con este correo" } else { "entra con este correo" };
+                    format!("Ya puedes sincronizar tus libretas. En Folio, abre Ajustes › Folio Cloud, {how}.\nServidor: {server}\nLa invitación caduca en {days} días.\n")
                 } else {
-                    format!("You can now sync your notebooks. In Folio, open Settings › Folio Cloud and sign in with this address.\nServer: {server}\nThe invitation expires in 14 days.\n")
+                    let how = if *own { "choose “Your own” in Server, paste the address and sign in with this email" } else { "sign in with this email" };
+                    format!("You can now sync your notebooks. In Folio, open Settings › Folio Cloud, {how}.\nServer: {server}\nThe invitation expires in {days} days.\n")
                 },
             ),
             Mail::NewDevice { .. } => (
@@ -184,10 +187,12 @@ impl Mail {
                 let line = |p: &String| match p.as_str() {
                     "disk" => t("El disco está casi lleno.", "The disk is almost full."),
                     "backup" => t("La copia del servidor ha fallado o lleva días sin hacerse.", "The server's backup failed, or has not run for days."),
+                    "version" => t("Hay una versión nueva de Folio Cloud.", "There is a new version of Folio Cloud."),
+                    "login" => t("Alguien ha fallado varias veces la contraseña del panel.", "Someone got the panel's password wrong several times."),
                     _ => t("Hay algo que mirar.", "Something needs a look."),
                 };
                 let all = problems.iter().map(line).collect::<Vec<_>>().join("\n");
-                (t("Folio Cloud: hay algo que mirar", "Folio Cloud: something needs a look"), format!("{all}\n\nPanel: {panel}\n"))
+                (t("Folio Cloud: hay algo que mirar", "Folio Cloud: something needs a look"), if panel.is_empty() { format!("{all}\n") } else { format!("{all}\n\nPanel: {panel}\n") })
             }
         }
     }
@@ -264,6 +269,8 @@ pub struct SmtpConfig {
     pub user: Option<String>,
     /// A file holding the SMTP password (never on the command line).
     pub password_file: Option<std::path::PathBuf>,
+    /// The password itself, from the settings of a server of one's own. It comes before the file.
+    pub password: Option<String>,
     pub from: String,
 }
 
@@ -276,8 +283,13 @@ impl SmtpMailer {
     pub fn new(cfg: &SmtpConfig) -> Result<SmtpMailer> {
         let mut b = lettre::SmtpTransport::starttls_relay(&cfg.host).context("SMTP relay")?.port(cfg.port);
         if let Some(user) = &cfg.user {
-            let file = cfg.password_file.as_ref().context("--smtp-user needs --smtp-password-file")?;
-            let pw = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+            let pw = match &cfg.password {
+                Some(p) => p.clone(),
+                None => {
+                    let file = cfg.password_file.as_ref().context("--smtp-user needs --smtp-password-file")?;
+                    std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?
+                }
+            };
             b = b.credentials(lettre::transport::smtp::authentication::Credentials::new(user.clone(), pw.trim_end().to_string()));
         }
         Ok(SmtpMailer { transport: b.build(), from: cfg.from.parse().context("--mail-from is not an address")? })
@@ -366,7 +378,8 @@ mod tests {
             Mail::ChangeCode { code: code() },
             Mail::AddressChanged,
             Mail::NotInvited,
-            Mail::Invite { server: "https://api.example.test".into() },
+            Mail::Invite { server: "https://api.example.test".into(), days: 14, own: false },
+            Mail::Invite { server: "192.168.1.20:8787".into(), days: 7, own: true },
             Mail::NewDevice { device: folio_cloud_proto::Uuid::nil() },
             Mail::NewPasskey { label: "Portátil".into() },
             Mail::NewPassword,

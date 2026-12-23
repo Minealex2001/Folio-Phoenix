@@ -33,6 +33,7 @@ pub mod admin;
 pub mod blob;
 pub mod db;
 mod desktop;
+pub mod home;
 mod http;
 pub use http::{Access, ROUTES};
 mod hub;
@@ -118,6 +119,10 @@ pub struct Config {
     /// Where the server's backups go, one every night at this hour (UTC). `None`: none are made.
     pub backup_dir: Option<PathBuf>,
     pub backup_hour: u32,
+    /// A server of one's own: its settings rule over these options ([`home`]).
+    pub home: bool,
+    /// Where its certificate is asked for (`None`: Let's Encrypt).
+    pub acme_directory: Option<String>,
 }
 
 impl Config {
@@ -153,6 +158,8 @@ impl Config {
             trusted_proxies: Default::default(),
             backup_dir: None,
             backup_hour: 3,
+            home: false,
+            acme_directory: None,
         }
     }
 
@@ -196,29 +203,47 @@ pub struct App {
     pub(crate) inviting: Mutex<()>,
     /// The panel's address, once it is up (for the mails to the administrators).
     pub(crate) admin_url: Mutex<Option<String>>,
+    /// `None`: Folio's own server.
+    pub(crate) home: Option<Arc<home::Home>>,
 }
 
 impl App {
-    pub fn new(cfg: Config) -> Result<Arc<App>> {
+    pub fn new(mut cfg: Config) -> Result<Arc<App>> {
+        let own = cfg.home.then(|| home::start::configure(&mut cfg)).transpose()?;
         std::fs::create_dir_all(&cfg.data_dir).with_context(|| format!("creating {}", cfg.data_dir.display()))?;
-        let db = Db::open(&cfg.data_dir.join("folio-cloud.db"))?;
+        let mut db = Db::open(&cfg.data_dir.join("folio-cloud.db"))?;
+        db.policy = own.as_ref().map(Into::into).unwrap_or_default();
         let blobs = Arc::new(blob::DiskBlobStore::new(cfg.data_dir.join("blobs"))?);
         // Files left by a deletion that did not finish.
         for nb in db.deleted_notebooks()? {
             delete_files(&*blobs, nb)?;
         }
         let setup = setup_key::SetupKey::load_or_create(&cfg.setup_key.clone().unwrap_or_else(|| cfg.data_dir.join("server-setup.key")))?;
+        let codes: Arc<home::PanelMailer> = Default::default();
         let mailer: Arc<dyn mail::Mailer> = match (&cfg.smtp, cfg.dev) {
+            (None, _) if own.is_some() => codes.clone(),
             (Some(s), _) => Arc::new(mail::SmtpMailer::new(s)?),
             (None, true) => Arc::new(mail::DevMailer::default()),
             (None, false) => anyhow::bail!("no way to send sign-in codes: give --smtp-host and --mail-from (or --dev for development)"),
         };
         let passkeys = cfg.public_url.as_deref().map(|u| passkey::Passkeys::new(u, cfg.rp_id.as_deref())).transpose()?;
-        if passkeys.is_none() {
+        if passkeys.is_none() && own.is_none() {
             folio_log::warn("cloud: no --public-url: passkeys are off", &[]);
         }
         let copies = cfg.backup_dir.clone().map(|d| admin::backup::Backups::new(d).context("--backup-dir")).transpose()?.map(admin::health::Copies::new);
+        let home = own
+            .map(|s| -> Result<_> {
+                let certs = home::tls::Certs::new(&setup, cfg.data_dir.join("tls"))?;
+                if let Err(e) = if s.domain.is_empty() { Ok(()) } else { certs.load(&s.domain) } {
+                    folio_log::error("home: the certificate kept cannot be used", &[("error", folio_log::err(&e))]);
+                }
+                let tag = home::key_tag(&setup);
+                db.set_setting("home_key", &tag)?;
+                Ok(Arc::new(home::Home::new(s, certs, codes, tag)))
+            })
+            .transpose()?;
         Ok(Arc::new(App {
+            home,
             cfg,
             copies,
             inviting: Mutex::new(()),
@@ -478,6 +503,7 @@ fn every_so_often(app: &App) {
     step("accounts", admin::people::purge(app));
     admin::people::send_invites_now(app);
     step("backup", admin::health::backup_due(app).and_then(|due| if due { admin::health::make_backup(app, "server").map(drop) } else { Ok(()) }));
+    step("own server", home::every_so_often(app));
     step("notices", admin::health::alert(app));
 }
 
@@ -510,10 +536,22 @@ pub fn health(addr: SocketAddr) -> Result<()> {
     Ok(())
 }
 
-/// Bind and serve until asked to stop. Prints `listening on <address>` on stdout once ready.
-pub async fn serve(mut cfg: Config) -> Result<()> {
+/// Why [`serve`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    Asked,
+    /// A server of one's own with other settings: it is to be served again, on another runtime, so that nothing
+    /// of the last one stays.
+    Again,
+}
+
+/// Bind and serve until asked to stop. Prints `listening on <address>` on stdout once ready. `cfg` keeps the
+/// ports it got.
+pub async fn serve(kept: &mut Config) -> Result<End> {
+    let mut cfg = kept.clone();
     let listener = tokio::net::TcpListener::bind(cfg.listen).await.with_context(|| format!("binding {}", cfg.listen))?;
     let addr = listener.local_addr()?;
+    (kept.listen, cfg.listen) = (addr, addr);
     if cfg.dev && cfg.public_url.is_none() {
         // Browsers allow WebAuthn over plain http only on localhost, and not on an IP address.
         cfg.public_url = Some(format!("http://localhost:{}", addr.port()));
@@ -522,6 +560,7 @@ pub async fn serve(mut cfg: Config) -> Result<()> {
         None => None,
         Some(at) => {
             let l = tokio::net::TcpListener::bind(at).await.with_context(|| format!("binding {at} for the administration panel (--admin-listen)"))?;
+            kept.admin_listen = Some(l.local_addr()?);
             let url = cfg.admin_url.clone().unwrap_or_else(|| format!("http://localhost:{}", l.local_addr().map_or(at.port(), |a| a.port())));
             Some((l, url))
         }
@@ -562,10 +601,29 @@ pub async fn serve(mut cfg: Config) -> Result<()> {
             }
         });
     }
+    let own = app.home.clone();
+    if own.is_some() {
+        tokio::spawn(home::renew(app.clone()));
+    }
     let router = http::router(app).layer(axum::middleware::from_fn_with_state(trusted, proxy::caller));
+    if let Some(h) = own {
+        let certs = (h.settings().way != home::settings::Way::Proxy).then(|| h.certs.clone());
+        // The caller as the rest expects it.
+        let router = router.layer(axum::middleware::map_request(|mut r: axum::extract::Request| async move {
+            if let Some(axum::extract::ConnectInfo(home::tls::Peer(p))) = r.extensions().get().copied() {
+                r.extensions_mut().insert(axum::extract::ConnectInfo(p));
+            }
+            r
+        }));
+        let s = axum::serve(home::tls::Ready::new(listener, certs)?, router.into_make_service_with_connect_info::<home::tls::Peer>()).with_graceful_shutdown(asked_to_stop());
+        return tokio::select! {
+            r = std::future::IntoFuture::into_future(s) => { r?; folio_log::info("cloud: stopped", &[]); Ok(End::Asked) }
+            () = h.again.notified() => { folio_log::info("home: starting again with other settings", &[]); Ok(End::Again) }
+        };
+    }
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(asked_to_stop())
         .await?;
     folio_log::info("cloud: stopped", &[]);
-    Ok(())
+    Ok(End::Asked)
 }

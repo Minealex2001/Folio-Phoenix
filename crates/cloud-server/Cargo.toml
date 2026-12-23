@@ -42,14 +42,22 @@ lettre = { version = "0.11.26", default-features = false, features = ["builder",
 # copyleft; used unmodified). https://docs.rs/webauthn-rs/0.6.3
 webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
 # The `id_token` of the website's sign-in (ES256); already in the tree through webauthn-rs. MIT OR Apache-2.0.
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc", "pkcs8"] }
+# The server of one's own (`home`): its TLS (no proxy in front), its certificate, Let's Encrypt's, the panel's
+# password, and asking outside (its new versions, notices by ntfy or a webhook, Let's Encrypt itself). tokio-rustls,
+# rcgen, argon2 and ureq are in the tree already. MIT OR Apache-2.0; instant-acme, Apache-2.0.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+instant-acme = { version = "0.8.6", default-features = false, features = ["ring", "rcgen"] }
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 # Resident memory for GET /status (load test, admin). MIT OR Apache-2.0.
 memory-stats = "1"
 
 # How much room the disk has (the panel, `admin/disk.rs`); both already in the tree.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process", "thread"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
@@ -61,7 +69,6 @@ folio-store = { path = "../store" }
 folio-secrets = { path = "../secrets" }
 folio-core.workspace = true
 tempfile = "3"
-ureq = { version = "3", default-features = false }
 # A passkey authenticator in software, to run the whole WebAuthn exchange without the system's dialogs
 # (1Password; MIT OR Apache-2.0). Only for tests.
 passkey-client = "0.6.1"

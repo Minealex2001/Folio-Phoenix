@@ -6,20 +6,21 @@
 //! this machine does not), that a change comes from this page, and what [`ROUTES`] asks for the route. One that
 //! is not in the table is refused.
 
-mod auth;
+pub(crate) mod auth;
 pub mod backup;
 pub mod cli;
 pub(crate) mod db;
-mod disk;
+pub(crate) mod disk;
 pub(crate) mod health;
 pub(crate) mod people;
 mod plans;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, FromRequest, MatchedPath, Path, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, MatchedPath, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -29,6 +30,7 @@ use serde_json::json;
 use webauthn_rs::prelude::Url;
 
 use crate::App;
+use crate::home::routes as own;
 use crate::passkey::Passkeys;
 use db::AdminWho;
 
@@ -135,7 +137,7 @@ pub enum Access {
     /// No session: the page itself, and coming in.
     Open,
     SignedIn,
-    /// A session that has just used its passkey again, for this one action.
+    /// A session that has just used its passkey (or, on a server of one's own, its password) again, for this one action.
     Confirmed,
 }
 
@@ -189,6 +191,25 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/api/mail/test", SignedIn),
         ("POST", "/api/errors/{kind}/seen", SignedIn),
         ("GET", "/api/log", SignedIn),
+        // A server of one's own (`home`). The first three, only while it has no password.
+        ("POST", "/api/own/password", Open),
+        ("GET", "/api/own/restorable", Open),
+        ("POST", "/api/own/restore", Open),
+        ("POST", "/api/own/login", Open),
+        ("POST", "/api/own/confirm", SignedIn),
+        ("POST", "/api/own/change-password", SignedIn),
+        ("DELETE", "/api/own/sessions", SignedIn),
+        ("GET", "/api/own", SignedIn),
+        // It asks for the password itself when something would be deleted.
+        ("PUT", "/api/own", SignedIn),
+        ("POST", "/api/own/finish", SignedIn),
+        ("POST", "/api/own/check-address", SignedIn),
+        ("POST", "/api/own/mail-test", SignedIn),
+        ("POST", "/api/own/version", SignedIn),
+        // It asks for the password itself once the wizard is over.
+        ("GET", "/api/own/key", SignedIn),
+        ("GET", "/api/own/diagnostics", SignedIn),
+        ("GET", "/api/own/codes", SignedIn),
     ]
 };
 
@@ -234,9 +255,30 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .route("/api/mail/test", post(health::mail_test))
         .route("/api/errors/{kind}/seen", post(health::error_seen))
         .route("/api/log", get(health::log))
+        .route("/api/own", get(own::get).put(own::put))
+        .route("/api/own/password", post(own::password))
+        .route("/api/own/restorable", get(own::restorable))
+        .route("/api/own/restore", post(own::restore))
+        .route("/api/own/login", post(own::login))
+        .route("/api/own/confirm", post(own::confirm))
+        .route("/api/own/change-password", post(own::change_password))
+        .route("/api/own/sessions", delete(own::end_sessions))
+        .route("/api/own/finish", post(own::finish))
+        .route("/api/own/check-address", post(own::check_address))
+        .route("/api/own/mail-test", post(own::mail_test))
+        .route("/api/own/version", post(own::version))
+        .route("/api/own/key", get(own::key))
+        .route("/api/own/diagnostics", get(own::diagnostics))
+        .route("/api/own/codes", get(own::codes))
         .layer(middleware::from_fn_with_state(a.clone(), guard))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .with_state(a)
+}
+
+/// What only one of the editions has: coming in with a passkey, plans and open registration are Folio's.
+fn in_edition(path: &str, home: bool) -> bool {
+    const FOLIO: &[&str] = &["/api/first/", "/api/login/", "/api/confirm/", "/api/passkeys", "/api/plans", "/api/registration", "/api/accounts/{id}/plan", "/api/backups/keep", "/api/mail/test"];
+    if path.starts_with("/api/own") { home } else { !home || !FOLIO.iter().any(|f| path.starts_with(f)) }
 }
 
 fn access(method: &str, path: &str) -> Option<Access> {
@@ -253,6 +295,15 @@ async fn guard(State(a): State<Arc<Admin>>, mut req: Request, next: Next) -> Res
 
 async fn check(a: &Arc<Admin>, req: &mut Request) -> Result<(), AdminErr> {
     let Some(access) = may_come(a, req)? else { return Ok(()) };
+    // The page itself comes out, to say why.
+    let page = !req.uri().path().starts_with("/api/") || req.uri().path() == "/api/state";
+    if a.app.home.is_some() && !page && !a.app.db(|db| db.has_password()).await? {
+        // Whoever comes first sets the password: only from home.
+        let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+        if !peer.is_some_and(own::from_home) {
+            return Err(AdminErr::new(StatusCode::FORBIDDEN, "home_only", "open it from the network the server is in"));
+        }
+    }
     if access == Access::Open {
         return Ok(());
     }
@@ -270,15 +321,25 @@ async fn check(a: &Arc<Admin>, req: &mut Request) -> Result<(), AdminErr> {
 /// Where the request comes from, and what its route needs (`None`: there is no such route, the 404 says it).
 fn may_come(a: &Admin, req: &Request) -> Result<Option<Access>, AdminErr> {
     let head = |n: header::HeaderName| req.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or_default();
-    if head(header::HOST) != a.host {
+    let host = head(header::HOST);
+    let ours = match &a.app.home {
+        Some(h) => own::may_open(host, &h.settings().domain),
+        None => host == a.host,
+    };
+    if !ours {
         return Err(AdminErr::new(StatusCode::FORBIDDEN, "origin", &format!("open the panel at {}", a.pk.origin)));
     }
     let Some(path) = req.extensions().get::<MatchedPath>() else { return Ok(None) };
+    if !in_edition(path.as_str(), a.app.home.is_some()) {
+        return Err(AdminErr::gone());
+    }
     let access = access(req.method().as_str(), path.as_str()).ok_or_else(|| AdminErr::new(StatusCode::METHOD_NOT_ALLOWED, "bad", "no such route"))?;
     if !matches!(*req.method(), Method::GET | Method::HEAD) {
         // Browsers put `Origin` on every one of these.
         let json = *req.method() == Method::DELETE || head(header::CONTENT_TYPE).split(';').next().is_some_and(|t| t.trim() == "application/json");
-        if head(header::ORIGIN) != a.pk.origin || !json {
+        let origin = head(header::ORIGIN);
+        let same = if a.app.home.is_some() { origin.split_once("://").is_some_and(|(s, h)| matches!(s, "http" | "https") && h == host) } else { origin == a.pk.origin };
+        if !same || !json {
             return Err(AdminErr::new(StatusCode::FORBIDDEN, "origin", "not from this page"));
         }
     }
@@ -317,8 +378,13 @@ const CSP: &str =
 
 async fn state(State(a): State<Arc<Admin>>, headers: HeaderMap) -> Res {
     let who = session(&a, &headers).await?;
+    if let Some(h) = &a.app.home {
+        let s = h.settings();
+        let password = a.app.db(|db| db.has_password()).await?;
+        return Ok(Json(json!({ "edition": "own", "signed_in": who.is_some(), "email": null, "host": s.name, "has_admin": password, "password": password, "ready": password && s.ready })).into_response());
+    }
     let has = a.app.db(|db| db.has_admin()).await?;
-    Ok(Json(json!({ "signed_in": who.is_some(), "email": who.map(|w| w.email), "host": public_host(&a.app), "has_admin": has })).into_response())
+    Ok(Json(json!({ "edition": "folio", "signed_in": who.is_some(), "email": who.map(|w| w.email), "host": public_host(&a.app), "has_admin": has })).into_response())
 }
 
 /// The server's public name, for the page's header.
@@ -344,6 +410,7 @@ async fn file(Path(name): Path<String>) -> Response {
     found(match name.as_str() {
         "admin.css" => Some((CSS, include_bytes!("../web/admin/admin.css"))),
         "admin.js" => Some((JS, include_bytes!("../web/admin/admin.js"))),
+        "own.js" => Some((JS, include_bytes!("../web/admin/own.js"))),
         "es.js" => Some((JS, include_bytes!("../web/admin/es.js"))),
         "en.js" => Some((JS, include_bytes!("../web/admin/en.js"))),
         _ => None,
@@ -393,6 +460,6 @@ mod tests {
         }
         assert_eq!(n, ROUTES.len(), "a route of the table is not in the router");
         // What needs no session is the page and coming in, nothing else.
-        assert!(ROUTES.iter().all(|(_, p, a)| *a != Access::Open || !p.starts_with("/api/") || ["/api/state", "/api/first/", "/api/login/"].iter().any(|s| p.starts_with(s))));
+        assert!(ROUTES.iter().all(|(_, p, a)| *a != Access::Open || !p.starts_with("/api/") || ["/api/state", "/api/first/", "/api/login/", "/api/own/password", "/api/own/restor", "/api/own/login"].iter().any(|s| p.starts_with(s))));
     }
 }

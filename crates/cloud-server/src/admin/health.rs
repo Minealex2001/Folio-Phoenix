@@ -62,13 +62,18 @@ fn health(app: &App) -> anyhow::Result<Health> {
     let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
     let backup_failed = db.setting("backup_failed")?.is_some_and(|v| v == "1");
     let mail = db.mail_state()?;
+    let used = db.all_used()?;
     drop(db);
-    let old = copies.first().is_some_and(|c| now_ms() - c.at_ms > BACKUP_OLD_MS);
+    let own = app.home.as_ref().map(|h| h.settings());
+    let backups_on = own.as_ref().is_none_or(|s| s.backup.on);
+    let old = copies.first().is_some_and(|c| now_ms() - c.at_ms > own.as_ref().map_or(BACKUP_OLD_MS, crate::home::backup_old_ms));
     let mut problems = Vec::new();
-    if disk.total > 0 && (disk.total - disk.free) as f64 >= disk.total as f64 * 0.9 {
+    // On a server of one's own, also what its owner let Folio take.
+    let near = own.as_ref().and_then(|s| Some(used as f64 >= s.space_max? as f64 * f64::from(s.warn_at) / 100.)).unwrap_or(false);
+    if near || (disk.total > 0 && (disk.total - disk.free) as f64 >= disk.total as f64 * 0.9) {
         problems.push("disk".to_string());
     }
-    if app.copies.is_some() && (backup_failed || old) {
+    if app.copies.is_some() && backups_on && (backup_failed || old) {
         problems.push("backup".into());
     }
     if mail.0 == Some(false) {
@@ -82,7 +87,7 @@ async fn blocking<T: Send + 'static>(app: &Arc<App>, f: impl FnOnce(&App) -> any
     Ok(tokio::task::spawn_blocking(move || f(&app)).await.map_err(anyhow::Error::from)??)
 }
 
-fn running(app: &App) -> bool {
+pub(crate) fn running(app: &App) -> bool {
     app.copies.as_ref().is_some_and(|c| c.running.load(Ordering::SeqCst))
 }
 
@@ -90,7 +95,7 @@ pub async fn overview(State(a): State<Arc<Admin>>) -> Res {
     let v = blocking(&a.app, |app| {
         let mut h = health(app)?;
         // A real server without copies: said here, not by mail every time.
-        if app.copies.is_none() && !app.cfg.dev {
+        if app.copies.is_none() && !app.cfg.dev && app.home.is_none() {
             h.problems.push("backup".into());
         }
         let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
@@ -242,6 +247,9 @@ pub(crate) fn backup_due(app: &App) -> anyhow::Result<bool> {
         let last = app.db.lock().unwrap_or_else(|e| e.into_inner()).server_errors()?.into_iter().find(|e| e.kind == "backup").map_or(0, |e| e.last);
         return Ok(now_ms() - last > 3600 * 1000);
     }
+    if let Some(h) = &app.home {
+        return Ok(crate::home::backup_due(&h.settings(), c.store.list()?.first().map(|b| b.at_ms), now_ms()));
+    }
     let Some(last) = c.store.list()?.first().map(|b| now_ms() - b.at_ms) else { return Ok(true) };
     let hour = now_ms() / (3600 * 1000) % 24;
     Ok(last > 26 * 3600 * 1000 || (last > 20 * 3600 * 1000 && hour == app.cfg.backup_hour as i64))
@@ -290,7 +298,14 @@ impl App {
 /// Write to the administrators about the problems that have begun since the last time (on a blocking thread).
 /// That the mail fails, only the panel can say.
 pub(crate) fn alert(app: &App) -> anyhow::Result<()> {
-    let now: Vec<String> = health(app)?.problems.into_iter().filter(|p| p != "mail").collect();
+    let mut now: Vec<String> = health(app)?.problems.into_iter().filter(|p| p != "mail").collect();
+    let own = app.home.as_ref().map(|h| h.settings());
+    if let Some(s) = &own {
+        if !s.ready {
+            return Ok(());
+        }
+        now = crate::home::own_problems(app, s, now)?;
+    }
     let (told, admins) = {
         let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
         (db.setting("alerted")?.unwrap_or_default(), db.admin_emails()?)
@@ -302,8 +317,9 @@ pub(crate) fn alert(app: &App) -> anyhow::Result<()> {
     }
     let mut sent = true;
     if !new.is_empty() && !admins.is_empty() {
-        let mail = Mail::Alert { problems: new.clone(), panel: app.admin_url.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default() };
-        sent = admins.iter().fold(false, |ok, to| app.mail_now(to, &mail).is_ok() || ok);
+        let panel = if own.is_some() { crate::home::panel_url(app) } else { app.admin_url.lock().unwrap_or_else(|e| e.into_inner()).clone() };
+        let mail = Mail::Alert { problems: new.clone(), panel: panel.unwrap_or_default() };
+        sent = if let Some(s) = &own { crate::home::tell(app, s, &mail) } else { admins.iter().fold(false, |ok, to| app.mail_now(to, &mail).is_ok() || ok) };
     }
     // What could not be sent is tried again.
     let told: Vec<&str> = now.iter().filter(|p| sent || !new.contains(p)).map(String::as_str).collect();

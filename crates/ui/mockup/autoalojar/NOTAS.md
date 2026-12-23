@@ -1,7 +1,8 @@
 # Asistente del servidor propio: notas de la maqueta (2026-12-23)
 
 **Maqueta aprobada por el dueño el 2026-12-23** (segunda versión, con espacio, copias y ajustes). Pidió que montar el servidor sea «plug and play»
-como los demás servicios de Docker. De las decisiones del final, la 1 y la 2 esperan su sí expreso.
+como los demás servicios de Docker. Las decisiones del final, decididas con ella; a la 1 y la 2 dijo que sí
+expresamente.
 
 Maqueta: `index.html`, con el CSS de verdad del panel (`crates/cloud-server/src/web/admin/admin.css`): servir la carpeta `crates` con
 `python -m http.server`. La primera pantalla no es de Folio: es lo que se pega en la app de Docker, y el texto va en la guía. La tira negra no es del asistente. «Puerto cerrado» enseña el fallo más normal.
@@ -41,10 +42,16 @@ El dueño pidió poder configurar el espacio y más cosas, en el asistente y des
 
 El espacio máximo cuenta solo los datos; las copias van aparte, porque lo normal es que estén en otro disco.
 
-## Decisiones del dueño
+## Decisiones del dueño (2026-12-23)
 
 1. Publicar la imagen ya compilada en GitHub (`ghcr.io`), pública y gratis.
 2. Entrar al panel con contraseña en los servidores propios. Hoy solo se entra con passkey, y un navegador no las admite en
    `http://192.168.1.20`. La contraseña viajaría sin cifrar por la red de casa. El servidor de Folio seguiría solo con passkey.
 3. Correo opcional en casa.
 4. «Solo en casa», sin dominio.
+
+## Qué cambió al programarlo (2026-12-23)
+
+- Fuera, porque el servidor todavía no puede cumplirlo: «Audio de reuniones», «Compartir libretas», «Quién invita», la passkey y «Pasar a otro
+  equipo» (se hace restaurando una copia).
+- Más: remitente y destinatario de la prueba en «Correo», «Para conectar Folio» en «Dirección» y la llave al restaurar una copia.

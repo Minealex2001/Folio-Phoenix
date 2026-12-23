@@ -89,7 +89,7 @@ jobs:
              && git fetch --quiet --depth=1 origin "$BEFORE" 2>/dev/null; then
             git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
             grep -qE '^(assets/icon/|tools/macos/|tools/folio-icons/|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || icon=false
-            grep -qE '^(crates/(cloud-server|cloud-proto|log)/|deploy/|\.dockerignore$|Cargo\.lock$|tools/ci/cloud-image\.sh$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || cloud=false
+            grep -qE '^(crates/(cloud-server|cloud-proto|log)/|deploy/|\.dockerignore$|Cargo\.lock$|tools/ci/cloud-(image|own)\.sh$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || cloud=false
           fi
           printf 'icon=%s\ncloud=%s\n' "$icon" "$cloud" | tee -a "$GITHUB_OUTPUT"
 
@@ -361,6 +361,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: docker build -f deploy/docker/Dockerfile -t folio-cloud .
       - run: tools/ci/cloud-image.sh folio-cloud
+      - run: tools/ci/cloud-own.sh folio-cloud
 
   worker-macos:
     needs: scope

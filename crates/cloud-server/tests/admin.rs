@@ -195,6 +195,12 @@ async fn every_route_asks_for_the_session_and_its_own_page() {
     let full = |path: &str| path.replace("{id}", &id).replace("{device}", &id).replace("{kind}", "mail");
     let mut n = 0;
     for (method, path, access) in ROUTES {
+        if path.starts_with("/api/own") {
+            // Only a server of one's own has them (home.rs).
+            let r = p.call_as(method, &full(path), json!({}), &[("Origin", &url), ("Content-Type", "application/json")]);
+            assert_eq!(code_of(&r), (404, "gone"), "{method} {path}");
+            continue;
+        }
         if *access == Access::Open {
             continue;
         }
@@ -204,7 +210,7 @@ async fn every_route_asks_for_the_session_and_its_own_page() {
     }
     assert!(n > 25);
     let mut p = Panel::open(&srv);
-    for (method, path, access) in ROUTES {
+    for (method, path, access) in ROUTES.iter().filter(|r| !r.1.starts_with("/api/own")) {
         if *method != "GET" {
             // Another site's page, or a plain form.
             let r = p.call_as(method, &full(path), json!({}), &[("Origin", "https://example.test"), ("Content-Type", "application/json")]);

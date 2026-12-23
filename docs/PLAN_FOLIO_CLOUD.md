@@ -941,8 +941,15 @@ Minealex Games vuelve a tener cuentas, propuesta: que entre con la de Folio, y n
   - **No solo Docker** (dueño, 2026-12-22): también instalado directamente en un servidor Linux (servicio de systemd) y en un
     Windows siempre encendido (servicio de Windows), con el mismo programa y el mismo panel. Va en C10.
   - **Que sea «plug and play»** (dueño, 2026-12-23): montar el servidor tiene que ser tan fácil como los demás servicios de Docker, y va
-    antes de seguir con la web. Maqueta aprobada (2026-12-23): `crates/ui/mockup/autoalojar/`. En `NOTAS.md`, qué ajustes son nuevos y las
-    dos decisiones que faltan (publicar la imagen y contraseña en el panel).
+    antes de seguir con la web. Maqueta aprobada (2026-12-23): `crates/ui/mockup/autoalojar/`. En `NOTAS.md`, qué ajustes son nuevos.
+    Decidido: la imagen se publica compilada en GitHub, pública y gratis, y al panel de un servidor propio se puede entrar con contraseña
+    (el de Folio, solo con passkey).
+    **Hecho (2026-12-23):** `folio-cloud home` (`crates/cloud-server/src/home/`, contrato en `docs/FOLIO_CLOUD_PROPIO.md`): asistente, Ajustes,
+    contraseña, HTTPS propio con huella, certificado de Let's Encrypt, restaurar desde el navegador y 6 personas como máximo.
+    Folio se conecta con la dirección y su huella (`crates/sync/src/pinned.rs`) en Ajustes › Folio Cloud › Servidor › Propio. Fichero de Docker en
+    `deploy/propio/`; guía en `docs/FOLIO_CLOUD_SERVIDOR.md`. La imagen la publicará `.github/workflows/cloud-image.yml` cuando esté en
+    `master`. Fuera por ahora: audio de reuniones para todos, compartir entre cuentas (C7) y passkey en ese panel. Sin probar: un NAS de verdad,
+    un nombre de internet de verdad (el certificado se probó contra Pebble, el servidor de pruebas de Let's Encrypt).
   - **Particulares y familias:** gratis. El mismo binario y la misma imagen, con un `docker-compose.yml` de ejemplo y una guía
     (`docs/AUTOALOJAR.md`, cuando toque).
   - **Empresas (Teams autoalojado, decidido por el dueño el 2026-12-21):** licencia **única por versión mayor**, sin

@@ -10,6 +10,9 @@ const HELP: &str = "\
 folio-cloud: the Folio Cloud server (phase C3d, development).
 
 Usage: folio-cloud --data-dir <folder> [options]            the server
+       folio-cloud home [options]                           a server of one's own: nothing to fill in, the rest is done
+                             in the browser (panel on port 8788). By default --data-dir /data --backup-dir /copias
+       folio-cloud home password [--data-dir <folder>]      a new password for its panel, if it was lost
        folio-cloud admin create <email> --data-dir <folder>
                              a one-use code (15 minutes) to make a passkey in the administration panel. Also
                              for an administrator who lost every passkey
@@ -68,6 +71,7 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
                              serve GET /metrics (Prometheus) there (default: no). Only for the internal network
   --backup-dir <folder>      where the server's backups go, better on another disk (default: none are made)
   --backup-hour <0-23>       when, every night, in UTC (default 3)
+  --acme-directory <url>     (home) where the certificate is asked for, instead of Let's Encrypt
   -h, --help                 this text
 
 A value may also go as --option=value.
@@ -79,6 +83,17 @@ upload: batches, snapshots and attachments arrive sealed with keys it does not h
 fn parse(args: &[String]) -> Result<Option<Config>> {
     let mut cfg = Config::new(PathBuf::new());
     let mut data_dir: Option<PathBuf> = None;
+    let args = match args.split_first() {
+        Some((a, rest)) if a == "home" => {
+            cfg.home = true;
+            data_dir = Some("/data".into());
+            cfg.backup_dir = Some("/copias".into());
+            cfg.listen = "0.0.0.0:8787".parse().expect("valid address");
+            cfg.admin_listen = Some("0.0.0.0:8788".parse().expect("valid address"));
+            rest
+        }
+        _ => args,
+    };
     let mut admin_given = false;
     let mut smtp = folio_cloud::mail::SmtpConfig { port: 587, ..Default::default() };
     let mut it = args.iter();
@@ -123,6 +138,7 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             "--trusted-proxy" => cfg.trusted_proxies = folio_cloud::proxy::Trusted::parse(&val(a)?).context("--trusted-proxy")?,
             "--admin-url" => cfg.admin_url = Some(val(a)?),
             "--backup-dir" => cfg.backup_dir = Some(PathBuf::from(val(a)?)),
+            "--acme-directory" => cfg.acme_directory = Some(val(a)?),
             "--backup-hour" => cfg.backup_hour = num(val(a)?, a).ok().filter(|h| *h < 24).context("--backup-hour: from 0 to 23")? as u32,
             other => bail!("unknown option {other} (see --help)"),
         }
@@ -142,7 +158,7 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
 
 /// The commands that are not the server: `None` if `args` are the server's.
 fn command(args: &[String]) -> Option<Result<()>> {
-    let area = args.first().filter(|a| matches!(a.as_str(), "admin" | "backup"))?;
+    let area = args.first().filter(|a| matches!(a.as_str(), "admin" | "backup") || (*a == "home" && args.get(1).is_some_and(|w| w == "password")))?;
     let (mut words, mut data_dir, mut backup_dir) = (Vec::new(), None, None);
     let mut it = args[1..].iter();
     while let Some(a) = it.next() {
@@ -167,6 +183,7 @@ fn command(args: &[String]) -> Option<Result<()>> {
     let data = data_dir.context("--data-dir is required (see --help)");
     let copies = backup_dir.context("--backup-dir is required (see --help)");
     Some(match (area.as_str(), words.as_slice()) {
+        ("home", ["password"]) => folio_cloud::home::new_password(&data.unwrap_or_else(|_| "/data".into())),
         ("admin", ["create", email]) => data.and_then(|d| folio_cloud::admin::cli::create(&d, email)),
         ("admin", ["accounts"]) => data.and_then(|d| folio_cloud::admin::cli::accounts(&d)),
         ("admin", ["stats"]) => data.and_then(|d| folio_cloud::admin::cli::stats(&d)),
@@ -215,13 +232,27 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let mut cfg = cfg;
+    if cfg.home {
+        if let Err(e) = folio_cloud::home::start::give_up_root(&cfg.data_dir, cfg.backup_dir.as_deref()) {
+            eprintln!("folio-cloud: {e:#}");
+            std::process::exit(1);
+        }
+    }
     if let Err(e) = folio_log::init(&cfg.data_dir.join("logs")) {
         eprintln!("folio-cloud: cannot open the log: {e}");
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
-    if let Err(e) = rt.block_on(folio_cloud::serve(cfg)) {
-        folio_log::error("cloud: server stopped with an error", &[("error", folio_log::err(&e))]);
-        eprintln!("folio-cloud: {e:#}");
-        std::process::exit(1);
+    loop {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
+        let end = rt.block_on(folio_cloud::serve(&mut cfg));
+        match end {
+            Ok(folio_cloud::End::Asked) => return,
+            Ok(folio_cloud::End::Again) => rt.shutdown_timeout(Duration::from_secs(10)),
+            Err(e) => {
+                folio_log::error("cloud: server stopped with an error", &[("error", folio_log::err(&e))]);
+                eprintln!("folio-cloud: {e:#}");
+                std::process::exit(1);
+            }
+        }
     }
 }

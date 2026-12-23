@@ -36,6 +36,7 @@ pub(crate) fn error_text(e: &anyhow::Error) -> String {
             AccountError::Locked { retry_after_ms } => locked(*retry_after_ms),
             AccountError::NeedsNotebookPassword => tr!("cloud-set-err-needs-password"),
             AccountError::NoSpace { .. } => tr!("cloud-set-err-quota"),
+            AccountError::Unproven => tr!("cloud-set-server-unproven"),
             AccountError::NotFolioCloud => tr!("cloud-set-server-other"),
             AccountError::AppTooOld => tr!("cloud-set-err-app-old"),
             AccountError::ServerTooOld => tr!("cloud-set-err-server-old"),

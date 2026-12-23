@@ -38,7 +38,7 @@ impl SetupKey {
         }
     }
 
-    fn parse(b: &[u8]) -> Result<SetupKey> {
+    pub(crate) fn parse(b: &[u8]) -> Result<SetupKey> {
         if b.len() < 7 || &b[..4] != MAGIC || b[4] != VERSION {
             bail!("not a folio-cloud setup key file");
         }

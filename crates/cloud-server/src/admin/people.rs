@@ -39,9 +39,13 @@ pub async fn invite(State(a): State<Arc<Admin>>, Extension(who): Extension<Admin
     if req.emails.is_empty() || req.emails.len() > MAX_AT_ONCE {
         return Err(AdminErr::bad("between 1 and 50 addresses"));
     }
+    let seats = a.app.home.as_ref().map(|_| crate::home::SEATS);
     let out = a
         .app
         .db(move |db| {
+            if seats.is_some_and(|n| db.seats_taken().map_or(true, |t| t + req.emails.len() > n)) {
+                return Ok(None);
+            }
             let (mut added, mut already, mut bad) = (0, Vec::new(), Vec::new());
             for raw in req.emails {
                 match normalize_email(&raw).filter(|e| e.parse::<lettre::Address>().is_ok()) {
@@ -53,9 +57,10 @@ pub async fn invite(State(a): State<Arc<Admin>>, Extension(who): Extension<Admin
                     Some(email) => already.push(email),
                 }
             }
-            Ok(json!({ "added": added, "already": already, "bad": bad }))
+            Ok(Some(json!({ "added": added, "already": already, "bad": bad })))
         })
-        .await?;
+        .await?
+        .ok_or_else(|| AdminErr::new(axum::http::StatusCode::CONFLICT, "full", "no seats left"))?;
     send_invites(&a.app).await;
     Ok(Json(out).into_response())
 }
@@ -74,8 +79,10 @@ pub(crate) fn send_invites_now(app: &App) {
     let waiting = db().unsent_invites().unwrap_or_default();
     let mut failed = 0;
     for (id, email) in waiting {
-        let server = app.cfg.public_url.clone().unwrap_or_else(|| format!("http://{}", app.cfg.listen));
-        if app.mail_now(&email, &Mail::Invite { server }).is_ok() {
+        let own = app.home.is_some();
+        let server = if own { crate::home::routes::address_for_mail(app) } else { app.cfg.public_url.clone() }.unwrap_or_else(|| format!("http://{}", app.cfg.listen));
+        let days = db().policy.invite_ms / super::db::DAY_MS;
+        if app.mail_now(&email, &Mail::Invite { server, days, own }).is_ok() {
             if let Err(e) = db().invite_sent(&id) {
                 folio_log::error("admin: an invitation could not be marked as sent", &[("error", folio_log::err(&e))]);
             }

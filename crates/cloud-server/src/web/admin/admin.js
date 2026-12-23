@@ -57,6 +57,8 @@ const store = (k, v) => { try { return v === undefined ? localStorage.getItem('f
 
 const MIN = 6e4, DAY = 864e5, KB = 1e3, MB = 1e6, GB = 1e9, REFRESH = 30000, INVITE_DAYS = 14, GRACE_DAYS = 30;
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
+// The edition somebody hosts at home has its own screens, in own.js (docs/FOLIO_CLOUD_PROPIO.md).
+const own = () => S.me?.edition === 'own';
 
 const S = {
   me: null, boot: '', route: '', arg: '', lang: '', theme: '', after: '',
@@ -129,9 +131,9 @@ async function api(method, path, body, signal) {
 }
 const SAID = {offline: 'err.offline', wait: 'err.wait', gone: 'err.gone', conflict: 'err.conflict', bad: 'err.bad', origin: 'err.origin', confirm: 'err.confirm',
   cancelled: 'err.confirm', refused: 'login.refused', unsupported: 'err.unsupported', wrong_code: 'first.wrong', code_gone: 'first.gone', exists: 'make.exists', shared: 'err.shared', signed_out: 'err.signed_out'};
-const said = e => t(SAID[e.code] || 'err.internal');
+const said = e => t(own() && e.code === 'refused' ? 'own.wrong_password' : SAID[e.code] || 'err.internal');
 
-const PATHS = {overview: '/overview', invites: '/invites', accounts: '/accounts', plans: '/plans', server: '/server'};
+const PATHS = {own: '/own', codes: '/own/codes', restorable: '/own/restorable', overview: '/overview', invites: '/invites', accounts: '/accounts', plans: '/plans', server: '/server'};
 const pathOf = k => PATHS[k] || (k.startsWith('account/') ? '/accounts/' + encodeURIComponent(k.slice(8)) : '/log?kind=' + k.slice(4));
 const data = k => S.d[k]?.v;
 // Keeps what is on screen while it asks again; only the last answer counts.
@@ -149,7 +151,7 @@ async function load(k) {
   render(first && needs()[0] === k ? 'fresh' : '');
 }
 const drop = (...ks) => ks.forEach(k => { if (S.d[k]) S.d[k].seq++; });
-const needs = () => ({home: ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], plans: ['plans', 'overview'], plan: ['plans', 'overview'], server: ['server', 'overview'], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
+const needs = () => own() ? OWN.needs() : ({home: ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], plans: ['plans', 'overview'], plan: ['plans', 'overview'], server: ['server', 'overview'], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
 const reload = () => Promise.all(needs().map(load));
 const inNet = () => S.me?.signed_in;
 
@@ -167,12 +169,14 @@ function watchCopy(k, v) {
   if (!S.copying) return;
   S.copying = false;
   for (const x of ['server', 'overview']) if (x !== k && data(x)) { data(x).backup.running = false; load(x); }
+  if (own()) load('own');
   v.backup.failed ? toast(t('srv.not_done'), {bad: 1}) : toast(t('srv.done'));
 }
 let asking = false;
 async function tick(slow) {
   if (document.hidden || !inNet() || asking) return;
-  const live = S.route === 'home' || S.route === 'server';
+  if (S.restarting) return;
+  const live = S.route === 'home' || S.route === 'server' || (own() && S.route === 'settings' && S.arg === 'backup');
   if (!live || !(slow || running())) return slow ? render() : undefined;
   asking = true; S.refreshed = Date.now();
   alone = true; // read by send() before its first await
@@ -213,7 +217,7 @@ async function prove(route, signal) {
   const c = await webauthn('get', options, signal);
   await send('POST', route + '/finish', {challenge, credential: encode(c)});
 }
-const confirmMe = signal => prove('/confirm', signal);
+const confirmMe = signal => own() ? OWN.confirm(signal) : prove('/confirm', signal);
 function keyName(c) { // what to call it in the list
   const via = c.response.getTransports?.() ?? [], ua = navigator.userAgent;
   if (via.includes('hybrid') && !via.includes('internal')) return t('keys.phone');
@@ -263,13 +267,14 @@ function backupCallout(b) {
 }
 
 const V = {
-  boot: () => S.boot === 'error' ? `<div class="gate-in">${failed()}</div>` : `<div role="status">${ic('loader-circle', 24, 'spin')}<span class="sr">${T('state.loading')}</span></div>`,
-  login: () => gate('Folio Cloud', t('login.sub'), `${btn(t(S.busy.has('gate') ? 'login.busy' : 'login.go'), 'enter', {v: 'pri lg', icon: 'key-round', busy: S.busy.has('gate')})}${gerr()}<button type="button" class="link" data-act="lost">${T('login.lost')}</button>`),
+  boot: () => S.boot === 'home' ? `<div class="gate-in">${empty('house', t('own.home_only'))}</div>` : S.boot === 'error' ? `<div class="gate-in">${failed()}</div>` : `<div role="status">${ic('loader-circle', 24, 'spin')}<span class="sr">${T('state.loading')}</span></div>`,
+  login: () => own() ? OWN.login() : gate('Folio Cloud', t('login.sub'), `${btn(t(S.busy.has('gate') ? 'login.busy' : 'login.go'), 'enter', {v: 'pri lg', icon: 'key-round', busy: S.busy.has('gate')})}${gerr()}<button type="button" class="link" data-act="lost">${T('login.lost')}</button>`),
   first: () => S.step === 'code'
     ? gate(t('first.title'), t('first.text'), `<label class="field code ${S.gateErr ? 'bad' : ''}"><span class="sr">${T('first.field')}</span><input id="fc" maxlength="9" placeholder="····-····" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"></label>${gerr()}${btn(t(S.busy.has('gate') ? 'first.busy' : 'first.go'), 'code', {v: 'pri lg', id: 'fcGo', dis: S.code.length < 8, busy: S.busy.has('gate')})}${S.me.has_admin ? `<a class="link" href="#/login">${T('first.have')}</a>` : ''}`)
     : gate(t('make.title'), t('make.text', {email: S.setup.email}), `${btn(t(S.busy.has('gate') ? 'make.busy' : 'make.go'), 'register', {v: 'pri lg', icon: 'key-round', busy: S.busy.has('gate')})}${gerr()}`),
 
   home() {
+    if (own()) return OWN.home();
     const o = data('overview');
     if (!o) return top_(t('nav.home')) + (S.d.overview?.st === 'error' ? failed() : skeleton(4) + skeleton(3));
     const n = o.problems.length, has = x => o.problems.includes(x), b = o.backup, bad = x => has(x) ? 'bad' : '';
@@ -325,14 +330,14 @@ const V = {
   },
 
   account() {
-    const k = 'account/' + S.arg, a = data(k), back = `<a class="back" href="#/accounts">${ic('chevron-left')}${T('nav.accounts')}</a>`;
+    const k = 'account/' + S.arg, a = data(k), back = `<a class="back" href="#/${own() ? 'home' : 'accounts'}">${ic('chevron-left')}${T(own() ? 'nav.home' : 'nav.accounts')}</a>`;
     if (!a) return back + (S.d[k]?.st === 'gone' ? empty('user', t('one.gone')) : S.d[k]?.st === 'error' ? failed() : skeleton(2) + skeleton(3));
     const p = frac(a), del = a.state === 'deleting', id = a.id, shared = a.books.filter(b => b.shared).length;
     return back + `<header class="top"><span class="avatar lg">${esc([...a.email][0].toUpperCase())}</span><div class="tt"><h1 class="mail" tabindex="-1">${esc(a.email)}</h1><div class="sub">${badge(a) || chip(t('one.active'), 'acc')}<span>${T('one.since', {date: date(a.since)})}</span></div></div></header>`
       + (del ? callout('dang', 'trash-2', t('one.deleting', {date: date(a.delete_at, 1)}), t('one.deleting_text'), btn(t('one.undelete'), 'undelete', {arg: id, busy: S.busy.has('undelete')}), 'del') : '')
       + sec(t('one.space'), grp([row(t('size.of', {a: size(a.used), b: size(a.limit)}), p >= 1 ? t('one.full') : '', btn(t('one.limit'), 'limit', {arg: id}), {belowH: bar(p, tone(p))}),
         row(t('one.attachments'), '', val(size(a.attachments)))]))
-      + V.accPlan(a)
+      + (own() ? '' : V.accPlan(a))
       + (!a.books.length ? '' : sec(t('n.books', {n: a.books.length}), grp(a.books.map((b, i) => row(t('one.book', {i: i + 1}), b.shared ? t('one.book_shared', {ago: ago(b.last)}) : ago(b.last), val(size(b.bytes)), {icon: 'book-open'})))))
       + sec(t('one.devices'), a.devices.length ? grp(a.devices.map(d => row(d.label, d.connected ? t('one.connected') : ago(d.last), btn(t('one.sign_out'), 'kick', {v: 'sm', arg: d.id, al: t('one.sign_out_of', {device: d.label})}), {icon: 'monitor', id: d.id}))
         .concat(a.devices.length > 1 ? [row(t('one.all_devices'), '', btn(t('one.sign_out_all'), 'kickAll', {v: 'sm'}))] : [])) : empty('monitor', t('one.no_devices')))
@@ -397,7 +402,8 @@ const V = {
 
   log() {
     const k = needs()[0], today = new Date().toDateString(), yest = new Date(Date.now() - DAY).toDateString();
-    return top_(t('nav.log')) + seg('logF', [[t('log.all')], [t('nav.accounts')], [t('nav.invites')], [t('nav.plans')], [t('nav.server')]], S.logF) + guard(k, 6, d => {
+    const kinds = [[t('log.all')], [t('nav.accounts')], [t('nav.invites')], [t('nav.plans')], [t('nav.server')]].filter((_, i) => !own() || LOGS.length === 5 || i !== 3);
+    return (own() ? OWN.back() : '') + top_(t('nav.log')) + seg('logF', kinds, S.logF) + guard(k, 6, d => {
       const days = []; d.entries.forEach(l => { const key = new Date(l.at).toDateString(); if (days.at(-1)?.key !== key) days.push({key, at: l.at, L: []}); days.at(-1).L.push(l); });
       return (days.length ? days.map(g => sec(g.key === today ? t('time.today') : g.key === yest ? t('time.yesterday') : date(g.at, 1),
         grp(g.L.map(l => { const [icon, text] = phrase(l), who = l.who === 'terminal' || l.who === 'server' ? t('who.' + l.who) : l.who;
@@ -462,7 +468,7 @@ function changes(p, d) { // what publishing changes of a plan, in words
 const ACC_FILTERS = [() => true, a => a.state === 'active', a => a.state === 'suspended', near];
 
 const LOG_ICONS = {invite: 'mail', invite_resend: 'send', invite_remove: 'x', registration: 'users', limit: 'hard-drive', default_limit: 'hard-drive', plan_publish: 'tag', plan_delete: 'trash-2', plan_give: 'gift', plan_take: 'undo-2', suspend: 'ban', resume: 'check', delete: 'trash-2', undelete: 'undo-2', deleted: 'trash-2', delete_own: 'trash-2', keep_own: 'undo-2', email_own: 'mail',
-  sign_out: 'log-out', backup: 'download', backup_check: 'check', keep: 'layers', mail_test: 'send', passkey_add: 'key-round', passkey_remove: 'key-round', admin_new: 'user-plus', web_add: 'key-round', web_remove: 'key-round', sign_in: 'shield-check'};
+  sign_out: 'log-out', backup: 'download', backup_check: 'check', keep: 'layers', mail_test: 'send', passkey_add: 'key-round', passkey_remove: 'key-round', admin_new: 'user-plus', web_add: 'key-round', web_remove: 'key-round', sign_in: 'shield-check', settings: 'sliders', key: 'key-round', password: 'key-round'};
 function phrase(l) { // icon and sentence of one entry of the log
   const a = l.args || {}, no = a.ok === false ? '_bad' : '';
   const k = {registration: a.open ? 'registration_open' : 'registration_shut', limit: a.bytes == null ? 'limit_all' : 'limit', sign_out: a.device == null ? 'sign_out_all' : 'sign_out', plan_give: a.until ? 'plan_give_until' : 'plan_give'}[l.action] || l.action + no;
@@ -501,10 +507,12 @@ function placeSegs() {
 function render(how = '') {
   const v = $('#view'), f = document.activeElement, mine = f && f !== document.body && v.contains(f), screen = !S.me ? 'boot' : S.route;
   const sel = !mine ? '' : f.dataset.f ? `[data-f="${f.dataset.f}"]` : f.dataset.act ? `[data-act="${f.dataset.act}"]${f.dataset.arg ? `[data-arg="${CSS.escape(f.dataset.arg)}"]` : ''}` : f.id ? '#' + CSS.escape(f.id) : f.matches('a[href]') ? `a[href="${CSS.escape(f.getAttribute('href'))}"]` : '';
-  $('#app').classList.toggle('out', ['boot', 'login', 'first'].includes(screen));
+  $('#app').classList.toggle('out', ['boot', 'login', 'first', 'setup', 'restart'].includes(screen));
+  $('#app').classList.toggle('wiz', screen === 'setup');
   if (how === 'enter') { for (const k in segPos) delete segPos[k]; v.innerHTML = V[screen](); } else morph(v, V[screen]());
   if (how) v.className = how;
   widths(v); placeSegs(); renderNav();
+  if (own()) OWN.after(how);
   const q = $('#q'); if (q && q.value !== S.q) q.value = S.q;
   if (menu?.at.isConnected) { menu.at.classList.add('open'); menu.at.setAttribute('aria-expanded', 'true'); } else closeMenu();
   if (mine && !v.contains(document.activeElement) && !$('#layers .backdrop:not(.leaving)')) ((sel && $(sel, v)) || $('h1', v))?.focus({preventScroll: true});
@@ -512,16 +520,18 @@ function render(how = '') {
 function renderNav() {
   const el = $('#nav'), cur = S.route === 'account' ? 'accounts' : S.route === 'plan' ? 'plans' : S.route, look = data('overview')?.problems.length;
   el.setAttribute('aria-label', t('nav.label')); $('#host').textContent = S.me?.host || '';
-  morph(el, '<span class="nav-pill"></span>' + NAV.map(([k, i]) => `<a class="navi ${k === cur ? 'on' : ''}" href="#/${k}" data-row="${k}"${k === cur ? ' aria-current="page"' : ''} aria-label="${T('nav.' + k)}">${ic(i)}<span class="t">${T('nav.' + k)}</span>${k === 'server' && look ? `<span class="dot" title="${T('nav.look')}"></span>` : ''}</a>`).join(''));
+  morph(el, '<span class="nav-pill"></span>' + (own() ? OWN.nav : NAV).map(([k, i]) => `<a class="navi ${k === (own() ? OWN.navOn() : cur) ? 'on' : ''}" href="#/${k}" data-row="${k}"${k === (own() ? OWN.navOn() : cur) ? ' aria-current="page"' : ''} aria-label="${T('nav.' + k)}">${ic(i)}<span class="t">${T('nav.' + k)}</span>${k === 'server' && look ? `<span class="dot" title="${T('nav.look')}"></span>` : ''}</a>`).join(''));
   const mail = S.me?.email || '', me = $('#me'); me.setAttribute('aria-label', mail);
   morph(me, `<span class="avatar">${esc(([...mail][0] || '').toUpperCase())}</span><span>${esc(mail)}</span>${ic('chevron-up', 14)}`);
+  if (own()) OWN.who(me);
   const on = $('.navi.on', el), p = $('.nav-pill', el);
   if (on?.offsetWidth) { const first = !p.style.width; if (first) p.style.transition = 'none'; p.style.width = on.offsetWidth + 'px'; p.style.height = on.offsetHeight + 'px'; p.style.transform = `translate(${on.offsetLeft}px,${on.offsetTop}px)`; if (first) { p.offsetWidth; p.style.transition = ''; } }
 }
 const go = r => { location.hash = '#/' + r; };
 function route(err = '') {
   closeMenu(); $$('.backdrop').forEach(b => b._close?.(null));
-  if (!S.me) return render('enter');
+  if (!S.me || S.restarting) return render('enter');
+  if (own()) return OWN.route(err);
   const [r, a] = location.hash.replace(/^#\//, '').split('/');
   let to = [...NAV.map(n => n[0]), 'account', 'plan', 'login', 'first'].includes(r) ? r : 'home';
   const out = to === 'login' || to === 'first';
@@ -541,7 +551,7 @@ function route(err = '') {
 const title = () => { document.title = `${t(NAV.some(n => n[0] === S.route) ? 'nav.' + S.route : 'title.' + S.route)} · Folio Cloud`; };
 async function boot() {
   S.me = null; S.boot = ''; render('enter');
-  try { S.me = await send('GET', '/state'); } catch { S.boot = 'error'; return render('enter'); }
+  try { S.me = await send('GET', '/state'); } catch (e) { S.boot = e.code === 'home_only' ? 'home' : 'error'; return render('enter'); }
   if (inNet() && S.after) { history.replaceState(null, '', S.after); S.after = ''; }
   route();
 }
@@ -587,8 +597,9 @@ function working(d, close, signal, work) {
   };
 }
 // o.key: an action that cannot be undone; it asks for the passkey first.
+// The own edition asks for the password only when the server does (api()).
 const ask = o => layer(`${head(o.icon, o.title, o.text, o.dang)}${o.bodyH || ''}<div class="dlg-actions"><button type="button" class="btn" data-x>${T('do.cancel')}</button><button type="button" class="btn ${o.dang ? 'dan' : 'pri'}" id="ok">${o.key ? ic('key-round') : ''}<span>${esc(o.ok)}</span></button></div>`,
-  (d, close, signal) => { $('#ok', d).onclick = working(d, close, signal, async () => { if (o.key) await confirmMe(signal); if (signal.aborted) return; await o.run(signal); }); });
+  (d, close, signal) => { $('#ok', d).onclick = working(d, close, signal, async () => { if (o.key && !own()) await confirmMe(signal); if (signal.aborted) return; await o.run(signal); }); });
 
 let menu = null;
 function closeMenu(back) { if (!menu) return; const m = menu; menu = null; m.el.classList.add('leaving'); m.at.classList.remove('open'); m.at.setAttribute('aria-expanded', 'false'); setTimeout(() => m.el.remove(), 160); if (back) m.at.focus(); }
@@ -637,6 +648,7 @@ async function invite(emails, quiet) {
   S.fresh = new Set(done);
   await Promise.all([load('invites'), load('overview')]);
   if (quiet) return;
+  if (own()) return OWN.invited(done, r);
   if (S.route !== 'invites') go('invites');
   const kept = mailBad() || data('invites')?.invites.some(i => done.includes(i.email) && i.state === 'failed'), n = done.length;
   if (r.bad.length) toast(t('invite.bad', {n: r.bad.length}), {bad: 1});
@@ -774,7 +786,7 @@ const ACT = {
   seen: k => run('seen' + k, async () => { await api('POST', `/errors/${encodeURIComponent(k)}/seen`); await fold(k); if (S.openErr === k) S.openErr = ''; await reload(); }),
   more: () => run('more', async () => { const k = needs()[0], e = S.d[k], r = await api('GET', pathOf(k) + '&before=' + encodeURIComponent(e.v.entries.at(-1).id)); e.v = {entries: [...e.v.entries, ...r.entries], more: r.more}; }),
 
-  me(_, b) { showMenu(b, [{head: S.me.email}, {k: 'keys', icon: 'key-round', t: t('me.passkeys')}, {k: 'dark', icon: 'moon', t: t('me.dark'), on: S.theme === 'dark'}, {k: 'light', icon: 'sun', t: t('me.light'), on: S.theme === 'light'}, '-',
+  me(_, b) { showMenu(b, [...(own() ? [] : [{head: S.me.email}, {k: 'keys', icon: 'key-round', t: t('me.passkeys')}]), {k: 'dark', icon: 'moon', t: t('me.dark'), on: S.theme === 'dark'}, {k: 'light', icon: 'sun', t: t('me.light'), on: S.theme === 'light'}, '-',
     {head: t('me.language')}, {k: 'es', t: T_ES['lang.name'], on: S.lang === 'es'}, {k: 'en', t: T_EN['lang.name'], on: S.lang === 'en'}, '-', {k: 'out', icon: 'log-out', t: t('me.out')}], i => {
     if (i.k === 'keys') return keysDlg();
     if (i.k === 'out') return run('out', async () => { await send('POST', '/logout'); signedOut(true); S.after = ''; });

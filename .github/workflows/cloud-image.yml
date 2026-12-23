@@ -1,0 +1,68 @@
+# The image of the Folio Cloud server, for whoever wants one of their own: ghcr.io/minealex2001/folio-cloud, public
+# (decided by the owner on 2026-12-23). Tags: `latest` and the version from a stable release, `beta` from a beta,
+# `nightly` from master. Guide: docs/FOLIO_CLOUD_SERVIDOR.md.
+name: Cloud image
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [master]
+    paths: ["crates/cloud-server/**", "crates/cloud-proto/**", "crates/log/**", "deploy/**", "Cargo.lock", ".github/workflows/cloud-image.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-image-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/minealex2001/folio-cloud
+
+jobs:
+  build:
+    # A nightly release is the same as what the push to master made.
+    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'nightly')
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --provenance=false -f deploy/docker/Dockerfile -t folio-cloud .
+      - run: tools/ci/cloud-own.sh folio-cloud
+      - name: Push this architecture
+        if: github.event_name == 'release' || github.ref == 'refs/heads/master'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag folio-cloud "$IMAGE:$GITHUB_SHA-${{ matrix.arch }}"
+          docker push "$IMAGE:$GITHUB_SHA-${{ matrix.arch }}"
+
+  publish:
+    needs: build
+    if: github.event_name == 'release' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: One name for both architectures
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+          PRE: ${{ github.event.release.prerelease }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if [ -z "$TAG" ]; then tags=nightly; elif [ "$PRE" = true ]; then tags="beta ${TAG#v}"; else tags="latest beta ${TAG#v}"; fi
+          for t in $tags; do
+            docker buildx imagetools create -t "$IMAGE:$t" "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"
+          done

@@ -10,18 +10,12 @@ use serde_json::{Value, json};
 use crate::db::{CodeCheck, Db, now_ms, token_hash, uuid_of};
 
 pub const DAY_MS: i64 = 24 * 3600 * 1000;
-/// An invitation lasts this long.
-pub const INVITE_MS: i64 = 14 * DAY_MS;
 /// A deleted account can be recovered for this long.
 pub const GRACE_MS: i64 = 30 * DAY_MS;
-/// An administrator's session, without use.
-const SESSION_MS: i64 = 12 * 3600 * 1000;
 /// How long a confirmation with the passkey waits for its action.
 const CONFIRM_MS: i64 = 2 * 60 * 1000;
 pub const CODE_MS: i64 = 15 * 60 * 1000;
 const CODE_TRIES: i64 = 5;
-/// The log of what the administrators did is kept this long.
-const LOG_MS: i64 = 365 * DAY_MS;
 /// Errors are forgotten a week after the last one.
 const ERROR_MS: i64 = 7 * DAY_MS;
 
@@ -227,7 +221,7 @@ impl Db {
     /// Who a session is, renewed if a person is using it (`renew`).
     pub fn admin_session(&self, token: &str, renew: bool) -> Result<Option<AdminWho>> {
         let h = token_hash(token);
-        let n = self.conn.execute("UPDATE admin_sessions SET last_used = CASE WHEN ?4 THEN ?2 ELSE last_used END WHERE token_hash = ?1 AND last_used > ?3", params![h, now_ms(), now_ms() - SESSION_MS, renew])?;
+        let n = self.conn.execute("UPDATE admin_sessions SET last_used = CASE WHEN ?4 THEN ?2 ELSE last_used END WHERE token_hash = ?1 AND last_used > ?3", params![h, now_ms(), now_ms() - self.policy.session_ms, renew])?;
         if n == 0 {
             return Ok(None);
         }
@@ -285,7 +279,7 @@ impl Db {
         if self.registration_open(dev)? || self.account_by_email(email)?.is_some() || self.is_admin_email(email)? {
             return Ok(true);
         }
-        Ok(self.conn.query_row("SELECT EXISTS(SELECT 1 FROM invites WHERE email = ?1 AND (accepted_at IS NOT NULL OR at > ?2))", params![email, now_ms() - INVITE_MS], |r| r.get(0))?)
+        Ok(self.conn.query_row("SELECT EXISTS(SELECT 1 FROM invites WHERE email = ?1 AND (accepted_at IS NOT NULL OR at > ?2))", params![email, now_ms() - self.policy.invite_ms], |r| r.get(0))?)
     }
 
     pub fn accept_invite(&self, email: &str) -> Result<()> {
@@ -304,7 +298,7 @@ impl Db {
         let n = self.conn.execute(
             "INSERT INTO invites(id, email, at, sent_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(email) DO UPDATE SET id = excluded.id, at = excluded.at, sent_at = excluded.sent_at, accepted_at = NULL WHERE accepted_at IS NOT NULL OR at <= ?5",
-            params![id, email, now, quiet.then_some(now), now - INVITE_MS],
+            params![id, email, now, quiet.then_some(now), now - self.policy.invite_ms],
         )?;
         Ok((n > 0).then_some(id))
     }
@@ -322,7 +316,7 @@ impl Db {
     /// Invitations whose mail has not gone out: (id, address).
     pub fn unsent_invites(&self) -> Result<Vec<(String, String)>> {
         let mut st = self.conn.prepare("SELECT id, email FROM invites WHERE sent_at IS NULL AND accepted_at IS NULL AND at > ?1 ORDER BY at, rowid")?;
-        Ok(st.query_map([now_ms() - INVITE_MS], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+        Ok(st.query_map([now_ms() - self.policy.invite_ms], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Remove an invitation. `None`: no such one; `Some(None)`: it was accepted.
@@ -339,7 +333,7 @@ impl Db {
     }
 
     pub fn invites(&self) -> Result<Vec<Invite>> {
-        let old = now_ms() - INVITE_MS;
+        let old = now_ms() - self.policy.invite_ms;
         let mut st = self.conn.prepare("SELECT i.id, i.email, i.at, i.sent_at, i.accepted_at, a.id FROM invites i LEFT JOIN accounts a ON a.email = i.email ORDER BY i.at DESC, i.rowid DESC")?;
         let v = st
             .query_map([], |r| {
@@ -525,9 +519,9 @@ impl Db {
     /// What has had its time: sessions, codes, errors, the log.
     pub fn purge_admin(&self) -> Result<()> {
         let now = now_ms();
-        self.conn.execute("DELETE FROM admin_sessions WHERE last_used < ?1", [now - SESSION_MS])?;
+        self.conn.execute("DELETE FROM admin_sessions WHERE last_used < ?1", [now - self.policy.session_ms])?;
         self.conn.execute("DELETE FROM admin_codes WHERE expires_at < ?1", [now])?;
-        self.conn.execute("DELETE FROM admin_log WHERE at < ?1", [now - LOG_MS])?;
+        self.conn.execute("DELETE FROM admin_log WHERE at < ?1", [now - self.policy.log_ms])?;
         self.conn.execute("DELETE FROM server_errors WHERE last < ?1", [now - ERROR_MS])?;
         self.conn.execute("DELETE FROM server_error_accounts WHERE kind NOT IN (SELECT kind FROM server_errors)", [])?;
         Ok(())

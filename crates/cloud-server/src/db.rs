@@ -230,6 +230,8 @@ pub enum PushOutcome {
 
 pub struct Db {
     pub(crate) conn: Connection,
+    /// What the owner of a server of their own set; on Folio's, what it always is.
+    pub(crate) policy: crate::home::settings::Policy,
 }
 
 /// One more try at a secret with `failed` wrong ones in a row: refused while locked; otherwise it counts as
@@ -277,7 +279,7 @@ impl Db {
         } else if v > SCHEMA_VERSION {
             bail!("the database is of a newer server (schema {v}, this build knows {SCHEMA_VERSION})");
         }
-        Ok(Db { conn })
+        Ok(Db { conn, policy: Default::default() })
     }
 
     /// The connection itself (tests that play a dishonest server edit rows with it).
@@ -445,10 +447,13 @@ impl Db {
     /// The account's limit: its own, or its plan's.
     pub fn quota_of(&self, account: Uuid, default: u64) -> Result<u64> {
         let own: Option<i64> = self.conn.query_row("SELECT quota_bytes FROM accounts WHERE id = ?1", [account.to_string()], |r| r.get(0)).optional()?.flatten();
-        match own {
-            Some(q) => Ok(q.max(0) as u64),
-            None => self.plan_of(account)?.1.space.map_or_else(|| self.default_limit(default), Ok),
-        }
+        let own = match own {
+            Some(q) => q.max(0) as u64,
+            None => self.plan_of(account)?.1.space.map_or_else(|| self.default_limit(default), Ok)?,
+        };
+        // Everybody together: what is left of the server's is also this account's limit.
+        let Some(all) = self.policy.space_max else { return Ok(own) };
+        Ok(own.min(self.used_bytes(account)?.saturating_add(all.saturating_sub(self.all_used()?))))
     }
 
     /// Give an account its own limit (`None`: back to its plan's).
@@ -1070,6 +1075,15 @@ impl Db {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// What there is here of an attachment, counting its parts.
+    pub fn file_bytes(&self, notebook: Uuid, whole: &str) -> Result<u64> {
+        let n: i64 = self
+            .conn
+            .prepare_cached("SELECT COALESCE(SUM(bytes), 0) FROM blobs WHERE notebook_id = ?1 AND (blob_id = ?2 OR (blob_id > ?2 || '-' AND blob_id < ?2 || '.'))")?
+            .query_row(params![notebook.to_string(), whole], |r| r.get(0))?;
+        Ok(n.max(0) as u64)
     }
 
     /// The attachment is being used (it was sent again).

@@ -1,0 +1,568 @@
+//! The panel's routes of a server of one's own: its wizard, coming in with a password, and its settings.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use axum::Json;
+use axum::extract::{ConnectInfo, Extension, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::settings::{Settings, Way, is_domain};
+use super::{ADMIN, BAD_LOGINS, HOST, Home, KEY_TAG, SEATS, acme, hash, is_password, known_version, start, web};
+use crate::App;
+use crate::admin::db::AdminWho;
+use crate::admin::{Admin, AdminErr, Body, Res, disk, done};
+use crate::db::now_ms;
+use crate::mail::{Mail, Mailer as _, SmtpMailer};
+
+const MIN_PASSWORD: usize = 10;
+/// Wrong passwords before it makes one wait, and the longest wait.
+const TRIES: u32 = 5;
+const MAX_WAIT: Duration = Duration::from_secs(3600);
+/// More addresses than this trying at once are not a family.
+const MAX_TRYING: usize = 1000;
+
+fn home(a: &Admin) -> &Arc<Home> {
+    a.app.home.as_ref().expect("the panel only lets these routes in this edition")
+}
+
+/// The names the panel may be opened by: an address, a name of the home network, or the server's own. A page in the
+/// internet can make its own name lead here, never one of these.
+pub(crate) fn may_open(host: &str, domain: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(v6) => return v6.split_once(']').is_some_and(|(a, _)| a.parse::<std::net::Ipv6Addr>().is_ok()),
+        None => host.rsplit_once(':').map_or(host, |(h, _)| h).to_ascii_lowercase(),
+    };
+    let ours = !name.contains('.') || [".local", ".lan", ".internal", ".home.arpa"].iter().any(|e| name.ends_with(e));
+    !name.is_empty() && (name.parse::<IpAddr>().is_ok() || ours || name == domain)
+}
+
+pub(crate) fn from_home(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(i) => i.is_loopback() || i.is_private() || i.is_link_local(),
+        IpAddr::V6(i) => i.is_loopback() || i.is_unique_local() || i.is_unicast_link_local(),
+    }
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, AdminErr> {
+    Ok(tokio::task::spawn_blocking(f).await.map_err(anyhow::Error::from)??)
+}
+
+fn file(name: &str, bytes: Vec<u8>) -> Response {
+    let cd = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")).expect("a plain name");
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")), (header::CONTENT_DISPOSITION, cd)], bytes).into_response()
+}
+
+// ------------------------------------------------------------------ coming in
+
+#[derive(Deserialize)]
+pub struct Password {
+    password: String,
+}
+
+fn fit(p: &str) -> Result<(), AdminErr> {
+    if p.chars().count() < MIN_PASSWORD || p.len() > 1000 { Err(AdminErr::bad("10 characters or more")) } else { Ok(()) }
+}
+
+/// Wait if this address got it wrong too many times.
+fn may_try(h: &Home, key: &str) -> Result<(), AdminErr> {
+    let mut m = h.tries.lock().unwrap_or_else(|e| e.into_inner());
+    if m.len() > MAX_TRYING {
+        m.retain(|_, (_, until)| until.elapsed() < MAX_WAIT);
+    }
+    match m.get(key) {
+        Some((n, until)) if *n >= TRIES && *until > Instant::now() => Err(AdminErr::new(StatusCode::TOO_MANY_REQUESTS, "wait", "too many tries")),
+        _ => Ok(()),
+    }
+}
+
+/// Check the password, counting the wrong ones.
+async fn right(a: &Arc<Admin>, peer: SocketAddr, password: String) -> Result<(), AdminErr> {
+    let (h, key) = (home(a).clone(), crate::proxy::limit_key(peer.ip()));
+    may_try(&h, &key)?;
+    let hashed = a.app.db(|db| db.password_hash()).await?.ok_or_else(AdminErr::gone)?;
+    if blocking(move || Ok(is_password(&hashed, &password))).await? {
+        h.tries.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        return Ok(());
+    }
+    let n = {
+        let mut m = h.tries.lock().unwrap_or_else(|e| e.into_inner());
+        let t = m.entry(key).or_insert((0, Instant::now()));
+        t.0 = t.0.saturating_add(1);
+        t.1 = Instant::now() + Duration::from_secs(60 << t.0.saturating_sub(TRIES).min(6)).min(MAX_WAIT);
+        t.0
+    };
+    folio_log::warn("home: wrong password", &[("in a row", i64::from(n).into())]);
+    if n >= TRIES {
+        a.app.db(|db| db.set_setting(BAD_LOGINS, &now_ms().to_string())).await?;
+    }
+    Err(AdminErr::new(StatusCode::UNAUTHORIZED, "refused", "wrong password"))
+}
+
+async fn open_session(a: &Arc<Admin>) -> Res {
+    let token = a
+        .app
+        .db(|db| {
+            db.log_admin(ADMIN, "srv", "sign_in", json!({}))?;
+            db.password_session()
+        })
+        .await?;
+    Ok(crate::admin::auth::signed_in(a, &token))
+}
+
+pub async fn password(State(a): State<Arc<Admin>>, Body(req): Body<Password>) -> Res {
+    fit(&req.password)?;
+    let hashed = blocking(move || hash(&req.password)).await?;
+    let app = a.app.clone();
+    let first = a
+        .app
+        .db(move |db| {
+            if !db.set_password(&hashed, true)? {
+                return Ok(false);
+            }
+            // Now that somebody is here: half of what is free, up to 500 GB.
+            let mut s = db.home()?;
+            let free = disk::space(&app.cfg.data_dir).unwrap_or_default().free;
+            let step = if free < 20_000_000_000 { 1_000_000_000 } else { 10_000_000_000 };
+            s.space_max.get_or_insert((free / 2 / step * step).clamp(1_000_000_000, 500_000_000_000));
+            s.per_person = s.per_person.map(|p| p.min(s.space_max.unwrap_or(p)));
+            keep(&app, db, s)?;
+            Ok(true)
+        })
+        .await?;
+    if !first {
+        return Err(AdminErr::conflict("there is a password already"));
+    }
+    folio_log::info("home: the administrator has a password", &[]);
+    open_session(&a).await
+}
+
+pub async fn login(State(a): State<Arc<Admin>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Body(req): Body<Password>) -> Res {
+    right(&a, peer, req.password).await?;
+    open_session(&a).await
+}
+
+pub async fn confirm(State(a): State<Arc<Admin>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Extension(who): Extension<AdminWho>, Body(req): Body<Password>) -> Res {
+    right(&a, peer, req.password).await?;
+    a.app.db(move |db| db.admin_confirmed(&who.token_hash)).await?;
+    Ok(done().into_response())
+}
+
+#[derive(Deserialize)]
+pub struct NewPassword {
+    old: String,
+    password: String,
+}
+
+pub async fn change_password(State(a): State<Arc<Admin>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Extension(who): Extension<AdminWho>, Body(req): Body<NewPassword>) -> Res {
+    fit(&req.password)?;
+    right(&a, peer, req.old).await?;
+    let hashed = blocking(move || hash(&req.password)).await?;
+    a.app
+        .db(move |db| {
+            db.set_password(&hashed, false)?;
+            db.end_other_sessions(&who.token_hash)?;
+            db.log_admin(ADMIN, "srv", "password", json!({}))
+        })
+        .await?;
+    Ok(done().into_response())
+}
+
+pub async fn end_sessions(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>) -> Res {
+    let n = a.app.db(move |db| db.end_other_sessions(&who.token_hash)).await?;
+    Ok(Json(json!({ "closed": n })).into_response())
+}
+
+// ------------------------------------------------------------------ restoring
+
+/// Only while nobody has made the server theirs.
+async fn untouched(a: &Arc<Admin>) -> Result<(), AdminErr> {
+    if a.app.db(|db| db.has_password()).await? { Err(AdminErr::conflict("this server is in use")) } else { Ok(()) }
+}
+
+pub async fn restorable(State(a): State<Arc<Admin>>) -> Res {
+    untouched(&a).await?;
+    let app = a.app.clone();
+    let list = blocking(move || app.copies.as_ref().map(|c| c.store.list()).transpose()).await?.unwrap_or_default();
+    let list: Vec<_> = list.iter().map(|c| json!({ "id": c.id, "at": c.at_ms, "bytes": c.bytes, "checked": c.checked })).collect();
+    Ok(Json(json!({ "list": list })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct Restore {
+    id: String,
+    /// The server's key file, in hexadecimal.
+    #[serde(default)]
+    key: String,
+    /// Without its key: the passwords of the accounts are no longer good, their recovery keys are.
+    #[serde(default)]
+    without_key: bool,
+}
+
+pub async fn restore(State(a): State<Arc<Admin>>, Body(req): Body<Restore>) -> Res {
+    untouched(&a).await?;
+    let Some(dir) = a.app.cfg.backup_dir.clone() else { return Err(AdminErr::gone()) };
+    let key = zeroize::Zeroizing::new(folio_cloud_proto::crypto::unhex(req.key.trim()).unwrap_or_default());
+    let given = if req.key.trim().is_empty() {
+        None
+    } else {
+        Some(crate::setup_key::SetupKey::parse(&key).map_err(|_| AdminErr::new(StatusCode::BAD_REQUEST, "wrong_key", "not a server's key"))?)
+    };
+    let (h, app) = (home(&a).clone(), a.app.clone());
+    let _one = h.asking.lock().await;
+    let mine = h.key_tag.clone();
+    // What is restored waits beside the data until the server starts again.
+    let said = blocking(move || {
+        let to = app.cfg.data_dir.join(start::WAITING);
+        let clean = || if to.exists() { std::fs::remove_dir_all(&to) } else { Ok(()) };
+        clean()?;
+        crate::admin::backup::restore(&dir, Some(&req.id), &to)?;
+        let its = crate::db::Db::open(&to.join(start::DB_FILE))?.setting(KEY_TAG)?;
+        let tag = given.as_ref().map_or(mine, super::key_tag);
+        // `None`: a backup of a server that kept no mark of its key.
+        if its.as_ref().is_none_or(|i| *i != tag) && !req.without_key && (its.is_some() || given.is_none()) {
+            clean()?;
+            return Ok(Some(if given.is_some() { "wrong_key" } else { "need_key" }));
+        }
+        crate::db::Db::open(&to.join(start::DB_FILE))?.end_sessions()?;
+        if given.is_some() {
+            super::tls::write_private(&to.join(start::KEY_FILE), &key)?;
+        }
+        super::tls::write_private(&to.join(start::WHOLE), b"")?;
+        Ok(None)
+    })
+    .await?;
+    if let Some(why) = said {
+        return Err(AdminErr::new(StatusCode::CONFLICT, why, "the server's key of that backup is needed"));
+    }
+    h.restart();
+    Ok(Json(json!({ "restarting": true })).into_response())
+}
+
+// ------------------------------------------------------------------ settings
+
+/// The settings, everywhere they rule.
+fn keep(app: &App, db: &mut crate::db::Db, s: Settings) -> anyhow::Result<()> {
+    db.set_home(&s)?;
+    if let Some(h) = &app.home {
+        *h.settings.write().unwrap_or_else(|e| e.into_inner()) = s;
+    }
+    Ok(())
+}
+
+/// What Folio is given to find this server. `host`: how the panel was opened.
+fn address(app: &App, s: &Settings, host: &str) -> (String, String) {
+    if s.way != Way::Home {
+        return (s.domain.clone(), s.domain.clone());
+    }
+    let name = match host.strip_prefix('[').and_then(|h| h.split_once(']')) {
+        Some((v6, _)) => format!("[{v6}]"),
+        None => host.rsplit_once(':').map_or(host, |(h, _)| h).to_string(),
+    };
+    let url = format!("{name}:{}", app.cfg.listen.port());
+    let print = app.home.as_ref().map_or("", |h| h.certs.fingerprint());
+    (url.clone(), format!("{url}#{print}"))
+}
+
+/// The same for the mails, which nobody opened the panel for.
+pub(crate) fn address_for_mail(app: &App) -> Option<String> {
+    let s = app.home.as_ref()?.settings();
+    let host = app.db.lock().unwrap_or_else(|e| e.into_inner()).setting(HOST).ok().flatten();
+    if s.way == Way::Home && host.is_none() {
+        return None;
+    }
+    Some(address(app, &s, &host.unwrap_or_default()).1)
+}
+
+fn host_of(headers: &HeaderMap) -> String {
+    headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()
+}
+
+fn state(app: &App, host: &str) -> anyhow::Result<Value> {
+    let h = app.home.as_ref().expect("this edition");
+    let s = h.settings();
+    let space = disk::space(&app.cfg.data_dir).unwrap_or_default();
+    let last = app.copies.as_ref().map(|c| c.store.list()).transpose()?.unwrap_or_default().into_iter().next();
+    let same = app.cfg.backup_dir.as_ref().is_some_and(|b| super::same_disk(&app.cfg.data_dir, b));
+    let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
+    // Opened from this very computer, the address the others see it at.
+    let seen = db.setting(HOST)?;
+    let host = if !host.starts_with("localhost") && !host.starts_with("127.") {
+        if seen.as_deref() != Some(host) {
+            db.set_setting(HOST, host)?;
+        }
+        host.to_string()
+    } else {
+        seen.unwrap_or_else(|| host.to_string())
+    };
+    let mut v = serde_json::to_value(&s)?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("ready");
+        o["mail"]["has_password"] = json!(!s.mail.password.is_empty());
+        o["mail"].as_object_mut().map(|m| m.remove("password"));
+    }
+    let (url, connect) = address(app, &s, &host);
+    let (checked, latest) = known_version(&db)?;
+    Ok(json!({
+        "settings": v,
+        "disk": { "total": space.total, "free": space.free, "folio": db.all_used()? },
+        "backup": { "folder": app.copies.is_some(), "same_disk": same, "last": last.as_ref().map(|b| b.at_ms), "bytes": last.map(|b| b.bytes) },
+        "address": { "url": url, "connect": connect, "fingerprint": (s.way == Way::Home).then(|| h.certs.fingerprint()), "cert_until": (s.way == Way::Domain).then(|| h.certs.until(&s.domain)).flatten() },
+        "sessions": db.admin_sessions()?, "seats": SEATS, "people": db.seats_taken()?,
+        "version": { "current": env!("CARGO_PKG_VERSION"), "latest": latest, "checked": checked },
+        "restarting": h.restarting.load(Ordering::SeqCst),
+    }))
+}
+
+pub async fn get(State(a): State<Arc<Admin>>, headers: HeaderMap) -> Res {
+    let app = a.app.clone();
+    Ok(Json(blocking(move || state(&app, &host_of(&headers))).await?).into_response())
+}
+
+/// `new` over `old`, only the fields it has.
+fn merge(old: &mut Value, new: Value) {
+    match (old, new) {
+        (Value::Object(o), Value::Object(n)) => {
+            for (k, v) in n {
+                match o.get_mut(&k) {
+                    Some(x) => merge(x, v),
+                    // Refused when it is read back: no such setting.
+                    None => {
+                        o.insert(k, v);
+                    }
+                }
+            }
+        }
+        (o, n) => *o = n,
+    }
+}
+
+pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>, headers: HeaderMap, Body(mut change): Body<Value>) -> Res {
+    if !change.is_object() || change.get("ready").is_some() {
+        return Err(AdminErr::bad("not settings"));
+    }
+    if let Some(d) = change.get_mut("domain") {
+        *d = json!(d.as_str().unwrap_or_default().trim().trim_end_matches('.').to_ascii_lowercase());
+    }
+    let (app, h) = (a.app.clone(), home(&a).clone());
+    let fields: Vec<String> = change.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    let restart = blocking(move || {
+        let made = app.copies.as_ref().map(|c| c.store.list()).transpose()?.unwrap_or_default().len();
+        let mut db = app.db.lock().unwrap_or_else(|e| e.into_inner());
+        let old = h.settings();
+        let mut v = serde_json::to_value(&old)?;
+        merge(&mut v, change);
+        let new = match serde_json::from_value::<Settings>(v) {
+            Ok(n) => n,
+            Err(_) => return Ok(Err(AdminErr::bad("no such setting"))),
+        };
+        if let Some(what) = new.problem() {
+            return Ok(Err(AdminErr::bad(what)));
+        }
+        let restart = old.restarts(&new);
+        if restart && crate::admin::health::running(&app) {
+            return Ok(Err(AdminErr::conflict("a backup is being made")));
+        }
+        // While the wizard runs there is nothing to lose.
+        let fewer = new.backup.keep < old.backup.keep && made > new.backup.keep;
+        let gone = fewer || old.deletes(&new) || (old.books && !new.books);
+        if old.ready && gone && !db.take_confirmation(&who.token_hash)? {
+            return Ok(Err(AdminErr::confirm()));
+        }
+        let n = new.backup.keep;
+        db.log_admin(ADMIN, "srv", "settings", json!({ "fields": fields }))?;
+        keep(&app, &mut db, new)?;
+        drop(db);
+        if let Some(c) = app.copies.as_ref().filter(|_| fewer && !crate::admin::health::running(&app)) {
+            c.store.prune(n)?;
+        }
+        Ok(Ok(restart))
+    })
+    .await??;
+    if restart {
+        home(&a).restart();
+    }
+    get(State(a), headers).await
+}
+
+pub async fn finish(State(a): State<Arc<Admin>>, headers: HeaderMap) -> Res {
+    let app = a.app.clone();
+    a.app
+        .db(move |db| {
+            let mut s = app.home.as_ref().expect("this edition").settings();
+            s.ready = true;
+            keep(&app, db, s)
+        })
+        .await?;
+    get(State(a), headers).await
+}
+
+// ------------------------------------------------------------------ trying things
+
+#[derive(Deserialize)]
+pub struct Address {
+    way: Way,
+    #[serde(default)]
+    domain: String,
+}
+
+pub async fn check_address(State(a): State<Arc<Admin>>, Body(req): Body<Address>) -> Res {
+    let say = |name: Option<bool>, reach: Option<bool>, cert: Option<bool>, wait: bool| Ok(Json(json!({ "name": name, "reach": reach, "cert": cert, "wait": wait })).into_response());
+    let domain = req.domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    if req.way == Way::Home {
+        return say(None, None, None, false);
+    }
+    if !is_domain(&domain) {
+        return say(Some(false), None, None, false);
+    }
+    if !crate::account::under_limit(&a.app, "home-address".into(), 30) {
+        return Err(AdminErr::new(StatusCode::TOO_MANY_REQUESTS, "wait", "too many tries"));
+    }
+    if req.way == Way::Proxy {
+        let r = blocking(move || {
+            use std::net::ToSocketAddrs as _;
+            if (domain.as_str(), 443).to_socket_addrs().is_err() {
+                return Ok((false, None));
+            }
+            Ok((true, Some(web::answers(&domain).unwrap_or(false))))
+        })
+        .await?;
+        return say(Some(r.0), r.1, r.1, false);
+    }
+    let h = home(&a);
+    let _one = h.asking.lock().await;
+    if h.certs.until(&domain).is_some_and(|u| u - now_ms() > acme::RENEW_MS) {
+        return say(Some(true), Some(true), Some(true), false);
+    }
+    // Let's Encrypt comes from outside, as everybody else will: whatever it finds is what there is.
+    match acme::obtain(&h.certs, &a.app.cfg.data_dir.join("tls"), &domain, a.app.cfg.acme_directory.as_deref()).await {
+        Ok(()) => say(Some(true), Some(true), Some(true), false),
+        Err(acme::Fail::Name) => say(Some(false), None, None, false),
+        Err(acme::Fail::Reach) => say(Some(true), Some(false), None, false),
+        Err(acme::Fail::Wait) => say(None, None, Some(false), true),
+        Err(acme::Fail::Other) => say(None, None, Some(false), false),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TryMail {
+    mail: Value,
+    to: String,
+}
+
+pub async fn mail_test(State(a): State<Arc<Admin>>, Body(req): Body<TryMail>) -> Res {
+    if !crate::account::under_limit(&a.app, "admin-mail-test".into(), 20) {
+        return Err(AdminErr::new(StatusCode::TOO_MANY_REQUESTS, "wait", "too many tests"));
+    }
+    let s = home(&a).settings();
+    let mut v = serde_json::to_value(&s.mail).map_err(anyhow::Error::from)?;
+    merge(&mut v, req.mail);
+    let mail: super::settings::Mail = serde_json::from_value(v).map_err(|_| AdminErr::bad("mail"))?;
+    if (Settings { mail: super::settings::Mail { on: true, ..mail.clone() }, ..Default::default() }).problem().is_some() || req.to.parse::<lettre::Address>().is_err() {
+        return Err(AdminErr::bad("mail"));
+    }
+    let r = blocking(move || {
+        let (subject, body) = Mail::Test.text(crate::mail::Lang::parse(&s.lang), "");
+        Ok(match SmtpMailer::new(&super::smtp(&mail)) {
+            Ok(m) => m.send(&req.to, &Mail::Test, &subject, &body).map_err(|e| e.detail),
+            Err(_) => Err("connection".into()),
+        })
+    })
+    .await?;
+    Ok(Json(json!({ "ok": r.is_ok(), "detail": r.err() })).into_response())
+}
+
+pub async fn version(State(a): State<Arc<Admin>>, headers: HeaderMap) -> Res {
+    if !crate::account::under_limit(&a.app, "home-version".into(), 20) {
+        return Err(AdminErr::new(StatusCode::TOO_MANY_REQUESTS, "wait", "too many tries"));
+    }
+    let app = a.app.clone();
+    blocking(move || super::find_version(&app)).await.map_err(|_| AdminErr::new(StatusCode::BAD_GATEWAY, "offline", "no answer"))?;
+    get(State(a), headers).await
+}
+
+// ------------------------------------------------------------------ to take away
+
+pub async fn key(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>) -> Res {
+    let app = a.app.clone();
+    let b = blocking(move || {
+        // The wizard asks for it with the password just typed.
+        let ready = app.home.as_ref().is_some_and(|h| h.settings().ready);
+        let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
+        if ready && !db.take_confirmation(&who.token_hash)? {
+            return Ok(None);
+        }
+        db.log_admin(ADMIN, "srv", "key", json!({}))?;
+        let at = app.cfg.setup_key.clone().unwrap_or_else(|| app.cfg.data_dir.join(start::KEY_FILE));
+        Ok(Some(std::fs::read(at)?))
+    })
+    .await?
+    .ok_or_else(AdminErr::confirm)?;
+    Ok(file("folio-server.key", b))
+}
+
+pub async fn diagnostics(State(a): State<Arc<Admin>>) -> Res {
+    let app = a.app.clone();
+    let text = blocking(move || {
+        use std::fmt::Write as _;
+        let s = app.home.as_ref().expect("this edition").settings();
+        let space = disk::space(&app.cfg.data_dir).unwrap_or_default();
+        let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
+        let (accounts, books) = db.live_counts()?;
+        let mut t = String::new();
+        writeln!(t, "folio-cloud {} ({} {})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)?;
+        writeln!(t, "way {:?}, mail {}, alerts {:?}, backups {} {:?} keep {}", s.way, s.mail.on, s.alerts.to, s.backup.on, s.backup.every, s.backup.keep)?;
+        writeln!(t, "accounts {accounts}, notebooks {books}, used {}, limit {:?}, disk {} free {}", db.all_used()?, s.space_max, space.total, space.free)?;
+        writeln!(t, "connected {}, mail {:?}, backup failed {:?}", app.connections(), db.mail_state()?, db.setting("backup_failed")?)?;
+        for e in db.server_errors()? {
+            writeln!(t, "error {} x{} last {} {}", e.kind, e.count, e.last, e.detail)?;
+        }
+        drop(db);
+        // The log has no names, addresses or content (crates/log). Its last lines.
+        let mut logs: Vec<_> = std::fs::read_dir(app.cfg.data_dir.join("logs")).into_iter().flatten().flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+        logs.sort();
+        if let Some((_, p)) = logs.last() {
+            let l = String::from_utf8_lossy(&std::fs::read(p)?).into_owned();
+            let lines: Vec<&str> = l.lines().collect();
+            writeln!(t, "\n{}", lines[lines.len().saturating_sub(500)..].join("\n"))?;
+        }
+        Ok(t)
+    })
+    .await?;
+    Ok(file("folio-server.txt", text.into_bytes()))
+}
+
+pub async fn codes(State(a): State<Arc<Admin>>) -> Res {
+    let h = home(&a);
+    let v: Vec<_> = if h.settings().mail.on { Vec::new() } else { h.codes.waiting(a.app.cfg.code_ttl) }.into_iter().map(|(email, code, until)| json!({ "email": email, "code": code, "until": until })).collect();
+    Ok(Json(json!({ "codes": v })).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_panel_is_not_opened_by_a_name_of_the_internet() {
+        for h in ["192.168.1.20:8788", "localhost:8788", "nas:8788", "nas.local", "[fd00::1]:8788", "folio.example.org:8788", "NAS.LAN:8788"] {
+            assert!(may_open(h, "folio.example.org"), "{h}");
+        }
+        for h in ["evil.example.com:8788", "folio.example.org.evil.com", "", "[evil]:1", "192.168.1.20.evil.com:8788"] {
+            assert!(!may_open(h, "folio.example.org"), "{h}");
+        }
+        assert!(["192.168.1.2", "10.1.1.1", "::1", "fe80::1", "::ffff:172.18.0.1"].iter().all(|i| from_home(i.parse().unwrap())));
+        assert!(!["203.0.113.4", "2001:db8::1", "::ffff:8.8.8.8"].iter().any(|i| from_home(i.parse().unwrap())));
+    }
+
+    #[test]
+    fn a_change_only_touches_its_fields() {
+        let mut v = json!({ "a": 1, "b": { "c": 2, "d": 3 } });
+        merge(&mut v, json!({ "b": { "d": null } }));
+        assert_eq!(v, json!({ "a": 1, "b": { "c": 2, "d": null } }));
+    }
+}

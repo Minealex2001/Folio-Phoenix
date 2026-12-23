@@ -3,6 +3,7 @@
 # at hand. It starts deploy/docker/compose.yml with Caddy and its own test certificate on free ports, under a
 # name of its own, and removes all it made. Nothing leaves this machine.
 set -euo pipefail
+# With `pipefail`, `grep -q` would end the pipe before the other side is done, and that is a failure: no -q here.
 
 image="${1:-folio-cloud}"
 here=$(cd "$(dirname "$0")/../.." && pwd)
@@ -44,9 +45,9 @@ page() { curl -fsSk --noproxy '*' --retry 10 --retry-delay 1 --retry-all-errors 
 cli() { dc exec -T folio-cloud /usr/local/bin/folio-cloud "$@"; }
 
 echo "- both servers answer through Caddy, each with its own address"
-page cloud.localhost /status | grep -q '"service":"folio-cloud"'
-page cloud.localhost /.well-known/openid-configuration | grep -q '"issuer":"https://cloud.localhost"'
-page cloud-dev.localhost /.well-known/openid-configuration | grep -q '"issuer":"https://cloud-dev.localhost"'
+page cloud.localhost /status | grep '"service":"folio-cloud"' > /dev/null
+page cloud.localhost /.well-known/openid-configuration | grep '"issuer":"https://cloud.localhost"' > /dev/null
+page cloud-dev.localhost /.well-known/openid-configuration | grep '"issuer":"https://cloud-dev.localhost"' > /dev/null
 
 echo "- the panel and the development routes are not on the public address"
 for p in /dev/last-code /admin /metrics; do
@@ -56,9 +57,9 @@ for p in /dev/last-code /admin /metrics; do
 done
 
 echo "- the terminal works next to the running server"
-cli admin create admin@example.org --data-dir /data | grep -q 'administra'
-cli admin web add web https://example.org/cb --data-dir /data | grep -q FOLIO_CLIENT_ID
-cli admin stats --data-dir /data | grep -q accounts
+cli admin create admin@example.org --data-dir /data | grep 'administra' > /dev/null
+cli admin web add web https://example.org/cb --data-dir /data | grep FOLIO_CLIENT_ID > /dev/null
+cli admin stats --data-dir /data | grep accounts > /dev/null
 
 echo "- it runs without privileges and stops when asked"
 c=$(dc ps -q folio-cloud)
@@ -70,7 +71,7 @@ dc stop folio-cloud > /dev/null 2>&1
 
 echo "- its data is there after making the container again, and in the backup"
 dc up -d --no-build --wait --wait-timeout 90 --force-recreate folio-cloud
-cli admin web --data-dir /data | grep -q example.org
+cli admin web --data-dir /data | grep example.org > /dev/null
 for _ in $(seq 20); do cli backup check --backup-dir /backups > /dev/null 2>&1 && ok=1 && break; sleep 1; done
 [ "${ok:-}" = 1 ] || { echo "no backup"; exit 1; }
 echo "ok: $(docker image inspect -f '{{.Size}}' "$image" | awk '{printf "%.0f MB", $1/1e6}')"

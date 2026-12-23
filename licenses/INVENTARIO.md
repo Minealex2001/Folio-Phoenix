@@ -973,6 +973,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | httpdate | 1.0.4 | MIT OR Apache-2.0 | todos |
 | folio | hyper | 1.13.1 | MIT | todos |
 | folio | hyper-util | 0.1.22 | MIT | todos |
+| folio | instant-acme | 0.8.6 | Apache-2.0 | todos |
 | folio | kbkdf | 0.1.0-rc.1 | MIT OR Apache-2.0 | todos |
 | folio | keccak | 0.2.2 | Apache-2.0 OR MIT | todos |
 | folio | lettre | 0.11.26 | MIT | todos |
@@ -991,7 +992,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | passkey-client | 0.6.1 | MIT OR Apache-2.0 | todos |
 | folio | passkey-crypto | 0.1.2 | MIT OR Apache-2.0 | todos |
 | folio | passkey-types | 0.6.1 | MIT OR Apache-2.0 | todos |
-| folio | pem | 4.0.1 | MIT | linux |
+| folio | pem | 4.0.1 | MIT | todos |
 | folio | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | todos |
 | folio | pkcs1 | 0.8.0 | Apache-2.0 OR MIT | todos |
 | folio | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | todos |
@@ -1004,7 +1005,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | quoted_printable | 0.5.2 | 0BSD | todos |
 | folio | rand_chacha | 0.10.1 | MIT OR Apache-2.0 | todos |
 | folio | rand_xorshift | 0.5.0 | MIT OR Apache-2.0 | todos |
-| folio | rcgen | 0.14.12 | MIT OR Apache-2.0 | linux |
+| folio | rcgen | 0.14.12 | MIT OR Apache-2.0 | todos |
 | folio | rfc6979 | 0.6.0 | Apache-2.0 OR MIT | todos |
 | folio | ring | 0.17.14 | Apache-2.0 AND ISC | todos |
 | folio | rsa | 0.10.0 | MIT OR Apache-2.0 | todos |
@@ -1042,7 +1043,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio | wnaf | 0.14.1 | Apache-2.0 OR MIT | todos |
 | folio | x509-cert | 0.3.2 | Apache-2.0 OR MIT | todos |
-| folio | yasna | 0.6.0 | MIT OR Apache-2.0 | linux |
+| folio | yasna | 0.6.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | aes-kw | 0.3.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | annotate-snippets | 0.11.5 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | anstyle | 1.0.14 | MIT OR Apache-2.0 | linux |
@@ -1087,6 +1088,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | httpdate | 1.0.4 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | hyper | 1.13.1 | MIT | todos |
 | folio-llm-worker | hyper-util | 0.1.22 | MIT | todos |
+| folio-llm-worker | instant-acme | 0.8.6 | Apache-2.0 | todos |
 | folio-llm-worker | jobserver | 0.1.35 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | kbkdf | 0.1.0-rc.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | keccak | 0.2.2 | Apache-2.0 OR MIT | todos |
@@ -1107,7 +1109,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | passkey-client | 0.6.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | passkey-crypto | 0.1.2 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | passkey-types | 0.6.1 | MIT OR Apache-2.0 | todos |
-| folio-llm-worker | pem | 4.0.1 | MIT | linux |
+| folio-llm-worker | pem | 4.0.1 | MIT | todos |
 | folio-llm-worker | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | phf_codegen | 0.14.0 | MIT | todos |
 | folio-llm-worker | pkcs1 | 0.8.0 | Apache-2.0 OR MIT | todos |
@@ -1122,7 +1124,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | quoted_printable | 0.5.2 | 0BSD | todos |
 | folio-llm-worker | rand_chacha | 0.10.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | rand_xorshift | 0.5.0 | MIT OR Apache-2.0 | todos |
-| folio-llm-worker | rcgen | 0.14.12 | MIT OR Apache-2.0 | linux |
+| folio-llm-worker | rcgen | 0.14.12 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | rfc6979 | 0.6.0 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | ring | 0.17.14 | Apache-2.0 AND ISC | todos |
 | folio-llm-worker | rsa | 0.10.0 | MIT OR Apache-2.0 | todos |
@@ -1173,7 +1175,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio-llm-worker | wnaf | 0.14.1 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | x509-cert | 0.3.2 | Apache-2.0 OR MIT | todos |
-| folio-llm-worker | yasna | 0.6.0 | MIT OR Apache-2.0 | linux |
+| folio-llm-worker | yasna | 0.6.0 | MIT OR Apache-2.0 | todos |
 
 ## Dependencias opcionales que no se compilan
 

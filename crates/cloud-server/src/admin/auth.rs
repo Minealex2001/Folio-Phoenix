@@ -71,7 +71,7 @@ async fn registration(a: &Arc<Admin>, id: Uuid, email: &str, owner: Vec<u8>) -> 
     Ok((setup, options(o)))
 }
 
-fn signed_in(a: &Admin, token: &str) -> Response {
+pub(crate) fn signed_in(a: &Admin, token: &str) -> Response {
     let mut r = done().into_response();
     r.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&a.cookie(Some(token))).expect("a hex token"));
     r

@@ -33,6 +33,7 @@ pub mod link;
 pub mod mailbox;
 pub mod manage;
 pub mod passkey;
+mod pinned;
 mod removals;
 pub mod secrets;
 pub mod space;

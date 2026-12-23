@@ -1,0 +1,573 @@
+// The edition somebody hosts at home: first run, summary and settings. Contract: docs/FOLIO_CLOUD_PROPIO.md.
+// Look: crates/ui/mockup/autoalojar/. It builds on the globals of admin.js and keeps its rules (CSP, escaping).
+"use strict";
+
+Object.assign(ICONS, {
+  'globe': '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  'route': '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+  'sliders': '<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>',
+  'bell': '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+});
+
+const OWN = (() => {
+  const STEPS = ['pass', 'address', 'space', 'backup', 'mail', 'done'];
+  const PAGES = [[['space', 'hard-drive'], ['keep', 'history'], ['backup', 'layers']], [['people', 'users'], ['net', 'globe'], ['mail', 'mail'], ['alerts', 'bell']], [['safe', 'shield-check'], ['ver', 'refresh-cw'], ['gen', 'sliders']]];
+  const RECOMMENDED = {per_person: 50 * GB, history_days: 30, backup: {on: true, every: 'day', hour: 4, keep: 14}, mail: {on: false}};
+  // What is being typed or looked at, and is gone with the screen.
+  let o = {}, stepShown = 0, saves = Promise.resolve(), name = '', url = '';
+  const fresh = () => { o = {pw: '', addr: null, check: null, mail: null, test: null, detail: '', restore: false, key: false, conn: null, to: null, slide: null}; };
+  fresh();
+
+  const d = () => data('own');
+  const cfg = () => d().settings;
+  const house = () => (location.hostname.includes(':') ? `[${location.hostname.replace(/[[\]]/g, '')}]` : location.hostname);
+  const inWizard = () => !S.me.ready;
+
+  Object.assign(SAID, {full: 'own.full_err', need_key: 'own.need_key', wrong_key: 'own.wrong_key', home_only: 'own.home_only', copying: 'own.copying', no_network: 'own.no_network'});
+
+  // ---------- routes ----------
+  const nav = [['home', 'house'], ['settings', 'sliders']];
+  const navOn = () => S.route === 'settings' || S.route === 'log' ? 'settings' : 'home';
+  function needs() {
+    return ({home: ['overview', 'own', 'accounts', 'invites', 'codes'], account: ['account/' + S.arg, 'overview', 'accounts', 'own'], log: ['log/' + LOGS[S.logF], 'own'],
+      settings: S.arg === 'backup' ? ['overview', 'own'] : ['own'], setup: S.arg === 'pass' ? ['restorable'] : ['own']})[S.route] || [];
+  }
+  function route(err = '') {
+    closeMenu(); $$('.backdrop').forEach(b => b._close?.(null));
+    if (LOGS.includes('plan')) LOGS.splice(LOGS.indexOf('plan'), 1);
+    const [r = '', a = ''] = location.hash.replace(/^#\//, '').split('/');
+    let to = ['home', 'settings', 'setup', 'account', 'log', 'login'].includes(r) ? r : 'home', arg = a;
+    if (!S.me.password) { to = 'setup'; arg = 'pass'; }
+    else if (!S.me.signed_in) { if (to !== 'login') S.after = location.hash; to = 'login'; arg = ''; }
+    else if (!S.me.ready) { to = 'setup'; arg = STEPS.indexOf(a) > 0 && r === 'setup' ? a : 'address'; }
+    else if (to === 'login' || (to === 'setup' && a !== 'address' && a !== 'mail')) { to = 'home'; arg = ''; }
+    if (to === 'settings' && arg && !PAGES.flat().some(p => p[0] === arg)) arg = '';
+    if (to === 'account') { try { arg = decodeURIComponent(a); } catch { arg = ''; } }
+    if (to === 'home' || to === 'login' || to === 'log') arg = '';
+    const hash = '#/' + to + (arg ? '/' + encodeURIComponent(arg) : '');
+    if (location.hash !== hash) history.replaceState(null, '', hash);
+    if (to !== S.route || arg !== S.arg) { const key = o.key, pw = o.pw; fresh(); o.key = key; if (arg === 'pass') o.pw = pw; }
+    S.route = to; S.arg = arg; S.gateErr = err;
+    title(); render('enter'); $('#main').scrollTop = 0; S.refreshed = Date.now();
+    ($('#view [data-af]') || $('#view h1'))?.focus({preventScroll: true});
+    if (to !== 'login') reload();
+  }
+  function title() {
+    const k = S.route === 'setup' ? 'own.title.setup' : S.route === 'settings' ? S.arg ? 'own.set.' + S.arg : 'nav.settings' : 'title.' + S.route;
+    document.title = `${t(S.route === 'home' || S.route === 'log' ? 'nav.' + S.route : k)} · Folio Cloud`;
+  }
+  async function state() { S.me = await send('GET', '/state'); }
+
+  // The server starts again inside: the page waits for it and goes on where it was.
+  async function restarted() {
+    S.restarting = true; closeMenu(); render('enter');
+    const from = Date.now();
+    await wait(1500);
+    for (;;) {
+      try { await state(); break; } catch { if (Date.now() - from > 60000) o.stuck = true, render(); await wait(1000); }
+    }
+    S.restarting = false; o.stuck = false; S.d = {};
+  }
+
+  // ---------- saving ----------
+  // Only what changed goes. It shows at once and goes back if the server says no.
+  const merge = (to, patch) => { const was = {}; for (const [k, v] of Object.entries(patch)) { if (v && typeof v === 'object') was[k] = merge(to[k], v); else { was[k] = to[k]; to[k] = v; } } return was; };
+  const changed = (now, patch) => { const out = {}; for (const [k, v] of Object.entries(patch)) { if (v && typeof v === 'object') { const x = changed(now[k] || {}, v); if (Object.keys(x).length) out[k] = x; } else if (now[k] !== v) out[k] = v; } return out; };
+  function saved() { $$('#toasts .saved').forEach(x => x.remove()); toast(t('own.saved')); $$('#toasts .toast').at(-1)?.classList.add('saved'); }
+  async function put(patch) {
+    let r;
+    try { r = await api('PUT', '/own', patch); } catch (x) { if (x.code === 'conflict') x.code = 'copying'; throw x; }
+    const e = S.d.own ??= {seq: 0};
+    e.seq++; const {restarting, ...v} = r; if (v.settings) { e.v = v; e.st = 'ok'; }
+    return restarting;
+  }
+  function save(patch, quiet) {
+    patch = changed(cfg(), patch);
+    if (!Object.keys(patch).length) return Promise.resolve(true);
+    const was = merge(cfg(), patch); render();
+    return saves = saves.then(async () => {
+      try {
+        const again = await put(patch);
+        if (again) { await restarted(); route(); } else render();
+        if (!quiet) saved();
+        return true;
+      } catch (e) {
+        if (d()) merge(cfg(), was);
+        o.slide = null; render();
+        if (e.code !== 'signed_out') toast(said(e), {bad: 1});
+        return false;
+      }
+    });
+  }
+
+  // ---------- the password, again ----------
+  const pwField = (id, label, auto, more = '') => `<label class="fl"><span class="lbl">${T(label)}</span><span class="field"><input id="${id}" type="password" autocomplete="${auto}" ${more}></span></label>`;
+  async function confirm(signal) {
+    const ok = await layer(`${head('key-round', t('own.confirm.title'), t('own.confirm.text'))}${pwField('cpw', 'own.password', 'current-password', 'data-af')}<div class="dlg-actions"><button type="button" class="btn" data-x>${T('do.cancel')}</button><button type="button" class="btn pri" id="ok" disabled><span>${T('own.confirm.go')}</span></button></div>`, (box, close, stop) => {
+      const i = $('#cpw', box), b = $('#ok', box);
+      i.oninput = () => { b.disabled = !i.value; }; i.onkeydown = e => { if (e.key === 'Enter' && !b.disabled) b.click(); };
+      b.onclick = working(box, close, stop, () => send('POST', '/own/confirm', {password: i.value}));
+      signal?.addEventListener('abort', () => close(null));
+    });
+    if (!ok) throw new Fail('cancelled');
+  }
+  function changePassword() {
+    layer(`${head('key-round', t('own.pw.title'), t('own.pw.text'))}${pwField('pwo', 'own.pw.old', 'current-password', 'data-af')}${pwField('pwn', 'own.pw.new', 'new-password')}<div class="note">${T('own.pw.min')}</div><div class="dlg-actions"><button type="button" class="btn" data-x>${T('do.cancel')}</button><button type="button" class="btn pri" id="ok" disabled><span>${T('own.change')}</span></button></div>`, (box, close, signal) => {
+      const a = $('#pwo', box), n = $('#pwn', box), b = $('#ok', box);
+      box.oninput = () => { b.disabled = !a.value || n.value.length < 10; };
+      box.onkeydown = e => { if (e.key === 'Enter' && e.target.matches('input') && !b.disabled) b.click(); };
+      b.onclick = working(box, close, signal, async () => { await api('POST', '/own/change-password', {old: a.value, password: n.value}, signal); toast(t('own.pw.done')); load('own'); });
+    });
+  }
+
+  // ---------- restoring ----------
+  async function wake() { await restarted(); history.replaceState(null, '', '#/home'); route(); if (S.me.password) toast(t('own.restored')); }
+  const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+  async function keyDialog(id) {
+    const how = await layer(`${head('key-round', t('own.restore_key.title'), t('own.restore_key.text'))}<label class="fl"><span class="lbl">${T('own.key')}</span><input type="file" id="kf" class="file" data-af></label><div class="dlg-actions"><button type="button" class="btn" id="nokey">${T('own.restore_nokey')}</button><span class="gap"></span><button type="button" class="btn" data-x>${T('do.cancel')}</button><button type="button" class="btn pri" id="ok" disabled><span>${T('own.restore_go')}</span></button></div>`, (box, close, signal) => {
+      const f = $('#kf', box), b = $('#ok', box);
+      f.onchange = () => { $('#derr', box)?.remove(); b.disabled = !f.files.length; };
+      b.onclick = working(box, close, signal, async () => {
+        const chosen = f.files[0];
+        // A server's key is a few hundred bytes.
+        if (chosen.size > 100000) throw new Fail('wrong_key');
+        await send('POST', '/own/restore', {id, key: hex(await chosen.arrayBuffer())});
+      });
+      $('#nokey', box).onclick = () => close('without');
+    });
+    if (how === true) return wake();
+    if (how !== 'without') return;
+    ask({icon: 'triangle-alert', dang: 1, title: t('own.nokey.title'), text: t('own.nokey.text'), ok: t('own.nokey.go'), run: async () => { await send('POST', '/own/restore', {id, without_key: true}); setTimeout(wake, 0); }});
+  }
+
+  // ---------- files and the clipboard ----------
+  async function file(path, as, retry = true) {
+    let r; try { r = await fetch('/api' + path, {signal: AbortSignal.timeout(60000)}); } catch { throw new Fail('offline'); }
+    if (!r.ok) {
+      let code; try { code = (await r.json()).code; } catch { /* no body */ }
+      if (code === 'confirm' && retry) { await confirm(); return file(path, as, false); }
+      if (r.status === 401) { signedOut(); throw new Fail('signed_out'); }
+      throw new Fail(code || BY_STATUS[r.status] || 'internal', r.status);
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = as;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  async function copy(text) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch {
+      // Over plain http there is no clipboard API.
+      const a = document.createElement('textarea'), back = document.activeElement; a.value = text; a.className = 'sr'; document.body.append(a); a.select();
+      try { ok = document.execCommand('copy'); } catch { /* said below */ } a.remove(); back?.focus();
+    }
+    toast(t(ok ? 'own.copied' : 'own.copy_failed'), {bad: !ok});
+  }
+
+  // ---------- pieces ----------
+  const lbtn = (label, a, c = '', more = {}) => btn(label, a, {...more, v: 'lg ' + c});
+  const sw = (key, label, on) => `<button type="button" class="sw ${on ? 'on' : ''}" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" data-act="oSw" data-arg="${key}" id="sw-${key.replace('.', '-')}"><i></i></button>`;
+  const line = (c, icon, text, sub = '') => `<div class="chk ${c}">${ic(icon, 16, icon === 'loader-circle' ? 'spin' : '')}<span><b>${esc(text)}</b>${sub ? '<br>' + esc(sub) : ''}</span></div>`;
+  const fold = (open, inner, id) => `<div class="fold ${open ? 'open' : ''}" data-row="${id}"${open ? '' : ' inert'}><div>${inner}</div></div>`;
+  const srow = row;
+
+  // Each choice of the settings: what there is now, what can be picked and how it is written.
+  const days = n => t('own.n_days', {n}), hours = n => n === 168 ? days(7) : t('own.n_hours', {n});
+  const limit = v => v == null ? t('own.no_limit') : size(v);
+  const keepN = n => t('srv.keep_n', {n});
+  const tzName = m => `UTC${m < 0 ? '−' : '+'}${Math.floor(Math.abs(m) / 60)}${m % 60 ? ':' + String(Math.abs(m % 60)).padStart(2, '0') : ''}`;
+  const zoneOffset = zone => { const at = Math.floor(Date.now() / MIN) * MIN, p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric'}).formatToParts(at).map(x => [x.type, +x.value])); return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - at) / MIN); };
+  function zones() {
+    const all = [['own.tz.madrid', 'Europe/Madrid'], ['own.tz.canary', 'Atlantic/Canary'], ['own.tz.mexico', 'America/Mexico_City']].map(([k, z]) => { const m = zoneOffset(z); return [m, `${t(k)} (${tzName(m)})`]; });
+    all.push([0, 'UTC']);
+    for (const m of [-new Date().getTimezoneOffset(), cfg().tz]) if (!all.some(x => x[0] === m)) all.push([m, tzName(m)]);
+    return all;
+  }
+  const CHOICES = {
+    per_person: [c => c.per_person, [null, 10 * GB, 50 * GB, 100 * GB, 500 * GB], limit, 'own.per_person'],
+    file_max: [c => c.file_max, [100 * MB, 500 * MB, 2 * GB, 10 * GB, null], limit, 'own.file_max'],
+    warn_at: [c => c.warn_at, [70, 80, 90], n => t('own.percent', {n}), 'own.warn_at'],
+    history_days: [c => c.history_days, [7, 30, 180, 0], n => n ? days(n) : t('own.forever'), 'own.history'],
+    log_days: [c => c.log_days, [30, 90, 365], n => n === 365 ? t('give.year') : days(n), 'own.server_log'],
+    'backup.every': [c => c.backup.every, ['day', 'week'], v => t('own.every.' + v), 'own.when'],
+    'backup.hour': [c => c.backup.hour, [0, 2, 4, 6, 13], h => h + ':00', 'own.hour'],
+    'backup.keep': [c => c.backup.keep, [7, 14, 30], keepN, 'own.how_many'],
+    'backup.check': [c => c.backup.check, ['week', 'month', 'never'], v => t('own.check.' + v), 'own.check_them'],
+    invite_days: [c => c.invite_days, [1, 7, 14, 30], days, 'own.invites_expire'],
+    'alerts.to': [c => o.to ?? c.alerts.to, ['none', 'mail', 'ntfy', 'webhook'], v => t('own.to.' + v), 'own.also'],
+    session_hours: [c => c.session_hours, [1, 12, 168], hours, 'own.session'],
+    lang: [c => c.lang, ['es', 'en'], v => (v === 'es' ? T_ES : T_EN)['lang.name'], 'own.mail_lang'],
+    tz: [c => c.tz, null, m => zones().find(z => z[0] === m)?.[1] ?? tzName(m), 'own.tz'],
+  };
+  const options = k => { const [get, list] = CHOICES[k], v = get(cfg()); const all = list ? [...list] : zones().map(z => z[0]); if (!all.includes(v)) all.push(v); return all; };
+  const sel = k => { const [get, , say, label] = CHOICES[k], text = say(get(cfg())); return select(text, 'oSel', 'sel-' + k.replace('.', '-'), `${t(label)}: ${text}`).replace('data-act="oSel"', `data-act="oSel" data-arg="${k}"`); };
+  const patchOf = (k, v) => { const [a, b] = k.split('.'); return b ? {[a]: {[b]: v}} : {[a]: v}; };
+
+  // ---------- space ----------
+  function slider() {
+    const x = d().disk, room = x.free + x.folio, step = room > 40 * GB ? 20 * GB : GB, max = Math.max(step, Math.floor(room / step) * step);
+    const v = Math.min(o.slide ?? cfg().space_max, max), other = Math.max(0, x.total - room), pct = n => (100 * n / x.total).toFixed(2);
+    return `<div class="row"><div class="row-h"><div class="row-t"><div class="row-title"><span>${T('own.space_max')}</span></div></div><span class="big" id="maxT">${esc(size(v))}</span></div>
+      <input type="range" id="o-max" data-o="space" min="${step / GB}" max="${max / GB}" step="${step / GB}" data-v="${Math.round(v / GB)}" aria-label="${T('own.space_max')}" aria-valuetext="${esc(size(v))}">
+      <div class="stack" aria-hidden="true"><i class="c2" data-w="${pct(other)}"></i><i class="c1 live" id="maxB" data-w="${pct(v)}"></i><i></i></div>
+      <div class="legend l3"><div><span><i class="c2"></i>${T('own.other')}</span><b>${esc(size(other))}</b></div><div><span><i class="c1"></i>Folio</span><b id="maxL">${esc(size(v))}</b></div><div><span><i></i>${T('own.left')}</span><b id="maxF">${esc(size(Math.max(0, room - v)))}</b></div></div></div>`;
+  }
+  const perNote = () => { const c = cfg(); return c.per_person && c.per_person * d().seats > c.space_max ? t('own.per_over', {n: d().seats, size: size(c.space_max)}) : t('own.per_note'); };
+  const rowPer = () => srow(t('own.per_person'), perNote(), sel('per_person'), {id: 'per'});
+  const rowHistory = () => srow(t('own.history'), t('own.history_text'), sel('history_days'), {id: 'history'});
+
+  // ---------- copies ----------
+  const copiesWarn = () => !d().backup.folder ? callout('warn', 'triangle-alert', t('own.no_folder'), t('own.no_folder_text'), '', 'w-folder')
+    : d().backup.same_disk ? callout('warn', 'triangle-alert', t('own.same_disk'), t('own.same_disk_text'), '', 'w-same') : '';
+  const lastCopy = () => d().backup.last ? t('own.last_copy', {when: stamp(d().backup.last)}) : t('home.backup_never');
+  const rowOn = desc => srow(t('own.auto'), desc, sw('backup.on', t('own.auto'), cfg().backup.on), {id: 'bk-on'});
+  const rowWhen = () => srow(t('own.when'), '', sel('backup.every') + sel('backup.hour'), {id: 'bk-when', cls: 'wide'});
+  const rowKeep = () => srow(t('own.how_many'), d().backup.bytes ? t('own.copies_take', {size: size(d().backup.bytes)}) : '', sel('backup.keep'), {id: 'bk-keep'});
+
+  // ---------- the first run ----------
+  const steps = n => `<div class="steps" role="img" aria-label="${T('own.step', {n, of: STEPS.length})}">${STEPS.map((_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>`;
+  const hd = (h, p, icon = '') => `<div class="hd">${icon}<h1 tabindex="-1">${esc(h)}</h1>${p ? `<p>${esc(p)}</p>` : ''}</div>`;
+  const backBtn = () => lbtn(t('own.back'), 'oBack');
+  const nextBtn = (dis, label = 'own.next', a = 'oNext') => lbtn(t(label), a, 'pri', {dis, busy: S.busy.has('next')});
+
+  const addrDraft = () => o.addr ??= {way: cfg().way, domain: cfg().domain || ''};
+  const addrOk = () => { const a = addrDraft(), c = o.check; if (a.way === 'home') return true; if (!inWizard() && a.way === cfg().way && a.domain === cfg().domain) return true; if (c?.wait) return true; /* the server asks again by itself */ return !!c && c !== 'run' && ![c.name, c.reach, c.cert].includes(false); };
+  function checks(c, way) {
+    if (!c) return '';
+    if (c === 'run') return line('go', 'loader-circle', t('own.checking'), way === 'domain' ? t('own.checking_long') : '');
+    const one = (v, yes, no, sub) => v == null ? '' : v ? line('', 'circle-check', t(yes)) : line('bad', 'circle-alert', t(no), sub);
+    return one(c.name, 'own.name_ok', 'own.name_bad')
+      + one(c.reach, 'own.reach_ok', 'own.reach_bad', t(way === 'proxy' ? 'own.reach_proxy' : 'own.reach_router', {ip: house()}))
+      + (c.wait ? line('bad', 'circle-alert', t('own.cert_wait')) : one(c.cert, way === 'domain' ? 'own.cert_ready' : 'own.cert_ok', 'own.cert_bad'))
+      + (!c.wait && c.name == null && c.reach == null && c.cert == null ? line('go', 'circle-alert', t('own.not_checked')) : '');
+  }
+  function way(k, icon, label, desc, field) {
+    const a = addrDraft(), on = a.way === k;
+    const inner = field ? `<div class="sub2"><label class="fl"><span class="lbl">${T(field)}</span><span class="field"><input id="o-domain-${k}" data-o="domain" data-v="${esc(a.domain)}" spellcheck="false" autocapitalize="off" autocomplete="off"></span></label><div role="status">${on ? checks(o.check, k) : ''}</div><button type="button" class="btn" data-act="oCheck" id="chk-${k}"${!a.domain.trim() || o.check === 'run' ? ' disabled' : ''}>${T(o.check && o.check !== 'run' && on ? 'own.check_again' : 'own.check_go')}</button></div>` : '';
+    return `<div><button type="button" class="opt ${on ? 'on' : ''}" data-act="oWay" data-arg="${k}" id="way-${k}" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}">${ic(icon, 20)}<span><b>${T(label)}</b><small>${T(desc, {ip: house()})}</small></span><i class="rd"></i></button>${field ? fold(on, inner, 'f-' + k) : ''}</div>`;
+  }
+  const mailDraft = () => o.mail ??= {on: cfg().mail.on, host: cfg().mail.host, port: String(cfg().mail.port || 587), user: cfg().mail.user, from: cfg().mail.from, password: '', to: ''};
+  const mailData = () => { const m = mailDraft(), out = {on: m.on, host: m.host.trim(), port: +m.port || 0, user: m.user.trim(), from: m.from.trim() || (mailOk(m.user.trim()) ? m.user.trim() : '')}; if (m.password) out.password = m.password; return out; };
+  const mailDirty = () => !!mailDraft().password || Object.keys(changed(cfg().mail, mailData())).length > 0;
+  const mailTo = () => mailDraft().to.trim() || [mailDraft().from, mailDraft().user].find(x => mailOk(x.trim()))?.trim() || '';
+  const mailFull = () => { const m = mailData(); return !!m.host && m.port > 0 && m.port < 65536 && mailOk(m.from); };
+  function mailStep() {
+    const m = mailDraft(), c = cfg().mail;
+    const f = (k, label, more = '', type = '') => `<label class="fl"><span class="lbl">${T(label)}</span><span class="field"><input id="o-m-${k}" data-o="mail.${k}" data-v="${esc(m[k])}" ${type ? `type="${type}"` : ''} autocomplete="off" autocapitalize="off" spellcheck="false" ${more}></span></label>`;
+    return `<div class="grp">${srow(t('own.send_mail'), '', `<button type="button" class="sw ${m.on ? 'on' : ''}" role="switch" aria-checked="${m.on}" aria-label="${T('own.send_mail')}" data-act="oMailOn" id="sw-mail"><i></i></button>`)}</div>`
+      + fold(m.on, `<div class="sub2 flat"><div class="two">${f('host', 'own.smtp_host', `placeholder="${T('own.smtp_sample')}"`)}${f('port', 'own.smtp_port', 'inputmode="numeric"')}</div>
+        <div class="two">${f('user', 'own.smtp_user')}${f('password', 'own.password', c.has_password ? `placeholder="${T('own.kept')}"` : '', 'password')}</div>
+        <div class="two">${f('from', 'own.smtp_from', `placeholder="${T('invite.sample')}"`)}${f('to', 'own.smtp_to', `placeholder="${esc(mailTo() || t('invite.sample'))}"`)}</div>
+        <div role="status">${o.test === 'run' ? line('go', 'loader-circle', t('srv.mail_going')) : o.test === 'ok' ? line('', 'circle-check', t('own.test_sent')) : o.test === 'bad' ? line('bad', 'circle-alert', t('srv.mail_failed'), o.detail) : ''}</div>
+        <button type="button" class="btn" data-act="oTest" id="o-test"${!mailFull() || !mailOk(mailTo()) || o.test === 'run' ? ' disabled' : ''}>${T('own.test_go')}</button></div>`, 'f-mail');
+  }
+
+  const STEP = {
+    pass() {
+      const list = data('restorable')?.list || [];
+      return hd(t('own.pass.title'), t('own.pass.text'), ic('leaf', 34))
+        + `<label class="fl"><span class="lbl">${T('own.password')}</span><span class="field ${S.gateErr ? 'bad' : ''}"><input id="o-pw" data-o="pw" type="password" autocomplete="new-password" minlength="10" data-af></span></label>
+          <p class="note">${T('own.pass.note')}</p>${gerr()}<div class="ft">${list.length ? lbtn(t('own.restore'), 'oRestore') : '<span></span>'}${lbtn(t('own.next'), 'oPass', 'pri', {dis: o.pw.length < 10, busy: S.busy.has('gate')})}</div>`
+        + (list.length ? fold(o.restore, `<div class="grp">${list.map(c => `<button type="button" class="row" data-act="oUse" data-arg="${esc(c.id)}"><div class="row-h"><div class="row-t"><div class="row-title"><span>${esc(stamp(c.at))}</span></div><div class="row-d">${esc(size(c.bytes))} · ${T(c.checked ? 'own.checked' : 'own.unchecked')}</div></div>${ic('chevron-right', 16)}</div></button>`).join('')}</div><p class="note pad">${T('own.restore_note')}</p>`, 'f-restore') : '');
+    },
+    address() {
+      return hd(t('own.addr.title'), t('own.addr.text'))
+        + `<div class="grp" role="radiogroup" aria-label="${T('own.addr.title')}">${way('home', 'house', 'own.way.home', 'own.way.home_text')}${way('domain', 'globe', 'own.way.domain', 'own.way.domain_text', 'own.domain')}${way('proxy', 'route', 'own.way.proxy', 'own.way.proxy_text', 'own.public')}</div>`
+        + `<div class="ft">${inWizard() ? '<span></span>' : backBtn()}${nextBtn(!addrOk())}</div>`;
+    },
+    space: () => hd(t('own.space.title'), t('own.space.text', {size: size(d().disk.free)})) + `<div class="grp">${slider()}${rowPer()}${rowHistory()}</div>` + foot(),
+    backup: () => hd(t('own.copies.title'), t('own.copies.text')) + copiesWarn()
+      + `<div class="grp">${rowOn('')}${cfg().backup.on ? rowWhen() + rowKeep() : ''}</div>` + foot(),
+    mail() {
+      const m = mailDraft();
+      return hd(t('own.mail.title'), t('own.mail.text')) + mailStep() + `<div class="ft">${backBtn()}${nextBtn(m.on && (!mailFull() || (mailDirty() && o.test !== 'ok')))}</div>`;
+    },
+    done() {
+      const x = d().address, home = cfg().way === 'home';
+      return hd(t('do.done'), t('own.done.text'))
+        + `<div class="codebox"><span id="o-connect">${esc(x.connect)}</span><button type="button" class="btn" data-act="oCopy" data-arg="${esc(x.connect)}">${T('own.copy')}</button></div>`
+        + (home ? `<p class="note">${T('own.done.hash')}</p>` : '')
+        + callout('warn', 'triangle-alert', t('own.key.keep'), t('own.key.text'), btn(t(o.key ? 'own.downloaded' : 'own.download'), 'oKey', {id: 'o-key', busy: S.busy.has('key')}))
+        + `<div class="ft">${backBtn()}${nextBtn(!o.key, 'own.done.go', 'oFinish')}</div>`;
+    },
+  };
+  const foot = () => `<div class="ft">${backBtn()}<span class="gap"></span><button type="button" class="btn lg rec" data-act="oRecommended">${T('own.recommended')}</button>${nextBtn(false)}</div>`;
+
+  V.setup = () => {
+    const k = S.arg, n = STEPS.indexOf(k) + 1;
+    const body = k === 'pass' ? STEP.pass() : d() ? STEP[k]() : S.d.own?.st === 'error' ? failed() : skeleton(3);
+    return `<div class="wz">${steps(n)}${body}</div>`;
+  };
+  V.restart = () => '';
+  const restartView = () => `<div class="gate-in center" role="status">${ic('loader-circle', 24, 'spin')}<p>${T('own.restarting')}</p>${o.stuck ? `<p class="note">${T('own.stuck')}</p>` : ''}</div>`;
+
+  const login = () => gate('Folio Cloud', t('login.sub'), `<label class="fl"><span class="lbl">${T('own.password')}</span><span class="field ${S.gateErr ? 'bad' : ''}"><input id="o-pw" data-o="pw" type="password" autocomplete="current-password" data-af></span></label>${gerr()}${btn(t(S.busy.has('gate') ? 'login.busy' : 'own.login'), 'oLogin', {v: 'pri lg', dis: !o.pw, busy: S.busy.has('gate')})}`);
+
+  // ---------- summary ----------
+  function home() {
+    const x = d(), ov = data('overview'), A = data('accounts'), I = data('invites'), codes = data('codes')?.codes || [];
+    if (!x || !ov) return top_(t('nav.home')) + (S.d.own?.st === 'error' || S.d.overview?.st === 'error' ? failed() : skeleton(4) + skeleton(2));
+    const n = ov.problems.length, has = k => ov.problems.includes(k), c = x.settings, pending = (I?.invites || []).filter(i => i.state !== 'accepted');
+    const left = Math.max(0, x.seats - x.people);
+    const people = !A ? (S.d.accounts?.st === 'error' ? failed() : skeleton(3)) : grp([
+      ...A.accounts.map(a => { const of = c.per_person != null || a.own_limit;
+        return srow(a.email, t('n.devices', {n: a.devices}), val(of ? t('size.of', {a: size(a.used), b: size(a.limit)}) : size(a.used)), {href: '#/account/' + encodeURIComponent(a.id), id: a.id, badgeH: badge(a)}); }),
+      srow(left ? t('own.seats', {n: left}) : t('own.full'), '', btn(t('invite.do'), 'invite', {dis: !left, icon: 'user-plus'}), {id: 'seats'})]);
+    const invites = pending.length ? sec(t('own.pending'), grp(pending.map(i => {
+      const [label, tone] = !c.mail.on && i.state !== 'expired' ? ['own.waiting', ''] : INV[i.state];
+      return srow(i.email, ago(i.at), (c.mail.on ? btn(t('inv.resend'), 'resend', {v: 'sm', arg: i.id, icon: 'send', hidem: 1, al: t('inv.resend_to', {email: i.email}), busy: S.busy.has('resend' + i.id)}) : '')
+        + `<button type="button" class="ib" data-act="uninvite" data-arg="${esc(i.id)}" aria-label="${T('inv.remove_of', {email: i.email})}" title="${T('inv.remove')}">${ic('x')}</button>`, {id: i.id, badgeH: chip(t(label), tone), cls: S.fresh.has(i.email) ? 'born' : ''}); }))) : '';
+    const hand = codes.length ? sec(t('own.codes'), grp(codes.map(k => srow(k.email, t('own.code_until', {time: time(k.until)}), `<code class="code-v">${esc(k.code)}</code>` + btn(t('own.copy'), 'oCopy', {v: 'sm', arg: k.code, al: t('own.copy_code', {email: k.email})}), {id: 'code-' + k.email})))) : '';
+    const last = !c.backup.on ? t('own.off') : x.backup.last ? stamp(x.backup.last) : t('home.backup_none');
+    return `<header class="top"><div class="tt"><div class="status ${n ? 'warn' : ''}">${ic(n ? 'triangle-alert' : 'circle-check', 30)}<h1 tabindex="-1">${n ? T('home.problems', {n}) : T('home.ok')}</h1></div><div class="sub">${esc(x.address.url)}</div></div></header>`
+      + (has('disk') ? callout('warn', 'hard-drive', t('home.disk_title'), t('home.disk_text'), link(t('home.disk_see'), '#/settings/space'), 'b-disk') : '')
+      + (has('backup') ? backupCallout(ov.backup) : '')
+      + (has('mail') ? callout('warn', 'mail', t('home.mail_title'), t('inv.mail_text'), link(t('inv.mail_see'), '#/settings/mail'), 'b-mail') : '')
+      + sec(t('home.people'), people) + invites + hand
+      + sec(t('nav.server'), grp([
+        row(t('own.space.title'), '', val(t('size.of', {a: size(x.disk.folio), b: size(c.space_max)})), {href: '#/settings/space', belowH: bar(x.disk.folio / c.space_max, x.disk.folio / c.space_max >= c.warn_at / 100 ? 'warn' : '')}),
+        row(t('home.backup'), '', val(last), {href: '#/settings/backup'})]));
+  }
+  async function invited(done, r) {
+    await Promise.all([load('accounts'), load('codes'), load('own')]);
+    if (S.route !== 'home') go('home');
+    if (r.bad.length) toast(t('invite.bad', {n: r.bad.length}), {bad: 1});
+    const n = done.length;
+    if (n) toast(cfg().mail.on ? (n === 1 ? t('invite.sent_one', {email: done[0]}) : t('invite.sent', {n})) : t('own.added', {n}));
+    else if (!r.bad.length) toast(t('invite.none'));
+  }
+
+  // ---------- settings ----------
+  const SUMMARY = {
+    space: c => t('own.sum.space', {max: size(c.space_max), per: c.per_person == null ? t('own.no_limit') : t('own.sum.per', {size: size(c.per_person)})}),
+    keep: c => c.history_days ? t('own.sum.history', {days: days(c.history_days)}) : t('own.sum.history_all'),
+    backup: c => c.backup.on ? `${CHOICES['backup.every'][2](c.backup.every)}, ${c.backup.hour}:00` : t('own.off'),
+    people: () => t('own.sum.invite'),
+    net: () => d().address.url,
+    mail: c => t(c.mail.on ? 'own.on' : 'own.mail_off_v'),
+    alerts: c => t('own.sum.alerts', {n: ['disk', 'backup', 'version', 'login'].filter(k => c.alerts[k]).length}),
+    safe: c => t('own.sum.session', {time: hours(c.session_hours)}),
+    ver: () => d().version.current,
+    gen: c => c.name,
+  };
+  const block = (title, rows) => title ? sec(title, grp(rows)) : grp(rows);
+  const PAGE = {
+    space: () => block('', [slider()]) + block(t('own.limits'), [rowPer(), srow(t('own.file_max'), '', sel('file_max')), srow(t('own.warn_at'), '', sel('warn_at'))]) + `<p class="note">${T('own.space_note')}</p>`,
+    keep: () => block('', [rowHistory(), srow(t('own.books'), t('own.books_text'), sw('books', t('own.books'), cfg().books)), srow(t('own.server_log'), '', sel('log_days'))]),
+    backup() {
+      const x = d(), busy = running() || S.busy.has('backup');
+      return copiesWarn() + block('', [rowOn(lastCopy()), rowWhen(), rowKeep(), srow(t('own.check_them'), t('own.check_text'), sel('backup.check'))])
+        + block('', [srow(t('own.copy_now'), '', btn(t(busy ? 'srv.going' : 'own.make_copy'), 'backup', {busy, dis: !x.backup.folder}), {belowH: running() ? bar(data('server')?.backup.progress || 0) : ''}),
+          srow(t('own.key'), t('own.key_text'), btn(t('own.download'), 'oKey', {busy: S.busy.has('key')}))]);
+    },
+    people: () => block('', [srow(t('own.invites_expire'), '', sel('invite_days'))]),
+    net() {
+      const x = d().address, c = cfg(), left = x.cert_until ? Math.max(0, Math.ceil((x.cert_until - Date.now()) / DAY)) : null;
+      const rows = [srow(t('own.set.net'), x.url, btn(t('own.change'), 'oGo', {arg: 'setup/address', al: t('own.change_address')}))];
+      if (c.way !== 'home') rows.push(srow(t('own.connection'), '', btn(t('own.check_go'), 'oConn', {busy: o.conn === 'run', id: 'o-conn'}), {belowH: o.conn ? `<div class="lines" role="status">${checks(o.conn, c.way)}</div>` : ''}));
+      if (c.way === 'home') rows.push(srow(t('own.fingerprint'), x.fingerprint, btn(t('own.copy'), 'oCopy', {arg: x.fingerprint, al: t('own.copy_fingerprint')})));
+      if (c.way === 'domain') rows.push(srow(t('own.cert'), left == null ? t('own.cert_auto') : t('own.cert_left', {n: left}), ''));
+      rows.push(srow(t('own.connect'), x.connect, btn(t('own.copy'), 'oCopy', {arg: x.connect, al: t('own.copy_connect')})));
+      return block('', rows) + `<p class="note">${T('own.ports')}</p>`;
+    },
+    mail() {
+      const m = cfg().mail;
+      return block('', [srow(t('own.send_mail'), m.on ? t('own.mail_via', {from: m.from || m.user, host: m.host}) : t('own.mail_off'), sw('mail.on', t('own.send_mail'), m.on))])
+        + (m.on ? block('', [srow(t('own.mail_account'), `${m.host}:${m.port}`, btn(t('own.change'), 'oGo', {arg: 'setup/mail', al: t('own.change_mail')})), srow(t('own.test'), '', btn(t('own.test_go'), 'oTestSaved', {busy: S.busy.has('test')}))]) : '');
+    },
+    alerts() {
+      const a = cfg().alerts, to = o.to ?? a.to, hook = to === 'ntfy' || to === 'webhook';
+      const s = (k, label) => srow(t(label), '', sw('alerts.' + k, t(label), a[k]));
+      return block(t('own.tell_me'), [s('disk', 'own.al.disk'), s('backup', 'own.al.backup'), s('version', 'own.al.version'), s('login', 'own.al.login')])
+        + block(t('own.where'), [srow(t('own.also'), to !== 'mail' ? '' : cfg().mail.on ? t('own.mail_goes', {from: cfg().mail.from}) : t('own.mail_is_off'), sel('alerts.to')),
+          ...(hook ? [`<div class="row" data-row="hook"><label class="fl"><span class="lbl">${T('own.url')}</span><span class="field"><input id="o-url" data-o="url" data-v="${esc(a.url || '')}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${T(to === 'ntfy' ? 'own.url_ntfy' : 'own.url_hook')}"></span></label></div>`] : [])]);
+    },
+    safe() {
+      const more = Math.max(0, d().sessions - 1);
+      return block('', [srow(t('own.admin_password'), '', btn(t('own.change'), 'oPassword', {id: 'o-pwc', al: t('own.pw.title')})), srow(t('own.session'), t('own.session_text'), sel('session_hours')),
+        srow(t('own.sessions'), more ? t('own.sessions_more', {n: more}) : t('own.sessions_one'), btn(t('own.close_others'), 'oOthers', {dis: !more, busy: S.busy.has('others')}))]);
+    },
+    ver() {
+      const v = d().version, desc = v.latest && v.latest !== v.current ? t('own.ver_new', {version: v.latest}) : v.checked ? t('own.ver_ok') : '';
+      return block('', [srow(`Folio Cloud ${v.current}`, desc, btn(t('own.look'), 'oVersion', {busy: S.busy.has('version'), al: t('own.versions')})), srow(t('own.versions'), t('own.versions_text'), sw('versions', t('own.versions'), cfg().versions))]) + `<p class="note">${T('own.update_note')}</p>`;
+    },
+    gen: () => block('', [srow(t('own.name'), t('own.name_text'), `<span class="field name"><input id="o-name" data-o="name" data-v="${esc(cfg().name)}" maxlength="40" aria-label="${T('own.name')}" autocomplete="off"></span>`), srow(t('own.mail_lang'), '', sel('lang')), srow(t('own.tz'), t('own.tz_text'), sel('tz'))])
+      + block('', [srow(t('own.diag'), t('own.diag_text'), btn(t('own.download'), 'oDiag', {busy: S.busy.has('diag'), al: t('own.diag_get')})), row(t('nav.log'), '', '', {href: '#/log'})]),
+  };
+  const back = () => `<a class="back" href="#/settings">${ic('chevron-left')}${T('nav.settings')}</a>`;
+  V.settings = () => {
+    const k = S.arg, head_ = k ? back() + top_(t('own.set.' + k)) : top_(t('nav.settings'));
+    if (!d()) return head_ + (S.d.own?.st === 'error' ? failed() : skeleton(3) + skeleton(3));
+    if (k) return head_ + PAGE[k]();
+    return head_ + PAGES.map(g => `<div class="grp seclist">${g.map(([p, icon]) => row(t('own.set.' + p), '', val(SUMMARY[p](cfg())), {href: '#/settings/' + p, icon, id: p})).join('')}</div>`).join('');
+  };
+
+  // ---------- after painting ----------
+  function after(how) {
+    const v = $('#view');
+    if (S.restarting) { v.innerHTML = restartView(); $('#app').classList.add('out'); $('#app').classList.remove('wiz'); return; }
+    // Values are set here and not in the HTML: what was typed stays, what went back shows.
+    $$('input[data-v]', v).forEach(i => { if (i !== document.activeElement && i.value !== i.dataset.v) i.value = i.dataset.v; });
+    const pw = $('#o-pw', v); if (pw && pw.value !== o.pw) pw.value = o.pw;
+    const secret = $('#o-m-password', v); if (secret && o.mail && secret.value !== o.mail.password) secret.value = o.mail.password;
+    paintRange();
+    if (how === 'enter' && S.route === 'setup') {
+      const on = $$('.steps i.on', v), last = on.at(-1);
+      if (last && on.length > stepShown) { last.classList.remove('on'); void last.offsetWidth; last.classList.add('on'); }
+      stepShown = on.length;
+    }
+    if (d()) { name = cfg().name; url = d().address.url; }
+    if (name && S.me.signed_in) { $('#brand b').textContent = name; $('#host').textContent = url; who($('#me')); }
+  }
+  function paintRange() { const r = $('#o-max'); if (r) r.style.setProperty('--p', `${100 * (r.value - r.min) / (r.max - r.min || 1)}%`); }
+  function who(me) {
+    const label = t('own.admin'); me.setAttribute('aria-label', label);
+    morph(me, `<span class="avatar">${ic('user', 14)}</span><span>${esc(label)}</span>${ic('chevron-up', 14)}`);
+  }
+
+  // ---------- actions ----------
+  const stepTo = k => { location.hash = '#/setup/' + k; };
+  const after_ = () => inWizard() ? stepTo(STEPS[STEPS.indexOf(S.arg) + 1]) : go('settings/' + (S.arg === 'address' ? 'net' : 'mail'));
+  // Saves what the step leaves, waits if the server starts again, and goes on.
+  async function leave(patch) {
+    const on = S.arg;
+    patch = changed(cfg(), patch);
+    if (Object.keys(patch).length) {
+      const again = await put(patch);
+      if (again) { await restarted(); if (!S.me.signed_in) return route(); S.route = 'setup'; S.arg = on; }
+      if (!inWizard()) saved();
+    }
+    after_();
+  }
+  const testMail = (mail, to) => api('POST', '/own/mail-test', {mail, to});
+  Object.assign(ACT, {
+    oGo: a => { location.hash = '#/' + a; },
+    oCopy: text => copy(text),
+    oBack: () => inWizard() ? stepTo(STEPS[STEPS.indexOf(S.arg) - 1]) : go('settings/' + (S.arg === 'address' ? 'net' : 'mail')),
+    oRestore() { o.restore = !o.restore; render(); },
+    oPass: () => pass(async () => {
+      await send('POST', '/own/password', {password: o.pw}); o.pw = '';
+      await state();
+      // The browser says the language and the time zone.
+      try { const x = await api('GET', '/own'); (S.d.own ??= {seq: 0}).v = x; await put(changed(x.settings, {lang: S.lang, tz: -new Date().getTimezoneOffset()})); } catch { /* they can be set in Settings */ }
+      S.busy.delete('gate'); history.replaceState(null, '', '#/setup/address'); route();
+    }, 'err.confirm'),
+    oLogin: () => pass(async () => { await send('POST', '/own/login', {password: o.pw}); o.pw = ''; await state(); S.busy.delete('gate'); history.replaceState(null, '', S.after && !S.after.includes('login') ? S.after : '#/home'); S.after = ''; route(); }, 'err.confirm'),
+    oUse(id) {
+      const c = data('restorable').list.find(x => x.id === id);
+      ask({icon: 'download', title: t('own.restore_title', {when: stamp(c.at)}), text: t('own.restore_text'), ok: t('own.restore_go'), run: async () => {
+        try { await send('POST', '/own/restore', {id}); } catch (e) { if (e.code !== 'need_key') throw e; setTimeout(() => keyDialog(id), 0); return; }
+        setTimeout(wake, 0);
+      }});
+    },
+    oWay(k) { const a = addrDraft(); if (a.way === k) return; a.way = k; o.check = null; render(); $('#way-' + k)?.focus(); },
+    oCheck: async () => {
+      const a = addrDraft(), ask_ = {way: a.way, domain: a.domain.trim()}, mine = o;
+      o.check = 'run'; render();
+      let r = null; try { r = await api('POST', '/own/check-address', ask_); } catch (e) { if (e.code !== 'signed_out') toast(said(e), {bad: 1}); }
+      if (mine !== o || a.way !== ask_.way || a.domain.trim() !== ask_.domain) return;
+      o.check = r; render();
+    },
+    oConn: async () => {
+      if (o.conn === 'run') return; const mine = o; o.conn = 'run'; render();
+      let r = null; try { r = await api('POST', '/own/check-address', {way: cfg().way, domain: cfg().domain}); } catch (e) { if (e.code !== 'signed_out') toast(said(e), {bad: 1}); }
+      if (mine === o) { o.conn = r; render(); }
+    },
+    oNext: () => run('next', async () => {
+      if (S.arg === 'address') { const a = addrDraft(); return leave(a.way === 'home' ? {way: a.way} : {way: a.way, domain: a.domain.trim()}); }
+      if (S.arg === 'mail') {
+        // A password is never read back, so a typed one always goes.
+        return leave({mail: mailDraft().on ? mailData() : {on: false}});
+      }
+      await saves; after_();
+    }),
+    oRecommended: () => run('next', async () => {
+      await saves;
+      const x = d().disk, patch = structuredClone(RECOMMENDED);
+      // As the server does at the first start: half of what is free, up to 500 GB.
+      patch.space_max = Math.min(500 * GB, Math.max(GB, Math.floor(x.free / 2 / (x.free < 20 * GB ? GB : 10 * GB)) * (x.free < 20 * GB ? GB : 10 * GB)));
+      if (!d().backup.folder) delete patch.backup;
+      const c = changed(cfg(), patch);
+      if (Object.keys(c).length) { const again = await put(c); if (again) await restarted(); }
+      S.route = 'setup'; stepTo('done'); toast(t('own.recommended_done'));
+    }),
+    oMailOn() { const m = mailDraft(); m.on = !m.on; o.test = null; render(); },
+    oTest: async () => {
+      const mine = o; o.test = 'run'; o.detail = ''; render();
+      const sent = JSON.stringify(mailData()) + mailTo();
+      let r; try { r = await testMail(mailData(), mailTo()); } catch (e) { if (mine !== o) return; o.test = null; render(); if (e.code !== 'signed_out') toast(said(e), {bad: 1}); return; }
+      if (mine !== o || sent !== JSON.stringify(mailData()) + mailTo()) return;
+      o.test = r.ok ? 'ok' : 'bad'; o.detail = r.detail || ''; render();
+    },
+    oTestSaved() {
+      const m = cfg().mail, guess = [m.from, m.user].find(x => mailOk(x || '')) || '';
+      layer(`${head('send', t('own.test_go'), t('own.test_text'))}<label class="fl"><span class="lbl">${T('own.smtp_to')}</span><span class="field"><input id="tto" type="email" value="${esc(guess)}" autocomplete="off" data-af></span></label><div class="dlg-actions"><button type="button" class="btn" data-x>${T('do.cancel')}</button><button type="button" class="btn pri" id="ok"${guess ? '' : ' disabled'}><span>${T('own.send')}</span></button></div>`, (box, close, signal) => {
+        const i = $('#tto', box), b = $('#ok', box);
+        i.oninput = () => { b.disabled = !mailOk(i.value.trim()); }; i.onkeydown = e => { if (e.key === 'Enter' && !b.disabled) b.click(); };
+        b.onclick = working(box, close, signal, async () => { const {has_password, ...mail} = m, r = await testMail(mail, i.value.trim()); toast(r.ok ? t('own.test_sent') : t('srv.mail_failed'), {bad: !r.ok}); });
+      });
+    },
+    oVersion: () => run('version', async () => {
+      let v; try { v = await api('POST', '/own/version'); } catch (e) { if (e.code === 'offline') e.code = 'no_network'; throw e; }
+      const x = S.d.own ??= {seq: 0}; x.seq++; x.v = v; x.st = 'ok';
+      toast(v.version.latest && v.version.latest !== v.version.current ? t('own.ver_new', {version: v.version.latest}) : t('own.ver_ok'));
+    }),
+    oKey: () => run('key', async () => { await file('/own/key', 'folio-server.key'); o.key = true; toast(t('own.downloaded')); }),
+    oDiag: () => run('diag', () => file('/own/diagnostics', t('own.diag_file') + '.txt')),
+    oFinish: () => run('next', async () => { await api('POST', '/own/finish'); await state(); go('home'); }),
+    oSw(k) {
+      const [a, b] = k.split('.'), v = !(b ? cfg()[a][b] : cfg()[a]);
+      // There is nothing to switch on yet: the form first.
+      if (k === 'mail.on' && v && !cfg().mail.host) { location.hash = '#/setup/mail'; return; }
+      save(patchOf(k, v));
+    },
+    oSel(k, at) {
+      const [get, , say] = CHOICES[k];
+      showMenu(at, options(k).map(v => ({v, t: say(v), on: get(cfg()) === v})), ({v}) => {
+        if (k !== 'alerts.to') return save(patchOf(k, v));
+        // ntfy and webhook go with their address: they are saved together.
+        o.to = null;
+        if ((v === 'ntfy' || v === 'webhook') && !cfg().alerts.url) { o.to = v; render(); return $('#o-url')?.focus(); }
+        save({alerts: {to: v}});
+      });
+    },
+    oPassword: changePassword,
+    oOthers: () => run('others', async () => { const {closed} = await api('DELETE', '/own/sessions'); await load('own'); toast(t('own.closed', {n: closed})); }),
+  });
+
+  // ---------- events ----------
+  document.addEventListener('input', e => {
+    const k = e.target.dataset?.o; if (!k || !own()) return;
+    const v = e.target.value;
+    if (k === 'pw') { o.pw = v; S.gateErr = ''; render(); }
+    else if (k === 'domain') { addrDraft().domain = v; o.check = null; e.target.dataset.v = v; render(); }
+    else if (k.startsWith('mail.')) { mailDraft()[k.slice(5)] = v; if (e.target.dataset.v !== undefined) e.target.dataset.v = v; o.test = null; render(); }
+    else if (k === 'space') {
+      const x = d().disk, n = v * GB; o.slide = n;
+      $('#maxT').textContent = $('#maxL').textContent = size(n); $('#maxF').textContent = size(Math.max(0, x.free + x.folio - n));
+      $('#maxB').style.width = 100 * n / x.total + '%'; e.target.setAttribute('aria-valuetext', size(n)); e.target.dataset.v = v; paintRange();
+    }
+  });
+  document.addEventListener('change', e => {
+    const k = e.target.dataset?.o; if (!k || !own()) return;
+    const v = e.target.value.trim();
+    if (k === 'space') { save({space_max: e.target.value * GB}).then(() => { o.slide = null; render(); }); }
+    else if (k === 'name') { if (!v) { e.target.value = cfg().name; return; } save({name: v}); }
+    else if (k === 'url') {
+      const to = o.to; if (to && !v) return;
+      if (v && !/^https?:\/\//i.test(v)) return toast(t('own.url_whole'), {bad: 1});
+      save({alerts: to ? {to, url: v} : {url: v}}).then(ok => { if (ok) o.to = null; });
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (!own()) return;
+    if (e.key === 'Enter' && e.target.dataset?.o) {
+      if (e.target.dataset.o === 'name' || e.target.dataset.o === 'url') return e.target.blur();
+      const b = e.target.dataset.o === 'domain' ? e.target.closest('.sub2').querySelector('[data-act="oCheck"]') : $('#view .btn.pri');
+      if (b && !b.disabled) b.click();
+    }
+    const r = e.target.closest?.('[role="radio"]');
+    const step = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[e.key];
+    if (r && step) { e.preventDefault(); const all = $$('[role="radio"]', $('#view')); ACT.oWay(all[(all.indexOf(r) + step + all.length) % all.length].dataset.arg); }
+  });
+
+  return {nav, navOn, needs, route, confirm, login, home, invited, back, after, who};
+})();

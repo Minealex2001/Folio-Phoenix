@@ -78,6 +78,7 @@ fn account(e: &AccountError) -> Shown {
         AccountError::WrongPassword { left: Some(0) } => tr!("cloud-acct-err-password-last"),
         AccountError::WrongPassword { left: Some(n) } => tr!("cloud-acct-err-password-left", count = *n),
         AccountError::NoSpace { .. } => tr!("cloud-acct-err-space"),
+        AccountError::Unproven => tr!("cloud-set-server-unproven"),
         AccountError::NotFolioCloud => tr!("cloud-acct-err-not-folio"),
         AccountError::AppTooOld => tr!("cloud-set-err-app-old"),
         AccountError::ServerTooOld => tr!("cloud-set-err-server-old"),
@@ -122,7 +123,7 @@ mod tests {
         let all = [
             WrongCode, CodeGone, WrongPassword { left: None }, WrongPassword { left: Some(0) }, WrongPassword { left: Some(3) }, WrongRecoveryKey, Locked { retry_after_ms: 90_000 }, AccountExists, NoAccount, NeedsNotebookPassword,
             ConfirmPassword, CannotTakeNotebook, PasskeyCancelled, PasskeyAlreadyThere, PasskeyRefused, PasskeyExpired, PasskeyFailed, TooManyPasskeys, PasskeysOff,
-            NoSpace { used: 2, quota: 1 }, NotFolioCloud, AppTooOld, ServerTooOld, BrowserFailed, BadLinkCode, LinkExhausted, LinkExpired, LinkCancelled, LinkTaken, LinkTampered, AddressTaken, SharesNotebooks,
+            NoSpace { used: 2, quota: 1 }, NotFolioCloud, Unproven, AppTooOld, ServerTooOld, BrowserFailed, BadLinkCode, LinkExhausted, LinkExpired, LinkCancelled, LinkTaken, LinkTampered, AddressTaken, SharesNotebooks,
             Deleting { at_ms: 1_800_000_000_000 },
         ];
         let texts: std::collections::BTreeSet<String> = all.iter().map(|e| account(e).now().unwrap().to_string()).collect();

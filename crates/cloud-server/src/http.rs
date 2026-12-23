@@ -520,6 +520,16 @@ async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blo
                 db.blob_in_use(id, &blob)?;
                 return Ok(Ok(false));
             }
+            if let Some(max) = db.policy.file_max.filter(|_| kind == Kind::Attachment) {
+                let whole = folio_cloud_proto::keys::blob_whole(&blob).to_string();
+                if db.file_bytes(id, &whole)? + len > max {
+                    // Nor the parts that came before: half a file is no use.
+                    for b in db.delete_blobs(id, &[whole])? {
+                        app2.blobs.delete(&format!("blob/{id}/{b}"))?;
+                    }
+                    return Ok(Err(Reject::TooLarge { max }));
+                }
+            }
             if let Err(r) = crate::check_space(db, &app2.cfg, id, len, false) {
                 return Ok(Err(r));
             }

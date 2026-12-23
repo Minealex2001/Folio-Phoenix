@@ -38,6 +38,7 @@ pub mod keys;
 pub mod link;
 pub mod names;
 pub mod opaque;
+pub mod pin;
 pub mod prf;
 pub mod recovery;
 pub mod roster;

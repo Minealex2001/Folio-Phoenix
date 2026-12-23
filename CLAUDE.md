@@ -194,7 +194,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Imagen de Docker en `deploy/docker/`; guía del servidor en `docs/FOLIO_CLOUD_SERVIDOR.md`.
   El dueño lo pondrá en su NAS (UGREEN DXP2800 GT, x86-64): `tools/windows/cloud-image.ps1` hace la imagen en su PC y deja el `.tar` con su `compose.yml`.
   **Servidor propio «plug and play»** (dueño, 2026-12-23; antes que la web): un contenedor sin nada que rellenar, asistente en el navegador y Ajustes en el panel.
-  Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`).
+  Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`). Hecho (2026-12-23): `folio-cloud home` (`crates/cloud-server/src/home/`, contrato en
+  `docs/FOLIO_CLOUD_PROPIO.md`, `deploy/propio/`), con contraseña y HTTPS con huella (`cloud-proto/src/pin.rs`, `sync/src/pinned.rs`). El público
+  sigue con `deploy/docker/` y sus opciones. La imagen de ghcr.io sale de `cloud-image.yml`, que solo publica desde `master`. Sin probar en un NAS.
   Entrar en la web con Folio (2026-12-23): `crates/cloud-server/src/oauth/`, solo el servidor (la web es otro repositorio). Una ruta
   para la web lleva `Access::Website`; un token suyo no abre nada más. Beta cerrada en `api.folio.com.es`; pruebas en `cloud-dev`.
   Maqueta del panel de administración aprobada (2026-12-22, con tres ediciones, planes, descuentos y licencias): `crates/ui/mockup/admin/`.

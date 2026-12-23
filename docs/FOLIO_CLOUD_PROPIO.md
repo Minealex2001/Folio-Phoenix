@@ -1,0 +1,88 @@
+# Servidor propio de Folio Cloud: contrato
+
+Decidido por el dueño el 2026-12-23. Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`). Un solo contenedor que se
+arranca sin rellenar nada; lo demás se hace en el navegador. El servidor de Folio usa el mismo programa y no cambia nada.
+
+## Arrancar
+
+`folio-cloud home` = la edición «servidor propio». Valores de partida: `--data-dir /data`, `--backup-dir /copias`, Folio en
+`0.0.0.0:8787` y el panel en `0.0.0.0:8788`. Admite las demás opciones, para pruebas. No hace falta `--smtp-*` ni `--public-url`.
+
+Si arranca como `root` (lo normal en Docker), hace suyas las carpetas de datos y copias y suelta los privilegios antes de abrir ningún puerto.
+
+## Panel
+
+Las mismas reglas que `docs/FOLIO_CLOUD_PANEL.md` (JSON, `Origin`, `HttpOnly`, tabla `ROUTES`), con estas diferencias:
+
+- `Host`: se admite `localhost`, una dirección IP o el nombre propio del servidor. Otro nombre se rechaza: una página de internet que
+  resuelva a la IP de casa no puede hablar con el panel.
+- Hasta que hay contraseña, el asistente solo contesta a direcciones de la red de casa.
+- Lo que en el servidor de Folio pide usar otra vez la passkey (`403 confirm`) aquí pide la contraseña.
+- Una contraseña equivocada cinco veces hace esperar un minuto (`429 wait`), y se dobla cada vez hasta una hora.
+
+`GET /api/state` añade `edition` (`"folio"` o `"own"`), `ready` (hay contraseña y el asistente acabó) y `password` (hay contraseña).
+En `"folio"` las rutas `/api/own/…` contestan 404.
+
+| Ruta | Acceso | Qué hace |
+|---|---|---|
+| `POST /api/own/password` `{password}` | abierta, solo sin contraseña | La primera contraseña (10 caracteres o más) y abre sesión |
+| `GET /api/own/restorable` | abierta, solo sin contraseña | `{list: [{id, at, bytes, checked}]}`, de la carpeta de copias |
+| `POST /api/own/restore` `{id, key, without_key}` | abierta, solo sin contraseña | Restaura esa copia y vuelve a arrancar: `{restarting: true}`. `key`: el fichero de la llave, en hexadecimal; `409 need_key` si hace falta y `wrong_key` si no es la suya. `without_key`: sin ella las contraseñas de cifrado de las cuentas dejan de valer; se entra con la clave de recuperación |
+| `POST /api/own/login` `{password}` | abierta | Abre sesión. `401 refused` |
+| `POST /api/own/confirm` `{password}` | sesión | Vale para la siguiente acción que lo pida, dos minutos |
+| `POST /api/own/change-password` `{old, password}` | sesión | Cierra las demás sesiones |
+| `DELETE /api/own/sessions` | sesión | Cierra las demás sesiones. `{closed: n}` |
+| `GET /api/own` | sesión | Todo lo de abajo |
+| `PUT /api/own` `{…}` | sesión | Cambia solo los campos que lleva. Contesta como el `GET`, con `restarting` |
+| `POST /api/own/finish` | sesión | Acaba el asistente (`ready`) |
+| `POST /api/own/check-address` `{way, domain}` | sesión | `{name, reach, cert, wait}`: `true`, `false` o `null` (no se ha llegado a mirar). Con `domain` pide el certificado de verdad: hasta un minuto |
+| `POST /api/own/mail-test` `{mail, to}` | sesión | Prueba esos datos sin guardarlos. `{ok, detail}` |
+| `POST /api/own/version` | sesión | Mira ahora si hay versión nueva; contesta como el `GET`. `502 offline` |
+| `GET /api/own/key` | sesión, con confirmación (menos en el asistente) | La llave del servidor, como fichero `folio-server.key` |
+| `GET /api/own/diagnostics` | sesión | Fichero de texto sin nombres, correos ni direcciones |
+| `GET /api/own/codes` | sesión | Sin correo: `{codes: [{email, code, until}]}`, los que hay que dar a mano |
+
+`GET /api/own`:
+
+```json
+{
+  "settings": {
+    "name": "Casa",
+    "way": "home", "domain": "",
+    "space_max": 500000000000, "per_person": 50000000000, "file_max": 2000000000, "warn_at": 80,
+    "history_days": 30, "books": true, "log_days": 90,
+    "backup": {"on": true, "every": "day", "hour": 4, "keep": 14, "check": "week"},
+    "invite_days": 14,
+    "mail": {"on": false, "host": "", "port": 587, "user": "", "from": "", "has_password": false},
+    "alerts": {"disk": true, "backup": true, "version": true, "login": true, "to": "none", "url": ""},
+    "versions": true, "session_hours": 12, "lang": "es", "tz": 60
+  },
+  "disk": {"total": 4000000000000, "free": 2800000000000, "folio": 86000000000},
+  "backup": {"folder": true, "same_disk": false, "last": 1798048162000, "bytes": 84000000000},
+  "address": {"url": "192.168.1.20:8787", "connect": "192.168.1.20:8787#K7QM-…", "fingerprint": "K7QM-…", "cert_until": null},
+  "sessions": 2, "seats": 6, "people": 3,
+  "version": {"current": "1.0.0", "latest": null, "checked": null}
+}
+```
+
+- `way`: `home` (certificado propio y huella), `domain` (certificado de Let's Encrypt) o `proxy` (HTTP; el certificado lo pone el proxy).
+- `per_person` y `file_max`: `null` es sin límite. `history_days: 0`: siempre. `tz`: minutos sobre UTC, los pone el navegador.
+- `alerts.to`: `none`, `mail`, `ntfy` o `webhook`; con los dos últimos, `url`.
+- Con `alerts.to: mail`, los avisos van a la dirección de `mail.from`.
+- `mail.password` se puede escribir y no se lee nunca.
+- Cambiar `way`, `domain` o `mail` vuelve a arrancar el servidor por dentro (un par de segundos): la respuesta lleva
+  `restarting: true` y la página espera a que `/api/state` conteste. Con una copia haciéndose, `409 conflict`.
+- Bajar `backup.keep` cuando se borrarían copias, `history_days`, o apagar `books`, pide confirmación.
+
+## HTTPS y la huella
+
+La clave TLS sale de `server-setup.key`: la misma llave da siempre la misma huella (SHA-256 de la clave pública, 80 bits, `cloud-proto/src/pin.rs`).
+En el puerto de Folio todo va por HTTPS; sin cifrar solo contesta al propio equipo (la comprobación de Docker). El certificado de Let's Encrypt
+se pide por ese mismo puerto (TLS-ALPN-01), así que basta con llevar a él el 443 del router. Se renueva solo cuando le quedan 30 días.
+
+## Lo que no hace
+
+- Elegir si se guarda el audio de reuniones para todos (lo decide cada libreta) ni compartir entre cuentas (C7).
+
+- Que el servidor lea una libreta: igual que siempre, no tiene con qué.
+- Más de 6 personas: es el límite de la edición gratuita, y lo cumple el servidor.

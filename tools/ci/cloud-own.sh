@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# A server of one's own, tried whole: `tools/ci/cloud-own.sh [<image>]`, with the image already built and Docker at
+# hand. It starts deploy/propio/compose.yml as it is, with free ports and folders of its own, and removes all it made.
+set -euo pipefail
+# With `pipefail`, `grep -q` would end the pipe before the other side is done, and that is a failure: no -q here.
+
+image="${1:-folio-cloud}"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+dir=$(mktemp -d)
+export COMPOSE_PROJECT_NAME="folio-own-test-$$"
+api="${FOLIO_TEST_API_PORT:-18787}" panel="${FOLIO_TEST_PANEL_PORT:-18788}"
+cp "$here/deploy/propio/compose.yml" "$dir/"
+cd "$dir"
+dc() { docker compose -f compose.yml -f test.yml "$@"; }
+finish() {
+  local r=$?
+  if [ $r -ne 0 ]; then dc ps -a || true; dc logs --tail 40 || true; fi
+  dc down -v --timeout 20 > /dev/null 2>&1 || true
+  rm -rf "$dir" 2> /dev/null || sudo rm -rf "$dir"
+  exit $r
+}
+trap finish EXIT
+cat > test.yml <<EOF
+services:
+  folio: { image: "$image", pull_policy: never, container_name: "$COMPOSE_PROJECT_NAME", ports: !override ["127.0.0.1:$api:8787", "127.0.0.1:$panel:8788"] }
+EOF
+
+dc up -d --wait --wait-timeout 90
+jar=$dir/jar
+call() { curl -fsS --noproxy '*' --retry 10 --retry-delay 1 --retry-all-errors -b "$jar" -c "$jar" -H "Origin: http://127.0.0.1:$panel" -H 'Content-Type: application/json' -X "$1" "http://127.0.0.1:$panel$2" ${3:+-d "$3"}; }
+
+echo "- nothing to fill in: the panel asks for a password"
+call GET /api/state | grep '"edition":"own"' > /dev/null
+curl -fsS --noproxy '*' "http://127.0.0.1:$panel/" | grep '<html' > /dev/null
+pw=$(head -c 12 /dev/urandom | base64 | tr -d '/+=')
+call POST /api/own/password "{\"password\":\"$pw\"}" > /dev/null
+call GET /api/own | grep '"folder":true' > /dev/null
+call POST /api/own/finish '{}' > /dev/null
+
+echo "- Folio's port has https of its own, and nothing without it from outside"
+curl -fsSk --noproxy '*' "https://127.0.0.1:$api/status" | grep '"service":"folio-cloud"' > /dev/null
+if curl -fsS --noproxy '*' "http://127.0.0.1:$api/status" > /dev/null 2>&1; then echo "it answers without https"; exit 1; fi
+
+echo "- it is not root any more, and the folders are its own"
+c=$(dc ps -q folio)
+pid=$(docker inspect -f '{{.State.Pid}}' "$c")
+awk '/^Uid:/ { exit !($2 == 10001 && $3 == 10001 && $4 == 10001) }' "/proc/$pid/status"
+awk '/^CapEff:/ { exit $2 !~ /^0+$/ }' "/proc/$pid/status"
+[ "$(stat -c %u datos copias | sort -u)" = 10001 ]
+
+echo "- a lost password is made again from the terminal"
+new=$(docker exec "$c" /usr/local/bin/folio-cloud home password | head -n 1)
+call POST /api/own/login "{\"password\":\"$new\"}" > /dev/null
+
+echo "- everything is there after making the container again"
+dc up -d --wait --wait-timeout 90 --force-recreate
+call GET /api/state | grep '"ready":true' > /dev/null
+t=$(date +%s)
+dc stop > /dev/null 2>&1
+[ $(($(date +%s) - t)) -lt 8 ] || { echo "it had to be killed"; exit 1; }
+echo ok

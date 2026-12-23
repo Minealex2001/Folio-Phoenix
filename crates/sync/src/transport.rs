@@ -99,10 +99,13 @@ pub trait Transport: Send + Sync + 'static {
 
 // ------------------------------------------------------------------ real
 
-/// The server over WebSocket and HTTP. `base`: `https://host`, or `http://127.0.0.1:port`.
+/// The server over WebSocket and HTTP. `base`: `https://host`, `https://host#fingerprint` ([`crate::pinned`]), or
+/// `http://127.0.0.1:port`.
 #[derive(Clone)]
 pub struct WsTransport {
+    /// Without the fingerprint.
     base: String,
+    print: Option<String>,
     session: String,
     /// Shared by every clone. Each new WebSocket starts it afresh ([`Transport::connect`]).
     agent: Arc<Mutex<ureq::Agent>>,
@@ -151,7 +154,7 @@ fn silent_for(last: (Instant, SystemTime)) -> Duration {
     last.0.elapsed().max(last.1.elapsed().unwrap_or_default())
 }
 
-fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     static P: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
     P.get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider())).clone()
 }
@@ -174,12 +177,14 @@ impl WsTransport {
 
     /// [`WsTransport::new`] with other values for [`HTTP_STALL`] and [`WS_SILENCE`] (tests).
     pub fn with_limits(base: &str, session: &str, stall: Duration, silence: Duration) -> WsTransport {
-        WsTransport { base: base.trim_end_matches('/').to_string(), session: session.to_string(), agent: Arc::new(Mutex::new(Self::new_agent(base, stall))), stall, silence }
+        let (base, print) = crate::pinned::split(base);
+        let agent = Arc::new(Mutex::new(Self::new_agent(base, print.as_deref(), stall)));
+        WsTransport { base: base.to_string(), print, session: session.to_string(), agent, stall, silence }
     }
 
-    fn new_agent(base: &str, stall: Duration) -> ureq::Agent {
+    fn new_agent(base: &str, print: Option<&str>, stall: Duration) -> ureq::Agent {
         use ureq::tls::{RootCerts, TlsConfig};
-        ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).unversioned_rustls_crypto_provider(provider()).build())
             // Nothing sends it elsewhere, and never without TLS once with it.
             .https_only(base.starts_with("https://"))
@@ -191,8 +196,8 @@ impl WsTransport {
             .timeout_recv_response(Some(Duration::from_secs(120)))
             .timeout_per_read(Some(stall))
             .timeout_per_write(Some(stall))
-            .build()
-            .new_agent()
+            .build();
+        crate::pinned::agent(config, print, provider())
     }
 
     /// Whether the server still knows this session (`false`: log in again; a dev server started
@@ -370,9 +375,13 @@ impl Transport for WsTransport {
     async fn connect(&self) -> Result<Channels> {
         // The connections kept for HTTP may be as dead as the one being replaced (after a sleep, or
         // another network): using one would wait for the stall limit before finding out.
-        *self.agent.lock().unwrap_or_else(|e| e.into_inner()) = Self::new_agent(&self.base, self.stall);
+        *self.agent.lock().unwrap_or_else(|e| e.into_inner()) = Self::new_agent(&self.base, self.print.as_deref(), self.stall);
         let url = format!("{}/ws", self.base.replacen("http://", "ws://", 1).replacen("https://", "wss://", 1));
-        let connector = if self.base.starts_with("https://") { tokio_tungstenite::Connector::Rustls(tls()?) } else { tokio_tungstenite::Connector::Plain };
+        let connector = match &self.print {
+            _ if !self.base.starts_with("https://") => tokio_tungstenite::Connector::Plain,
+            None => tokio_tungstenite::Connector::Rustls(tls()?),
+            Some(p) => tokio_tungstenite::Connector::Rustls(crate::pinned::tls(p, provider())?),
+        };
         let mut cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
         cfg.max_message_size = Some(MAX_HTTP_BODY as usize);
         let (ws, _) = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async_tls_with_config(url, Some(cfg), true, Some(connector)))
