@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <title>Tu servidor de Folio</title>
-<meta name="claude:search" content="Maqueta interactiva del asistente que prepara un servidor propio de Folio Cloud la primera vez que se arranca: contraseña, dirección, correo y listo. Se recorre paso a paso, con estados de error simulados.">
+<meta name="claude:search" content="Maqueta interactiva de un servidor propio de Folio Cloud: el asistente de la primera vez (contraseña, dirección, espacio, copias y correo) y después el panel con sus ajustes. Datos de ejemplo y estados de error simulados.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="../../../cloud-server/src/web/admin/admin.css">
 <style>
-/* Lo que añade el asistente al panel. */
+/* Lo que añaden el asistente y los ajustes al panel. */
 body{overflow:hidden}
 .mk{flex:none;display:flex;gap:6px;align-items:center;overflow-x:auto;padding:8px 12px;background:#111;color:#bbb;font-size:12px;scrollbar-width:none}
 .mk button{padding:5px 10px;border-radius:7px;white-space:nowrap;color:#bbb}.mk button.on{background:#333;color:#fff}.mk i{flex:none;width:1px;height:18px;background:#333;margin:0 4px}
@@ -28,12 +28,20 @@ body{overflow:hidden}
 .ck{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--text-secondary);animation:born var(--slow) var(--out) both}.ck .ic{margin-top:1px;color:var(--accent)}.ck.bad .ic{color:var(--danger)}.ck.go .ic{color:var(--text-faint)}.ck b{font-weight:500;color:var(--text-strong)}
 .codebox{display:flex;align-items:center;gap:8px;padding:12px 8px 12px 14px;border-radius:9px;background:var(--surface-sunken);border:1px solid var(--border);font-family:var(--mono);font-size:13px;color:var(--text-strong)}.codebox span{flex:1;min-width:0;overflow-wrap:anywhere}
 pre{margin:0;padding:14px 16px;border-radius:12px;border:1px solid var(--border);background:var(--surface-sunken);font:13px/1.6 var(--mono);color:var(--text);overflow-x:auto}
-@media(max-width:760px){.sub2{padding-left:16px}.wz h1{font-size:28px}.btn.lg{height:42px}#app.out #view{padding-top:24px}}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:24px;margin:0;background:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:9px;background:linear-gradient(90deg,var(--accent) var(--p),var(--border-strong) var(--p))}
+input[type=range]::-moz-range-track{height:4px;border-radius:9px;background:var(--border-strong)}input[type=range]::-moz-range-progress{height:4px;border-radius:9px;background:var(--accent)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:50%;background:var(--accent);border:3px solid var(--surface);box-shadow:0 0 0 1px var(--accent);transition:transform var(--base) var(--emph)}input[type=range]:active::-webkit-slider-thumb{transform:scale(1.15)}
+.big{font-family:var(--serif);font-size:26px;font-weight:600;color:var(--text-strong);font-variant-numeric:tabular-nums}
+.legend.l3{grid-template-columns:repeat(3,1fr)}#legendT{display:contents}
+.menu button.on{color:var(--text-strong)}.menu .ck{animation:none;width:16px}
+.seclist .row{padding:12px 16px}.seclist .row-v{color:var(--text-muted);font-size:13px;text-align:right}
+@media(max-width:760px){.ft{flex-wrap:wrap}.ft .rec{order:3;width:100%}.legend.l3{grid-template-columns:repeat(3,minmax(0,1fr))}.seclist .row-v{max-width:44vw}.sub2{padding-left:16px}.wz h1{font-size:28px}.btn.lg{height:42px}#app.out #view{padding-top:24px}}
 </style>
 </head>
 <body>
 <div class="mk" id="mk" aria-label="Controles de la maqueta"></div>
-<div id="app" class="out"><main id="main"><div id="view"></div></main></div>
+<div id="app" class="out"><aside class="side" id="side"></aside><main id="main"><div id="view"></div></main></div>
 <div class="toasts" id="toasts" role="status"></div>
 <script>
 {
@@ -44,12 +52,29 @@ const P = {
   route:'<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
   ok:'<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>', bad:'<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
   spin:'<path d="M21 12a9 9 0 1 1-6.219-8.56"/>', download:'<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
+  disk:'<path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01"/><path d="M10 16h.01"/>',
+  layers:'<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
+  history:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>',
+  mail:'<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>',
+  bell:'<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+  shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  refresh:'<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  sliders:'<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>',
+  server:'<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
+  next:'<path d="m9 18 6-6-6-6"/>', prev:'<path d="m15 18-6-6 6-6"/>', down:'<path d="m6 9 6 6 6-6"/>', check:'<path d="M20 6 9 17l-5-5"/>',
   warn:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
 };
 const ic = (n, z = 18, c = '') => `<svg class="ic ${c}" width="${z}" height="${z}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
 const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const S = {step: 0, way: 'home', name: 'folio.mifamilia.es', check: '', fail: false, mail: false, mailOk: '', key: false, pw: ''};
-const IP = '192.168.1.20', STEPS = ['compose', 'pass', 'address', 'mail', 'done'];
+const S = {step: 0, way: 'home', name: 'folio.mifamilia.es', check: '', fail: false, mail: false, mailOk: '', key: false, pw: '', panel: '', menu: null, restore: '',
+  max: 500, per: '50 GB', big: '2 GB', warnAt: '80 %', hist: '30 días', audio: true, books: true,
+  bk: true, bkEvery: 'Cada día', bkHour: '4:00', bkKeep: '14', bkSame: false, bkCheck: 'Cada semana',
+  title: 'Casa', lang: 'Español', tz: 'Madrid', inv: '14 días', who: 'Solo el administrador', share: true,
+  nDisk: true, nBk: true, nVer: true, nLogin: true, nTo: 'Correo', ver: true, sess: '12 horas', log: '90 días'};
+const DISK = {total: 4000, other: 1200, folio: 86}, FREE = DISK.total - DISK.other;
+const gb = n => n >= 1000 ? `${(n / 1000).toLocaleString('es', {maximumFractionDigits: 1})} TB` : `${n} GB`;
+const IP = '192.168.1.20', STEPS = ['compose', 'pass', 'address', 'space', 'backup', 'mail', 'done'];
 const YML = `services:
   folio-cloud:
     image: ghcr.io/minealex2001/folio-cloud
@@ -58,8 +83,9 @@ const YML = `services:
       - 8788:8788   # este asistente y el panel
       - 8787:8787   # Folio
     volumes:
-      - ./datos:/data`;
-const bar = n => `<div class="steps" role="img" aria-label="Paso ${n} de 4">${[1,2,3,4].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>`;
+      - ./datos:/data       # las libretas, cifradas
+      - ./copias:/copias    # mejor, en otro disco`;
+const bar = n => `<div class="steps" role="img" aria-label="Paso ${n} de 6">${[1,2,3,4,5,6].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>`;
 const head = (h, p, icon = '') => `<div class="hd">${icon}<h1 tabindex="-1">${h}</h1>${p ? `<p>${p}</p>` : ''}</div>`;
 const btn = (t, a, c = '', x = '') => `<button type="button" class="btn lg ${c}" data-a="${a}" ${x}>${t}</button>`;
 const foot = (dis = false, t = 'Continuar') => `<div class="ft">${btn('Atrás', 'back')}${btn(t, 'next', 'pri', dis ? 'disabled' : '')}</div>`;
@@ -72,70 +98,144 @@ const checks = () => !S.check ? '' : S.check === 'run' ? line('go', 'spin', 'Com
   : line('', 'ok', 'El nombre existe') + line('', 'ok', 'Se llega desde internet') + line('', 'ok', S.way === 'name' ? 'Certificado listo; se renueva solo' : 'El certificado es válido');
 const nameField = a => `<label class="fl"><span class="lbl">${a}</span><span class="field"><input id="nm" value="${esc(S.name)}" spellcheck="false" autocapitalize="off"></span></label>${checks()}<button type="button" class="btn" data-a="check" ${S.check === 'run' ? 'disabled' : ''}>${S.check && S.check !== 'run' ? 'Volver a comprobar' : 'Comprobar'}</button>`;
 
+// Filas de ajustes: las mismas en el asistente y en el panel.
+const PER = ['Sin límite', '10 GB', '50 GB', '100 GB', '500 GB'], HIST = ['7 días', '30 días', '180 días', 'Siempre'], EVERY = ['Cada día', 'Cada semana'], HOURS = ['0:00', '2:00', '4:00', '6:00', '13:00'], KEEP = ['7', '14', '30'];
+const row = (t, d, c) => `<div class="row"><div class="row-h"><div class="row-t"><div class="row-title"><span>${t}</span></div>${d ? `<div class="row-d">${d}</div>` : ''}</div><div class="row-c">${c}</div></div></div>`;
+const sw = (k, l) => `<button type="button" class="sw ${S[k] ? 'on' : ''}" role="switch" aria-checked="${S[k]}" aria-label="${l}" data-sw="${k}"><i></i></button>`;
+const sel = (k, all) => `<button type="button" class="select" data-sel="${k}" data-all="${esc(all.join('|'))}" aria-haspopup="menu"><span>${S[k]}</span>${ic('down', 14)}</button>`;
+const pct = n => `${100 * n / DISK.total}%`;
+const maxRow = () => `<div class="row"><div class="row-h"><div class="row-t"><div class="row-title"><span>Folio puede usar hasta</span></div></div><span class="big" id="maxT">${gb(S.max)}</span></div>
+  <input type="range" id="max" min="20" max="${FREE - 100}" step="20" value="${S.max}" style="--p:${100 * (S.max - 20) / (FREE - 120)}%" aria-label="Folio puede usar hasta">
+  <div class="stack" aria-hidden="true"><i class="c2" style="width:${pct(DISK.other)}"></i><i class="c1" id="maxB" style="width:${pct(S.max)};transition:none"></i><i></i></div>
+  <div class="legend l3"><div><span><i class="c2"></i>Otras cosas</span><b>${gb(DISK.other)}</b></div><div><span><i class="c1"></i>Folio</span><b id="maxL">${gb(S.max)}</b></div><div><span><i></i>Queda libre</span><b id="maxF">${gb(FREE - S.max)}</b></div></div></div>`;
+const perNote = () => { const n = parseInt(S.per); return n && n * 6 > S.max ? `Entre seis pueden pasar de ${gb(S.max)}: manda el total` : 'Se puede cambiar para cada una'; };
+const bkSize = () => `Unos ${gb(Math.round(DISK.folio * (1 + S.bkKeep / 40)))} con lo que hay hoy`;
+const sameDisk = () => S.bkSame ? `<div class="callout warn">${ic('warn', 20)}<div class="cb"><b>Las copias están en el mismo disco</b><p>Si se rompe, se pierde todo. Cambia <code>./copias</code> por una carpeta de otro disco.</p></div></div>` : '';
+const foot2 = () => `<div class="ft">${btn('Atrás', 'back')}<i style="flex:1"></i>${btn('Usar lo recomendado', 'fast', 'rec')}${btn('Continuar', 'next', 'pri')}</div>`;
+
 const V = {
-  compose: () => head('En la app de Docker', 'Un proyecto nuevo, pegar esto y arrancar. No hay que rellenar nada.', ic('leaf', 34))
-    + `<pre>${esc(YML)}</pre><div class="ft"><button type="button" class="btn lg" data-a="copyyml">Copiar</button>${btn(`Abrir ${IP}:8788`, 'next', 'pri')}</div>`,
+  compose: () => head('Antes: en la app de Docker de tu NAS', 'Esto no es una pantalla de Folio. Es el texto de la guía: proyecto nuevo, pegar y arrancar.')
+    + `<pre style="border-style:dashed">${esc(YML)}</pre><div class="ft"><button type="button" class="btn lg" data-a="copyyml">Copiar</button>${btn(`Abrir ${IP}:8788`, 'next', 'pri')}</div>`,
   pass: () => bar(1) + head('Tu servidor de Folio', 'Elige la contraseña del administrador.', ic('leaf', 34))
     + `<label class="fl"><span class="lbl">Contraseña</span><span class="field"><input id="pw" type="password" autocomplete="new-password"></span></label>
-       <p class="note">Solo para este panel. No abre las libretas de nadie.</p><div class="ft"><span></span>${btn('Continuar', 'next', 'pri', S.pw.length < 10 ? 'disabled' : '')}</div>`,
+       <p class="note">Solo para este panel. No abre las libretas de nadie.</p><div class="ft">${btn('Restaurar una copia', 'restore')}${btn('Continuar', 'next', 'pri', S.pw.length < 10 ? 'disabled' : '')}</div>
+       <div class="fold ${S.restore ? 'open' : ''}"><div><div class="grp">${[['Hoy, 4:00', '84 GB'], ['Ayer, 4:00', '83 GB']].map(([a, b]) => `<button type="button" class="row" data-a="restored"><div class="row-h"><div class="row-t"><div class="row-title"><span>${a}</span></div><div class="row-d">${b} · comprobada</div></div>${ic('next', 16)}</div></button>`).join('')}</div><p class="note" style="padding:8px 4px 0">Son las de la carpeta de copias.</p></div></div>`,
   address: () => bar(2) + head('¿Desde dónde se usará?', 'Se puede cambiar después.')
     + `<div class="grp" role="radiogroup">
       ${opt('home', 'house', 'Solo en casa', 'Sin dominio ni abrir puertos. Fuera, con tu VPN.', '')}
       ${opt('name', 'globe', 'Desde cualquier sitio', 'Con un nombre tuyo. El certificado se pide solo.', nameField('Nombre'))}
       ${opt('proxy', 'route', 'Ya tengo un proxy o un túnel', `Apúntalo a ${IP}:8787.`, nameField('Dirección pública'))}
     </div>` + foot(S.way !== 'home' && (S.check !== 'done' || S.fail)),
-  mail: () => bar(3) + head('Correo', 'Para enviar invitaciones y códigos. Sin él, los das tú desde el panel.')
+  space: () => bar(3) + head('Espacio', `El disco tiene ${gb(FREE)} libres.`) + `<div class="grp">${maxRow()}${row('Por persona', perNote(), sel('per', PER))}${row('Historial de páginas', 'Versiones anteriores en la nube', sel('hist', HIST))}</div>` + foot2(),
+  backup: () => bar(4) + head('Copias', 'Una copia entera del servidor, cifrada como lo demás.') + sameDisk()
+    + `<div class="grp">${row('Copias automáticas', '', sw('bk', 'Copias automáticas'))}${S.bk ? row('Cuándo', '', sel('bkEvery', EVERY) + sel('bkHour', HOURS)) + row('Cuántas se guardan', bkSize(), sel('bkKeep', KEEP)) : ''}</div>` + foot2(),
+  mail: () => bar(5) + head('Correo', 'Para enviar invitaciones y códigos. Sin él, los das tú desde el panel.')
     + `<div class="grp"><div class="row"><div class="row-h"><div class="row-t"><div class="row-title"><span>Enviar correos</span></div></div><button type="button" class="sw ${S.mail ? 'on' : ''}" role="switch" aria-checked="${S.mail}" aria-label="Enviar correos" data-a="mail"><i></i></button></div></div>
       <div class="fold ${S.mail ? 'open' : ''}"><div><div class="sub2" style="padding-left:16px">
         <div class="two"><label class="fl"><span class="lbl">Servidor</span><span class="field"><input id="mh" placeholder="smtp.ejemplo.es"></span></label><label class="fl"><span class="lbl">Puerto</span><span class="field"><input id="mp" value="587" inputmode="numeric"></span></label></div>
         <div class="two"><label class="fl"><span class="lbl">Usuario</span><span class="field"><input id="mu" placeholder="folio@ejemplo.es"></span></label><label class="fl"><span class="lbl">Contraseña</span><span class="field"><input id="mw" type="password" autocomplete="off"></span></label></div>
         ${S.mailOk === 'run' ? line('go', 'spin', 'Enviando…') : S.mailOk ? line('', 'ok', 'Correo de prueba enviado') : ''}
         <button type="button" class="btn" data-a="mailtest">Enviar una prueba</button></div></div></div></div>` + foot(S.mail && S.mailOk !== 'done'),
-  done: () => bar(4) + head('Listo', 'En Folio, elige «Usar mi servidor» y pega esto:')
+  done: () => bar(6) + head('Listo', 'En Folio, elige «Usar mi servidor» y pega esto:')
     + `<div class="codebox"><span>${esc(url())}${S.way === 'home' ? '#K7QM-2XVD-9RTH-4WPA' : ''}</span><button type="button" class="btn" data-a="copy">Copiar</button></div>
     ${S.way === 'home' ? '<p class="note">Lo que va detrás de # es la huella de tu servidor: Folio la comprueba siempre.</p>' : ''}
     <div class="callout warn">${ic('warn', 20)}<div class="cb"><b>Guarda la llave del servidor</b><p>Sin ella, una copia restaurada no deja entrar con contraseña.</p></div><button type="button" class="btn" data-a="key">${S.key ? 'Descargada' : 'Descargar'}</button></div>
     <div class="ft">${btn('Atrás', 'back')}${btn('Ir al panel', 'panel', 'pri', S.key ? '' : 'disabled')}</div>`,
+};
+const secT = t => `<div class="sec-l">${t}</div>`, sec = (t, ...rows) => `<div class="sec">${t ? secT(t) : ''}<div class="grp">${rows.join('')}</div></div>`;
+const b2 = (t, a) => `<button type="button" class="btn" data-a="${a}">${t}</button>`;
+const on = (...k) => k.filter(x => S[x]).length;
+const G = {
+  space: ['disk', 'Espacio', () => `${gb(S.max)} · ${S.per === 'Sin límite' ? 'sin límite' : S.per} por persona`, () => sec('', maxRow()) + sec('Límites', row('Por persona', perNote(), sel('per', PER)), row('Fichero más grande', '', sel('big', ['100 MB', '500 MB', '2 GB', '10 GB', 'Sin límite'])), row('Avisar al llegar al', '', sel('warnAt', ['70 %', '80 %', '90 %'])))
+    + `<p class="note">Al llenarse, Folio deja de subir y avisa. Las libretas siguen enteras en cada equipo.</p>`],
+  keep: ['history', 'Qué se guarda', () => `Historial de ${S.hist.toLowerCase()}`, () => sec('', row('Historial de páginas', 'El de cada equipo no se toca', sel('hist', HIST)), row('Audio de reuniones', 'Cada persona decide si lo sube', sw('audio', 'Audio de reuniones')), row('Copias de libretas', 'Las 7 últimas, 14 días sin poder borrarse', sw('books', 'Copias de libretas')), row('Registro del servidor', '', sel('log', ['30 días', '90 días', '1 año'])))],
+  backup: ['layers', 'Copias del servidor', () => S.bk ? `${S.bkEvery}, ${S.bkHour}` : 'Apagadas', () => sameDisk() + sec('', row('Copias automáticas', 'La última, hoy a las 4:00', sw('bk', 'Copias automáticas')), row('Cuándo', '', sel('bkEvery', EVERY) + sel('bkHour', HOURS)), row('Cuántas se guardan', bkSize(), sel('bkKeep', KEEP)), row('Comprobarlas', 'Abre la última y mira que esté entera', sel('bkCheck', ['Cada semana', 'Cada mes', 'Nunca'])))
+    + sec('', row('Copia ahora', '', b2('Hacer copia', 'bknow')), row('Llave del servidor', 'Hace falta para restaurar', b2('Descargar', 'key')))],
+  people: ['users', 'Personas', () => 'Solo con invitación', () => sec('', row('Quién invita', '', sel('who', ['Solo el administrador', 'Cualquiera'])), row('Las invitaciones caducan', '', sel('inv', ['1 día', '7 días', '14 días', '30 días'])), row('Compartir libretas', 'Entre las personas de este servidor', sw('share', 'Compartir libretas')))],
+  net: ['globe', 'Dirección', () => url(), () => sec('', row('Dirección', url(), b2('Cambiar', 'readdr')), row('Conexión', 'Bien, hace un minuto', b2('Comprobar', 'netok')), row(S.way === 'home' ? 'Huella' : 'Certificado', S.way === 'home' ? 'K7QM-2XVD-9RTH-4WPA' : 'Se renueva solo · quedan 74 días', S.way === 'home' ? b2('Copiar', 'copyfp') : '')) + `<p class="note">Los puertos se cambian en Docker.</p>`],
+  mail: ['mail', 'Correo', () => S.mail ? 'Encendido' : 'Apagado', () => sec('', row('Enviar correos', S.mail ? 'folio@ejemplo.es, por smtp.ejemplo.es' : 'Los códigos los das tú desde Personas', sw('mail', 'Enviar correos'))) + (S.mail ? sec('', row('Cuenta', 'smtp.ejemplo.es:587', b2('Cambiar', 'remail')), row('Prueba', '', b2('Enviar una prueba', 'mailed'))) : '')],
+  alerts: ['bell', 'Avisos', () => `${on('nDisk', 'nBk', 'nVer', 'nLogin')} encendidos`, () => sec('Avisarme de', row('Poco espacio', '', sw('nDisk', 'Poco espacio')), row('Una copia que falla', '', sw('nBk', 'Una copia que falla')), row('Versión nueva', '', sw('nVer', 'Versión nueva')), row('Entradas fallidas en el panel', '', sw('nLogin', 'Entradas fallidas en el panel')))
+    + sec('Por dónde', row('Además de en el panel', S.nTo === 'Correo' && !S.mail ? 'El correo está apagado' : '', sel('nTo', ['Nada más', 'Correo', 'ntfy', 'Webhook'])))],
+  safe: ['shield', 'Seguridad', () => `Sesión de ${S.sess}`, () => sec('', row('Contraseña del administrador', '', b2('Cambiar', 'pwc')), row('Passkey', S.way === 'home' ? 'Necesita un nombre con certificado' : '', S.way === 'home' ? '' : b2('Añadir', 'pk')), row('Cerrar la sesión tras', 'Sin usar el panel', sel('sess', ['1 hora', '12 horas', '7 días'])), row('Sesiones abiertas', 'Esta y otra más', b2('Cerrar las demás', 'outs')))],
+  ver: ['refresh', 'Versión', () => '1.0.0', () => sec('', row('Folio Cloud 1.0.0', 'Al día', b2('Buscar', 'vers')), row('Buscar versiones nuevas', 'Pregunta a GitHub una vez al día', sw('ver', 'Buscar versiones nuevas'))) + `<p class="note">Se actualiza desde Docker. Antes de cambiar los datos, el servidor hace una copia.</p>`],
+  gen: ['sliders', 'General', () => S.title, () => sec('', row('Nombre del servidor', 'Lo ven las personas al entrar', `<span class="field"><input id="ttl" value="${esc(S.title)}" aria-label="Nombre del servidor" style="width:130px"></span>`), row('Idioma de los correos', '', sel('lang', ['Español', 'Inglés'])), row('Zona horaria', 'Para la hora de las copias', sel('tz', ['Madrid', 'Canarias', 'Ciudad de México', 'UTC']))) + sec('', row('Diagnóstico', 'Sin nombres ni contenido', b2('Descargar', 'diag')), row('Pasar a otro equipo', 'Una copia y su llave, juntas', b2('Preparar', 'move')))],
+};
+const PEOPLE = [['ana@ejemplo.es', 41, 3], ['leo@ejemplo.es', 28, 2], ['marta@ejemplo.es', 17, 2]];
+const PV = {
+  home: () => `<div class="top"><div class="tt"><h1 tabindex="-1" class="status">${ic('ok', 30)}Todo bien</h1><div class="sub">${url()}</div></div></div>`
+    + sec('Personas', ...PEOPLE.map(([m, u, d]) => `<div class="row"><div class="row-h"><div class="row-t"><div class="row-title"><span>${m}</span></div><div class="row-d">${d} equipos</div></div><div class="row-c row-v">${u} GB${S.per === 'Sin límite' ? '' : ' de ' + S.per}</div></div></div>`), row('Quedan 3 sitios', '', b2('Invitar', 'inv')))
+    + `<div class="sec">${secT('Servidor')}<div class="grp"><button type="button" class="row" data-set="space"><div class="row-h"><div class="row-t"><div class="row-title"><span>Espacio</span></div></div><div class="row-c row-v">${DISK.folio} GB de ${gb(S.max)}</div>${ic('next', 16)}</div><div class="bar"><i style="width:${100 * DISK.folio / S.max}%"></i></div></button><button type="button" class="row" data-set="backup"><div class="row-h"><div class="row-t"><div class="row-title"><span>Última copia</span></div></div><div class="row-c row-v">${S.bk ? 'Hoy, 4:00' : 'Apagadas'}</div>${ic('next', 16)}</div></button></div></div>`,
+  set: () => `<h1 tabindex="-1">Ajustes</h1>` + [['space', 'keep', 'backup'], ['people', 'net', 'mail', 'alerts'], ['safe', 'ver', 'gen']].map(g => `<div class="grp seclist">${g.map(k => `<button type="button" class="row" data-set="${k}"><div class="row-h"><span class="lead">${ic(G[k][0])}</span><div class="row-t"><div class="row-title"><span>${G[k][1]}</span></div></div><div class="row-v">${esc(G[k][2]())}</div>${ic('next', 16)}</div></button>`).join('')}</div>`).join(''),
 };
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
 document.documentElement.classList.toggle('reduce', calm.matches);
 if (matchMedia('(prefers-color-scheme:dark)').matches) document.documentElement.dataset.theme = 'dark';
 
 function render(enter) {
-  const id = document.activeElement?.id, at = id && document.activeElement.selectionStart;
-  $('#view').innerHTML = `<div class="wz ${enter ? 'born' : ''}">${V[STEPS[S.step]]()}</div>`;
+  const id = document.activeElement?.id, at = id && document.activeElement.selectionStart, k = S.panel;
+  $('#app').classList.toggle('out', !k); $('#side').hidden = !k;
+  if (k) {
+    const nav = k === 'home' ? 'home' : 'set';
+    $('#side').innerHTML = `<div class="brand">${ic('leaf', 22)}<b>${esc(S.title)}</b></div><div class="host">${url()}</div><nav class="nav">${[['home', 'house', 'Resumen'], ['set', 'sliders', 'Ajustes']].map(([a, i, t]) => `<button type="button" class="navi ${a === nav ? 'on' : ''}" ${a === nav ? 'style="background:var(--accent-soft)"' : ''} data-panel="${a}">${ic(i)}<span class="t">${t}</span></button>`).join('')}</nav>`;
+    $('#view').className = enter ? 'enter' : '';
+    $('#view').innerHTML = PV[k] ? PV[k]() : `<button type="button" class="back" data-panel="set">${ic('prev', 16)}Ajustes</button><h1 tabindex="-1">${G[k][1]}</h1>${G[k][3]()}`;
+  } else { $('#view').className = ''; $('#view').innerHTML = `<div class="wz ${enter ? 'born' : ''}">${V[STEPS[S.step]]()}</div>`; }
   if (id && $('#' + id)) { $('#' + id).focus(); try { $('#' + id).setSelectionRange(at, at); } catch {} }
-  if (STEPS[S.step] === 'pass' && $('#pw')) $('#pw').value = S.pw;
-  $('#mk').innerHTML = ['Docker', 'Contraseña', 'Dirección', 'Correo', 'Listo'].map((t, i) => `<button type="button" class="${i === S.step ? 'on' : ''}" data-go="${i}">${t}</button>`).join('')
-    + `<i></i><button type="button" class="${S.fail ? 'on' : ''}" data-a="fail">Puerto cerrado</button><button type="button" data-a="theme">Tema</button>`;
-  if (enter) $('#main').scrollTop = 0;
+  if (!k && STEPS[S.step] === 'pass') $('#pw').value = S.pw;
+  $('#mk').innerHTML = ['Antes (Docker)', 'Contraseña', 'Dirección', 'Espacio', 'Copias', 'Correo', 'Listo'].map((t, i) => `<button type="button" class="${!k && i === S.step ? 'on' : ''}" data-go="${i}">${t}</button>`).join('')
+    + `<i></i><button type="button" class="${k === 'home' ? 'on' : ''}" data-panel="home">Panel</button><button type="button" class="${k && k !== 'home' ? 'on' : ''}" data-panel="set">Ajustes</button>`
+    + `<i></i><button type="button" class="${S.fail ? 'on' : ''}" data-a="fail">Puerto cerrado</button><button type="button" class="${S.bkSame ? 'on' : ''}" data-a="same">Mismo disco</button><button type="button" data-a="theme">Tema</button>`;
+  if (enter) { $('#main').scrollTop = 0; $('#mk .on')?.scrollIntoView({block: 'nearest', inline: 'center'}); }
 }
-function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.innerHTML = ic('ok') + `<span class="m">${t}</span>`; $('#toasts').append(d); setTimeout(() => { d.classList.add('leaving'); setTimeout(() => d.remove(), 200); }, 2200); }
+function closeMenu() { document.querySelector('.menu')?.remove(); document.querySelector('.select.open')?.classList.remove('open'); }
+function openMenu(b) {
+  const k = b.dataset.sel, m = document.createElement('div'), was = b.classList.contains('open'); closeMenu(); if (was) return;
+  m.className = 'menu'; m.setAttribute('role', 'menu'); m.innerHTML = b.dataset.all.split('|').map(o => `<button type="button" role="menuitemradio" aria-checked="${S[k] === o}" class="${S[k] === o ? 'on' : ''}" data-pick="${esc(o)}" data-k="${k}"><span>${esc(o)}</span>${S[k] === o ? ic('check', 16, 'ck') : ''}</button>`).join('');
+  document.body.append(m); b.classList.add('open'); const r = b.getBoundingClientRect(), q = m.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.right - q.width, innerWidth - q.width - 8)) + 'px'; m.style.top = (r.bottom + q.height + 12 > innerHeight ? r.top - q.height - 4 : r.bottom + 4) + 'px';
+}
+function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.innerHTML = ic('ok') + `<span class="m">${t}</span>`; $('#toasts').replaceChildren(d); setTimeout(() => { d.classList.add('leaving'); setTimeout(() => d.remove(), 200); }, 2200); }
 // Las animaciones de plegar y del interruptor necesitan que el elemento siga ahí: primero la clase, luego pintar.
 const soft = f => { f(); setTimeout(render, calm.matches ? 0 : 260); };
 const A = {
-  next: () => { S.step = Math.min(S.step + 1, 4); render(true); }, back: () => { S.step--; render(true); },
+  next: () => { S.step = Math.min(S.step + 1, 6); render(true); }, back: () => { S.step--; render(true); },
   copyyml: () => { navigator.clipboard?.writeText(YML).catch(() => {}); toast('Copiado'); },
   copy: () => { navigator.clipboard?.writeText($('.codebox span').textContent).catch(() => {}); toast('Copiado'); },
   check: () => { S.check = 'run'; render(); setTimeout(() => { S.check = 'done'; render(); }, 1100); },
+  fast: () => { Object.assign(S, {max: 500, per: '50 GB', hist: '30 días', bk: true, bkEvery: 'Cada día', bkHour: '4:00', bkKeep: '14', mail: false}); S.step = 6; render(true); toast('Puesto lo recomendado'); },
+  restore: () => { S.restore = S.restore ? '' : 'on'; $('.wz > .fold').classList.toggle('open', !!S.restore); },
+  restored: () => { S.step = 6; render(true); toast('Copia restaurada'); },
+  same: () => { S.bkSame = !S.bkSame; S.step = 4; if (S.panel) S.panel = 'backup'; render(true); },
+  readdr: () => { S.panel = ''; S.step = 2; render(true); }, remail: () => { S.panel = ''; S.step = 5; render(true); },
   mail: () => soft(() => { S.mail = !S.mail; $('.sw').classList.toggle('on', S.mail); $('.fold').classList.toggle('open', S.mail); }),
   mailtest: () => { S.mailOk = 'run'; render(); setTimeout(() => { S.mailOk = 'done'; render(); }, 1000); },
   key: () => { S.key = true; render(); toast('Maqueta: aquí se descarga el fichero'); },
-  panel: () => toast('Aquí se abre el panel que ya existe'),
-  fail: () => { S.fail = !S.fail; if (S.fail && S.way === 'home') S.way = 'name'; S.step = 2; S.check = S.fail ? 'done' : ''; render(true); },
+  panel: () => { S.panel = 'home'; render(true); },
+  fail: () => { S.fail = !S.fail; if (S.fail && S.way === 'home') S.way = 'name'; S.panel = ''; S.step = 2; S.check = S.fail ? 'done' : ''; render(true); },
   theme: () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; },
 };
+const SAY = {bknow: 'Copia hecha', netok: 'Se llega bien', copyfp: 'Copiado', mailed: 'Correo de prueba enviado', outs: 'Sesiones cerradas', vers: 'Ya tienes la última', diag: 'Maqueta: aquí se descarga el fichero', move: 'Maqueta: aquí se prepara la copia', pwc: 'Maqueta: aquí se cambia la contraseña', pk: 'Maqueta: aquí se añade la passkey', inv: 'Maqueta: aquí se crea la invitación'};
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
 document.addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.go) { S.step = +b.dataset.go; render(true); }
+  const b = e.target.closest('button');
+  if (b?.dataset.sel) return openMenu(b);
+  closeMenu(); if (!b) return;
+  if (b.dataset.pick) { S[b.dataset.k] = b.dataset.pick; render(); if (S.panel) toast('Guardado'); }
+  else if (b.dataset.sw) { const k = b.dataset.sw; soft(() => { S[k] = !S[k]; b.classList.toggle('on', S[k]); }); if (S.panel) toast('Guardado'); }
+  else if (b.dataset.panel) { S.panel = b.dataset.panel; render(true); } else if (b.dataset.set) { S.panel = b.dataset.set; render(true); }
+  else if (SAY[b.dataset.a]) toast(SAY[b.dataset.a]);
+  else if (b.dataset.go) { S.panel = ''; S.step = +b.dataset.go; render(true); }
   else if (b.dataset.way && b.dataset.way !== S.way) soft(() => { S.way = b.dataset.way; S.check = ''; S.fail = false;
     document.querySelectorAll('.opt').forEach(o => { const on = o.dataset.way === S.way; o.classList.toggle('on', on); o.nextElementSibling.classList.toggle('open', on && S.way !== 'home'); }); });
   else A[b.dataset.a]?.();
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'pw') { S.pw = e.target.value; $('[data-a=next]').disabled = S.pw.length < 10; }
+  if (e.target.id === 'ttl') { S.title = e.target.value || 'Folio'; $('.brand b').textContent = S.title; }
+  if (e.target.id === 'max') { const n = S.max = +e.target.value; e.target.style.setProperty('--p', `${100 * (n - 20) / (FREE - 120)}%`); $('#maxT').textContent = $('#maxL').textContent = gb(n); $('#maxF').textContent = gb(FREE - n); $('#maxB').style.width = pct(n); }
   if (e.target.id === 'nm') { S.name = e.target.value; if (S.check) { S.check = ''; render(); } }
 });
+document.addEventListener('change', e => { if (e.target.id === 'max') { render(); if (S.panel) toast('Guardado'); } });
 render(true);
 }
 </script>

@@ -1,13 +1,14 @@
 # Asistente del servidor propio: notas de la maqueta (2026-12-23)
 
-**Sin aprobar.** El dueño pidió que montar el servidor sea «plug and play» como los demás servicios de Docker. Todo lo de aquí es propuesta.
+**Maqueta aprobada por el dueño el 2026-12-23** (segunda versión, con espacio, copias y ajustes). Pidió que montar el servidor sea «plug and play»
+como los demás servicios de Docker. De las decisiones del final, la 1 y la 2 esperan su sí expreso.
 
 Maqueta: `index.html`, con el CSS de verdad del panel (`crates/cloud-server/src/web/admin/admin.css`): servir la carpeta `crates` con
-`python -m http.server`. La tira negra no es del asistente. «Puerto cerrado» enseña el fallo más normal.
+`python -m http.server`. La primera pantalla no es de Folio: es lo que se pega en la app de Docker, y el texto va en la guía. La tira negra no es del asistente. «Puerto cerrado» enseña el fallo más normal.
 
 ## Cómo sería
 
-- **Un contenedor, dos puertos y una carpeta.** Se pega un `compose` de nueve líneas y se arranca. Sin `.env`, sin ficheros a mano, sin SSH y sin
+- **Un contenedor, dos puertos y dos carpetas (datos y copias).** Se pega un `compose` de diez líneas y se arranca. Sin `.env`, sin ficheros a mano, sin SSH y sin
   Caddy: el certificado lo pide el propio servidor (reto TLS-ALPN-01, solo por el 443).
 - El 443 del router va al 8787 del NAS, así que los puertos 80 y 443 que usa el NAS no estorban.
 - El contenedor arranca, hace suya la carpeta de datos y suelta los privilegios. Lo demás de la imagen sigue igual.
@@ -17,6 +18,28 @@ Maqueta: `index.html`, con el CSS de verdad del panel (`crates/cloud-server/src/
 - En Folio falta «Usar mi servidor»: hoy solo se elige con un fichero. Su maqueta sale de la app y va aparte.
 - Lo de ahora (`compose.yml` con Caddy y opciones) sigue valiendo. El servidor de Folio usa la misma imagen y el mismo asistente.
 - «¿Para quién es?» y la licencia de empresa entran con los pagos (C9 y C10); en casa, 6 cuentas como mucho.
+
+## Asistente y ajustes (segunda versión, pedida por el dueño el 2026-12-23)
+
+El dueño pidió poder configurar el espacio y más cosas, en el asistente y después. Qué cosas, es propuesta.
+
+- **Asistente:** contraseña (o restaurar una copia), dirección, espacio, copias, correo y listo. Todo viene puesto; «Usar lo recomendado» salta al final.
+- **Ajustes del panel:** las mismas filas que el asistente y las que no hacen falta el primer día. Cada cambio se guarda solo.
+- El panel es el de la edición de familia aprobada, con «Ajustes» en lugar de «Servidor». El registro y la ficha de cada persona siguen, no están dibujados.
+
+| Ajuste | Hoy en el servidor |
+|---|---|
+| Espacio por persona | Sí: `--quota-bytes` y el límite propio en el panel |
+| Hora de las copias, cuántas se guardan, copiar ahora, comprobar | Sí: opciones y panel |
+| Días de historial en la nube y copias de libretas | Sí, en los planes; falta sacarlos aquí |
+| Correo y prueba de envío | Sí: opciones al arrancar; falta cambiarlo en el panel |
+| Máximo de disco para Folio, fichero más grande, aviso de espacio | Nuevo |
+| Copia semanal, comprobarla sola, aviso de mismo disco, restaurar desde el asistente | Nuevo (restaurar existe en la terminal) |
+| Apagar el audio de reuniones, quién invita, caducidad, compartir | Nuevo |
+| Avisos por ntfy o webhook, buscar versiones | Nuevo; salen de casa y se pueden apagar |
+| Contraseña, duración de la sesión, nombre, idioma, zona horaria, diagnóstico, pasar a otro equipo | Nuevo |
+
+El espacio máximo cuenta solo los datos; las copias van aparte, porque lo normal es que estén en otro disco.
 
 ## Decisiones del dueño
 
