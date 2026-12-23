@@ -82,6 +82,7 @@ pub async fn probe_server(base: &str) -> Result<ServerInfo> {
     .context("HTTP task")??;
     match serde_json::from_slice::<Status>(&body) {
         Ok(s) if status == 200 && s.service == "folio-cloud" && s.proto_major == wire::PROTO_MAJOR => Ok(ServerInfo { version: s.version, passkeys: s.passkeys }),
+        Ok(s) if status == 200 && s.service == "folio-cloud" => bail!(AccountError::version(s.proto_major)),
         _ => bail!(AccountError::NotFolioCloud),
     }
 }

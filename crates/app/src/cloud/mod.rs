@@ -46,8 +46,28 @@ use gpui::prelude::*;
 use gpui::{Context, EventEmitter, Task};
 use serde::{Deserialize, Serialize};
 
-/// The Folio Cloud server.
-pub const FOLIO_SERVER: &str = "https://api.folio.com.es";
+/// Folio's servers. Nightly and the development builds have theirs, with their own accounts: what is not
+/// released yet never touches the notebooks of Beta and Estable.
+const RELEASE_SERVER: &str = "https://api.folio.com.es";
+const TEST_SERVER: &str = "https://cloud-dev.folio.com.es";
+
+/// Folio's server for this build.
+pub fn folio_server() -> &'static str {
+    server_for(folio_update::identity().edition)
+}
+
+fn server_for(e: folio_update::Edition) -> &'static str {
+    match e {
+        folio_update::Edition::Main => RELEASE_SERVER,
+        folio_update::Edition::Nightly | folio_update::Edition::Dev => TEST_SERVER,
+    }
+}
+
+/// Whether this address, typed as one's own server, is Folio's server for the other builds.
+pub fn other_builds(base: &str, mine: &str) -> bool {
+    let host = |b: &str| url_parts(b).map(|(_, h)| h.trim_end_matches('.').to_string());
+    [RELEASE_SERVER, TEST_SERVER].into_iter().filter(|s| *s != mine).any(|s| host(s) == host(base))
+}
 
 /// Which server this data folder uses (`<data>/cloud/server.json`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,7 +82,7 @@ pub enum Server {
 impl Server {
     pub fn base(&self) -> &str {
         match self {
-            Server::Folio => FOLIO_SERVER,
+            Server::Folio => folio_server(),
             Server::Own(b) => b,
         }
     }
@@ -303,7 +323,7 @@ impl Cloud {
             Ok(Some((base, email))) => {
                 // The account says which server it is on.
                 if base != me.server.base() {
-                    me.server = if base == FOLIO_SERVER { Server::Folio } else { Server::Own(base) };
+                    me.server = if base == folio_server() { Server::Folio } else { Server::Own(base) };
                 }
                 me.session = Session::Opening { email };
                 me.resume(cx);
@@ -898,6 +918,21 @@ mod tests {
         for bad in ["", "http://cloud.example.com", "ftp://x", "https://a b", "https://u@h", "https://h:99999", "https://h/path"] {
             assert_eq!(tidy_server(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn nightly_never_reaches_the_released_server() {
+        use folio_update::Edition;
+        assert_eq!(server_for(Edition::Main), RELEASE_SERVER);
+        for e in [Edition::Nightly, Edition::Dev] {
+            assert_ne!(server_for(e), RELEASE_SERVER);
+            for typed in ["api.folio.com.es", "https://API.folio.com.es/", "https://api.folio.com.es.", "api.folio.com.es:443"] {
+                assert!(other_builds(&tidy_server(typed).unwrap(), server_for(e)), "{typed}");
+            }
+            assert!(!other_builds(server_for(e), server_for(e)));
+        }
+        assert!(other_builds(TEST_SERVER, RELEASE_SERVER));
+        assert!(!other_builds("https://cloud.example.com", TEST_SERVER));
     }
 
     #[test]

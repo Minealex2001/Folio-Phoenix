@@ -37,6 +37,8 @@ pub(super) fn error_text(e: &anyhow::Error) -> String {
             AccountError::NeedsNotebookPassword => tr!("cloud-set-err-needs-password"),
             AccountError::NoSpace { .. } => tr!("cloud-set-err-quota"),
             AccountError::NotFolioCloud => tr!("cloud-set-server-other"),
+            AccountError::AppTooOld => tr!("cloud-set-err-app-old"),
+            AccountError::ServerTooOld => tr!("cloud-set-err-server-old"),
             AccountError::Deleting { at_ms } => tr!("cloud-acct-err-deleting", date = super::account_dialog::day(*at_ms).as_str()),
             _ => tr!("cloud-set-err-other"),
         };
@@ -90,6 +92,8 @@ pub(super) fn problem_text(p: Option<&SyncProblem>) -> String {
         Some(SyncProblem::Deleted) => tr!("cloud-set-err-gone"),
         Some(SyncProblem::Removed) => tr!("cloud-set-err-member"),
         Some(SyncProblem::Suspended) => tr!("cloud-set-err-suspended"),
+        Some(SyncProblem::AppTooOld) => tr!("cloud-set-err-app-old"),
+        Some(SyncProblem::ServerTooOld) => tr!("cloud-set-err-server-old"),
         Some(SyncProblem::SessionEnded) => tr!("cloud-set-ended"),
         Some(SyncProblem::Other) | None => tr!("cloud-set-err-sync"),
     }
@@ -613,6 +617,8 @@ mod tests {
         }
         let full = SyncProblem::NoSpace { used: 1, quota: 1 };
         assert_eq!(error_text(&AccountError::NoSpace { used: 1, quota: 1 }.into()), problem_text(Some(&full)));
+        assert_eq!(error_text(&AccountError::AppTooOld.into()), problem_text(Some(&SyncProblem::AppTooOld)));
+        assert_eq!(error_text(&AccountError::ServerTooOld.into()), problem_text(Some(&SyncProblem::ServerTooOld)));
         assert_eq!(error_text(&Rejected(Reject::UnknownNotebook).into()), problem_text(Some(&SyncProblem::Deleted)));
         assert_eq!(error_text(&Rejected(Reject::NotMember).into()), problem_text(Some(&SyncProblem::Removed)));
     }

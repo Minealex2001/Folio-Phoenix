@@ -248,6 +248,10 @@ pub struct ApiError {
     /// Set when the refusal is one of the typed ones.
     pub reject: Option<Reject>,
     pub message: String,
+    /// With 426: the request was of another major version of the protocol; this is the server's. Every version
+    /// keeps this field and `GET /status` as they are, so that an old app can say what happens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proto_major: Option<u8>,
 }
 
 /// `GET /status`.

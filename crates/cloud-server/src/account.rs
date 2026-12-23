@@ -32,7 +32,7 @@ use folio_cloud_proto::api::{
 use folio_cloud_proto::crypto::{WRAP_OVERHEAD, ct_eq, hex};
 use folio_cloud_proto::opaque;
 use folio_cloud_proto::roster::{self, ENVELOPE_LEN, MAX_MEMBERS, OwnerPin, Roster};
-use folio_cloud_proto::wire::{self, Reject, Role};
+use folio_cloud_proto::wire::{self, ApiError, Reject, Role, WireError};
 use folio_cloud_proto::Uuid;
 use hmac::{KeyInit as _, Mac as _};
 use serde::Deserialize;
@@ -66,7 +66,11 @@ impl PendingLogin {
 }
 
 pub(crate) fn body<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, HttpErr> {
-    wire::decode(b).map_err(|e| plain(StatusCode::BAD_REQUEST, &format!("bad request body: {e}")))
+    wire::decode(b).map_err(|e| match e {
+        // (426: the app says which of the two has to update)
+        WireError::UnsupportedMajor { supported, .. } => HttpErr(StatusCode::UPGRADE_REQUIRED, ApiError { reject: None, message: e.to_string(), proto_major: Some(supported) }),
+        e => plain(StatusCode::BAD_REQUEST, &format!("bad request body: {e}")),
+    })
 }
 
 pub(crate) fn normalize_email(e: &str) -> Option<String> {

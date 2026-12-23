@@ -97,6 +97,58 @@ async fn a_server_says_who_it_is() {
     assert!(manage::probe_server(&other).await.unwrap_err().is::<Unreachable>(), "nobody there now");
 }
 
+/// A server of another major version of the protocol: its `/status`, and `[major, …]` in everything else.
+async fn of_another_time(major: u8) -> String {
+    use axum::extract::ws::{Message, WebSocketUpgrade};
+    let status = format!(r#"{{"service":"folio-cloud","version":"9.0.0","proto_major":{major},"proto_minor":0,"dev":false,"passkeys":true,"connections":0,"rss_bytes":null}}"#);
+    let app = axum::Router::new()
+        .route("/status", axum::routing::get(move || async move { status }))
+        .route(
+            "/ws",
+            axum::routing::any(move |up: WebSocketUpgrade| async move {
+                up.on_upgrade(move |mut s| async move {
+                    let _ = s.recv().await;
+                    let _ = s.send(Message::Binary(vec![major, 0xf6].into())).await;
+                    let _ = s.recv().await;
+                })
+            }),
+        )
+        .fallback(move || async move { vec![major, 0xf6] });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    base
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn versions_that_do_not_understand_each_other_say_who_has_to_update() {
+    use folio_cloud_proto::wire::{self, ApiError, ErrorCode, ServerMsg};
+    use folio_sync::WsTransport;
+    // The app is behind, and then the server.
+    for (major, e) in [(wire::PROTO_MAJOR + 1, AccountError::AppTooOld), (wire::PROTO_MAJOR - 1, AccountError::ServerTooOld)] {
+        let base = of_another_time(major).await;
+        assert_eq!(why(&manage::probe_server(&base).await.unwrap_err()), Some(&e));
+        let t = WsTransport::new(&base, "s");
+        assert_eq!(why(&t.batches_after(Uuid::from_bytes([1; 16]), 0).await.unwrap_err()), Some(&e));
+        let mut ch = t.connect().await.unwrap();
+        ch.tx.send(ClientMsg::Hello { minor: wire::PROTO_MINOR, device: Uuid::from_bytes([2; 16]), session: "s".into(), subs: vec![] }).await.unwrap();
+        let said = tokio::time::timeout(Duration::from_secs(5), ch.rx.recv()).await.unwrap();
+        assert!(matches!(said, Some(ServerMsg::Error { code: ErrorCode::UnsupportedVersion { supported_major }, .. }) if supported_major == major), "{said:?}");
+    }
+    // And this server, asked by an app of tomorrow.
+    let srv = Server::start(&[]);
+    let url = format!("{}/auth/email/start", srv.base);
+    let (status, body) = tokio::task::spawn_blocking(move || {
+        let agent = ureq::Agent::config_builder().http_status_as_error(false).proxy(None).build().new_agent();
+        let mut r = agent.post(&url).send(&[wire::PROTO_MAJOR + 1, 0xf6][..]).unwrap();
+        (r.status().as_u16(), r.body_mut().read_to_vec().unwrap())
+    })
+    .await
+    .unwrap();
+    assert_eq!(status, 426);
+    assert_eq!(serde_json::from_slice::<ApiError>(&body).unwrap().proto_major, Some(wire::PROTO_MAJOR));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_full_account_waits_and_recovers() {
     let srv = Server::start(&["--quota-bytes", "5000000"]);

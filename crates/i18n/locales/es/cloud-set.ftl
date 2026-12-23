@@ -56,6 +56,7 @@ cloud-set-server-try = Probar
 cloud-set-server-answers = Responde · Folio Cloud { $version }
 cloud-set-server-silent = No responde. Revisa la dirección.
 cloud-set-server-other = Ahí no hay un servidor de Folio Cloud.
+cloud-set-server-edition = Ese servidor es de otra edición de Folio.
 cloud-set-server-bad = Esa dirección no vale. Tiene que empezar por https://.
 cloud-set-server-not-saved = No se pudo guardar.
 cloud-set-server-connected = Conectado
@@ -125,6 +126,8 @@ cloud-set-delete-sub = No se puede deshacer. Las copias de tus equipos se quedan
 cloud-set-delete-go = Borrar
 
 cloud-set-err-offline = No hay conexión con el servidor.
+cloud-set-err-app-old = Actualiza Folio para seguir sincronizando.
+cloud-set-err-server-old = El servidor es demasiado antiguo para esta versión de Folio.
 cloud-set-err-quota = No queda espacio en tu cuenta.
 cloud-set-err-member = Ya no puedes cambiar esta libreta.
 cloud-set-err-gone = Ya no está en Folio Cloud.

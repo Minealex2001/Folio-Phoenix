@@ -20,7 +20,7 @@ use super::account_dialog::Yours;
 use super::status_ui::{OpenState, open_state};
 use super::sync_dialog::{Ask, error_line, error_text, is_offline};
 use super::ui::AccountFlow;
-use super::{Cloud, CloudEvent, FOLIO_SERVER, Server, Session, tidy_server};
+use super::{Cloud, CloudEvent, Server, Session, folio_server, other_builds, tidy_server};
 use crate::app::FolioApp;
 use crate::field::{FieldEvent, TextField};
 use crate::recovery_pdf::spanish_date;
@@ -224,6 +224,11 @@ impl CloudSettings {
             cx.notify();
             return;
         };
+        if other_builds(&base, folio_server()) {
+            self.probe = Probe::Failed(tr!("cloud-set-server-edition"));
+            cx.notify();
+            return;
+        }
         self.probe = Probe::Asking;
         let b = base.clone();
         let t = self.cloud.update(cx, |c, cx| c.run(async move { folio_sync::manage::probe_server(&b).await }, cx));
@@ -621,7 +626,7 @@ impl CloudSettings {
     fn server_fixed(&self, _t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let c = self.cloud.read(cx);
         let title = match c.server() {
-            Server::Folio => format!("Folio · {}", FOLIO_SERVER.trim_start_matches("https://")),
+            Server::Folio => format!("Folio · {}", folio_server().trim_start_matches("https://")),
             Server::Own(b) => b.trim_start_matches("https://").to_string(),
         };
         let state = match (c.session(), &c.status().state) {

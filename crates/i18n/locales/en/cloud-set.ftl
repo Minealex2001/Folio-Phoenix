@@ -56,6 +56,7 @@ cloud-set-server-try = Test
 cloud-set-server-answers = Answers · Folio Cloud { $version }
 cloud-set-server-silent = No answer. Check the address.
 cloud-set-server-other = There is no Folio Cloud server there.
+cloud-set-server-edition = That server is for another edition of Folio.
 cloud-set-server-bad = That address does not work. It must start with https://.
 cloud-set-server-not-saved = Could not save it.
 cloud-set-server-connected = Connected
@@ -125,6 +126,8 @@ cloud-set-delete-sub = This cannot be undone. The copies on your computers stay,
 cloud-set-delete-go = Delete
 
 cloud-set-err-offline = Cannot reach the server.
+cloud-set-err-app-old = Update Folio to keep syncing.
+cloud-set-err-server-old = The server is too old for this version of Folio.
 cloud-set-err-quota = Your account has no space left.
 cloud-set-err-member = You can no longer change this notebook.
 cloud-set-err-gone = It is no longer in Folio Cloud.

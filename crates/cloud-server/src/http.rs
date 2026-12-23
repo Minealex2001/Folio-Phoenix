@@ -57,19 +57,19 @@ impl From<Reject> for HttpErr {
             Reject::CounterReplay { .. } | Reject::StaleSnapshot { .. } => StatusCode::CONFLICT,
             Reject::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        HttpErr(status, ApiError { message: r.to_string(), reject: Some(r) })
+        HttpErr(status, ApiError { message: r.to_string(), reject: Some(r), proto_major: None })
     }
 }
 
 impl From<anyhow::Error> for HttpErr {
     fn from(e: anyhow::Error) -> HttpErr {
         folio_log::error("cloud: request failed", &[("error", folio_log::err(&e))]);
-        HttpErr(StatusCode::INTERNAL_SERVER_ERROR, ApiError { reject: Some(Reject::Internal), message: "server error".into() })
+        HttpErr(StatusCode::INTERNAL_SERVER_ERROR, ApiError { reject: Some(Reject::Internal), message: "server error".into(), proto_major: None })
     }
 }
 
 pub(crate) fn plain(status: StatusCode, message: &str) -> HttpErr {
-    HttpErr(status, ApiError { reject: None, message: message.into() })
+    HttpErr(status, ApiError { reject: None, message: message.into(), proto_major: None })
 }
 
 pub(crate) fn cbor(bytes: Vec<u8>) -> Response {

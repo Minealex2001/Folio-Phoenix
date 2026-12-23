@@ -62,6 +62,7 @@ use folio_store::{ImportAuth, RosterEntry, Store};
 use sha2::Digest as _;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
+use crate::account::AccountError;
 use crate::device::Device;
 use crate::transport::{Channels, Rejected, Transport, Unreachable, http_status};
 
@@ -229,12 +230,28 @@ pub enum SyncProblem {
     SessionEnded,
     /// The server's administrator suspended the account. It is tried again every so often.
     Suspended,
+    /// The server speaks a newer protocol: this Folio has to be updated. It is tried again every so often.
+    AppTooOld,
+    /// The server speaks an older one. It is tried again every so often.
+    ServerTooOld,
     Other,
 }
 
 impl SyncProblem {
     fn of_code(c: &wire::ErrorCode) -> SyncProblem {
-        if *c == wire::ErrorCode::Suspended { SyncProblem::Suspended } else { SyncProblem::Other }
+        match c {
+            wire::ErrorCode::Suspended => SyncProblem::Suspended,
+            wire::ErrorCode::UnsupportedVersion { supported_major } => SyncProblem::of_account(&AccountError::version(*supported_major)),
+            _ => SyncProblem::Other,
+        }
+    }
+
+    fn of_account(e: &AccountError) -> SyncProblem {
+        match e {
+            AccountError::AppTooOld => SyncProblem::AppTooOld,
+            AccountError::ServerTooOld => SyncProblem::ServerTooOld,
+            _ => SyncProblem::Other,
+        }
     }
 
     fn of_reject(r: &Reject) -> SyncProblem {
@@ -249,6 +266,9 @@ impl SyncProblem {
     }
 
     fn of(e: &anyhow::Error) -> SyncProblem {
+        if let Some(a) = e.downcast_ref::<AccountError>() {
+            return SyncProblem::of_account(a);
+        }
         e.downcast_ref::<Rejected>().map_or(SyncProblem::Other, |r| SyncProblem::of_reject(&r.0))
     }
 }
@@ -1486,7 +1506,7 @@ impl<T: Transport> Core<T> {
                 Err(e) => {
                     folio_log::info("sync: connection lost", &[("error", folio_log::err(&e))]);
                     self.error = Some(e.to_string());
-                    self.problem = e.downcast_ref::<Refused>().map_or(SyncProblem::Other, |r| r.1.clone());
+                    self.problem = e.downcast_ref::<Refused>().map_or_else(|| SyncProblem::of(&e), |r| r.1.clone());
                     self.refused = refused;
                 }
             }

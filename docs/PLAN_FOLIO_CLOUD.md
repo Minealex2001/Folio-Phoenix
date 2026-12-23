@@ -1215,10 +1215,13 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   al llenarse.
 - **Hecho (2026-12-23):** paso «Folio Cloud» del primer uso (entre «En tu equipo» y Reuniones, con «Solo en este equipo» elegido) y
   «Folio Cloud» como primera opción de «¿Qué quieres traer?». Probado en Linux; Windows y macOS sin ver.
-- Servidores separados de pruebas, beta y definitivo; la Nightly nunca toca el definitivo **(nuevo)**.
+- **Hecho en la app (2026-12-23):** servidores separados. Beta y Estable usan `api.folio.com.es`; la Nightly y las compilaciones de
+  desarrollo, `cloud-dev.folio.com.es` (nombre propuesto; falta crearlo), y tampoco dejan escribir a mano la dirección del otro.
+  Falta desplegarlos.
 - Órdenes de terminal, métricas internas y prueba de carga en la CI **(nuevo)**.
 - Pruebas con datos aleatorios (*fuzzing*) del formato de lotes y sobres **(nuevo)**: es una de las medidas en lugar de la revisión externa.
-- Aviso claro cuando la app o el servidor son demasiado antiguos **(propuesta)**.
+- **Hecho (2026-12-23):** aviso claro cuando la app o el servidor son demasiado antiguos: «Actualiza Folio…» o «El servidor es
+  demasiado antiguo…», al probar un servidor, al entrar y al sincronizar.
 - Del dueño: privacidad y condiciones de uso, antes de invitar a otras personas.
 
 **C3e, lo que falta por sincronizar** **(fase nueva)**. Al acabarla se invita a otras personas a la beta (dueño, 2026-12-22). Hoy viajan las páginas, las bases de datos, los lienzos y los adjuntos.

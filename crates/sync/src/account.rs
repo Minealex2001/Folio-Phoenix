@@ -36,7 +36,7 @@ use folio_cloud_proto::opaque::{self, ExportKey};
 use folio_cloud_proto::prf::{self, PrfOutput};
 use folio_cloud_proto::recovery::RecoveryKey;
 use folio_cloud_proto::roster::{self, NotebookKey, OwnerPin, Recipient, Roster};
-use folio_cloud_proto::wire::{Reject, Role};
+use folio_cloud_proto::wire::{self, Reject, Role};
 use folio_cloud_proto::Uuid;
 use folio_secrets::SecretStore;
 use folio_store::{Store, StoreOptions};
@@ -79,6 +79,10 @@ pub enum AccountError {
     NoSpace { used: u64, quota: u64 },
     /// Something answered at that address, but not a Folio Cloud server this version can talk to.
     NotFolioCloud,
+    /// The server speaks a newer protocol: this Folio has to be updated.
+    AppTooOld,
+    /// The server speaks an older one: whoever keeps it has to update it.
+    ServerTooOld,
     /// This change needs [`Account::confirm_password`] first (it lasts ten minutes).
     ConfirmPassword,
     /// [`Account::transfer_ownership`]: that member's account is not in use or has no room.
@@ -131,6 +135,8 @@ impl std::fmt::Display for AccountError {
             AccountError::NeedsNotebookPassword => "this notebook has its own password",
             AccountError::NoSpace { .. } => "the account's space is full",
             AccountError::NotFolioCloud => "that is not a Folio Cloud server",
+            AccountError::AppTooOld => "this version is too old for the server",
+            AccountError::ServerTooOld => "the server is too old for this version",
             AccountError::ConfirmPassword => "confirm the encryption password first",
             AccountError::CannotTakeNotebook => "that account cannot take the notebook",
             AccountError::AddressTaken => "that address has an account already",
@@ -156,6 +162,13 @@ impl std::fmt::Display for AccountError {
 }
 
 impl std::error::Error for AccountError {}
+
+impl AccountError {
+    /// The server speaks this other major version of the protocol.
+    pub(crate) fn version(server: u8) -> AccountError {
+        if server > wire::PROTO_MAJOR { AccountError::AppTooOld } else { AccountError::ServerTooOld }
+    }
+}
 
 /// A refusal of a passkey route.
 pub(crate) fn passkey_error(e: anyhow::Error) -> anyhow::Error {

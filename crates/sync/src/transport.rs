@@ -21,9 +21,11 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::api::{CreateNotebook, MemberKeys, PutRoster, RosterBundle, SignedDevices};
-use folio_cloud_proto::wire::{self, ApiError, BatchPage, ClientMsg, Limits, Reject, ServerMsg, StoredBatch};
+use folio_cloud_proto::wire::{self, ApiError, BatchPage, ClientMsg, Limits, Reject, ServerMsg, StoredBatch, WireError};
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::mpsc;
+
+use crate::account::AccountError;
 
 /// The two directions of one connection.
 pub struct Channels {
@@ -192,7 +194,7 @@ impl WsTransport {
             // `()` decodes from CBOR null.
             return Ok(wire::decode(&[wire::PROTO_MAJOR, 0xf6])?);
         }
-        Ok(wire::decode(&b)?)
+        read(&b)
     }
 
     /// Like [`WsTransport::cbor`], returning the status and the raw answer.
@@ -284,9 +286,20 @@ impl WsTransport {
             if let Some(r) = e.reject {
                 return Err(Rejected(r).into());
             }
+            if let Some(major) = e.proto_major {
+                return Err(AccountError::version(major).into());
+            }
         }
         Err(HttpError { status, message: error_text(status, bytes) }.into())
     }
+}
+
+/// An answer of the server; one of another major version says who has to update.
+fn read<R: serde::de::DeserializeOwned>(b: &[u8]) -> Result<R> {
+    wire::decode(b).map_err(|e| match e {
+        WireError::UnsupportedMajor { got, .. } => AccountError::version(got).into(),
+        e => e.into(),
+    })
 }
 
 /// A non-200 answer without a typed refusal.
@@ -389,6 +402,10 @@ impl Transport for WsTransport {
                             }
                             Err(e) => {
                                 folio_log::warn("sync: server frame refused", &[("error", folio_log::text(e.to_string()))]);
+                                if let WireError::UnsupportedMajor { got, .. } = e {
+                                    let code = wire::ErrorCode::UnsupportedVersion { supported_major: got };
+                                    let _ = to_engine.send(ServerMsg::Error { code, message: e.to_string() }).await;
+                                }
                                 break;
                             }
                         },
@@ -428,7 +445,7 @@ impl Transport for WsTransport {
     async fn batches_after(&self, notebook: Uuid, after: u64) -> Result<BatchPage> {
         let (s, b) = self.call("GET", &format!("/notebooks/{notebook}/batches?after={after}"), None, true).await?;
         Self::check(s, &b)?;
-        Ok(wire::decode(&b)?)
+        read(&b)
     }
 
     async fn get_snapshot(&self, notebook: Uuid, doc_key: &str) -> Result<Option<Vec<u8>>> {

@@ -263,6 +263,14 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 
 ## Por dónde va (2026-12-22)
 
+### C3d: servidores separados y versiones
+
+- El servidor de Folio depende de la edición (`cloud::folio_server`): `api.folio.com.es` para Beta y Estable, `cloud-dev.folio.com.es`
+  para la Nightly y las de desarrollo. `other_builds` impide poner a mano el de la otra edición como «Propio».
+- **Versión mayor del protocolo.** Quien recibe algo de otra versión mayor lo sabe por el primer byte. El servidor contesta 426 con
+  `ApiError::proto_major` por HTTP y `UnsupportedVersion` por el WebSocket; la app lo convierte en `AccountError` / `SyncProblem`
+  `AppTooOld` o `ServerTooOld`. `GET /status` y ese campo no pueden cambiar nunca de forma: son lo que entiende una app antigua.
+
 ### C3d: Folio Cloud en el primer uso
 
 `onboarding/cloud.rs` (paso `Step::Cloud`), `Part::Cloud` en la escena y la opción «Folio Cloud» de `import_body`.
