@@ -358,7 +358,7 @@ fn state(app: &App, host: &str) -> anyhow::Result<Value> {
         "disk": { "total": space.total, "free": space.free, "folio": db.all_used()? },
         "backup": { "folder": app.copies.is_some(), "same_disk": same, "last": last.as_ref().map(|b| b.at_ms), "bytes": last.map(|b| b.bytes) },
         "sessions": db.admin_sessions()?,
-        "version": { "current": env!("CARGO_PKG_VERSION"), "latest": latest, "checked": checked },
+        "version": { "current": crate::version(), "latest": latest, "checked": checked },
     });
     let Some(h) = &app.home else {
         // The mail of the options, which the panel's comes before.
@@ -608,7 +608,7 @@ pub async fn diagnostics(State(a): State<Arc<Admin>>) -> Res {
         let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
         let (accounts, books) = db.live_counts()?;
         let mut t = String::new();
-        writeln!(t, "folio-cloud {} ({} {})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)?;
+        writeln!(t, "folio-cloud {} ({} {})", crate::version(), std::env::consts::OS, std::env::consts::ARCH)?;
         writeln!(t, "edition {}, way {:?}, mail {}, alerts {:?}, backups {} {:?} keep {}", if app.is_own() { "own" } else { "folio" }, s.way, app.has_mail(), s.alerts.to, s.backup.on, s.backup.every, s.backup.keep)?;
         if let Some(h) = &app.home {
             let k = h.cloudflare();

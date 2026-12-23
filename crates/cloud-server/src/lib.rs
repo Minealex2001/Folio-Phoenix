@@ -64,6 +64,12 @@ use folio_cloud_proto::wire::{Limits, Reject, Role};
 
 pub use db::Db;
 
+/// What this server says it is: `FOLIO_VERSION` when it was built (`0.1.0-nightly.<date>+<commit>`), or the workspace's.
+/// Whether another version is newer is asked with the workspace's.
+pub fn version() -> &'static str {
+    option_env!("FOLIO_VERSION").filter(|v| !v.trim().is_empty()).unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 /// What the server is started with (see `folio-cloud --help`).
 #[derive(Clone, Debug)]
 pub struct Config {

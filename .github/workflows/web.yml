@@ -40,6 +40,13 @@ jobs:
         run: |
           v=$(cargo metadata --locked --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')
           cargo install wasm-bindgen-cli --version "$v" --locked --root "$RUNNER_TEMP/wb"
+      # What it says it is in Ajustes and in the panel, as tools/windows/cloud-image.ps1 does. Beta and stable: Cargo.toml's.
+      - name: Version
+        if: env.FOLIO_CHANNEL == 'nightly'
+        run: |
+          ws=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          at=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)
+          echo "FOLIO_VERSION=$ws-nightly.$at+$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
       - run: tools/web/build.sh "$RUNNER_TEMP/folio-web" site
         env:
           WASM_BINDGEN: ${{ runner.temp }}/wb/bin/wasm-bindgen

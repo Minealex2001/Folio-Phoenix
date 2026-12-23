@@ -388,7 +388,7 @@ pub(crate) async fn auth_any(app: &Arc<App>, headers: &HeaderMap) -> Result<Auth
 async fn status(State(app): State<Arc<App>>) -> Response {
     axum::Json(Status {
         service: "folio-cloud".into(),
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: crate::version().into(),
         proto_major: wire::PROTO_MAJOR,
         proto_minor: wire::PROTO_MINOR,
         dev: app.cfg.dev,

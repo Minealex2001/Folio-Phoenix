@@ -100,7 +100,7 @@ pub async fn overview(State(a): State<Arc<Admin>>) -> Res {
         let rows = db.account_rows(None, app.cfg.quota_bytes)?;
         let pending = db.invites()?.iter().filter(|i| matches!(i.state, "sent" | "failed")).count();
         Ok(json!({
-            "checked": now_ms(), "version": env!("CARGO_PKG_VERSION"), "problems": h.problems,
+            "checked": now_ms(), "version": crate::version(), "problems": h.problems,
             "disk": { "used": h.disk.total - h.disk.free, "total": h.disk.total },
             "backup": { "configured": app.copies.is_some(), "last": h.copies.first().map(|c| c.at_ms), "running": running(app), "failed": h.backup_failed },
             "mail": { "ok": h.mail.0, "last": h.mail.1 },
@@ -127,7 +127,7 @@ pub async fn server(State(a): State<Arc<Admin>>) -> Res {
         let list: Vec<_> = h.copies.iter().map(|c| json!({ "id": c.id, "at": c.at_ms, "bytes": c.bytes, "checked": c.checked })).collect();
         let progress = app.copies.as_ref().map_or(0, |c| c.progress.load(Ordering::Relaxed)) as f64 / 1000.;
         Ok(json!({
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": crate::version(),
             "disk": { "attachments": stored.attachments, "notebooks": stored.notebooks, "system": used.saturating_sub(stored.attachments + stored.notebooks), "free": h.disk.free, "total": h.disk.total },
             "backup": { "configured": app.copies.is_some(), "keep": keep(&db)?, "running": running(app), "progress": progress, "failed": h.backup_failed, "list": list },
             "mail": { "ok": h.mail.0, "last": h.mail.1, "dev": app.cfg.dev && app.cfg.smtp.is_none(), "none": !app.has_mail() },
