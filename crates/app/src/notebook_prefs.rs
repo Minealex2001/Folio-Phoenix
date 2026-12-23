@@ -29,6 +29,8 @@ pub struct NotebookPrefs {
     /// «Grabar sin preguntar», and the calendars it applies to (they are the notebook's anyway).
     pub cal_auto: bool,
     pub cal_auto_calendars: Vec<String>,
+    /// «Subir el audio de las reuniones» (`Store::sync_meeting_audio` reads it too).
+    pub meeting_audio: bool,
     /// Cloud providers Quill may send passages of this notebook to.
     pub consent: Vec<String>,
     pub memory: MemoryPrefs,
@@ -43,6 +45,7 @@ impl NotebookPrefs {
             "lockOnMinimize": self.lock_on_minimize,
             "calAuto": self.cal_auto,
             "calAutoCalendars": self.cal_auto_calendars,
+            (folio_store::KEY_MEETING_AUDIO): self.meeting_audio,
             "consent": self.consent,
             "memory": self.memory.to_json(),
             "extEnabled": self.ext_enabled,
@@ -61,6 +64,7 @@ impl NotebookPrefs {
             lock_on_minimize: v.get("lockOnMinimize").and_then(Value::as_bool).unwrap_or(d.lock_on_minimize),
             cal_auto: v.get("calAuto").and_then(Value::as_bool).unwrap_or(d.cal_auto),
             cal_auto_calendars: list("calAutoCalendars", &d.cal_auto_calendars),
+            meeting_audio: v.get(folio_store::KEY_MEETING_AUDIO).and_then(Value::as_bool).unwrap_or(d.meeting_audio),
             consent: list("consent", &d.consent),
             memory: v.get("memory").map(|m| MemoryPrefs::from_json(Some(m))).unwrap_or_else(|| d.memory.clone()),
             ext_enabled: list("extEnabled", &d.ext_enabled),
@@ -91,10 +95,12 @@ impl Part for MeetingPrefs {
     fn take(&self, np: &mut NotebookPrefs) {
         np.cal_auto = self.cal_auto;
         np.cal_auto_calendars = self.cal_auto_calendars.clone();
+        np.meeting_audio = self.upload_audio;
     }
     fn put(&mut self, np: &NotebookPrefs) {
         self.cal_auto = np.cal_auto;
         self.cal_auto_calendars = np.cal_auto_calendars.clone();
+        self.upload_audio = np.meeting_audio;
     }
 }
 
@@ -281,6 +287,7 @@ mod tests {
             lock_on_minimize: true,
             cal_auto: true,
             cal_auto_calendars: vec!["c".into()],
+            meeting_audio: true,
             consent: vec!["openai".into()],
             memory: MemoryPrefs { pages: false, ..MemoryPrefs::default() },
             ext_enabled: vec!["jira".into()],

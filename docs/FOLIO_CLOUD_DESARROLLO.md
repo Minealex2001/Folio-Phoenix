@@ -94,7 +94,7 @@ pwsh -NoProfile -File ./x.ps1 test -p folio-store --lib -- crdt::sync roles
 - `folio-sync/tests/reliability.rs`: el motor cuando algo falla, con un transporte que corta, rechaza o se cuelga: adjuntos
   pendientes tras reiniciar o publicar, un cambio de más de 10 MB (va en partes), una libreta que falla sin parar a la otra,
   soltar una libreta con una llamada a medias, una apertura vieja que termina tarde, transferencias y WebSocket parados,
-  y que la grabación de una reunión no sale del equipo (`Store::sync_meeting_audio` es donde irá el interruptor).
+  y que la grabación de una reunión no sale del equipo si no se pide (`Store::sync_meeting_audio`).
 - `folio-cloud/tests/account.rs`: crear la cuenta y entrar en un segundo dispositivo; contraseña equivocada rechazada y
   bloqueada; entrar con la clave de recuperación y poner una contraseña nueva; códigos que caducan, se gastan y tienen
   límite; una lista de dispositivos falsificada por el servidor (editando su base de datos), rechazada al entrar y al unirse.
@@ -299,6 +299,23 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 - El proveedor `system` no viaja. Al borrarse una cuenta en otro equipo, `SyncEvent::Applied::accounts_gone` dice qué clave olvidar.
 - Pruebas: `crdt::own::things` y `accounts_and_voices_are_each_persons_own`. En la app, `crdt_peer … subscribe:<nombre>:<dirección>`,
   `unsubscribe:<nombre>`, `account:<id>:<correo>` y `voice:<bloque de la reunión>:<nombre>`.
+
+### C3e: audio de las reuniones y ficheros grandes
+
+- El interruptor es `meetingAudio` de kv `settings.notebook` (`folio_store::KEY_MEETING_AUDIO`), de cada persona, y viaja como los demás.
+  El motor lo mira en cada repaso y, si cambia, vuelve a buscar qué subir y qué bajar.
+- Un adjunto mayor que `EngineConfig::part_bytes` (32 MB) va en trozos, con servidores de `MINOR_PARTS` (8). Se suben primero los
+  trozos y al final el objeto que dice cuántos son. Por dónde iba queda en `local.sync.parts.<hash>`; al bajar, los trozos esperan
+  en `.tmp` de los adjuntos, cifrados si la libreta lo está (`Store::sync_put_part`, `sync_join_parts`). El servidor conserva los
+  trozos mientras se use el adjunto.
+- Lo que falta en el servidor se vuelve a pedir cada vez más espaciado, hasta 60 repasos (2 minutos).
+- La limpieza de adjuntos (`gc_attachments_at`) conserva también los que muestra un bloque: los llegados de otro equipo no tienen
+  fila en `attachment_refs`, y se borraban a los 7 días.
+- Un envío con varios cambios de la misma página deja solo lo último: antes, un bloque creado y borrado en el mismo envío seguía a
+  la vista en el otro equipo.
+- Pruebas: `recordings_go_when_asked_and_in_parts` y `a_big_attachment_goes_on_after_a_restart` (`crates/cloud-server/tests/sync.rs`);
+  `an_attachment_in_parts`, `the_cleanup_keeps_what_another_device_sent` y `a_batch_with_a_block_made_and_deleted` (`crdt/sync.rs`).
+  En la app: `crdt_peer … meeting:<id>:<wav>` y, después, el mismo WAV copiado en la carpeta de `FOLIO_TEST_REMOTE`.
 
 ### C3e: índice de Quill
 

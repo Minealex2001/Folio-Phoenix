@@ -132,7 +132,7 @@ pub(crate) mod values;
 mod check;
 
 pub use remote::{ConflictKind, ConflictSide, ConflictValue, CrdtConflict, CrdtImportReport, ImportAuth, Resolution, crdt_envelope_sender};
-pub use sync::{OutboxBatch, OutboxPending, RosterEntry};
+pub use sync::{KEY_MEETING_AUDIO, OutboxBatch, OutboxPending, RosterEntry};
 
 use std::collections::HashSet;
 

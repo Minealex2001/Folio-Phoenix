@@ -350,6 +350,13 @@ clave propia: HKDF-SHA256(AK, sal `folio-cloud/account-key/v1`, `notebook-own` �
   documento, para que los equipos de los demás miembros digan al servidor que siguen en uso y no se borren.
 - La clave no se guarda: se deriva al empezar a sincronizar. Si la AK cambiara, los valores se vuelven a escribir con la nueva.
 
+### Adjuntos en trozos (C3e)
+
+- Un adjunto de más de 32 MB va en objetos sellados de tipo adjunto, cada uno con sus bytes y nada más, con id `<id del adjunto>-<n>`.
+  El del propio adjunto no lleva contenido: su cabecera cifrada dice el tamaño y el del trozo (`size`, `part`).
+- Quien lo baja comprueba el SHA-256 del conjunto antes de guardarlo: trozos cambiados de sitio o de fichero no valen. El servidor ve
+  qué trozos van juntos, que es lo mismo que ver el tamaño del fichero entero.
+
 ## Índice de Quill (C3e)
 
 - Los vectores de cada página van en un objeto sellado de tipo 4 (`Kind::Index`), con su propia clave (`"index"`, HKDF de la NK

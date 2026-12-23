@@ -458,12 +458,12 @@ impl Store {
         Ok(changed)
     }
 
-    /// Whether this notebook's meeting recordings go to its other devices. The owner decided they do not
-    /// unless the person says so for the notebook (docs/PLAN_FOLIO_CLOUD.md, 6.6). This is where that switch
-    /// will be read; until it exists, they never do. When it is turned on, both ends have to look for
-    /// attachments again (the engine does on attaching the notebook).
-    fn sync_meeting_audio(&self) -> Result<bool> {
-        Ok(false)
+    /// Whether this notebook's meeting recordings go to its other devices: «Subir el audio de las reuniones»
+    /// ([`crate::KEY_MEETING_AUDIO`] of the notebook's settings), off unless the person turned it on
+    /// (docs/PLAN_FOLIO_CLOUD.md, 6.6). When it changes, the engine looks for attachments again.
+    pub fn sync_meeting_audio(&self) -> Result<bool> {
+        let v = self.kv_get(super::rec::KV_PREFS)?.and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        Ok(v.is_some_and(|v| v.get(KEY_MEETING_AUDIO).and_then(Value::as_bool) == Some(true)))
     }
 
     /// Hashes of the attachments the notebook's blocks and pages point at (`attachments/<sha256>…` anywhere
@@ -488,7 +488,7 @@ impl Store {
         Ok(v)
     }
 
-    fn attachments_mentioned(&self, recordings: bool) -> Result<Vec<String>> {
+    pub(crate) fn attachments_mentioned(&self, recordings: bool) -> Result<Vec<String>> {
         let mut out = HashSet::new();
         let mut st = self.conn.prepare("SELECT text, extra, kind FROM blocks UNION ALL SELECT '', extra, '' FROM pages")?;
         let mut rows = st.query([])?;
@@ -515,7 +515,41 @@ impl Store {
         self.require(Action::LocalDevice)?;
         self.add_attachment_bytes_unchecked(bytes, original_name, mime)
     }
+
+    /// Part `n` of an attachment, `len` bytes from `n * part`: what is too big for one object of the cloud.
+    pub fn sync_attachment_part(&self, hash: &str, n: u64, part: u64, len: usize) -> Result<Vec<u8>> {
+        use std::io::{Read, Seek};
+        self.require(Action::Read)?;
+        let mut r = self.open_attachment_seekable(hash)?;
+        r.seek(std::io::SeekFrom::Start(n * part))?;
+        let mut v = vec![0; len];
+        r.read_exact(&mut v)?;
+        Ok(v)
+    }
+
+    /// Keep a part that arrived until the attachment is whole ([`Store::sync_join_parts`]). In an encrypted
+    /// notebook it is written encrypted, as the attachment will be.
+    pub fn sync_put_part(&mut self, hash: &str, n: u64, bytes: &[u8]) -> Result<()> {
+        self.require(Action::LocalDevice)?;
+        self.put_part(hash, n, bytes)
+    }
+
+    /// Whether that part is here, from this time or an earlier one.
+    pub fn sync_has_part(&self, hash: &str, n: u64) -> Result<bool> {
+        self.require(Action::Read)?;
+        Ok(self.part_path(hash, n)?.is_file())
+    }
+
+    /// The attachment whose `count` parts are here, if its content is what `hash` says. Its parts are removed
+    /// unless it could not be written (no space).
+    pub fn sync_join_parts(&mut self, hash: &str, count: u64, original_name: Option<&str>, mime: Option<&str>) -> Result<bool> {
+        self.require(Action::LocalDevice)?;
+        self.join_parts(hash, count, original_name, mime)
+    }
 }
+
+/// «Subir el audio de las reuniones» in the notebook's settings (kv `settings.notebook`).
+pub const KEY_MEETING_AUDIO: &str = "meetingAudio";
 
 #[cfg(test)]
 mod tests {
@@ -851,6 +885,88 @@ mod tests {
         }
     }
 
+    /// A big attachment goes and comes in parts; what is not what its hash says is not kept.
+    #[test]
+    fn an_attachment_in_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let content: Vec<u8> = (0..250_000u32).map(|i| (i * 7 / 3) as u8).collect();
+        let part = 100_000u64;
+        let mut a = store(&dir, "a", crate::LOCAL_MEMBER);
+        let info = a.add_attachment_bytes(&content, Some("m.wav"), Some("audio/wav")).unwrap();
+        let pass = uuid::Uuid::new_v4().to_string();
+        let o = || StoreOptions { synchronous: Synchronous::Off, ..Default::default() };
+        let locked = Store::create_encrypted_with(dir.path().join("e.db"), o(), &pass, crate::KdfParams::insecure_fast_for_tests()).unwrap();
+        for mut b in [store(&dir, "b", crate::LOCAL_MEMBER), locked] {
+            for n in 0..3u64 {
+                let len = part.min(info.size - n * part) as usize;
+                let p = a.sync_attachment_part(&info.hash, n, part, len).unwrap();
+                assert!(!b.sync_has_part(&info.hash, n).unwrap());
+                b.sync_put_part(&info.hash, n, &p).unwrap();
+                assert!(b.sync_has_part(&info.hash, n).unwrap());
+                if b.is_encrypted() {
+                    let raw = std::fs::read(b.part_path(&info.hash, n).unwrap()).unwrap();
+                    assert!(!raw.windows(64).any(|w| w == &p[..64]), "a part in the clear");
+                }
+            }
+            assert!(b.sync_join_parts(&info.hash, 3, Some("m.wav"), Some("audio/wav")).unwrap());
+            assert_eq!(b.read_attachment(&info.hash).unwrap(), content);
+            assert!((0..3).all(|n| !b.sync_has_part(&info.hash, n).unwrap()));
+            // Another content under that name.
+            let other = "ab".repeat(32);
+            b.sync_put_part(&other, 0, b"not it").unwrap();
+            assert!(!b.sync_join_parts(&other, 1, None, None).unwrap());
+            assert!(b.attachment_info(&other).unwrap().is_none() && !b.sync_has_part(&other, 0).unwrap());
+            assert!(b.sync_put_part("../x", 0, b"").is_err());
+        }
+    }
+
+    /// What was made and deleted before it was sent goes in one batch with several changes of the page.
+    #[test]
+    fn a_batch_with_a_block_made_and_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        for seen in [false, true] {
+            let mut a = store(&dir, &format!("a{seen}"), crate::LOCAL_MEMBER);
+            let mut b = store(&dir, &format!("b{seen}"), crate::LOCAL_MEMBER);
+            let page = a.create_page(None, "P").unwrap().id;
+            let block = |id: &str| Block { id: id.into(), kind: "paragraph".into(), text: "x".into(), depth: 0, checked: None, extra: Default::default() };
+            a.insert_block(&page, None, None, &block("m")).unwrap();
+            if seen {
+                b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+            }
+            a.insert_block(&page, None, None, &block("n")).unwrap();
+            a.delete_block(&page, "m").unwrap();
+            a.create_page(None, "Q").unwrap();
+            let batch = a.sync_outbox_batch(1 << 20).unwrap().unwrap();
+            assert_eq!(batch.entries, a.sync_outbox_pending().unwrap().entries);
+            b.crdt_import(&batch.envelope).unwrap();
+            assert_eq!(b.load_blocks(&page).unwrap(), a.load_blocks(&page).unwrap());
+            for p in a.page_tree().unwrap() {
+                assert_eq!(b.load_blocks(&p.meta.id).unwrap(), a.load_blocks(&p.meta.id).unwrap());
+            }
+        }
+    }
+
+    /// What came from another device has no reference row here: the cleanup keeps it while a block shows it.
+    #[test]
+    fn the_cleanup_keeps_what_another_device_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = store(&dir, "a", crate::LOCAL_MEMBER);
+        let page = a.create_page(None, "P").unwrap().id;
+        let image = a.add_attachment_bytes(b"picture", Some("i.png"), Some("image/png")).unwrap();
+        let mut extra = serde_json::Map::new();
+        extra.insert("url".into(), image.v1_relative_path().into());
+        a.insert_block(&page, None, None, &Block { id: "m".into(), kind: "meeting_note".into(), text: String::new(), depth: 0, checked: None, extra: extra.into_iter().collect() }).unwrap();
+        a.add_attachment_ref(&image.hash, &page, "m").unwrap();
+        let mut b = store(&dir, "b", crate::LOCAL_MEMBER);
+        b.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+        b.sync_put_attachment(b"picture", Some("i.png"), Some("image/png")).unwrap();
+        let loose = b.sync_put_attachment(b"nobody shows it", None, None).unwrap();
+        let later = crate::store::now_ms() + 1000;
+        b.gc_attachments_at(later, std::time::Duration::ZERO).unwrap();
+        assert!(b.attachment_info(&image.hash).unwrap().is_some(), "a block shows it");
+        assert!(b.attachment_info(&loose.hash).unwrap().is_none());
+    }
+
     /// A meeting's recording stays on its device; anything else, and a recording another block uses, does not.
     #[test]
     fn recordings_are_not_shared() {
@@ -864,6 +980,13 @@ mod tests {
         extra.insert("other".into(), serde_json::json!({ "shot": image.v1_relative_path() }));
         a.insert_block(&page, None, None, &Block { id: "m".into(), kind: "meeting_note".into(), text: "Speaker 1: hello".into(), depth: 0, checked: None, extra: extra.clone().into_iter().collect() }).unwrap();
         assert_eq!(a.sync_attachments_referenced().unwrap(), vec![image.hash.clone()]);
+        // Until the person says so for the notebook.
+        let mut said = vec![audio.hash.clone(), image.hash.clone()];
+        said.sort();
+        for (v, want) in [(serde_json::json!({ "meetingAudio": true }), said), (serde_json::json!({ "meetingAudio": false }), vec![image.hash.clone()])] {
+            a.kv_set("settings.notebook", v.to_string().as_bytes()).unwrap();
+            assert_eq!(a.sync_attachments_referenced().unwrap(), want);
+        }
         extra.remove("other");
         a.insert_block(&page, None, None, &Block { id: "f".into(), kind: "audio".into(), text: String::new(), depth: 0, checked: None, extra: extra.into_iter().collect() }).unwrap();
         let mut both = vec![audio.hash, image.hash];

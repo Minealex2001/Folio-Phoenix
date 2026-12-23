@@ -1260,8 +1260,10 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - **Hecho (2026-12-23):** ajustes «Solo esta libreta». Son de cada persona: van a sus otros equipos y nadie más puede cambiarlos.
   No viaja qué servidores MCP externos se usan, porque se configuran en cada equipo. En una libreta compartida solo el
   propietario puede guardarlos (regla de roles de antes); revisarlo en C7.
-- Interruptor «Subir el audio de las reuniones», por libreta y apagado; en otro equipo, la reunión dice dónde está su
-  audio. Con él hay que ampliar el tope de 64 MB por fichero, que una reunión larga pasa **(nuevo)**.
+- **Hecho (2026-12-23):** «Subir el audio de las reuniones» (Ajustes › Reuniones › Almacenamiento), por libreta y apagado. Sin él,
+  en otro equipo la reunión dice que su audio está donde se grabó. Encendido, sube también lo ya grabado y los demás equipos de
+  la persona lo bajan solos. Apagarlo no borra lo que ya subió: eso se va al borrar el audio o la reunión. Un fichero de más de
+  32 MB viaja en trozos y sigue donde iba tras un corte, así que el tope de 64 MB por objeto del servidor ya no limita ninguno.
 - «Sincronizar con la libreta bloqueada» y las libretas que no están abiertas **(nuevo)**: hoy solo la abierta.
 - Libretas con contraseña **(nuevo)**: ponerla o quitarla después de publicar, volver a cifrar lo que hay en la nube, reintentar un
   cambio de contraseña hecho sin conexión y recuperarla con su clave.

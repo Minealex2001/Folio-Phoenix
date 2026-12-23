@@ -914,9 +914,12 @@ impl Store {
                 let (n, created) = materialize_nb(&tx, &l.doc, &before, &mut rep.pages)?;
                 rep.rows_changed += n;
                 rep.tree |= n > 0;
-                nb_created = created;
+                nb_created.extend(created);
             } else if let Some(pid) = id.strip_prefix("page:") {
                 if io::page_row(&tx, pid)?.is_some() {
+                    // Several changes of a page in one envelope: only what the last leaves. An earlier view would
+                    // put back the rows of what the later ones delete.
+                    plans.retain(|p| p.page != pid);
                     plans.push(PagePlan { page: pid.to_string(), view: PageView::read(&l.doc) });
                 }
             } else if id.starts_with("q:") {

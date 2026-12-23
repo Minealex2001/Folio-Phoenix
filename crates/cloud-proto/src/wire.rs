@@ -30,11 +30,13 @@ pub const PROTO_MAJOR: u8 = 1;
 /// 5: an account its owner is deleting ([`Reject::Deleting`]), the change of address and the export.
 /// 6: `PUT /notebooks/{id}/used` ([`crate::api::UsedBlobs`]), sent only to servers that say at least [`MINOR_USED`].
 /// 7: Quill's vectors ([`crate::Kind::Index`]) under `/blobs`, sent only to servers that say at least [`MINOR_INDEX`].
-pub const PROTO_MINOR: u16 = 7;
+/// 8: attachments in parts ([`crate::keys::blob_part`]), sent only to servers that say at least [`MINOR_PARTS`].
+pub const PROTO_MINOR: u16 = 8;
 pub const MINOR_ACCOUNT: u16 = 1;
 pub const MINOR_UNSUBSCRIBE: u16 = 2;
 pub const MINOR_USED: u16 = 6;
 pub const MINOR_INDEX: u16 = 7;
+pub const MINOR_PARTS: u16 = 8;
 
 /// The snapshot document key that covers the whole notebook. Only a snapshot under this key lets
 /// the server drop the batches it covers (see `folio-cloud`'s compaction).

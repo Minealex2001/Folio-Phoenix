@@ -111,6 +111,8 @@ pub struct MeetingPrefs {
     /// «Grabar sin preguntar»: off by default; only for the calendars (ids) listed.
     pub cal_auto: bool,
     pub cal_auto_calendars: Vec<String>,
+    /// «Subir el audio de las reuniones» to the person's other devices, of this notebook: off by default.
+    pub upload_audio: bool,
     /// «Detectar llamadas» (`call_detect.rs`): on by default; Folio only looks at which program uses the
     /// microphone, and asks before recording.
     pub call_detect: bool,
@@ -149,6 +151,7 @@ impl Default for MeetingPrefs {
             cal_notes_new_tab: true,
             cal_auto: false,
             cal_auto_calendars: Vec::new(),
+            upload_audio: false,
             call_detect: true,
             call_muted: Vec::new(),
         }
@@ -182,6 +185,7 @@ impl MeetingPrefs {
             "calNotesNewTab": self.cal_notes_new_tab,
             "calAuto": self.cal_auto,
             "calAutoCalendars": self.cal_auto_calendars,
+            "uploadAudio": self.upload_audio,
             "callDetect": self.call_detect,
             "callMuted": self.call_muted,
         })
@@ -221,6 +225,7 @@ impl MeetingPrefs {
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default(),
+            upload_audio: b("uploadAudio", d.upload_audio),
             call_detect: b("callDetect", d.call_detect),
             call_muted: v.get("callMuted").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
         }
@@ -300,6 +305,7 @@ mod tests {
         assert_eq!(d.retention, Retention::Always, "audio is kept always by default");
         assert!(d.popup_on_blur && d.popup_collapsed, "the popup opens by itself, collapsed");
         assert!(d.speakers, "voices are separated once the models are downloaded");
+        assert!(!d.upload_audio, "a recording stays where it was made unless the user says so");
         assert!(!d.cal_auto && d.cal_auto_calendars.is_empty(), "Folio never records without asking unless the user turns it on");
         assert!(d.cal_warn && d.cal_warn_min == 0 && d.cal_prep && d.cal_prep_min == 5 && d.cal_end_ask && d.cal_notes_new_tab);
         assert!(d.call_detect && d.call_muted.is_empty());
@@ -322,6 +328,7 @@ mod tests {
             cal_prep_min: 30,
             cal_auto: true,
             cal_auto_calendars: vec!["cal_a".into(), "src_b".into()],
+            upload_audio: true,
             call_detect: false,
             call_muted: vec!["teams".into()],
             voices_recognise: false,

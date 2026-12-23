@@ -8,7 +8,7 @@
 //! `text:<id>:<text>`, `replace:<id>:<what>:<with>` (or `<what>=><with>`, if they have colons), `add:<id before>:<new id>:<text>`, `del:<id>`,
 //! `move:<id>:<id before>`, `prop:<name>:<value>`, `event:<id>:<title>` (today at 10:00), `unevent:<id>`,
 //! `ask:<conversation title>:<question>:<answer>` (made if there is none), `unchat:<title>`, `memory:<text>`,
-//! `subscribe:<name>:<ICS address>`, `unsubscribe:<name>`, `account:<id>:<address>`, `voice:<meeting block>:<name>` (these with
+//! `subscribe:<name>:<ICS address>`, `unsubscribe:<name>`, `account:<id>:<address>`, `voice:<meeting block>:<name>`, `meeting:<id>:<file.wav>` (a meeting with that recording) (these with
 //! `FOLIO_TEST_REMOTE_OWN=1`, here and in the app), `title:<text>`, `purge:` (delete the page for ever).
 
 use anyhow::{Context as _, Result, bail};
@@ -55,6 +55,15 @@ fn main() -> Result<()> {
             ("replace", [id, a, b]) => {
                 let t = text(&s, id)?;
                 s.update_block_text(&page, id, &t.replacen(a, b, 1))?;
+            }
+            ("meeting", [id, ..]) => {
+                let info = s.add_attachment_file(std::path::Path::new(&rest[id.len() + 1..]))?;
+                let mut extra = serde_json::Map::new();
+                extra.insert("url".into(), info.v1_relative_path().into());
+                extra.insert("meetingNoteTitle".into(), "Reunión de prueba".into());
+                extra.insert("meetingNoteDurationMs".into(), 20_000.into());
+                let b = Block { id: id.to_string(), kind: "meeting_note".into(), text: "Speaker 1: Hola a todos.\nSpeaker 2: Empezamos.".into(), depth: 0, checked: None, extra: extra.into_iter().collect() };
+                s.insert_block(&page, None, None, &b)?;
             }
             ("add", [prev, id, t]) => {
                 let b = Block { id: id.to_string(), kind: "paragraph".into(), text: t.to_string(), depth: 0, checked: None, extra: Default::default() };

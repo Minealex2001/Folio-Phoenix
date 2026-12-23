@@ -256,6 +256,11 @@ pub enum NoAudio {
     Error(String),
 }
 
+/// Where the recording of a meeting made on another device is.
+pub(crate) fn elsewhere_note(cx: &gpui::App) -> String {
+    if crate::meeting_prefs::get(cx).upload_audio { folio_i18n::tr!("meet-page-audio-coming") } else { folio_i18n::tr!("meet-page-audio-elsewhere") }
+}
+
 impl EventEmitter<MeetingEvent> for MeetingPage {}
 
 impl MeetingPage {
@@ -393,6 +398,14 @@ impl MeetingPage {
     /// The meeting keeps its audio, and it is not on another device.
     fn audio_here(&self) -> bool {
         self.audio != AudioState::Elsewhere && self.meeting.as_ref().is_some_and(|m| m.audio.is_some())
+    }
+
+    /// The meeting shown (its page and the recording's `url`), if its recording is not on this device.
+    pub fn audio_awaited(&self) -> Option<(String, String)> {
+        if self.audio != AudioState::Elsewhere {
+            return None;
+        }
+        Some((self.page_id.clone(), self.meeting.as_ref()?.audio.clone()?))
     }
 
     pub fn page_id(&self) -> &str {
@@ -2509,7 +2522,7 @@ impl MeetingPage {
             _ if !has_audio => Some(if self.meeting.as_ref().is_some_and(|m| m.audio_removed_at_ms.is_some()) { folio_i18n::tr_static!("meet-page-audio-removed").into() } else { folio_i18n::tr_static!("meet-page-audio-none").into() }),
             AudioState::Loading => Some(folio_i18n::tr_static!("meet-page-audio-loading").into()),
             AudioState::Error(e) => Some(folio_i18n::tr!("meet-page-play-error", e = e.as_str())),
-            AudioState::Elsewhere => Some(folio_i18n::tr_static!("meet-page-audio-elsewhere").into()),
+            AudioState::Elsewhere => Some(elsewhere_note(cx)),
             AudioState::None => Some(folio_i18n::tr_static!("meet-page-audio-unavailable").into()),
             AudioState::Ready => None,
         };

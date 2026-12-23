@@ -176,7 +176,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   migración 14); los ajustes son de cada persona. Memoria y chats de Quill
   (`crdt/own.rs`, migración 15), cifrados para su dueño: `uid`, nunca `id`, en lo que viaje. Igual las suscripciones, las cuentas de
   calendario (nunca su clave) y las voces (`crdt/own/things.rs`, migración 16). Los vectores de
-  Quill, un fichero cifrado por página (`quill_share.rs`, migración 17). Quedan audio de reuniones, libretas no abiertas y contraseñas.
+  Quill, un fichero cifrado por página (`quill_share.rs`, migración 17). El audio de reuniones, solo si se activa (`meetingAudio`),
+  y los ficheros de más de 32 MB, en trozos. Quedan libretas no abiertas y contraseñas.
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:

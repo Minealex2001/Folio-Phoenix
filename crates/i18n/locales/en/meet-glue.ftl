@@ -58,6 +58,7 @@ meet-glue-unavailable = Unavailable
 meet-glue-consent-title = Tell the participants you’re going to record.
 meet-glue-consent-body = Folio doesn’t do this for you. The audio and transcript stay on this computer; Quill reads them here and they aren’t sent anywhere.
 meet-glue-consent-synced = Folio doesn’t do this for you. The audio stays on this computer; the transcript syncs, encrypted, to your other devices.
+meet-glue-consent-synced-audio = Folio doesn’t do this for you. The audio and transcript sync, encrypted, to your other devices.
 meet-glue-create-page = Create a new page in “{ $folder }”
 meet-glue-already-has-meeting = Already has a meeting
 meet-glue-no-pages = No page matches

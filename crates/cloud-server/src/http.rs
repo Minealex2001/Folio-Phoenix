@@ -479,7 +479,7 @@ async fn get_snapshot(State(app): State<Arc<App>>, headers: HeaderMap, Path((id,
 
 async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blob)): Path<(Uuid, String)>, body: Bytes) -> Res {
     let who = acct::ready(&app, &headers).await?;
-    if !folio_cloud_proto::keys::is_blob_id(&blob) {
+    if !(folio_cloud_proto::keys::is_blob_id(&blob) || folio_cloud_proto::keys::is_blob_part(&blob)) {
         return Err(plain(StatusCode::BAD_REQUEST, "invalid blob id"));
     }
     let app2 = app.clone();
@@ -510,7 +510,7 @@ async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blo
 
 async fn get_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blob)): Path<(Uuid, String)>) -> Res {
     let who = acct::ready(&app, &headers).await?;
-    if !folio_cloud_proto::keys::is_blob_id(&blob) {
+    if !(folio_cloud_proto::keys::is_blob_id(&blob) || folio_cloud_proto::keys::is_blob_part(&blob)) {
         return Err(plain(StatusCode::BAD_REQUEST, "invalid blob id"));
     }
     let app2 = app.clone();

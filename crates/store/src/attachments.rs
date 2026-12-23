@@ -244,6 +244,39 @@ impl<R: Read> Read for HashingReader<R> {
     }
 }
 
+/// What a part is encrypted under: its own name, as an attachment is under its hash.
+fn part_key(hash: &str, n: u64) -> [u8; 32] {
+    Sha256::digest(format!("part {hash} {n}")).into()
+}
+
+type OpenPart<'a> = &'a dyn Fn(usize) -> std::io::Result<Box<dyn Read>>;
+
+/// The parts of an attachment one after another.
+struct Parts<'a> {
+    open: OpenPart<'a>,
+    next: usize,
+    count: usize,
+    cur: Option<Box<dyn Read>>,
+}
+
+impl Read for Parts<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.cur.is_none() {
+                if self.next == self.count {
+                    return Ok(0);
+                }
+                self.cur = Some((self.open)(self.next)?);
+                self.next += 1;
+            }
+            match self.cur.as_mut().expect("a part is open").read(buf)? {
+                0 if !buf.is_empty() => self.cur = None,
+                n => return Ok(n),
+            }
+        }
+    }
+}
+
 type OpenSrc<'a> = &'a mut dyn FnMut() -> std::io::Result<Box<dyn Read + 'a>>;
 
 /// Encrypted staging: the file key depends on the content hash, so the source is
@@ -508,6 +541,67 @@ impl Store {
         r
     }
 
+    /// Where a part of an attachment that is arriving waits (`crdt/sync.rs`). The cleanup of staging leftovers
+    /// takes those of one that never became whole.
+    pub(crate) fn part_path(&self, hash: &str, n: u64) -> Result<PathBuf> {
+        if !valid_hash(hash) {
+            bail!("bad hash");
+        }
+        Ok(self.attachments_dir().join(".tmp").join(format!("{hash}.{n}.part")))
+    }
+
+    pub(crate) fn put_part(&mut self, hash: &str, n: u64, bytes: &[u8]) -> Result<()> {
+        let path = self.part_path(hash, n)?;
+        fs::create_dir_all(path.parent().expect("a part has a folder"))?;
+        let tmp = path.with_extension("tmp");
+        let r = (|| -> Result<()> {
+            let mut out = std::io::BufWriter::new(File::create(&tmp)?);
+            match &self.dek {
+                None => out.write_all(bytes)?,
+                Some(dek) => drop(crate::crypto::encrypt_stream(dek, &part_key(hash, n), bytes, &mut out)?),
+            }
+            out.flush()?;
+            out.get_ref().sync_all()?;
+            Ok(fs::rename(&tmp, &path)?)
+        })();
+        if r.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        r
+    }
+
+    pub(crate) fn join_parts(&mut self, hash: &str, count: u64, name: Option<&str>, mime: Option<&str>) -> Result<bool> {
+        let dir = self.attachments_dir();
+        let paths = (0..count).map(|n| self.part_path(hash, n)).collect::<Result<Vec<_>>>()?;
+        let clean = || paths.iter().for_each(|p| drop(fs::remove_file(p)));
+        let open = |n: usize| -> std::io::Result<Box<dyn Read>> {
+            let f = File::open(&paths[n])?;
+            Ok(match &self.dek {
+                None => Box::new(f),
+                Some(dek) => Box::new(crate::crypto::DecryptReader::new(f, dek, &part_key(hash, n as u64))?),
+            })
+        };
+        let st = match self.stage_src(&dir, &mut || Ok(Box::new(Parts { open: &open, next: 0, count: paths.len(), cur: None }))) {
+            Ok(st) => st,
+            // A part that does not read (the notebook got its password meanwhile): all of them again.
+            Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| matches!(e.kind(), std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::NotFound)) => {
+                clean();
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
+        if st.hash != hash {
+            let _ = fs::remove_file(&st.tmp);
+            clean();
+            return Ok(false);
+        }
+        let r = self.finish_add(&dir, st, name, mime);
+        log_attachment("parts", r.as_ref().map(|i| i.size).unwrap_or(0), &r);
+        r?;
+        clean();
+        Ok(true)
+    }
+
     fn finish_add(&mut self, dir: &Path, st: Staged, name: Option<&str>, mime: Option<&str>) -> Result<AttachmentInfo> {
         commit_staged(dir, &st)?;
         let actor = self.actor.clone();
@@ -660,6 +754,14 @@ impl Store {
     pub fn gc_attachments_at(&mut self, now_ms: i64, grace: Duration) -> Result<GcReport> {
         self.require(Action::DeleteForever)?;
         let cutoff = now_ms.saturating_sub(grace.as_millis().min(i64::MAX as u128) as i64);
+        // What came from another device has no reference row either: a block that shows it is enough. Looked at
+        // only when something would go.
+        let any: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM attachments a WHERE touched_at <= ?1 AND NOT EXISTS (SELECT 1 FROM attachment_refs r WHERE r.hash = a.hash))",
+            [cutoff],
+            |r| r.get(0),
+        )?;
+        let shown = if any { self.attachments_mentioned(true)? } else { Vec::new() };
         let actor = self.actor.clone();
         let dir = self.attachments_dir();
         let mut rep = GcReport::default();
@@ -676,7 +778,8 @@ impl Store {
             let mut v = Vec::new();
             let mut q = st.query([])?;
             while let Some(r) = q.next()? {
-                if pictures.binary_search(&r.get(0)?).is_ok() {
+                let hash: String = r.get(0)?;
+                if pictures.binary_search(&hash).is_ok() || shown.binary_search(&hash).is_ok() {
                     continue;
                 }
                 if r.get::<_, i64>(2)? <= cutoff {

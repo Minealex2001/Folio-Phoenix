@@ -58,6 +58,7 @@ meet-glue-unavailable = No disponible
 meet-glue-consent-title = Avisa a quienes participan de que vas a grabar.
 meet-glue-consent-body = Folio no lo hace por ti. El audio y la transcripción se quedan en este equipo; Quill los lee aquí y no se envían a ningún sitio.
 meet-glue-consent-synced = Folio no lo hace por ti. El audio se queda en este equipo; la transcripción se sincroniza, cifrada, con tus otros equipos.
+meet-glue-consent-synced-audio = Folio no lo hace por ti. El audio y la transcripción se sincronizan, cifrados, con tus otros equipos.
 meet-glue-create-page = Crear página nueva en «{ $folder }»
 meet-glue-already-has-meeting = Ya tiene una reunión
 meet-glue-no-pages = Ninguna página coincide

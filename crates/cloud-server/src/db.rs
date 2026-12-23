@@ -1060,7 +1060,9 @@ impl Db {
                 .collect::<rusqlite::Result<_>>()?;
             let mut set = tx.prepare_cached("UPDATE blobs SET unused_since = ?3 WHERE notebook_id = ?1 AND blob_id = ?2")?;
             for (id, unused) in rows {
-                let used = missing.remove(&id);
+                missing.remove(&id);
+                // The parts of an attachment go with it.
+                let used = ids.contains(folio_cloud_proto::keys::blob_whole(&id));
                 if used == unused {
                     set.execute(params![nb, id, (!used).then_some(now)])?;
                 }

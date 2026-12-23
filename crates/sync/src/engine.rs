@@ -55,6 +55,7 @@ use std::collections::{HashMap, HashSet};
 use folio_cloud_proto::account::{AccountKey, DeviceList};
 use folio_cloud_proto::api::{CreateNotebook, LinkRequest, MemberKeys, PutRoster, RosterBundle, UsedBlobs, UsedReply};
 use folio_cloud_proto::crypto::X25519Pair;
+use folio_cloud_proto::keys;
 use folio_cloud_proto::roster::{self, OwnerPin, Recipient, Roster};
 use folio_cloud_proto::wire::{self, BatchPage, ClientMsg, Limits, Reject, Role, ServerMsg, Sub, WHOLE_NOTEBOOK};
 use folio_cloud_proto::{Kind, NotebookKeys, Uuid};
@@ -70,6 +71,8 @@ pub(crate) const KV_NOTEBOOK: &str = "local.sync.notebook";
 const KV_CURSOR: &str = "local.sync.cursor";
 const KV_COUNTERS: &str = "local.sync.counters";
 const KV_BLOB_UP: &str = "local.sync.blob.";
+/// Before the hash of a big attachment that did not finish going up: the epoch, the size of its parts and how many went.
+const KV_BLOB_PARTS: &str = "local.sync.parts.";
 /// Before the hash of a picture of this account's conversations with Quill, where attachments are listed: it goes to the
 /// server sealed for this account too, and with another id.
 const OWN: &str = "own/";
@@ -310,6 +313,8 @@ pub struct EngineConfig {
     pub retry_refused: Duration,
     /// How often the server is told which attachments a notebook uses.
     pub used_every: Duration,
+    /// A bigger attachment goes in parts of this size.
+    pub part_bytes: u64,
     /// How often the pages of Quill's index are looked over, and how long one is left unchanged before its vectors go.
     pub index_every: Duration,
     pub index_quiet: Duration,
@@ -333,6 +338,7 @@ impl EngineConfig {
             maintenance_every: Duration::from_secs(2),
             retry_refused: Duration::from_secs(30),
             used_every: Duration::from_secs(24 * 3600),
+            part_bytes: 32 << 20,
             index_every: Duration::from_secs(30),
             index_quiet: Duration::from_secs(600),
             own: None,
@@ -705,7 +711,6 @@ fn store_role(r: Role) -> folio_store::Role {
     }
 }
 
-/// An attachment's plaintext: `meta_len (u16 BE) || meta JSON {name, mime} || content`.
 /// What this device keeps with the server: the notebook's attachments and, after [`OWN`], this account's own pictures.
 fn attachments(s: &Store) -> Result<Vec<String>> {
     let mut v = s.sync_attachments_referenced()?;
@@ -713,8 +718,33 @@ fn attachments(s: &Store) -> Result<Vec<String>> {
     Ok(v)
 }
 
-pub(crate) fn encode_attachment(name: Option<&str>, mime: &str, content: &[u8]) -> Vec<u8> {
-    let meta = serde_json::to_vec(&serde_json::json!({ "name": name, "mime": mime })).expect("json");
+/// Where the content of an attachment too big for one object is: `size` bytes in parts of `part`, each its own
+/// object ([`keys::blob_part`]) with nothing but the bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InParts {
+    size: u64,
+    part: u64,
+}
+
+impl InParts {
+    fn count(&self) -> u64 {
+        self.size.div_ceil(self.part)
+    }
+
+    fn len(&self, n: u64) -> usize {
+        self.part.min(self.size - n * self.part) as usize
+    }
+}
+
+/// An attachment's plaintext: `meta_len (u16 BE) || meta JSON {name, mime} || content`. A big one has no content,
+/// and `size` and `part` in its meta.
+pub(crate) fn encode_attachment(name: Option<&str>, mime: &str, content: &[u8], parts: Option<InParts>) -> Vec<u8> {
+    let mut meta = serde_json::json!({ "name": name, "mime": mime });
+    if let Some(p) = parts {
+        meta["size"] = p.size.into();
+        meta["part"] = p.part.into();
+    }
+    let meta = serde_json::to_vec(&meta).expect("json");
     let mut out = Vec::with_capacity(2 + meta.len() + content.len());
     out.extend_from_slice(&(meta.len() as u16).to_be_bytes());
     out.extend_from_slice(&meta);
@@ -722,14 +752,31 @@ pub(crate) fn encode_attachment(name: Option<&str>, mime: &str, content: &[u8]) 
     out
 }
 
-pub(crate) fn decode_attachment(b: &[u8]) -> Result<(Option<String>, Option<String>, &[u8])> {
+pub(crate) struct Decoded<'a> {
+    name: Option<String>,
+    mime: Option<String>,
+    content: &'a [u8],
+    parts: Option<InParts>,
+}
+
+pub(crate) fn decode_attachment(b: &[u8]) -> Result<Decoded<'_>> {
     if b.len() < 2 {
         bail!("attachment too short");
     }
     let n = u16::from_be_bytes([b[0], b[1]]) as usize;
     let meta: serde_json::Value = serde_json::from_slice(b.get(2..2 + n).context("attachment meta truncated")?)?;
     let s = |k: &str| meta.get(k).and_then(|v| v.as_str()).map(str::to_string);
-    Ok((s("name"), s("mime"), &b[2 + n..]))
+    let u = |k: &str| meta.get(k).and_then(|v| v.as_u64());
+    let parts = match (u("size"), u("part")) {
+        (Some(size), Some(part)) => {
+            if part == 0 || part > MAX_BLOB_PLAIN as u64 || !(1..=keys::MAX_PARTS).contains(&size.div_ceil(part)) {
+                bail!("attachment in impossible parts");
+            }
+            Some(InParts { size, part })
+        }
+        _ => None,
+    };
+    Ok(Decoded { name: s("name"), mime: s("mime"), content: &b[2 + n..], parts })
 }
 
 fn sha256_of_hex(h: &str) -> Option<[u8; 32]> {
@@ -756,9 +803,37 @@ struct InFlight {
 #[derive(Default)]
 struct Sweep {
     todo: VecDeque<String>,
+    /// Of the first of them, a big one: the epoch its parts are going up with, and how many did.
+    parts: Option<(u32, u64)>,
     refused: Option<Trouble>,
     /// Changes went out meanwhile: they may point at others.
     again: bool,
+}
+
+/// The attachments being fetched: what is left, and the big one under way.
+#[derive(Default)]
+struct Fetch {
+    todo: VecDeque<String>,
+    /// Of the first of them.
+    big: Option<Big>,
+    /// Some were not on the server.
+    still: bool,
+}
+
+struct Big {
+    blob: String,
+    name: Option<String>,
+    mime: Option<String>,
+    parts: InParts,
+    next: u64,
+}
+
+enum Next {
+    More(Big),
+    /// Whether it was stored.
+    Done(bool),
+    /// Not all of it is on the server.
+    Later,
 }
 
 /// A checked and opened sealed object.
@@ -809,6 +884,13 @@ pub(crate) struct Nb {
     /// When to look again at whether the server is due the list of attachments in use.
     used_check: Option<Instant>,
     want_blobs: bool,
+    /// Those that were not on the server: when to ask again, and how long was waited last.
+    want_again: Option<Instant>,
+    want_wait: Duration,
+    fetch: Option<Fetch>,
+    fetch_due: bool,
+    /// Whether the recordings of meetings were among them the last time.
+    recordings: Option<bool>,
     /// Quill's index: when to look it over again, when to send again, and until when its indexer was told to wait.
     index_at: Option<Instant>,
     index_send_at: Option<Instant>,
@@ -858,6 +940,11 @@ impl Nb {
             last_maint: None,
             used_check: None,
             want_blobs: true,
+            want_again: None,
+            want_wait: Duration::ZERO,
+            fetch: None,
+            fetch_due: false,
+            recordings: None,
             index_at: None,
             index_send_at: None,
             index_hold: None,
@@ -1256,7 +1343,9 @@ impl Nb {
             let Some(keys) = self.current_keys() else { return Ok(()) };
             let epoch = self.verified.as_ref().map(|v| v.roster.epoch());
             let refused = match self.upload_attachment(ctx, keys, &h).await {
-                Ok(()) => None,
+                Ok(true) => None,
+                // A part of a big one: the next, when its turn comes.
+                Ok(false) => continue,
                 Err(e) if of_connection(&e) => return Err(e),
                 Err(e) => {
                     if matches!(e.downcast_ref::<Rejected>(), Some(Rejected(Reject::WrongEpoch { .. }))) {
@@ -1272,6 +1361,7 @@ impl Nb {
             };
             let s = self.sweep.as_mut().expect("a sweep under way");
             s.todo.pop_front();
+            s.parts = None;
             s.refused = refused.or(s.refused.take());
         }
         let s = self.sweep.take().unwrap_or_default();
@@ -1289,16 +1379,52 @@ impl Nb {
         Ok(())
     }
 
-    async fn upload_attachment<T: Transport>(&mut self, ctx: &Ctx<'_, T>, keys: Arc<NotebookKeys>, h: &str) -> Result<()> {
+    /// Send one, or the next part of a big one. `false`: there is more of it to send. The object that says how it is
+    /// cut goes last: whoever finds it finds the parts.
+    async fn upload_attachment<T: Transport>(&mut self, ctx: &Ctx<'_, T>, keys: Arc<NotebookKeys>, h: &str) -> Result<bool> {
         let own = h.starts_with(OWN);
         let h2 = h.trim_start_matches(OWN).to_string();
-        let Some(sha) = sha256_of_hex(&h2) else { return Ok(()) };
+        let Some(sha) = sha256_of_hex(&h2) else { return Ok(true) };
         let blob = if own { self.own_id(&h2).await?.context("the conversation is gone")? } else { keys.blob_id(&sha) };
         let id = blob.clone();
+        let part = ctx.cfg.part_bytes;
+        let h3 = h2.clone();
+        let size = blocking(&self.store, move |s| Ok(s.attachment_info(&h3)?.context("attachment vanished")?.size)).await?;
+        let parts = (!own && size > part && ctx.server_minor >= wire::MINOR_PARTS).then_some(InParts { size, part });
+        if let Some(p) = parts {
+            if p.count() > keys::MAX_PARTS {
+                bail!("an attachment of {size} bytes is too large");
+            }
+            let epoch = self.verified.as_ref().map_or(0, |v| v.roster.epoch());
+            let done = self.sweep.as_ref().and_then(|s| s.parts).filter(|(e, _)| *e == epoch).map(|(_, n)| n);
+            let key = format!("{KV_BLOB_PARTS}{h2}");
+            let n = match done {
+                Some(n) => n,
+                None => {
+                    let k = key.clone();
+                    let v = blocking(&self.store, move |s| s.kv_get(&k)).await?.and_then(|v| String::from_utf8(v).ok()).unwrap_or_default();
+                    // Cut the same way and with the same keys, or from the start.
+                    v.strip_prefix(&format!("{epoch} {part} ")).and_then(|n| n.parse().ok()).unwrap_or(0)
+                }
+            };
+            if n < p.count() {
+                let bytes = blocking(&self.store, move |s| s.sync_attachment_part(&h2, n, p.part, p.len(n))).await?;
+                let id = keys::blob_part(&blob, n);
+                let sealed = ctx.seal(Kind::Attachment, keys, 0, id.as_bytes().to_vec(), bytes).await?;
+                ctx.t.put_blob(self.id, &id, sealed).await?;
+                let v = format!("{epoch} {part} {}", n + 1);
+                blocking(&self.store, move |s| s.kv_set(&key, v.as_bytes())).await?;
+                if let Some(s) = &mut self.sweep {
+                    s.parts = Some((epoch, n + 1));
+                }
+                folio_log::debug("sync: part of an attachment uploaded", &[("part", (n as i64).into()), ("of", (p.count() as i64).into())]);
+                return Ok(false);
+            }
+        }
         let plain = blocking(&self.store, move |s| {
             let info = s.attachment_info(&h2)?.context("attachment vanished")?;
-            let bytes = s.read_attachment(&h2)?;
-            let plain = encode_attachment(info.original_name.as_deref(), &info.mime, &bytes);
+            let bytes = if parts.is_some() { Vec::new() } else { s.read_attachment(&h2)? };
+            let plain = encode_attachment(info.original_name.as_deref(), &info.mime, &bytes, parts);
             if own { s.sync_seal_own(&id, &plain) } else { Ok(plain) }
         })
         .await?;
@@ -1306,9 +1432,14 @@ impl Nb {
         let n = sealed.len();
         ctx.t.put_blob(self.id, &blob, sealed).await?;
         let key = format!("{KV_BLOB_UP}{h}");
-        blocking(&self.store, move |s| s.kv_set(&key, b"1")).await?;
+        let parts_key = format!("{KV_BLOB_PARTS}{h}");
+        blocking(&self.store, move |s| {
+            s.kv_set(&key, b"1")?;
+            s.kv_delete(&parts_key)
+        })
+        .await?;
         folio_log::debug("sync: attachment uploaded", &[("bytes", n.into())]);
-        Ok(())
+        Ok(true)
     }
 
     /// The id on the server of a picture of this account's conversations.
@@ -1506,18 +1637,44 @@ impl Nb {
     /// `untold`: how many were stored since the last [`SyncEvent::Attachments`] (one a second while many come).
     async fn download_missing<T: Transport>(&mut self, ctx: &Ctx<'_, T>, untold: &mut usize) -> Result<()> {
         let mut told: Option<Instant> = None;
-        let missing: Vec<String> = blocking(&self.store, |s| {
-            let mut v = Vec::new();
-            for h in attachments(s)? {
-                if s.attachment_info(h.trim_start_matches(OWN))?.is_none() {
-                    v.push(h);
+        if self.fetch.is_none() {
+            let todo = blocking(&self.store, |s| {
+                let mut v = VecDeque::new();
+                for h in attachments(s)? {
+                    if s.attachment_info(h.trim_start_matches(OWN))?.is_none() {
+                        v.push_back(h);
+                    }
                 }
+                Ok(v)
+            })
+            .await?;
+            // What arrives from now on is looked for the next time.
+            self.want_blobs = false;
+            self.fetch = Some(Fetch { todo, ..Default::default() });
+        }
+        let started = Instant::now();
+        while let Some(h) = self.fetch.as_ref().and_then(|f| f.todo.front().cloned()) {
+            if started.elapsed() >= BLOB_TURN {
+                return Ok(());
             }
-            Ok(v)
-        })
-        .await?;
-        let mut still = false;
-        for h in missing {
+            let f = self.fetch.as_mut().expect("under way");
+            if let Some(big) = f.big.take() {
+                let next = self.fetch_part(ctx, &h, big).await?;
+                let f = self.fetch.as_mut().expect("under way");
+                match next {
+                    Next::More(big) => f.big = Some(big),
+                    Next::Done(stored) => {
+                        f.todo.pop_front();
+                        *untold += usize::from(stored);
+                    }
+                    Next::Later => {
+                        f.still = true;
+                        f.todo.pop_front();
+                    }
+                }
+                continue;
+            }
+            f.todo.pop_front();
             let own = h.starts_with(OWN);
             let Some(sha) = sha256_of_hex(h.trim_start_matches(OWN)) else { continue };
             // Uploaded under the key of some epoch: newest first.
@@ -1528,10 +1685,12 @@ impl Nb {
             };
             let own_id = ids.first().filter(|_| own).cloned();
             let mut found = None;
+            let mut under = String::new();
             for blob in ids {
                 match ctx.t.get_blob(self.id, &blob).await {
                     Ok(Some(b)) => {
                         found = Some(b);
+                        under = blob;
                         break;
                     }
                     Ok(None) => {}
@@ -1540,7 +1699,9 @@ impl Nb {
                 }
             }
             let Some(sealed) = found else {
-                still = true;
+                if let Some(f) = &mut self.fetch {
+                    f.still = true;
+                }
                 continue;
             };
             let plain = match self.check_and_open(ctx, &sealed, Kind::Attachment, None, MAX_BLOB_PLAIN).await? {
@@ -1561,7 +1722,19 @@ impl Nb {
                 },
                 None => plain,
             };
-            let (name, mime, content) = decode_attachment(&plain)?;
+            let Decoded { name, mime, content, parts } = match decode_attachment(&plain) {
+                Ok(d) => d,
+                Err(e) => {
+                    folio_log::warn("sync: attachment refused", &[("error", folio_log::err(&e))]);
+                    continue;
+                }
+            };
+            if let (Some(parts), false) = (parts, own) {
+                let f = self.fetch.as_mut().expect("under way");
+                f.big = Some(Big { blob: under, name, mime, parts, next: 0 });
+                f.todo.push_front(h);
+                continue;
+            }
             if sha2::Sha256::digest(content).as_slice() != sha {
                 folio_log::warn("sync: attachment content does not match its hash", &[]);
                 continue;
@@ -1579,8 +1752,56 @@ impl Nb {
                 ctx.emit(SyncEvent::Attachments { notebook: self.id });
             }
         }
-        self.want_blobs = still;
+        let f = self.fetch.take().unwrap_or_default();
+        if f.still {
+            self.look_later(ctx);
+        } else {
+            self.want_wait = Duration::ZERO;
+            self.want_again = None;
+        }
         Ok(())
+    }
+
+    /// Not there yet, and maybe never: ask for them less and less often, until something new arrives.
+    fn look_later<T>(&mut self, ctx: &Ctx<'_, T>) {
+        self.want_wait = if self.want_wait.is_zero() { ctx.cfg.maintenance_every } else { (self.want_wait * 2).min(ctx.cfg.maintenance_every * 60) };
+        self.want_again = Some(Instant::now() + self.want_wait);
+    }
+
+    /// The next part of a big attachment, or, with all of them here, the attachment.
+    async fn fetch_part<T: Transport>(&mut self, ctx: &Ctx<'_, T>, h: &str, mut big: Big) -> Result<Next> {
+        let (hash, n) = (h.to_string(), big.next);
+        if n < big.parts.count() {
+            let has = blocking(&self.store, move |s| s.sync_has_part(&hash, n)).await?;
+            if !has {
+                let id = keys::blob_part(&big.blob, n);
+                let Some(sealed) = ctx.t.get_blob(self.id, &id).await? else {
+                    folio_log::warn("sync: a part of an attachment is missing", &[("part", (n as i64).into())]);
+                    return Ok(Next::Later);
+                };
+                let plain = match self.check_and_open(ctx, &sealed, Kind::Attachment, None, MAX_BLOB_PLAIN).await? {
+                    Ok(Opened::Plain { plain, .. }) if plain.len() == big.parts.len(n) => plain,
+                    Ok(_) => return Ok(Next::Done(false)),
+                    Err(reason) => {
+                        folio_log::warn("sync: attachment refused", &[("reason", folio_log::text(reason))]);
+                        return Ok(Next::Done(false));
+                    }
+                };
+                let hash = h.to_string();
+                blocking(&self.store, move |s| s.sync_put_part(&hash, n, &plain)).await?;
+            }
+            big.next += 1;
+            return Ok(Next::More(big));
+        }
+        let ok = blocking(&self.store, move |s| s.sync_join_parts(&hash, big.parts.count(), big.name.as_deref(), big.mime.as_deref())).await?;
+        if !ok {
+            folio_log::warn("sync: attachment content does not match its hash", &[]);
+            return Ok(Next::Done(false));
+        }
+        let key = format!("{KV_BLOB_UP}{h}");
+        blocking(&self.store, move |s| s.kv_set(&key, b"1")).await?;
+        folio_log::debug("sync: attachment downloaded", &[("bytes", big.parts.size.into())]);
+        Ok(Next::Done(true))
     }
 
     /// Fetch the attachments missing here, and push the next batch if one is due.
@@ -1614,13 +1835,26 @@ impl Nb {
             if writes {
                 blocking(&self.store, |s| s.sync_build_missing()).await?;
             }
-            if self.want_blobs {
-                if let Err(e) = self.download_attachments(ctx).await {
-                    if e.is::<Interrupted>() {
-                        return Err(e);
-                    }
-                    folio_log::warn("sync: attachment download failed", &[("error", folio_log::err(&e))]);
+            let recordings = blocking(&self.store, |s| s.sync_meeting_audio()).await?;
+            if self.recordings.replace(recordings).is_some_and(|was| was != recordings) {
+                // «Subir el audio de las reuniones» changed: look over what there is to send and to fetch.
+                (self.sweep, self.swept) = (None, false);
+                (self.fetch, self.want_blobs) = (None, true);
+            }
+            if self.want_blobs || self.want_again.is_some_and(|t| Instant::now() >= t) {
+                self.fetch_due = true;
+            }
+        }
+        // Fetching goes on with every tick once it began: a while each time, as sending does.
+        if self.fetch.is_some() || std::mem::take(&mut self.fetch_due) {
+            if let Err(e) = self.download_attachments(ctx).await {
+                self.fetch = None;
+                if e.is::<Interrupted>() {
+                    self.want_blobs = true;
+                    return Err(e);
                 }
+                self.look_later(ctx);
+                folio_log::warn("sync: attachment download failed", &[("error", folio_log::err(&e))]);
             }
         }
         self.quill_index(ctx, writes).await?;
@@ -2412,8 +2646,16 @@ mod tests {
 
     #[test]
     fn attachment_plaintext_round_trips() {
-        let p = encode_attachment(Some("a.png"), "image/png", b"xyz");
-        let (n, m, c) = decode_attachment(&p).unwrap();
+        let p = encode_attachment(Some("a.png"), "image/png", b"xyz", None);
+        let Decoded { name: n, mime: m, content: c, parts } = decode_attachment(&p).unwrap();
+        assert_eq!(parts, None);
+        let three = InParts { size: 25, part: 10 };
+        let big = encode_attachment(None, "audio/wav", b"", Some(three));
+        assert_eq!(decode_attachment(&big).unwrap().parts, Some(three));
+        assert_eq!((three.count(), three.len(0), three.len(2)), (3, 10, 5));
+        for (size, part) in [(5, 0), (0, 5), (u64::MAX, 1)] {
+            assert!(decode_attachment(&encode_attachment(None, "x", b"", Some(InParts { size, part }))).is_err());
+        }
         assert_eq!((n.as_deref(), m.as_deref(), c), (Some("a.png"), Some("image/png"), &b"xyz"[..]));
         assert!(decode_attachment(&[0]).is_err());
     }

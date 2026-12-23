@@ -9,6 +9,11 @@ Con Docker, en un servidor Linux. Los servicios de Linux y de Windows sin Docker
 - Un nombre (`api.folio.com.es`) que apunte a ese servidor, con los puertos **80 y 443** abiertos. Ninguno más.
 - Una cuenta de correo SMTP con STARTTLS, para los códigos de acceso.
 
+**Con Cloudflare:** el nombre tiene que ir en «Solo DNS» (nube gris). Con la nube naranja, Cloudflare corta las subidas grandes, todo
+el mundo parece llegar desde sus direcciones (y los límites por dirección dejan de servir) y descifra el tráfico. Visto el
+2026-12-23: `api.folio.com.es` ya existe, pasa por Cloudflare y apunta a un alojamiento anterior que contesta «Application not
+found»; hay que cambiarlo al desplegar. `cloud-dev.folio.com.es` no existe todavía.
+
 ## Instalar
 
 ```sh

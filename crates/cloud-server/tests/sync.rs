@@ -640,3 +640,115 @@ async fn calendars_and_settings() {
         c.engine.unwrap().stop().await;
     }
 }
+
+/// The recording of a meeting stays where it was made until the person says so for the notebook. Then it goes in
+/// parts, each no bigger than what the server takes, another device puts them together, and they leave the server
+/// with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recordings_go_when_asked_and_in_parts() {
+    let srv = Server::start(&["--max-blob-bytes", "200000", "--unused-secs", "2", "--compact-every-secs", "1"]);
+    let mut a = Client::signup(&srv, "ana@example.test", "a").await;
+    let mut b = Client::another_device(&srv, &a, "b").await;
+    for c in [&mut a, &mut b] {
+        c.cfg.part_bytes = 100_000;
+        c.cfg.used_every = Duration::from_millis(300);
+    }
+    a.create_local();
+    let page = a.edit(|s| s.create_page(None, "Page").unwrap().id);
+    // What zstd cannot shrink.
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    let sound: Vec<u8> = (0..450_000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect();
+    let hash = a.edit(|s| {
+        let info = s.add_attachment_bytes(&sound, Some("m.wav"), Some("audio/wav")).unwrap();
+        let mut m = block("m", "meeting_note", "Speaker 1: hello");
+        m.extra.insert("url".into(), info.v1_relative_path().into());
+        s.insert_block(&page, None, None, &m).unwrap();
+        info.hash
+    });
+    let nb = a.publish().await;
+    a.start(nb).await;
+    b.join(nb).await;
+    b.start(nb).await;
+    converge(&[&a, &b], nb, T).await;
+    let keys = notebook_keys(&a, nb, 1).await;
+    let id = keys.blob_id(&<sha2::Sha256 as sha2::Digest>::digest(&sound).into());
+    let has = |id: &str| srv.db().has_blob(nb, id).unwrap();
+    let part = |n: u64| folio_cloud_proto::keys::blob_part(&id, n);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!has(&id) && !has(&part(0)), "not asked");
+    assert!(b.read(|s| s.attachment_info(&hash).unwrap().is_none()));
+
+    let ask = |on: bool| serde_json::json!({ "meetingAudio": on }).to_string();
+    a.edit(|s| s.kv_set("settings.notebook", ask(true).as_bytes()).unwrap());
+    wait_until(T, "the recording on B", || b.read(|s| s.attachment_info(&hash).unwrap().is_some())).await;
+    assert_eq!(b.read(|s| s.read_attachment(&hash).unwrap()), sound);
+    let info = b.read(|s| s.attachment_info(&hash).unwrap().unwrap());
+    assert_eq!((info.original_name.as_deref(), info.mime.as_str()), (Some("m.wav"), "audio/wav"));
+    assert!(has(&id) && (0..5).all(|n| has(&part(n))) && !has(&part(5)));
+    // In use: they stay longer than an unused one would.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(has(&id) && (0..5).all(|n| has(&part(n))));
+
+    // Turned off, a new one does not go; the meeting deleted, neither the object nor its parts are left.
+    a.edit(|s| s.kv_set("settings.notebook", ask(false).as_bytes()).unwrap());
+    let second = a.edit(|s| {
+        let info = s.add_attachment_bytes(b"another recording", Some("n.wav"), Some("audio/wav")).unwrap();
+        let mut m = block("n", "meeting_note", "");
+        m.extra.insert("url".into(), info.v1_relative_path().into());
+        s.insert_block(&page, None, None, &m).unwrap();
+        s.delete_block(&page, "m").unwrap();
+        info.hash
+    });
+    wait_until(T, "all of it to go", || !has(&id) && (0..5).all(|n| !has(&part(n)))).await;
+    converge(&[&a, &b], nb, T).await;
+    assert!(b.read(|s| s.attachment_info(&second).unwrap().is_none()));
+    for c in [a, b] {
+        c.engine.unwrap().stop().await;
+    }
+}
+
+/// A big attachment that was cut short goes on where it was, on both ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_big_attachment_goes_on_after_a_restart() {
+    let srv = Server::start(&["--max-blob-bytes", "200000"]);
+    let mut a = Client::signup(&srv, "ana@example.test", "a").await;
+    a.cfg.part_bytes = 1000;
+    a.create_local();
+    let page = a.edit(|s| s.create_page(None, "Page").unwrap().id);
+    let content: Vec<u8> = (0..300_000u32).map(|i| (i / 7) as u8).collect();
+    let hash = a.edit(|s| {
+        let h = s.add_attachment_bytes(&content, Some("p.bin"), None).unwrap().hash;
+        s.insert_block(&page, None, None, &block("f", "file", &format!("attachments/{h}"))).unwrap();
+        h
+    });
+    let nb = a.publish().await;
+    a.start(nb).await;
+    let keys = notebook_keys(&a, nb, 1).await;
+    let id = keys.blob_id(&<sha2::Sha256 as sha2::Digest>::digest(&content).into());
+    let part = |n: u64| folio_cloud_proto::keys::blob_part(&id, n);
+    let has = |id: &str| srv.db().has_blob(nb, id).unwrap();
+    wait_until(T, "some parts", || has(&part(3))).await;
+    a.engine.take().unwrap().stop().await;
+    assert!(!has(&id), "it did not finish");
+    let n = a.read(|s| s.kv_get(&format!("local.sync.parts.{hash}")).unwrap()).expect("how far it went");
+    assert!(String::from_utf8(n).unwrap().starts_with("1 1000 "));
+    a.start(nb).await;
+    wait_until(T, "all of it", || has(&id)).await;
+
+    let mut b = Client::another_device(&srv, &a, "b").await;
+    b.join(nb).await;
+    b.start(nb).await;
+    wait_until(T, "some parts on B", || b.read(|s| s.sync_has_part(&hash, 2).unwrap())).await;
+    b.engine.take().unwrap().stop().await;
+    assert!(b.read(|s| s.attachment_info(&hash).unwrap().is_none()), "it did not finish");
+    b.start(nb).await;
+    wait_until(T, "the attachment on B", || b.read(|s| s.attachment_info(&hash).unwrap().is_some())).await;
+    assert_eq!(b.read(|s| s.read_attachment(&hash).unwrap()), content);
+}

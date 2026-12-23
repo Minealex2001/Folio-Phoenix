@@ -99,6 +99,7 @@ impl FolioApp {
         if p.files || p.all {
             // The views that could not find a file look again.
             crate::attach::arrived();
+            self.meet_audio_arrived(cx);
             cx.refresh_windows();
         }
         if p.settings || p.all {
@@ -147,7 +148,7 @@ impl FolioApp {
 /// `FOLIO_TEST_REMOTE=<folder>` (debug): what another copy of the notebook wrote (`crdt_export_all`, as `*.crdt`
 /// files) is merged as it appears there, with no account nor server; and the open notebook's own changes are
 /// left in `out/` for that copy. With `FOLIO_TEST_REMOTE_OWN` both are the same person, with a test key, so Quill's
-/// conversations and memory travel too. Files are taken in the order of their names and then removed.
+/// conversations and memory travel too. A `*.wav` there is an attachment that arrived. Files are taken in the order of their names and then removed.
 #[cfg(debug_assertions)]
 impl FolioApp {
     pub(crate) fn cloud_test_remote(&mut self, cx: &mut Context<Self>) {
@@ -156,12 +157,18 @@ impl FolioApp {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(50)).await;
-                let mut files: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "crdt")).collect();
+                let mut files: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "crdt" || e == "wav")).collect();
                 files.sort();
                 let Some(f) = files.into_iter().next() else { continue };
                 let Ok(bytes) = std::fs::read(&f) else { continue };
                 let Ok(Some(w)) = this.update(cx, |app, _| app.writer.clone()) else { continue };
                 let _ = std::fs::remove_file(&f);
+                if f.extension().is_some_and(|e| e == "wav") {
+                    let rx = w.run_job_now("test attachment", move |s| s.sync_put_attachment(&bytes, Some("m.wav"), Some("audio/wav")).map(|_| ()));
+                    let _ = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(30)) }).await;
+                    this.update(cx, |app, cx| app.cloud_apply(Pending { files: true, ..Default::default() }, cx)).ok();
+                    continue;
+                }
                 // As the engine does: another connection's changes, without waiting for what is queued here.
                 let rx = w.run_job_now("test remote", move |s| {
                     if own {

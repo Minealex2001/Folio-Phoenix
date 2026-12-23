@@ -104,6 +104,7 @@ meet-page-audio-removed = El audio de esta reunión se borró; la transcripción
 meet-page-audio-none = Esta reunión no conserva el audio.
 meet-page-audio-loading = Cargando el audio…
 meet-page-audio-elsewhere = El audio está en el equipo donde se grabó.
+meet-page-audio-coming = El audio todavía no ha llegado a este equipo.
 meet-page-audio-unavailable = El audio no está disponible.
 meet-page-unmute = Activar el sonido
 meet-page-mute = Silenciar

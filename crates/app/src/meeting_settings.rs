@@ -437,7 +437,13 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         SettingsSection::new(folio_i18n::tr!("meet-settings-section-audio")).child(
             SettingsGroup::new()
                 .row(SettingsRow::new(folio_i18n::tr!("meet-settings-keep-audio")).description(p.retention.explain()).control(retention))
-                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-when-deleted")).description(folio_i18n::tr!("meet-settings-when-deleted-desc"))),
+                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-when-deleted")).description(folio_i18n::tr!("meet-settings-when-deleted-desc")))
+                .row(
+                    SettingsRow::new(folio_i18n::tr!("meet-settings-upload"))
+                        .badge(crate::notebook_prefs::chip())
+                        .description(folio_i18n::tr!("meet-settings-upload-desc"))
+                        .control(Switch::new("mt-upload", p.upload_audio).on_change(edit(cx, |p, v: bool| p.upload_audio = v))),
+                ),
         ),
     );
 

@@ -99,7 +99,8 @@
 //! - crdt/sync.rs (Folio Cloud C2): `sync_outbox_acked` (this device's outbox mark),
 //!   `sync_unlink` (this copy leaves the cloud: whoever has the file owns it),
 //!   `sync_apply_roster` (the server's members list; C3 checks the owner's signature on it),
-//!   `sync_put_attachment` (keeping an attachment a synced block already points at)
+//!   `sync_put_attachment`, `sync_put_part`, `sync_join_parts` (keeping an attachment a synced block already
+//!   points at)
 //!
 //! **Read** (everyone, though they write CRDT bookkeeping, like `crdt_export`): crdt/sync.rs
 //! `sync_build_missing`, `sync_snapshot`; crdt/remote.rs `crdt_export`, `crdt_export_all`,

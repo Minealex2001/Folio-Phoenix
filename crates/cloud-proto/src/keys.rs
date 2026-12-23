@@ -101,6 +101,25 @@ impl NotebookKeys {
 }
 
 /// Is `s` the shape of a blob id (64 lowercase hex characters)?
+/// The id of part `n` of an attachment too big for one object. The server sees which parts go together, as it
+/// would see the size of the whole: it keeps them while the attachment is in use.
+pub fn blob_part(id: &str, n: u64) -> String {
+    format!("{id}-{n}")
+}
+
+/// The attachment a part belongs to; any other id, itself.
+pub fn blob_whole(id: &str) -> &str {
+    id.split_once('-').map_or(id, |(w, _)| w)
+}
+
+/// The most parts of an attachment.
+pub const MAX_PARTS: u64 = 1024;
+
+/// An id [`blob_part`] makes.
+pub fn is_blob_part(s: &str) -> bool {
+    s.split_once('-').is_some_and(|(w, n)| is_blob_id(w) && n.parse::<u64>().is_ok_and(|v| v < MAX_PARTS && v.to_string() == n))
+}
+
 pub fn is_blob_id(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -136,5 +155,11 @@ mod tests {
         // Another notebook's key gives another id for the same file.
         let k2 = NotebookKeys::derive(&[4; 32], Uuid::from_bytes([1; 16]), 1);
         assert_ne!(id, k2.blob_id(&h));
+        let p = blob_part(&id, 12);
+        assert!(is_blob_part(&p) && !is_blob_id(&p) && !is_blob_part(&id));
+        assert_eq!((blob_whole(&p), blob_whole(&id)), (id.as_str(), id.as_str()));
+        for bad in ["", "-", "-01", "--1", "-+1", "-1024", "-1-1", "-/x", ".1"] {
+            assert!(!is_blob_part(&format!("{id}{bad}")), "{bad}");
+        }
     }
 }

@@ -537,6 +537,23 @@ impl FolioApp {
 
     /// Open a meeting's audio for the page's player. A plain notebook streams the attachment file itself.
     /// An encrypted one is decrypted a piece at a time as it plays (never to disk).
+    /// Files arrived from other devices: the recording of the meeting shown may be among them.
+    pub(crate) fn meet_audio_arrived(&mut self, cx: &mut Context<Self>) {
+        let Some((page_id, url)) = self.meet.page.read(cx).audio_awaited() else { return };
+        let (Some(db), p2, u2) = (self.db.clone(), page_id.clone(), url.clone()) else { return };
+        cx.spawn(async move |this, cx| {
+            let here = cx.background_spawn(async move { crate::opener::open_reader(&db).is_ok_and(|s| audio_here(&s, &url)) }).await;
+            this.update(cx, |this, cx| {
+                // Still the meeting shown, and still without it.
+                if here && this.meet.page.read(cx).audio_awaited().is_some_and(|(p, u)| p == p2 && u == u2) {
+                    this.meet_load_audio(page_id, u2, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn meet_load_audio(&mut self, page_id: String, url: String, cx: &mut Context<Self>) {
         enum Audio {
             File(std::path::PathBuf),
@@ -551,7 +568,8 @@ impl FolioApp {
                 .background_spawn(async move {
                     let src = crate::image::classify(&url);
                     let audio = crate::attach::on_writer(&writer, move |s| {
-                        // Recordings stay on the device that made them; the meeting itself is on all.
+                        // Recordings stay on the device that made them (unless «Subir el audio de las reuniones»
+                        // is on, and then this one may not have come yet); the meeting itself is on all.
                         if s.kv_get(folio_store::KV_SYNC_MEMBER)?.is_some() && !audio_here(s, &url) {
                             return Ok(Audio::Elsewhere);
                         }
@@ -2107,7 +2125,11 @@ impl FolioApp {
                     div()
                         .w_full()
                         .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr!("meet-glue-consent-title")))
-                        .child(if self.cloud.read(cx).syncs_open() { folio_i18n::tr!("meet-glue-consent-synced") } else { folio_i18n::tr!("meet-glue-consent-body") }),
+                        .child(match (self.cloud.read(cx).syncs_open(), crate::meeting_prefs::get(cx).upload_audio) {
+                            (true, true) => folio_i18n::tr!("meet-glue-consent-synced-audio"),
+                            (true, false) => folio_i18n::tr!("meet-glue-consent-synced"),
+                            _ => folio_i18n::tr!("meet-glue-consent-body"),
+                        }),
                 ),
             );
         let mut problems: Vec<AnyElement> = Vec::new();
