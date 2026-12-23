@@ -223,6 +223,26 @@ fn authors(bytes: &[u8]) -> Result<Vec<u64>> {
     Ok(v)
 }
 
+/// Import someone else's changes and check that the document can be saved with them: its snapshot, which must read
+/// back with the same content. The error says whether Loro panicked.
+fn import_checked(doc: &LoroDoc, bytes: &[u8]) -> Result<(loro::ImportStatus, Vec<u8>), (anyhow::Error, bool)> {
+    let run = || -> Result<_> {
+        let status = doc.import(bytes)?;
+        doc.commit();
+        let snapshot = doc.export(ExportMode::Snapshot)?;
+        let again = io::new_doc();
+        again.import(&snapshot).context("reading it again")?;
+        if again.oplog_vv() != doc.oplog_vv() || again.get_deep_value() != doc.get_deep_value() {
+            bail!("it does not say the same when read again");
+        }
+        Ok((status, snapshot))
+    };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(r) => r.map_err(|e| (e, false)),
+        Err(_) => Err((anyhow!("the CRDT library panicked"), true)),
+    }
+}
+
 // ------------------------------------------------------------------ materializing
 
 /// Rows of one page and the document's view of it, for the two passes of [`materialize_page`].
@@ -851,9 +871,24 @@ impl Store {
                 io::save_local(&tx, &mut l)?;
             }
             let before = if id == nb::DOC { NbView::read(&l.doc).ids() } else { HashSet::new() };
-            let status = l.doc.import(b).with_context(|| format!("importing {id}"))?;
+            // Whoever can write can seal anything: changes that cannot be applied, or read again once saved, are
+            // left out, or the batch would come again for ever (and nothing after it), or the page would be lost
+            // here. What the document was is saved already (just above, or by the flush), so the one in memory,
+            // perhaps half changed, is dropped.
+            let (status, snapshot) = match import_checked(&l.doc, b) {
+                Ok(v) => v,
+                Err((e, broken)) => {
+                    folio_log::error("crdt: remote changes that cannot be applied refused", &[("doc", folio_log::text(id)), ("error", folio_log::err(&e))]);
+                    rep.rejected.push(id.clone());
+                    if broken {
+                        // Loro panicked with its locks taken: dropping the document could do it again.
+                        std::mem::forget(l);
+                    }
+                    continue;
+                }
+            };
             rep.pending |= status.pending.is_some();
-            io::save_remote(&tx, &mut l)?;
+            io::save_remote(&tx, &mut l, snapshot)?;
             rep.docs += 1;
             if id == nb::DOC {
                 let (n, created) = materialize_nb(&tx, &l.doc, &before, &mut rep.pages)?;

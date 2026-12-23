@@ -268,8 +268,11 @@ impl NbView {
             tr.children(TreeParentId::Root).unwrap_or_default().into_iter().rev().map(|n| (n, None)).collect();
         let mut at: HashMap<String, usize> = HashMap::new();
         while let Some((n, parent)) = stack.pop() {
-            let Some(m) = meta(doc, n) else { continue };
-            let Some(id) = mstr(&m, "id") else { continue };
+            let Some((id, m)) = meta(doc, n).and_then(|m| Some((mstr(&m, "id")?, m))) else {
+                // No Folio writes a node that says no page: what hangs from it is still there, one level up.
+                stack.extend(tr.children(TreeParentId::Node(n)).unwrap_or_default().into_iter().rev().map(|c| (c, parent.clone())));
+                continue;
+            };
             if node_of(doc, &id) == Some(n) && !at.contains_key(&id) {
                 at.insert(id.clone(), pages.len());
                 pages.push(NbPage {

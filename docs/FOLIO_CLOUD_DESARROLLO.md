@@ -273,6 +273,15 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 - La CI de Linux corre `tests/load.rs` con 200 equipos durante 10 s (`FOLIO_LOAD_MAX_MIB=250`). Aquí: 52 MiB, p50 1,4 ms, p99 37 ms
   (compilación de desarrollo).
 
+### C3d: pruebas con datos aleatorios
+
+- `crates/cloud-proto/tests/fuzz.rs` (lotes y tramas alterados), `crates/cloud-server/tests/fuzz.rs` (todas las rutas, sacadas de
+  `http.rs`, y el socket: nunca un 5xx ni nada guardado) y `crates/store/tests/crdt_fuzz.rs` (documentos dañados con la suma
+  correcta, y cambios bien formados sin sentido). `FOLIO_FUZZ_CASES` cambia cuántos casos se prueban.
+- Lo que llega de otro equipo no se da por bueno aunque venga firmado: `import_checked` (`crates/store/src/crdt/remote.rs`) lo
+  importa, saca la instantánea y la vuelve a leer antes de guardarla. Si algo falla, se rechaza ese documento y el lote sigue.
+  Cuesta unos 75 ms más en una página de 5.000 bloques (de 180 a 255 ms).
+
 ### C3d: servidores separados y versiones
 
 - El servidor de Folio depende de la edición (`cloud::folio_server`): `api.folio.com.es` para Beta y Estable, `cloud-dev.folio.com.es`

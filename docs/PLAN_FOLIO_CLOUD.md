@@ -1220,7 +1220,10 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   Falta desplegarlos.
 - **Hecho (2026-12-23):** órdenes de terminal (`admin stats` y `admin account show|limit|suspend|resume|delete|keep`), métricas internas
   (`--metrics-listen`, apagadas por defecto y en su propia dirección) y prueba de carga en la CI de Linux (200 equipos, 10 s).
-- Pruebas con datos aleatorios (*fuzzing*) del formato de lotes y sobres **(nuevo)**: es una de las medidas en lugar de la revisión externa.
+- **Hecho (2026-12-23):** pruebas con datos aleatorios (*fuzzing*) de lotes, sobres, tramas, todas las rutas del servidor y el
+  contenido ya descifrado: es una de las medidas en lugar de la revisión externa. Encontraron que un miembro con permiso de
+  escritura podía, con un lote dañado, atascar la libreta en los demás equipos o dejar allí una página ilegible. Arreglado:
+  se rechaza solo ese documento.
 - **Hecho (2026-12-23):** aviso claro cuando la app o el servidor son demasiado antiguos: «Actualiza Folio…» o «El servidor es
   demasiado antiguo…», al probar un servidor, al entrar y al sincronizar.
 - Del dueño: privacidad y condiciones de uso, antes de invitar a otras personas.

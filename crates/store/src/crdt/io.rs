@@ -179,20 +179,24 @@ pub(crate) fn save_local(conn: &Connection, l: &mut Loaded) -> Result<usize> {
 }
 
 /// Save a document after importing remote changes: they are not local, so they go to the snapshot,
-/// not the outbox.
-pub(crate) fn save_remote(conn: &Connection, l: &mut Loaded) -> Result<()> {
+/// not the outbox. `snapshot`: the one of the document with them.
+pub(crate) fn save_remote(conn: &Connection, l: &mut Loaded, snapshot: Vec<u8>) -> Result<()> {
     l.doc.commit();
     if l.new {
         // Built from the rows just now: its genesis is local (outbox), the imported part is in the snapshot.
         save_local(conn, l)?;
     }
-    compact(conn, l)
+    compact_with(conn, l, snapshot)
 }
 
 /// Write a new snapshot of `l` (everything in the outbox so far is in it), and merge old outbox
 /// entries of the document when there are many.
 fn compact(conn: &Connection, l: &mut Loaded) -> Result<()> {
     let snapshot = l.doc.export(ExportMode::Snapshot)?;
+    compact_with(conn, l, snapshot)
+}
+
+fn compact_with(conn: &Connection, l: &mut Loaded, snapshot: Vec<u8>) -> Result<()> {
     let vv = l.doc.oplog_vv();
     let max_seq: i64 = conn
         .prepare_cached("SELECT COALESCE(MAX(seq), 0) FROM sync_outbox WHERE doc_id = ?1")?
