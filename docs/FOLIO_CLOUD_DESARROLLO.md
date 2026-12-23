@@ -307,6 +307,8 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 - Mientras se pregunta, el indexador no calcula esas páginas (`quill_meta`, `sync_hold`: caduca solo a los 2 minutos).
 - Prueba contra el servidor: `quills_index_is_made_once` (`crates/cloud-server/tests/sync.rs`), con vectores inventados. Falta verlo en la
   app con el modelo de verdad.
+- Un byte por número, medido con EmbeddingGemma 2 (160 trozos de estos documentos, 60 búsquedas, CPU de 4 núcleos): el mismo primer
+  resultado en 59 de 60 y 98 % de coincidencia en los cinco primeros. Calcular un trozo tarda unos 260 ms ahí.
 
 ### C3d: entrar con Folio en la web
 
