@@ -449,6 +449,58 @@ async fn quill_is_each_persons_own() {
     }
 }
 
+/// A subscription, a calendar account and a known voice reach the other computers of their person, and nobody else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn accounts_and_voices_are_each_persons_own() {
+    use folio_core::calendar::{Account, AccountStatus};
+    use folio_store::{NameAs, NewMeetingVoice, VOICE_NEW};
+    let srv = Server::start(&[]);
+    let mut a = Client::signup(&srv, "a@example.test", "a").await;
+    let mut b = Client::signup(&srv, "b@example.test", "b").await;
+    a.create_local();
+    let account = Account { id: "acc".into(), provider: "caldav".into(), display: "a@mail.test".into(), config: serde_json::json!({ "secret": "keyring" }) };
+    a.edit(|s| {
+        s.cal_put_account(&account, 0).unwrap();
+        let v = NewMeetingVoice { speaker: "S1".into(), model: "m".into(), vector: vec![1.0, 0.0], speech_ms: 9_000, sample: None, state: VOICE_NEW.into(), voice_id: None };
+        s.voices_record_meeting("meeting", "page", &[v]).unwrap();
+    });
+    let nb = a.publish().await;
+    a.add_member(nb, &b, Role::Editor).await;
+    b.join(nb).await;
+    let mut a2 = Client::another_device(&srv, &a, "a2").await;
+    a2.join(nb).await;
+    for c in [&mut a, &mut b, &mut a2] {
+        c.start(nb).await;
+    }
+    let accounts = |c: &Client| c.read(|s| s.cal_accounts().unwrap());
+    let voices = |c: &Client| c.read(|s| s.voices_list().unwrap().into_iter().map(|v| v.name).collect::<Vec<_>>());
+    wait_until(T, "the account", || accounts(&a2).len() == 1).await;
+    assert_eq!((accounts(&a2)[0].status, accounts(&a2)[0].account.config.get("secret")), (AccountStatus::Reauth, None));
+    let mut events = a.engine().events();
+    a2.edit(|s| {
+        s.voice_meeting_name("meeting", "S1", &NameAs::Name { name: "Marta".into(), remember: true }).unwrap();
+        s.cal_delete_account("acc").unwrap();
+    });
+    wait_until(T, "both on a", || voices(&a) == ["Marta"] && accounts(&a).is_empty()).await;
+    let (mut heard, mut gone) = (false, false);
+    tokio::time::timeout(T, async {
+        while !(heard && gone) {
+            if let SyncEvent::Applied { voices, accounts_gone, calendar, .. } = events.recv().await.unwrap() {
+                heard |= voices;
+                gone |= calendar && accounts_gone.contains(&("acc".to_string(), "keyring".to_string()));
+            }
+        }
+    })
+    .await
+    .expect("told of the voice and of the account");
+    converge(&[&a, &b, &a2], nb, T).await;
+    assert!(voices(&b).is_empty() && accounts(&b).is_empty());
+    for c in [a, b, a2] {
+        assert_eq!(c.read(|s| s.check_crdt_consistency().unwrap()), Vec::<String>::new());
+        c.engine.unwrap().stop().await;
+    }
+}
+
 /// The own calendars reach everyone; the settings of the notebook, only the devices of whoever set them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn calendars_and_settings() {

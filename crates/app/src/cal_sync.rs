@@ -54,6 +54,8 @@ enum Which {
     Due,
     /// «Sincronizar»: every calendar shown.
     Shown,
+    /// What came from another device and was never read here.
+    New,
     One(String),
 }
 
@@ -155,6 +157,11 @@ impl CalSync {
             return;
         }
         self.run(Which::One(id), false, cx);
+    }
+
+    /// Another device brought calendars: read those never read here.
+    pub fn read_new(&mut self, cx: &mut Context<Self>) {
+        self.run(Which::New, false, cx);
     }
 
     fn run(&mut self, which: Which, by_hand: bool, cx: &mut Context<Self>) {
@@ -272,6 +279,7 @@ fn pick(which: &Which, s: &Source, now: i64) -> bool {
         Which::Opening => s.visible && (s.interval_min > 0 || s.last_attempt_ms.is_none()),
         Which::Due => s.visible && s.due(now),
         Which::Shown => s.visible,
+        Which::New => s.visible && s.last_attempt_ms.is_none(),
         Which::One(id) => &s.id == id,
     }
 }

@@ -333,7 +333,8 @@ que no abre (movido de otra libreta, o cambiado) se da por desconocido.
 
 ## Lo que una libreta guarda de cada persona (C3e)
 
-Los miembros de una libreta comparten su clave. Las conversaciones y la memoria de Quill van además cifradas valor a valor con una
+Los miembros de una libreta comparten su clave. Las conversaciones y la memoria de Quill, las cuentas y suscripciones de
+calendario y las voces conocidas van además cifradas valor a valor con una
 clave propia: HKDF-SHA256(AK, sal `folio-cloud/account-key/v1`, `notebook-own` ‖ cuenta ‖ libreta). Código:
 `crates/store/src/crdt/own.rs` y `AccountKey::own_key`.
 
@@ -341,7 +342,9 @@ clave propia: HKDF-SHA256(AK, sal `folio-cloud/account-key/v1`, `notebook-own` �
   `folio-cloud/own-value/v1\0` ‖ documento ‖ `\0` ‖ entrada: un valor no vale en otro sitio.
 - Solo cuenta lo que escribió esa misma cuenta: otro miembro puede estropear una entrada, no hacerla pasar por suya ni leerla.
 - Los demás miembros ven cuántas conversaciones, mensajes y recuerdos hay, cuándo cambian y su tamaño aproximado, y el
-  identificador al azar de cada uno. De qué páginas aprendió Quill no se ve (va con un resumen con clave).
+  identificador al azar de cada uno. De qué páginas aprendió Quill no se ve (va con un resumen con clave), ni de qué reunión es
+  cada hablante. Lo mismo con cuántas cuentas, suscripciones y voces tiene cada uno.
+- La contraseña o el token de una cuenta de calendario no va en ningún documento, ni siquiera cifrado, ni dónde lo guarda cada equipo.
 - Las fotos de los chats van al servidor como adjuntos aparte, cifradas antes con esa clave (datos asociados `folio-cloud/own-file/v1\0` ‖
   id). Su id = HKDF-SHA256(clave, sal `folio-cloud/own-file/v1`, SHA-256 del fichero en hexadecimal). Los ids van sin cifrar en el
   documento, para que los equipos de los demás miembros digan al servidor que siguen en uso y no se borren.

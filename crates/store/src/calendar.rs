@@ -16,6 +16,7 @@ use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 use crate::store::{Store, now_ms};
 
 mod accounts;
+pub(crate) use accounts::delete_account;
 pub use accounts::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 
 use crate::crdt::rec::KV_SEEDED as SEEDED_KEY;
@@ -70,6 +71,14 @@ fn source_from_row(r: &Row) -> rusqlite::Result<Source> {
 }
 
 const SOURCE_COLS: &str = "id, provider, name, config, color, visible, interval_min, last_attempt_ms, last_ok_ms, last_error, sort";
+
+/// A source's rows: itself, its items and what was waiting to be sent.
+pub(crate) fn delete_source(conn: &rusqlite::Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM cal_outbox WHERE source_id = ?1", [id])?;
+    conn.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [id])?;
+    conn.execute("DELETE FROM cal_sources WHERE id = ?1", [id])?;
+    Ok(())
+}
 
 impl Store {
     // ------------------------------------------------------------ calendars
@@ -201,9 +210,7 @@ impl Store {
     pub fn cal_delete_source(&mut self, id: &str) -> Result<()> {
         self.require(Action::ManageNotebookSettings)?;
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM cal_outbox WHERE source_id = ?1", [id])?;
-        tx.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [id])?;
-        tx.execute("DELETE FROM cal_sources WHERE id = ?1", [id])?;
+        delete_source(&tx, id)?;
         tx.commit()?;
         Ok(())
     }

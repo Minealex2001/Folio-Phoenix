@@ -375,7 +375,7 @@ pub enum SyncEvent {
         notebook: Uuid,
         pages: BTreeSet<String>,
         tree: bool,
-        /// The own calendars or their events changed.
+        /// The own calendars or their events, or this account's calendar accounts or subscriptions, changed.
         calendar: bool,
         /// This account's settings of the notebook changed.
         settings: bool,
@@ -383,6 +383,10 @@ pub enum SyncEvent {
         chats: BTreeSet<String>,
         /// Quill's memory of this account changed.
         memory: bool,
+        /// This account's known voices, or the speakers of its meetings, changed.
+        voices: bool,
+        /// Calendar accounts deleted on another device: their id, and where this one kept their password or token.
+        accounts_gone: BTreeSet<(String, String)>,
     },
     /// Attachments the notebook was missing are now in its store. They often come after the blocks that show them.
     Attachments { notebook: Uuid },
@@ -1037,8 +1041,8 @@ impl Nb {
         if let Some(ak) = &ctx.cfg.own {
             let key = ak.own_key(me, id);
             let rep = blocking(&self.store, move |s| s.sync_own(*key)).await?;
-            if rep.memory || !rep.chats.is_empty() {
-                ctx.emit(SyncEvent::Applied { notebook: id, pages: BTreeSet::new(), tree: false, calendar: false, settings: false, chats: rep.chats, memory: rep.memory });
+            if rep.memory || rep.calendar || rep.voices || !rep.chats.is_empty() {
+                ctx.emit(SyncEvent::Applied { notebook: id, pages: BTreeSet::new(), tree: false, calendar: rep.calendar, settings: false, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
             }
         }
         Ok(())
@@ -1151,8 +1155,8 @@ impl Nb {
                     }
                     self.conflicts = rep.conflicts;
                     self.want_blobs = true;
-                    if rep.tree || rep.calendar || rep.settings || rep.memory || !rep.chats.is_empty() || !rep.pages.is_empty() {
-                        ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory });
+                    if rep.tree || rep.calendar || rep.settings || rep.memory || rep.voices || !rep.chats.is_empty() || !rep.pages.is_empty() {
+                        ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
                     }
                     folio_log::debug("sync: batch applied", &[("seq", (seq as i64).into()), ("bytes", n.into()), ("rows", rep.rows_changed.into())]);
                 }
@@ -1181,7 +1185,7 @@ impl Nb {
                 })
                 .await?;
                 pages.extend(rep.pages.iter().cloned());
-                ctx.emit(SyncEvent::Applied { notebook: self.id, pages, tree: true, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory });
+                ctx.emit(SyncEvent::Applied { notebook: self.id, pages, tree: true, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
                 self.conflicts = rep.conflicts;
                 self.want_blobs = true;
                 if upto > self.cursor {
@@ -2202,7 +2206,7 @@ mod tests {
         }
         // B was told which page changed (typing: not a tree change).
         let ev = tokio::time::timeout(Duration::from_secs(5), events_b.recv()).await.expect("an event").unwrap();
-        assert_eq!(ev, SyncEvent::Applied { notebook: nb, pages: BTreeSet::from([page.clone()]), tree: false, calendar: false, settings: false, chats: BTreeSet::new(), memory: false });
+        assert_eq!(ev, SyncEvent::Applied { notebook: nb, pages: BTreeSet::from([page.clone()]), tree: false, calendar: false, settings: false, chats: BTreeSet::new(), memory: false, voices: false, accounts_gone: BTreeSet::new() });
         // A new page on A: a tree change on B.
         let p2 = sa.lock().unwrap().create_page(None, "Second").unwrap().id;
         ea.nudge();

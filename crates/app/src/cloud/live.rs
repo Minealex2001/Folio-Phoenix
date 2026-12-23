@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use folio_store::{StoreOptions, Synchronous};
 use folio_sync::SyncEvent;
-#[cfg(debug_assertions)]
 use gpui::AppContext as _;
 use gpui::{AsyncApp, Context, WeakEntity};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
@@ -28,13 +27,17 @@ pub(super) fn store_opts() -> StoreOptions {
 pub struct Pending {
     pub pages: BTreeSet<String>,
     pub tree: bool,
-    /// The own calendars or their events.
+    /// The own calendars or their events, the calendar accounts or the subscriptions.
     pub calendar: bool,
     /// The notebook's settings of this person.
     pub settings: bool,
     /// This person's conversations with Quill, and its memory.
     pub chats: BTreeSet<String>,
     pub memory: bool,
+    /// This person's known voices, or the speakers of their meetings.
+    pub voices: bool,
+    /// Calendar accounts deleted elsewhere, and where this computer kept their password or token.
+    pub accounts_gone: BTreeSet<(String, String)>,
     /// Attachments arrived.
     pub files: bool,
     /// Events were lost (a slow window): read everything again.
@@ -45,13 +48,15 @@ impl Pending {
     /// Take in a change of a notebook; anything else comes back.
     fn add(&mut self, ev: SyncEvent) -> Option<SyncEvent> {
         match ev {
-            SyncEvent::Applied { pages, tree, calendar, settings, chats, memory, .. } => {
+            SyncEvent::Applied { pages, tree, calendar, settings, chats, memory, voices, accounts_gone, .. } => {
                 self.pages.extend(pages);
                 self.tree |= tree;
                 self.calendar |= calendar;
                 self.settings |= settings;
                 self.chats.extend(chats);
                 self.memory |= memory;
+                self.voices |= voices;
+                self.accounts_gone.extend(accounts_gone);
                 None
             }
             SyncEvent::Attachments { .. } => {
@@ -63,7 +68,7 @@ impl Pending {
     }
 
     fn is_empty(&self) -> bool {
-        self.pages.is_empty() && !self.tree && !self.calendar && !self.settings && self.chats.is_empty() && !self.memory && !self.files && !self.all
+        self.pages.is_empty() && !self.tree && !self.calendar && !self.settings && self.chats.is_empty() && !self.memory && !self.voices && self.accounts_gone.is_empty() && !self.files && !self.all
     }
 }
 
@@ -101,7 +106,21 @@ impl FolioApp {
         }
         if p.calendar || p.all {
             // The calendar and Home read it again, as when an account brings something.
-            self.screens.cal_sync.update(cx, |_, cx| cx.emit(crate::cal_sync::CalSyncEvent::Changed));
+            self.screens.cal_sync.update(cx, |s, cx| {
+                cx.emit(crate::cal_sync::CalSyncEvent::Changed);
+                s.read_new(cx);
+            });
+            if let Some(v) = self.sec.integ.clone() {
+                v.update(cx, |v, cx| v.reload(cx));
+            }
+        }
+        if let (false, Some(db), Some(w)) = (p.accounts_gone.is_empty(), self.db.clone(), self.writer.clone()) {
+            let gone = p.accounts_gone.clone();
+            cx.background_spawn(async move { gone.iter().for_each(|(id, place)| crate::cal_accounts::forget_secret(&w, &db, id, place)) }).detach();
+        }
+        if p.voices || p.all {
+            crate::voices_settings::changed(cx);
+            self.voices_reload_page(false, cx);
         }
         self.quill.hub.update(cx, |q, cx| q.remote_changed(&p, cx));
         if !p.tree && !p.all && p.pages.is_empty() {
@@ -157,7 +176,7 @@ impl FolioApp {
                     Ok(Ok((r, mine))) => {
                         let _ = std::fs::create_dir_all(dir.join("out"));
                         let _ = std::fs::write(dir.join("out").join("app.tmp"), mine).and_then(|()| std::fs::rename(dir.join("out").join("app.tmp"), dir.join("out").join("app.bin")));
-                        let p = Pending { pages: r.pages, tree: r.tree, calendar: r.calendar, settings: r.settings, chats: r.chats, memory: r.memory, files: false, all: false };
+                        let p = Pending { pages: r.pages, tree: r.tree, calendar: r.calendar, settings: r.settings, chats: r.chats, memory: r.memory, voices: r.voices, accounts_gone: r.accounts_gone, files: false, all: false };
                         this.update(cx, |app, cx| app.cloud_apply(p, cx)).ok();
                     }
                     Ok(Err(e)) => crate::diag::error("sync: test changes refused", &[("error", crate::diag::text(&e))]),
@@ -219,11 +238,11 @@ mod tests {
         let mut p = Pending::default();
         let nb = Uuid::new_v4();
         assert!(p.is_empty());
-        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["a".to_string()]), tree: false, calendar: false, settings: false, chats: BTreeSet::from(["c".to_string()]), memory: false }).is_none());
-        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["b".to_string()]), tree: true, calendar: true, settings: false, chats: BTreeSet::new(), memory: true }).is_none());
+        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["a".to_string()]), tree: false, calendar: false, settings: false, chats: BTreeSet::from(["c".to_string()]), memory: false, voices: true, accounts_gone: BTreeSet::new() }).is_none());
+        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["b".to_string()]), tree: true, calendar: true, settings: false, chats: BTreeSet::new(), memory: true, voices: false, accounts_gone: BTreeSet::from([("a".to_string(), "keyring".to_string())]) }).is_none());
         assert_eq!(p.pages.len(), 2);
         assert!(p.tree && p.calendar && !p.settings && !p.all && !p.is_empty());
-        assert!(p.chats.contains("c") && p.memory && !p.files);
+        assert!(p.chats.contains("c") && p.memory && p.voices && p.accounts_gone.len() == 1 && !p.files);
         assert!(p.add(SyncEvent::Attachments { notebook: nb }).is_none());
         assert!(p.files);
         assert_eq!(p.add(SyncEvent::PasskeysChanged), Some(SyncEvent::PasskeysChanged));

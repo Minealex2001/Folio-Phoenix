@@ -732,6 +732,57 @@ CREATE TRIGGER crdt_learnt_ad AFTER DELETE ON quill_learnt BEGIN
 END;
 ";
 
+/// Migration 16 (Folio Cloud C3e, `crdt/own.rs`): marks for the calendar accounts, the subscriptions and the known
+/// voices, which travel as Quill's memory does. Voices get an id that is the same on every device. How a fetch went
+/// and the events it brought are of each device: they leave no marks. This person's documents are read again: another
+/// device may have sent these already.
+const OWN_RECORDS: &str = "
+DELETE FROM kv WHERE key = 'local.sync.own';
+ALTER TABLE voices ADD COLUMN uid TEXT NOT NULL DEFAULT '';
+UPDATE voices SET uid = lower(hex(randomblob(16)));
+CREATE UNIQUE INDEX voices_uid ON voices(uid);
+INSERT INTO crdt_dirty_own SELECT 'c', 'account', id FROM cal_accounts;
+INSERT INTO crdt_dirty_own SELECT 'c', 'source', id FROM cal_sources;
+INSERT INTO crdt_dirty_own SELECT 'v', 'voice', uid FROM voices;
+INSERT INTO crdt_dirty_own SELECT 'v', 'speaker', meeting || '/' || speaker FROM voice_meeting;
+CREATE TRIGGER crdt_accounts_ai AFTER INSERT ON cal_accounts BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'account', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_accounts_au AFTER UPDATE OF provider, display, config, sort ON cal_accounts BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'account', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_accounts_ad AFTER DELETE ON cal_accounts BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'account', old.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_sources_ai AFTER INSERT ON cal_sources BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'source', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_sources_au AFTER UPDATE OF provider, name, config, color, visible, interval_min, sort, account_id, remote_id ON cal_sources BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'source', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_sources_ad AFTER DELETE ON cal_sources BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'source', old.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_voices_ai AFTER INSERT ON voices BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'voice', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_voices_au AFTER UPDATE OF name, model, vec, weight_ms, prints, meetings, speech_ms, heard_at, last_meeting, last_page, sample_from, sample_to ON voices BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'voice', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_voices_ad AFTER DELETE ON voices BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'voice', old.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_speakers_ai AFTER INSERT ON voice_meeting BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'speaker', new.meeting || '/' || new.speaker) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_speakers_au AFTER UPDATE OF ord, page, label, model, vec, speech_ms, sample_from, sample_to, state, voice_id, rejected, touch ON voice_meeting BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'speaker', new.meeting || '/' || new.speaker) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_speakers_ad AFTER DELETE ON voice_meeting BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'speaker', old.meeting || '/' || old.speaker) ON CONFLICT DO NOTHING;
+END;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -748,6 +799,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "conflict_values", sql: CONFLICT_VALUES },
     Migration { name: "dirty_records", sql: DIRTY_RECORDS },
     Migration { name: "quill_sync", sql: QUILL_SYNC },
+    Migration { name: "own_records", sql: OWN_RECORDS },
 ];
 
 pub fn latest_version() -> i64 {

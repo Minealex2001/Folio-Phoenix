@@ -7,11 +7,12 @@
 //! device. `from`: the notebook file to start from (closed), the changes the app left in `out/app.bin`, or `-`. Changes, in the page with the most blocks (blocks are named by their id):
 //! `text:<id>:<text>`, `replace:<id>:<what>:<with>` (or `<what>=><with>`, if they have colons), `add:<id before>:<new id>:<text>`, `del:<id>`,
 //! `move:<id>:<id before>`, `prop:<name>:<value>`, `event:<id>:<title>` (today at 10:00), `unevent:<id>`,
-//! `ask:<conversation title>:<question>:<answer>` (made if there is none), `unchat:<title>`, `memory:<text>` (these three with
+//! `ask:<conversation title>:<question>:<answer>` (made if there is none), `unchat:<title>`, `memory:<text>`,
+//! `subscribe:<name>:<ICS address>`, `unsubscribe:<name>`, `account:<id>:<address>`, `voice:<meeting block>:<name>` (these with
 //! `FOLIO_TEST_REMOTE_OWN=1`, here and in the app), `title:<text>`, `purge:` (delete the page for ever).
 
 use anyhow::{Context as _, Result, bail};
-use folio_core::calendar::{ItemData, OwnEvent, Wall, When};
+use folio_core::calendar::{Account, ItemData, OwnEvent, Source, Wall, When};
 use folio_core::Block;
 use folio_store::{Store, StoreOptions};
 
@@ -91,6 +92,29 @@ fn main() -> Result<()> {
             }
             ("memory", _) => {
                 s.quill_memory_add(&folio_store::QuillNewMemory { text: rest.into(), source_kind: "manual".into(), ..Default::default() })?;
+            }
+            ("subscribe", [name, ..]) if rest.len() > name.len() + 1 => s.cal_put_source(&Source {
+                id: format!("src_{name}"),
+                provider: "ics".into(),
+                name: name.to_string(),
+                config: serde_json::json!({ "url": &rest[name.len() + 1..] }),
+                color: "info".into(),
+                visible: true,
+                interval_min: 60,
+                last_attempt_ms: None,
+                last_ok_ms: None,
+                last_error: None,
+                sort: 0,
+            })?,
+            ("unsubscribe", [name]) => s.cal_delete_source(&format!("src_{name}"))?,
+            ("account", [id, address]) => {
+                let config = serde_json::json!({ "url": "https://dav.example.test/", "user": address });
+                s.cal_put_account(&Account { id: id.to_string(), provider: "caldav".into(), display: address.to_string(), config }, 0)?;
+            }
+            ("voice", [meeting, name]) => {
+                let v = folio_store::NewMeetingVoice { speaker: "S1".into(), model: "campp".into(), vector: vec![1.0, 0.0], speech_ms: 60_000, sample: None, state: folio_store::VOICE_NEW.into(), voice_id: None };
+                s.voices_record_meeting(meeting, &page, &[v])?;
+                s.voice_meeting_name(meeting, "S1", &folio_store::NameAs::Name { name: name.to_string(), remember: true })?;
             }
             ("prop", [name, value]) => {
                 let extra = s.page_meta(&page)?.context("no page")?.extra;

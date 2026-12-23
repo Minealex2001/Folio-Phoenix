@@ -1,5 +1,5 @@
-//! What a notebook keeps of each person: Quill's conversations and memory, as CRDT documents that only that
-//! person can read (Folio Cloud C3e).
+//! What a notebook keeps of each person: Quill's conversations and memory, the calendar accounts and subscriptions, and
+//! the known voices, as CRDT documents that only that person can read (Folio Cloud C3e).
 //!
 //! The members of a notebook share its key, so everything in it can be read by all of them. These documents
 //! travel with the rest (every device keeps them and passes them on), but **each value is sealed** with a key made
@@ -9,6 +9,9 @@
 //! - `q:<member>:m`: the memory (`memory`) and what each source already taught (`learnt`, so that two computers do not
 //!   learn the same page twice).
 //! - `q:<member>:<conversation>`: one conversation and its messages.
+//! - `q:<member>:c` and `q:<member>:v` (`own/things.rs`): calendar accounts (never their password or token) and subscriptions;
+//!   voices and the speakers of each meeting. A deleted one may come back («Deshacer», a meeting processed again): its
+//!   mark is then set to false.
 //!
 //! As in `rec.rs`, a document is a flat Loro map with an entry per field (kind, id and field joined by U+001F). A message is
 //! one field, written once its answer ends. **Deleting is final** here, unlike there: a conversation deleted on one
@@ -23,7 +26,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use loro::{LoroDoc, LoroValue, ValueOrContainer, VersionVector};
@@ -36,8 +39,12 @@ use super::{CrdtState, remote::CrdtImportReport};
 use crate::roles::{Action, Role};
 use crate::store::{LOCAL_MEMBER, Store};
 
+mod things;
+
 const SEP: char = '\u{1f}';
 const MEMORY: &str = "m";
+pub(crate) const CALENDARS: &str = "c";
+pub(crate) const VOICES: &str = "v";
 /// kv: the key (its fingerprint) every document here was last read and written with.
 const KV_OWN: &str = "local.sync.own";
 const PAD: usize = 64;
@@ -145,7 +152,7 @@ impl Own<'_> {
             let Some(v) = self.get(&e) else { continue };
             let r = out.entry((kind.to_string(), id.to_string())).or_default();
             if field.is_empty() {
-                r.dead = true;
+                r.dead = v == json!(true);
             } else {
                 r.fields.insert(field.to_string(), v);
             }
@@ -154,8 +161,10 @@ impl Own<'_> {
     }
 
     fn write(&self, kind: &str, id: &str, f: &Fields) -> Result<()> {
-        if self.get(&entry(kind, id, "")).is_some() {
-            return Ok(());
+        match self.get(&entry(kind, id, "")) {
+            Some(Value::Bool(true)) if things::comes_back(kind) => self.set(&entry(kind, id, ""), &json!(false))?,
+            Some(Value::Bool(false)) | None => {}
+            Some(_) => return Ok(()),
         }
         for (k, v) in f {
             self.set(&entry(kind, id, k), v)?;
@@ -180,13 +189,14 @@ impl Own<'_> {
     }
 }
 
-/// The id of a record in its document. A learnt source is a page or a meeting: which ones, nobody else should see.
+/// The id of a record in its document. A learnt source is a page or a meeting, and a speaker is of a meeting: which
+/// ones, nobody else should see.
 fn entry_id(key: &Key, kind: &str, id: &str) -> String {
-    if kind != "learnt" {
+    if !matches!(kind, "learnt" | "speaker") {
         return id.to_string();
     }
     let k: Zeroizing<String> = Zeroizing::new(key.iter().map(|b| format!("{b:02x}")).collect());
-    io::hash_hex(&format!("learnt {} {id}", *k))
+    io::hash_hex(&format!("{kind} {} {id}", *k))
 }
 
 fn entry(kind: &str, id: &str, field: &str) -> String {
@@ -197,7 +207,7 @@ fn entry(kind: &str, id: &str, field: &str) -> String {
 
 enum Row {
     Gone,
-    /// An answer still being written: it goes when it ends.
+    /// Not for the document: an answer still being written (it goes when it ends), or what only this computer has.
     NotYet,
     Is(Fields),
 }
@@ -264,7 +274,7 @@ fn row(conn: &Connection, kind: &str, id: &str) -> Result<Row> {
                 .query_row([k, i], |r| Ok(Fields::from([("is".into(), json!([r.get::<_, String>(0)?, r.get::<_, i64>(1)?, id]))])))
                 .optional()?
         }
-        _ => bail!("unknown kind of record"),
+        _ => return things::row(conn, kind, id),
     };
     Ok(f.map_or(Row::Gone, Row::Is))
 }
@@ -443,7 +453,9 @@ pub(crate) fn materialize(conn: &Connection, st: &CrdtState, doc: &LoroDoc, id: 
     };
     let recs = Own { conn, doc, id, key, me: &st.member }.read();
     let mut n = 0;
-    if let Some(conv) = conv {
+    if let Some(part @ (CALENDARS | VOICES)) = conv {
+        n = things::materialize(conn, key, part, &recs, rep)?;
+    } else if let Some(conv) = conv {
         let Some(c) = recs.get(&("conversation".to_string(), conv.to_string())) else { return Ok(()) };
         if c.dead {
             if recs.len() > 1 || !c.fields.is_empty() {
@@ -610,13 +622,17 @@ impl Store {
                 "INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT id, 'conversation', id FROM quill_conversations WHERE true ON CONFLICT DO NOTHING;
                  INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT conversation_id, 'message', uid FROM quill_messages WHERE true ON CONFLICT DO NOTHING;
                  INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT '', 'memory', uid FROM quill_memories WHERE true ON CONFLICT DO NOTHING;
-                 INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT '', 'learnt', source_kind || '/' || source_id FROM quill_learnt WHERE true ON CONFLICT DO NOTHING;",
+                 INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT '', 'learnt', source_kind || '/' || source_id FROM quill_learnt WHERE true ON CONFLICT DO NOTHING;
+                 INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT 'c', 'account', id FROM cal_accounts WHERE true ON CONFLICT DO NOTHING;
+                 INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT 'c', 'source', id FROM cal_sources WHERE true ON CONFLICT DO NOTHING;
+                 INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT 'v', 'voice', uid FROM voices WHERE true ON CONFLICT DO NOTHING;
+                 INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT 'v', 'speaker', meeting || '/' || speaker FROM voice_meeting WHERE true ON CONFLICT DO NOTHING;",
             )?;
             tx.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![KV_OWN, mark.as_bytes()])?;
         }
         let done = super::flush(&tx, &mut self.crdt)?;
         tx.commit()?;
-        folio_log::info("crdt: Quill's documents ready", &[("read", rep.rows_changed.into()), ("written", done.len().into())]);
+        folio_log::info("crdt: this person's documents ready", &[("read", rep.rows_changed.into()), ("written", done.len().into())]);
         self.crdt.install(done);
         Ok(rep)
     }
@@ -629,8 +645,8 @@ mod tests {
     use super::*;
     use crate::{QUILL_MSG_DONE, QUILL_MSG_STREAMING, QuillMemoryFilter, QuillMessagePatch, QuillNewMemory, QuillNewMessage, RosterEntry, StoreOptions, Synchronous};
 
-    const ANA: [u8; 32] = [1; 32];
-    const BEA: [u8; 32] = [2; 32];
+    pub(super) const ANA: [u8; 32] = [1; 32];
+    pub(super) const BEA: [u8; 32] = [2; 32];
 
     fn open_at(path: &std::path::Path, device: &str, member: &str) -> Store {
         let o = StoreOptions { synchronous: Synchronous::Off, device: Some(device.into()), ..Default::default() };
@@ -639,13 +655,13 @@ mod tests {
         s
     }
 
-    fn device(dir: &tempfile::TempDir, name: &str, member: &str, key: [u8; 32]) -> Store {
+    pub(super) fn device(dir: &tempfile::TempDir, name: &str, member: &str, key: [u8; 32]) -> Store {
         let mut s = open_at(&dir.path().join(format!("{name}.db")), name, member);
         s.sync_own(key).unwrap();
         s
     }
 
-    fn give(from: &mut Store, to: &mut Store) -> CrdtImportReport {
+    pub(super) fn give(from: &mut Store, to: &mut Store) -> CrdtImportReport {
         let r = to.crdt_import(&from.crdt_export_all().unwrap()).unwrap();
         assert!(r.rejected.is_empty(), "{:?}", r.rejected);
         r
@@ -676,7 +692,7 @@ mod tests {
         s.quill_memory_add(&QuillNewMemory { text: t.into(), source_kind: "manual".into(), ..Default::default() }).unwrap().id
     }
 
-    fn has(hay: &[u8], needle: &str) -> bool {
+    pub(super) fn has(hay: &[u8], needle: &str) -> bool {
         hay.windows(needle.len()).any(|w| w == needle.as_bytes())
     }
 

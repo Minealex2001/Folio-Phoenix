@@ -114,7 +114,7 @@ pub struct CrdtImportReport {
     pub pages: BTreeSet<String>,
     /// The page tree changed (a page created, deleted, moved, renamed, re-iconed or trashed).
     pub tree: bool,
-    /// The own calendars or their events changed.
+    /// The own calendars or their events, the calendar accounts or the subscriptions changed.
     pub calendar: bool,
     /// This person's settings of the notebook changed (kv `settings.notebook`).
     pub settings: bool,
@@ -122,6 +122,11 @@ pub struct CrdtImportReport {
     pub chats: BTreeSet<String>,
     /// Quill's memory of this person changed.
     pub memory: bool,
+    /// This person's known voices, or the speakers of their meetings, changed.
+    pub voices: bool,
+    /// Calendar accounts deleted elsewhere, and where this device kept their password or token (`config.secret`): the
+    /// app forgets it.
+    pub accounts_gone: BTreeSet<(String, String)>,
     /// Conversations deleted with something still in their documents (`own.rs`).
     pub(crate) leftovers: BTreeSet<String>,
 }

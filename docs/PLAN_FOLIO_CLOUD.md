@@ -634,9 +634,9 @@ Ampliado por el dueño el 2026-12-20: «memoria sí, los chats también, el índ
 | Ajustes globales, estado de ventana, cachés, registros | No (son del dispositivo) |
 | Grabaciones de reuniones (audio) | Como adjuntos, con el interruptor «Subir el audio de las reuniones» (por libreta, **apagado por defecto**, decidido por el dueño). La transcripción y la página sí se sincronizan siempre |
 | Eventos de calendarios propios (`cal_events`, `cal_calendars`) | Documento CRDT (4.3) |
-| Suscripciones ICS y eventos bajados de cuentas (`cal_sources`, `cal_source_items`) | **[decide el dueño]** Propuesta: la suscripción sí (es un ajuste); los eventos bajados no, cada dispositivo los vuelve a bajar |
-| Cuentas de calendario y sus secretos (`cal_accounts`, `secrets`) | **[decide el dueño]** Propuesta: la cuenta sí, sin el secreto; cada dispositivo vuelve a iniciar sesión (como el llavero) |
-| Huellas de voz («Voces conocidas», `voices`) | **[decide el dueño]** Son datos biométricos. Propuesta: no se sincronizan por defecto; interruptor por libreta |
+| Suscripciones ICS y eventos bajados de cuentas (`cal_sources`, `cal_source_items`) | La suscripción sí, cifrada para su dueño (decidido el 2026-12-23); los eventos bajados no, cada dispositivo los vuelve a bajar |
+| Cuentas de calendario y sus secretos (`cal_accounts`, `secrets`) | La cuenta sí, sin el secreto, cifrada para su dueño (decidido el 2026-12-23); cada dispositivo inicia sesión. El calendario del sistema no: es de cada equipo |
+| Huellas de voz («Voces conocidas», `voices`) | Sí, cifradas para su dueño (decidido el 2026-12-23): son datos biométricos y ningún otro miembro las puede leer |
 | Deshacer de Quill (`quill_changes`) | No: es del dispositivo |
 | **Historial de cada página** | Hoy no: cada equipo guarda el suyo y uno nuevo empieza de cero. Con la C4, en la nube con los días de cada plan (7.4) |
 
@@ -1242,11 +1242,16 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - **Hecho (2026-12-23):** calendarios propios y sus eventos. Los campos se fusionan uno a uno; el horario entero (inicio, fin y
   repetición) cuenta como uno solo. Borrar no se lleva lo que otro cambió a la vez: vuelve, sin preguntar. Un calendario
   borrado sigue si otro le añadió un evento. Mostrar u ocultar un calendario también viaja (revisar en C7).
-- **Hecho (2026-12-23):** memoria y conversaciones de Quill, con sus fotos. Son **de cada persona** (falta que lo confirme el
-  dueño, sección 13): van a sus otros equipos, cifradas también para los demás miembros de la libreta. Borrar una conversación
+- **Hecho (2026-12-23):** memoria y conversaciones de Quill, con sus fotos. Son **de cada persona** (confirmado por el
+  dueño el 2026-12-23): van a sus otros equipos, cifradas también para los demás miembros de la libreta. Borrar una conversación
   o un recuerdo lo borra en todos sus equipos, aunque en otro se estuviera escribiendo en ella. Un equipo espera media hora
   antes de aprender de lo que se escribió en otro, para no aprenderlo dos veces. Quien solo puede leer o comentar una libreta
   las tiene solo en su equipo.
+- **Hecho (2026-12-23):** suscripciones ICS, cuentas de calendario y voces conocidas (decidido por el dueño ese día). También
+  **de cada persona**: los demás miembros no ven direcciones, cuentas ni voces. La clave de una cuenta no viaja: en el otro
+  equipo la cuenta aparece y pide iniciar sesión. Borrarla en uno la quita de todos, con la clave que guardara cada uno. Los
+  eventos bajados y el calendario del sistema son de cada equipo. El audio de muestra de una voz solo suena donde está la
+  grabación.
 - Índice de Quill **(decidido por el dueño el 2026-12-20)**: mientras tanto cada equipo hace el suyo.
 - **Hecho (2026-12-23):** ajustes «Solo esta libreta». Son de cada persona: van a sus otros equipos y nadie más puede cambiarlos.
   No viaja qué servidores MCP externos se usan, porque se configuran en cada equipo. En una libreta compartida solo el
@@ -1254,7 +1259,6 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - Interruptor «Subir el audio de las reuniones», por libreta y apagado; en otro equipo, la reunión dice dónde está su
   audio. Con él hay que ampliar el tope de 64 MB por fichero, que una reunión larga pasa **(nuevo)**.
 - «Sincronizar con la libreta bloqueada» y las libretas que no están abiertas **(nuevo)**: hoy solo la abierta.
-- Suscripciones ICS, cuentas de calendario sin su clave y huellas de voz, según conteste el dueño (sección 13).
 - Libretas con contraseña **(nuevo)**: ponerla o quitarla después de publicar, volver a cifrar lo que hay en la nube, reintentar un
   cambio de contraseña hecho sin conexión y recuperarla con su clave.
 
@@ -1275,7 +1279,7 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - Compartir libretas propias (Personal) y recibirlas (Gratis), con enlace o por correo; también las que tienen contraseña.
 - Roles, pasar la propiedad, quitar a alguien, huella para comprobar a una persona, presencia y cursores.
 - Teams: la organización como dueña, espacio común, quitar a alguien de todas las libretas a la vez y registro de actividad **(nuevo)**.
-- De quién son las conversaciones y la memoria de Quill en una libreta compartida (sección 13).
+- Si las suscripciones y cuentas de calendario de una persona se pueden enseñar a los demás miembros **(nuevo)**.
 
 **C8, publicar**
 - Copia pública y enlace privado; lista de lo publicado en Ajustes.
@@ -1525,9 +1529,7 @@ Las de los dos primeros borradores ya están contestadas (ver «Decisiones del d
 2. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
    Squeezy). Mejor con su gestoría.
 3. **La conversación con Muse:** si salió algo más que no está en las issues #59 y #60, añadirlo aquí.
-4. **Qué viaja de calendario y voces** (6.6): suscripciones ICS, cuentas de calendario (sin secretos) y huellas de voz.
-5. **Quill en libretas compartidas:** las conversaciones y la memoria van en la libreta. ¿Son de cada miembro (privadas,
-   cifradas solo para él) o de todos? Propuesta: las conversaciones, de cada miembro; la memoria sacada de las páginas, de
-   todos; la sacada de los chats, de quien chateó.
+4. **Qué viaja de calendario y voces: resuelta el 2026-12-23:** las suscripciones, las cuentas sin su clave y las voces.
+5. **Quill en libretas compartidas: resuelta el 2026-12-23:** las conversaciones y la memoria son de cada miembro.
 6. **Invitar a otras personas: resuelta el 2026-12-22:** después de la C3e. En la C3d prueba el dueño con sus dos PC.
 7. **PRF por el navegador en escritorio** (7.5): **resuelta el 2026-12-21:** también con la página del servidor.

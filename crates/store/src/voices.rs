@@ -259,7 +259,12 @@ impl Store {
 
     fn voice_put(&self, v: &Voice) -> Result<()> {
         self.conn.execute(
-            &format!("INSERT OR REPLACE INTO voices ({VOICE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
+            // (`uid`: the voice on every device; one brought back by «Deshacer» is a new one)
+            &format!(
+                "INSERT INTO voices ({VOICE_COLS}, uid) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, lower(hex(randomblob(16))))
+                 ON CONFLICT(id) DO UPDATE SET name = ?2, model = ?3, vec = ?4, weight_ms = ?5, prints = ?6, meetings = ?7, speech_ms = ?8, created_at = ?9,
+                   heard_at = ?10, last_meeting = ?11, last_page = ?12, sample_from = ?13, sample_to = ?14"
+            ),
             params![
                 v.id,
                 v.name,

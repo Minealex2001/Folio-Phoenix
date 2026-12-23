@@ -438,13 +438,35 @@ pub fn save_account(
 /// Replace the secret of an existing account after «Volver a iniciar sesión» and mark it ok.
 pub fn update_secret(writer: &WriterHandle, db: &Path, account: &Account, password: &str) -> Result<()> {
     let key = folio_secrets::account_key(&notebook_id(db), &account.id);
-    acct_secrets::store_for(account_place(account), db, writer).put(&key, password.as_bytes()).map_err(|e| {
+    // An account that came from another computer has no place for its access here yet.
+    let new_place = account.config.get("secret").is_none().then(|| {
+        acct_secrets::probe_keyring();
+        acct_secrets::best_place(crate::keys::is_encrypted(db))
+    });
+    acct_secrets::store_for(new_place.unwrap_or_else(|| account_place(account)), db, writer).put(&key, password.as_bytes()).map_err(|e| {
         crate::diag::error("accounts: could not save the new access", &[("kind", provider_word(&account.provider).into()), ("error", crate::diag::err(&e))]);
         anyhow!("{e}")
     })?;
     crate::diag::info("accounts: access renewed, the account is fine again", &[("kind", provider_word(&account.provider).into()), ("account", crate::diag::text(&account.id))]);
     let id = account.id.clone();
-    run(writer, move |s| s.cal_set_account_status(&id, AccountStatus::Ok, None))
+    run(writer, move |s| {
+        if let (Some(place), Some(mut a)) = (new_place, s.cal_account(&id)?) {
+            if let Some(o) = a.account.config.as_object_mut() {
+                o.insert("secret".into(), json!(acct_secrets::place_key(place)));
+            }
+            s.cal_put_account(&a.account, a.sort)?;
+        }
+        s.cal_set_account_status(&id, AccountStatus::Ok, None)
+    })
+}
+
+/// An account was deleted on another computer: its password or token goes from this one too.
+pub fn forget_secret(writer: &WriterHandle, db: &Path, account: &str, place: &str) {
+    let key = folio_secrets::account_key(&notebook_id(db), account);
+    crate::ms_oauth::forget_access(account);
+    if let Err(e) = acct_secrets::store_for(acct_secrets::place_of(place), db, writer).delete(&key) {
+        crate::diag::warn("accounts: could not delete the saved access", &[("account", crate::diag::text(account)), ("error", crate::diag::err(&e))]);
+    }
 }
 
 /// Forget an account in this notebook: its calendars, events, pending changes and secret. Nothing is

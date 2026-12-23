@@ -213,6 +213,15 @@ fn local_change(tx: &Transaction, source_id: &str, mut op: WriteOp) -> Result<Op
     Ok(Some(tx.last_insert_rowid()))
 }
 
+/// An account's rows, with its sources, their items and what was waiting to be sent.
+pub(crate) fn delete_account(conn: &rusqlite::Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM cal_outbox WHERE source_id IN (SELECT id FROM cal_sources WHERE account_id = ?1)", [id])?;
+    conn.execute("DELETE FROM cal_source_items WHERE source_id IN (SELECT id FROM cal_sources WHERE account_id = ?1)", [id])?;
+    conn.execute("DELETE FROM cal_sources WHERE account_id = ?1", [id])?;
+    conn.execute("DELETE FROM cal_accounts WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 impl Store {
     // ------------------------------------------------------------ accounts
 
@@ -259,10 +268,7 @@ impl Store {
     pub fn cal_delete_account(&mut self, id: &str) -> Result<()> {
         self.require(Action::ManageNotebookSettings)?;
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM cal_outbox WHERE source_id IN (SELECT id FROM cal_sources WHERE account_id = ?1)", [id])?;
-        tx.execute("DELETE FROM cal_source_items WHERE source_id IN (SELECT id FROM cal_sources WHERE account_id = ?1)", [id])?;
-        tx.execute("DELETE FROM cal_sources WHERE account_id = ?1", [id])?;
-        tx.execute("DELETE FROM cal_accounts WHERE id = ?1", [id])?;
+        delete_account(&tx, id)?;
         tx.commit()?;
         Ok(())
     }

@@ -288,6 +288,18 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
   `FOLIO_TEST_REMOTE` con `FOLIO_TEST_REMOTE_OWN=1` y `crdt_peer … ask:<título>:<pregunta>:<respuesta>`, `unchat:<título>` y
   `memory:<texto>`.
 
+### C3e: suscripciones, cuentas de calendario y voces
+
+- `crates/store/src/crdt/own/things.rs`: documentos `q:<cuenta>:c` (`account`, `source`) y `q:<cuenta>:v` (`voice`, `speaker`), con el
+  mismo cifrado. Lo borrado puede volver («Deshacer», una reunión procesada otra vez).
+- Migración 16: `uid` en `voices` (su `id` es de cada equipo; en lo que viaje, `uid`) y marcas en las cuatro tablas. Lo que cuenta cómo
+  fue la última descarga no deja marca.
+- `config.secret` de una cuenta (dónde guarda este equipo su clave) se quita al salir y se conserva al llegar. Una cuenta que
+  llega queda en «Vuelve a iniciar sesión», y al hacerlo se elige el sitio de su clave en este equipo (`update_secret`).
+- El proveedor `system` no viaja. Al borrarse una cuenta en otro equipo, `SyncEvent::Applied::accounts_gone` dice qué clave olvidar.
+- Pruebas: `crdt::own::things` y `accounts_and_voices_are_each_persons_own`. En la app, `crdt_peer … subscribe:<nombre>:<dirección>`,
+  `unsubscribe:<nombre>`, `account:<id>:<correo>` y `voice:<bloque de la reunión>:<nombre>`.
+
 ### C3d: entrar con Folio en la web
 
 La web (minealexgames.com) es **otro repositorio**; aquí está solo el servidor. Contrato para quien la hace: `docs/FOLIO_CLOUD_WEB.md`.
