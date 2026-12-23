@@ -29,6 +29,7 @@ pub mod dev;
 pub mod device;
 pub mod engine;
 pub mod link;
+pub mod mailbox;
 pub mod manage;
 pub mod passkey;
 mod removals;

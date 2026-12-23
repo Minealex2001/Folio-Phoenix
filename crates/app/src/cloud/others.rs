@@ -1,7 +1,7 @@
 //! The notebooks of the account that are here but not open in the window: the engine has them too, so they are
 //! up to date when they are opened, with or without a connection.
 //!
-//! Only those Folio can read by itself: with no password, or unlocked. Whoever needs the file of one for itself
+//! Only those Folio can read by itself: with no password, or unlocked (the locked ones: `boxes.rs`). Whoever needs the file of one for itself
 //! [reserves](Cloud::reserve) it first. The open one is reserved by [`Cloud::release`] until a notebook opens.
 
 use std::collections::{HashMap, HashSet};
@@ -59,7 +59,10 @@ impl Cloud {
             loop {
                 let Ok(copies) = this.update(cx, |this, cx| this.local_copies(cx)) else { return };
                 let copies = copies.await;
-                if this.update(cx, |this, cx| this.set_others(copies, cx)).is_err() {
+                if this.update(cx, |this, cx| {
+                    this.deliver(&copies, cx);
+                    this.set_others(copies, cx);
+                }).is_err() {
                     return;
                 }
                 cx.background_executor().timer(EVERY).await;

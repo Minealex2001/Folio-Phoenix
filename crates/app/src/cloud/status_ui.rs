@@ -341,7 +341,7 @@ impl StatusPopover {
                 Some(OpenState::Failed(_)) => tr!("common-error"),
                 Some(OpenState::Full) => tr!("cloud-set-nb-not-up"),
                 Some(o) => o.line(),
-                None if !super::others::readable(&n.db) => tr!("cloud-set-nb-locked"),
+                None if !super::others::readable(&n.db) => self.cloud.read(cx).locked_line(&n.db),
                 None => tr!("cloud-set-nb-on-open"),
             };
             rows = rows.child(div().flex_none().child(self.notebook_row(n.name.clone().into(), line, st.and_then(|o| o.color(t)), t)));

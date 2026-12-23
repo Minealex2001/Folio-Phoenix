@@ -7,6 +7,7 @@
 //! - `settings_ui.rs`, `status_ui.rs`, `notebooks_dialog.rs`, `sync_dialog.rs`: Ajustes › Folio Cloud, the status
 //!   bar, «En Folio Cloud» and the dialogs of one notebook.
 //! - `export.rs`, `export_dialog.rs`: «Descargar mis datos».
+//! - `others.rs`, `boxes.rs`: the notebooks that are not open, and the locked ones.
 //! - `notebooks.rs`: put the open notebook in the cloud, stop syncing it, bring one from the cloud.
 //!
 //! Every handle of a notebook file uses the file's own device id (kv `local.device_id`), the engine's
@@ -18,6 +19,7 @@
 //! Development and tests: `docs/FOLIO_CLOUD_DESARROLLO.md`.
 
 pub mod account_dialog;
+pub mod boxes;
 pub mod conflict_ui;
 pub mod conflicts;
 mod export;
@@ -136,7 +138,7 @@ pub struct Going {
     pub at_ms: i64,
 }
 
-/// Small things remembered of the account on this computer (`cloud/notes.json`).
+/// Small things remembered of Folio Cloud on this computer (`cloud/notes.json`).
 #[derive(Default, Serialize, Deserialize)]
 struct Notes {
     #[serde(default)]
@@ -144,6 +146,9 @@ struct Notes {
     /// The last «Descargar mis datos».
     #[serde(default)]
     exported_ms: Option<i64>,
+    /// «Sincronizar con la libreta bloqueada» (`boxes.rs`).
+    #[serde(default)]
+    locked_sync: bool,
 }
 
 impl Notes {
@@ -155,7 +160,7 @@ impl Notes {
         std::fs::read(Self::file(data)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
-    /// Best effort: only what is shown depends on it.
+    /// Best effort.
     fn save(&self, data: &Path) {
         let f = Self::file(data);
         let r = std::fs::create_dir_all(f.parent().expect("a folder")).and_then(|()| std::fs::write(&f, serde_json::to_vec(self).unwrap_or_default()));
@@ -220,6 +225,8 @@ pub struct Cloud {
     held: Option<Held>,
     /// The notebooks that are here and not open.
     others: others::Others,
+    /// The locked ones.
+    boxes: boxes::Boxes,
     /// Bumped whenever the open notebook changes: what an earlier one says later is ignored.
     generation: u64,
     _watch: Option<Task<()>>,
@@ -334,11 +341,13 @@ fn start_hold(rt: &tokio::runtime::Runtime, account: Arc<Account>, engine: Arc<E
     let (closed, done) = std::sync::mpsc::channel::<()>();
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let given_up = Arc::new(AtomicBool::new(false));
+    let dir = db.parent().map(Path::to_path_buf);
     let open = opener(db, given_up.clone());
     let ticket = engine.ticket();
     rt.spawn(async move {
         let e = engine.clone();
-        let attach = |store| async move { account.attach_as(&e, ticket, store, None).await.map(|_| ()) };
+        // What came while it was locked goes in first.
+        let attach = |store| async move { account.attach_boxed(&e, ticket, store, None, dir.as_deref()).await.map(|_| ()) };
         hold(engine, ticket, open, attach, tell, stopped).await;
         drop(closed);
     });
@@ -366,7 +375,7 @@ impl Cloud {
         let server = Server::load(&data);
         notebooks::clear_unfinished(&data);
         let notes = Notes::load(&data);
-        let mut me = Self { data, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), generation: 0, _watch: None, _task: None };
+        let mut me = Self { data, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), generation: 0, _watch: None, _task: None };
         match folio_sync::account::saved_account(&me.data) {
             Ok(Some((base, email))) => {
                 // The account says which server it is on.
@@ -519,6 +528,7 @@ impl Cloud {
     /// «Cerrar sesión»: the account's keys leave this computer; its notebooks stay and stop syncing.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) -> Task<Result<()>> {
         self.stop_engine();
+        self.discard_boxes(cx);
         let was = std::mem::replace(&mut self.session, Session::None);
         self.info = None;
         if self.notes.exported_ms.take().is_some() {
@@ -672,6 +682,7 @@ impl Cloud {
             e.set_online(true);
             e.nudge();
         }
+        self.deliver_now(cx);
         self.retry_open(cx);
     }
 
@@ -707,6 +718,7 @@ impl Cloud {
         self._watch = None;
         self.generation += 1;
         self.stop_others();
+        self.stop_boxes();
         self.let_go();
         if let (Some(e), Some(rt)) = (self.engine.take(), &self.rt) {
             let ok = rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), e.shutdown()).await.is_ok() });

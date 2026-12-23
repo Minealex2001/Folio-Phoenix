@@ -195,7 +195,7 @@ impl Cloud {
     /// The local copies of the account's notebooks: cloud id and notebook, encrypted or not.
     pub fn local_copies(&self, cx: &Context<Self>) -> Task<Vec<(Uuid, NotebookInfo)>> {
         let data = self.data_dir().to_path_buf();
-        cx.background_spawn(async move { local_copies(&data) })
+        cx.background_spawn(async move { copies_in(&data) })
     }
 }
 
@@ -262,7 +262,7 @@ fn read_link(dir: &Path) -> Option<Uuid> {
     v.get("notebook")?.as_str()?.parse().ok()
 }
 
-fn local_copies(data: &Path) -> Vec<(Uuid, NotebookInfo)> {
+pub(super) fn copies_in(data: &Path) -> Vec<(Uuid, NotebookInfo)> {
     notebooks::list(data).into_iter().filter_map(|n| Some((read_link(&n.dir)?, n))).collect()
 }
 
@@ -291,7 +291,7 @@ async fn join(account: &Account, data: &Path, nb: CloudNotebook, unlock: Option<
     let here = {
         let data = data.to_path_buf();
         tokio::task::spawn_blocking(move || {
-            if let Some((_, n)) = local_copies(&data).into_iter().find(|(i, _)| *i == id) {
+            if let Some((_, n)) = copies_in(&data).into_iter().find(|(i, _)| *i == id) {
                 return Ok(Some(n));
             }
             // In the notebook trash: that one comes back, instead of a second copy next to it.
@@ -400,18 +400,18 @@ mod tests {
         let d = tempfile::TempDir::new().unwrap();
         let n = notebooks::create(d.path(), "x").unwrap();
         std::fs::write(&n.db, b"").unwrap();
-        assert!(local_copies(d.path()).is_empty());
+        assert!(copies_in(d.path()).is_empty());
         let id = Uuid::new_v4();
         note_link(&n.db, Some(id));
-        assert_eq!(local_copies(d.path()).iter().map(|c| c.0).collect::<Vec<_>>(), [id]);
+        assert_eq!(copies_in(d.path()).iter().map(|c| c.0).collect::<Vec<_>>(), [id]);
         notebooks::move_to_trash(d.path(), &n.id, 1).unwrap();
-        assert!(local_copies(d.path()).is_empty());
+        assert!(copies_in(d.path()).is_empty());
         assert_eq!(in_trash(d.path(), id), Some(n.id.clone()));
         assert_eq!(in_trash(d.path(), Uuid::new_v4()), None);
         notebooks::restore_from_trash(d.path(), &n.id).unwrap();
         note_link(&n.db, None);
         note_link(&n.db, None);
-        assert!(local_copies(d.path()).is_empty());
+        assert!(copies_in(d.path()).is_empty());
     }
 
     #[test]
@@ -432,7 +432,7 @@ mod tests {
         let id = Uuid::new_v4();
         let info = finish_join(d.path(), &made, id, None).unwrap();
         assert!(info.db.is_file() && !made.dir.exists());
-        let l = local_copies(d.path());
+        let l = copies_in(d.path());
         assert_eq!((l[0].0, l[0].1.id.as_str(), l[0].1.last_opened_ms), (id, info.id.as_str(), 0));
     }
 }

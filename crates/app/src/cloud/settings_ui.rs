@@ -604,6 +604,10 @@ impl CloudSettings {
             Some(None) => (tr!("cloud-set-key-none"), tr!("cloud-set-key-make")),
             None => (self.cloud.read(cx).info_failed.clone().unwrap_or_else(|| tr!("common-loading")), tr!("cloud-set-key-new")),
         };
+        let me = cx.entity();
+        let sw = Switch::new("cset-locked", self.cloud.read(cx).locked_sync()).on_change(move |on, _, cx| me.update(cx, |this, cx| this.cloud.update(cx, |c, cx| c.set_locked_sync(on, cx))));
+        let locked = SettingsSection::new(tr!("cloud-set-locked"))
+            .child(SettingsGroup::new().row(SettingsRow::new(tr!("cloud-set-locked-sync")).description(tr!("cloud-set-locked-sync-sub")).control(sw)));
         SettingsSection::new(tr!("cloud-set-page-security"))
             .child(
                 SettingsGroup::new()
@@ -618,7 +622,7 @@ impl CloudSettings {
                             .control(Button::new("cset-key", button).disabled(key.is_none()).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.cloud_new_recovery_key(cx))))),
                     ),
             )
-            .map(|s| div().flex().flex_col().gap(t.space_6).child(s))
+            .map(|s| div().flex().flex_col().gap(t.space_6).child(s).child(locked))
             .into_any_element()
     }
 

@@ -1025,7 +1025,7 @@ impl Account {
     }
 
     /// What opens `notebook` with what this device keeps, if that is enough: no connection.
-    async fn kept_access(&self, notebook: Uuid, store: &Arc<Mutex<Store>>) -> Result<Option<NotebookAccess>> {
+    pub(crate) async fn kept_access(&self, notebook: Uuid, store: &Arc<Mutex<Store>>) -> Result<Option<NotebookAccess>> {
         let own = blocking(store, |s| s.kv_get(KV_OWN_PASSWORD)).await?;
         match own.as_deref() {
             Some(b"0") => Ok(Some(self.identity_access())),
@@ -1042,6 +1042,12 @@ impl Account {
 
     /// [`Account::attach`] with the ticket of whoever opened the store ([`Engine::attach_as`]).
     pub async fn attach_as(&self, engine: &Engine, ticket: crate::engine::Ticket, store: Arc<Mutex<Store>>, unlock: Option<Unlock<'_>>) -> Result<Uuid> {
+        self.attach_boxed(engine, ticket, store, unlock, None).await
+    }
+
+    /// [`Account::attach_as`], first emptying the mailbox left in the notebook's folder when it was locked
+    /// ([`crate::mailbox`]).
+    pub async fn attach_boxed(&self, engine: &Engine, ticket: crate::engine::Ticket, store: Arc<Mutex<Store>>, unlock: Option<Unlock<'_>>, notebook_dir: Option<&Path>) -> Result<Uuid> {
         let id = cloud_notebook(&store).await?.context("this notebook was never published or joined")?;
         let access = match self.kept_access(id, &store).await? {
             Some(a) => a,
@@ -1051,7 +1057,7 @@ impl Account {
                 a
             }
         };
-        engine.attach_as(ticket, NotebookSync { notebook: id, access, store }).await?;
+        engine.attach_boxed(ticket, NotebookSync { notebook: id, access, store }, notebook_dir).await?;
         Ok(id)
     }
 

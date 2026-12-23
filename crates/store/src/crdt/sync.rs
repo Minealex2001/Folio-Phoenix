@@ -222,6 +222,20 @@ impl Store {
     pub fn sync_outbox_batch(&self, max_bytes: usize) -> Result<Option<OutboxBatch>> {
         self.require(Action::Read)?;
         let acked = self.outbox_acked()?;
+        self.outbox_batch_from(acked, None, max_bytes)
+    }
+
+    /// [`Store::sync_outbox_batch`] as it will be once `sent` is acknowledged, without waiting for it.
+    pub fn sync_outbox_batch_after(&self, sent: &OutboxBatch, max_bytes: usize) -> Result<Option<OutboxBatch>> {
+        self.require(Action::Read)?;
+        match &sent.part {
+            Some(p) => self.outbox_batch_from(sent.upto_seq - 1, Some((sent.upto_seq, VersionVector::decode(p)?)), max_bytes),
+            None => self.outbox_batch_from(sent.upto_seq, None, max_bytes),
+        }
+    }
+
+    /// `part`: how much of an entry went already; without it, what [`Store::sync_outbox_part_acked`] wrote down.
+    fn outbox_batch_from(&self, acked: i64, part: Option<(i64, VersionVector)>, max_bytes: usize) -> Result<Option<OutboxBatch>> {
         let mut st = self.conn.prepare("SELECT seq, doc_id, change FROM sync_outbox WHERE seq > ?1 ORDER BY seq")?;
         let mut rows = st.query([acked])?;
         let mut docs: Vec<(String, Vec<u8>)> = Vec::new();
@@ -235,7 +249,11 @@ impl Store {
             if docs.is_empty() && change.len() > max_bytes.max(MIN_SPLIT) {
                 let doc_id: String = r.get(1)?;
                 if let Some(doc) = super::io::load_plain(&self.conn, &doc_id)? {
-                    let (bytes, part) = next_part(&doc, &change, self.outbox_part(upto)?, max_bytes.max(MIN_SPLIT))?;
+                    let from = match &part {
+                        Some((s, vv)) if *s == upto => Some(vv.clone()),
+                        _ => self.outbox_part(upto)?,
+                    };
+                    let (bytes, part) = next_part(&doc, &change, from, max_bytes.max(MIN_SPLIT))?;
                     let n = bytes.len();
                     let env = envelope(&self.conn, &self.actor.member, &self.actor.device, vec![(doc_id, bytes)])?;
                     return Ok(Some(OutboxBatch { upto_seq: upto, entries: 1, change_bytes: n, envelope: env, part: part.map(|v| v.encode()) }));

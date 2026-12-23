@@ -49,6 +49,9 @@ cloud-set-key-created = Creada el { $date }. Si generas otra, esta deja de valer
 cloud-set-key-none = No tienes ninguna.
 cloud-set-key-new = Generar una nueva…
 cloud-set-key-make = Crear…
+cloud-set-locked = Libretas bloqueadas
+cloud-set-locked-sync = Sincronizar con la libreta bloqueada
+cloud-set-locked-sync-sub = Lo que llega se guarda cifrado hasta que la abras.
 
 cloud-set-server-sub = Dónde se guardan tus libretas cifradas.
 cloud-set-server-own = Propio
@@ -103,6 +106,8 @@ cloud-set-nb-uploading = { $count ->
 }
 cloud-set-nb-on-open = Al abrirla
 cloud-set-nb-locked = Bloqueada
+cloud-set-nb-locked-synced = Bloqueada, al día
+cloud-set-nb-locked-not-up = Bloqueada, sin subir
 cloud-set-nb-full = Sin espacio. Los cambios se quedan en este equipo.
 cloud-set-nb-not-up = Sin subir
 

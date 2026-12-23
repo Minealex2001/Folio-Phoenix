@@ -862,7 +862,7 @@ CLOUD.security = () => {
     row('Contraseña de cifrado', 'Abre tus claves en un equipo nuevo.', btn('Cambiar…', {act: 'changePw'})),
     row('Clave de recuperación', `Creada el ${S.recoveryDate}. Si generas otra, esta deja de valer.`, btn('Generar una nueva…', {act: 'regenKey'})),
   ])) + section('Libretas bloqueadas', group([
-    row('Sincronizar con la libreta bloqueada', 'La llave queda en el llavero del sistema.', sw('locked', S.lockedSync)),
+    row('Sincronizar con la libreta bloqueada', 'Lo que llega se guarda cifrado hasta que la abras.', sw('locked', S.lockedSync)),
   ]));
 };
 CLOUD.server = () => { afterPane = () => {}; return section('Servidor', group(serverRows(true))); };

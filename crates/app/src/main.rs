@@ -584,6 +584,9 @@ fn main() {
             }
             Ok(main) => cx.update(|cx| {
                 diag::info("startup: window open", &[("since_start_ms", since_start())]);
+                if let Ok(c) = main.read(cx).map(|a| a.cloud.clone()) {
+                    cx.set_global(cloud::boxes::CloudGlobal(c));
+                }
                 let hwnd = main.update(cx, |_, window, _| shell::hwnd_of(window)).unwrap_or(0);
                 // The tray window carries the instance's class name, so a second start can find it.
                 let rx = tray::create(tray_class.as_deref().unwrap_or("Folio.Tray"));
@@ -620,6 +623,7 @@ fn main() {
                 if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                     g.shutdown();
                 }
+                cloud::boxes::on_quit(cx);
                 crash::clean_exit();
                 cx.quit();
             }
@@ -631,6 +635,7 @@ fn main() {
             if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                 g.shutdown();
             }
+            cloud::boxes::on_quit(cx);
             crash::clean_exit();
             async {}
         })

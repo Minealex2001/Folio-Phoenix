@@ -49,6 +49,9 @@ cloud-set-key-created = Created on { $date }. If you make another, this one stop
 cloud-set-key-none = You have none.
 cloud-set-key-new = Make a new one…
 cloud-set-key-make = Create…
+cloud-set-locked = Locked notebooks
+cloud-set-locked-sync = Sync while the notebook is locked
+cloud-set-locked-sync-sub = What arrives stays encrypted until you open it.
 
 cloud-set-server-sub = Where your encrypted notebooks are kept.
 cloud-set-server-own = Your own
@@ -103,6 +106,8 @@ cloud-set-nb-uploading = { $count ->
 }
 cloud-set-nb-on-open = When opened
 cloud-set-nb-locked = Locked
+cloud-set-nb-locked-synced = Locked, up to date
+cloud-set-nb-locked-not-up = Locked, not uploaded
 cloud-set-nb-full = No room. Changes stay on this computer.
 cloud-set-nb-not-up = Not uploaded
 

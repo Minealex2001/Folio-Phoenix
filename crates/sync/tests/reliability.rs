@@ -13,6 +13,7 @@ use folio_cloud_proto::roster::{self, NotebookKey, Recipient, Roster};
 use folio_cloud_proto::wire::{BatchPage, Reject, ServerMsg};
 use folio_core::Block;
 use folio_store::{Store, StoreOptions, Synchronous};
+use folio_sync::mailbox::{self, BoxState};
 use folio_sync::transport::Channels;
 use folio_sync::{Device, Engine, EngineConfig, FileKeyStore, HttpError, MemoryHub, MemoryTransport, NotebookAccess, NotebookSync, Rejected, SyncState, Transport, Unreachable, WsTransport};
 
@@ -33,6 +34,8 @@ struct Faults {
     hanging: u32,
     refuse_blobs: bool,
     blobs: Vec<String>,
+    /// The server deleted the batches up to this one.
+    compacted: u64,
     connects: Vec<Instant>,
     /// Into the engine, as if the server said it.
     inject: Option<tokio::sync::mpsc::Sender<ServerMsg>>,
@@ -133,7 +136,12 @@ impl Transport for Flaky {
     }
 
     async fn batches_after(&self, nb: Uuid, after: u64) -> anyhow::Result<BatchPage> {
-        self.inner.batches_after(nb, after).await
+        self.point("batches_after").await;
+        let mut p = self.inner.batches_after(nb, after).await?;
+        let gone = self.f.lock().unwrap().compacted;
+        p.batches.retain(|b| b.seq > gone);
+        p.compacted_upto = gone;
+        Ok(p)
     }
 
     async fn get_snapshot(&self, nb: Uuid, key: &str) -> anyhow::Result<Option<Vec<u8>>> {
@@ -315,6 +323,244 @@ async fn the_notebooks_that_are_not_open_are_synced_too() {
     eb.nudge();
     until("it went at once", || text(s, page).contains('c')).await;
     assert!(at.elapsed() < Duration::from_millis(1500), "{:?}", at.elapsed());
+}
+
+// ---------------------------------------------------------------- 0: the mailbox of a locked notebook
+
+/// Two devices with the same notebook, attached and up to date. `b` is the one that locks it.
+struct Pair {
+    w: World,
+    a: Dev,
+    b: Dev,
+    nb: Uuid,
+    page: String,
+    sa: Arc<Mutex<Store>>,
+    sb: Arc<Mutex<Store>>,
+    ea: Engine,
+    eb: Engine,
+    /// The folder of the notebook in `b`.
+    dir: std::path::PathBuf,
+}
+
+impl Pair {
+    async fn new() -> Pair {
+        let mut w = World::new();
+        let (a, b) = (w.device("a"), w.device("b"));
+        let sa = w.local(&a, "n");
+        let page = with(&sa, |s| s.create_page(None, "P").unwrap().id);
+        let nb = w.publish(&a, &sa).await;
+        let sb = w.join(&b, nb).await;
+        let (ea, eb) = (w.start(&a), w.start(&b));
+        ea.attach(w.sync(nb, &sa)).await.unwrap();
+        eb.attach(w.sync(nb, &sb)).await.unwrap();
+        until("both are up to date", || up_to_date(&ea) && up_to_date(&eb)).await;
+        let dir = w.dir.path().join("b-notebook");
+        std::fs::create_dir_all(&dir).unwrap();
+        Pair { w, a, b, nb, page, sa, sb, ea, eb, dir }
+    }
+
+    /// Written in `b`, and locked before it could go.
+    async fn write_and_lock(&self, texts: &[&str]) {
+        self.eb.detach(self.nb).await.unwrap();
+        for t in texts {
+            self.write(&self.sb, t);
+        }
+        self.eb.box_up(self.w.sync(self.nb, &self.sb), &self.dir).await.unwrap();
+        assert!(mailbox::exists(&self.dir));
+    }
+
+    fn write(&self, s: &Arc<Mutex<Store>>, t: &str) {
+        with(s, |s| s.insert_block(&self.page, None, None, &block(t, "paragraph", t, serde_json::json!({}))).unwrap());
+    }
+
+    async fn round(&self) -> anyhow::Result<Option<BoxState>> {
+        self.eb.box_round(&self.b.t, self.nb, &self.dir).await
+    }
+
+    /// Unlock it in a Folio that starts with no connection: only what the mailbox has.
+    async fn unlock_offline(&mut self) {
+        self.w.hub.set_online(false);
+        self.eb.shutdown().await;
+        self.eb = self.w.start(&self.b);
+        self.eb.attach_boxed(self.eb.ticket(), self.w.sync(self.nb, &self.sb), Some(&self.dir)).await.unwrap();
+        assert!(std::fs::read_dir(&self.dir).unwrap().next().is_none(), "nothing is left of it");
+    }
+
+    async fn end_the_same(&self) {
+        self.w.hub.set_online(true);
+        until("the same everywhere", || up_to_date(&self.ea) && up_to_date(&self.eb) && same(&self.sa, &self.sb)).await;
+        assert_eq!(with(&self.sb, |s| s.sync_outbox_pending().unwrap().entries), 0);
+        self.ea.shutdown().await;
+        self.eb.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_locked_notebook_goes_on_syncing() {
+    let mut p = Pair::new().await;
+    let picture = with(&p.sb, |s| s.add_attachment_bytes(b"picture", Some("i.png"), Some("image/png")).unwrap());
+    p.eb.detach(p.nb).await.unwrap();
+    with(&p.sb, |s| s.insert_block(&p.page, None, None, &block("img", "image", &picture.v1_relative_path(), serde_json::json!({}))).unwrap());
+    p.write_and_lock(&["from b"]).await;
+    // Nothing of it can be read in its folder.
+    for f in std::fs::read_dir(p.dir.join(mailbox::DIR)).unwrap() {
+        let b = std::fs::read(f.unwrap().path()).unwrap();
+        assert!(!b.windows(6).any(|w| w == b"from b") && !b.windows(7).any(|w| w == b"picture"));
+    }
+    // What was pending goes out with the notebook locked: the text and the picture.
+    assert_eq!(p.round().await.unwrap().unwrap().to_send, 0);
+    until("A has it", || text(&p.sa, &p.page).contains("from b") && with(&p.sa, |s| s.attachment_info(&picture.hash).unwrap().is_some())).await;
+    // What others write is kept.
+    let head = p.w.hub.head(p.nb);
+    p.write(&p.sa, "from a");
+    until("A sent it", || p.w.hub.head(p.nb) > head && up_to_date(&p.ea)).await;
+    let kept = p.round().await.unwrap().unwrap();
+    assert_eq!(kept.kept as u64, p.w.hub.head(p.nb) - head + 1, "its own batch comes back too");
+    assert_eq!(p.round().await.unwrap().unwrap(), kept, "and again nothing");
+    assert!(!text(&p.sb, &p.page).contains("from a"));
+    // Unlocked, it is there before there is a connection, and nothing is left to send.
+    let head = p.w.hub.head(p.nb);
+    p.unlock_offline().await;
+    assert!(text(&p.sb, &p.page).contains("from a"));
+    assert!(same(&p.sa, &p.sb));
+    assert_eq!(with(&p.sb, |s| s.sync_outbox_pending().unwrap().entries), 0);
+    p.end_the_same().await;
+    assert_eq!(p.w.hub.head(p.nb), head, "nothing went twice");
+    assert_eq!(p.b.t.f.lock().unwrap().blobs.len(), 1, "nor the picture");
+}
+
+/// A round cut off after the server stored a batch and before it was written down, and a mailbox lost whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mailbox_cut_off_or_lost_loses_nothing() {
+    let mut p = Pair::new().await;
+    p.b.cfg.max_change_bytes = 1; // each change its own batch
+    p.eb.shutdown().await;
+    p.eb = p.w.start(&p.b);
+    p.write_and_lock(&["one", "two", "three"]).await;
+    let head = p.w.hub.head(p.nb);
+    p.w.hub.set_online(false);
+    assert!(p.round().await.is_err(), "it cannot send them");
+    p.w.hub.set_online(true);
+    until("connected", || p.eb.status().borrow().state == SyncState::UpToDate).await;
+    assert_eq!(p.round().await.unwrap().unwrap().to_send, 0);
+    let sent = p.w.hub.head(p.nb) - head;
+    assert!(sent >= 3, "{sent}");
+    // Only the first two are known to have gone.
+    let done = p.dir.join(mailbox::DIR).join("done");
+    let b = std::fs::read(&done).unwrap();
+    std::fs::write(&done, &b[..b.len() / sent as usize * 2 + 3]).unwrap();
+    p.unlock_offline().await;
+    assert!(with(&p.sb, |s| s.sync_outbox_pending().unwrap().entries) > 0);
+    p.w.hub.set_online(true);
+    until("A has all", || ["one", "two", "three"].iter().all(|t| text(&p.sa, &p.page).contains(t))).await;
+    until("up to date", || up_to_date(&p.eb)).await;
+    // Lost whole.
+    p.write_and_lock(&["four"]).await;
+    std::fs::remove_dir_all(p.dir.join(mailbox::DIR)).unwrap();
+    assert_eq!(p.round().await.unwrap(), None);
+    p.eb.attach_boxed(p.eb.ticket(), p.w.sync(p.nb, &p.sb), Some(&p.dir)).await.unwrap();
+    until("A has the fourth", || text(&p.sa, &p.page).contains("four")).await;
+    p.end_the_same().await;
+}
+
+/// The writer joined the account after the notebook was locked. If the mailbox could not ask who it is, its batches
+/// are not refused: they wait for the server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mailbox_with_batches_of_a_new_device() {
+    for told in [true, false] {
+        let mut p = Pair::new().await;
+        p.write_and_lock(&[]).await;
+        let c = p.w.device("c");
+        let sc = p.w.join(&c, p.nb).await;
+        let ec = p.w.start(&c);
+        ec.attach(p.w.sync(p.nb, &sc)).await.unwrap();
+        p.write(&sc, "from c");
+        until("A has it", || text(&p.sa, &p.page).contains("from c")).await;
+        if !told {
+            p.b.t.set(|f| {
+                f.roster_unreachable.insert(p.nb, 1);
+            });
+        }
+        assert_eq!(p.round().await.is_ok(), told);
+        p.unlock_offline().await;
+        assert_eq!(text(&p.sb, &p.page).contains("from c"), told);
+        p.w.hub.set_online(true);
+        until("it comes", || text(&p.sb, &p.page).contains("from c")).await;
+        ec.stop().await;
+        p.end_the_same().await;
+    }
+}
+
+/// The server deleted what the mailbox had not got yet: it takes the whole notebook.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mailbox_older_than_the_history_takes_the_snapshot() {
+    let mut p = Pair::new().await;
+    p.write_and_lock(&["from b"]).await;
+    p.write(&p.sa, "before");
+    until("A sent it", || up_to_date(&p.ea) && p.w.hub.head(p.nb) > 0).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let upto = p.w.hub.head(p.nb);
+    p.a.t.say(ServerMsg::NeedSnapshot { notebook: p.nb, doc_key: folio_cloud_proto::wire::WHOLE_NOTEBOOK.into(), upto }).await;
+    let t = p.b.t.clone();
+    let end = Instant::now() + T;
+    while t.inner.get_snapshot(p.nb, folio_cloud_proto::wire::WHOLE_NOTEBOOK).await.unwrap().is_none_or(|s| folio_cloud_proto::seal::parse(&s).unwrap().header.counter < upto) {
+        assert!(Instant::now() < end, "never: the snapshot");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    p.b.t.set(|f| f.compacted = upto);
+    p.write(&p.sa, "after");
+    until("A sent it too", || p.w.hub.head(p.nb) > upto).await;
+    assert_eq!(p.round().await.unwrap().unwrap().to_send, 0);
+    p.unlock_offline().await;
+    let t = text(&p.sb, &p.page);
+    assert!(t.contains("before") && t.contains("after") && t.contains("from b"), "{t}");
+    p.end_the_same().await;
+}
+
+/// What the server refuses stays in the notebook; what waits for the network when it is unlocked does no harm; and a
+/// mailbox of another device is not opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mailbox_refused_left_halfway_or_of_another() {
+    let mut p = Pair::new().await;
+    let picture = with(&p.sb, |s| s.add_attachment_bytes(b"picture", Some("i.png"), Some("image/png")).unwrap());
+    p.eb.detach(p.nb).await.unwrap();
+    with(&p.sb, |s| s.insert_block(&p.page, None, None, &block("img", "image", &picture.v1_relative_path(), serde_json::json!({}))).unwrap());
+    p.write_and_lock(&["from b"]).await;
+    p.b.t.set(|f| f.refuse_blobs = true);
+    p.round().await.unwrap().unwrap();
+    until("the text went", || text(&p.sa, &p.page).contains("from b")).await;
+    p.b.t.set(|f| f.refuse_blobs = false);
+    p.round().await.unwrap().unwrap();
+    assert!(p.b.t.f.lock().unwrap().blobs.is_empty(), "it is not sent again and again");
+    // Unlocked while a round waits for the server.
+    p.b.t.set(|f| {
+        f.hang.insert("batches_after");
+    });
+    let round = {
+        let (t, dir, nb) = (p.b.t.clone(), p.dir.clone(), p.nb);
+        let eb = Arc::new(std::mem::replace(&mut p.eb, p.w.start(&p.b)));
+        tokio::spawn(async move { eb.box_round(&t, nb, &dir).await })
+    };
+    until("it waits", || p.b.t.hanging() > 0).await;
+    p.eb.attach_boxed(p.eb.ticket(), p.w.sync(p.nb, &p.sb), Some(&p.dir)).await.unwrap();
+    until("the picture goes now", || p.b.t.f.lock().unwrap().blobs.len() == 1).await;
+    round.abort();
+    let _ = round.await;
+    p.b.t.set(|f| f.hang.clear());
+    until("up to date", || up_to_date(&p.eb)).await;
+    // Of another device: thrown away, and the change goes as ever.
+    p.write_and_lock(&["later"]).await;
+    let c = p.w.device("c");
+    let ec = p.w.start(&c);
+    assert_eq!(ec.box_round(&c.t, p.nb, &p.dir).await.unwrap(), None);
+    ec.stop().await;
+    let f = p.dir.join(mailbox::DIR).join("box.json");
+    let m = std::fs::read_to_string(&f).unwrap().replace(&p.b.device.id().to_string(), &c.device.id().to_string());
+    std::fs::write(&f, m).unwrap();
+    p.unlock_offline().await;
+    assert!(with(&p.sb, |s| s.sync_outbox_pending().unwrap().entries) > 0);
+    p.end_the_same().await;
+    assert!(text(&p.sa, &p.page).contains("later"));
 }
 
 // ---------------------------------------------------------------- 1: attachments

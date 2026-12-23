@@ -237,6 +237,18 @@ otra carpeta, entra como segundo dispositivo.
   - Visto en la app (Linux, seis libretas y un servidor local): una página creada en otro equipo está al abrir la libreta con el
     servidor ya parado, y borrar una libreta mueve su carpeta sin que nadie la vuelva a abrir.
   - Prueba: `the_notebooks_that_are_not_open_are_synced_too` (`crates/sync/tests/reliability.rs`).
+- `boxes.rs`: «Sincronizar con la libreta bloqueada». El buzón es `folio_sync::mailbox`, en `<libreta>/cloud-box/`:
+  - `Cloud::box_up` lo deja al bloquear (después de cerrar la libreta y antes de `keys::forget`) y al salir. No espera a la red;
+    sella hasta 64 MB o 1,5 s y lo que no quepa sale al desbloquear. En la prueba tardó 9 ms.
+  - Cada minuto, `Account::box_round` envía lo sellado (por la conexión del motor, `Engine::post`) y guarda lo que llega, hasta
+    512 MB. No abre el fichero de la libreta ni usa sus claves. Lo que el servidor rechace se queda para el desbloqueo.
+  - `Account::attach_boxed` lo vacía al volver a tener la libreta: quita del outbox lo que salió y aplica lo que llegó con las
+    comprobaciones de siempre. Un lote de un equipo que el roster guardado no conoce se deja para el motor, que puede preguntar.
+  - Perderlo no pierde nada: todo está también en el servidor o en la libreta. Un buzón dañado, a medias o de otro equipo o
+    cuenta se tira. Apagar el ajuste o cerrar sesión los borra. No va en las copias de seguridad.
+  - Pruebas: las cinco de «the mailbox of a locked notebook» en `crates/sync/tests/reliability.rs`. Visto en la app (Linux, una
+    libreta cifrada y un servidor local): lo escrito sin conexión y bloqueado llega al otro equipo, y lo del otro equipo está al
+    desbloquear con el servidor parado, tras reiniciar Folio.
 
 ### Límites conocidos
 

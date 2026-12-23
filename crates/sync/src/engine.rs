@@ -70,7 +70,7 @@ use crate::transport::{Channels, Rejected, Transport, Unreachable, http_status};
 pub(crate) const KV_NOTEBOOK: &str = "local.sync.notebook";
 const KV_CURSOR: &str = "local.sync.cursor";
 const KV_COUNTERS: &str = "local.sync.counters";
-const KV_BLOB_UP: &str = "local.sync.blob.";
+pub(crate) const KV_BLOB_UP: &str = "local.sync.blob.";
 /// Before the hash of a big attachment that did not finish going up: the epoch, the size of its parts and how many went.
 const KV_BLOB_PARTS: &str = "local.sync.parts.";
 /// Before the hash of a picture of this account's conversations with Quill, where attachments are listed: it goes to the
@@ -80,6 +80,10 @@ const OWN: &str = "own/";
 const KV_USED_AT: &str = "local.sync.used_at";
 const KV_OWNER: &str = "local.sync.owner";
 const KV_DEVICES: &str = "local.sync.devices.";
+/// The roster bundle and this account's envelopes as the server last gave them, for when it cannot be asked
+/// ([`crate::mailbox`]). They are verified again every time.
+pub(crate) const KV_BUNDLE: &str = "local.sync.bundle";
+pub(crate) const KV_ENVELOPES: &str = "local.sync.envelopes";
 /// `1`: the notebook has its own password; `0`: it does not (so a notebook opens with no connection).
 pub(crate) const KV_OWN_PASSWORD: &str = "local.sync.own_password";
 
@@ -92,6 +96,9 @@ const MAX_BLOB_PLAIN: usize = 512 * 1024 * 1024;
 const BLOB_TURN: Duration = Duration::from_millis(500);
 /// How many times in a row a notebook asks for a batch the server jumps over before it says so.
 const HOLE_TRIES: u32 = 3;
+
+/// How long [`Engine::post`] waits for the server's answer.
+const POST_WAIT: Duration = Duration::from_secs(120);
 /// How often a notebook nobody is writing in ([`Engine::set_open`]) is looked at for changes to send.
 const CLOSED_EVERY: Duration = Duration::from_secs(2);
 
@@ -126,7 +133,7 @@ pub(crate) struct Verified {
     /// Account → its verified devices, the removed ones too.
     devices: HashMap<Uuid, HashMap<Uuid, KnownDevice>>,
     /// The notebook's last seq, as the server said with this roster.
-    head: u64,
+    pub(crate) head: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -431,6 +438,8 @@ enum Cmd {
     Nudge,
     SetOnline(bool),
     SetOpen(Option<Uuid>),
+    /// A batch sealed before, of a notebook that is not attached.
+    Post { notebook: Uuid, counter: u64, batch: Vec<u8>, reply: oneshot::Sender<Result<u64>> },
     Stop,
 }
 
@@ -449,6 +458,9 @@ pub struct Engine {
     tickets: AtomicU64,
     status: watch::Receiver<SyncStatus>,
     events: broadcast::Sender<SyncEvent>,
+    /// For the work on a notebook that needs no connection ([`crate::mailbox`]).
+    pub(crate) device: Arc<Device>,
+    pub(crate) cfg: Arc<EngineConfig>,
 }
 
 impl Engine {
@@ -458,6 +470,7 @@ impl Engine {
         let (events, _) = broadcast::channel(EVENTS_BUFFER);
         let (urgent, waiting) = watch::channel(0);
         let urgent = Arc::new(urgent);
+        let (device2, cfg2) = (device.clone(), Arc::new(cfg.clone()));
         let core = Core {
             t: Arc::new(Gate { t: transport, waiting }),
             urgent: urgent.clone(),
@@ -480,9 +493,10 @@ impl Engine {
             server_minor: 0,
             ended: false,
             listed: false,
+            posts: HashMap::new(),
         };
         tokio::spawn(core.run(rx));
-        Engine { cmd, urgent, tickets: AtomicU64::new(0), status, events }
+        Engine { cmd, urgent, tickets: AtomicU64::new(0), status, events, device: device2, cfg: cfg2 }
     }
 
     fn send(&self, c: Cmd) -> Result<()> {
@@ -553,6 +567,20 @@ impl Engine {
     /// Go offline (drop the connection, do not reconnect) or back online.
     pub fn set_online(&self, online: bool) {
         let _ = self.send(Cmd::SetOnline(online));
+    }
+
+    /// Send a batch sealed before, of a notebook that is not attached, and wait until the server has it: where it
+    /// stored it. [`Rejected`]: it does not want it. Sending the same one twice stores it once.
+    pub(crate) async fn post(&self, notebook: Uuid, counter: u64, batch: Vec<u8>) -> Result<u64> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::Post { notebook, counter, batch, reply })?;
+        let lost = || Unreachable("the connection was lost before the server answered".into());
+        tokio::time::timeout(POST_WAIT, rx).await.map_err(|_| lost())?.map_err(|_| lost())?
+    }
+
+    /// Where this engine's [`SyncEvent`]s go.
+    pub(crate) fn event_sender(&self) -> &broadcast::Sender<SyncEvent> {
+        &self.events
     }
 
     pub async fn stop(self) {
@@ -687,7 +715,7 @@ impl<T: Transport> Ctx<'_, T> {
         }
     }
 
-    async fn seal(&self, kind: Kind, keys: Arc<NotebookKeys>, counter: u64, aux: Vec<u8>, plain: Vec<u8>) -> Result<Vec<u8>> {
+    pub(crate) async fn seal(&self, kind: Kind, keys: Arc<NotebookKeys>, counter: u64, aux: Vec<u8>, plain: Vec<u8>) -> Result<Vec<u8>> {
         self.unless_interrupted(seal_blocking(kind, keys, self.device.clone(), counter, aux, plain)).await
     }
 
@@ -705,6 +733,11 @@ pub(crate) async fn blocking<R: Send + 'static>(store: &Arc<Mutex<Store>>, f: im
     })
     .await
     .context("store task")?
+}
+
+/// Write a value down if it changed.
+async fn keep(store: &Arc<Mutex<Store>>, key: &'static str, value: Vec<u8>) -> Result<()> {
+    blocking(store, move |s| if s.kv_get(key)?.as_deref() == Some(&value[..]) { Ok(()) } else { s.kv_set(key, &value) }).await
 }
 
 async fn seal_blocking(kind: Kind, keys: Arc<NotebookKeys>, device: Arc<Device>, counter: u64, aux: Vec<u8>, plain: Vec<u8>) -> Result<Vec<u8>> {
@@ -971,7 +1004,7 @@ impl Nb {
         self.keyring.get(&r.epoch()).cloned()
     }
 
-    fn may_write(&self, account: Uuid) -> bool {
+    pub(crate) fn may_write(&self, account: Uuid) -> bool {
         let Some(v) = &self.verified else { return false };
         v.roster.member(&account).and_then(|m| m.role_now(&v.roster)).is_some_and(Role::may_write) && self.current_keys().is_some()
     }
@@ -1124,6 +1157,7 @@ impl Nb {
         let want: Vec<u32> = if r.member(&me).is_some() { r.epochs.iter().map(|e| e.epoch).filter(|e| !self.keyring.contains_key(e)).collect() } else { Vec::new() };
         if !want.is_empty() {
             let mk = ctx.t.member_keys(id).await?;
+            keep(&self.store, KV_ENVELOPES, wire::encode(&mk)).await?;
             for env in mk.envelopes.iter().filter(|e| want.contains(&e.epoch)) {
                 let check = r.epoch_info(env.epoch).ok_or_else(|| untrusted("envelope of an unknown epoch"))?.key_check;
                 let nk = roster::open_envelope(&env.sealed, &self.access.recipient, id, env.epoch, me, self.access.kind, &check).map_err(|e| untrusted(format!("envelope of epoch {}: {e}", env.epoch)))?;
@@ -1147,6 +1181,7 @@ impl Nb {
         if member != me.to_string() && r.member(&me).and_then(|m| m.role_now(&r)).is_some() {
             bail!("the notebook store writes as another member; open it as the account");
         }
+        keep(&self.store, KV_BUNDLE, wire::encode(&bundle)).await?;
         self.verified = Some(Verified { roster: r, devices, head: bundle.head });
         // Before anything is applied: what this account keeps in the notebook can be read from now on.
         if let Some(ak) = &ctx.cfg.own {
@@ -1174,7 +1209,7 @@ impl Nb {
     /// Whether the object names a device or an epoch added since the roster was fetched, or covers more than
     /// there was then. (An epoch the
     /// roster already lists without a key for this account will not get one by fetching again.)
-    fn needs_roster(&self, sealed: &[u8]) -> Option<bool> {
+    pub(crate) fn needs_roster(&self, sealed: &[u8]) -> Option<bool> {
         let h = seal::parse(sealed).ok()?.header.clone();
         Some(match &self.verified {
             None => true,
@@ -1433,14 +1468,7 @@ impl Nb {
                 return Ok(false);
             }
         }
-        let plain = blocking(&self.store, move |s| {
-            let info = s.attachment_info(&h2)?.context("attachment vanished")?;
-            let bytes = if parts.is_some() { Vec::new() } else { s.read_attachment(&h2)? };
-            let plain = encode_attachment(info.original_name.as_deref(), &info.mime, &bytes, parts);
-            if own { s.sync_seal_own(&id, &plain) } else { Ok(plain) }
-        })
-        .await?;
-        let sealed = ctx.seal(Kind::Attachment, keys, 0, blob.as_bytes().to_vec(), plain).await?;
+        let sealed = self.seal_attachment(ctx, keys, h2, id, own, parts).await?;
         let n = sealed.len();
         ctx.t.put_blob(self.id, &blob, sealed).await?;
         let key = format!("{KV_BLOB_UP}{h}");
@@ -1452,6 +1480,46 @@ impl Nb {
         .await?;
         folio_log::debug("sync: attachment uploaded", &[("bytes", n.into())]);
         Ok(true)
+    }
+
+    async fn seal_attachment<T: Transport>(&self, ctx: &Ctx<'_, T>, keys: Arc<NotebookKeys>, hash: String, id: String, own: bool, parts: Option<InParts>) -> Result<Vec<u8>> {
+        let aux = id.as_bytes().to_vec();
+        let plain = blocking(&self.store, move |s| {
+            let info = s.attachment_info(&hash)?.context("attachment vanished")?;
+            let bytes = if parts.is_some() { Vec::new() } else { s.read_attachment(&hash)? };
+            let plain = encode_attachment(info.original_name.as_deref(), &info.mime, &bytes, parts);
+            if own { s.sync_seal_own(&id, &plain) } else { Ok(plain) }
+        })
+        .await?;
+        ctx.seal(Kind::Attachment, keys, 0, aux, plain).await
+    }
+
+    /// The attachments still to send that fit whole in one object, with their size. The names are for
+    /// [`Nb::seal_whole`] and, after [`KV_BLOB_UP`], for saying they went.
+    pub(crate) async fn unsent_attachments(&self, max: u64) -> Result<Vec<(String, u64)>> {
+        blocking(&self.store, move |s| {
+            let mut v = Vec::new();
+            for h in attachments(s)? {
+                if let Some(i) = s.attachment_info(h.trim_start_matches(OWN))?
+                    && i.size <= max
+                    && s.kv_get(&format!("{KV_BLOB_UP}{h}"))?.is_none()
+                {
+                    v.push((h, i.size));
+                }
+            }
+            Ok(v)
+        })
+        .await
+    }
+
+    /// One of those, sealed, and its id on the server.
+    pub(crate) async fn seal_whole<T: Transport>(&self, ctx: &Ctx<'_, T>, h: &str) -> Result<Option<(String, Vec<u8>)>> {
+        let (own, hash) = (h.starts_with(OWN), h.trim_start_matches(OWN).to_string());
+        let (Some(keys), Some(sha)) = (self.current_keys(), sha256_of_hex(&hash)) else { return Ok(None) };
+        let id = if own { self.own_id(&hash).await? } else { Some(keys.blob_id(&sha)) };
+        let Some(id) = id else { return Ok(None) };
+        let sealed = self.seal_attachment(ctx, keys, hash, id.clone(), own, None).await?;
+        Ok(Some((id, sealed)))
     }
 
     /// The id on the server of a picture of this account's conversations.
@@ -1988,6 +2056,8 @@ struct Core<T: Transport> {
     ended: bool,
     /// This device was seen in the account's signed list.
     listed: bool,
+    /// Sent with [`Engine::post`] on this connection, by notebook and counter, and not answered yet.
+    posts: HashMap<(Uuid, u64), oneshot::Sender<Result<u64>>>,
 }
 
 fn jitter(d: Duration) -> Duration {
@@ -2033,6 +2103,7 @@ impl<T: Transport> Core<T> {
                 }
             }
             self.connected = false;
+            self.posts.clear();
             for nb in &mut self.nbs {
                 nb.subscribed = false;
                 nb.caught_up = false;
@@ -2116,6 +2187,19 @@ impl<T: Transport> Core<T> {
             }
             Cmd::Nudge => self.nbs.iter_mut().for_each(|n| n.looked_at = None),
             Cmd::SetOpen(id) => self.open = Some(id),
+            Cmd::Post { notebook, counter, batch, reply } => match tx.filter(|_| self.connected) {
+                Some(_) if self.nbs.iter().any(|n| n.id == notebook) => {
+                    let _ = reply.send(Err(anyhow!("the notebook is attached")));
+                }
+                Some(tx) => {
+                    if tx.try_send(ClientMsg::Push { notebook, batch }).is_ok() {
+                        self.posts.insert((notebook, counter), reply);
+                    }
+                }
+                None => {
+                    let _ = reply.send(Err(Unreachable("not connected".into()).into()));
+                }
+            },
             Cmd::SetOnline(o) => self.online = o,
             Cmd::Stop => self.stopping = true,
         }
@@ -2316,6 +2400,17 @@ impl<T: Transport> Core<T> {
 
     /// Handle one message. Interrupted, it is handled again whole: every arm can be repeated.
     async fn on_msg(&mut self, m: &ServerMsg, tx: &mpsc::Sender<ClientMsg>) -> Result<()> {
+        let answer = match m {
+            ServerMsg::Ack { notebook, counter, seq } => Some((*notebook, *counter, Ok(*seq))),
+            ServerMsg::Rejected { notebook, counter, reason } => Some((*notebook, *counter, Err(reason))),
+            _ => None,
+        };
+        if let Some((notebook, counter, r)) = answer
+            && let Some(reply) = self.posts.remove(&(notebook, counter))
+        {
+            let _ = reply.send(r.map_err(|reason| Rejected(reason.clone()).into()));
+            return Ok(());
+        }
         let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None, server_minor: self.server_minor };
         let find = |nbs: &[Nb], id: &Uuid| nbs.iter().position(|n| n.id == *id);
         let quiet = self.server_minor >= wire::MINOR_UNSUBSCRIBE;

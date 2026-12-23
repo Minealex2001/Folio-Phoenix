@@ -368,6 +368,17 @@ clave propia: HKDF-SHA256(AK, sal `folio-cloud/account-key/v1`, `notebook-own` �
 - Relleno: hasta 64 KiB, a múltiplos de 4 KiB; después, de 64 KiB. El servidor ve cuántas páginas tienen índice, su tamaño
   aproximado y cuándo se suben o se piden. Los que ya no se usan se borran a los 30 días, como los adjuntos.
 
+## El buzón de una libreta bloqueada (C3e)
+
+- «Sincronizar con la libreta bloqueada» no guarda ninguna clave nueva. En `<libreta>/cloud-box/` solo hay lo que el servidor ya
+  tiene o va a tener: lotes y adjuntos sellados, la instantánea, el roster con las listas de dispositivos y los sobres de la cuenta.
+- En claro quedan los ids de la libreta, la cuenta y el equipo, y hasta qué lote tenía la libreta. Qué cambio es cada lote enviado
+  se apunta dentro de la libreta, cifrado con ella.
+- Quien tenga el disco **y** las claves de la cuenta de ese equipo (llavero) puede abrir esos lotes; con ellas también podría
+  pedírselos al servidor. Con el disco solo, no.
+- Al desbloquear, todo pasa por las comprobaciones de siempre: firma, lista de dispositivos, rol, época y contador.
+- Los resúmenes de 8 bytes de cada registro solo detectan ficheros estropeados; no protegen de nadie.
+
 ## Espacio y borrado (C3c)
 
 - **Espacio:** 1 GB por cuenta (`--quota-bytes`), o el de la cuenta si tiene uno propio (`accounts.quota_bytes`). Cuenta lo sellado

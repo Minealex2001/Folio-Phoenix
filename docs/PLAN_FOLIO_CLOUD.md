@@ -10,7 +10,8 @@ allí. Lo decidido por el dueño está en la sección «Decisiones del dueño».
 
 - **Servidor nuevo en Rust**, no adaptar el de Spring («Rust consume menos»).
 - **CRDT también para la estructura** (árbol de páginas, lista de bloques), con la capa de choques de sentido (4.3).
-- **Sincronizar con la libreta bloqueada** se ofrece, como en la app antigua (apagado por defecto).
+- **Sincronizar con la libreta bloqueada** se ofrece, como en la app antigua (apagado por defecto), con un
+  **buzón cifrado**: Folio olvida la clave de la libreta al bloquear igual que siempre (dueño, 2026-12-23).
 - **Se sincroniza la memoria de Quill, las conversaciones y el índice de Quill**, cifrados con la libreta, «para no perder
   tiempo en rehacer cosas» (6.6).
 - **Relleno de tamaños** en lotes, instantáneas y adjuntos: sí (6.5).
@@ -415,8 +416,7 @@ folio-sync
   Va en la barra de estado, donde ya está reservado el sitio de «sincronización».
 - **Sin libreta desbloqueada** (decidido: se ofrece, como en la app antigua).
   - Por defecto, solo se sincroniza con la libreta desbloqueada.
-  - Con «Sincronizar con la libreta bloqueada» (apagado por defecto), la clave de miembro de esa libreta va al llavero del
-    sistema (6.3), como el desbloqueo rápido. Nunca la DEK local.
+  - Con «Sincronizar con la libreta bloqueada» (apagado por defecto), con un buzón cifrado (6.3).
 - **Varias libretas.** Una sola conexión por dispositivo, suscrita a las libretas que tenga abiertas o marcadas para
   sincronizar.
 - **Transporte P2P en la red local:** otro `Transport`, más adelante. La app antigua lo tenía. No hace falta para empezar.
@@ -564,8 +564,11 @@ La AK va guardada en el servidor, envuelta en **ranuras**, como hoy la DEK local
 
   El expulsado conserva lo que ya bajó, y la interfaz lo dice con esas palabras.
 - **Sincronizar con la libreta bloqueada** (como la app antigua, aprobado por el dueño el 2026-12-20; apagado por defecto):
-  - Guarda la privada del miembro en el llavero del sistema, como el desbloqueo rápido.
-  - Así el dispositivo baja y sube cambios aunque la libreta esté bloqueada en pantalla.
+  - Buzón cifrado (elegido por el dueño el 2026-12-23, en vez de dejar la clave de la libreta en memoria). La primera idea,
+    guardar la clave de miembro, no bastaba: sin la clave local el fichero no se puede leer ni escribir.
+  - Al bloquear, y al salir de Folio con la libreta desbloqueada, lo pendiente se deja sellado como va al servidor y sale con la
+    libreta bloqueada. Lo que llega se guarda tal cual y se aplica al desbloquear, también sin conexión y tras reiniciar.
+  - Las imágenes y los audios nuevos no bajan hasta desbloquear: hace falta la libreta para saber cuáles usa.
 
 **Fuerza bruta:**
 - Con OPAQUE, la base del servidor sola no sirve para probar contraseñas. Haría falta además la clave OPRF del servidor, que
@@ -1266,8 +1269,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   32 MB viaja en trozos y sigue donde iba tras un corte, así que el tope de 64 MB por objeto del servidor ya no limita ninguno.
 - **Hecho (2026-12-23):** las libretas que no están abiertas se sincronizan mientras Folio está en marcha, si no tienen
   contraseña o ya se desbloquearon. El panel de la barra de estado dice cómo está cada una.
-- «Sincronizar con la libreta bloqueada» **(nuevo)**: por decidir cómo. El fichero de una libreta bloqueada no se puede leer ni
-  escribir sin su clave local, que Folio olvida al bloquear y que nunca se guarda; la clave de miembro sola no basta.
+- **Hecho (2026-12-23):** «Sincronizar con la libreta bloqueada» (Ajustes › Folio Cloud › Seguridad), apagado, con el buzón
+  cifrado (6.3). Vale para todas las libretas con contraseña de ese equipo.
 - Libretas con contraseña **(nuevo)**: ponerla o quitarla después de publicar, volver a cifrar lo que hay en la nube, reintentar un
   cambio de contraseña hecho sin conexión y recuperarla con su clave.
 

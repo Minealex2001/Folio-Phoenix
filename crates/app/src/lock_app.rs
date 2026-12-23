@@ -319,7 +319,10 @@ impl FolioApp {
                 None
             }
         };
+        // What it still had to send, sealed («Sincronizar con la libreta bloqueada»).
+        self.cloud.update(cx, |c, _| c.box_up(&db));
         keys::forget(&db);
+        self.cloud.update(cx, |c, cx| c.deliver_now(cx));
         self.show_lock(info, cx);
         self.backup_on_leave(leaving, cx);
     }
