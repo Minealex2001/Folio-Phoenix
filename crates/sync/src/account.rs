@@ -75,6 +75,8 @@ pub enum AccountError {
     NoAccount,
     /// The notebook has its own password: give it (or its recovery key).
     NeedsNotebookPassword,
+    /// The notebook got a password of its own, or lost it, on another device: attach it again.
+    OpensAnotherWay,
     /// The account's space is full.
     NoSpace { used: u64, quota: u64 },
     /// Something answered at that address, but not a Folio Cloud server this version can talk to.
@@ -133,6 +135,7 @@ impl std::fmt::Display for AccountError {
             AccountError::AccountExists => "this address has an account already",
             AccountError::NoAccount => "this address has no account yet",
             AccountError::NeedsNotebookPassword => "this notebook has its own password",
+            AccountError::OpensAnotherWay => "the notebook's password was put or taken away on another device",
             AccountError::NoSpace { .. } => "the account's space is full",
             AccountError::NotFolioCloud => "that is not a Folio Cloud server",
             AccountError::AppTooOld => "this version is too old for the server",
@@ -926,14 +929,19 @@ impl Account {
     /// key, from the keychain, else opened with `unlock` (the notebook's password or its recovery
     /// key) and then kept in the keychain.
     pub async fn access(&self, notebook: Uuid, unlock: Option<Unlock<'_>>) -> Result<NotebookAccess> {
-        let mk: MemberKeys = self.t.member_keys(notebook).await?;
-        if !mk.own_password {
+        let (_, r) = Roster::peek(&self.t.roster(notebook).await?.roster).map_err(|e| anyhow!("{e}"))?;
+        if !r.own_password {
+            self.place.secrets.delete(&secrets::member_key(self.account, notebook))?;
             return Ok(self.identity_access());
         }
-        let secret: Zeroizing<[u8; 32]> = match self.kept_member_key(notebook)? {
+        // The one kept here may be of a password the notebook had before it was without one.
+        let public = r.member(&self.account).and_then(|m| m.member_key);
+        let kept = self.kept_member_key(notebook)?.filter(|k| X25519Pair::from_secret(k).is_ok_and(|p| Some(p.public()) == public));
+        let secret: Zeroizing<[u8; 32]> = match kept {
             Some(k) => k,
             None => {
                 let owner = opaque::owner_notebook(notebook, self.account);
+                let mk: MemberKeys = self.t.member_keys(notebook).await?;
                 let opened = match unlock.ok_or(AccountError::NeedsNotebookPassword)? {
                     Unlock::Password(pw) => {
                         let ek = opaque_login(&self.t, OpaqueScope::Notebook(notebook), &owner, pw).await?;
@@ -1063,7 +1071,7 @@ impl Account {
 
     /// The notebook's roster, verified against the owner this device pinned for it (`store`: the
     /// local copy, where the pin is kept; `None`: trust on first sight).
-    async fn verified_roster(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64)> {
+    pub(crate) async fn verified_roster(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64)> {
         let b = self.t.roster(notebook).await?;
         let pin: Option<OwnerPin> = match store {
             Some(s) => blocking(s, |s| Ok(s.kv_get("local.sync.owner")?.and_then(|v| serde_json::from_slice(&v).ok()))).await?,
@@ -1078,7 +1086,7 @@ impl Account {
     }
 
     /// Every epoch key this account holds for `notebook` (opened from its envelopes).
-    async fn epoch_keys(&self, notebook: Uuid, r: &Roster) -> Result<Vec<(u32, NotebookKey)>> {
+    pub(crate) async fn epoch_keys(&self, notebook: Uuid, r: &Roster) -> Result<Vec<(u32, NotebookKey)>> {
         let access = self.access(notebook, None).await?;
         let mk = self.t.member_keys(notebook).await?;
         let mut out = Vec::new();
@@ -1182,7 +1190,7 @@ impl Account {
 }
 
 /// Whether the notebook has its own password, for opening it with no connection.
-async fn remember_kind(store: &Arc<Mutex<Store>>, kind: Recipient) -> Result<()> {
+pub(crate) async fn remember_kind(store: &Arc<Mutex<Store>>, kind: Recipient) -> Result<()> {
     let v: &[u8] = if kind == Recipient::Member { b"1" } else { b"0" };
     blocking(store, move |s| s.kv_set(KV_OWN_PASSWORD, v)).await
 }

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::Uuid;
-use folio_cloud_proto::api::{CreateNotebook, MemberKeys, PutRoster, RosterBundle, SignedDevices, UsedBlobs, UsedReply};
+use folio_cloud_proto::api::{CreateNotebook, MemberKeys, PutRoster, RosterBundle, SignedDevices, SignedPurge, UsedBlobs, UsedReply};
 use folio_cloud_proto::wire::{self, ApiError, BatchPage, ClientMsg, Limits, Reject, ServerMsg, StoredBatch, WireError};
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::mpsc;
@@ -74,6 +74,8 @@ pub trait Transport: Send + Sync + 'static {
     fn put_blob(&self, notebook: Uuid, blob: &str, sealed: Vec<u8>) -> impl Future<Output = Result<()>> + Send;
     /// Say which attachments the notebook uses.
     fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> impl Future<Output = Result<UsedReply>> + Send;
+    /// Delete what is there again under the current keys.
+    fn purge(&self, notebook: Uuid, purge: SignedPurge) -> impl Future<Output = Result<()>> + Send;
     /// Ends when whoever owns the transport wants its calls given up (the engine, asked to let go of
     /// a notebook). Most transports never do.
     #[doc(hidden)]
@@ -494,6 +496,10 @@ impl Transport for WsTransport {
     async fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> Result<UsedReply> {
         self.cbor("PUT", &format!("/notebooks/{notebook}/used"), Some(&used), true).await
     }
+
+    async fn purge(&self, notebook: Uuid, purge: SignedPurge) -> Result<()> {
+        self.cbor("POST", &format!("/notebooks/{notebook}/purge"), Some(&purge), true).await
+    }
 }
 
 // ------------------------------------------------------------------ in memory
@@ -661,6 +667,10 @@ impl Transport for MemoryTransport {
     async fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> Result<UsedReply> {
         let s = self.hub.inner.lock().unwrap();
         Ok(UsedReply { stale: false, missing: used.ids.into_iter().filter(|i| !s.blobs.contains_key(&(notebook, i.clone()))).collect() })
+    }
+
+    async fn purge(&self, _: Uuid, _: SignedPurge) -> Result<()> {
+        bail!("not in memory")
     }
 }
 

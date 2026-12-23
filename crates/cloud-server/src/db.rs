@@ -817,6 +817,37 @@ impl Db {
         Ok(true)
     }
 
+    /// [`Db::put_roster`] when the notebook gets a password of its own or loses it: the envelopes and the slots
+    /// are these and no others. `password`: whose record goes with the password.
+    pub fn rekey(&mut self, id: Uuid, roster: &folio_cloud_proto::roster::Roster, signed: &[u8], envelopes: &[(Uuid, u32, Vec<u8>)], slots: &[Slot], password: &str) -> Result<bool> {
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let nb = id.to_string();
+        let from = roster.epochs.last().map_or(0, |e| e.from_seq) as i64;
+        let n = tx.execute(
+            "UPDATE notebooks SET roster = ?2, roster_version = ?3, epoch = ?4, own_password = ?5 WHERE id = ?1 AND roster_version = ?3 - 1 AND epoch = ?4 - 1 AND head_seq = ?6 - 1",
+            params![nb, signed, roster.version as i64, roster.epoch(), roster.own_password, from],
+        )?;
+        if n == 0 {
+            return Ok(false);
+        }
+        Self::sync_members(&tx, id, roster)?;
+        tx.execute("DELETE FROM notebook_key_envelopes WHERE notebook_id = ?1", [&nb])?;
+        Self::put_envelopes(&tx, id, envelopes)?;
+        tx.execute("DELETE FROM member_slots WHERE notebook_id = ?1", [&nb])?;
+        for s in slots {
+            tx.execute("INSERT INTO member_slots(notebook_id, account_id, kind, wrapped) VALUES (?1, ?2, ?3, ?4)", params![nb, roster.owner.to_string(), s.kind.text(), s.wrapped])?;
+        }
+        if !roster.own_password {
+            tx.execute("DELETE FROM opaque_records WHERE owner = ?1", [password])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn member_count(&self, id: Uuid) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM members WHERE notebook_id = ?1", [id.to_string()], |r| r.get(0))?)
+    }
+
     pub fn envelopes_for(&self, id: Uuid, account: Uuid) -> Result<Vec<EnvelopeOut>> {
         let mut st = self.conn.prepare("SELECT epoch, sealed FROM notebook_key_envelopes WHERE notebook_id = ?1 AND account_id = ?2 ORDER BY epoch")?;
         let v = st
@@ -1072,6 +1103,28 @@ impl Db {
         let mut missing: Vec<String> = missing.into_iter().collect();
         missing.sort();
         Ok(missing)
+    }
+
+    /// Forget these attachments and their parts. Returns what there was of them: the files are the caller's to delete.
+    pub fn delete_blobs(&mut self, notebook: Uuid, ids: &[String]) -> Result<Vec<String>> {
+        let nb = notebook.to_string();
+        let tx = self.conn.transaction()?;
+        let mut gone = Vec::new();
+        let mut bytes = 0;
+        {
+            // The parts are `<id>-<n>`, and `.` is what follows `-`.
+            let mut st = tx.prepare_cached("DELETE FROM blobs WHERE notebook_id = ?1 AND (blob_id = ?2 OR (blob_id > ?2 || '-' AND blob_id < ?2 || '.')) RETURNING blob_id, bytes")?;
+            for id in ids {
+                for r in st.query_map([&nb, id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                    let (id, n) = r?;
+                    gone.push(id);
+                    bytes += n;
+                }
+            }
+        }
+        tx.execute("UPDATE notebooks SET bytes = MAX(0, bytes - ?2) WHERE id = ?1", params![nb, bytes])?;
+        tx.commit()?;
+        Ok(gone)
     }
 
     /// Forget the attachments nobody has used since `cutoff`: their files are the caller's to delete.

@@ -252,6 +252,11 @@ impl FolioApp {
         });
         self.sec.lock_sub = Some(cx.subscribe(&view, |this, _, ev: &LockEvent, cx| match ev {
             LockEvent::Unlocked => this.unlock_finished(cx),
+            LockEvent::Typed(pw) => {
+                if let Some(db) = this.sec.lock.as_ref().map(|l| l.read(cx).db().to_path_buf()) {
+                    this.cloud.update(cx, |c, cx| c.password_typed(&db, pw.clone(), cx));
+                }
+            }
             LockEvent::SwitchNotebook(id) => {
                 let id = id.clone();
                 this.switch_notebook(&id, cx);
@@ -320,7 +325,10 @@ impl FolioApp {
             }
         };
         // What it still had to send, sealed («Sincronizar con la libreta bloqueada»).
-        self.cloud.update(cx, |c, _| c.box_up(&db));
+        self.cloud.update(cx, |c, _| {
+            c.forget_typed();
+            c.box_up(&db)
+        });
         keys::forget(&db);
         self.cloud.update(cx, |c, cx| c.deliver_now(cx));
         self.show_lock(info, cx);
@@ -590,6 +598,8 @@ impl FolioApp {
         if let Some(q) = self.notebook_security().quick {
             view.update(cx, |v, _| v.set_quick_method(q.availability.method()));
         }
+        let synced = self.cloud.read(cx).syncs_open();
+        view.update(cx, |v, _| v.set_synced(synced));
         self.sec.dialog_sub = Some(cx.subscribe(&view, |this, dlg, ev: &DialogEvent, cx| match ev {
             DialogEvent::ReleaseConnections => {
                 this.sec.busy = true;
@@ -602,7 +612,16 @@ impl FolioApp {
                 this.sec.busy = false;
                 this.reopen_converted(cx);
             }
-            DialogEvent::PasswordChanged(new) => this.cloud_password_changed(new.clone(), cx),
+            DialogEvent::PasswordSet(new) => {
+                if let Some(db) = this.db.clone() {
+                    this.cloud.update(cx, |c, cx| c.password_typed(&db, new.clone(), cx));
+                }
+            }
+            DialogEvent::RecoveryKey(key) => {
+                if let Some(db) = this.db.clone() {
+                    this.cloud.update(cx, |c, cx| c.recovery_made(&db, key, cx));
+                }
+            }
             DialogEvent::Changed => {
                 this.refresh_settings_view(cx);
                 this.refresh_quick(cx);

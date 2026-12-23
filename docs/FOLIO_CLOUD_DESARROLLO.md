@@ -249,6 +249,21 @@ otra carpeta, entra como segundo dispositivo.
   - Pruebas: las cinco de «the mailbox of a locked notebook» en `crates/sync/tests/reliability.rs`. Visto en la app (Linux, una
     libreta cifrada y un servidor local): lo escrito sin conexión y bloqueado llega al otro equipo, y lo del otro equipo está al
     desbloquear con el servidor parado, tras reiniciar Folio.
+- `password.rs`: la contraseña de la libreta, igual aquí y en la nube.
+  - Lo que falta se apunta en `cloud.json` (`"password"`: `put`, `reseal`, `change` o `remove`) antes de cambiar el fichero de la
+    libreta. Si al final la libreta no quedó así, se tira.
+  - Se hace al entregar la libreta al motor, antes de que la tenga (`settle`, en `start_hold`). La contraseña está solo en memoria
+    (`Typed`) y se olvida al terminar, al bloquear o al cambiar de libreta; después solo vale volver a escribirla. El desbloqueo rápido no
+    la da, así que en ese caso sigue pendiente y el panel de la barra de estado lo dice.
+  - Una clave de recuperación creada sin conexión espera solo en memoria: si se bloquea o se cierra antes de que vuelva la red, abre la
+    libreta en ese equipo pero no en la nube, y hay que generar otra.
+  - Sin red se reintenta al volver. Si a este equipo le falta la contraseña y se quita en otro, lo mira cada minuto y sigue solo.
+  - Pruebas: `crates/cloud-server/tests/notebook_password.rs` y las de `password.rs`. Visto en la app (Linux, dos equipos y un servidor
+    local): ponerla, cambiarla sin conexión con la libreta abierta y ya bloqueada, quitarla sin conexión, crear la clave de
+    recuperación y abrir con ella, y que otro equipo la ponga y la quite. Sin ver en la app: unirse desde un equipo nuevo con la
+    clave y adjuntos vueltos a cifrar (los dos, en las pruebas).
+  - Corregido de paso en el motor: una imagen añadida mientras se subían otras no salía hasta el siguiente cambio (`swept_seq`).
+  - Visto de paso, de antes: al cerrar Ajustes nada tiene el teclado hasta hacer clic, y Ctrl+L no responde.
 
 ### Límites conocidos
 

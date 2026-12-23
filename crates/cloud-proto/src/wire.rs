@@ -31,12 +31,15 @@ pub const PROTO_MAJOR: u8 = 1;
 /// 6: `PUT /notebooks/{id}/used` ([`crate::api::UsedBlobs`]), sent only to servers that say at least [`MINOR_USED`].
 /// 7: Quill's vectors ([`crate::Kind::Index`]) under `/blobs`, sent only to servers that say at least [`MINOR_INDEX`].
 /// 8: attachments in parts ([`crate::keys::blob_part`]), sent only to servers that say at least [`MINOR_PARTS`].
-pub const PROTO_MINOR: u16 = 8;
+/// 9: a notebook gets a password of its own, or loses it, after it was published (`POST /notebooks/{id}/rekey`,
+/// `POST /notebooks/{id}/purge`), asked only of servers that say at least [`MINOR_REKEY`].
+pub const PROTO_MINOR: u16 = 9;
 pub const MINOR_ACCOUNT: u16 = 1;
 pub const MINOR_UNSUBSCRIBE: u16 = 2;
 pub const MINOR_USED: u16 = 6;
 pub const MINOR_INDEX: u16 = 7;
 pub const MINOR_PARTS: u16 = 8;
+pub const MINOR_REKEY: u16 = 9;
 
 /// The snapshot document key that covers the whole notebook. Only a snapshot under this key lets
 /// the server drop the batches it covers (see `folio-cloud`'s compaction).

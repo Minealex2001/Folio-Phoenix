@@ -98,6 +98,7 @@ data-security-dlg-no-match = The two passwords don't match.
 data-security-dlg-pw = Password
 data-security-dlg-rep-pw = Repeat the password
 data-security-dlg-cant-recover = Folio can't recover this password. When it's done we'll offer you a recovery key.
+data-security-dlg-reseal = Encrypt again what is already in the cloud
 data-security-dlg-quick-note = The key only works on this computer and for this notebook: it doesn't travel in backups. It turns off if you change the password or send the notebook to the Trash.
 data-security-dlg-nb-pw = Notebook password
 data-security-dlg-old-key = If you already printed or saved the previous key, destroy it after saving the new one.

@@ -294,6 +294,44 @@ pub struct MemberKeys {
     pub slots: Vec<Slot>,
 }
 
+/// `POST /notebooks/{id}/rekey`: the notebook, whose only member is its owner, gets a password of its own or
+/// loses it. All or nothing: the roster starts a new epoch, `envelopes` (one for every epoch) take the place of
+/// all there were, and `slots` those of the member key (none without a password).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RekeyNotebook {
+    #[serde(with = "serde_bytes")]
+    pub roster: Vec<u8>,
+    pub envelopes: Vec<EnvelopePut>,
+    pub slots: Vec<Slot>,
+}
+
+/// What was sealed with the keys of earlier epochs and is on the server again under the current one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Purge {
+    pub notebook: Uuid,
+    /// The notebook's epoch.
+    pub epoch: u32,
+    /// Batches up to this one, which the stored snapshot must cover (0: none).
+    pub upto: u64,
+    /// Attachments; their parts go with them.
+    pub blobs: Vec<String>,
+}
+
+/// `POST /notebooks/{id}/purge`, by a device of the notebook's owner: the session alone does not delete.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedPurge {
+    /// A [`Purge`].
+    #[serde(with = "serde_bytes")]
+    pub body: Vec<u8>,
+    /// Ed25519 of the session's device, over [`PURGE_CTX`] and `body`.
+    #[serde(with = "serde_bytes")]
+    pub sig: Vec<u8>,
+}
+
+pub const PURGE_CTX: &[u8] = b"folio-cloud/purge/v1\0";
+/// The most attachments of one [`Purge`].
+pub const MAX_PURGE: usize = 4096;
+
 // ------------------------------------------------------------------ the account's space, devices and notebooks
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

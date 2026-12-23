@@ -18,6 +18,7 @@ use gpui::{Context, Task};
 use zeroize::Zeroizing;
 
 use super::live::store_opts;
+use super::password::Due;
 use super::{Cloud, CloudEvent};
 use crate::app::FolioApp;
 use crate::notebooks::{self, NotebookInfo};
@@ -120,43 +121,6 @@ impl FolioApp {
         open != OpenCopy::InUse
     }
 
-    /// The password of the open notebook changed on this computer: change it in the cloud too, if the
-    /// notebook has its own there.
-    pub(crate) fn cloud_password_changed(&mut self, password: Zeroizing<String>, cx: &mut Context<Self>) {
-        let Some((id, account)) = ({
-            let c = self.cloud.read(cx);
-            c.open_notebook().and_then(|o| o.cloud).zip(c.account())
-        }) else {
-            return;
-        };
-        let password = Arc::new(password);
-        let pw = password.clone();
-        let t = self.cloud.update(cx, |c, cx| {
-            c.run(
-                async move {
-                    if account.notebooks().await?.iter().any(|n| n.id == id && n.own_password) {
-                        account.set_notebook_password(id, pw.as_bytes()).await?;
-                    }
-                    Ok(())
-                },
-                cx,
-            )
-        });
-        cx.spawn(async move |this, cx| {
-            let Err(e) = t.await else { return };
-            this.update(cx, |this, cx| {
-                if e.downcast_ref() == Some(&folio_sync::AccountError::ConfirmPassword) {
-                    let again = move |a: &mut FolioApp, cx: &mut Context<FolioApp>| a.cloud_password_changed(password.as_ref().clone(), cx);
-                    return this.cloud_confirm_password(Box::new(again), cx);
-                }
-                crate::diag::warn("cloud: the notebook keeps its old password in the cloud", &[("error", crate::diag::err(&e))]);
-                this.toast_error(folio_i18n::tr!("cloud-set-password-not-changed"), cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// Run `f` with no connection of the window to the open notebook, then open it again, as it was.
     fn exclusive<T: Send + 'static>(&mut self, cx: &mut Context<Self>, f: impl Future<Output = Result<T>> + Send + 'static) -> Task<Result<T>> {
         self.sec.busy = true;
@@ -247,13 +211,38 @@ pub(super) fn note_link(db: &Path, id: Option<Uuid>) {
     if read_link(dir) == id {
         return;
     }
+    write_link(dir, id, None);
+}
+
+fn write_link(dir: &Path, id: Option<Uuid>, due: Option<Due>) {
     let f = link_file(dir);
     let r = match id {
-        Some(id) => std::fs::write(&f, serde_json::json!({ "notebook": id.to_string() }).to_string()),
+        Some(id) => {
+            let mut v = serde_json::json!({ "notebook": id.to_string() });
+            if let Some(d) = due {
+                v["password"] = d.text().into();
+            }
+            std::fs::write(&f, v.to_string())
+        }
         None => std::fs::remove_file(&f),
     };
     if let Err(e) = r.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
         crate::diag::warn("cloud: could not note which notebook this is", &[("error", crate::diag::err(&e))]);
+    }
+}
+
+/// What the cloud still has to do with the password of the notebook in `dir` (`password.rs`).
+pub(super) fn password_due(dir: &Path) -> Option<Due> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(link_file(dir)).ok()?).ok()?;
+    Due::parse(v.get("password")?.as_str()?)
+}
+
+/// Nothing is written for a notebook that is not in the cloud.
+pub(super) fn note_password_due(dir: &Path, due: Option<Due>) {
+    if let Some(id) = read_link(dir)
+        && password_due(dir) != due
+    {
+        write_link(dir, Some(id), due);
     }
 }
 
@@ -315,9 +304,18 @@ async fn join(account: &Account, data: &Path, nb: CloudNotebook, unlock: Option<
         Some(NotebookUnlock::Recovery { key, .. }) => Some(Unlock::Recovery(key)),
     };
     drop(account.join_with_progress(id, u, &made.db, store_opts(), progress).await?);
+    // The forgotten one goes: the new password opens it in the cloud from now on.
+    let forgotten = match &unlock {
+        Some(NotebookUnlock::Recovery { password, .. }) => account.set_notebook_password(id, password.as_bytes()).await.err(),
+        _ => None,
+    };
     let data = data.to_path_buf();
     // Not cancelled from here on: it takes a moment and leaves the notebook whole.
     let info = tokio::task::spawn_blocking(move || finish_join(&data, &made, id, unlock)).await??;
+    if let Some(e) = forgotten {
+        crate::diag::warn("cloud: the notebook keeps the forgotten password in the cloud", &[("error", crate::diag::err(&e))]);
+        super::password::want(&info.db, Due::Change);
+    }
     crate::diag::info("cloud: notebook brought from the cloud", &[("id", crate::diag::text(&info.id))]);
     Ok(info)
 }

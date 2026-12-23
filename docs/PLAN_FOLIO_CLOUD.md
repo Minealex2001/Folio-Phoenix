@@ -597,6 +597,7 @@ La AK va guardada en el servidor, envuelta en **ranuras**, como hoy la DEK local
   3. Para que la AK ya no abra nada de la libreta, se ofrece «Volver a cifrar todo en la nube»: sube la libreta entera con la
      NK nueva y borra los lotes viejos.
 - **Quitar la contraseña** hace lo contrario. Pide confirmación y la contraseña actual.
+- Hecho el 2026-12-23 para libretas de una sola persona; detalle en `docs/FOLIO_CLOUD_CRIPTO.md`, «Poner o quitar la contraseña».
 
 ### 6.5 Sellar y firmar un lote
 
@@ -1271,8 +1272,11 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   contraseña o ya se desbloquearon. El panel de la barra de estado dice cómo está cada una.
 - **Hecho (2026-12-23):** «Sincronizar con la libreta bloqueada» (Ajustes › Folio Cloud › Seguridad), apagado, con el buzón
   cifrado (6.3). Vale para todas las libretas con contraseña de ese equipo.
-- Libretas con contraseña **(nuevo)**: ponerla o quitarla después de publicar, volver a cifrar lo que hay en la nube, reintentar un
-  cambio de contraseña hecho sin conexión y recuperarla con su clave.
+- **Hecho (2026-12-23):** contraseñas de libreta después de publicar. Ponerla, cambiarla o quitarla en un equipo hace lo mismo en la
+  nube; al ponerla, «Volver a cifrar lo que ya está en la nube» (marcado). Sin conexión se hace al volver o, si la libreta ya se
+  bloqueó, al desbloquearla con su contraseña. La clave de recuperación que se crea en el equipo abre también la de la nube, y
+  recuperarla con ella deja la contraseña nueva en los dos sitios. Los demás equipos piden la contraseña, o siguen solos si se
+  quitó. Las libretas compartidas, en la C7. Con esto no queda nada por hacer de la C3e.
 
 **C4, copias, historial y planes**
 - Copias en la nube, almacén S3 con bloqueo de borrado y simulacro de restauración.
@@ -1475,7 +1479,7 @@ Notas:
     escrito en cada una llega a la otra. El texto escrito no aparece en ningún fichero del servidor (sí en la libreta local).
   - Por confirmar por el dueño: un miembro nuevo recibe las claves de las épocas anteriores, para leer el historial.
   - Sin hacer: miembros en libretas con contraseña propia (C7), restablecer la contraseña de una libreta con su clave de
-    recuperación, traspaso de propiedad desde la app. Quien se une por primera vez se fía del dueño que firma la lista
+    recuperación (hecho en la C3e), traspaso de propiedad desde la app. Quien se une por primera vez se fía del dueño que firma la lista
     (se resuelve comparando la huella, C7). SMTP escrito y sin probar.
 - **C3b hecho el 2026-12-21** (sin interfaz): passkeys (`webauthn-rs`), página `/auth/desktop`, ranura PRF sellada para Folio y «Usar
   un equipo con sesión» (SPAKE2, crate `spake2`, sin auditoría independiente). Detalle en `docs/FOLIO_CLOUD_CRIPTO.md`.

@@ -77,14 +77,14 @@ impl Cloud {
         // What the server deleted stays there, saying so.
         let lost = |o: &Other| match o.failed {
             Some(again) => Instant::now() >= again,
-            None => o.attached && !self.status.notebooks.contains_key(&o.id),
+            None => o.attached && self.status.notebooks.get(&o.id).is_none_or(|n| n.problem == Some(folio_sync::SyncProblem::OpensAnotherWay)),
         };
         let out: Vec<PathBuf> = self.others.held.iter().filter(|(db, o)| want.get(*db) != Some(&o.id) || lost(o)).map(|(db, _)| db.clone()).collect();
         self.drop_others(out);
         want.retain(|db, _| !self.others.held.contains_key(db));
         for (db, id) in want {
             let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
-            let held = start_hold(&rt, account.clone(), engine.clone(), db.clone(), tell);
+            let held = start_hold(&rt, account.clone(), engine.clone(), db.clone(), None, tell);
             let mine = held.given_up.clone();
             self.others.held.insert(db.clone(), Other { id, held, attached: false, failed: None, changed: None });
             cx.spawn(async move |this, cx| {
@@ -94,6 +94,8 @@ impl Cloud {
                         match t {
                             Told::Linked(id) => o.id = id,
                             Told::Attached => o.attached = true,
+                            // Seen to when it is opened, if it has to wait.
+                            Told::Password(_) => {}
                             Told::Failed(e) => {
                                 crate::diag::warn("cloud: a notebook that is not open could not start syncing", &[("error", crate::diag::err(&e))]);
                                 // Its password is asked for when it is opened.

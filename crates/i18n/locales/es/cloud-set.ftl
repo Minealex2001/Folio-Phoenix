@@ -83,6 +83,9 @@ cloud-set-key-title = Clave de recuperación
 cloud-set-key-sub = Abre esta libreta en Folio Cloud si olvidas su contraseña. No se vuelve a mostrar.
 cloud-set-key-sheet = { $name } (Folio Cloud)
 cloud-set-password-not-changed = En Folio Cloud la libreta sigue con la contraseña anterior.
+cloud-set-password-waits = En la nube tendrá la contraseña nueva cuando haya conexión
+cloud-set-password-waits-unlock = En la nube falta tu contraseña nueva: desbloquea la libreta con ella
+cloud-set-password-remove-waits = En la nube aún tiene contraseña
 
 cloud-set-st-synced = Sincronizado
 cloud-set-st-working = Sincronizando…

@@ -83,6 +83,9 @@ cloud-set-key-title = Recovery key
 cloud-set-key-sub = Opens this notebook in Folio Cloud if you forget its password. It is not shown again.
 cloud-set-key-sheet = { $name } (Folio Cloud)
 cloud-set-password-not-changed = In Folio Cloud the notebook still has its old password.
+cloud-set-password-waits = The cloud gets the new password once there is a connection
+cloud-set-password-waits-unlock = The cloud needs your new password: unlock the notebook with it
+cloud-set-password-remove-waits = It still has a password in the cloud
 
 cloud-set-st-synced = Synced
 cloud-set-st-working = Syncing…

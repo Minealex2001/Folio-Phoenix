@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use folio_cloud_proto::Uuid;
-use folio_cloud_proto::api::{CreateNotebook, MemberKeys, PutRoster, RosterBundle, UsedBlobs, UsedReply};
+use folio_cloud_proto::api::{CreateNotebook, MemberKeys, PutRoster, RosterBundle, SignedPurge, UsedBlobs, UsedReply};
 use folio_cloud_proto::seal::{self, Kind};
 use folio_cloud_proto::wire::{self, BatchPage, Reject, WHOLE_NOTEBOOK};
 use folio_store::Store;
@@ -322,6 +322,10 @@ impl Transport for Shelf {
     }
 
     async fn put_used(&self, _: Uuid, _: UsedBlobs) -> Result<UsedReply> {
+        no()
+    }
+
+    async fn purge(&self, _: Uuid, _: SignedPurge) -> Result<()> {
         no()
     }
 }

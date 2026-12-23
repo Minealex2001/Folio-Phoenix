@@ -84,7 +84,7 @@ fn account(e: &AccountError) -> Shown {
         AccountError::WrongRecoveryKey => tr!("cloud-acct-err-recovery"),
         AccountError::AccountExists => tr!("cloud-acct-err-exists"),
         AccountError::NoAccount => tr!("cloud-acct-err-no-account"),
-        AccountError::NeedsNotebookPassword => tr!("cloud-acct-err-notebook-password"),
+        AccountError::NeedsNotebookPassword | AccountError::OpensAnotherWay => tr!("cloud-acct-err-notebook-password"),
         AccountError::ConfirmPassword => tr!("cloud-acct-err-confirm"),
         AccountError::CannotTakeNotebook => tr!("cloud-acct-err-cannot-take"),
         AccountError::PasskeyCancelled => tr!("cloud-acct-err-passkey-cancelled"),

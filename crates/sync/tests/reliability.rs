@@ -171,6 +171,10 @@ impl Transport for Flaky {
         Ok(())
     }
 
+    async fn purge(&self, nb: Uuid, p: folio_cloud_proto::api::SignedPurge) -> anyhow::Result<()> {
+        self.inner.purge(nb, p).await
+    }
+
     async fn put_used(&self, nb: Uuid, used: folio_cloud_proto::api::UsedBlobs) -> anyhow::Result<folio_cloud_proto::api::UsedReply> {
         self.inner.put_used(nb, used).await
     }

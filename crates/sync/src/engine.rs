@@ -53,7 +53,7 @@ use folio_cloud_proto::seal::{self, Counters};
 use std::collections::{HashMap, HashSet};
 
 use folio_cloud_proto::account::{AccountKey, DeviceList};
-use folio_cloud_proto::api::{CreateNotebook, LinkRequest, MemberKeys, PutRoster, RosterBundle, UsedBlobs, UsedReply};
+use folio_cloud_proto::api::{CreateNotebook, LinkRequest, MAX_PURGE, MemberKeys, PURGE_CTX, Purge, PutRoster, RosterBundle, SignedPurge, UsedBlobs, UsedReply};
 use folio_cloud_proto::crypto::X25519Pair;
 use folio_cloud_proto::keys;
 use folio_cloud_proto::roster::{self, OwnerPin, Recipient, Roster};
@@ -86,6 +86,10 @@ pub(crate) const KV_BUNDLE: &str = "local.sync.bundle";
 pub(crate) const KV_ENVELOPES: &str = "local.sync.envelopes";
 /// `1`: the notebook has its own password; `0`: it does not (so a notebook opens with no connection).
 pub(crate) const KV_OWN_PASSWORD: &str = "local.sync.own_password";
+
+/// Everything the notebook has on the server goes up again under the current key, and what was there is deleted
+/// ([`crate::Account::set_own_password`]): [`Reseal`].
+pub(crate) const KV_RESEAL: &str = "local.sync.reseal";
 
 /// Largest content opened from a batch, a snapshot or an attachment.
 const MAX_BATCH_PLAIN: usize = 256 * 1024 * 1024;
@@ -243,6 +247,8 @@ pub enum SyncProblem {
     Deleted,
     /// This account is no longer a member of the notebook.
     Removed,
+    /// [`AccountError::OpensAnotherWay`]: attach it again.
+    OpensAnotherWay,
     /// The server no longer accepts this device: sign in again. Not tried again.
     SessionEnded,
     /// The server's administrator suspended the account. It is tried again every so often.
@@ -267,6 +273,7 @@ impl SyncProblem {
         match e {
             AccountError::AppTooOld => SyncProblem::AppTooOld,
             AccountError::ServerTooOld => SyncProblem::ServerTooOld,
+            AccountError::OpensAnotherWay => SyncProblem::OpensAnotherWay,
             _ => SyncProblem::Other,
         }
     }
@@ -669,6 +676,10 @@ impl<T: Transport> Transport for Gate<T> {
         self.run(self.t.put_blob(notebook, blob, sealed)).await
     }
 
+    async fn purge(&self, notebook: Uuid, purge: SignedPurge) -> Result<()> {
+        self.run(self.t.purge(notebook, purge)).await
+    }
+
     async fn put_used(&self, notebook: Uuid, used: UsedBlobs) -> Result<UsedReply> {
         self.run(self.t.put_used(notebook, used)).await
     }
@@ -879,6 +890,27 @@ enum Next {
     Later,
 }
 
+/// How far the new sealing of everything is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reseal {
+    /// To begin, once the epoch is this one.
+    Start(u32),
+    /// The text went up with this epoch's key; the attachments are on their way.
+    Files(u32),
+}
+
+impl Reseal {
+    fn parse(v: &str) -> Option<Reseal> {
+        let (k, e) = v.split_once(' ')?;
+        let e = e.parse().ok()?;
+        match k {
+            "start" => Some(Reseal::Start(e)),
+            "files" => Some(Reseal::Files(e)),
+            _ => None,
+        }
+    }
+}
+
 /// A checked and opened sealed object.
 pub(crate) enum Opened {
     /// One of this device's own batches (it already has the changes).
@@ -918,6 +950,8 @@ pub(crate) struct Nb {
     sweep: Option<Sweep>,
     /// Every attachment was looked over since the notebook was attached.
     swept: bool,
+    /// The last local change there was when the attachments to send were last looked for.
+    swept_seq: i64,
     /// What there is to send was looked at since the notebook was attached: before that it is not said to be up
     /// to date.
     looked: bool,
@@ -940,15 +974,16 @@ pub(crate) struct Nb {
     index_send_at: Option<Instant>,
     index_hold: Option<Instant>,
     dirty: bool,
+    reseal: Option<Reseal>,
 }
 
 impl Nb {
     /// Load the sync state kept in the store. `expect_id`: the store must belong to this notebook.
     pub(crate) async fn load(ns: NotebookSync, fresh: bool) -> Result<Nb> {
         let id = ns.notebook;
-        let (kv_nb, cursor, counters, conflicts) = blocking(&ns.store, |s| {
+        let (kv_nb, cursor, counters, conflicts, reseal) = blocking(&ns.store, |s| {
             let get = |k: &str| -> Result<Option<String>> { Ok(s.kv_get(k)?.and_then(|v| String::from_utf8(v).ok())) };
-            Ok((get(KV_NOTEBOOK)?, get(KV_CURSOR)?.and_then(|c| c.parse::<u64>().ok()).unwrap_or(0), get(KV_COUNTERS)?.unwrap_or_default(), s.crdt_conflicts()?.len()))
+            Ok((get(KV_NOTEBOOK)?, get(KV_CURSOR)?.and_then(|c| c.parse::<u64>().ok()).unwrap_or(0), get(KV_COUNTERS)?.unwrap_or_default(), s.crdt_conflicts()?.len(), get(KV_RESEAL)?.and_then(|v| Reseal::parse(&v))))
         })
         .await?;
         match kv_nb {
@@ -979,6 +1014,7 @@ impl Nb {
             blob_wait: Duration::ZERO,
             sweep: None,
             swept: false,
+            swept_seq: 0,
             looked: false,
             looked_at: None,
             holes: 0,
@@ -994,6 +1030,7 @@ impl Nb {
             index_send_at: None,
             index_hold: None,
             dirty: false,
+            reseal,
             joining: false,
         })
     }
@@ -1124,6 +1161,15 @@ impl Nb {
         }
         if r.member(&me).is_some_and(|m| m.identity.ed25519 != self.access.identity_ed25519) {
             return Err(untrusted("the roster lists this account with another identity key"));
+        }
+        let fits = |m: &roster::RosterMember| match self.access.kind {
+            Recipient::Identity => !r.own_password,
+            Recipient::Member => r.own_password && m.member_key == Some(self.access.recipient.public()),
+        };
+        if r.member(&me).is_some_and(|m| m.role_now(&r).is_some() && !fits(m)) {
+            // Its password was put, taken away or both on another device: what opens it is found out again.
+            blocking(&self.store, |s| s.kv_delete(KV_OWN_PASSWORD)).await?;
+            return Err(AccountError::OpensAnotherWay.into());
         }
         // Device lists, each signed by its account's identity, never older than one seen.
         let accounts: Vec<Uuid> = r.members.iter().map(|m| m.account).collect();
@@ -1365,22 +1411,88 @@ impl Nb {
         Ok(())
     }
 
+    async fn purge<T: Transport>(&self, ctx: &Ctx<'_, T>, upto: u64, blobs: Vec<String>) -> Result<()> {
+        let epoch = self.verified.as_ref().context("no verified roster")?.roster.epoch();
+        let mut upto = upto;
+        let mut chunks = blobs.chunks(MAX_PURGE);
+        loop {
+            let chunk = chunks.next();
+            if chunk.is_none() && upto == 0 {
+                return Ok(());
+            }
+            let body = wire::encode(&Purge { notebook: self.id, epoch, upto: std::mem::take(&mut upto), blobs: chunk.unwrap_or_default().to_vec() });
+            let sig = ctx.device.signer().sign(&[PURGE_CTX, &body].concat()).to_vec();
+            ctx.t.purge(self.id, SignedPurge { body, sig }).await?;
+        }
+    }
+
+    /// The next step of the new sealing of everything ([`KV_RESEAL`]), with nothing waiting to be sent. Nothing is
+    /// deleted before what takes its place is there, but for what this device can make again at once: cut
+    /// short, it goes on or starts over.
+    async fn reseal_step<T: Transport>(&mut self, ctx: &Ctx<'_, T>, step: Reseal) -> Result<()> {
+        let epoch = self.verified.as_ref().context("no verified roster")?.roster.epoch();
+        match step {
+            Reseal::Start(e) if epoch < e => return Ok(()),
+            Reseal::Files(e) if e == epoch => {
+                if self.swept && self.sweep.is_none() && self.blob_trouble.is_none() && self.fetch.is_none() && !self.want_blobs {
+                    blocking(&self.store, |s| s.kv_delete(KV_RESEAL)).await?;
+                    self.reseal = None;
+                    folio_log::info("sync: everything sealed again", &[("notebook", folio_log::text(self.id.to_string())), ("epoch", (epoch as i64).into())]);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        self.upload_snapshot(ctx).await?;
+        // The pictures of the conversations keep their id whatever the key: they go before they are sent again.
+        let (own, index) = blocking(&self.store, move |s| {
+            let mut own = Vec::new();
+            for (h, id) in s.sync_own_pictures()? {
+                if s.attachment_info(&h)?.is_some() {
+                    own.push(id);
+                }
+            }
+            let index = s.sync_index_used()?;
+            for h in attachments(s)? {
+                s.kv_delete(&format!("{KV_BLOB_UP}{h}"))?;
+            }
+            s.sync_index_gone(&index)?;
+            Ok((own, index))
+        })
+        .await?;
+        let old = |sha: &[u8; 32]| self.earlier_ids(epoch, sha);
+        let ids: Vec<String> = own.into_iter().chain(index.iter().flat_map(|p| old(&p.digest))).collect();
+        self.purge(ctx, self.cursor, ids).await?;
+        blocking(&self.store, move |s| s.kv_set(KV_RESEAL, format!("files {epoch}").as_bytes())).await?;
+        self.reseal = Some(Reseal::Files(epoch));
+        (self.sweep, self.swept) = (None, false);
+        (self.blob_trouble, self.blob_retry) = (None, None);
+        Ok(())
+    }
+
+    /// The ids something had under the keys of the epochs before `epoch`.
+    fn earlier_ids(&self, epoch: u32, sha: &[u8; 32]) -> Vec<String> {
+        self.keyring.range(..epoch).map(|(_, k)| k.blob_id(sha)).collect()
+    }
+
     /// Upload the attachments the notebook points at that the server does not have from here, for a while
     /// ([`BLOB_TURN`]); the next call goes on. One that cannot go up now (refused, unreadable here) does not
     /// stop the others, nor the text: it is sent again later. `Err`: the connection.
     async fn upload_attachments<T: Transport>(&mut self, ctx: &Ctx<'_, T>) -> Result<()> {
         if self.sweep.is_none() {
-            let todo: VecDeque<String> = blocking(&self.store, |s| {
+            let (todo, seq) = blocking(&self.store, |s| {
+                let seq = s.sync_outbox_pending()?.max_seq;
                 let mut v = VecDeque::new();
                 for h in attachments(s)? {
                     if s.attachment_info(h.trim_start_matches(OWN))?.is_some() && s.kv_get(&format!("{KV_BLOB_UP}{h}"))?.is_none() {
                         v.push_back(h);
                     }
                 }
-                Ok(v)
+                Ok((v, seq))
             })
             .await?;
             self.sweep = Some(Sweep { todo, ..Default::default() });
+            self.swept_seq = seq;
         }
         let started = Instant::now();
         while let Some(h) = self.sweep.as_ref().and_then(|s| s.todo.front().cloned()) {
@@ -1471,6 +1583,9 @@ impl Nb {
         let sealed = self.seal_attachment(ctx, keys, h2, id, own, parts).await?;
         let n = sealed.len();
         ctx.t.put_blob(self.id, &blob, sealed).await?;
+        if let (Some(Reseal::Files(e)), false) = (self.reseal, own) {
+            self.purge(ctx, 0, self.earlier_ids(e, &sha)).await?;
+        }
         let key = format!("{KV_BLOB_UP}{h}");
         let parts_key = format!("{KV_BLOB_PARTS}{h}");
         blocking(&self.store, move |s| {
@@ -1822,8 +1937,7 @@ impl Nb {
             let content = content.to_vec();
             let n = content.len();
             blocking(&self.store, move |s| s.sync_put_attachment(&content, name.as_deref(), mime.as_deref())).await?;
-            let key = format!("{KV_BLOB_UP}{h}");
-            blocking(&self.store, move |s| s.kv_set(&key, b"1")).await?;
+            self.is_there(&h).await?;
             folio_log::debug("sync: attachment downloaded", &[("bytes", n.into())]);
             *untold += 1;
             if told.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
@@ -1840,6 +1954,19 @@ impl Nb {
             self.want_again = None;
         }
         Ok(())
+    }
+
+    /// This attachment came from the server: it is not sent, unless everything is being sealed again.
+    async fn is_there(&mut self, h: &str) -> Result<()> {
+        if self.reseal.is_some() {
+            self.swept = false;
+            if let Some(s) = &mut self.sweep {
+                s.again = true;
+            }
+            return Ok(());
+        }
+        let key = format!("{KV_BLOB_UP}{h}");
+        blocking(&self.store, move |s| s.kv_set(&key, b"1")).await
     }
 
     /// Not there yet, and maybe never: ask for them less and less often, until something new arrives.
@@ -1878,8 +2005,7 @@ impl Nb {
             folio_log::warn("sync: attachment content does not match its hash", &[]);
             return Ok(Next::Done(false));
         }
-        let key = format!("{KV_BLOB_UP}{h}");
-        blocking(&self.store, move |s| s.kv_set(&key, b"1")).await?;
+        self.is_there(h).await?;
         folio_log::debug("sync: attachment downloaded", &[("bytes", big.parts.size.into())]);
         Ok(Next::Done(true))
     }
@@ -1950,6 +2076,9 @@ impl Nb {
         self.pending = p.entries;
         if p.entries == 0 {
             self.went_well(Step::Push);
+            if let (Some(step), true) = (self.reseal, self.caught_up) {
+                return self.reseal_step(ctx, step).await;
+            }
             if self.caught_up && self.sweep.is_none() && self.swept {
                 self.tell_used(ctx).await?;
             }
@@ -1976,6 +2105,9 @@ impl Nb {
         }
         if let Some(s) = &mut self.sweep {
             s.again = true;
+        } else if b.upto_seq > self.swept_seq {
+            // Written while the others were being sent: its attachments are still to be looked for.
+            self.swept = false;
         }
         ctx.send(tx, ClientMsg::Push { notebook: self.id, batch: sealed.clone() }).await?;
         folio_log::debug("sync: batch pushed", &[("entries", b.entries.into()), ("bytes", sealed.len().into()), ("counter", (counter as i64).into()), ("part", b.part.is_some().into())]);
@@ -2003,7 +2135,7 @@ impl Nb {
 
     /// Nothing of it is under way.
     fn at_rest(&self) -> bool {
-        self.looked && !self.dirty && self.pending == 0 && self.in_flight.is_none() && self.sweep.is_none() && self.fetch.is_none() && self.index_hold.is_none()
+        self.looked && !self.dirty && self.pending == 0 && self.in_flight.is_none() && self.sweep.is_none() && self.fetch.is_none() && self.index_hold.is_none() && self.reseal.is_none()
     }
 
     fn push_failed<T>(&mut self, ctx: &Ctx<'_, T>, e: anyhow::Error) {

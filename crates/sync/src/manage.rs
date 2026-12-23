@@ -8,18 +8,18 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::account::{self as acct, Purpose, SlotKind};
-use folio_cloud_proto::api::{AccountSpace, Devices, JoinSize, MemberChallenge, MemberProof, Notebooks, OpaqueScope, PutAccountSlots, PutName, Slot};
-use folio_cloud_proto::crypto::X25519Pair;
+use folio_cloud_proto::api::{AccountSpace, EnvelopePut, Devices, JoinSize, MemberChallenge, MemberProof, Notebooks, OpaqueScope, PutAccountSlots, PutName, PutSlots, RekeyNotebook, Slot};
 use folio_cloud_proto::recovery::RecoveryKey;
-use folio_cloud_proto::roster;
+use folio_cloud_proto::roster::{self, NotebookKey, Recipient};
 use folio_cloud_proto::wire::{self, Reject, Role, Status};
 use folio_cloud_proto::{Uuid, names, opaque};
 use folio_store::{Store, StoreOptions};
+use zeroize::Zeroizing;
 
-use crate::account::{Account, AccountError, Unlock, linked_notebook, needs_password, opaque_register};
-use crate::engine::blocking;
+use crate::account::{Account, AccountError, Unlock, cloud_notebook, linked_notebook, needs_password, opaque_register, remember_kind};
+use crate::engine::{KV_BUNDLE, KV_ENVELOPES, KV_RESEAL, blocking};
 use crate::secrets;
-use crate::transport::{Rejected, Unreachable};
+use crate::transport::{Rejected, Transport as _, Unreachable, http_status};
 
 /// What a server says about itself before signing in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,14 +213,121 @@ impl Account {
     /// proves the right to; nothing is asked. [`AccountError::NeedsNotebookPassword`]: this device never
     /// opened the notebook.
     pub async fn set_notebook_password(&self, notebook: Uuid, password: &[u8]) -> Result<()> {
-        let key = self.kept_member_key(notebook)?.ok_or(AccountError::NeedsNotebookPassword)?;
-        let pair = X25519Pair::from_secret(&key).map_err(|e| anyhow!("member key: {e}"))?;
-        let c: MemberChallenge = self.t.cbor::<(), _>("POST", &format!("/notebooks/{notebook}/prove"), None, true).await?;
-        let value = roster::open_member_challenge(&c.sealed, &pair, notebook, self.account).map_err(|e| anyhow!("the server's challenge: {e}"))?;
-        self.t.cbor::<_, ()>("POST", &format!("/notebooks/{notebook}/prove/finish"), Some(&MemberProof { challenge: c.challenge, value }), true).await?;
+        let key = self.prove_member_key(notebook).await?;
         let owner = opaque::owner_notebook(notebook, self.account);
         opaque_register(&self.t, OpaqueScope::Notebook(notebook), &owner, password, Some((Purpose::MemberKey, &*key))).await?;
         folio_log::info("sync: notebook password replaced", &[("notebook", folio_log::text(notebook.to_string()))]);
         Ok(())
+    }
+
+    /// `key` opens the notebook in the cloud from now on, and the recovery key it had does not. As
+    /// [`Account::set_notebook_password`], nothing is asked.
+    pub async fn set_notebook_recovery(&self, notebook: Uuid, key: &RecoveryKey) -> Result<()> {
+        let mk = self.prove_member_key(notebook).await?;
+        let s = Slot { kind: SlotKind::Recovery, wrapped: acct::seal_recovery_slot(key, Purpose::MemberKey, &opaque::owner_notebook(notebook, self.account), &mk) };
+        self.t.cbor::<_, ()>("PUT", &format!("/notebooks/{notebook}/slots"), Some(&PutSlots { slots: vec![s] }), true).await?;
+        folio_log::info("sync: notebook recovery key replaced", &[("notebook", folio_log::text(notebook.to_string()))]);
+        Ok(())
+    }
+
+    /// Show the server that this device holds the member key of `notebook`, and return it.
+    async fn prove_member_key(&self, notebook: Uuid) -> Result<Zeroizing<[u8; 32]>> {
+        let access = self.access(notebook, None).await?;
+        if access.kind != Recipient::Member {
+            return Err(AccountError::OpensAnotherWay.into());
+        }
+        let c: MemberChallenge = self.t.cbor::<(), _>("POST", &format!("/notebooks/{notebook}/prove"), None, true).await?;
+        let value = roster::open_member_challenge(&c.sealed, &access.recipient, notebook, self.account).map_err(|e| anyhow!("the server's challenge: {e}"))?;
+        self.t.cbor::<_, ()>("POST", &format!("/notebooks/{notebook}/prove/finish"), Some(&MemberProof { challenge: c.challenge, value }), true).await?;
+        Ok(Zeroizing::new(*access.recipient.secret()))
+    }
+
+    /// The notebook of `store`, which this account owns alone, has `password` in the cloud from now on (or a new
+    /// one, if it had another), and `recovery` opens it too; `None`: it has none, and the account opens it. The
+    /// notebook's keys change, and those of its history are sealed again: what is there stays readable, only the
+    /// new way. `reseal`: whoever attaches `store` next also uploads everything again under the new key and
+    /// deletes what was there. No engine may have the store. Calling it again finishes one that was cut short.
+    pub async fn set_own_password(&self, store: &Arc<Mutex<Store>>, password: Option<&[u8]>, recovery: Option<&RecoveryKey>, reseal: bool) -> Result<()> {
+        let id = cloud_notebook(store).await?.context("this notebook was never published or joined")?;
+        let (r, _) = self.verified_roster(id, Some(store)).await?;
+        if r.own_password == password.is_some() {
+            if let Some(pw) = password {
+                self.set_notebook_password(id, pw).await?;
+                if let Some(k) = recovery {
+                    self.set_notebook_recovery(id, k).await?;
+                }
+            }
+            return self.rekeyed(id, store).await;
+        }
+        if r.current_members().count() != 1 {
+            bail!("a notebook with other members keeps opening as it does");
+        }
+        let owner = opaque::owner_notebook(id, self.account);
+        let mut slots = Vec::new();
+        let mut member = None;
+        let (to, public) = match password {
+            Some(pw) => {
+                let ek = opaque_register(&self.t, OpaqueScope::Notebook(id), &owner, pw, None).await?;
+                let mk = roster::member_key_generate();
+                slots.push(Slot { kind: SlotKind::Opaque, wrapped: acct::seal_opaque_slot(&ek, Purpose::MemberKey, &owner, mk.secret()) });
+                slots.extend(recovery.map(|k| Slot { kind: SlotKind::Recovery, wrapped: acct::seal_recovery_slot(k, Purpose::MemberKey, &owner, mk.secret()) }));
+                let public = mk.public();
+                member = Some(mk);
+                (Recipient::Member, public)
+            }
+            None => {
+                self.prove_member_key(id).await?;
+                (Recipient::Identity, self.identity.x25519.public())
+            }
+        };
+        for attempt in 0..5 {
+            let (r, head) = self.verified_roster(id, Some(store)).await?;
+            let mut keys = self.epoch_keys(id, &r).await?;
+            let nk = NotebookKey::generate();
+            let mut next = r.next();
+            next.own_password = password.is_some();
+            for m in &mut next.members {
+                m.member_key = (m.account == self.account && password.is_some()).then_some(public);
+            }
+            next.rotate(&nk, head + 1, &[]);
+            let epoch = next.epoch();
+            keys.push((epoch, nk));
+            let mut envelopes = Vec::new();
+            for (e, nk) in &keys {
+                let sealed = roster::seal_envelope(nk, id, *e, self.account, to, &public).map_err(|e| anyhow!("{e}"))?;
+                envelopes.push(EnvelopePut { account: self.account, epoch: *e, sealed });
+            }
+            if reseal {
+                let v = format!("start {epoch}");
+                blocking(store, move |s| s.kv_set(KV_RESEAL, v.as_bytes())).await?;
+            }
+            if let Some(mk) = &member {
+                // Before the server has it: the answer may be lost.
+                self.place.put(&secrets::member_key(self.account, id), mk.secret())?;
+            }
+            let req = RekeyNotebook { roster: next.sign(self.account, &self.identity.ed25519), envelopes, slots: slots.clone() };
+            match self.t.cbor::<_, ()>("POST", &format!("/notebooks/{id}/rekey"), Some(&req), true).await {
+                Ok(()) => {
+                    folio_log::info("sync: notebook opens another way", &[("notebook", folio_log::text(id.to_string())), ("own_password", password.is_some().into()), ("epoch", (epoch as i64).into()), ("reseal", reseal.into())]);
+                    return self.rekeyed(id, store).await;
+                }
+                Err(e) if http_status(&e) == Some(409) && attempt < 4 => tokio::time::sleep(Duration::from_millis(50 << attempt)).await,
+                Err(e) => return Err(e),
+            }
+        }
+        unreachable!("the loop returns")
+    }
+
+    /// Keep in the store what opens the notebook now, also without a connection.
+    async fn rekeyed(&self, id: Uuid, store: &Arc<Mutex<Store>>) -> Result<()> {
+        let access = self.access(id, None).await?;
+        let (bundle, keys) = (self.t.roster(id).await?, self.t.member_keys(id).await?);
+        let (bundle, keys) = (wire::encode(&bundle), wire::encode(&keys));
+        blocking(store, move |s| {
+            s.kv_set(KV_BUNDLE, &bundle)?;
+            s.kv_set(KV_ENVELOPES, &keys)
+        })
+        .await?;
+        remember_kind(store, access.kind).await
     }
 }

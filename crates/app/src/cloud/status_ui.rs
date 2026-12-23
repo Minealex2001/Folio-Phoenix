@@ -72,6 +72,8 @@ fn notebook_state(s: &SyncStatus, id: Uuid) -> Option<OpenState> {
     let full = |p: Option<&SyncProblem>| matches!(p, Some(SyncProblem::NoSpace { .. }));
     Some(if n.error.is_some() && full(n.problem.as_ref()) {
         OpenState::Full
+    } else if n.problem == Some(SyncProblem::OpensAnotherWay) {
+        OpenState::Working(0)
     } else if n.error.is_some() {
         OpenState::Failed(problem_text(n.problem.as_ref()))
     } else if n.conflicts > 0 {
@@ -209,6 +211,8 @@ struct StatusPopover {
     presence: Presence,
     focus: FocusHandle,
     focus_request: bool,
+    /// What had the keyboard: it gets it back.
+    before: Option<FocusHandle>,
     others: Load<Vec<(Uuid, NotebookInfo)>>,
     _load: Option<Task<()>>,
     task: Option<Task<()>>,
@@ -237,7 +241,7 @@ impl StatusPopover {
         let mut presence = Presence::new(false);
         let hold = tokens(cx).motion_base;
         presence.set(true, hold, cx);
-        Self { app, cloud, left, presence, focus: cx.focus_handle(), focus_request: true, others: Load::Waiting, _load: Some(load), task: None, _sub: sub }
+        Self { app, cloud, left, presence, focus: cx.focus_handle(), focus_request: true, before: None, others: Load::Waiting, _load: Some(load), task: None, _sub: sub }
     }
 
     fn toggle(&mut self, cx: &mut Context<Self>) {
@@ -347,6 +351,9 @@ impl StatusPopover {
             rows = rows.child(div().flex_none().child(self.notebook_row(n.name.clone().into(), line, st.and_then(|o| o.color(t)), t)));
         }
         p = p.child(rows);
+        if let Some(l) = self.cloud.read(cx).password_line() {
+            p = p.child(div().flex().items_start().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).child(div().flex_none().pt(t.space_0_5).child(Icon::new(IconName::KeyRound).size(t.icon_xs).color(t.text_faint))).child(div().flex_1().min_w_0().child(l)));
+        }
         if !conflicts.is_empty() {
             p = p
                 .child(Divider::horizontal())
@@ -378,9 +385,16 @@ impl Render for StatusPopover {
         let t = tokens(cx).clone();
         let Some(s) = open_state(self.cloud.read(cx)) else { return div().into_any_element() };
         if std::mem::take(&mut self.focus_request) {
+            self.before = window.focused(cx);
             window.focus(&self.focus, cx);
         }
         let open = self.presence.is_open();
+        if !open
+            && self.focus.is_focused(window)
+            && let Some(f) = self.before.take()
+        {
+            window.focus(&f, cx);
+        }
         let card = div()
             .occlude()
             .track_focus(&self.focus)

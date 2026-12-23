@@ -324,6 +324,26 @@ servidor da por demostrada la sesión del nuevo.
   `folio-cloud/member-proof/v1`, AAD = libreta ‖ cuenta); devolverlo abierto autoriza 10 minutos a sustituir el registro y la ranura
   de esa libreta. La MK, los sobres y la clave de recuperación de la libreta no cambian.
 
+### Poner o quitar la contraseña (C3e)
+
+- `Account::set_own_password` → `POST /notebooks/{id}/rekey` (protocolo 1.9), en una sola transacción del servidor: el roster firmado
+  siguiente, con una época y una NK nuevas, y los sobres de **todas** las épocas para el destinatario nuevo (la MK al ponerla, la
+  identidad al quitarla). Sustituye los sobres y ranuras anteriores; al quitarla se borra también el registro OPAQUE. O está todo
+  o no ha cambiado nada, y repetirlo es inocuo.
+- El servidor lo acepta solo del propietario, con un único miembro, con la versión y la época siguientes, un sobre por época y, al
+  poner contraseña, con el registro OPAQUE recién hecho en esa sesión.
+- La MK nueva se guarda en el llavero justo antes de pedirlo: si se pierde la respuesta, la libreta se sigue abriendo.
+- **Volver a cifrar lo que ya está en la nube** (opcional): sin ello, quien guardara la AK y los sobres viejos podría abrir lo de
+  antes. El motor sube una instantánea con la NK nueva y `POST /notebooks/{id}/purge` borra los lotes que cubre; luego cada adjunto
+  se sube con su id nuevo y se borra el viejo. Va en segundo plano y sigue donde iba (`local.sync.reseal`, dentro de la libreta).
+- La purga la firma la clave del dispositivo (contexto `PURGE_CTX`, cuerpo = libreta, época, hasta qué lote y qué adjuntos). Solo el
+  propietario, en la época actual, y nunca lotes que no cubra una instantánea de esa época.
+- Los demás equipos ven en el roster firmado que el tipo de acceso cambió (`OpensAnotherWay`), olvidan la MK que tuvieran y vuelven a
+  pedir el acceso.
+- **Límite:** un adjunto que el equipo que vuelve a cifrar no tiene (sin bajar, o el audio de una reunión no pedido) sigue en la nube
+  con la clave vieja, que ya no está en ningún sobre para la AK. Los que nadie usa se van a los 30 días.
+- La contraseña nunca se escribe en el disco. Lo que se apunta junto a la libreta es solo qué falta por hacer.
+
 ## Nombres de las libretas (C3c)
 
 Cada cuenta pone el suyo a cada libreta; los demás miembros no lo ven. Clave = HKDF-SHA256(AK, sal `folio-cloud/account-key/v1`, info

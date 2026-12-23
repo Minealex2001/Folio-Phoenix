@@ -88,6 +88,7 @@ impl FolioApp {
             CloudEvent::LinkRequested(r) => self.cloud_link_requested(r.clone(), cx),
             CloudEvent::LinkEnded(link) => self.cloud_link_ended(*link, cx),
             CloudEvent::PasskeysChanged => {}
+            CloudEvent::PasswordNotChanged => self.toast_error(folio_i18n::tr!("cloud-set-password-not-changed"), cx),
         }
     }
 

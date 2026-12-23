@@ -95,7 +95,7 @@ pub(super) fn problem_text(p: Option<&SyncProblem>) -> String {
         Some(SyncProblem::AppTooOld) => tr!("cloud-set-err-app-old"),
         Some(SyncProblem::ServerTooOld) => tr!("cloud-set-err-server-old"),
         Some(SyncProblem::SessionEnded) => tr!("cloud-set-ended"),
-        Some(SyncProblem::Other) | None => tr!("cloud-set-err-sync"),
+        Some(SyncProblem::Other | SyncProblem::OpensAnotherWay) | None => tr!("cloud-set-err-sync"),
     }
 }
 

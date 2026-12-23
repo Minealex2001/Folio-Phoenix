@@ -156,6 +156,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/notebooks/{id}/prove", post(acct::prove_start))
         .route("/notebooks/{id}/prove/finish", post(acct::prove_finish))
         .route("/notebooks/{id}/roster", get(acct::get_roster).put(acct::put_roster))
+        .route("/notebooks/{id}/rekey", post(acct::rekey))
+        .route("/notebooks/{id}/purge", post(acct::purge))
         .route("/notebooks/{id}/keys", get(acct::member_keys))
         .route("/notebooks/{id}/slots", put(acct::put_member_slots))
         .route("/notebooks/{id}/batches", get(batches))
@@ -264,6 +266,8 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/notebooks/{id}/prove/finish", Proven),
         ("GET", "/notebooks/{id}/roster", Proven),
         ("PUT", "/notebooks/{id}/roster", Proven),
+        ("POST", "/notebooks/{id}/rekey", Proven),
+        ("POST", "/notebooks/{id}/purge", Proven),
         ("GET", "/notebooks/{id}/keys", Proven),
         ("PUT", "/notebooks/{id}/slots", Proven),
         ("GET", "/notebooks/{id}/batches", Proven),

@@ -27,7 +27,7 @@ use axum::response::IntoResponse;
 use folio_cloud_proto::account::{DeviceList, SlotKind};
 use folio_cloud_proto::api::{
     AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, DevCode, DeviceRevoked, Devices, EmailStart, EmailVerify, MemberChallenge, MemberKeys, MemberProof, Notebooks, PutName, OpaqueFinish, OpaqueReply, OpaqueScope,
-    OpaqueStart, PutAccountSlots, PutDeviceList, PutRoster, PutSlots, RecoveryProof, RosterBundle, SessionInfo, SignedDevices, Slot, UsedBlobs, UsedReply,
+    OpaqueStart, PutAccountSlots, PutDeviceList, PutRoster, PutSlots, RecoveryProof, RosterBundle, SessionInfo, SignedDevices, Slot, UsedBlobs, UsedReply, Purge, RekeyNotebook, SignedPurge,
 };
 use folio_cloud_proto::crypto::{WRAP_OVERHEAD, ct_eq, hex};
 use folio_cloud_proto::opaque;
@@ -332,7 +332,9 @@ fn may_replace(app: &App, db: &crate::db::Db, who: &Authed, scope: OpaqueScope, 
         let may = has_reauth(app, &who.token_hash, owner) || has_reauth(app, &who.token_hash, &reset_owner(who.account));
         return Ok(if may { Ok(()) } else { Err(needs_reauth()) });
     }
-    if db.opaque_record(owner)?.is_some() && !has_reauth(app, &who.token_hash, owner) {
+    // A record of a notebook that has no password is what a change that did not finish left behind.
+    let unused = matches!(scope, OpaqueScope::Notebook(nb) if db.notebook(nb)?.is_some() && !db.own_password(nb)?);
+    if db.opaque_record(owner)?.is_some() && !unused && !has_reauth(app, &who.token_hash, owner) {
         return Ok(Err(needs_reauth()));
     }
     Ok(Ok(()))
@@ -910,6 +912,100 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
     if epoch_changed {
         app.hub.forward(id, 0, Fwd::KeysChanged { notebook: id, epoch });
     }
+    Ok(StatusCode::OK.into_response())
+}
+
+/// Give the notebook a password of its own, or take it away ([`RekeyNotebook`]). Either way the session proved the
+/// password: it just registered the new one, or it holds the member key that goes away.
+pub async fn rekey(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: RekeyNotebook = body(&b)?;
+    check_slots(&req.slots, false)?;
+    let acc = who.account;
+    let password = opaque::owner_notebook(id, acc);
+    let proven = has_reauth(&app, &who.token_hash, &password);
+    let (own, epoch) = app
+        .db(move |db| {
+            let bad = |m: &str| Ok(Err(plain(StatusCode::BAD_REQUEST, m)));
+            let Some(owner) = db.owner_of(id)? else { return Ok(Err(HttpErr::from(Reject::UnknownNotebook))) };
+            if owner != acc {
+                return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner changes how the notebook opens")));
+            }
+            let (Some(identity), Some((_, version, _)), Some(nb)) = (db.identity_of(acc)?, db.roster(id)?, db.notebook(id)?) else {
+                return Ok(Err(HttpErr::from(Reject::UnknownNotebook)));
+            };
+            let pin = OwnerPin { account: acc, ed25519: identity.ed25519, version, handed_by: None };
+            let r = match Roster::verify(&req.roster, id, Some(&pin), &[]) {
+                Ok((r, _)) => r,
+                Err(e) => return bad(&format!("roster: {e}")),
+            };
+            if r.version != version + 1 || r.epoch() != nb.epoch + 1 {
+                return Ok(Err(plain(StatusCode::CONFLICT, "the notebook moved on: fetch it and try again")));
+            }
+            if r.own_password == db.own_password(id)? {
+                return bad("the notebook opens like that already");
+            }
+            if r.owner != acc || r.current_members().any(|m| m.account != acc) || db.member_count(id)? != 1 {
+                return bad("only a notebook with no other members");
+            }
+            if r.own_password != req.slots.iter().any(|s| s.kind == SlotKind::Opaque) || (!r.own_password && !req.slots.is_empty()) {
+                return bad("a notebook with its own password carries the member key's slots (and only it)");
+            }
+            if !proven || (r.own_password && db.opaque_record(&password)?.is_none()) {
+                return Ok(Err(needs_reauth()));
+            }
+            let mut epochs: Vec<u32> = req.envelopes.iter().map(|e| e.epoch).collect();
+            epochs.sort_unstable();
+            if req.envelopes.iter().any(|e| e.account != acc || e.sealed.len() != ENVELOPE_LEN) || !epochs.iter().copied().eq(1..=r.epoch()) {
+                return bad("one envelope for the owner and each epoch");
+            }
+            let env: Vec<_> = req.envelopes.into_iter().map(|e| (e.account, e.epoch, e.sealed)).collect();
+            if !db.rekey(id, &r, &req.roster, &env, &req.slots, &password)? {
+                return Ok(Err(plain(StatusCode::CONFLICT, "the notebook moved on: fetch it and try again")));
+            }
+            Ok(Ok((r.own_password, r.epoch())))
+        })
+        .await??;
+    folio_log::info("cloud: notebook opens another way", &[("notebook", folio_log::text(id.to_string())), ("own_password", own.into()), ("epoch", (epoch as i64).into())]);
+    app.hub.forward(id, 0, Fwd::KeysChanged { notebook: id, epoch });
+    Ok(StatusCode::OK.into_response())
+}
+
+/// Delete what is on the server again under the current keys ([`Purge`]).
+pub async fn purge(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let req: SignedPurge = body(&b)?;
+    let bad = |m: &str| plain(StatusCode::BAD_REQUEST, m);
+    folio_cloud_proto::crypto::verify(&who.device_key, folio_cloud_proto::api::PURGE_CTX, &req.body, &req.sig).map_err(|_| HttpErr::from(Reject::BadSignature))?;
+    let p: Purge = wire::decode(&req.body).map_err(|_| bad("bad request"))?;
+    if p.notebook != id || p.blobs.len() > folio_cloud_proto::api::MAX_PURGE || !p.blobs.iter().all(|i| folio_cloud_proto::keys::is_blob_id(i)) {
+        return Err(bad("bad request"));
+    }
+    let blobs = app.blobs.clone();
+    let (batches, files) = app
+        .db(move |db| {
+            if db.owner_of(id)? != Some(who.account) {
+                return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner deletes what a notebook held")));
+            }
+            let nb = db.notebook(id)?.unwrap_or_default();
+            if nb.epoch != p.epoch {
+                return Ok(Err(HttpErr::from(Reject::WrongEpoch { expected: nb.epoch })));
+            }
+            if p.upto > 0 && db.snapshot(id, wire::WHOLE_NOTEBOOK)?.is_none_or(|(upto, ..)| upto < p.upto) {
+                return Ok(Err(plain(StatusCode::CONFLICT, "no snapshot covers those batches")));
+            }
+            let batches = if p.upto > 0 { db.compact(id, p.upto, i64::MAX)?.0 } else { 0 };
+            let gone = db.delete_blobs(id, &p.blobs)?;
+            for g in &gone {
+                // One that cannot be deleted now goes with the notebook.
+                if let Err(e) = blobs.delete(&format!("blob/{id}/{g}")) {
+                    folio_log::error("cloud: deleting an attachment failed", &[("notebook", folio_log::text(id.to_string())), ("error", folio_log::err(&e))]);
+                }
+            }
+            Ok(Ok((batches, gone.len())))
+        })
+        .await??;
+    folio_log::info("cloud: earlier contents deleted", &[("notebook", folio_log::text(id.to_string())), ("batches", batches.into()), ("files", files.into())]);
     Ok(StatusCode::OK.into_response())
 }
 

@@ -28,6 +28,7 @@ pub mod live;
 pub mod notebooks;
 pub mod notebooks_dialog;
 mod others;
+pub mod password;
 pub mod settings_ui;
 pub mod status_ui;
 pub mod sync_dialog;
@@ -203,6 +204,8 @@ pub enum CloudEvent {
     LinkRequested(LinkRequest),
     LinkEnded(Uuid),
     PasskeysChanged,
+    /// The cloud did not take the password put, changed or taken away on this computer.
+    PasswordNotChanged,
 }
 
 pub struct Cloud {
@@ -227,6 +230,9 @@ pub struct Cloud {
     others: others::Others,
     /// The locked ones.
     boxes: boxes::Boxes,
+    /// What the cloud needs for the password of the open notebook, while it waits (`password.rs`).
+    typed: Option<Arc<password::Typed>>,
+    password_waits: bool,
     /// Bumped whenever the open notebook changes: what an earlier one says later is ignored.
     generation: u64,
     _watch: Option<Task<()>>,
@@ -273,6 +279,8 @@ impl Held {
 enum Told {
     /// The notebook is this one of the cloud's; its keys are being opened.
     Linked(Uuid),
+    /// What waited for the notebook's password ([`password::settle`]).
+    Password(password::Settled),
     /// The engine has it.
     Attached,
     Failed(anyhow::Error),
@@ -337,17 +345,23 @@ fn opener(db: PathBuf, given_up: Arc<AtomicBool>) -> impl FnOnce() -> Result<Opt
 }
 
 /// [`hold`] a notebook in the background.
-fn start_hold(rt: &tokio::runtime::Runtime, account: Arc<Account>, engine: Arc<Engine>, db: PathBuf, tell: tokio::sync::mpsc::UnboundedSender<Told>) -> Held {
+fn start_hold(rt: &tokio::runtime::Runtime, account: Arc<Account>, engine: Arc<Engine>, db: PathBuf, typed: Option<Arc<password::Typed>>, tell: tokio::sync::mpsc::UnboundedSender<Told>) -> Held {
     let (closed, done) = std::sync::mpsc::channel::<()>();
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let given_up = Arc::new(AtomicBool::new(false));
     let dir = db.parent().map(Path::to_path_buf);
-    let open = opener(db, given_up.clone());
+    let open = opener(db.clone(), given_up.clone());
     let ticket = engine.ticket();
     rt.spawn(async move {
         let e = engine.clone();
-        // What came while it was locked goes in first.
-        let attach = |store| async move { account.attach_boxed(&e, ticket, store, None, dir.as_deref()).await.map(|_| ()) };
+        let say = tell.clone();
+        let attach = |store| async move {
+            if typed.is_some() || password::due(&db).is_some() {
+                let _ = say.send(Told::Password(password::settle(&account, &store, &db, typed.as_deref()).await));
+            }
+            // What came while it was locked goes in first.
+            account.attach_boxed(&e, ticket, store, None, dir.as_deref()).await.map(|_| ())
+        };
         hold(engine, ticket, open, attach, tell, stopped).await;
         drop(closed);
     });
@@ -375,7 +389,7 @@ impl Cloud {
         let server = Server::load(&data);
         notebooks::clear_unfinished(&data);
         let notes = Notes::load(&data);
-        let mut me = Self { data, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), generation: 0, _watch: None, _task: None };
+        let mut me = Self { data, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), typed: None, password_waits: false, generation: 0, _watch: None, _task: None };
         match folio_sync::account::saved_account(&me.data) {
             Ok(Some((base, email))) => {
                 // The account says which server it is on.
@@ -698,6 +712,7 @@ impl Cloud {
     /// Open the keys of the open notebook, which has its own password in the cloud, and start syncing it.
     pub fn unlock_open(&mut self, unlock: notebooks::NotebookUnlock, cx: &mut Context<Self>) -> Task<Result<()>> {
         let Some(id) = self.open.as_ref().and_then(|o| o.cloud) else { return Task::ready(Err(anyhow!("no synced notebook"))) };
+        let by_key = matches!(unlock, notebooks::NotebookUnlock::Recovery { .. });
         let t = self.with_account(
             move |a| async move {
                 let u = match &unlock {
@@ -708,8 +723,13 @@ impl Cloud {
             },
             cx,
         );
+        let forgotten = by_key.then(|| self.open.as_ref().map(|o| o.db.clone())).flatten();
         cx.spawn(async move |this, cx| {
             t.await?;
+            if let Some(db) = forgotten.filter(|db| crate::keys::is_encrypted(db)) {
+                // Nobody knows the one it has there: the one it has here, when it is typed again.
+                password::want(&db, password::Due::Change);
+            }
             this.update(cx, |this, cx| this.retry_open(cx))
         })
     }
@@ -749,6 +769,10 @@ impl Cloud {
                     let over = matches!(s.state, SyncState::Error { problem: folio_sync::SyncProblem::SessionEnded, .. });
                     if this.status != s {
                         this.status = s;
+                        let p = this.open.as_ref().and_then(|o| this.status.notebooks.get(&o.cloud?)?.problem.clone());
+                        if p == Some(folio_sync::SyncProblem::OpensAnotherWay) {
+                            this.opens_another_way(cx);
+                        }
                         cx.emit(CloudEvent::Status);
                         cx.notify();
                     }
@@ -778,6 +802,8 @@ impl Cloud {
     /// The window has this notebook (opened or unlocked).
     pub fn opened(&mut self, db: PathBuf, cx: &mut Context<Self>) {
         self.release();
+        self.password_waits = false;
+        self.typed = self.typed.take().filter(|t| t.is_of(&db));
         let changed = self.opened_among_others(&db);
         self.open = Some(OpenNotebook { db, cloud: None, problem: None });
         self.attach_open(cx);
@@ -822,7 +848,7 @@ impl Cloud {
         let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
         let with = self.account().zip(self.engine.clone());
         self.held = Some(match (with, self.rt.clone()) {
-            (Some((account, engine)), Some(rt)) => start_hold(&rt, account, engine, db, tell),
+            (Some((account, engine)), Some(rt)) => start_hold(&rt, account, engine, db.clone(), self.typed.clone().filter(|t| t.is_of(&db)), tell),
             // Signed out: only whether it is one of the cloud's. The runtime is not started for that.
             _ => {
                 let (closed, done) = std::sync::mpsc::channel::<()>();
@@ -871,10 +897,15 @@ impl Cloud {
                 }
             }
             Told::Attached => {}
+            Told::Password(s) => return self.settled(s, cx),
             Told::Failed(e) => {
                 crate::diag::warn("cloud: the open notebook could not start syncing", &[("error", crate::diag::err(&e))]);
                 let offline = sync_dialog::is_offline(&e);
+                let locked = e.downcast_ref() == Some(&folio_sync::AccountError::NeedsNotebookPassword);
                 o.problem = Some(Arc::new(e));
+                if locked {
+                    self.open_once_unlocked(cx);
+                }
                 if offline {
                     self.retry_later(cx);
                 }
