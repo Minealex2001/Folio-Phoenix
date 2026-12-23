@@ -401,6 +401,14 @@ fn folios_own_server_is_set_up_the_same_way_and_keeps_its_plans() {
         // More people than a server of one's own has room for.
         let many: Vec<String> = (0..9).map(|i| format!("p{i}@example.org")).collect();
         assert_eq!(h.ok("POST", "/api/invites", json!({ "emails": many, "quiet": true }))["added"], 9);
+        // Until there is mail, its panel has the codes too: of who is invited, and of nobody else.
+        let connect = h.ok("GET", "/api/own", Value::Null)["address"]["connect"].as_str().unwrap().to_string();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for who in [many[0].as_str(), "stranger@example.org"] {
+            rt.block_on(folio_sync::account::request_code(&format!("https://{connect}"), who)).unwrap();
+        }
+        let codes = h.ok("GET", "/api/own/codes", Value::Null);
+        assert_eq!([&codes["codes"][0]["email"], &codes["codes"].as_array().unwrap().len().into()], [&json!(many[0]), &json!(1)]);
         // Publishing asks for the password again, and so does the mail, which carries the codes.
         h.no("POST", "/api/plans/publish", json!({}), "confirm");
         h.no("PUT", "/api/own", json!({ "mail": { "from": "a@example.org" } }), "confirm");

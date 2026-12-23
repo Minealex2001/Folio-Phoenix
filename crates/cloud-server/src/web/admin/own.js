@@ -321,8 +321,13 @@ const OWN = (() => {
       ...(x.fingerprint ? [srow(t('own.code'), t('own.code_text'), `<code class="code-v">${esc(x.fingerprint)}</code>`, {id: 'c-code'})] : []),
       srow(t('home.version'), news ? t('own.ver_new', {version: v.latest}) : v.checked ? t('own.ver_ok') : '', val(v.current), {id: 'c-ver', href: '#/settings/ver'})])) + `<p class="note">${T('own.connect_how')}</p>`;
   }
+  // Without mail, the codes that are waiting: whoever runs the server passes them on.
+  function byHand() {
+    const codes = data('codes')?.codes || [];
+    return codes.length ? sec(t('own.codes'), grp(codes.map(k => srow(k.email, t('own.code_until', {time: time(k.until)}), `<code class="code-v">${esc(k.code)}</code>` + btn(t('own.copy'), 'oCopy', {v: 'sm', arg: k.code, al: t('own.copy_code', {email: k.email})}), {id: 'code-' + k.email})))) : '';
+  }
   function home() {
-    const x = d(), ov = data('overview'), A = data('accounts'), I = data('invites'), codes = data('codes')?.codes || [];
+    const x = d(), ov = data('overview'), A = data('accounts'), I = data('invites');
     if (!x || !ov) return top_(t('nav.home')) + (S.d.own?.st === 'error' || S.d.overview?.st === 'error' ? failed() : skeleton(4) + skeleton(2));
     const n = ov.problems.length, has = k => ov.problems.includes(k), c = x.settings, pending = (I?.invites || []).filter(i => i.state !== 'accepted');
     const left = Math.max(0, x.seats - x.people);
@@ -334,13 +339,12 @@ const OWN = (() => {
       const [label, tone] = !c.mail.on && i.state !== 'expired' ? ['own.waiting', ''] : INV[i.state];
       return srow(i.email, ago(i.at), (c.mail.on ? btn(t('inv.resend'), 'resend', {v: 'sm', arg: i.id, icon: 'send', hidem: 1, al: t('inv.resend_to', {email: i.email}), busy: S.busy.has('resend' + i.id)}) : '')
         + `<button type="button" class="ib" data-act="uninvite" data-arg="${esc(i.id)}" aria-label="${T('inv.remove_of', {email: i.email})}" title="${T('inv.remove')}">${ic('x')}</button>`, {id: i.id, badgeH: chip(t(label), tone), cls: S.fresh.has(i.email) ? 'born' : ''}); }))) : '';
-    const hand = codes.length ? sec(t('own.codes'), grp(codes.map(k => srow(k.email, t('own.code_until', {time: time(k.until)}), `<code class="code-v">${esc(k.code)}</code>` + btn(t('own.copy'), 'oCopy', {v: 'sm', arg: k.code, al: t('own.copy_code', {email: k.email})}), {id: 'code-' + k.email})))) : '';
     const last = !c.backup.on ? t('own.off') : x.backup.last ? stamp(x.backup.last) : t('home.backup_none');
     return `<header class="top"><div class="tt"><div class="status ${n ? 'warn' : ''}">${ic(n ? 'triangle-alert' : 'circle-check', 30)}<h1 tabindex="-1">${n ? T('home.problems', {n}) : T('home.ok')}</h1></div></div></header>`
       + (has('disk') ? callout('warn', 'hard-drive', t('home.disk_title'), t('home.disk_text'), link(t('home.disk_see'), '#/settings/space'), 'b-disk') : '')
       + (has('backup') ? backupCallout(ov.backup) : '')
       + (has('mail') ? callout('warn', 'mail', t('home.mail_title'), t('inv.mail_text'), link(t('inv.mail_see'), '#/settings/mail'), 'b-mail') : '')
-      + keyWarn() + connectCard() + sec(t('home.people'), people) + invites + hand
+      + keyWarn() + connectCard() + sec(t('home.people'), people) + invites + byHand()
       + sec(t('nav.server'), grp([
         row(t('own.space.title'), '', val(t('size.of', {a: size(x.disk.folio), b: size(c.space_max)})), {href: '#/settings/space', belowH: bar(x.disk.folio / c.space_max, x.disk.folio / c.space_max >= c.warn_at / 100 ? 'warn' : '')}),
         row(t('home.backup'), '', val(last), {href: '#/settings/backup'})]));
@@ -622,5 +626,5 @@ const OWN = (() => {
   const folio = () => d() ? sec(t('nav.settings'), list()) : '';
   const nightly = () => { const c = d()?.settings.backup; return !c ? '' : c.on ? SUMMARY.backup(cfg()) : t('own.off'); };
 
-  return {has, page, folio, nightly, reset: fresh, nav, navOn, needs, route: routeOwn, confirm, keyWarn, login, home, invited, back, after, who};
+  return {has, page, folio, nightly, reset: fresh, nav, navOn, needs, route: routeOwn, confirm, keyWarn, byHand, login, home, invited, back, after, who};
 })();

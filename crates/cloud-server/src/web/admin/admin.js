@@ -155,7 +155,7 @@ async function load(k) {
   render(first && needs()[0] === k ? 'fresh' : '');
 }
 const drop = (...ks) => ks.forEach(k => { if (S.d[k]) S.d[k].seq++; });
-const needs = () => own() || S.route === 'setup' ? OWN.needs() : ({home: pw() ? ['overview', 'own'] : ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], plans: ['plans', 'overview'], plan: ['plans', 'overview'], server: S.arg ? [setKey(), 'server', 'overview'] : ['server', 'overview', setKey()], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
+const needs = () => own() || S.route === 'setup' ? OWN.needs() : ({home: pw() ? ['overview', 'own', 'codes'] : ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], plans: ['plans', 'overview'], plan: ['plans', 'overview'], server: S.arg ? [setKey(), 'server', 'overview'] : ['server', 'overview', setKey()], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
 const reload = () => Promise.all(needs().map(load));
 const inNet = () => S.me?.signed_in;
 
@@ -290,6 +290,7 @@ const V = {
       + (has('backup') ? backupCallout(b) : '')
       + OWN.keyWarn()
       + (has('mail') ? callout('warn', 'mail', t('home.mail_title'), t('home.mail_text'), link(t('inv.mail_see'), '#/server/mail'), 'b-mail') : '')
+      + OWN.byHand()
       + sec(t('nav.server'), grp([
         row(t('home.disk'), '', val(t('size.of', {a: size(o.disk.used), b: size(o.disk.total)})), {href: '#/server', icon: 'hard-drive', cls: bad('disk'), belowH: bar(o.disk.used / o.disk.total, has('disk') ? 'warn' : '')}),
         row(t('home.backup'), '', val(copy), {href: '#/server', icon: 'download', cls: bad('backup')}),
