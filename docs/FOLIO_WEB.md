@@ -10,6 +10,7 @@ lista para servirse: son solo ficheros. Hay dos sitios desde los que se abre:
 ## Despliegue (`.github/workflows/web.yml`)
 
 - Un cambio en `master` actualiza la web de pruebas (rama `nightly` del proyecto de Pages).
+  Está en <https://nightly.folio-web-6wm.pages.dev>. Ojo: `folio-web.pages.dev`, sin `-6wm`, es de otra persona.
 - Otra rama, a mano y solo a la de pruebas: Actions › Release › Run workflow, la rama y «Sistemas» `web`.
 - Una Beta o una Estable actualiza `app.folio.com.es` (rama `main`): la llama `release.yml`.
 - Cloudflare Pages no admite ficheros de más de 25 MiB. El programa va comprimido y en trozos de 8 MiB (`folio-<huella>-NN.bin`),
