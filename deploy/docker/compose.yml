@@ -1,0 +1,60 @@
+# Folio Cloud with Caddy in front (it gets and renews the certificate). Guide: docs/FOLIO_CLOUD_SERVIDOR.md.
+name: folio-cloud
+
+services:
+  folio-cloud:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: folio-cloud
+    restart: unless-stopped
+    command:
+      - --data-dir=/data
+      - --backup-dir=/backups
+      - --listen=0.0.0.0:8787
+      - --public-url=https://${FOLIO_DOMAIN:?}
+      - --rp-id=${FOLIO_RP_ID:-${FOLIO_DOMAIN}}
+      - --trusted-proxy=private
+      - --admin-listen=0.0.0.0:8788
+      - --smtp-host=${SMTP_HOST:?}
+      - --smtp-port=${SMTP_PORT:-587}
+      - --smtp-user=${SMTP_USER:?}
+      - --smtp-password-file=/run/secrets/smtp_password
+      - --mail-from=${MAIL_FROM:?}
+    secrets: [smtp_password]
+    volumes:
+      - data:/data
+      - ${FOLIO_BACKUPS:-backups}:/backups
+    ports:
+      # The panel, only from this machine (from yours, an SSH tunnel).
+      - 127.0.0.1:8788:8788
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      folio-cloud:
+        condition: service_healthy
+    environment:
+      FOLIO_DOMAIN: ${FOLIO_DOMAIN:?}
+    ports:
+      - 80:80
+      - 443:443
+      - 443:443/udp
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+secrets:
+  smtp_password:
+    file: ./smtp-password.txt
+
+volumes:
+  data:
+  backups:
+  caddy:

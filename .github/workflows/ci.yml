@@ -67,6 +67,7 @@ jobs:
       macos: ${{ steps.s.outputs.macos }}
       linux: ${{ steps.s.outputs.linux }}
       icon: ${{ steps.icon.outputs.icon }}
+      cloud: ${{ steps.icon.outputs.cloud }}
     steps:
       - uses: actions/checkout@v7
       - id: s
@@ -77,18 +78,20 @@ jobs:
           REF: ${{ github.ref }}
         run: bash tools/ci/scope.sh
       # Whether this push touches what macOS shows as Folio's icon (job macos-icon). Runs by hand always
-      # check it; so does a push whose earlier commit is unknown (a new branch, a forced push).
+      # check it; so does a push whose earlier commit is unknown (a new branch, a forced push). The same for the
+      # server's image (job cloud-image).
       - id: icon
         env:
           BEFORE: ${{ github.event.before }}
         run: |
-          icon=true
+          icon=true cloud=true
           if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
              && git fetch --quiet --depth=1 origin "$BEFORE" 2>/dev/null; then
             git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
             grep -qE '^(assets/icon/|tools/macos/|tools/folio-icons/|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || icon=false
+            grep -qE '^(crates/(cloud-server|cloud-proto|log)/|deploy/|\.dockerignore$|Cargo\.lock$|tools/ci/cloud-image\.sh$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || cloud=false
           fi
-          echo "icon=$icon" | tee -a "$GITHUB_OUTPUT"
+          printf 'icon=%s\ncloud=%s\n' "$icon" "$cloud" | tee -a "$GITHUB_OUTPUT"
 
   windows:
     needs: scope
@@ -347,6 +350,17 @@ jobs:
           name: Folio-linux-x86_64-debug
           path: target/debug/folio
           retention-days: 14
+
+  # The Folio Cloud server's image, built and tried with Caddy in front. It is not published.
+  cloud-image:
+    needs: scope
+    if: needs.scope.outputs.linux == 'true' && needs.scope.outputs.all == 'true' && needs.scope.outputs.cloud == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f deploy/docker/Dockerfile -t folio-cloud .
+      - run: tools/ci/cloud-image.sh folio-cloud
 
   worker-macos:
     needs: scope

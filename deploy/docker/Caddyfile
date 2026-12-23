@@ -1,0 +1,7 @@
+{$FOLIO_DOMAIN} {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy folio-cloud:8787
+}
+
+import /etc/caddy/more/*.caddy

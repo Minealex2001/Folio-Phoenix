@@ -23,6 +23,7 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
                              its id and secret (shown once); with a name that exists, a new secret
        folio-cloud admin web remove <name> --data-dir <folder>
        folio-cloud backup check [<id>] --backup-dir <folder>          read a backup whole (default: the last)
+       folio-cloud health [<addr:port>]                     is the server there answering? (default 127.0.0.1:8787)
        folio-cloud backup restore [<id>] --backup-dir <folder> --data-dir <new folder>
                              into a folder without data; copy the server's own secrets there by hand
 
@@ -68,6 +69,8 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
   --backup-dir <folder>      where the server's backups go, better on another disk (default: none are made)
   --backup-hour <0-23>       when, every night, in UTC (default 3)
   -h, --help                 this text
+
+A value may also go as --option=value.
 
 Once ready it prints `listening on <address>` on standard output. It never opens what devices
 upload: batches, snapshots and attachments arrive sealed with keys it does not have.
@@ -175,8 +178,25 @@ fn command(args: &[String]) -> Option<Result<()>> {
     })
 }
 
+/// `--option=value` is `--option value`.
+fn split(args: impl Iterator<Item = String>) -> Vec<String> {
+    args.flat_map(|a| match a.split_once('=') {
+        Some((o, v)) if o.starts_with("--") => vec![o.to_string(), v.to_string()],
+        _ => vec![a],
+    })
+    .collect()
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = split(std::env::args().skip(1));
+    if args.first().is_some_and(|a| a == "health") {
+        let at = args.get(1).map_or("127.0.0.1:8787", String::as_str);
+        if let Err(e) = at.parse().context("not an address").and_then(folio_cloud::health) {
+            eprintln!("folio-cloud: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Some(r) = command(&args) {
         if let Err(e) = r {
             eprintln!("folio-cloud: {e:#}");

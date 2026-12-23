@@ -176,6 +176,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:
   los edita el dueño en su panel de administración.
+  Imagen de Docker en `deploy/docker/`; guía del servidor en `docs/FOLIO_CLOUD_SERVIDOR.md`.
   Entrar en la web con Folio (2026-12-23): `crates/cloud-server/src/oauth/`, solo el servidor (la web es otro repositorio). Una ruta
   para la web lleva `Access::Website`; un token suyo no abre nada más. Beta cerrada en `api.folio.com.es`; pruebas en `cloud-dev`.
   Maqueta del panel de administración aprobada (2026-12-22, con tres ediciones, planes, descuentos y licencias): `crates/ui/mockup/admin/`.

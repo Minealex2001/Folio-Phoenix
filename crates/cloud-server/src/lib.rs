@@ -465,7 +465,36 @@ fn every_so_often(app: &App) {
     step("notices", admin::health::alert(app));
 }
 
-/// Bind and serve until Ctrl+C. Prints `listening on <address>` on stdout once ready.
+/// Ctrl+C, or what Docker and systemd send to stop a service.
+async fn asked_to_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Is the server at `addr` answering? For Docker's health check and the like (`folio-cloud health`).
+pub fn health(addr: SocketAddr) -> Result<()> {
+    use std::io::{Read as _, Write as _};
+    let wait = Duration::from_secs(4);
+    let mut s = std::net::TcpStream::connect_timeout(&addr, wait).with_context(|| format!("no server at {addr}"))?;
+    s.set_read_timeout(Some(wait))?;
+    s.write_all(format!("GET /status HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes())?;
+    let mut answer = String::new();
+    s.take(64 * 1024).read_to_string(&mut answer)?;
+    anyhow::ensure!(answer.starts_with("HTTP/1.1 200") && answer.contains("\"folio-cloud\""), "what answers at {addr} is not well");
+    Ok(())
+}
+
+/// Bind and serve until asked to stop. Prints `listening on <address>` on stdout once ready.
 pub async fn serve(mut cfg: Config) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.listen).await.with_context(|| format!("binding {}", cfg.listen))?;
     let addr = listener.local_addr()?;
@@ -519,9 +548,7 @@ pub async fn serve(mut cfg: Config) -> Result<()> {
     }
     let router = http::router(app).layer(axum::middleware::from_fn_with_state(trusted, proxy::caller));
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(asked_to_stop())
         .await?;
     folio_log::info("cloud: stopped", &[]);
     Ok(())

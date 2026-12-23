@@ -1,0 +1,11 @@
+# The context of deploy/docker/Dockerfile: only what builds the server.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!tools
+!vendor
+crates/ui/mockup
+crates/*/target
+tools/*/target
+**/node_modules

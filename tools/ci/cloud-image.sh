@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# The Folio Cloud image, tried whole: `tools/ci/cloud-image.sh [<image>]`, with the image already built and Docker
+# at hand. It starts deploy/docker/compose.yml with Caddy and its own test certificate on free ports, under a
+# name of its own, and removes all it made. Nothing leaves this machine.
+set -euo pipefail
+
+image="${1:-folio-cloud}"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+dir=$(mktemp -d)
+export COMPOSE_PROJECT_NAME="folio-cloud-test-$$"
+https="${FOLIO_TEST_HTTPS_PORT:-18443}"
+cp -r "$here/deploy/docker/." "$dir/"
+cd "$dir"
+dc() { docker compose -f compose.yml -f compose.dev.yml -f test.yml "$@"; }
+finish() {
+  local r=$?
+  if [ $r -ne 0 ]; then dc ps -a || true; dc logs --tail 40 || true; fi
+  dc down -v --timeout 20 > /dev/null 2>&1 || true
+  rm -rf "$dir"
+  exit $r
+}
+trap finish EXIT
+
+# `tls internal`: a certificate of Caddy's own, for names that exist only here.
+sed -i 's/^{\$FOLIO.*DOMAIN} {$/&\n\ttls internal/' Caddyfile dev.caddy
+head -c 24 /dev/urandom | base64 > smtp-password.txt
+chmod 644 smtp-password.txt
+cat > .env <<EOF
+FOLIO_DOMAIN=cloud.localhost
+FOLIO_DEV_DOMAIN=cloud-dev.localhost
+SMTP_HOST=smtp.invalid
+SMTP_USER=test
+MAIL_FROM=folio@example.org
+EOF
+cat > test.yml <<EOF
+services:
+  folio-cloud: { image: "$image", ports: !override [] }
+  folio-cloud-dev: { image: "$image", ports: !override [] }
+  caddy: { ports: !override ["127.0.0.1:$https:443"] }
+EOF
+
+dc up -d --no-build --wait --wait-timeout 90
+page() { curl -fsSk --noproxy '*' --retry 10 --retry-delay 1 --retry-all-errors --resolve "$1:$https:127.0.0.1" "https://$1:$https$2"; }
+cli() { dc exec -T folio-cloud /usr/local/bin/folio-cloud "$@"; }
+
+echo "- both servers answer through Caddy, each with its own address"
+page cloud.localhost /status | grep -q '"service":"folio-cloud"'
+page cloud.localhost /.well-known/openid-configuration | grep -q '"issuer":"https://cloud.localhost"'
+page cloud-dev.localhost /.well-known/openid-configuration | grep -q '"issuer":"https://cloud-dev.localhost"'
+
+echo "- the panel and the development routes are not on the public address"
+for p in /dev/last-code /admin /metrics; do
+  if page_status=$(curl -sk --noproxy '*' -o /dev/null -w '%{http_code}' --resolve "cloud.localhost:$https:127.0.0.1" "https://cloud.localhost:$https$p"); then
+    [ "$page_status" = 404 ] || { echo "$p: $page_status"; exit 1; }
+  fi
+done
+
+echo "- the terminal works next to the running server"
+cli admin create admin@example.org --data-dir /data | grep -q 'administra'
+cli admin web add web https://example.org/cb --data-dir /data | grep -q FOLIO_CLIENT_ID
+cli admin stats --data-dir /data | grep -q accounts
+
+echo "- it runs without privileges and stops when asked"
+c=$(dc ps -q folio-cloud)
+[ "$(docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}}' "$c")" = "10001:10001 true" ]
+t=$(date +%s)
+dc stop folio-cloud > /dev/null 2>&1
+[ $(($(date +%s) - t)) -lt 8 ] || { echo "it had to be killed"; exit 1; }
+[ "$(docker inspect -f '{{.State.ExitCode}}' "$c")" = 0 ]
+
+echo "- its data is there after making the container again, and in the backup"
+dc up -d --no-build --wait --wait-timeout 90 --force-recreate folio-cloud
+cli admin web --data-dir /data | grep -q example.org
+for _ in $(seq 20); do cli backup check --backup-dir /backups > /dev/null 2>&1 && ok=1 && break; sleep 1; done
+[ "${ok:-}" = 1 ] || { echo "no backup"; exit 1; }
+echo "ok: $(docker image inspect -f '{{.Size}}' "$image" | awk '{printf "%.0f MB", $1/1e6}')"

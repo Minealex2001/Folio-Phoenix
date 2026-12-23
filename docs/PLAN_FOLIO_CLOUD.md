@@ -1229,6 +1229,9 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   papelera de páginas cuentan como usados; si uno borrado se vuelve a usar, sube otra vez desde el equipo que lo tenga.
 - **Hecho (2026-12-23):** inicio de sesión con Folio para la web (`crates/cloud-server/src/oauth/`), con la página de la maqueta
   `crates/ui/mockup/acceso/`, y `GET /web/v1/account`. La web es otro repositorio: aquí solo está el servidor.
+- **Hecho (2026-12-23):** imagen de Docker básica (`deploy/docker/`), con Caddy, copias y un segundo servidor opcional para pruebas.
+  Guía para ponerlo en marcha: `docs/FOLIO_CLOUD_SERVIDOR.md`. La imagen no se publica: se compila en el servidor. Linux y Windows
+  como servicio, y la activación, siguen en C10.
 - **Decidido (dueño, 2026-12-23):** la beta cerrada va, de momento, en el mismo servidor, `api.folio.com.es`; la página de acceso
   no pide permiso aparte, porque la web es de Folio.
 - **Hecho (2026-12-23):** aviso claro cuando la app o el servidor son demasiado antiguos: «Actualiza Folio…» o «El servidor es
