@@ -55,8 +55,10 @@ docker exec "$c" /usr/local/bin/cloudflared --version | grep '^cloudflared versi
 if docker top "$c" | grep cloudflared > /dev/null; then echo "it runs"; exit 1; fi
 
 echo "- a browser at the other port gets Folio"
-curl -sk --noproxy '*' "https://127.0.0.1:$api/" | grep 'data-server="here"' > /dev/null
-curl -sk --noproxy '*' -o /dev/null -w '%{size_download}' "https://127.0.0.1:$api/folio_bg.wasm.gz" | grep -E '^[0-9]{8}$' > /dev/null
+page=$(curl -sk --noproxy '*' "https://127.0.0.1:$api/")
+grep 'data-server="here"' <<< "$page" > /dev/null
+part=$(sed -n 's/.*data-program="\([^"]*\)".*/\1/p' <<< "$page")-00.bin
+curl -sk --noproxy '*' -o /dev/null -w '%{size_download}' "https://127.0.0.1:$api/$part" | grep '^8388608$' > /dev/null
 
 echo "- a forgotten password: the code is in the log"
 rm -f "$jar"

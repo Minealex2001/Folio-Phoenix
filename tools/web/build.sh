@@ -14,7 +14,13 @@ gzip -9 -n "$out/folio_bg.wasm"
 cp crates/app/web/* "$out/"
 if [ "${2:-}" = site ]; then sed -i 's/ data-server="here"//' "$out/index.html"; else rm "$out/_headers"; fi
 
-# Cloudflare Pages takes no file over 25 MiB.
-size=$(stat -c %s "$out/folio_bg.wasm.gz")
-echo "folio_bg.wasm.gz: $((size / 1024)) KiB"
-[ "${2:-}" != site ] || [ "$size" -le $((25 * 1024 * 1024)) ] || { echo "too big for Cloudflare Pages" >&2; exit 1; }
+# In parts: Cloudflare Pages takes no file over 25 MiB, and Folio will grow past that. The page joins them again. Their name
+# changes with what is inside, so that parts of two versions are never mixed.
+whole="$out/folio_bg.wasm.gz"
+size=$(stat -c %s "$whole")
+name="folio-$(sha256sum "$whole" | cut -c1-12)"
+split -b 8M -d -a 2 --additional-suffix=.bin "$whole" "$out/$name-"
+rm "$whole"
+parts=$(find "$out" -name "$name-*.bin" | wc -l)
+sed -i "s/<html /<html data-program=\"$name\" data-parts=\"$parts\" data-size=\"$size\" /" "$out/index.html"
+echo "Folio: $((size / 1024)) KiB in $parts parts"

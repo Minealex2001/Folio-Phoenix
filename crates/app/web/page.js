@@ -6,19 +6,27 @@ const wait = document.getElementById('wait'), say = document.getElementById('say
 const stop = (t) => { wait.classList.add('stopped'); say.textContent = t; };
 document.documentElement.lang = es ? 'es' : 'en';
 
-// It travels compressed (`folio_bg.wasm.gz`), and it is undone here: the places that serve it limit how big a file can
-// be, and this way none has to know how to compress it.
+// It travels compressed and in parts (tools/web/build.sh), and both are undone here: the places that serve it limit how big
+// a file can be, and this way none has to know how to compress it.
 async function download() {
-  const r = await fetch(new URL('folio_bg.wasm.gz', import.meta.url));
-  if (!r.ok) throw new Error(`folio_bg.wasm.gz: ${r.status}`);
-  const total = Number(r.headers.get('content-length'));
+  const { program, parts, size } = document.documentElement.dataset, total = Number(size);
+  const all = await Promise.all(Array.from({ length: Number(parts) }, async (_, i) => {
+    const name = `${program}-${String(i).padStart(2, '0')}.bin`, r = await fetch(new URL(name, import.meta.url));
+    if (!r.ok) throw new Error(`${name}: ${r.status}`);
+    return r.body;
+  }));
+  const { readable, writable } = new TransformStream();
+  (async () => {
+    for (const part of all) await part.pipeTo(writable, { preventClose: true });
+    await writable.close();
+  })().catch((e) => writable.abort(e).catch(() => {}));
   let got = 0;
   const seen = new TransformStream({ transform(part, out) {
     got += part.length;
     if (total) wait.style.setProperty('--done', `${Math.min(100, got * 100 / total)}%`);
     out.enqueue(part);
   } });
-  const whole = r.body.pipeThrough(seen).pipeThrough(new DecompressionStream('gzip'));
+  const whole = readable.pipeThrough(seen).pipeThrough(new DecompressionStream('gzip'));
   return new Response(whole, { headers: { 'content-type': 'application/wasm' } });
 }
 
