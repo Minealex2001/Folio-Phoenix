@@ -6,7 +6,7 @@
 //! | `GET /ws` | the device's WebSocket (`ws.rs`) |
 //! | `GET /notebooks/{id}/batches?after=N&limit=M` | polling fallback (CBOR [`BatchPage`]) |
 //! | `PUT/GET /notebooks/{id}/snapshots/{doc_key}` | the latest sealed snapshot of a document |
-//! | `PUT/GET /blobs/{notebook}/{blob}` | sealed attachments |
+//! | `PUT/GET /blobs/{notebook}/{blob}` | sealed attachments, and Quill's vectors |
 //! | account, OPAQUE, roster and key routes | `account.rs` (table in `folio_cloud_proto::api`) |
 //! | changing the address, the export, deleting the account | `own.rs` |
 //! | passkeys, the browser page, a new device's request | `passkey.rs`, `desktop.rs`, `link.rs` |
@@ -486,7 +486,8 @@ async fn put_blob(State(app): State<Arc<App>>, headers: HeaderMap, Path((id, blo
     let len = body.len() as u64;
     let created = app
         .db(move |db| {
-            if let Err(r) = crate::check_sealed(db, &who, id, Kind::Attachment, Some(blob.as_bytes()), &body, app2.cfg.max_blob_bytes) {
+            let kind = if folio_cloud_proto::seal::parse(&body).is_ok_and(|p| p.header.kind == Kind::Index) { Kind::Index } else { Kind::Attachment };
+            if let Err(r) = crate::check_sealed(db, &who, id, kind, Some(blob.as_bytes()), &body, app2.cfg.max_blob_bytes) {
                 return Ok(Err(r));
             }
             if db.has_blob(id, &blob)? {

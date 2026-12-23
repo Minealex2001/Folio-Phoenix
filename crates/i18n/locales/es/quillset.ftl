@@ -448,8 +448,8 @@ quillset-set-index-pending = { $count ->
     *[other] { $count } fragmentos · faltan { $pending } elementos por leer.
     }
 quillset-set-index-done = { $count ->
-    [one] { $count } fragmento, al día. Se hace en este equipo y se guarda dentro de la libreta.
-    *[other] { $count } fragmentos, al día. Se hace en este equipo y se guarda dentro de la libreta.
+    [one] { $count } fragmento, al día. Se guarda dentro de la libreta.
+    *[other] { $count } fragmentos, al día. Se guarda dentro de la libreta.
     }
 quillset-set-indexing = Indexando
 quillset-set-index = Índice de la libreta

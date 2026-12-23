@@ -48,6 +48,8 @@ pub enum Kind {
     Batch = 1,
     Snapshot = 2,
     Attachment = 3,
+    /// The vectors of a page for Quill's search ([`crate::wire::MINOR_INDEX`]).
+    Index = 4,
 }
 
 impl Kind {
@@ -56,6 +58,7 @@ impl Kind {
             1 => Some(Kind::Batch),
             2 => Some(Kind::Snapshot),
             3 => Some(Kind::Attachment),
+            4 => Some(Kind::Index),
             _ => None,
         }
     }
@@ -225,6 +228,8 @@ pub fn padded_len(kind: Kind, content_len: usize) -> u64 {
             }
             n.div_ceil(16384) * 16384
         }
+        // One per page, most of them small: padded like attachments, each would take 64 KiB.
+        Kind::Index => n.next_multiple_of(if n <= 65536 { 4096 } else { 65536 }),
         Kind::Snapshot | Kind::Attachment => n.div_ceil(65536).max(1) * 65536,
     }
 }
@@ -354,7 +359,7 @@ mod tests {
     #[test]
     fn round_trip_each_kind() {
         let (k, d) = setup();
-        for (kind, aux) in [(Kind::Batch, &b""[..]), (Kind::Snapshot, b"*"), (Kind::Attachment, &[b'a'; 64][..])] {
+        for (kind, aux) in [(Kind::Batch, &b""[..]), (Kind::Snapshot, b"*"), (Kind::Attachment, &[b'a'; 64][..]), (Kind::Index, &[b'b'; 64][..])] {
             let msg = b"hello hello hello hello, some CRDT changes".repeat(10);
             let s = seal(kind, &k, &d, 42, aux, &msg).unwrap();
             let p = parse(&s).unwrap();
@@ -391,6 +396,8 @@ mod tests {
         assert_eq!(s(65531), 65536);
         assert_eq!(s(65532), 131072);
         assert_eq!(padded_len(Kind::Attachment, 200_000), 4 * 65536);
+        let i = |n| padded_len(Kind::Index, n);
+        assert_eq!((i(0), i(4091), i(4092), i(70_000)), (4096, 4096, 8192, 2 * 65536));
         // The sealed object really has the padded size.
         let (k, d) = setup();
         let sealed = seal(Kind::Batch, &k, &d, 1, b"", b"x").unwrap();

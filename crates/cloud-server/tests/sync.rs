@@ -371,6 +371,73 @@ async fn unused_attachments_go_and_come_back() {
     wait_until(T, "the attachment on B", || b.read(|s| s.attachment_info(&gone).unwrap().is_some())).await;
 }
 
+/// Quill's vectors, made on one device, serve the others with the same model, and those of a page that changed go away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn quills_index_is_made_once() {
+    use folio_store::{QuillChunk, QuillDirty};
+    const MODEL: &str = "embed_model";
+    let srv = Server::start(&["--unused-secs", "2", "--compact-every-secs", "1"]);
+    let mut a = Client::signup(&srv, "a@example.test", "a").await;
+    a.cfg.used_every = Duration::from_millis(300);
+    a.create_local();
+    let pages: Vec<String> = (0..3).map(|i| a.edit(|s| s.create_page(None, &format!("Page {i}")).unwrap().id)).collect();
+    // What the indexer does with each page: cut it in chunks.
+    let index = |c: &Client, page: &str, texts: &[&str]| {
+        let chunk = |t: &&str| QuillChunk { kind: "page".into(), page_id: Some(page.into()), text: t.to_string(), hash: format!("{page} {t}"), ..Default::default() };
+        c.edit(|s| {
+            let d = s.quill_dirty_batch(1000).unwrap().into_iter().find(|d| d.id == page).unwrap_or(QuillDirty { kind: "page".into(), id: page.into(), generation: 0 });
+            s.quill_replace_source(&d, &texts.iter().map(chunk).collect::<Vec<_>>()).unwrap();
+        });
+    };
+    let missing = |c: &Client, model: &str| c.read(|s| s.quill_chunks_missing_vectors(model, 100).unwrap()).into_iter().map(|r| r.id).collect::<Vec<_>>();
+    let embed = |c: &Client| {
+        let v: Vec<_> = missing(c, "m").into_iter().map(|id| (id, vec![0.25f32; 768])).collect();
+        c.edit(|s| s.quill_put_vectors("m", 768, &v).unwrap())
+    };
+    let made = |c: &Client| c.read(|s| s.quill_stats(Some("m")).unwrap().vectorised);
+    a.edit(|s| s.quill_meta_set(MODEL, "m").unwrap());
+    for p in &pages {
+        index(&a, p, &["one", "two"]);
+    }
+    assert_eq!(embed(&a), 6);
+    let nb = a.publish().await;
+    a.start(nb).await;
+    let stored = |bytes: &str| srv.db().stored().map(|s| s.attachments).unwrap_or_else(|e| panic!("{bytes}: {e}"));
+    wait_until(T, "the vectors of three pages, 4 KiB each", || (3 * 4096..4 * 4096).contains(&stored("three"))).await;
+
+    // Another device: only cuts the pages. One with another model makes its own.
+    let mut a2 = Client::another_device(&srv, &a, "a2").await;
+    let mut a3 = Client::another_device(&srv, &a, "a3").await;
+    for (c, model) in [(&mut a2, "m"), (&mut a3, "n")] {
+        c.join(nb).await;
+        c.edit(|s| {
+            s.quill_meta_set(MODEL, model).unwrap();
+            s.sync_index_new_model().unwrap();
+        });
+        for p in &pages {
+            index(c, p, &["one", "two"]);
+        }
+        assert!(missing(c, model).is_empty(), "asked for first");
+        c.start(nb).await;
+    }
+    wait_until(T, "the vectors on a2", || made(&a2) == 6).await;
+    assert!(missing(&a2, "m").is_empty());
+    wait_until(T, "a3 to make its own", || missing(&a3, "n").len() == 6).await;
+
+    // A page changes: its vectors go up again, and the old ones are cleared in time. a2 finds nothing to ask for.
+    index(&a, &pages[0], &["one", "three", "four"]);
+    assert_eq!(embed(&a), 2);
+    wait_until(T, "a fourth file", || stored("four") > 4 * 4096).await;
+    index(&a2, &pages[0], &["one", "three", "four"]);
+    assert_eq!(missing(&a2, "m").len(), 2);
+    assert_eq!(embed(&a2), 2);
+    wait_until(T, "three files again", || (3 * 4096..4 * 4096).contains(&stored("three again"))).await;
+    for c in [a, a2, a3] {
+        assert_eq!(c.read(|s| s.check_crdt_consistency().unwrap()), Vec::<String>::new());
+        c.engine.unwrap().stop().await;
+    }
+}
+
 /// Quill's conversations and memory go to the other devices of whoever has them, pictures too, and to nobody else.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn quill_is_each_persons_own() {

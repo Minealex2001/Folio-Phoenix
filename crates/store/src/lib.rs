@@ -27,6 +27,7 @@ pub mod merge;
 mod pagemeta;
 mod quill;
 mod quill_memory;
+mod quill_share;
 mod secrets;
 mod sections;
 pub use sections::{FIRST_SECTION, first_section_name};
@@ -53,6 +54,7 @@ pub use quill::{
     QuillChunk, QuillChunkRow, QuillConversation, QuillDirty, QuillEventSource, QuillHit, QuillMessage, QuillMessagePatch, QuillNewMessage,
     QuillPageSource, QuillReplaced, QuillStats, quill_blob_to_vec, quill_fts_query,
 };
+pub use quill_share::{INDEX_HOLD_MS, IndexPage};
 pub use quill_memory::{
     CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, MEMORY_DELETED_KEEP_MS, MEMORY_SRC_CHAT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillChange,
     QuillMemory, QuillMemoryFilter, QuillNewChange, QuillNewMemory, QuillPageInfo,

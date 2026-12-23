@@ -310,6 +310,9 @@ pub struct EngineConfig {
     pub retry_refused: Duration,
     /// How often the server is told which attachments a notebook uses.
     pub used_every: Duration,
+    /// How often the pages of Quill's index are looked over, and how long one is left unchanged before its vectors go.
+    pub index_every: Duration,
+    pub index_quiet: Duration,
     /// The account key: what a notebook keeps only for this account (Quill's conversations and memory) is sealed with
     /// keys made from it. Without it those are passed on unread.
     pub own: Option<AccountKey>,
@@ -330,6 +333,8 @@ impl EngineConfig {
             maintenance_every: Duration::from_secs(2),
             retry_refused: Duration::from_secs(30),
             used_every: Duration::from_secs(24 * 3600),
+            index_every: Duration::from_secs(30),
+            index_quiet: Duration::from_secs(600),
             own: None,
             keeper: None,
         }
@@ -804,6 +809,10 @@ pub(crate) struct Nb {
     /// When to look again at whether the server is due the list of attachments in use.
     used_check: Option<Instant>,
     want_blobs: bool,
+    /// Quill's index: when to look it over again, when to send again, and until when its indexer was told to wait.
+    index_at: Option<Instant>,
+    index_send_at: Option<Instant>,
+    index_hold: Option<Instant>,
     dirty: bool,
 }
 
@@ -849,6 +858,9 @@ impl Nb {
             last_maint: None,
             used_check: None,
             want_blobs: true,
+            index_at: None,
+            index_send_at: None,
+            index_hold: None,
             dirty: false,
             joining: false,
         })
@@ -1122,7 +1134,7 @@ impl Nb {
         let keys = self.keyring.get(&h.epoch).cloned().ok_or_else(|| format!("no key for epoch {}", h.epoch))?;
         p.verify(&device.ed25519).map_err(|e| e.to_string())?;
         let plain = p.open(&keys, max).map_err(|e| e.to_string())?;
-        if kind != Kind::Attachment {
+        if !matches!(kind, Kind::Attachment | Kind::Index) {
             match folio_store::crdt_envelope_sender(&plain) {
                 Ok((member, _)) if member == account.to_string() => {}
                 Ok(_) => return Err("the changes claim another sender than the signing device's account".into()),
@@ -1313,11 +1325,11 @@ impl Nb {
         }
         let every = ctx.cfg.used_every;
         self.used_check = Some(Instant::now() + every.min(Duration::from_secs(600)));
-        let (due, hashes, own, others) = blocking(&self.store, move |s| {
+        let (due, hashes, own, others, index) = blocking(&self.store, move |s| {
             let last = s.kv_get(KV_USED_AT)?.and_then(|v| String::from_utf8(v).ok()?.parse::<i64>().ok()).unwrap_or(0);
             // A clock put back does not leave it for later.
             let due = !(0..every.as_millis() as i64).contains(&(folio_log::now_ms() - last));
-            Ok(if due { (due, s.sync_attachments_used()?, s.sync_own_pictures()?, s.sync_own_files()?) } else { Default::default() })
+            Ok(if due { (due, s.sync_attachments_used()?, s.sync_own_pictures()?, s.sync_own_files()?, s.sync_index_used()?) } else { Default::default() })
         })
         .await?;
         if !due {
@@ -1327,8 +1339,9 @@ impl Nb {
         let mut used: Vec<(String, Vec<String>)> =
             hashes.into_iter().filter_map(|h| sha256_of_hex(&h).map(|sha| (h, self.keyring.values().map(|k| k.blob_id(&sha)).collect()))).collect();
         used.extend(own.into_iter().map(|(h, id)| (format!("{OWN}{h}"), vec![id])));
+        let index: Vec<(folio_store::IndexPage, Vec<String>)> = index.into_iter().map(|p| (p.clone(), self.index_ids(&p))).collect();
         // Other members' too: this device cannot open them, but they are in use.
-        let ids: Vec<String> = used.iter().flat_map(|(_, ids)| ids.iter().cloned()).chain(others).collect();
+        let ids: Vec<String> = used.iter().flat_map(|(_, ids)| ids.iter().cloned()).chain(index.iter().flat_map(|(_, ids)| ids.iter().cloned())).chain(others).collect();
         let n = used.len();
         let r = match ctx.t.put_used(self.id, UsedBlobs { cursor: self.cursor, ids }).await {
             Ok(r) => r,
@@ -1345,8 +1358,10 @@ impl Nb {
         }
         let missing: BTreeSet<String> = r.missing.into_iter().collect();
         let gone: Vec<String> = used.into_iter().filter(|(_, ids)| ids.iter().all(|i| missing.contains(i))).map(|(h, _)| h).collect();
+        let index: Vec<_> = index.into_iter().filter(|(_, ids)| ids.iter().all(|i| missing.contains(i))).map(|(p, _)| p).collect();
         let again = blocking(&self.store, move |s| {
             let mut again = 0;
+            s.sync_index_gone(&index)?;
             for h in gone {
                 again += usize::from(s.kv_delete(&format!("{KV_BLOB_UP}{h}"))?);
             }
@@ -1359,6 +1374,123 @@ impl Nb {
         }
         folio_log::debug("sync: attachments in use told", &[("used", n.into()), ("again", again.into())]);
         Ok(())
+    }
+
+    /// The ids a page's vectors may have on the server, the newest epoch first.
+    fn index_ids(&self, p: &folio_store::IndexPage) -> Vec<String> {
+        self.keyring.values().rev().map(|k| k.blob_id(&p.digest)).collect()
+    }
+
+    /// Quill's vectors: ask for those of the pages that have none here, so that a new device does not make them all
+    /// again, and send those of the pages that stopped changing (`quill_share.rs` in the store). For a while each time
+    /// ([`BLOB_TURN`]). What fails only means that this device makes its own. `Err`: the connection.
+    async fn quill_index<T: Transport>(&mut self, ctx: &Ctx<'_, T>, writes: bool) -> Result<()> {
+        if ctx.server_minor < wire::MINOR_INDEX || self.index_at.is_some_and(|t| Instant::now() < t) {
+            return Ok(());
+        }
+        let started = Instant::now();
+        // The pages still coming are asked for when they are all here.
+        let (ask, busy) = blocking(&self.store, |s| Ok((s.sync_index_ask(64)?, s.sync_index_busy()?))).await?;
+        let waiting = !self.caught_up || busy || !ask.is_empty();
+        if waiting && self.index_hold.is_none_or(|t| t.elapsed() > Duration::from_millis(folio_store::INDEX_HOLD_MS as u64 / 2)) {
+            blocking(&self.store, |s| s.sync_index_hold(folio_log::now_ms() + folio_store::INDEX_HOLD_MS)).await?;
+            self.index_hold = Some(Instant::now());
+        }
+        if !self.caught_up || (busy && ask.is_empty()) {
+            self.index_at = Some(started + ctx.cfg.maintenance_every);
+            return Ok(());
+        }
+        let (mut asked, mut took) = (0usize, 0usize);
+        for p in &ask {
+            if started.elapsed() >= BLOB_TURN {
+                break;
+            }
+            let content = self.fetch_index(ctx, p).await?;
+            let p = p.clone();
+            let ok = blocking(&self.store, move |s| match s.sync_index_asked(&p, content.as_deref()) {
+                Ok(ok) => Ok(ok),
+                Err(e) => {
+                    folio_log::warn("sync: vectors of a page refused", &[("error", folio_log::err(&e))]);
+                    s.sync_index_asked(&p, None)
+                }
+            })
+            .await?;
+            asked += 1;
+            took += usize::from(ok);
+        }
+        if asked > 0 {
+            folio_log::debug("sync: vectors asked for", &[("pages", asked.into()), ("there", took.into()), ("ms", folio_log::since(started))]);
+            // The rest right away.
+            self.index_at = None;
+            return Ok(());
+        }
+        if self.index_hold.take().is_some() {
+            blocking(&self.store, |s| s.sync_index_hold(0)).await?;
+        }
+        self.index_at = Some(started + ctx.cfg.index_every);
+        if !writes || self.index_send_at.is_some_and(|t| Instant::now() < t) {
+            return Ok(());
+        }
+        let quiet = ctx.cfg.index_quiet.as_millis() as i64;
+        let send = blocking(&self.store, move |s| s.sync_index_send(folio_log::now_ms(), quiet, 64)).await?;
+        let (mut sent, mut bytes) = (0usize, 0usize);
+        for p in send {
+            if started.elapsed() >= BLOB_TURN {
+                self.index_at = None;
+                break;
+            }
+            match self.send_index(ctx, &p).await {
+                Ok(n) => {
+                    sent += usize::from(n > 0);
+                    bytes += n;
+                }
+                Err(e) if of_connection(&e) => return Err(e),
+                Err(e) => {
+                    // No space, say: it can be made again, so it is not worth telling anyone.
+                    folio_log::warn("sync: vectors of a page not sent", &[("error", folio_log::err(&e))]);
+                    self.index_send_at = Some(Instant::now() + ctx.cfg.retry_refused * 20);
+                    break;
+                }
+            }
+        }
+        if sent > 0 {
+            folio_log::debug("sync: vectors sent", &[("pages", sent.into()), ("bytes", bytes.into()), ("ms", folio_log::since(started))]);
+        }
+        Ok(())
+    }
+
+    async fn fetch_index<T: Transport>(&mut self, ctx: &Ctx<'_, T>, p: &folio_store::IndexPage) -> Result<Option<Vec<u8>>> {
+        for id in self.index_ids(p) {
+            let sealed = match ctx.t.get_blob(self.id, &id).await {
+                Ok(Some(b)) => b,
+                Ok(None) => continue,
+                Err(e) if of_connection(&e) => return Err(e),
+                Err(e) => {
+                    folio_log::warn("sync: vectors not downloaded", &[("error", folio_log::err(&e))]);
+                    continue;
+                }
+            };
+            match self.check_and_open(ctx, &sealed, Kind::Index, None, MAX_BLOB_PLAIN).await? {
+                Ok(Opened::Plain { plain, .. }) => return Ok(Some(plain)),
+                Ok(Opened::Own) => {}
+                Err(reason) => folio_log::warn("sync: vectors refused", &[("reason", folio_log::text(reason))]),
+            }
+        }
+        Ok(None)
+    }
+
+    /// Bytes sent; 0: the page changed meanwhile.
+    async fn send_index<T: Transport>(&mut self, ctx: &Ctx<'_, T>, p: &folio_store::IndexPage) -> Result<usize> {
+        let Some(keys) = self.current_keys() else { return Ok(0) };
+        let q = p.clone();
+        let Some(plain) = blocking(&self.store, move |s| s.sync_index_content(&q)).await? else { return Ok(0) };
+        let id = keys.blob_id(&p.digest);
+        let sealed = ctx.seal(Kind::Index, keys, 0, id.as_bytes().to_vec(), plain).await?;
+        let n = sealed.len();
+        ctx.t.put_blob(self.id, &id, sealed).await?;
+        let q = p.clone();
+        blocking(&self.store, move |s| s.sync_index_sent(&q)).await?;
+        Ok(n)
     }
 
     /// Fetch attachments the blocks point at and this device does not have.
@@ -1491,6 +1623,7 @@ impl Nb {
                 }
             }
         }
+        self.quill_index(ctx, writes).await?;
         // A reader's device takes the attachments (above) and sends nothing.
         if !writes {
             return Ok(());

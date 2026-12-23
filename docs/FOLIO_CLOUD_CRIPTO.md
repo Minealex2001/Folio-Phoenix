@@ -350,6 +350,17 @@ clave propia: HKDF-SHA256(AK, sal `folio-cloud/account-key/v1`, `notebook-own` �
   documento, para que los equipos de los demás miembros digan al servidor que siguen en uso y no se borren.
 - La clave no se guarda: se deriva al empezar a sincronizar. Si la AK cambiara, los valores se vuelven a escribir con la nueva.
 
+## Índice de Quill (C3e)
+
+- Los vectores de cada página van en un objeto sellado de tipo 4 (`Kind::Index`), con su propia clave (`"index"`, HKDF de la NK
+  como las demás). Los lee cualquier miembro de la libreta y los firma alguien que pueda escribir. Desde la versión menor 7.
+- Id en el servidor: el de los adjuntos (HMAC con la clave de ids) sobre SHA-256(`folio/quill-index/v1\0` ‖ modelo ‖ página ‖
+  resumen de cada trozo, cada uno con su longitud en u32 big-endian). Ese mismo resumen va dentro y se comprueba al abrir.
+- Contenido: versión (1) ‖ resumen (32) ‖ dimensión (u16) ‖ trozos (u32) ‖ por trozo, `0`, o `1` ‖ escala (f32) ‖ un byte con
+  signo por número.
+- Relleno: hasta 64 KiB, a múltiplos de 4 KiB; después, de 64 KiB. El servidor ve cuántas páginas tienen índice, su tamaño
+  aproximado y cuándo se suben o se piden. Los que ya no se usan se borran a los 30 días, como los adjuntos.
+
 ## Espacio y borrado (C3c)
 
 - **Espacio:** 1 GB por cuenta (`--quota-bytes`), o el de la cuenta si tiene uno propio (`accounts.quota_bytes`). Cuenta lo sellado

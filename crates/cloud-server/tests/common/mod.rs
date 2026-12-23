@@ -125,6 +125,8 @@ pub fn fast_cfg(account: Uuid, session: &str) -> EngineConfig {
     c.backoff_max = Duration::from_millis(400);
     c.maintenance_every = Duration::from_millis(150);
     c.retry_refused = Duration::from_millis(300);
+    c.index_every = Duration::from_millis(150);
+    c.index_quiet = Duration::ZERO;
     c
 }
 

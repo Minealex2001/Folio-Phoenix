@@ -27,7 +27,7 @@ pub const QUILL_SRC_ITEM: &str = "item";
 pub const QUILL_ITEM_SEP: char = '\u{1f}';
 
 /// A source waiting to be (re)indexed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuillDirty {
     pub kind: String,
     pub id: String,
@@ -36,7 +36,7 @@ pub struct QuillDirty {
 }
 
 /// One passage to store (made by `folio-quill::chunk`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuillChunk {
     /// `page` | `task` | `event` | `meeting`.
     pub kind: String,
@@ -495,7 +495,7 @@ impl Store {
     pub fn quill_clear_index(&mut self) -> Result<()> {
         self.require(Action::DerivedIndex)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch("DELETE FROM quill_vectors; DELETE FROM quill_chunks; DELETE FROM quill_dirty; DELETE FROM quill_meta;")?;
+        tx.execute_batch("DELETE FROM quill_vectors; DELETE FROM quill_chunks; DELETE FROM quill_dirty; DELETE FROM quill_meta; UPDATE quill_shared SET asked = NULL;")?;
         tx.commit()?;
         Ok(())
     }
@@ -557,14 +557,20 @@ impl Store {
 
     // ------------------------------------------------------------------ vectors
 
-    /// Up to `limit` chunks without a vector of `model` (nor a mark that it refused them).
+    /// Up to `limit` chunks without a vector of `model` (nor a mark that it refused them). While the server is being
+    /// asked for them (`quill_share.rs`), not those of the pages still to ask about.
     pub fn quill_chunks_missing_vectors(&self, model: &str, limit: usize) -> Result<Vec<QuillChunkRow>> {
+        let hold = self.quill_meta_get(crate::quill_share::META_HOLD)?.and_then(|v| v.parse::<i64>().ok()).is_some_and(|t| t > now_ms());
         let mut st = self.conn.prepare_cached(&format!(
             "SELECT {CHUNK_COLS} FROM quill_chunks c
               WHERE NOT EXISTS (SELECT 1 FROM quill_vectors v WHERE v.chunk_id = c.id AND v.model = ?1)
+                AND (NOT ?3 OR c.source_kind <> 'page'
+                     OR EXISTS (SELECT 1 FROM quill_shared s WHERE s.page_id = c.source_id AND s.asked = ?1)
+                     OR EXISTS (SELECT 1 FROM quill_chunks o JOIN quill_vectors v ON v.chunk_id = o.id
+                                 WHERE o.source_kind = 'page' AND o.source_id = c.source_id AND v.model = ?1))
               ORDER BY c.id LIMIT ?2"
         ))?;
-        let rows = st.query_map(params![model, limit as i64], chunk_from_row)?;
+        let rows = st.query_map(params![model, limit as i64, hold], chunk_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

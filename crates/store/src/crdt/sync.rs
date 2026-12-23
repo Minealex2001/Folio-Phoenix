@@ -289,6 +289,7 @@ impl Store {
             tx.execute("UPDATE crdt_peers SET member = ?1", [LOCAL_MEMBER])?;
         }
         tx.execute("DELETE FROM kv WHERE key LIKE 'local.sync.%'", [])?;
+        tx.execute("DELETE FROM quill_shared", [])?;
         super::own::unlink(&tx)?;
         tx.commit()?;
         self.crdt.own = None;

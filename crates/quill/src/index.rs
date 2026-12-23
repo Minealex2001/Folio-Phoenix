@@ -173,6 +173,7 @@ pub fn embed_fetch(store: &mut Store, model: &str, batch: usize) -> Result<Optio
         folio_log::info("quill: index: embedding model changed, deleting the previous vectors", &[("previous_model", have.as_deref().map(folio_log::text).into()), ("new_model", folio_log::text(model))]);
         store.quill_drop_other_vectors(model)?;
         store.quill_meta_set(META_EMBED_MODEL, model)?;
+        store.sync_index_new_model()?;
     }
     let rows = store.quill_chunks_missing_vectors(model, batch.max(1))?;
     if rows.is_empty() {

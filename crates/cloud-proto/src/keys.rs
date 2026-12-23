@@ -10,6 +10,7 @@
 //! batch      = HKDF(secret, salt, "batch"      || …)   XChaCha20-Poly1305 of batches
 //! snapshot   = HKDF(secret, salt, "snapshot"   || …)   XChaCha20-Poly1305 of snapshots
 //! attachment = HKDF(secret, salt, "attachment" || …)   XChaCha20-Poly1305 of attachments
+//! index      = HKDF(secret, salt, "index"      || …)   XChaCha20-Poly1305 of Quill's vectors
 //! blob id    = HKDF(attachment, -, "attachment-id")    HMAC-SHA256 key of attachment ids
 //! ```
 //!
@@ -36,6 +37,7 @@ pub struct NotebookKeys {
     pub(crate) batch: [u8; 32],
     pub(crate) snapshot: [u8; 32],
     pub(crate) attachment: [u8; 32],
+    pub(crate) index: [u8; 32],
     blob_id: [u8; 32],
 }
 
@@ -68,6 +70,7 @@ impl NotebookKeys {
             batch: expand(&prk, b"batch", &notebook, epoch),
             snapshot: expand(&prk, b"snapshot", &notebook, epoch),
             attachment,
+            index: expand(&prk, b"index", &notebook, epoch),
             blob_id,
         }
     }
@@ -92,6 +95,7 @@ impl NotebookKeys {
             crate::seal::Kind::Batch => &self.batch,
             crate::seal::Kind::Snapshot => &self.snapshot,
             crate::seal::Kind::Attachment => &self.attachment,
+            crate::seal::Kind::Index => &self.index,
         }
     }
 }

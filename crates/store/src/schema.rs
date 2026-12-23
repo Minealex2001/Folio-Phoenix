@@ -783,6 +783,18 @@ CREATE TRIGGER crdt_speakers_ad AFTER DELETE ON voice_meeting BEGIN
 END;
 ";
 
+/// Version 17: Quill's vectors between the devices of a notebook (`quill_share.rs`). `asked`: the embedding model the
+/// server was asked about; `sent`: the file there is on the server; `seen`, `seen_at`: the page's last state and since
+/// when. The index by source carries the hash, so going over every page does not read its text.
+const QUILL_SHARED: &str = "
+CREATE TABLE quill_shared (
+  page_id TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
+  asked TEXT, sent BLOB, seen BLOB, seen_at INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+DROP INDEX quill_chunks_source;
+CREATE INDEX quill_chunks_source ON quill_chunks(source_kind, source_id, ord, hash);
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -800,6 +812,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "dirty_records", sql: DIRTY_RECORDS },
     Migration { name: "quill_sync", sql: QUILL_SYNC },
     Migration { name: "own_records", sql: OWN_RECORDS },
+    Migration { name: "quill_shared", sql: QUILL_SHARED },
 ];
 
 pub fn latest_version() -> i64 {

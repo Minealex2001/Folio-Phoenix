@@ -448,8 +448,8 @@ quillset-set-index-pending = { $count ->
     *[other] { $count } excerpts · { $pending } items left to read.
     }
 quillset-set-index-done = { $count ->
-    [one] { $count } excerpt, up to date. It’s built on this computer and saved inside the notebook.
-    *[other] { $count } excerpts, up to date. It’s built on this computer and saved inside the notebook.
+    [one] { $count } excerpt, up to date. It’s saved inside the notebook.
+    *[other] { $count } excerpts, up to date. It’s saved inside the notebook.
     }
 quillset-set-indexing = Indexing
 quillset-set-index = Notebook index

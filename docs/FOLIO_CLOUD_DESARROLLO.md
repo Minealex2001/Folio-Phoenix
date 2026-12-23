@@ -300,6 +300,14 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 - Pruebas: `crdt::own::things` y `accounts_and_voices_are_each_persons_own`. En la app, `crdt_peer … subscribe:<nombre>:<dirección>`,
   `unsubscribe:<nombre>`, `account:<id>:<correo>` y `voice:<bloque de la reunión>:<nombre>`.
 
+### C3e: índice de Quill
+
+- `crates/store/src/quill_share.rs` (tabla `quill_shared`, migración 17) dice qué páginas pedir y cuáles subir; el motor lo lleva en
+  `Nb::quill_index` (`crates/sync/src/engine.rs`), con `index_every` y `index_quiet`.
+- Mientras se pregunta, el indexador no calcula esas páginas (`quill_meta`, `sync_hold`: caduca solo a los 2 minutos).
+- Prueba contra el servidor: `quills_index_is_made_once` (`crates/cloud-server/tests/sync.rs`), con vectores inventados. Falta verlo en la
+  app con el modelo de verdad.
+
 ### C3d: entrar con Folio en la web
 
 La web (minealexgames.com) es **otro repositorio**; aquí está solo el servidor. Contrato para quien la hace: `docs/FOLIO_CLOUD_WEB.md`.

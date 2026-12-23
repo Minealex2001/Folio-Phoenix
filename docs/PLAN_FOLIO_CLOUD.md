@@ -1252,7 +1252,11 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   equipo la cuenta aparece y pide iniciar sesión. Borrarla en uno la quita de todos, con la clave que guardara cada uno. Los
   eventos bajados y el calendario del sistema son de cada equipo. El audio de muestra de una voz solo suena donde está la
   grabación.
-- Índice de Quill **(decidido por el dueño el 2026-12-20)**: mientras tanto cada equipo hace el suyo.
+- **Hecho (2026-12-23):** índice de Quill (decidido por el dueño el 2026-12-20). Cada equipo trocea sus páginas, que es rápido, y
+  comparte los vectores, que es lo que tarda: un fichero cifrado por página. Su id sale de la página, el modelo y el contenido, así
+  que un equipo nuevo pregunta por él y solo calcula lo que falte. Con otro modelo cada uno hace el suyo. Se sube cuando la
+  página lleva 10 minutos sin cambiar. Los miembros de la libreta lo comparten, porque sale de páginas que ya leen; los eventos
+  del calendario no viajan. Si no cabe, no se avisa: se calcula en cada equipo. En el móvil, solo con wifi (C6).
 - **Hecho (2026-12-23):** ajustes «Solo esta libreta». Son de cada persona: van a sus otros equipos y nadie más puede cambiarlos.
   No viaja qué servidores MCP externos se usan, porque se configuran en cada equipo. En una libreta compartida solo el
   propietario puede guardarlos (regla de roles de antes); revisarlo en C7.
