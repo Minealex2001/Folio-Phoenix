@@ -58,8 +58,30 @@ fn span_strategy() -> impl Strategy<Value = Span> {
     ]
 }
 
+/// Texts that once lost their formatting when written back.
+#[test]
+fn fixed_texts_are_stable() {
+    // The highlight closed right after the line break inside the underline, where `==` cannot
+    // close, and every mark was dropped (CI run 51448314162).
+    let ci = "<u>a</u>==<u>a\n</u>[==";
+    // The same with other marks, a `{name}` that is text and not a colour, and bold next to italic
+    // where no single delimiter spells both.
+    for t in [ci, "*_*~~*a* a~~", r"=={a\}==", "x^2*_*__a__", "**a**<u>*_*</u>x^2", r"**_**[*\**]()a", "a*a*[_**`**~~_", "a**_**[]()*_*x^2", "`  a  `", "x^2*_**``**a_***"] {
+        let spans = parse_inline(t);
+        let written = spans_to_inline(&spans);
+        assert_eq!(without_blank_marks(&parse_inline(&written)), without_blank_marks(&spans), "text {t:?} written {written:?}");
+        assert_eq!(spans_to_inline(&parse_inline(&written)), written, "text {t:?}");
+    }
+}
+
+/// 2000 cases, or more with `PROPTEST_CASES`.
+fn config() -> ProptestConfig {
+    let config = ProptestConfig::default();
+    ProptestConfig { cases: config.cases.max(2000), ..config }
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 2000, ..ProptestConfig::default() })]
+    #![proptest_config(config())]
 
     /// Any text: what Folio reads from it survives writing it back.
     #[test]
