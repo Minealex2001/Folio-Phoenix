@@ -435,6 +435,47 @@ async fn a_deleted_notebook_is_gone_from_the_server_only() {
     assert_eq!(a.acct.notebooks().await.unwrap().len(), 1);
 }
 
+/// A notebook that was on another server, with another account: it is not on this one, and it can be put here whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_notebook_of_another_server_moves_to_this_one() {
+    let old = Server::start(&[]);
+    let add = |c: &Client, page: &str, text: &str| c.edit(|s| s.insert_block(page, None, None, &block(&text.replace(' ', "-"), "paragraph", text)).unwrap());
+    let (mut a, nb, page) = owner(&old, "own@example.test").await;
+    let hash = a.edit(|s| picture(s, &page, noise(20).as_bytes()));
+    add(&a, &page, "from the old server");
+    wait_until(T, "sent", || pending(&a) == 0).await;
+    a.engine().detach(nb).await.unwrap();
+
+    let srv = Server::start(&[]);
+    let mut b = Client::signup(&srv, "own@example.test", "b").await;
+    (a.engine, a.store) = (None, None);
+    for f in std::fs::read_dir(a.dir.path()).unwrap().map(|f| f.unwrap()) {
+        if f.file_name().to_string_lossy().starts_with("notebook.db") || f.file_name() == "attachments" {
+            std::fs::rename(f.path(), b.dir.path().join(f.file_name())).unwrap();
+        }
+    }
+    reopen(&mut b);
+    b.start(nb).await;
+    wait_until(T, "not here", || problem(&b, nb) == Some(SyncProblem::Deleted)).await;
+    add(&b, &page, "written meanwhile");
+
+    b.engine().detach(nb).await.unwrap();
+    b.acct.unlink(b.store()).await.unwrap();
+    reopen(&mut b);
+    let nb2 = b.publish().await;
+    assert_ne!(nb2, nb);
+    b.start(nb2).await;
+    add(&b, &page, "and after");
+    let mut c = Client::another_device(&srv, &b, "c").await;
+    c.join(nb2).await;
+    c.start(nb2).await;
+    converge(&[&b, &c], nb2, T).await;
+    for t in ["from the old server", "written meanwhile", "and after"] {
+        assert!(texts(&c).contains(&t.into()), "{t}");
+    }
+    wait_until(T, "the picture", || c.read(|s| s.attachment_info(&hash).unwrap().is_some())).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_member_taken_out_is_told_and_can_come_back() {
     let srv = Server::start(&[]);
