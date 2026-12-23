@@ -940,6 +940,8 @@ Minealex Games vuelve a tener cuentas, propuesta: que entre con la de Folio, y n
 - **Autoalojable** (decidido por el dueño el 2026-12-20):
   - **No solo Docker** (dueño, 2026-12-22): también instalado directamente en un servidor Linux (servicio de systemd) y en un
     Windows siempre encendido (servicio de Windows), con el mismo programa y el mismo panel. Va en C10.
+  - **Que sea «plug and play»** (dueño, 2026-12-23): montar el servidor tiene que ser tan fácil como los demás servicios de Docker, y va
+    antes de seguir con la web. Propuesta con maqueta, sin aprobar: `crates/ui/mockup/autoalojar/` (`NOTAS.md`, con las cuatro decisiones).
   - **Particulares y familias:** gratis. El mismo binario y la misma imagen, con un `docker-compose.yml` de ejemplo y una guía
     (`docs/AUTOALOJAR.md`, cuando toque).
   - **Empresas (Teams autoalojado, decidido por el dueño el 2026-12-21):** licencia **única por versión mayor**, sin

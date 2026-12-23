@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Tu servidor de Folio</title>
+<meta name="claude:search" content="Maqueta interactiva del asistente que prepara un servidor propio de Folio Cloud la primera vez que se arranca: contraseña, dirección, correo y listo. Se recorre paso a paso, con estados de error simulados.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../../../cloud-server/src/web/admin/admin.css">
+<style>
+/* Lo que añade el asistente al panel. */
+body{overflow:hidden}
+.mk{flex:none;display:flex;gap:6px;align-items:center;overflow-x:auto;padding:8px 12px;background:#111;color:#bbb;font-size:12px;scrollbar-width:none}
+.mk button{padding:5px 10px;border-radius:7px;white-space:nowrap;color:#bbb}.mk button.on{background:#333;color:#fff}.mk i{flex:none;width:1px;height:18px;background:#333;margin:0 4px}
+#app.out #view{align-items:center;justify-content:flex-start;padding-top:max(32px,9vh)}
+.wz{width:520px;max-width:100%;display:flex;flex-direction:column;gap:22px}
+.wz h1{font-size:32px}.wz .hd{display:flex;flex-direction:column;gap:6px}.wz .hd p{color:var(--text-muted)}
+.wz .hd>.ic{color:var(--accent);margin-bottom:8px}
+.steps{display:flex;gap:6px}.steps i{height:4px;flex:1;border-radius:9px;background:var(--border-strong);position:relative;overflow:hidden}
+.steps i::after{content:'';position:absolute;inset:0;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform var(--slower) var(--out)}.steps i.on::after{transform:none}
+.opt{display:flex;gap:14px;align-items:flex-start;padding:14px 16px;width:100%;transition:background-color var(--leave) var(--out)}
+.opt:hover{background:var(--surface-hover)}.opt>.ic{margin-top:1px;color:var(--text-muted);transition:color var(--base)}.opt.on>.ic{color:var(--accent)}
+.opt b{display:block;font-weight:500;color:var(--text-strong)}.opt small{font-size:13px;color:var(--text-muted)}.opt span{flex:1;min-width:0}
+.rd{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--border-strong);flex:none;margin-top:1px;display:grid;place-items:center;transition:border-color var(--base)}
+.rd::after{content:'';width:8px;height:8px;border-radius:50%;background:var(--accent);transform:scale(0);transition:transform var(--slow) var(--emph)}.on>.rd{border-color:var(--accent)}.on>.rd::after{transform:none}
+.sub2{padding:4px 16px 16px 48px;display:flex;flex-direction:column;gap:12px}
+.fl{display:flex;flex-direction:column;gap:6px}
+.ft{display:flex;justify-content:space-between;gap:8px}.ft .btn{min-width:110px}
+.ck{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--text-secondary);animation:born var(--slow) var(--out) both}.ck .ic{margin-top:1px;color:var(--accent)}.ck.bad .ic{color:var(--danger)}.ck.go .ic{color:var(--text-faint)}.ck b{font-weight:500;color:var(--text-strong)}
+.codebox{display:flex;align-items:center;gap:8px;padding:12px 8px 12px 14px;border-radius:9px;background:var(--surface-sunken);border:1px solid var(--border);font-family:var(--mono);font-size:13px;color:var(--text-strong)}.codebox span{flex:1;min-width:0;overflow-wrap:anywhere}
+pre{margin:0;padding:14px 16px;border-radius:12px;border:1px solid var(--border);background:var(--surface-sunken);font:13px/1.6 var(--mono);color:var(--text);overflow-x:auto}
+@media(max-width:760px){.sub2{padding-left:16px}.wz h1{font-size:28px}.btn.lg{height:42px}#app.out #view{padding-top:24px}}
+</style>
+</head>
+<body>
+<div class="mk" id="mk" aria-label="Controles de la maqueta"></div>
+<div id="app" class="out"><main id="main"><div id="view"></div></main></div>
+<div class="toasts" id="toasts" role="status"></div>
+<script>
+{
+const P = {
+  leaf:'<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>',
+  house:'<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  globe:'<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  route:'<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+  ok:'<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>', bad:'<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  spin:'<path d="M21 12a9 9 0 1 1-6.219-8.56"/>', download:'<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
+  warn:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+};
+const ic = (n, z = 18, c = '') => `<svg class="ic ${c}" width="${z}" height="${z}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const S = {step: 0, way: 'home', name: 'folio.mifamilia.es', check: '', fail: false, mail: false, mailOk: '', key: false, pw: ''};
+const IP = '192.168.1.20', STEPS = ['compose', 'pass', 'address', 'mail', 'done'];
+const YML = `services:
+  folio-cloud:
+    image: ghcr.io/minealex2001/folio-cloud
+    restart: unless-stopped
+    ports:
+      - 8788:8788   # este asistente y el panel
+      - 8787:8787   # Folio
+    volumes:
+      - ./datos:/data`;
+const bar = n => `<div class="steps" role="img" aria-label="Paso ${n} de 4">${[1,2,3,4].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>`;
+const head = (h, p, icon = '') => `<div class="hd">${icon}<h1 tabindex="-1">${h}</h1>${p ? `<p>${p}</p>` : ''}</div>`;
+const btn = (t, a, c = '', x = '') => `<button type="button" class="btn lg ${c}" data-a="${a}" ${x}>${t}</button>`;
+const foot = (dis = false, t = 'Continuar') => `<div class="ft">${btn('Atrás', 'back')}${btn(t, 'next', 'pri', dis ? 'disabled' : '')}</div>`;
+const line = (c, i, t) => `<div class="ck ${c}">${ic(i, 16, i === 'spin' ? 'spin' : '')}<span>${t}</span></div>`;
+const opt = (k, i, t, d, inner) => `<div><button type="button" class="opt ${S.way === k ? 'on' : ''}" data-way="${k}" role="radio" aria-checked="${S.way === k}">${ic(i, 20)}<span><b>${t}</b><small>${d}</small></span><i class="rd"></i></button><div class="fold ${S.way === k && inner ? 'open' : ''}"><div><div class="sub2">${inner}</div></div></div></div>`;
+const url = () => S.way === 'home' ? `${IP}:8787` : S.name;
+
+const checks = () => !S.check ? '' : S.check === 'run' ? line('go', 'spin', 'Comprobando…')
+  : S.fail ? line('', 'ok', 'El nombre existe') + line('bad', 'bad', `<b>No se llega desde internet.</b><br>En el router, manda el puerto 443 a ${IP}, puerto 8787.`)
+  : line('', 'ok', 'El nombre existe') + line('', 'ok', 'Se llega desde internet') + line('', 'ok', S.way === 'name' ? 'Certificado listo; se renueva solo' : 'El certificado es válido');
+const nameField = a => `<label class="fl"><span class="lbl">${a}</span><span class="field"><input id="nm" value="${esc(S.name)}" spellcheck="false" autocapitalize="off"></span></label>${checks()}<button type="button" class="btn" data-a="check" ${S.check === 'run' ? 'disabled' : ''}>${S.check && S.check !== 'run' ? 'Volver a comprobar' : 'Comprobar'}</button>`;
+
+const V = {
+  compose: () => head('En la app de Docker', 'Un proyecto nuevo, pegar esto y arrancar. No hay que rellenar nada.', ic('leaf', 34))
+    + `<pre>${esc(YML)}</pre><div class="ft"><button type="button" class="btn lg" data-a="copyyml">Copiar</button>${btn(`Abrir ${IP}:8788`, 'next', 'pri')}</div>`,
+  pass: () => bar(1) + head('Tu servidor de Folio', 'Elige la contraseña del administrador.', ic('leaf', 34))
+    + `<label class="fl"><span class="lbl">Contraseña</span><span class="field"><input id="pw" type="password" autocomplete="new-password"></span></label>
+       <p class="note">Solo para este panel. No abre las libretas de nadie.</p><div class="ft"><span></span>${btn('Continuar', 'next', 'pri', S.pw.length < 10 ? 'disabled' : '')}</div>`,
+  address: () => bar(2) + head('¿Desde dónde se usará?', 'Se puede cambiar después.')
+    + `<div class="grp" role="radiogroup">
+      ${opt('home', 'house', 'Solo en casa', 'Sin dominio ni abrir puertos. Fuera, con tu VPN.', '')}
+      ${opt('name', 'globe', 'Desde cualquier sitio', 'Con un nombre tuyo. El certificado se pide solo.', nameField('Nombre'))}
+      ${opt('proxy', 'route', 'Ya tengo un proxy o un túnel', `Apúntalo a ${IP}:8787.`, nameField('Dirección pública'))}
+    </div>` + foot(S.way !== 'home' && (S.check !== 'done' || S.fail)),
+  mail: () => bar(3) + head('Correo', 'Para enviar invitaciones y códigos. Sin él, los das tú desde el panel.')
+    + `<div class="grp"><div class="row"><div class="row-h"><div class="row-t"><div class="row-title"><span>Enviar correos</span></div></div><button type="button" class="sw ${S.mail ? 'on' : ''}" role="switch" aria-checked="${S.mail}" aria-label="Enviar correos" data-a="mail"><i></i></button></div></div>
+      <div class="fold ${S.mail ? 'open' : ''}"><div><div class="sub2" style="padding-left:16px">
+        <div class="two"><label class="fl"><span class="lbl">Servidor</span><span class="field"><input id="mh" placeholder="smtp.ejemplo.es"></span></label><label class="fl"><span class="lbl">Puerto</span><span class="field"><input id="mp" value="587" inputmode="numeric"></span></label></div>
+        <div class="two"><label class="fl"><span class="lbl">Usuario</span><span class="field"><input id="mu" placeholder="folio@ejemplo.es"></span></label><label class="fl"><span class="lbl">Contraseña</span><span class="field"><input id="mw" type="password" autocomplete="off"></span></label></div>
+        ${S.mailOk === 'run' ? line('go', 'spin', 'Enviando…') : S.mailOk ? line('', 'ok', 'Correo de prueba enviado') : ''}
+        <button type="button" class="btn" data-a="mailtest">Enviar una prueba</button></div></div></div></div>` + foot(S.mail && S.mailOk !== 'done'),
+  done: () => bar(4) + head('Listo', 'En Folio, elige «Usar mi servidor» y pega esto:')
+    + `<div class="codebox"><span>${esc(url())}${S.way === 'home' ? '#K7QM-2XVD-9RTH-4WPA' : ''}</span><button type="button" class="btn" data-a="copy">Copiar</button></div>
+    ${S.way === 'home' ? '<p class="note">Lo que va detrás de # es la huella de tu servidor: Folio la comprueba siempre.</p>' : ''}
+    <div class="callout warn">${ic('warn', 20)}<div class="cb"><b>Guarda la llave del servidor</b><p>Sin ella, una copia restaurada no deja entrar con contraseña.</p></div><button type="button" class="btn" data-a="key">${S.key ? 'Descargada' : 'Descargar'}</button></div>
+    <div class="ft">${btn('Atrás', 'back')}${btn('Ir al panel', 'panel', 'pri', S.key ? '' : 'disabled')}</div>`,
+};
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
+document.documentElement.classList.toggle('reduce', calm.matches);
+if (matchMedia('(prefers-color-scheme:dark)').matches) document.documentElement.dataset.theme = 'dark';
+
+function render(enter) {
+  const id = document.activeElement?.id, at = id && document.activeElement.selectionStart;
+  $('#view').innerHTML = `<div class="wz ${enter ? 'born' : ''}">${V[STEPS[S.step]]()}</div>`;
+  if (id && $('#' + id)) { $('#' + id).focus(); try { $('#' + id).setSelectionRange(at, at); } catch {} }
+  if (STEPS[S.step] === 'pass' && $('#pw')) $('#pw').value = S.pw;
+  $('#mk').innerHTML = ['Docker', 'Contraseña', 'Dirección', 'Correo', 'Listo'].map((t, i) => `<button type="button" class="${i === S.step ? 'on' : ''}" data-go="${i}">${t}</button>`).join('')
+    + `<i></i><button type="button" class="${S.fail ? 'on' : ''}" data-a="fail">Puerto cerrado</button><button type="button" data-a="theme">Tema</button>`;
+  if (enter) $('#main').scrollTop = 0;
+}
+function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.innerHTML = ic('ok') + `<span class="m">${t}</span>`; $('#toasts').append(d); setTimeout(() => { d.classList.add('leaving'); setTimeout(() => d.remove(), 200); }, 2200); }
+// Las animaciones de plegar y del interruptor necesitan que el elemento siga ahí: primero la clase, luego pintar.
+const soft = f => { f(); setTimeout(render, calm.matches ? 0 : 260); };
+const A = {
+  next: () => { S.step = Math.min(S.step + 1, 4); render(true); }, back: () => { S.step--; render(true); },
+  copyyml: () => { navigator.clipboard?.writeText(YML).catch(() => {}); toast('Copiado'); },
+  copy: () => { navigator.clipboard?.writeText($('.codebox span').textContent).catch(() => {}); toast('Copiado'); },
+  check: () => { S.check = 'run'; render(); setTimeout(() => { S.check = 'done'; render(); }, 1100); },
+  mail: () => soft(() => { S.mail = !S.mail; $('.sw').classList.toggle('on', S.mail); $('.fold').classList.toggle('open', S.mail); }),
+  mailtest: () => { S.mailOk = 'run'; render(); setTimeout(() => { S.mailOk = 'done'; render(); }, 1000); },
+  key: () => { S.key = true; render(); toast('Maqueta: aquí se descarga el fichero'); },
+  panel: () => toast('Aquí se abre el panel que ya existe'),
+  fail: () => { S.fail = !S.fail; if (S.fail && S.way === 'home') S.way = 'name'; S.step = 2; S.check = S.fail ? 'done' : ''; render(true); },
+  theme: () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; },
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.go) { S.step = +b.dataset.go; render(true); }
+  else if (b.dataset.way && b.dataset.way !== S.way) soft(() => { S.way = b.dataset.way; S.check = ''; S.fail = false;
+    document.querySelectorAll('.opt').forEach(o => { const on = o.dataset.way === S.way; o.classList.toggle('on', on); o.nextElementSibling.classList.toggle('open', on && S.way !== 'home'); }); });
+  else A[b.dataset.a]?.();
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'pw') { S.pw = e.target.value; $('[data-a=next]').disabled = S.pw.length < 10; }
+  if (e.target.id === 'nm') { S.name = e.target.value; if (S.check) { S.check = ''; render(); } }
+});
+render(true);
+}
+</script>
+</body>
+</html>
