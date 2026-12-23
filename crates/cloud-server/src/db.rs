@@ -11,6 +11,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use crate::mail::Lang;
+use crate::oauth::db::SCHEMA_9;
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::account::{CredId, IdentityPublic, SlotKind};
 use folio_cloud_proto::api::{AccountSpace, DeviceRow, EnvelopeOut, JoinSize, NotebookRow, PasskeyInfo, Slot};
@@ -23,8 +24,9 @@ use sha2::{Digest, Sha256};
 /// table, so 2 is migrated). 4: C3c (space per account, notebook names, when a notebook last changed).
 /// 5: sessions that must prove themselves, and the recovery key's proof. 6: C3d (the admin panel,
 /// `admin/db.rs`; suspended and deleted accounts). 7: deletion by the account's owner, the language to write to
-/// each account in, and which devices it was told about.
-const SCHEMA_VERSION: i64 = 8;
+/// each account in, and which devices it was told about. 8: attachments nobody uses. 9: the website
+/// (`oauth/db.rs`).
+const SCHEMA_VERSION: i64 = 9;
 
 /// Added in 7. `delete_own`: its owner asked for the deletion (`delete_after`) and may take it back; an
 /// administrator's is not theirs to undo. `lang`: `es` or `en`, NULL until a client says. `known`: the device has
@@ -255,13 +257,14 @@ impl Db {
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // What each older schema still needs.
         let steps: Option<&[&str]> = match v {
-            0 => Some(&[SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8]),
-            2 => Some(&[SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8]),
-            3 => Some(&[SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8]),
-            4 => Some(&[SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8]),
-            5 => Some(&[SCHEMA_6, SCHEMA_7, SCHEMA_8]),
-            6 => Some(&[SCHEMA_7, SCHEMA_8]),
-            7 => Some(&[SCHEMA_8]),
+            0 => Some(&[SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9]),
+            2 => Some(&[SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9]),
+            3 => Some(&[SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9]),
+            4 => Some(&[SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9]),
+            5 => Some(&[SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9]),
+            6 => Some(&[SCHEMA_7, SCHEMA_8, SCHEMA_9]),
+            7 => Some(&[SCHEMA_8, SCHEMA_9]),
+            8 => Some(&[SCHEMA_9]),
             _ => None,
         };
         if let Some(steps) = steps {

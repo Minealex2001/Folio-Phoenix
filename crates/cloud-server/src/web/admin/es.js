@@ -341,6 +341,8 @@ const T_ES = {
   "log.passkey_add": "Registró la passkey «{label}»",
   "log.passkey_remove": "Quitó la passkey «{label}»",
   "log.admin_new": "Creó al administrador {email}",
+  "log.web_add": "Dio acceso a la web «{name}»",
+  "log.web_remove": "Quitó el acceso a la web «{name}»",
   "log.sign_in": "Entró en el panel",
   "log.other": "Otra acción",
 };

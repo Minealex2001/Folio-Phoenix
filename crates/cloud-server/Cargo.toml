@@ -22,7 +22,7 @@ serde_bytes = "0.11"
 serde_json.workspace = true
 anyhow.workspace = true
 # HTTP and WebSocket. MIT.
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio", "ws"] }
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "matched-path", "query", "tokio", "ws"] }
 # The runtime (already in the tree). MIT.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
@@ -41,6 +41,8 @@ lettre = { version = "0.11.26", default-features = false, features = ["builder",
 # RustCrypto underneath (no OpenSSL). `conditional-ui` gives the discoverable sign-in. MPL-2.0 (file-level
 # copyleft; used unmodified). https://docs.rs/webauthn-rs/0.6.3
 webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
+# The `id_token` of the website's sign-in (ES256); already in the tree through webauthn-rs. MIT OR Apache-2.0.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 # Resident memory for GET /status (load test, admin). MIT OR Apache-2.0.
 memory-stats = "1"
@@ -53,6 +55,7 @@ rustix = { version = "1", features = ["fs"] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+# The website of `web.rs` checks the `id_token` as any other would.
 folio-sync = { path = "../sync" }
 folio-store = { path = "../store" }
 folio-secrets = { path = "../secrets" }

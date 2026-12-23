@@ -18,6 +18,7 @@
 //!   keys, devices, rosters and envelopes.
 //! - `passkey.rs`: WebAuthn (sign in, add, list, remove); `desktop.rs` and `web/`: the page the app opens
 //!   in the browser for it; `link.rs`: carrying the account key from a signed-in device to a new one.
+//! - `oauth/`: signing in to the website with the account (OpenID Connect).
 //! - `mail.rs`: sending the codes; `setup_key.rs`: the server's own secrets, outside the database.
 //! - `ws.rs`: one WebSocket per device, subscribed to several notebooks.
 //! - `admin/`: the administration panel, on an address of its own (docs/FOLIO_CLOUD_PANEL.md), and backups.
@@ -35,6 +36,7 @@ mod http;
 pub use http::{Access, ROUTES};
 mod hub;
 mod link;
+mod oauth;
 mod own;
 pub mod mail;
 pub mod metrics;
@@ -183,6 +185,7 @@ pub struct App {
     /// `None`: no public address was given, so no passkeys.
     pub(crate) passkeys: Option<passkey::Passkeys>,
     pub(crate) flows: desktop::Flows,
+    pub(crate) web: oauth::Web,
     pub(crate) links: link::Links,
     pub(crate) copies: Option<admin::health::Copies>,
     /// Held while invitations are mailed.
@@ -218,6 +221,7 @@ impl App {
             admin_url: Mutex::new(None),
             passkeys,
             flows: desktop::Flows::default(),
+            web: Default::default(),
             links: link::Links::default(),
             db: Mutex::new(db),
             blobs,
@@ -410,12 +414,14 @@ pub fn compact_once(app: &App) -> Result<usize> {
     let mut db = app.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut total = 0;
     db.purge_codes()?;
+    db.purge_web_sessions()?;
     app.code_sends.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, v| v.iter().any(|t| t.elapsed() < Duration::from_secs(3600)));
     app.logins.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, p| !p.expired());
     if let Some(p) = &app.passkeys {
         p.forget_expired();
     }
     app.flows.forget_expired();
+    app.web.forget_expired();
     for (nb, upto) in db.compactable(folio_cloud_proto::wire::WHOLE_NOTEBOOK)? {
         let (n, mark) = db.compact(nb, upto, cutoff)?;
         if n > 0 {

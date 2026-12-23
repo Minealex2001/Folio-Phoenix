@@ -176,6 +176,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:
   los edita el dueño en su panel de administración.
+  Entrar en la web con Folio (2026-12-23): `crates/cloud-server/src/oauth/`, solo el servidor (la web es otro repositorio). Una ruta
+  para la web lleva `Access::Website`; un token suyo no abre nada más. Beta cerrada en `api.folio.com.es`; pruebas en `cloud-dev`.
   Maqueta del panel de administración aprobada (2026-12-22, con tres ediciones, planes, descuentos y licencias): `crates/ui/mockup/admin/`.
   Borrador de PR #78 (no se fusiona; enlazado a la #59). **Toda escritura del almacén
   comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar

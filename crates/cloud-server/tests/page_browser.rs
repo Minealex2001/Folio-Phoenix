@@ -249,3 +249,124 @@ async fn the_page_in_a_real_browser() {
     let problems: Vec<_> = c.problems.iter().filter(|p| !p.contains("favicon.ico")).collect();
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+/// The sign-in page of the website (`oauth/`): with a mail code, without an account, and with a passkey.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a browser: see the file comment"]
+async fn signing_in_to_the_website_in_a_real_browser() {
+    let Ok(exe) = std::env::var("FOLIO_TEST_BROWSER") else { panic!("set FOLIO_TEST_BROWSER") };
+    let mut c = Chrome::start(&exe).await;
+    let srv = Server::start(&[]);
+    let origin = srv.base.replace("127.0.0.1", "localhost");
+    // The website: it says «ok» to whatever comes.
+    let web = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let back = format!("http://localhost:{}/cb", web.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = web.accept().await {
+            use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+            let _ = s.read(&mut [0; 4096]).await;
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await;
+        }
+    });
+    let (id, _) = srv.db().put_web_client("web", &[&back]).unwrap();
+    let page = |lang: &str| {
+        let e = |s: &str| s.replace(':', "%3A").replace('/', "%2F");
+        let challenge = folio_cloud_proto::crypto::b64url(&[7; 32]);
+        format!("{origin}/oauth/authorize?client_id={id}&redirect_uri={}&response_type=code&scope=openid&state=st&code_challenge={challenge}&code_challenge_method=S256&ui_locales={lang}", e(&back))
+    };
+    let shown = |v: &str| format!("document.body?.dataset.view === '{v}' && [...document.querySelectorAll('button')].some((b) => !b.disabled)");
+    let open = async |c: &mut Chrome, lang: &str| {
+        c.call("Page.navigate", json!({ "url": page(lang) })).await;
+        c.until(&format!("location.pathname === '/oauth/authorize' && document.readyState === 'complete' && {}", shown("start"))).await;
+    };
+    // As if typed: the page's own events run.
+    let write = async |c: &mut Chrome, id: &str, t: &str| {
+        c.eval(&format!("document.getElementById('{id}').focus(); document.getElementById('{id}').select()")).await;
+        c.call("Input.insertText", json!({ "text": t })).await;
+    };
+    let enter = async |c: &mut Chrome| {
+        for kind in ["keyDown", "keyUp"] {
+            c.call("Input.dispatchKeyEvent", json!({ "type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": if kind == "keyDown" { "\r" } else { "" } })).await;
+        }
+    };
+    let last_code = async |mail: &str| folio_sync::dev::last_code(&srv.base, mail).await.unwrap();
+    let returned = "location.pathname === '/cb' && location.search.includes('state=st') && location.search.includes('code=')";
+
+    // Its first time, in Spanish.
+    c.authenticator(true).await;
+    c.dark(false).await;
+    open(&mut c, "es").await;
+    assert_eq!(c.eval("document.activeElement.id").await, "email");
+    c.shot("web-start-es-light").await;
+    write(&mut c, "email", "persona@example.org").await;
+    enter(&mut c).await;
+    c.until(&shown("code")).await;
+    assert_eq!(c.eval("document.activeElement.id + document.getElementById('verify').disabled").await, "codetrue");
+    let right = last_code("persona@example.org").await;
+    let wrong = if right.ends_with('0') { right[..7].to_string() + "1" } else { right[..7].to_string() + "0" };
+    write(&mut c, "code", &wrong).await;
+    assert_eq!(c.eval("document.getElementById('code').value").await, format!("{} {}", &wrong[..4], &wrong[4..]));
+    enter(&mut c).await;
+    c.until("!document.querySelector('[data-error=wrong_code]').hidden && !document.getElementById('resend').disabled").await;
+    c.shot("web-wrong-es-light").await;
+    c.click("resend").await;
+    c.until("!document.querySelector('[data-error=sent]').hidden && !document.getElementById('resend').disabled").await;
+    c.shot("web-resent-es-light").await;
+    write(&mut c, "code", &last_code("persona@example.org").await).await;
+    c.click("verify").await;
+    c.until(&shown("new")).await;
+    c.dark(true).await;
+    c.shot("web-new-es-dark").await;
+    // Another address after all, and back.
+    c.eval("document.querySelector('[data-is=new] .change').click()").await;
+    c.until(&shown("start")).await;
+    enter(&mut c).await;
+    c.until(&shown("code")).await;
+    write(&mut c, "code", &last_code("persona@example.org").await).await;
+    enter(&mut c).await;
+    c.until(&shown("new")).await;
+    c.click("create").await;
+    c.until(returned).await;
+    let account = srv.db().account_by_email("persona@example.org").unwrap().unwrap();
+
+    // Suspended; and the way back.
+    srv.db().set_suspended(account, true).unwrap();
+    open(&mut c, "en").await;
+    c.shot("web-start-en-dark").await;
+    write(&mut c, "email", "persona@example.org").await;
+    enter(&mut c).await;
+    c.until(&shown("code")).await;
+    write(&mut c, "code", &last_code("persona@example.org").await).await;
+    enter(&mut c).await;
+    c.until(&shown("suspended")).await;
+    c.shot("web-suspended-en-dark").await;
+    c.click("back").await;
+    c.until("location.pathname === '/cb' && location.search.includes('error=access_denied')").await;
+
+    // A passkey made in the app's page signs in here. Without one, the page says so.
+    let a = Client::signup(&srv, "browser@example.test", "a").await;
+    open(&mut c, "es").await;
+    c.click("passkey").await;
+    c.until("!document.querySelector('[data-error=no_passkey]').hidden && !document.getElementById('passkey').disabled").await;
+    c.shot("web-no-passkey-es-dark").await;
+    let (tx, mut urls) = mpsc::unbounded_channel::<String>();
+    let tell = move |u: &str| Ok(tx.send(u.to_string())?);
+    let app = Browser { open: &tell, lang: "es" };
+    let (added, ()) = tokio::join!(a.acct.add_passkey_in_browser(&app, "PC"), async {
+        c.go(&urls.recv().await.unwrap()).await;
+        c.click("go").await;
+        c.until("location.pathname === '/auth/desktop/done'").await;
+    });
+    added.unwrap();
+    open(&mut c, "es").await;
+    c.click("passkey").await;
+    c.until(returned).await;
+
+    // A request that names no website.
+    c.call("Page.navigate", json!({ "url": format!("{origin}/oauth/authorize") })).await;
+    c.until("location.search === '' && document.body?.dataset.view === 'expired'").await;
+    c.shot("web-expired").await;
+    // (the answers that are not 200 are the ones asked for above)
+    let problems: Vec<_> = c.problems.iter().filter(|p| !p.contains("favicon.ico") && !p.contains("/oauth/page/code") && !p.contains("/oauth/authorize")).collect();
+    assert!(problems.is_empty(), "{problems:#?}");
+}

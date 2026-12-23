@@ -69,6 +69,12 @@ impl Soft {
         self.clone()
     }
 
+    /// Use the passkey for `options`, on a page of `origin`: the whole answer.
+    #[allow(dead_code)] // (each test file uses some of this)
+    pub fn sign(&self, options: &Value, origin: &str) -> Value {
+        self.run(&PasskeyRequest { options: options.to_string(), origin: origin.into(), window: 0 }, false).unwrap()
+    }
+
     /// The whole answer, as a browser gives it (PRF output included).
     fn run(&self, req: &PasskeyRequest, create: bool) -> Result<Value, PasskeyError> {
         *self.uses.lock().unwrap() += 1;
@@ -230,7 +236,7 @@ pub fn assert_not_stored(dir: &std::path::Path, secrets: &[(&str, Vec<u8>)]) {
     for f in all {
         let Ok(content) = std::fs::read(&f) else { continue };
         db |= content.starts_with(b"SQLite format 3");
-        log |= find(&content, b"auth: device signed in") || find(&content, b"admin: signed in");
+        log |= find(&content, b"auth: device signed in") || find(&content, b"admin: signed in") || find(&content, b"web: signed in");
         for (name, s) in secrets {
             for form in [s.clone(), hex(s).into_bytes(), hex(s).to_uppercase().into_bytes(), b64url(s).into_bytes(), b64url(s).replace('-', "+").replace('_', "/").into_bytes()] {
                 assert!(!find(&content, &form), "{name} is in {}", f.display());

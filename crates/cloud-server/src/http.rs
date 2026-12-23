@@ -10,6 +10,7 @@
 //! | account, OPAQUE, roster and key routes | `account.rs` (table in `folio_cloud_proto::api`) |
 //! | changing the address, the export, deleting the account | `own.rs` |
 //! | passkeys, the browser page, a new device's request | `passkey.rs`, `desktop.rs`, `link.rs` |
+//! | signing in to the website, and what it may read | `oauth/` |
 //! | `GET /dev/last-code?email=` | only with `--dev` (JSON) |
 //!
 //! Who may call each route is [`ROUTES`]: nobody without a session, but for the few that make one, and
@@ -34,7 +35,7 @@ use serde::Deserialize;
 use crate::App;
 use crate::account as acct;
 use crate::mail::Lang;
-use crate::{desktop, link, own, passkey};
+use crate::{desktop, link, oauth, own, passkey};
 use crate::db::Authed;
 
 pub struct HttpErr(pub StatusCode, pub ApiError);
@@ -114,6 +115,22 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/auth/desktop/finish", post(desktop::finish))
         .route("/auth/desktop/cancel", post(desktop::cancel))
         .route("/auth/desktop/exchange", post(desktop::exchange))
+        .route("/auth/passkey.js", get(desktop::passkey_script))
+        .route("/.well-known/openid-configuration", get(oauth::token::discovery))
+        .route("/oauth/jwks", get(oauth::token::jwks))
+        .route("/oauth/authorize", get(oauth::authorize))
+        .route("/oauth/page.js", get(oauth::script))
+        .route("/oauth/page.css", get(oauth::style))
+        .route("/oauth/page/email", post(oauth::email))
+        .route("/oauth/page/code", post(oauth::code))
+        .route("/oauth/page/create", post(oauth::create))
+        .route("/oauth/page/passkey/options", post(oauth::passkey_options))
+        .route("/oauth/page/passkey/finish", post(oauth::passkey_finish))
+        .route("/oauth/page/cancel", post(oauth::cancel))
+        .route("/oauth/token", post(oauth::token::exchange))
+        .route("/oauth/revoke", post(oauth::token::revoke))
+        .route("/oauth/userinfo", get(oauth::token::userinfo).post(oauth::token::userinfo))
+        .route("/web/v1/account", get(oauth::token::account))
         .route("/link", post(link::start).get(link::list))
         .route("/link/{id}", get(link::view))
         .route("/link/{id}/offer", post(link::offer))
@@ -166,6 +183,8 @@ pub enum Access {
     Unproven,
     /// A session that proved itself.
     Proven,
+    /// Not a session of ours: an access token of the website (`oauth/`), which opens nothing else.
+    Website,
 }
 
 /// Every route and what it needs. One that is missing here is refused.
@@ -207,6 +226,23 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/auth/desktop/finish", Public),
         ("POST", "/auth/desktop/cancel", Public),
         ("POST", "/auth/desktop/exchange", Public),
+        ("GET", "/auth/passkey.js", Public),
+        ("GET", "/.well-known/openid-configuration", Public),
+        ("GET", "/oauth/jwks", Public),
+        ("GET", "/oauth/authorize", Public),
+        ("GET", "/oauth/page.js", Public),
+        ("GET", "/oauth/page.css", Public),
+        ("POST", "/oauth/page/email", Public),
+        ("POST", "/oauth/page/code", Public),
+        ("POST", "/oauth/page/create", Public),
+        ("POST", "/oauth/page/passkey/options", Public),
+        ("POST", "/oauth/page/passkey/finish", Public),
+        ("POST", "/oauth/page/cancel", Public),
+        ("POST", "/oauth/token", Public),
+        ("POST", "/oauth/revoke", Public),
+        ("GET", "/oauth/userinfo", Website),
+        ("POST", "/oauth/userinfo", Website),
+        ("GET", "/web/v1/account", Website),
         ("POST", "/link", Unproven),
         ("GET", "/link", Proven),
         ("GET", "/link/{id}", Unproven),
@@ -253,7 +289,8 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
     let mut caller = None;
     if let Some(path) = req.extensions().get::<MatchedPath>() {
         let checked = match access(req.method().as_str(), path.as_str()) {
-            Some(Access::Public) => Ok(()),
+            // (Website: the token is not a session; the handler asks for its scope.)
+            Some(Access::Public | Access::Website) => Ok(()),
             Some(Access::Any) => auth_any(&app, req.headers()).await.map(drop),
             Some(Access::Returning) => auth_returning(&app, req.headers()).await.map(|w| caller = Some(w)),
             Some(Access::Unproven) => auth_unproven(&app, req.headers()).await.map(|w| caller = Some(w)),

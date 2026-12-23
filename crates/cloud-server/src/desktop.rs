@@ -205,7 +205,7 @@ struct Redirect {
 
 /// Only our own page calls these: browsers put `Origin` on every POST, and the JSON body keeps other
 /// sites from sending one without a preflight nobody answers.
-fn same_origin(app: &App, headers: &HeaderMap) -> Result<(), HttpErr> {
+pub(crate) fn same_origin(app: &App, headers: &HeaderMap) -> Result<(), HttpErr> {
     let ok = headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) == Some(enabled(app)?.origin.as_str());
     if ok { Ok(()) } else { Err(plain(StatusCode::FORBIDDEN, "not from this page")) }
 }
@@ -347,10 +347,12 @@ const EN: &[(&str, &str)] = &[
 const HTML: &str = include_str!("web/desktop.html");
 const JS: &str = include_str!("web/desktop.js");
 const CSS: &str = include_str!("web/desktop.css");
+/// Shared with the website's sign-in page (`oauth/`).
+const PASSKEY_JS: &str = include_str!("web/passkey.js");
 
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
-fn asset(kind: &'static str, text: String) -> Response {
+pub(crate) fn asset(kind: &'static str, text: String) -> Response {
     (
         [
             (header::CONTENT_TYPE, kind),
@@ -417,6 +419,10 @@ pub async fn script() -> Response {
     asset("text/javascript; charset=utf-8", JS.to_string())
 }
 
+pub async fn passkey_script() -> Response {
+    asset("text/javascript; charset=utf-8", PASSKEY_JS.to_string())
+}
+
 pub async fn style() -> Response {
     asset("text/css; charset=utf-8", CSS.to_string())
 }
@@ -447,7 +453,7 @@ mod tests {
 
     #[test]
     fn nothing_from_elsewhere_and_nothing_inline() {
-        for t in [HTML, JS, CSS] {
+        for t in [HTML, JS, CSS, PASSKEY_JS] {
             assert!(!t.contains("https://") && !t.contains("//cdn") && !t.contains("@import"));
         }
         assert!(!HTML.contains("style=") && !HTML.contains("onclick") && !HTML.contains("<style"));

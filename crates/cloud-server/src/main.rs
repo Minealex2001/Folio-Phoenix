@@ -18,6 +18,10 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
        folio-cloud admin account show|suspend|resume|delete|keep <email> --data-dir <folder>
                              delete: in 30 days, until then `keep` undoes it
        folio-cloud admin account limit <email> <MB>|default --data-dir <folder>
+       folio-cloud admin web --data-dir <folder>            the websites people sign in to with their account
+       folio-cloud admin web add <name> <address to go back to>... --data-dir <folder>
+                             its id and secret (shown once); with a name that exists, a new secret
+       folio-cloud admin web remove <name> --data-dir <folder>
        folio-cloud backup check [<id>] --backup-dir <folder>          read a backup whole (default: the last)
        folio-cloud backup restore [<id>] --backup-dir <folder> --data-dir <new folder>
                              into a folder without data; copy the server's own secrets there by hand
@@ -163,6 +167,7 @@ fn command(args: &[String]) -> Option<Result<()>> {
         ("admin", ["create", email]) => data.and_then(|d| folio_cloud::admin::cli::create(&d, email)),
         ("admin", ["accounts"]) => data.and_then(|d| folio_cloud::admin::cli::accounts(&d)),
         ("admin", ["stats"]) => data.and_then(|d| folio_cloud::admin::cli::stats(&d)),
+        ("admin", ["web", rest @ ..]) => data.and_then(|d| folio_cloud::admin::cli::web(&d, rest)),
         ("admin", ["account", what, email, arg @ ..]) if arg.len() < 2 => data.and_then(|d| folio_cloud::admin::cli::account(&d, what, email, arg.first().copied())),
         ("backup", ["check", id @ ..]) if id.len() < 2 => copies.and_then(|c| folio_cloud::admin::cli::check(&c, id.first().copied())),
         ("backup", ["restore", id @ ..]) if id.len() < 2 => copies.and_then(|c| folio_cloud::admin::cli::restore(&c, id.first().copied(), &data?)),

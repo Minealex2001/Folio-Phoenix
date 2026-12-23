@@ -99,6 +99,7 @@ async fn every_route_is_closed_to_a_code_alone() {
                 assert_eq!((status, r), (403, Some(Reject::Unproven)), "{method} {path}");
             }
             Access::Any | Access::Returning | Access::Unproven => open.push(format!("{method} {path}")),
+            Access::Website => assert_eq!(call(&srv, method, path, &s, vec![]).await.0, 401, "{method} {path}: not a token of the website"),
             Access::Public => {}
         }
     }
@@ -157,6 +158,7 @@ async fn an_account_being_deleted_only_lets_its_owner_keep_it() {
                 assert!(matches!(r, (403, Some(Reject::Deleting { .. }))), "{method} {path}: {r:?}");
             }
             Access::Any | Access::Returning => open.push(format!("{method} {path}")),
+            Access::Website => assert_eq!(call(&srv, method, path, &s, vec![]).await.0, 401, "{method} {path}"),
             Access::Public => {}
         }
     }

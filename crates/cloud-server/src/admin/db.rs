@@ -419,6 +419,9 @@ impl Db {
         for (id, _) in &v {
             self.conn.execute("DELETE FROM sessions WHERE device_id = ?1", [id.to_string()])?;
         }
+        if device.is_none() {
+            self.conn.execute("DELETE FROM web_sessions WHERE account_id = ?1", [account.to_string()])?;
+        }
         Ok(v)
     }
 
@@ -458,7 +461,7 @@ impl Db {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM sessions WHERE device_id IN (SELECT id FROM devices WHERE account_id = ?1)", [&id])?;
         tx.execute("UPDATE devices SET label = NULL, revoked_at = COALESCE(revoked_at, ?2) WHERE account_id = ?1", params![id, now_ms()])?;
-        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts"] {
+        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions"] {
             tx.execute(&format!("DELETE FROM {t} WHERE account_id = ?1"), [&id])?;
         }
         tx.execute("DELETE FROM opaque_records WHERE owner = 'acct:' || ?1 OR owner LIKE 'nb:%:' || ?1", [&id])?;

@@ -3,16 +3,16 @@
 **Para quién es:** la IA (o persona) que hace la página web de Folio en **https://minealexgames.com** (`/es/folio`, `/en/folio`; Next.js
 en Vercel). Es la **página principal de Folio**: descargas, actualizaciones, planes de Folio Cloud, pagos y la cuenta. No hace falta
 leer nada más del repositorio para empezar.
-**Fecha:** 2026-12-22. **Servidor:** `folio-cloud` 0.1.0, protocolo 1.2.
+**Fecha:** 2026-12-23. **Servidor:** `folio-cloud` 0.1.0.
 
 **En una frase:** la persona entra en minealexgames.com **con la misma cuenta que usa en la app Folio**, y allí ve su plan, lo paga y
 lo gestiona. No hay una cuenta aparte de Minealex Games.
 
 ## 0. Lee esto primero
 
-1. **El servidor existe, pero todavía no tiene nada para la web.** No hay inicio de sesión web, pagos, planes ni CORS.
-   La sección 3 dice qué hay hoy; las secciones 4 a 6 son el **contrato propuesto**, que se construirá en `folio-cloud`.
-   Todo lo marcado **[POR HACER]** devuelve hoy 404.
+1. **El servidor ya tiene el inicio de sesión (sección 4) y `GET /web/v1/account` (sección 5), pero aún no está publicado en
+   internet:** se prueba en local (sección 10). No hay pagos ni planes. Lo marcado **[POR HACER]** es el contrato propuesto y hoy
+   devuelve 404.
 2. **Las cuentas son de Folio, no de la web.** La web no guarda contraseñas, no crea su propia tabla de usuarios con clave y
    no manda códigos de acceso. Usa «Iniciar sesión con Folio», como se usa «Iniciar sesión con Google».
 3. **La web nunca ve notas, contraseñas ni claves.** Todo el contenido va cifrado de extremo a extremo y ni el servidor
@@ -27,7 +27,7 @@ lo gestiona. No hay una cuenta aparte de Minealex Games.
 | Presentación, ayuda y textos legales | Sí |
 | Descargas y novedades de cada versión | Sí, con datos reales (sección 7) |
 | Diseño de «Planes», «Mi cuenta» y «Licencias» con datos de mentira (secciones 5 y 6) | Sí, detrás de una capa que luego se cambie por la real |
-| Iniciar sesión de verdad | No: falta la sección 4 en el servidor |
+| Iniciar sesión de verdad y «Mi cuenta» | Sí, contra un `folio-cloud` en local (sección 10); en internet, cuando se publique |
 | Cobrar | No: falta la sección 6 y elegir proveedor de pago |
 
 ## 1. Las piezas
@@ -43,7 +43,7 @@ lo gestiona. No hay una cuenta aparte de Minealex Games.
 | Pieza | Qué es |
 |---|---|
 | **Folio** | La app de notas. Funciona entera sin cuenta |
-| **Folio Cloud** (`folio-cloud`) | Servidor propio en Rust con SQLite: cuentas, sincronización cifrada y, más adelante, planes. Estará en `https://api.folio.com.es`. **Aún no está publicado** |
+| **Folio Cloud** (`folio-cloud`) | Servidor propio en Rust con SQLite: cuentas, sincronización cifrada y, más adelante, planes. Estará en `https://api.folio.com.es` (también durante la beta cerrada); el de pruebas, en `https://cloud-dev.folio.com.es`. **Aún no están publicados** |
 | **Página web de Folio** | Lo que vas a hacer tú, en `https://minealexgames.com/{es,en}/folio` |
 | **Folio web** | La app Folio en el navegador. Es **otro proyecto**; no la hagas ni la mezcles con esta web |
 
@@ -107,7 +107,7 @@ Respuesta real de `GET /status`:
   llevaría eso;
 - la gente se acostumbraría a escribir sus códigos de Folio en otro dominio, que es justo lo que hace el phishing.
 
-## 4. Iniciar sesión con Folio **[POR HACER en `folio-cloud`]**
+## 4. Iniciar sesión con Folio **[EXISTE HOY]**
 
 OpenID Connect: flujo *Authorization Code* con PKCE `S256`. Es un estándar, así que **usa una biblioteca conocida** de tu
 framework y no lo programes a mano.
@@ -116,34 +116,41 @@ framework y no lo programes a mano.
 |---|---|
 | Emisor (*issuer*) | `https://api.folio.com.es` |
 | Descubrimiento | `GET /.well-known/openid-configuration` (de aquí salen las demás direcciones) |
-| Rutas previstas | `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/jwks` |
+| Rutas | `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/jwks` |
 | Tipo de cliente | Confidencial: `client_id` + `client_secret`, este solo en el servidor de la web |
-| Permisos (*scopes*) | `openid email account:read billing licenses` |
+| Permisos (*scopes*) | `openid email account:read`. `billing` y `licenses` llegarán con los pagos: hoy, si se piden, se ignoran |
+| Firma del `id_token` | `ES256` (la dice el descubrimiento). Si configuras las rutas a mano en Auth.js, pon `id_token_signed_response_alg: "ES256"` en `client` |
+| Autenticación en `/oauth/token` | `client_secret_basic` o `client_secret_post` |
+| Idioma de la página | `ui_locales=es` o `ui_locales=en`; si falta, el del navegador |
+| `client_id` y `client_secret` | Los da el dueño con `folio-cloud admin web add` |
 | Dirección de vuelta | `https://minealexgames.com/api/folio/auth/callback` (exacta y registrada antes; en desarrollo, `http://localhost:3000/api/folio/auth/callback`) |
 
 **Pasos:**
 
 1. La persona pulsa «Iniciar sesión con Folio». Tu servidor genera `state`, `nonce` y el verificador PKCE, los guarda en una
    cookie temporal y redirige a `/oauth/authorize`.
-2. **En la página de Folio** entra con passkey o con un código al correo. Si no tenía cuenta, se crea ahí en estado `new`.
-3. Folio vuelve a tu dirección con `code` y `state`.
-4. Tu servidor comprueba `state` y cambia el código por los tokens en `/oauth/token`.
+2. **En la página de Folio** entra con passkey o con un código al correo. Si no tenía cuenta, la página le pregunta y la crea en
+   estado `new`. Durante la beta, solo quien tenga invitación.
+3. Folio vuelve a tu dirección con `code`, `state` e `iss` (RFC 9207). Si algo falla o la persona cancela, con `error`
+   (`access_denied`, `invalid_request`, `invalid_scope`…): enseña «No se ha podido entrar» y el botón otra vez.
+4. Tu servidor comprueba `state` y cambia el código por los tokens en `/oauth/token`. Tiene 60 segundos y vale una vez.
 5. Valida el `id_token` (firma, `iss`, `aud`, `exp`, `nonce`) y abre **su propia sesión** con una cookie
    `HttpOnly; Secure; SameSite=Lax`.
 
 Contenido del `id_token`:
 
 ```json
-{"iss":"https://api.folio.com.es","sub":"<uuid de la cuenta>","aud":"<client_id>","email":"persona@example.org","email_verified":true,"nonce":"…","iat":0,"exp":0}
+{"iss":"https://api.folio.com.es","sub":"<uuid de la cuenta>","aud":"<client_id>","email":"persona@example.org","email_verified":true,"nonce":"…","auth_time":0,"iat":0,"exp":0}
 ```
 
 - `sub` es el id de la cuenta. Es lo único que la web necesita guardar para reconocer a alguien.
-- El token de acceso será corto (del orden de 1 hora) y se renovará con un *refresh token* que cambia en cada uso. Los dos se
-  quedan **en tu servidor**, nunca en `localStorage` ni en el JavaScript de la página.
+- El token de acceso dura 1 hora y se renueva con un *refresh token* que **cambia en cada uso**: guarda siempre el último. Usar uno
+  viejo pasados 30 segundos cierra la sesión, porque parece robado. La sesión acaba a los 30 días sin renovarse y, como mucho, a
+  los 90 días de entrar. Los dos se quedan **en tu servidor**, nunca en `localStorage` ni en el JavaScript de la página.
 - Esos tokens **solo valen para `/web/v1/*`**. No abren libretas, dispositivos ni claves.
 - Cerrar sesión: borra tu sesión y llama a `/oauth/revoke`. No cierra Folio en los equipos de la persona.
 
-## 5. API para la web: `/web/v1` **[POR HACER en `folio-cloud`]**
+## 5. API para la web: `/web/v1` **[HOY SOLO `GET /web/v1/account`]**
 
 - JSON en UTF-8, con `Authorization: Bearer <access_token>`, y **siempre desde tu servidor**. No habrá CORS.
 - Fechas en milisegundos UTC (acaban en `_ms`). Importes en céntimos, enteros, con su moneda. Nunca uses decimales flotantes.
@@ -152,14 +159,16 @@ Contenido del `id_token`:
 | Ruta | Qué hace | Permiso |
 |---|---|---|
 | `GET /web/v1/catalog` | Planes y precios a la venta | Ninguno |
-| `GET /web/v1/account` | Cuenta, plan y espacio | `account:read` |
+| `GET /web/v1/account` **[EXISTE HOY]** | Cuenta, plan y espacio | `account:read` |
 | `POST /web/v1/checkout` | Crea un pago y da la dirección a la que ir | `billing` |
 | `POST /web/v1/portal` | Dirección para cambiar tarjeta, ver facturas o cancelar | `billing` |
 | `GET /web/v1/licenses` | Licencias de servidor propio compradas | `licenses` |
 | `GET /web/v1/activations/{código}` | Datos de un servidor que pide activarse | `licenses` |
 | `POST /web/v1/activations/{código}/approve` | Aprueba esa activación con una licencia | `licenses` |
 
-### `GET /web/v1/account`
+### `GET /web/v1/account` **[EXISTE HOY]**
+
+Mientras no haya pagos, `plan` es siempre `{"id": "free", "status": "none"}` con lo demás a `null`.
 
 ```json
 {
@@ -167,10 +176,12 @@ Contenido del `id_token`:
   "email": "persona@example.org",
   "state": "ready",
   "plan": {"id": "personal", "status": "active", "renews_ms": 1800000000000, "ends_ms": null, "seats": null},
-  "space": {"used_bytes": 52428800, "quota_bytes": 10737418240}
+  "space": {"used_bytes": 52428800, "quota_bytes": 10737418240},
+  "deletes_ms": null
 }
 ```
 
+- `deletes_ms`: si no es `null`, la persona ha pedido borrar su cuenta y se borrará ese día. Se cancela desde Folio.
 - `plan.id`: `free`, `personal`, `student` o `teams`.
 - `plan.status`:
 
@@ -340,6 +351,17 @@ Pon todo lo de Folio detrás de **un solo módulo** con dos versiones, elegidas 
   cancelado, cuenta `new`, error y servidor caído.
 - `FOLIO_MODE=live`: la API real, cuando exista.
 
+**Contra el servidor real, en tu PC.** Desde el repositorio de Folio (hace falta Rust):
+
+```powershell
+pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- --dev --data-dir $env:TEMP\folio-web
+pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- admin web add web http://localhost:3000/api/folio/auth/callback --data-dir $env:TEMP\folio-web
+```
+
+El segundo comando, con el primero en marcha, escribe `FOLIO_CLIENT_ID` y `FOLIO_CLIENT_SECRET`. El emisor es
+`http://localhost:8787`, escrito así: con `127.0.0.1` no coincide. Los códigos no se envían por correo; se leen en
+`http://localhost:8787/dev/last-code?email=<correo>`.
+
 El modo `mock` no debe poder activarse en producción. Variables previstas: `FOLIO_ISSUER`, `FOLIO_CLIENT_ID`,
 `FOLIO_CLIENT_SECRET`, `FOLIO_REDIRECT_URI`.
 
@@ -350,7 +372,6 @@ El modo `mock` no debe poder activarse en producción. Variables previstas: `FOL
 | Proveedor de pago: Stripe (el IVA lo lleva el dueño) o un vendedor legal como Paddle o Lemon Squeezy (lo llevan ellos) | Dueño, con su gestoría |
 | Planes y precios definitivos; precio de las licencias de 50 editores e ilimitada | Dueño |
 | Condiciones de uso, privacidad, reembolsos y desistimiento | Dueño |
-| Fase C3d (beta cerrada): sección 4 y `GET /web/v1/account` | Proyecto Folio |
 | Fase C9 (pagos): el resto de la sección 5 y la sección 6 | Proyecto Folio |
 
 **Este contrato puede cambiar al construirlo.** Cuando esté hecho, este documento se actualizará, se quitará

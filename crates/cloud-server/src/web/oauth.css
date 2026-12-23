@@ -1,0 +1,21 @@
+/* On top of desktop.css, for the sign-in page of the website. */
+body[data-view="code"] [data-is="code"], body[data-view="new"] [data-is="new"],
+body[data-view="suspended"] [data-is="suspended"] { display: block; animation: enter .22s cubic-bezier(.2, .7, .2, 1); }
+.buttons.wide button { flex: 1; }
+button { white-space: nowrap; }
+label { display: block; margin-top: 18px; font-size: 13px; }
+input {
+  display: block; width: 100%; margin-top: 5px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--strong); font: inherit; transition: border-color .12s;
+}
+input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+#code { font: 20px/1.4 ui-monospace, Consolas, monospace; letter-spacing: .12em; }
+.address { overflow-wrap: anywhere; }
+.or { display: flex; align-items: center; gap: 12px; margin: 16px 0 -8px; font-size: 13px; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.again { margin-top: 16px; font-size: 13px; }
+button.link { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
+#errors p.fine { color: var(--text); }
+#to { margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
+#to b { color: var(--strong); }
+body[data-view="expired"] #to, body[data-view="suspended"] #to { display: none; }

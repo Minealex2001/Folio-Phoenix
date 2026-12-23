@@ -3040,6 +3040,7 @@ dependencies = [
  "hmac 0.13.0",
  "lettre",
  "memory-stats",
+ "p256",
  "passkey-authenticator",
  "passkey-client",
  "passkey-crypto",

@@ -1217,7 +1217,7 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - **Hecho (2026-12-23):** paso «Folio Cloud» del primer uso (entre «En tu equipo» y Reuniones, con «Solo en este equipo» elegido) y
   «Folio Cloud» como primera opción de «¿Qué quieres traer?». Probado en Linux; Windows y macOS sin ver.
 - **Hecho en la app (2026-12-23):** servidores separados. Beta y Estable usan `api.folio.com.es`; la Nightly y las compilaciones de
-  desarrollo, `cloud-dev.folio.com.es` (nombre propuesto; falta crearlo), y tampoco dejan escribir a mano la dirección del otro.
+  desarrollo, `cloud-dev.folio.com.es` (aprobado por el dueño el 2026-12-23; falta crear el subdominio), y tampoco dejan escribir a mano la dirección del otro.
   Falta desplegarlos.
 - **Hecho (2026-12-23):** órdenes de terminal (`admin stats` y `admin account show|limit|suspend|resume|delete|keep`), métricas internas
   (`--metrics-listen`, apagadas por defecto y en su propia dirección) y prueba de carga en la CI de Linux (200 equipos, 10 s).
@@ -1227,6 +1227,10 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   se rechaza solo ese documento.
 - **Hecho (2026-12-23):** el servidor borra los adjuntos que nadie usa durante 30 días seguidos (`PUT /notebooks/{id}/used`). Los de la
   papelera de páginas cuentan como usados; si uno borrado se vuelve a usar, sube otra vez desde el equipo que lo tenga.
+- **Hecho (2026-12-23):** inicio de sesión con Folio para la web (`crates/cloud-server/src/oauth/`), con la página de la maqueta
+  `crates/ui/mockup/acceso/`, y `GET /web/v1/account`. La web es otro repositorio: aquí solo está el servidor.
+- **Decidido (dueño, 2026-12-23):** la beta cerrada va, de momento, en el mismo servidor, `api.folio.com.es`; la página de acceso
+  no pide permiso aparte, porque la web es de Folio.
 - **Hecho (2026-12-23):** aviso claro cuando la app o el servidor son demasiado antiguos: «Actualiza Folio…» o «El servidor es
   demasiado antiguo…», al probar un servidor, al entrar y al sincronizar.
 - Del dueño: privacidad y condiciones de uso, antes de invitar a otras personas.
@@ -1428,13 +1432,13 @@ Notas:
     conflictos), con la maqueta `crates/ui/mockup/cloud/` (aprobada por el dueño el 2026-12-21; hecha a partir de capturas
     de la app real en `ref/`; preguntas abiertas en su `NOTAS.md`).
   - **C3d**: beta cerrada. Imagen de Docker básica y TLS detrás de Caddy, envío real de correo, **panel de administración con
-    invitaciones** (7.8), límite de espacio por cuenta, borrar del servidor los adjuntos que ya no se usan (hoy se quedan),
+    invitaciones** (7.8), límite de espacio por cuenta, borrar del servidor los adjuntos que ya no se usan (hecho),
     copias del servidor y la prueba del dueño con dos PC.
     - **Orden** (dueño, 2026-12-22): primero el panel y todo lo del servidor; al final, la imagen de Docker, que es como el
       dueño alojará el suyo.
     - **Inicio de sesión con Folio para la web** (decidido por el dueño el 2026-12-22): la página principal de Folio es
       minealexgames.com (descargas, planes, pagos y cuenta) y se entra con la cuenta de Folio. OpenID Connect con PKCE, página de acceso en el servidor de Folio y `GET /web/v1/account`
-      (correo, plan y espacio). Sus tokens solo valen para `/web/v1/*`. Durante la beta, la página de acceso respeta las
+      (correo, plan y espacio). **Hecho el 2026-12-23.** Sus tokens solo valen para `/web/v1/*`. Durante la beta, la página de acceso respeta las
       invitaciones. Contrato: `docs/FOLIO_CLOUD_WEB.md`, §§ 4 y 5.
     - Catálogo, compra, portal y licencias de ese contrato (§§ 5 y 6) siguen en C9.
 - **C3a hecho el 2026-12-21** (sin interfaz; en la app solo en depuración, con `FOLIO_SYNC_PASSWORD`):

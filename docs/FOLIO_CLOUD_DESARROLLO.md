@@ -263,6 +263,29 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 
 ## Por dónde va (2026-12-22)
 
+### C3d: entrar con Folio en la web
+
+La web (minealexgames.com) es **otro repositorio**; aquí está solo el servidor. Contrato para quien la hace: `docs/FOLIO_CLOUD_WEB.md`.
+
+- Código en `crates/cloud-server/src/oauth/`: `mod.rs` (la página, sus llamadas y los códigos de un uso), `token.rs` (lo que llama el
+  servidor de la web) y `db.rs` (esquema 9: `web_clients`, `web_sessions`). Página en `src/web/oauth.*`; `src/web/passkey.js` es común
+  con la de passkeys de la app.
+- Dar acceso a una web (también vale con el servidor en marcha; el secreto se ve una vez):
+
+  ```powershell
+  folio-cloud admin web add minealexgames https://minealexgames.com/api/folio/auth/callback http://localhost:3000/api/folio/auth/callback --data-dir <carpeta>
+  ```
+
+  `admin web` las lista y `admin web remove <nombre>` quita una y cierra sus sesiones. Repetir `add` con el mismo nombre cambia las
+  direcciones y el secreto.
+- Un token de la web no es una sesión: solo abre las rutas marcadas `Access::Website`. Al revés, tampoco. Lo comprueba
+  `a_token_of_the_website_opens_nothing_else` con toda la tabla `ROUTES`.
+- El código del correo vale solo en la página que lo pidió: no sirve en la app, ni el de la app aquí.
+- Los tokens no se guardan: salen del secreto del servidor (`server-setup.key`), igual que la clave que firma el `id_token` (ES256).
+  Cambiar ese fichero cierra las sesiones de la web.
+- Suspender o borrar una cuenta, o cerrar todas sus sesiones desde el panel, la saca también de la web.
+- Pruebas: `tests/web.rs`, y la página en un navegador real en `tests/page_browser.rs` (con `--ignored`).
+
 ### C3d: métricas, terminal y carga
 
 - `--metrics-listen <dirección>` sirve `GET /metrics` (Prometheus) aparte, apagado por defecto: conexiones, cuentas, libretas, bytes,

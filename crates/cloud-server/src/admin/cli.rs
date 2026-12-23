@@ -45,6 +45,31 @@ pub fn stats(data_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `admin web …`: the websites people sign in to with their account (docs/FOLIO_CLOUD_WEB.md, 4).
+pub fn web(data_dir: &Path, words: &[&str]) -> Result<()> {
+    let db = open(data_dir)?;
+    match words {
+        [] => {
+            for c in db.web_clients()? {
+                println!("{}\t{}\t{}", c.name, c.id, c.redirects.join(" "));
+            }
+        }
+        ["add", name, redirects @ ..] => {
+            let (id, secret) = db.put_web_client(name, redirects)?;
+            db.log_admin("terminal", "srv", "web_add", json!({ "name": name }))?;
+            println!("FOLIO_CLIENT_ID={id}\nFOLIO_CLIENT_SECRET={secret}\n\nThe secret is not shown again.\nEl secreto no se vuelve a enseñar.");
+        }
+        ["remove", name] => {
+            if !db.remove_web_client(name)? {
+                bail!("there is no website with that name");
+            }
+            db.log_admin("terminal", "srv", "web_remove", json!({ "name": name }))?;
+        }
+        _ => bail!("unknown command (see --help)"),
+    }
+    Ok(())
+}
+
 /// `admin account <what> <email> [<limit>]`: for when the panel is not at hand.
 pub fn account(data_dir: &Path, what: &str, email: &str, arg: Option<&str>) -> Result<()> {
     let db = open(data_dir)?;

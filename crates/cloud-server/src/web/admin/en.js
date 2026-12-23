@@ -341,6 +341,8 @@ const T_EN = {
   "log.passkey_add": "Added the passkey “{label}”",
   "log.passkey_remove": "Removed the passkey “{label}”",
   "log.admin_new": "Created the administrator {email}",
+  "log.web_add": "Gave access to the website “{name}”",
+  "log.web_remove": "Removed the access of the website “{name}”",
   "log.sign_in": "Signed in to the panel",
   "log.other": "Another action",
 };
