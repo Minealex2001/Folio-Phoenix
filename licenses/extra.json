@@ -4,14 +4,14 @@
   "components": [
     {
       "name": "SQLCipher", "version": "4.21.0 community", "kind": "c", "license": "BSD-3-Clause",
-      "url": "https://github.com/sqlcipher/sqlcipher", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "url": "https://github.com/sqlcipher/sqlcipher", "bins": ["folio"], "os": ["windows", "macos", "linux", "web"],
       "with_crate": "sqlcipher-src 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2",
       "note": "Compilado dentro de folio desde el código que trae sqlcipher-src (libsqlite3-sys, función bundled-sqlcipher-vendored-openssl).",
       "texts": [{ "crate": "sqlcipher-src", "path": "sqlcipher/LICENSE-sqlcipher" }]
     },
     {
       "name": "SQLite", "version": "3.54.1", "kind": "c", "license": "blessing",
-      "url": "https://sqlite.org/copyright.html", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "url": "https://sqlite.org/copyright.html", "bins": ["folio"], "os": ["windows", "macos", "linux", "web"],
       "with_crate": "sqlcipher-src 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2",
       "note": "Dominio público. Base de SQLCipher.",
       "texts": [{ "crate": "sqlcipher-src", "path": "sqlcipher/sqlcipher.c", "lines": [62, 70] }]
@@ -129,25 +129,48 @@
     },
     {
       "name": "Inter", "version": "4.001", "kind": "font", "license": "OFL-1.1",
-      "url": "https://github.com/rsms/inter", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "url": "https://github.com/rsms/inter", "bins": ["folio"], "os": ["windows", "macos", "linux", "web"],
       "note": "Tipografía de la interfaz (InterVariable, normal y cursiva), sin modificar. Un subconjunto va incrustado en el PDF de la clave de recuperación.",
       "texts": [{ "file": "crates/ui/assets/fonts/Inter-OFL.txt" }]
     },
     {
+      "name": "JetBrains Mono",
+      "version": "2.211",
+      "kind": "font",
+      "license": "OFL-1.1",
+      "url": "https://github.com/JetBrains/JetBrainsMono",
+      "bins": ["folio"],
+      "os": ["web"],
+      "note": "Código en el navegador, donde no se pueden usar las tipografías del sistema (normal), sin modificar.",
+      "texts": [{ "file": "crates/ui/assets/fonts/JetBrainsMono-OFL.txt" }]
+    },
+    {
       "name": "Source Serif 4", "version": "4.005", "kind": "font", "license": "OFL-1.1",
-      "url": "https://github.com/adobe-fonts/source-serif", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "url": "https://github.com/adobe-fonts/source-serif", "bins": ["folio"], "os": ["windows", "macos", "linux", "web"],
       "note": "Títulos con serifa (variable, normal y cursiva), sin modificar. Nombre de fuente reservado: «Source». Un subconjunto va incrustado en el PDF de la clave de recuperación.",
       "texts": [{ "file": "crates/ui/assets/fonts/SourceSerif4-OFL.txt" }]
     },
     {
+      "name": "musl", "version": "1.2", "kind": "c", "license": "MIT",
+      "url": "https://musl.libc.org", "bins": ["folio"], "os": ["web"],
+      "note": "Dentro de sqlite-wasm-rs, para SQLite en el navegador.",
+      "texts": [{ "file": "licenses/texts/musl-COPYRIGHT.txt" }]
+    },
+    {
+      "name": "printf (Marco Paland)", "version": "4.0", "kind": "c", "license": "MIT",
+      "url": "https://github.com/mpaland/printf", "bins": ["folio"], "os": ["web"],
+      "note": "Dentro de sqlite-wasm-rs, para SQLite en el navegador.",
+      "texts": [{ "file": "licenses/texts/printf-LICENSE.txt" }]
+    },
+    {
       "name": "KaTeX fonts", "version": "1.1", "kind": "font", "license": "OFL-1.1",
-      "url": "https://github.com/KaTeX/KaTeX", "bins": ["folio"], "os": ["windows", "macos", "linux"], "with_crate": "ratex-katex-fonts 0.1.16",
+      "url": "https://github.com/KaTeX/KaTeX", "bins": ["folio"], "os": ["windows", "macos", "linux", "web"], "with_crate": "ratex-katex-fonts 0.1.16",
       "note": "Tipografías de las ecuaciones (KaTeX_*.ttf, sin modificar), dentro del crate ratex-katex-fonts (MIT). Los contornos de los glifos van en el SVG de cada ecuación y, como imagen, en los PDF exportados.",
       "texts": [{ "file": "licenses/texts/KaTeX-fonts-OFL.txt" }]
     },
     {
       "name": "Lucide", "version": "subconjunto", "kind": "icons", "license": "ISC AND MIT",
-      "url": "https://github.com/lucide-icons/lucide", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "url": "https://github.com/lucide-icons/lucide", "bins": ["folio"], "os": ["windows", "macos", "linux", "web"],
       "note": "Iconos SVG. Parte de ellos proceden de Feather (MIT, Cole Bemis).",
       "texts": [{ "file": "crates/ui/assets/LUCIDE_LICENSE" }]
     },
