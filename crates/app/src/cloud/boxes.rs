@@ -85,7 +85,7 @@ impl Cloud {
             Ok(s) => s,
             Err(e) => return crate::diag::warn("cloud: could not open a notebook to leave its mailbox", &[("error", crate::diag::err(&e))]),
         };
-        if !matches!(folio_sync::account::linked_notebook(&store), Ok(Some(_))) {
+        if !matches!(folio_sync::account::linked_notebook(&store), Ok(Some(_))) || !matches!(folio_sync::account::is_of_another(&store, account.account), Ok(false)) {
             return;
         }
         let store = Arc::new(Mutex::new(store));

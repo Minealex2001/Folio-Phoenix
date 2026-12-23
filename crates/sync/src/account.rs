@@ -989,10 +989,18 @@ impl Account {
 
     /// Put a local notebook in the cloud (this account as owner) and upload its first snapshot.
     /// `own_password`: the notebook's own password (an OPAQUE registration of its own; a recovery key
-    /// for it is made if `with_recovery`). Returns the cloud id, whether it was published now
+    /// for it is made if `with_recovery`). One that was of another account leaves it. Returns the cloud id, whether it was published now
     /// (false: it already was) and the notebook's recovery key to show once.
     pub async fn publish(&self, store: Arc<Mutex<Store>>, own_password: Option<&[u8]>, with_recovery: bool) -> Result<(Uuid, bool, Option<RecoveryKey>)> {
-        if let Some(id) = cloud_notebook(&store).await? {
+        let me = self.account;
+        let already = blocking(&store, move |s| {
+            if linked_notebook(s)?.is_some() && is_of_another(s, me)? {
+                s.sync_unlink()?;
+            }
+            linked_notebook(s)
+        })
+        .await?;
+        if let Some(id) = already {
             return Ok((id, false, None));
         }
         let id = Uuid::new_v4();
@@ -1301,6 +1309,13 @@ pub async fn cloud_notebook(store: &Arc<Mutex<Store>>) -> Result<Option<Uuid>> {
 /// [`cloud_notebook`] on a store at hand (blocking).
 pub fn linked_notebook(store: &Store) -> Result<Option<Uuid>> {
     Ok(store.kv_get(KV_NOTEBOOK)?.and_then(|v| String::from_utf8(v).ok()).and_then(|v| v.parse().ok()))
+}
+
+/// The notebook at hand was put in the cloud with an account that is not `me`, which may be of another server too: for
+/// `me` it is not synced. What is remembered of the other stays, for when that account comes back.
+pub fn is_of_another(store: &Store, me: Uuid) -> Result<bool> {
+    let member = store.kv_get(folio_store::KV_SYNC_MEMBER)?.and_then(|v| String::from_utf8(v).ok()).and_then(|v| v.parse::<Uuid>().ok());
+    Ok(member.is_some_and(|m| m != me))
 }
 
 pub(crate) fn url_escape(s: &str) -> String {

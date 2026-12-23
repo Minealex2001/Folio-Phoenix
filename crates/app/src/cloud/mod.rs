@@ -356,8 +356,9 @@ async fn hold<F>(
     }
 }
 
-/// Opens a notebook's file for the engine, unless it was given up. `None`: that, or it is not synced.
-fn opener(db: PathBuf, given_up: Arc<AtomicBool>) -> impl FnOnce() -> Result<Option<(Uuid, Store)>> + Send + 'static {
+/// Opens a notebook's file for the engine, unless it was given up. `None`: that, or it is not synced by `me` (`None`:
+/// signed out, by anyone).
+fn opener(db: PathBuf, me: Option<Uuid>, given_up: Arc<AtomicBool>) -> impl FnOnce() -> Result<Option<(Uuid, Store)>> + Send + 'static {
     move || {
         if given_up.load(Ordering::SeqCst) {
             return Ok(None);
@@ -365,6 +366,13 @@ fn opener(db: PathBuf, given_up: Arc<AtomicBool>) -> impl FnOnce() -> Result<Opt
         let s = crate::keys::open_store(&db, live::store_opts())?;
         let id = folio_sync::account::linked_notebook(&s)?;
         notebooks::note_link(&db, id);
+        if let Some(me) = me
+            && id.is_some()
+            && folio_sync::account::is_of_another(&s, me)?
+        {
+            crate::diag::info("cloud: a notebook of another account is not synced", &[]);
+            return Ok(None);
+        }
         Ok(id.map(|id| (id, s)))
     }
 }
@@ -375,7 +383,7 @@ fn start_hold(rt: &Runtime, account: Arc<Account>, engine: Arc<Engine>, db: Path
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let given_up = Arc::new(AtomicBool::new(false));
     let dir = db.parent().map(Path::to_path_buf);
-    let open = opener(db.clone(), given_up.clone());
+    let open = opener(db.clone(), Some(account.account), given_up.clone());
     let ticket = engine.ticket();
     rt.spawn(async move {
         let e = engine.clone();
@@ -902,7 +910,7 @@ impl Cloud {
             _ => {
                 let (closed, done) = crate::threads::channel::<()>();
                 let given_up = Arc::new(AtomicBool::new(false));
-                let open = opener(db, given_up.clone());
+                let open = opener(db, None, given_up.clone());
                 cx.background_spawn(async move {
                     match open() {
                         Ok(Some((id, s))) => {

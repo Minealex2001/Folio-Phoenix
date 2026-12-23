@@ -460,10 +460,11 @@ async fn a_notebook_of_another_server_moves_to_this_one() {
     add(&b, &page, "written meanwhile");
 
     b.engine().detach(nb).await.unwrap();
-    b.acct.unlink(b.store()).await.unwrap();
-    reopen(&mut b);
+    assert!(b.read(|s| account::is_of_another(s, b.account).unwrap() && !account::is_of_another(s, a.account).unwrap()));
+    // Putting it here is enough: it leaves the other account by itself.
     let nb2 = b.publish().await;
     assert_ne!(nb2, nb);
+    assert!(b.read(|s| !account::is_of_another(s, b.account).unwrap()));
     b.start(nb2).await;
     add(&b, &page, "and after");
     let mut c = Client::another_device(&srv, &b, "c").await;
