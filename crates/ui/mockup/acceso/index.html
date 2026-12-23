@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Maqueta: entrar con Folio en la web</title>
+<style>
+/* Los colores, la tarjeta y los botones son los de crates/cloud-server/src/web/desktop.css. */
+:root { color-scheme: light; --bg: #fbfaf6; --panel: #ffffff; --line: #d8d7ce; --strong: #191a16; --text: #4b4c45;
+  --accent: #5f7a2e; --on-accent: #ffffff; --hover: #e6e5dd; --danger: #9a2f1f;
+ }
+:root[data-theme="dark"] { color-scheme: dark; 
+    --bg: #111210; --panel: #181917; --line: #2a2b27; --strong: #f4f3ed; --text: #b4b5ab;
+    --accent: #a9c06a; --on-accent: #191a16; --hover: #242522; --danger: #f0b3a6;
+   }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+nav { display: flex; gap: 8px; margin-bottom: 20px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; }
+figure { margin: 0; } figcaption { margin-bottom: 8px; font-size: 13px; }
+.page { display: grid; place-items: center; min-height: 470px; padding: 20px; border: 1px dashed var(--line); border-radius: 10px; }
+main {
+  width: 100%; max-width: 400px; padding: 36px 32px 28px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 14px; animation: enter .28s cubic-bezier(.2, .7, .2, 1);
+}
+svg { display: block; color: var(--accent); margin-bottom: 18px; }
+h1 { margin: 0 0 6px; color: var(--strong); font: 500 26px/1.2 Georgia, "Times New Roman", serif; }
+p { margin: 0; }
+.buttons { display: flex; gap: 8px; margin-top: 24px; }
+button { white-space: nowrap;
+  padding: 9px 16px; border: 1px solid var(--line); border-radius: 8px; background: transparent;
+  color: var(--strong); font: inherit; cursor: pointer; transition: background .12s, transform .08s, opacity .15s;
+}
+button:hover { background: var(--hover); }
+button:active { transform: scale(.98); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.main { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.main:hover { opacity: .9; }
+button:disabled { opacity: .5; cursor: default; }
+
+main > svg { display: block; color: var(--accent); margin-bottom: 18px; }
+.buttons.wide button { flex: 1; }
+label { display: block; margin-top: 18px; font-size: 13px; }
+input { display: block; width: 100%; margin-top: 5px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--strong); font: inherit; font-size: 15px; transition: border-color .12s; }
+input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+input.code { font: 20px/1.4 ui-monospace, Consolas, monospace; letter-spacing: .12em; }
+.or { display: flex; align-items: center; gap: 12px; margin: 16px 0 -8px; font-size: 13px; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.err { margin-top: 10px; color: var(--danger); }
+.again { margin-top: 16px; font-size: 13px; } .again a { color: var(--accent); text-decoration: underline; cursor: pointer; }
+.to { margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; } .to b { color: var(--strong); }
+html[lang="es"] span[lang="en"], html[lang="en"] span[lang="es"] { display: none; }
+@keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style></head><body>
+<nav><button type="button" onclick="document.documentElement.lang = document.documentElement.lang === 'es' ? 'en' : 'es'">Español / English</button>
+<button type="button" onclick="const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? '' : 'dark'">Claro / oscuro</button></nav>
+<div class="grid"><figure><figcaption>1. Entrar</figcaption><div class="page"><main><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg><h1><span lang="es">Entrar en Folio</span><span lang="en">Sign in to Folio</span></h1><label><span lang="es">Correo</span><span lang="en">Email</span><input class="" value="" ></label><div class="buttons wide"><button type="button" class="main" ><span lang="es">Continuar</span><span lang="en">Continue</span></button></div><div class="or"><span lang="es">o</span><span lang="en">or</span></div><div class="buttons wide"><button type="button" class="" ><span lang="es">Usar passkey</span><span lang="en">Use passkey</span></button></div><p class="to"><span lang="es">Para seguir en <b>minealexgames.com</b></span><span lang="en">To continue to <b>minealexgames.com</b></span></p></main></div></figure><figure><figcaption>2. Código</figcaption><div class="page"><main><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg><h1><span lang="es">Revisa tu correo</span><span lang="en">Check your email</span></h1><p><span lang="es">Hemos enviado un código a persona@example.org.</span><span lang="en">We sent a code to persona@example.org.</span></p><label><span lang="es">Código</span><span lang="en">Code</span><input class="code" value="4821 07" ></label><div class="buttons"><button type="button" class="main" disabled><span lang="es">Continuar</span><span lang="en">Continue</span></button><button type="button" class="" ><span lang="es">Cambiar correo</span><span lang="en">Change email</span></button></div><p class="again"><a><span lang="es">Enviar otro código</span><span lang="en">Send another code</span></a></p><p class="to"><span lang="es">Para seguir en <b>minealexgames.com</b></span><span lang="en">To continue to <b>minealexgames.com</b></span></p></main></div></figure><figure><figcaption>3. Código incorrecto</figcaption><div class="page"><main><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg><h1><span lang="es">Revisa tu correo</span><span lang="en">Check your email</span></h1><p><span lang="es">Hemos enviado un código a persona@example.org.</span><span lang="en">We sent a code to persona@example.org.</span></p><label><span lang="es">Código</span><span lang="en">Code</span><input class="code" value="4821 0739" ></label><p class="err"><span lang="es">Código incorrecto.</span><span lang="en">Wrong code.</span></p><div class="buttons"><button type="button" class="main" ><span lang="es">Continuar</span><span lang="en">Continue</span></button><button type="button" class="" ><span lang="es">Cambiar correo</span><span lang="en">Change email</span></button></div><p class="again"><a><span lang="es">Enviar otro código</span><span lang="en">Send another code</span></a></p><p class="to"><span lang="es">Para seguir en <b>minealexgames.com</b></span><span lang="en">To continue to <b>minealexgames.com</b></span></p></main></div></figure><figure><figcaption>4. Correo sin cuenta</figcaption><div class="page"><main><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg><h1><span lang="es">Crear tu cuenta</span><span lang="en">Create your account</span></h1><p><span lang="es">persona@example.org no tiene cuenta de Folio.</span><span lang="en">persona@example.org has no Folio account.</span></p><div class="buttons"><button type="button" class="main" ><span lang="es">Crear cuenta</span><span lang="en">Create account</span></button><button type="button" class="" ><span lang="es">Cambiar correo</span><span lang="en">Change email</span></button></div><p class="to"><span lang="es">Para seguir en <b>minealexgames.com</b></span><span lang="en">To continue to <b>minealexgames.com</b></span></p></main></div></figure><figure><figcaption>5. Página caducada</figcaption><div class="page"><main><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg><h1><span lang="es">Esta página ha caducado</span><span lang="en">This page has expired</span></h1><p><span lang="es">Vuelve a minealexgames.com para probar de nuevo.</span><span lang="en">Go back to minealexgames.com to try again.</span></p></main></div></figure><figure><figcaption>6. Cuenta suspendida</figcaption><div class="page"><main><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg><h1><span lang="es">Cuenta suspendida</span><span lang="en">Account suspended</span></h1><p><span lang="es">Escribe a quien te invitó o al administrador del servidor.</span><span lang="en">Contact whoever invited you or the server’s administrator.</span></p><div class="buttons"><button type="button" class="" ><span lang="es">Volver</span><span lang="en">Go back</span></button></div></main></div></figure></div>
+</body></html>
