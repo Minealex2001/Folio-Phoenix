@@ -116,6 +116,8 @@ pub struct AccountDialog {
     /// When the account goes, and the passkey that found out (if it was one).
     going: Option<(i64, Option<Leaving>)>,
     kept: bool,
+    /// Over the first use: it ends by closing, and offers nothing else.
+    in_flow: bool,
     key: Option<(Arc<RecoveryKey>, Zeroizing<String>)>,
     key_epoch: usize,
     saved: bool,
@@ -144,7 +146,7 @@ pub struct AccountDialog {
 impl EventEmitter<AccountEvent> for AccountDialog {}
 
 impl AccountDialog {
-    pub fn new(flow: AccountFlow, cloud: Entity<Cloud>, cx: &mut Context<Self>) -> Self {
+    pub fn new(flow: AccountFlow, in_flow: bool, cloud: Entity<Cloud>, cx: &mut Context<Self>) -> Self {
         let email = cx.new(|cx| TextField::plain("acct-email", &tr!("cloud-acct-email-hint"), cx).max_chars(254));
         let known = |c: &Cloud| c.email().or_else(|| c.going().map(|g| g.email.clone()));
         if let Some(e) = known(cloud.read(cx)).filter(|_| flow == AccountFlow::SignIn) {
@@ -209,6 +211,7 @@ impl AccountDialog {
             bad_code: 0,
             fresh: None,
             signed: None,
+            in_flow,
             going: None,
             kept: false,
             key: None,
@@ -375,6 +378,7 @@ impl AccountDialog {
             Step::Device => self.enter_code(cx),
             Step::NewPassword => self.save_password(cx),
             Step::Going => self.keep(cx),
+            Step::Ready if self.in_flow => self.close(cx),
             Step::Ready => {
                 cx.emit(AccountEvent::Notebooks);
                 self.close(cx);
@@ -573,7 +577,7 @@ impl AccountDialog {
     }
 
     fn can_sync(&self, cx: &gpui::App) -> bool {
-        self.cloud.read(cx).open_notebook().is_some_and(|n| n.cloud.is_none())
+        !self.in_flow && self.cloud.read(cx).open_notebook().is_some_and(|n| n.cloud.is_none())
     }
 
     // ---------------------------------------------------------------- signing in
@@ -1090,7 +1094,7 @@ impl AccountDialog {
                 .action(self.main_button(tr!("cloud-acct-going-keep"), cx)),
             Step::Ready => dlg
                 .child(parts::done(if self.kept { tr!("cloud-acct-going-kept") } else { tr!("cloud-acct-ready") }, Some(tr!("cloud-acct-ready-sub").into()), self.turn, cx))
-                .action(self.main_button(tr!("cloud-acct-see-notebooks"), cx)),
+                .action(self.main_button(if self.in_flow { tr!("common-continue") } else { tr!("cloud-acct-see-notebooks") }, cx)),
         }
     }
 }

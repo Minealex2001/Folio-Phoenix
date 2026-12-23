@@ -263,6 +263,20 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 
 ## Por dónde va (2026-12-22)
 
+### C3d: Folio Cloud en el primer uso
+
+`onboarding/cloud.rs` (paso `Step::Cloud`), `Part::Cloud` en la escena y la opción «Folio Cloud» de `import_body`.
+
+- El diálogo de cuenta se abre encima del flujo (`open_cloud_account_in_flow`) y al acabar solo se cierra.
+- La libreta no se sube en el paso, sino al terminar, ya abierta: `OnboardingEvent::Sync` → `CloudUi::sync_when_open` →
+  `cloud_sync_wanted`. Sin cifrar, sola; cifrada, pide su contraseña y enseña la clave. Si Folio se cierra a mitad del flujo, lo
+  recuerda la marca del primer uso (`cloud`).
+- Si ya había cuenta al llegar (por ejemplo, la libreta se trajo de Folio Cloud), el paso no sale.
+- Visto en la app (Linux, dos equipos, dos primeros usos seguidos): crear la cuenta desde el paso con una libreta cifrada hasta
+  «Sincronizado», y traerla en el otro equipo con «Traer lo que ya tengo»; una libreta sin cifrar con «Ya tengo cuenta»; y repetir la
+  bienvenida desde Ajustes. Sin ver: cerrar Folio a mitad del flujo, cancelar el diálogo de cuenta, tema oscuro, inglés, «Reducir
+  movimiento», Windows y macOS.
+
 ### C3d: «Tus datos» y el espacio
 
 En `crates/app/src/cloud/`: `account_dialog/yours.rs` (cambiar el correo y borrar la cuenta), `export.rs` y `export_dialog.rs`

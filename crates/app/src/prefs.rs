@@ -200,7 +200,7 @@ pub fn week_start_label(day: u32) -> &'static str {
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct FirstRunMark {
     pub done: bool,
-    /// welcome, import, name, protection, password, key, look, device, meet, quill (and «extras», the last two
+    /// welcome, import, name, protection, password, key, look, device, cloud, meet, quill (and «extras», the last two
     /// before they had a step each).
     pub step: String,
     /// The notebook made by the flow, once it exists (id).
@@ -208,6 +208,8 @@ pub struct FirstRunMark {
     pub name: String,
     pub icon: String,
     pub encrypted: bool,
+    /// The notebook goes to Folio Cloud when the flow ends (its account was opened in it).
+    pub cloud: bool,
     pub at_ms: i64,
 }
 
@@ -217,7 +219,7 @@ pub const FIRST_RUN_VERSION: u64 = 1;
 impl FirstRunMark {
     fn to_json(&self) -> Value {
         json!({"done": self.done, "version": FIRST_RUN_VERSION, "step": self.step, "notebook": self.notebook,
-               "name": self.name, "icon": self.icon, "encrypted": self.encrypted, "at": self.at_ms})
+               "name": self.name, "icon": self.icon, "encrypted": self.encrypted, "cloud": self.cloud, "at": self.at_ms})
     }
 
     fn from_json(v: &Value) -> Option<Self> {
@@ -230,6 +232,7 @@ impl FirstRunMark {
             name: s("name"),
             icon: s("icon"),
             encrypted: o.get("encrypted").and_then(Value::as_bool).unwrap_or(true),
+            cloud: o.get("cloud").and_then(Value::as_bool).unwrap_or(false),
             at_ms: o.get("at").and_then(Value::as_i64).unwrap_or(0),
         })
     }
@@ -583,7 +586,7 @@ mod tests {
     fn the_first_run_mark_round_trips_and_is_absent_by_default() {
         assert_eq!(Settings::default().first_run, None);
         assert!(Settings::default().to_json()["onboarding"].is_null());
-        let m = FirstRunMark { done: false, step: "look".into(), notebook: Some("nb1".into()), name: "Diario".into(), icon: "star".into(), encrypted: true, at_ms: 5 };
+        let m = FirstRunMark { done: false, step: "look".into(), notebook: Some("nb1".into()), name: "Diario".into(), icon: "star".into(), encrypted: true, cloud: true, at_ms: 5 };
         let s = Settings { first_run: Some(m.clone()), ..Settings::default() };
         assert_eq!(Settings::from_json(&s.to_json()).first_run, Some(m));
         assert_eq!(s.to_json()["onboarding"]["version"], FIRST_RUN_VERSION);

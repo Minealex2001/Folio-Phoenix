@@ -4,6 +4,7 @@
 
 use gpui::{AnyElement, Context};
 
+use super::Session;
 use crate::app::FolioApp;
 
 /// Which account dialog.
@@ -17,6 +18,8 @@ pub enum AccountFlow {
 pub struct CloudUi {
     /// Owned by `account_dialog.rs`.
     pub account: super::account_dialog::AccountUi,
+    /// The notebook of the first use goes to the cloud as soon as it is open and the account too.
+    pub sync_when_open: Option<String>,
     /// Owned by `notebooks_dialog.rs`.
     pub notebooks: super::notebooks_dialog::NotebooksUi,
     /// «Descargar mis datos» (`export_dialog.rs`).
@@ -24,6 +27,23 @@ pub struct CloudUi {
 }
 
 impl FolioApp {
+    /// What the first use left to do: put its notebook in the cloud. It waits for the flow to be gone.
+    pub(crate) fn cloud_sync_wanted(&mut self, cx: &mut Context<Self>) {
+        if self.cloud_ui.sync_when_open.is_none() || self.sec.onboarding.is_some() || self.is_locked() {
+            return;
+        }
+        let cloud = self.cloud.read(cx);
+        let local = match (cloud.session(), cloud.open_notebook()) {
+            (Session::Opening { .. }, _) | (Session::In(_), None) => return,
+            (Session::In(_), Some(n)) => n.cloud.is_none(),
+            _ => false,
+        };
+        let id = self.cloud_ui.sync_when_open.take();
+        if local && id == self.notebook_id {
+            self.cloud_sync_toggle(true, cx);
+        }
+    }
+
     /// The dialogs, drawn over Ajustes (`security_overlays`).
     pub(crate) fn cloud_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = self.cloud_notebooks_overlay(cx);

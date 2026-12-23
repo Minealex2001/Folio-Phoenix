@@ -112,8 +112,8 @@ impl Onboarding {
 
     /// The steps of the path, the current one filling with its tabs.
     fn trail(&self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        step_counter(self.mode, self.encrypted, self.imported, self.step)?;
-        let p = path(self.mode, self.encrypted, self.imported);
+        let p = self.path();
+        step_counter(&p, self.step)?;
         let at = p.iter().position(|s| *s == self.step)?;
         let tabs = self.tabs().len();
         let bars: Vec<_> = p
@@ -145,6 +145,7 @@ impl Onboarding {
         let title = match step {
             Step::Look => folio_i18n::tr_static!("onb-title-look"),
             Step::Device => folio_i18n::tr_static!("onb-title-device"),
+            Step::Cloud => folio_i18n::tr_static!("onb-title-cloud"),
             Step::Meet => folio_i18n::tr_static!("onb-title-meet"),
             _ => folio_i18n::tr_static!("onb-title-quill"),
         };
@@ -157,6 +158,7 @@ impl Onboarding {
         let pane = match step {
             Step::Look => self.look_pane(shown, t, cx),
             Step::Device => self.device_body(shown, t, cx),
+            Step::Cloud => self.cloud_body(t, cx),
             Step::Meet => self.meet_body(shown, t, cx),
             _ => self.quill_body(shown, t, cx),
         };
@@ -188,6 +190,7 @@ impl Onboarding {
             Step::Password => folio_i18n::tr_static!("onb-btn-create-notebook").into(),
             Step::Key if self.mode != Mode::FirstRun => folio_i18n::tr_static!("onb-btn-finish").into(),
             Step::Done => folio_i18n::tr_static!("onb-btn-open-notebook").into(),
+            Step::Cloud => self.cloud_label(),
             Step::Meet => self.meeting_need(cx).button(),
             Step::Quill => self.quill_button(cx),
             _ => folio_i18n::tr_static!("common-continue").into(),
@@ -203,7 +206,9 @@ impl Onboarding {
         let skip = match step {
             Step::Key => Some(quiet("onb-skip", folio_i18n::tr_static!("onb-btn-not-now")).on_click(cx.listener(|this, _, _, cx| this.ask_skip_key(cx)))),
             Step::Look | Step::Device => Some(quiet("onb-asis", folio_i18n::tr_static!("onb-btn-as-is")).on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))),
-            Step::Meet | Step::Quill => Some(quiet("onb-asis", folio_i18n::tr_static!("onb-btn-not-now")).on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))),
+            // (the account is there: nothing is left to skip)
+            Step::Cloud if self.cloud_sync => None,
+            Step::Cloud | Step::Meet | Step::Quill => Some(quiet("onb-asis", folio_i18n::tr_static!("onb-btn-not-now")).on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))),
             Step::Resume => Some(match self.resume {
                 Some(Resume::BeforeNotebook) => quiet("onb-r-over", folio_i18n::tr_static!("onb-btn-start-over")).on_click(cx.listener(|this, _, _, cx| this.start_over(cx))),
                 Some(Resume::AtKey) => quiet("onb-r-nokey", folio_i18n::tr_static!("onb-btn-no-key")).disabled(busy || no_password).on_click(cx.listener(|this, _, _, cx| this.open_skip_warning(cx))),

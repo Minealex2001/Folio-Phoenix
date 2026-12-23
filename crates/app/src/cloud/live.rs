@@ -61,7 +61,10 @@ impl FolioApp {
     pub(crate) fn on_cloud_event(&mut self, ev: &CloudEvent, cx: &mut Context<Self>) {
         match ev {
             CloudEvent::Applied(p) => self.cloud_apply(p.clone(), cx),
-            CloudEvent::Account => cx.notify(),
+            CloudEvent::Account => {
+                self.cloud_sync_wanted(cx);
+                cx.notify();
+            }
             CloudEvent::Status => {
                 self.cloud_conflicts_follow(cx);
                 cx.notify();

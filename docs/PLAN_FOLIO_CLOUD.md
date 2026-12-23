@@ -1213,7 +1213,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   equipos se quedan.
 - **Hecho (2026-12-22):** correos en el idioma de cada uno, con avisos de passkey, equipo y correo nuevos; aviso al 80 % del espacio y
   al llenarse.
-- Paso de Folio Cloud en el primer uso, con «Ahora no» por defecto **(nuevo)**.
+- **Hecho (2026-12-23):** paso «Folio Cloud» del primer uso (entre «En tu equipo» y Reuniones, con «Solo en este equipo» elegido) y
+  «Folio Cloud» como primera opción de «¿Qué quieres traer?». Probado en Linux; Windows y macOS sin ver.
 - Servidores separados de pruebas, beta y definitivo; la Nightly nunca toca el definitivo **(nuevo)**.
 - Órdenes de terminal, métricas internas y prueba de carga en la CI **(nuevo)**.
 - Pruebas con datos aleatorios (*fuzzing*) del formato de lotes y sobres **(nuevo)**: es una de las medidas en lugar de la revisión externa.

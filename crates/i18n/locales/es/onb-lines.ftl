@@ -8,6 +8,7 @@ onb-lines-006 = Esto es importante: si un día olvidas la contraseña, esta clav
 onb-lines-007 = Lista para estrenar.
 onb-lines-008 = Ahora lo divertido. Toca lo que quieras, que a la derecha se ve al momento.
 onb-lines-009 = Vamos a dejarlo todo a salvo. Con copias duermo más tranquilo.
+onb-lines-cloud = ¿Tienes más de un equipo?
 onb-lines-010 = Yo tomo nota mientras hablas. Dime cómo, o lo dejamos para otro día.
 onb-lines-011 = Y ahora, yo. ¿Con qué quieres que piense?
 onb-lines-012 = El tema, el color y la letra.

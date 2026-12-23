@@ -213,6 +213,7 @@ impl Onboarding {
             .children(self.new_or_import(t, cx))
             .child(parts::title(t, folio_i18n::tr_static!("onb-imp-title")))
             .child(div().pb(t.space_2).child(parts::sub(t, folio_i18n::tr_static!("onb-imp-sub"))))
+            .child(parts::option(t, "onb-imp-cloud", IconName::CloudCheck, folio_i18n::tr_static!("onb-title-cloud"), folio_i18n::tr_static!("onb-imp-cloud-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::CloudNotebooks))))
             .child(old)
             .child(parts::option(t, "onb-imp-backup", IconName::Upload, folio_i18n::tr_static!("onb-imp-backup"), folio_i18n::tr_static!("onb-imp-backup-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::RestoreBackup))))
             .child(parts::option(t, "onb-imp-md", IconName::FolderOpen, folio_i18n::tr_static!("onb-imp-md"), folio_i18n::tr_static!("onb-imp-md-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))
@@ -295,7 +296,7 @@ impl Onboarding {
                 }
             }
         }
-        rows = rows.child(row(2, steps_left(&self.settings)));
+        rows = rows.child(row(2, steps_left(&self.settings, self.has_account)));
         let mut col = div().flex().flex_col().gap(t.space_3).child(parts::title(t, title)).child(parts::sub(t, sub)).child(rows);
         if resume == Resume::AtKey {
             col = col
@@ -307,7 +308,7 @@ impl Onboarding {
 }
 
 /// The settings steps from the one that was open when Folio closed.
-fn steps_left(s: &Settings) -> String {
+fn steps_left(s: &Settings, account: bool) -> String {
     let from = s.first_run.as_ref().and_then(|m| Step::from_key(&m.step)).map(Step::number).unwrap_or(0);
-    [(Step::Look, folio_i18n::tr_static!("onb-title-look")), (Step::Device, folio_i18n::tr_static!("onb-title-device")), (Step::Meet, folio_i18n::tr_static!("onb-title-meet")), (Step::Quill, folio_i18n::tr_static!("onb-title-quill"))].into_iter().filter(|(s, _)| s.number() >= from).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
+    [(Step::Look, folio_i18n::tr_static!("onb-title-look")), (Step::Device, folio_i18n::tr_static!("onb-title-device")), (Step::Cloud, folio_i18n::tr_static!("onb-title-cloud")), (Step::Meet, folio_i18n::tr_static!("onb-title-meet")), (Step::Quill, folio_i18n::tr_static!("onb-title-quill"))].into_iter().filter(|(s, _)| s.number() >= from && !(account && *s == Step::Cloud)).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
 }

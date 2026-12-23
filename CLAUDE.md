@@ -313,7 +313,7 @@ Decidido por el dueño (2026-12-10):
 - «Cifrada» viene preseleccionada. La clave de recuperación se puede saltar solo tras un aviso serio.
   «Hazlo tuyo», «En tu equipo» y «Extras» se pueden saltar.
 - Sin estadísticas de uso; informes de fallo apagados por defecto. «Abrir al iniciar» apagado por defecto.
-- Quill aparece como «Próximamente» hasta que exista. Folio Cloud, fuera por ahora.
+- Quill aparece como «Próximamente» hasta que exista.
 - Importar el Folio anterior tiene que abrir también las libretas cifradas (en Flutter era lo normal).
 - El acceso anticipado es gratuito, quizá con lista de espera al principio, con migración guiada desde el
   Folio anterior, y con macOS y Linux desde el primer día.
@@ -322,7 +322,7 @@ Decidido por el dueño (2026-12-10):
   firma los comprará más adelante.
 - **Primer uso con Quill de guía** (dueño, 2026-12-15; maqueta `quill.html`, aprobada; sustituye el aspecto y los pasos de
   arriba): Bienvenido a Folio · Hola, soy Quill · libreta · protección · contraseña · clave · Hazlo tuyo · En tu equipo ·
-  Reuniones · Quill. «Extras» ya no existe. En los pasos con pestañas, «Continuar» pasa por todas antes de cambiar de paso y
+  Folio Cloud (2026-12-23; no sale si ya hay cuenta) · Reuniones · Quill. «Extras» ya no existe. En los pasos con pestañas, «Continuar» pasa por todas antes de cambiar de paso y
   «Dejar como está» / «Ahora no» salta el paso entero. Escena en `onb_scene.rs` (no decide nada), pasos en
   `onboarding.rs` y `onboarding/`.
 - El PDF exportado vale como está para el acceso anticipado.

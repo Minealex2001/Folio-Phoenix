@@ -59,6 +59,7 @@ pub enum Part {
     /// 0 Color, 1 Forma, 2 Paisaje, 3 Detalles.
     Look(usize),
     Device(DevicePane),
+    Cloud,
     /// 0 Transcribir, 1 Audio, 2 Avisos.
     Meet(usize),
     /// 0 Cerebro, 1 Memoria, 2 Permisos.
@@ -72,6 +73,16 @@ pub enum DevicePane {
     System,
     /// The search engine of «Buscar en…».
     Search,
+}
+
+/// What was chosen in «Folio Cloud».
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum CloudPick {
+    /// «Solo en este equipo».
+    #[default]
+    Here,
+    Create,
+    SignIn,
 }
 
 /// What a skill of the introduction shows with Quill's body.
@@ -122,6 +133,10 @@ pub struct SceneState {
     pub copies_every_minutes: u32,
     /// Folio stays in the tray or menu bar, or starts with the session.
     pub stays: bool,
+    // Folio Cloud
+    pub cloud: CloudPick,
+    /// The account is there.
+    pub cloud_account: bool,
     // Reuniones
     pub meeting_model: SharedString,
     /// "auto" or a language code.
@@ -193,6 +208,7 @@ impl Part {
             Part::Key => 8.1,
             Part::Look(_) => 9.,
             Part::Device(_) => 9.8,
+            Part::Cloud => 10.3,
             Part::Meet(_) => 10.8,
             Part::Quill(_) => 11.6,
             Part::Done => 12.5,
@@ -467,7 +483,7 @@ impl Scene {
         let s = &self.state;
         let part = s.part;
         // From the key on, the notebook exists and is locked.
-        let made = matches!(part, Part::Key | Part::Device(_) | Part::Done | Part::Resume);
+        let made = matches!(part, Part::Key | Part::Device(_) | Part::Cloud | Part::Done | Part::Resume);
         let strap = s.encrypted && !matches!(part, Part::Name | Part::Import);
         Facts {
             name: self.shown_name(),
@@ -523,7 +539,7 @@ impl Scene {
             self.notebook.set(facts, still, now);
         }
         let device = matches!(part, Part::Device(_));
-        go(&mut self.tray, on(device), out(if still { 90 } else { 620 }), false, now);
+        go(&mut self.tray, on(device || part == Part::Cloud), out(if still { 90 } else { 620 }), false, now);
         go(&mut self.leaf, on(device && self.state.stays), spring(260), jump, now);
 
         if object == Object::App || leaving {
@@ -775,6 +791,18 @@ impl Scene {
             // Folio pops up in it when it is there to stay.
             let icon = Icon::new(IconName::Leaf).size(p((8. + 8. * leaf).max(1.))).color(t.accent);
             let icon = div().w(p(18. * leaf.max(0.))).h(p(16.)).opacity(leaf.clamp(0., 1.)).flex().justify_center().items_center().child(div().relative().top(p(14. * (1. - leaf))).child(icon));
+            let content = if self.state.part == Part::Cloud {
+                let (icon, text) = match (self.state.cloud, self.state.cloud_account) {
+                    (_, true) => (IconName::CloudCheck, folio_i18n::tr_static!("onb-scene-cloud-ready")),
+                    (CloudPick::Here, _) => (IconName::Monitor, folio_i18n::tr_static!("onb-cloud-here")),
+                    _ => (IconName::Cloud, folio_i18n::tr_static!("onb-title-cloud")),
+                };
+                let color = if icon == IconName::Monitor { t.text_muted } else { t.accent };
+                let row = div().flex().items_center().gap(p(12.)).child(text).child(Icon::new(icon).size(p(16.)).color(color));
+                fade_in(row, SharedString::from(format!("onb-tray-{text}")), t).into_any_element()
+            } else {
+                div().flex().items_center().gap(p(12.)).child(folio_i18n::tr_static!("onb-scene-your-computer")).child(icon).child("9:41").into_any_element()
+            };
             let rise = if t.reduce_motion { 0. } else { 18. * (1. - tray) };
             div().absolute().left(p(notebook::W / 2. - 150.)).top(p(notebook::H + 34. + rise)).w(p(300.)).flex().justify_center().opacity(tray.clamp(0., 1.)).child(
                 div()
@@ -790,9 +818,7 @@ impl Scene {
                     .shadow(card_shadow(t))
                     .text_size(p(12.5))
                     .text_color(t.text_secondary)
-                    .child(folio_i18n::tr_static!("onb-scene-your-computer"))
-                    .child(icon)
-                    .child("9:41"),
+                    .child(content),
             )
         });
         Some(self.right_side(at).opacity(shown).child(div().relative().flex_none().child(book).children(bar)).into_any_element())
@@ -855,7 +881,7 @@ impl Scene {
 mod tests {
     use super::*;
 
-    const PARTS: [Part; 16] = [
+    const PARTS: [Part; 17] = [
         Part::Welcome,
         Part::Hello,
         Part::Import,
@@ -868,6 +894,7 @@ mod tests {
         Part::Look(3),
         Part::Device(DevicePane::Copies),
         Part::Device(DevicePane::System),
+        Part::Cloud,
         Part::Meet(0),
         Part::Meet(2),
         Part::Quill(1),
@@ -899,7 +926,7 @@ mod tests {
 
     #[test]
     fn the_day_only_moves_forward() {
-        let order = [Part::Welcome, Part::Hello, Part::Import, Part::Name, Part::Protection, Part::Password, Part::Key, Part::Look(0), Part::Device(DevicePane::Copies), Part::Meet(0), Part::Quill(0), Part::Done];
+        let order = [Part::Welcome, Part::Hello, Part::Import, Part::Name, Part::Protection, Part::Password, Part::Key, Part::Look(0), Part::Device(DevicePane::Copies), Part::Cloud, Part::Meet(0), Part::Quill(0), Part::Done];
         assert!(order.windows(2).all(|p| p[0].hour() < p[1].hour()));
     }
 }

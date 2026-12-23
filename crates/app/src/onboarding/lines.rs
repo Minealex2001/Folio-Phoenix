@@ -23,6 +23,7 @@ pub(super) fn step(step: Step) -> &'static str {
         Step::Done => folio_i18n::tr_static!("onb-lines-007"),
         Step::Look => folio_i18n::tr_static!("onb-lines-008"),
         Step::Device => folio_i18n::tr_static!("onb-lines-009"),
+        Step::Cloud => folio_i18n::tr_static!("onb-lines-cloud"),
         Step::Meet => folio_i18n::tr_static!("onb-lines-010"),
         Step::Quill => folio_i18n::tr_static!("onb-lines-011"),
     }

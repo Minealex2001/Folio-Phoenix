@@ -59,11 +59,20 @@ impl FolioApp {
     /// Open the dialog. When it ends well, a new account is asked whether to sync the open notebook, and a
     /// computer that signed in sees «En Folio Cloud» (`open_cloud_notebooks`).
     pub(crate) fn open_cloud_account(&mut self, flow: AccountFlow, cx: &mut Context<Self>) {
+        self.open_account_dialog(flow, false, cx);
+    }
+
+    /// The same over the first use, which goes on by itself when it closes.
+    pub(crate) fn open_cloud_account_in_flow(&mut self, flow: AccountFlow, cx: &mut Context<Self>) {
+        self.open_account_dialog(flow, true, cx);
+    }
+
+    fn open_account_dialog(&mut self, flow: AccountFlow, in_flow: bool, cx: &mut Context<Self>) {
         if self.cloud_ui.account.main.is_some() || matches!(self.cloud.read(cx).session(), Session::In(_)) {
             return;
         }
         let cloud = self.cloud.clone();
-        let d = cx.new(|cx| AccountDialog::new(flow, cloud, cx));
+        let d = cx.new(|cx| AccountDialog::new(flow, in_flow, cloud, cx));
         let sub = cx.subscribe(&d, |this, d, ev: &AccountEvent, cx| match ev {
             AccountEvent::Sync => this.cloud_sync_toggle(true, cx),
             AccountEvent::Notebooks => this.open_cloud_notebooks(cx),

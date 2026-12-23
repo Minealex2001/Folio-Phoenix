@@ -1,7 +1,7 @@
 //! The scene on its own, with filler where the steps go (debug builds only).
 //!
 //! `FOLIO_TEST_ONB_SCENE=<part>[:<tab>]` opens on a part: welcome, hello, import, name, protection, password,
-//! key, look, device, meet, quill, done. Then, with the keyboard: right and left go through the parts, the
+//! key, look, device, cloud, meet, quill, done. Then, with the keyboard: right and left go through the parts, the
 //! digits choose a tab (or a skill), and a letter changes something of the part:
 //! `n` name, `e` encryption, `p` the password has the focus, `o` it is good, `t` theme, `a` accent, `s` scene,
 //! `c` colours, `f` title font, `l` navigation, `b` format bar, `r` Quill in the bar, `v` how often copies are
@@ -24,7 +24,7 @@ pub struct Preview {
     focus: FocusHandle,
 }
 
-const ORDER: [&str; 12] = ["welcome", "hello", "import", "name", "protection", "password", "key", "look", "device", "meet", "quill", "done"];
+const ORDER: [&str; 13] = ["welcome", "hello", "import", "name", "protection", "password", "key", "look", "device", "cloud", "meet", "quill", "done"];
 
 fn part(name: &str, tab: usize) -> Part {
     match name {
@@ -36,6 +36,7 @@ fn part(name: &str, tab: usize) -> Part {
         "key" => Part::Key,
         "look" => Part::Look(tab),
         "device" => Part::Device([DevicePane::Copies, DevicePane::Lock, DevicePane::System, DevicePane::Search][tab.min(3)]),
+        "cloud" => Part::Cloud,
         "meet" => Part::Meet(tab),
         "quill" => Part::Quill(tab),
         "done" => Part::Done,
@@ -54,6 +55,7 @@ fn name_of(p: Part) -> &'static str {
         Part::Key => "key",
         Part::Look(_) => "look",
         Part::Device(_) => "device",
+        Part::Cloud => "cloud",
         Part::Meet(_) => "meet",
         Part::Quill(_) => "quill",
         Part::Done => "done",
@@ -69,6 +71,7 @@ fn line(p: Part) -> &'static str {
         Part::Key => "Esto es importante: si un día olvidas la contraseña, esta clave abre tu libreta.",
         Part::Look(_) => "Ahora lo divertido. Toca lo que quieras, que a la derecha se ve al momento.",
         Part::Device(_) => "Vamos a dejarlo todo a salvo. Con copias duermo más tranquilo.",
+        Part::Cloud => "¿Tienes más de un equipo?",
         Part::Meet(_) => "Yo tomo nota mientras hablas. Dime cómo, o lo dejamos para otro día.",
         Part::Quill(_) => "Y ahora, yo. ¿Con qué quieres que piense?",
         _ => "",

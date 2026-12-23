@@ -8,6 +8,7 @@ onb-lines-006 = This one matters: if you ever forget your password, this key ope
 onb-lines-007 = Ready to go.
 onb-lines-008 = Now the fun part. Tap whatever you like; you'll see it on the right right away.
 onb-lines-009 = Let's keep everything safe. I sleep better with backups.
+onb-lines-cloud = Do you use more than one computer?
 onb-lines-010 = I take notes while you talk. Tell me how, or we'll leave it for another day.
 onb-lines-011 = And now, me. What do you want me to think with?
 onb-lines-012 = The theme, the color and the font.

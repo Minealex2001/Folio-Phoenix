@@ -178,6 +178,7 @@ impl FolioApp {
                 self.restore_session(cx);
                 self.apply_lock_prefs(cx);
                 self.refresh_settings_view(cx);
+                self.cloud_sync_wanted(cx);
             }
             Err(OpenOutcome::NeedsPassword(info)) => self.show_lock(info, cx),
             Err(OpenOutcome::NoNotebooks) => {
@@ -661,8 +662,8 @@ impl FolioApp {
         let Some(data) = self.data_dir_for_menu() else { return };
         let autostart = crate::autostart::is_enabled(self.data_dir.as_deref());
         let settings = self.settings.clone();
-        let hub = self.quill.hub.clone();
-        let view = cx.new(|cx| Onboarding::new(mode, can_cancel, data, settings, autostart, hub, cx));
+        let (hub, cloud) = (self.quill.hub.clone(), self.cloud.clone());
+        let view = cx.new(|cx| Onboarding::new(mode, can_cancel, data, settings, autostart, hub, cloud, cx));
         if mode == Mode::Replay {
             let info = self.db.clone().filter(|_| !self.in_memory).and_then(|db| self.info_for_db(&db));
             view.update(cx, |v, cx| v.for_notebook(info, cx));
@@ -671,8 +672,12 @@ impl FolioApp {
             OnboardingEvent::Closed => {
                 this.sec.onboarding = None;
                 this.sec.onboarding_sub = None;
+                this.cloud_sync_wanted(cx);
                 cx.notify();
             }
+            OnboardingEvent::Account(flow) => this.open_cloud_account_in_flow(*flow, cx),
+            OnboardingEvent::CloudNotebooks => this.open_cloud_notebooks(cx),
+            OnboardingEvent::Sync(id) => this.cloud_ui.sync_when_open = id.clone().or_else(|| this.notebook_id.clone()),
             OnboardingEvent::Open(id) => {
                 let id = id.clone();
                 this.notebook_id = None;
@@ -731,11 +736,12 @@ impl FolioApp {
         if let Some(v) = &self.sec.dialog {
             out.push(v.clone().into_any_element());
         }
-        out.extend(self.cloud_overlays(cx));
         let handing = self.sec.onboarding.as_ref().is_some_and(|v| v.read(cx).is_handing_over());
         if let Some(v) = self.sec.onboarding.as_ref().filter(|_| !handing) {
             out.push(v.clone().into_any_element());
         }
+        // (over the first use, which opens them too)
+        out.extend(self.cloud_overlays(cx));
         out.extend(self.backup_overlays(cx));
         out.extend(self.impex_overlay());
         if let Some(v) = &self.sec.lock {
