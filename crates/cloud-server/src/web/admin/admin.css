@@ -251,7 +251,7 @@ a.row .go{color:var(--text-faint);transition:transform var(--base) var(--out)} a
 .more{align-self:center}
 .btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 #view.fresh > :not(.top):not(.back){animation:popin var(--slow) var(--out) both}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px} .fl{display:flex;flex-direction:column;gap:6px;min-width:0} .fold > div > .row{border-top:1px solid var(--border-subtle)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px} .two.one{grid-template-columns:1fr} .fl{display:flex;flex-direction:column;gap:6px;min-width:0} .fold > div > .row{border-top:1px solid var(--border-subtle)}
 .btn[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-text)} .grp.scroll{max-height:320px;overflow:auto;flex:none}
 @media (max-width:760px){ .two{grid-template-columns:1fr} }
 

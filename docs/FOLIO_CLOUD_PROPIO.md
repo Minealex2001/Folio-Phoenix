@@ -74,6 +74,7 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
 - `alerts.to`: `none`, `mail`, `ntfy` o `webhook`; con los dos últimos, `url`.
 - Con `alerts.to: mail`, los avisos van a la dirección de `mail.from`.
 - `mail.password` se puede escribir y no se lee nunca.
+- Resend es SMTP con `smtp.resend.com`, puerto 587 y usuario `resend`: el panel solo pide la clave de API y el remitente.
 - Cambiar `way`, `domain` o `mail` vuelve a arrancar el servidor por dentro (un par de segundos): la respuesta lleva
   `restarting: true` y la página espera a que `/api/state` conteste. Con una copia haciéndose, `409 conflict`.
 - Bajar `backup.keep` cuando se borrarían copias, `history_days`, o apagar `books`, pide confirmación.

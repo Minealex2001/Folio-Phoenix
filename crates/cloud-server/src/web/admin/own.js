@@ -251,18 +251,32 @@ const OWN = (() => {
     const inner = field ? `<div class="sub2"><label class="fl"><span class="lbl">${T(field)}</span><span class="field"><input id="o-domain-${k}" data-o="domain" data-v="${esc(a.domain)}" spellcheck="false" autocapitalize="off" autocomplete="off"></span></label><div role="status">${on ? checks(o.check, k) : ''}</div><button type="button" class="btn" data-act="oCheck" id="chk-${k}"${!a.domain.trim() || o.check === 'run' ? ' disabled' : ''}>${T(o.check && o.check !== 'run' && on ? 'own.check_again' : 'own.check_go')}</button></div>` : '';
     return `<div><button type="button" class="opt ${on ? 'on' : ''}" data-act="oWay" data-arg="${k}" id="way-${k}" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}">${ic(icon, 20)}<span><b>${T(label)}</b><small>${T(desc, {ip: house()})}</small></span><i class="rd"></i></button>${field ? fold(on, inner, 'f-' + k) : ''}</div>`;
   }
+  // Resend is SMTP too, with everything but the key and the sender always the same (resend.com/docs/send-with-smtp).
+  const RESEND = {host: 'smtp.resend.com', port: '587', user: 'resend'};
+  const viaResend = () => mailDraft().host.trim().toLowerCase() === RESEND.host;
   const mailDraft = () => o.mail ??= {on: cfg().mail.on, host: cfg().mail.host, port: String(cfg().mail.port || 587), user: cfg().mail.user, from: cfg().mail.from, password: '', to: ''};
   const mailData = () => { const m = mailDraft(), out = {on: m.on, host: m.host.trim(), port: +m.port || 0, user: m.user.trim(), from: m.from.trim() || (mailOk(m.user.trim()) ? m.user.trim() : '')}; if (m.password) out.password = m.password; return out; };
   const mailDirty = () => !!mailDraft().password || Object.keys(changed(cfg().mail, mailData())).length > 0;
   const mailTo = () => mailDraft().to.trim() || [mailDraft().from, mailDraft().user].find(x => mailOk(x.trim()))?.trim() || '';
-  const mailFull = () => { const m = mailData(); return !!m.host && m.port > 0 && m.port < 65536 && mailOk(m.from); };
+  function mailBy(i) {
+    if (viaResend() === !!i) return;
+    const c = cfg().mail, was = c.host === RESEND.host;
+    Object.assign(mailDraft(), i ? RESEND : was ? {host: '', port: '587', user: ''} : {host: c.host, port: String(c.port || 587), user: c.user}, {password: ''});
+    o.test = null; render();
+  }
+  // Another server's password is not Resend's key.
+  const keyMissing = () => viaResend() && !mailDraft().password && !(cfg().mail.has_password && cfg().mail.host === RESEND.host);
+  const mailFull = () => { const m = mailData(); return !keyMissing() && !!m.host && m.port > 0 && m.port < 65536 && mailOk(m.from); };
   function mailStep() {
     const m = mailDraft(), c = cfg().mail;
     const f = (k, label, more = '', type = '') => `<label class="fl"><span class="lbl">${T(label)}</span><span class="field"><input id="o-m-${k}" data-o="mail.${k}" data-v="${esc(m[k])}" ${type ? `type="${type}"` : ''} autocomplete="off" autocapitalize="off" spellcheck="false" ${more}></span></label>`;
     return `<div class="grp">${srow(t('own.send_mail'), '', `<button type="button" class="sw ${m.on ? 'on' : ''}" role="switch" aria-checked="${m.on}" aria-label="${T('own.send_mail')}" data-act="oMailOn" id="sw-mail"><i></i></button>`)}</div>`
-      + fold(m.on, `<div class="sub2 flat"><div class="two">${f('host', 'own.smtp_host', `placeholder="${T('own.smtp_sample')}"`)}${f('port', 'own.smtp_port', 'inputmode="numeric"')}</div>
-        <div class="two">${f('user', 'own.smtp_user')}${f('password', 'own.password', c.has_password ? `placeholder="${T('own.kept')}"` : '', 'password')}</div>
+      + fold(m.on, `<div class="sub2 flat">${seg('mailBy', [[t('own.mail.other')], ['Resend']], viaResend() ? 1 : 0)}
+        ${viaResend() ? `<div class="two one">${f('password', 'own.resend_key', `placeholder="${c.has_password && c.host === RESEND.host ? T('own.kept') : 're_…'}"`, 'password')}</div>`
+          : `<div class="two">${f('host', 'own.smtp_host', `placeholder="${T('own.smtp_sample')}"`)}${f('port', 'own.smtp_port', 'inputmode="numeric"')}</div>
+        <div class="two">${f('user', 'own.smtp_user')}${f('password', 'own.password', c.has_password && c.host !== RESEND.host ? `placeholder="${T('own.kept')}"` : '', 'password')}</div>`}
         <div class="two">${f('from', 'own.smtp_from', `placeholder="${T('invite.sample')}"`)}${f('to', 'own.smtp_to', `placeholder="${esc(mailTo() || t('invite.sample'))}"`)}</div>
+        ${viaResend() ? `<p class="note">${T('own.resend_from')}</p>` : ''}
         <div role="status">${o.test === 'run' ? line('go', 'loader-circle', t('srv.mail_going')) : o.test === 'ok' ? line('', 'circle-check', t('own.test_sent')) : o.test === 'bad' ? line('bad', 'circle-alert', t('srv.mail_failed'), o.detail) : ''}</div>
         <button type="button" class="btn" data-act="oTest" id="o-test"${!mailFull() || !mailOk(mailTo()) || o.test === 'run' ? ' disabled' : ''}>${T('own.test_go')}</button></div>`, 'f-mail');
   }
@@ -626,5 +640,5 @@ const OWN = (() => {
   const folio = () => d() ? sec(t('nav.settings'), list()) : '';
   const nightly = () => { const c = d()?.settings.backup; return !c ? '' : c.on ? SUMMARY.backup(cfg()) : t('own.off'); };
 
-  return {has, page, folio, nightly, reset: fresh, nav, navOn, needs, route: routeOwn, confirm, keyWarn, byHand, login, home, invited, back, after, who};
+  return {has, page, folio, nightly, reset: fresh, nav, navOn, needs, route: routeOwn, confirm, keyWarn, byHand, mailBy, login, home, invited, back, after, who};
 })();

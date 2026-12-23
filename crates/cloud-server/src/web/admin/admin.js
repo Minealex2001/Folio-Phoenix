@@ -716,7 +716,7 @@ const ACT = {
   invite: inviteDlg,
   retry() { if (!S.me) return boot(); for (const k of needs()) if (S.d[k]?.st === 'error') delete S.d[k]; render(); reload(); $('#view h1')?.focus({preventScroll: true}); },
   check: () => run('check', () => Promise.all([load('overview'), wait(400)])),
-  seg(a) { const [k, i] = a.split(':'); S[k] = +i; if (k === 'logF') load(needs()[0]); render(); },
+  seg(a) { const [k, i] = a.split(':'); if (k === 'mailBy') return OWN.mailBy(+i); S[k] = +i; if (k === 'logF') load(needs()[0]); render(); },
   openReg() {
     const set = async open => { await api('PUT', '/registration', {open}); await reload(); toast(t(open ? 'reg.opened' : 'reg.shut')); };
     if (data('invites').open) return run('reg', () => set(false));
