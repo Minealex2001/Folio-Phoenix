@@ -1,6 +1,6 @@
 # Poner en marcha un servidor de Folio Cloud
 
-Con Docker, en un servidor Linux. Los servicios de Linux y de Windows sin Docker vendrán en la fase C10.
+Con Docker, en un servidor Linux o en un NAS (ver «En un NAS»). Los servicios de Linux y de Windows sin Docker vendrán en la fase C10.
 
 ## Lo que hace falta
 
@@ -28,6 +28,71 @@ Caddy pide el certificado y lo renueva solo. Para ver si va bien: `docker compos
 `https://<nombre>/status`.
 
 **`FOLIO_RP_ID` es para siempre:** las passkeys van atadas a él. En el servidor de Folio es `folio.com.es`.
+
+## En un NAS, con la imagen hecha en tu PC
+
+Para un equipo donde no conviene compilar. Pensado para el UGREEN DXP2800 GT (Ryzen R2514, `linux/amd64`); vale para cualquiera con
+Docker. Lo que se dice de los menús de UGOS sale de guías de internet (enlaces abajo), sin haberlo visto en ese NAS.
+
+**1. En el PC (Windows).** Con [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) abierto:
+
+```powershell
+pwsh -NoProfile -File tools\windows\cloud-image.ps1
+```
+
+Deja en `target\folio-cloud-nas` la imagen (`folio-cloud.tar`), `compose.yml` y lo demás. La primera vez tarda bastante y Docker necesita
+unos 6 GB de disco. No sube nada. Para un NAS con ARM: `-Plataforma linux/arm64`, mucho más lento.
+
+**2. Llevar la carpeta al NAS**, por ejemplo a `docker/folio-cloud` de una carpeta compartida, y prepararla allí:
+
+- Copiar `.env.example` como `.env` y rellenarlo (el gestor de archivos puede ocultar los nombres que empiezan por punto). En el servidor de Folio, `FOLIO_DOMAIN=api.folio.com.es` y
+  `FOLIO_RP_ID=folio.com.es` (este último es para siempre).
+- Crear `smtp-password.txt`, solo con la contraseña del correo.
+- `FOLIO_BACKUPS`, si puede ser, en otro disco (ver «Dos cosas que guardar aparte»).
+
+**3. Los puertos.** El certificado necesita que internet llegue a los puertos 80 y 443. UGOS los usa para redirigir a su propia página. Hay dos
+formas, y basta una:
+
+- Liberarlos: Panel de control › Conexión del dispositivo › Configuración del portal, y desmarcar la redirección de los puertos 80 y 443.
+  La página del NAS sigue en los suyos (9999 y 9443). En el router, abrir 80 y 443 hacia el NAS.
+- Dejarlos: en `.env`, `HTTP_PORT=8080` y `HTTPS_PORT=8443`. En el router, mandar el 80 de fuera al 8080 del NAS y el 443 al 8443.
+
+En el router, **solo esos dos**. Ni el 8788 (el panel) ni los del NAS. Y antes de seguir, comprobar que:
+
+- El nombre apunta a la IP pública de casa, en «Solo DNS». Si la IP cambia, hace falta un DNS dinámico que la actualice.
+- La operadora da una IP pública propia. Si la IP que enseña el router no es la misma que se ve en una página de «cuál es mi IP», hay
+  CGNAT y nadie llegará desde fuera: hay que pedirle a la operadora que la quite.
+
+**4. Importar y arrancar**, por SSH (se activa en el panel de control del NAS), desde la carpeta copiada:
+
+```sh
+sudo chmod 644 smtp-password.txt && sudo chmod 700 .
+sudo docker load -i folio-cloud.tar
+sudo docker compose up -d
+sudo docker compose ps          # los dos, healthy o running
+```
+
+La imagen también se puede importar en la app Docker de UGOS (Imagen › Imágenes locales › Importar). Si no acepta el `.tar`, usar
+`docker load`. Arrancar mejor por SSH: así se leen `.env` y los ficheros de al lado.
+
+Si `https://<nombre>/status` responde **desde fuera de casa** (con el móvil sin wifi), está bien. Dentro de casa puede no abrirse aunque
+funcione: depende del router.
+
+**5. El administrador:** como en «El primer administrador», con `sudo docker compose exec …` y el túnel SSH al NAS. Si el túnel no
+funciona, mirar si el SSH del NAS permite redirigir puertos (`AllowTcpForwarding`). No abrir el panel a la red para evitarlo: además, la
+passkey solo vale en `localhost`.
+
+**Actualizar:** `git pull`, repetir el paso 1, copiar **solo** `folio-cloud.tar` y `compose.yml`, y en el NAS
+`sudo docker load -i folio-cloud.tar && sudo docker compose up -d`. Los datos están en volúmenes de Docker y no se tocan. **Nunca**
+`docker compose down -v`: la `-v` los borra. Para volver a la imagen anterior, guardar el `.tar` viejo; si el servidor cambió el formato
+de la base de datos, la vieja no abrirá la nueva.
+
+**Servidor de pruebas** (`cloud-dev`): la carpeta lleva también `compose.dev.yml`; se arranca como en «Un segundo servidor para pruebas»,
+sin `--build`.
+
+Fuentes de UGOS: [importar imágenes](https://support.ugnas.com/detail/article/en-US/236),
+[`docker save` e importar](https://github.com/pigeonbox/ugreen),
+[puertos 80 y 443](https://mariushosting.com/how-to-install-nginx-proxy-manager-on-your-ugreen-nas/).
 
 ## El primer administrador
 
