@@ -30,6 +30,9 @@ use std::io::{self, BufRead};
 use std::sync::mpsc;
 use web_time::{Duration, Instant};
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod web;
+
 use crate::types::{CancelToken, ChatDone, ChatEvent, ErrorKind, LlmError, ToolCall, Usage, WebCitation};
 
 /// How often the calling thread checks the cancel flag while a request runs.
@@ -365,6 +368,10 @@ pub(crate) fn get_json(
 
 /// A GET whose body is text (a documentation page).
 pub(crate) fn get_text(who: &Who, timeout: Duration, url: &str, headers: &[(&'static str, String)]) -> Result<String, LlmError> {
+    if cfg!(target_arch = "wasm32") {
+        // There, only what is waited for ([`web`]); and no page of documentation lets another read it.
+        return Err(who.base(ErrorKind::Network, folio_i18n::tr!("net-llm-provider-request-failed"), "not in a browser", None));
+    }
     let agent = agent(timeout, url);
     let mut req = agent.get(url);
     for (k, v) in headers {
@@ -475,6 +482,31 @@ pub(crate) type Retry = Box<dyn Fn(u16, &str) -> Option<Vec<u8>> + Send>;
 enum Msg {
     Event(ChatEvent),
     Done(Result<Finished, LlmError>),
+}
+
+/// [`get_json`] for the calls that are waited for.
+pub(crate) async fn get_json_later(who: &Who, timeout: Duration, url: &str, headers: &[(&'static str, String)]) -> Result<serde_json::Value, LlmError> {
+    #[cfg(target_arch = "wasm32")]
+    return web::get_json(who, timeout, url, headers).await;
+    #[cfg(not(target_arch = "wasm32"))]
+    get_json(who, timeout, url, headers)
+}
+
+/// [`run_stream`] for the calls that are waited for.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_stream_later(
+    who: Who,
+    timeout: Duration,
+    post: HttpPost,
+    retry: Option<Retry>,
+    parser: Box<dyn StreamParser>,
+    cancel: &CancelToken,
+    on_event: &mut dyn FnMut(ChatEvent),
+) -> Result<ChatDone, LlmError> {
+    #[cfg(target_arch = "wasm32")]
+    return web::run_stream(who, timeout, post, retry, parser, cancel, on_event).await;
+    #[cfg(not(target_arch = "wasm32"))]
+    run_stream(who, timeout, post, retry, parser, cancel, on_event)
 }
 
 /// Runs a streaming POST on a helper thread, relays its events to `on_event` on the calling thread and returns

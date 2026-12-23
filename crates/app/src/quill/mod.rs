@@ -155,6 +155,10 @@ pub enum SettingsPage {
 impl SettingsPage {
     /// The pages offered today, in order.
     pub fn offered() -> &'static [SettingsPage] {
+        if cfg!(target_arch = "wasm32") {
+            // Other apps cannot reach a page, nor it them; the index there is only words, and keeps itself.
+            return &[SettingsPage::General, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Web];
+        }
         &[SettingsPage::General, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::External, SettingsPage::Web, SettingsPage::Index]
     }
     pub fn label(self) -> &'static str {

@@ -22,6 +22,7 @@ shell-wording-system-linux = Linux
 shell-wording-key-store-windows = Windows Credential Manager
 shell-wording-key-store-macos = the macOS Keychain
 shell-wording-key-store-linux = the system keyring
+shell-wording-key-store-web = this browser’s storage
 
 shell-wording-calendar-name-windows = Windows Calendar
 shell-wording-calendar-name-macos = macOS Calendar

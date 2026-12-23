@@ -12,6 +12,7 @@ mkdir -p "$out"
 "${WASM_BINDGEN:-wasm-bindgen}" --target web --no-typescript --remove-name-section --out-dir "$out" target/wasm32-unknown-unknown/web/folio.wasm
 gzip -9 -n "$out/folio_bg.wasm"
 cp crates/app/web/* "$out/"
+cargo run --locked -q -p folio-icons -- web "$out"
 if [ "${2:-}" = site ]; then sed -i 's/ data-server="here"//' "$out/index.html"; else rm "$out/_headers"; fi
 
 # In parts: Cloudflare Pages takes no file over 25 MiB, and Folio will grow past that. The page joins them again. Their name

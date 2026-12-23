@@ -148,7 +148,7 @@ pub fn filter_categories(query: &str) -> Vec<usize> {
     CATS.iter()
         .enumerate()
         // A browser has no tray, no folder for copies and, for now, no recording, Quill or accounts of calendars.
-        .filter(|(_, (c, _))| !(cfg!(target_arch = "wasm32") && matches!(c, Cat::Backups | Cat::Quill | Cat::Meetings | Cat::Integrations)))
+        .filter(|(_, (c, _))| !(cfg!(target_arch = "wasm32") && matches!(c, Cat::Backups | Cat::Meetings | Cat::Integrations)))
         .filter(|(_, (c, _))| {
             q.is_empty()
                 || fold(&c.search_text()).contains(&q)

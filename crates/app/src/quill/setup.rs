@@ -349,10 +349,10 @@ impl QuillHub {
             })
             .collect();
         self.setup.work = Some(cx.spawn(async move |this, cx| {
-            let found = run_blocking(move || {
+            let found = crate::threads::job_for("folio-quill-io", move || async move {
                 let mut out = Vec::new();
                 for (kind, url) in urls {
-                    let res = backend::list_models(kind, &url, None).map_err(|e| e.message);
+                    let res = backend::list_models(kind, &url, None).await.map_err(|e| e.message);
                     // the provider already logged the request; this says what the scan found
                     crate::diag::debug("quill: local server lookup", &[("provider", kind.id().into()), ("found", res.is_ok().into()), ("models", res.as_ref().map(|m| m.len()).unwrap_or(0).into())]);
                     out.push((kind, url, res));
@@ -512,9 +512,9 @@ impl QuillHub {
         let url_used = url.clone();
         let r = self.setup.key_ref(kind);
         self.setup.work = Some(cx.spawn(async move |this, cx| {
-            let res = run_blocking(move || {
+            let res = crate::threads::job_for("folio-quill-io", move || async move {
                 let key = keys::load(&r);
-                backend::list_models(kind, &url, key.as_deref().map(|s| s.as_str()))
+                backend::list_models(kind, &url, key.as_deref().map(|s| s.as_str())).await
             })
             .await;
             this.update(cx, |this, cx| {
@@ -614,23 +614,20 @@ impl QuillHub {
         let engine = self.engine.handle();
         let epoch = self.setup.epoch;
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Result<String, Result<String, LlmError>>>();
-        crate::threads::Builder::new()
-            .name("folio-quill-test".into())
-            .spawn(move || {
-                let tx2 = tx.clone();
-                let mut step = |s: &str| {
-                    let _ = tx2.unbounded_send(Ok(s.to_string()));
-                };
-                let started = web_time::Instant::now();
-                crate::diag::info("quill: test connection", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("host", crate::diag::text(folio_llm_host(&target.base_url)))]);
-                let res = backend::test_provider(&target, &engine, &mut step);
-                match &res {
-                    Ok(_) => crate::diag::info("quill: connection responds", &[("provider", target.kind.id().into()), ("ms", started.elapsed().into())]),
-                    Err(e) => crate::diag::warn("quill: connection test failed", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("kind", "test".into()), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", started.elapsed().into())]),
-                }
-                let _ = tx.unbounded_send(Err(res));
-            })
-            .ok();
+        crate::threads::job("folio-quill-test", move || async move {
+            let tx2 = tx.clone();
+            let mut step = |s: &str| {
+                let _ = tx2.unbounded_send(Ok(s.to_string()));
+            };
+            let started = web_time::Instant::now();
+            crate::diag::info("quill: test connection", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("host", crate::diag::text(folio_llm_host(&target.base_url)))]);
+            let res = backend::test_provider(&target, &engine, &mut step).await;
+            match &res {
+                Ok(_) => crate::diag::info("quill: connection responds", &[("provider", target.kind.id().into()), ("ms", started.elapsed().into())]),
+                Err(e) => crate::diag::warn("quill: connection test failed", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("kind", "test".into()), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", started.elapsed().into())]),
+            }
+            let _ = tx.unbounded_send(Err(res));
+        });
         self.setup.work = Some(cx.spawn(async move |this, cx| {
             use futures::StreamExt;
             while let Some(m) = rx.next().await {
@@ -861,6 +858,9 @@ impl QuillHub {
             (Path::Key, IconName::KeyRound, folio_i18n::tr_static!("quillui-setup-p-key"), folio_i18n::tr_static!("quillui-setup-c-key"), None),
             (Path::Copilot, IconName::BrandCopilot, folio_i18n::tr_static!("quillui-setup-p-copilot"), folio_i18n::tr_static!("quillui-setup-c-copilot"), None),
         ];
+        if cfg!(target_arch = "wasm32") {
+            paths.retain(|p| p.0 == Path::Key);
+        }
         if super::service::fake_mode() {
             paths.push((Path::Fake, IconName::Puzzle, folio_i18n::tr_static!("quillui-setup-p-fake"), folio_i18n::tr_static!("quillui-setup-c-fake"), None));
         }

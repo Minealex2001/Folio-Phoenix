@@ -2,7 +2,7 @@
 //!
 //! For each notebook ([`NotebookSync`]):
 //! - **Up.** Every tick, if the outbox has changes and the oldest is at least `batch_delay` old
-//!   (~300 ms of typing in one batch), the attachments they point at are uploaded, then the
+//!   (100 ms: the app already gathers the typing), the attachments they point at are uploaded, then the
 //!   changes are sealed with a fresh device counter and pushed. One batch is in flight at a time;
 //!   the outbox is marked sent only after the server's `ack` (a batch not acknowledged is pushed
 //!   again, sealed the same, after a reconnection: the server recognises the counter). A change too
@@ -352,7 +352,7 @@ impl EngineConfig {
         EngineConfig {
             account,
             session: session.to_string(),
-            batch_delay: Duration::from_millis(300),
+            batch_delay: Duration::from_millis(100),
             tick: Duration::from_millis(100),
             max_change_bytes: 1024 * 1024,
             backoff_min: Duration::from_millis(250),

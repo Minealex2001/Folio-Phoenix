@@ -129,8 +129,8 @@ impl QuillHub {
                 t,
                 IconName::Sparkles,
                 tr_static!("quillui-chat-needs-model"),
-                tr_static!("quillui-chat-needs-model-desc"),
-                vec![engine.into_any_element(), server.into_any_element(), key.into_any_element()],
+                if cfg!(target_arch = "wasm32") { tr_static!("quillui-chat-needs-key-desc") } else { tr_static!("quillui-chat-needs-model-desc") },
+                if cfg!(target_arch = "wasm32") { vec![key.primary().into_any_element()] } else { vec![engine.into_any_element(), server.into_any_element(), key.into_any_element()] },
             ));
         }
         None

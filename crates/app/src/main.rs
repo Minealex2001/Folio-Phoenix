@@ -9,6 +9,7 @@ mod app_menu;
 mod app_menu_ui;
 mod crash;
 mod crash_ui;
+mod desktop_only;
 mod formula_view;
 mod diag;
 mod backups;

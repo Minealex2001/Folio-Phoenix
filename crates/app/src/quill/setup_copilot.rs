@@ -169,14 +169,16 @@ impl QuillHub {
         let check = self.setup.copilot.check_epoch;
         let host = self.setup.copilot.host.clone();
         self.setup.work = Some(cx.spawn(async move |this, cx| {
-            let res = run_blocking(move || match folio_llm::acp::find_cli() {
+            let res = crate::threads::job_for("folio-quill-io", move || async move {
+                match folio_llm::acp::find_cli() {
                 None => {
                     crate::diag::warn("quill: GitHub Copilot CLI not found", &[("env_FOLIO_COPILOT_CLI", std::env::var_os("FOLIO_COPILOT_CLI").is_some().into())]);
                     Err(None)
                 }
                 Some(cli) => {
                     crate::diag::info("quill: check GitHub Copilot", &[("cli", (&cli).into()), ("version", folio_llm::acp::cli_version(&cli).map(|v| crate::diag::text(v)).into()), ("enterprise", (!host.is_empty()).into())]);
-                    backend::list_models(ProviderKind::Copilot, &host, None).map_err(Some)
+                    backend::list_models(ProviderKind::Copilot, &host, None).await.map_err(Some)
+                }
                 }
             })
             .await;

@@ -20,6 +20,7 @@ shell-about-build = Build
 shell-about-source = Source code
 shell-about-your-data = Your data
 shell-about-your-data-detail = They are stored on your computer, in Folio's data folder.
+shell-about-your-data-web = In this browser, and what you sync in Folio Cloud. Clearing the site's data loses the rest.
 shell-about-licenses = Third-party licenses
 shell-about-licenses-detail = { $count } open-source components, typefaces, icons and models, with their license text.
 shell-about-licenses-view = View licenses

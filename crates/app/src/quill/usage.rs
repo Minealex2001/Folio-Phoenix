@@ -292,11 +292,13 @@ pub struct Counting {
     inner: Box<dyn ChatProvider>,
     connection: String,
     base_url: String,
+    /// The turn it was built for.
+    turn: Option<Arc<Mutex<Tally>>>,
 }
 
 impl Counting {
     pub fn wrap(inner: Box<dyn ChatProvider>, connection: &str, base_url: &str) -> Box<dyn ChatProvider> {
-        Box::new(Counting { inner, connection: connection.to_string(), base_url: base_url.to_string() })
+        Box::new(Counting { inner, connection: connection.to_string(), base_url: base_url.to_string(), turn: TURN.take() })
     }
 }
 
@@ -311,42 +313,51 @@ impl ChatProvider for Counting {
         self.inner.model()
     }
     fn list_models(&self) -> Result<Vec<String>, LlmError> {
-        self.inner.list_models()
+        folio_llm::now(self.list_models_later())
+    }
+    fn list_models_later(&self) -> folio_llm::Later<'_, Vec<String>> {
+        self.inner.list_models_later()
     }
     fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
-        self.inner.model_context_max()
+        folio_llm::now(self.model_context_max_later())
+    }
+    fn model_context_max_later(&self) -> folio_llm::Later<'_, Option<u32>> {
+        self.inner.model_context_max_later()
     }
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
-        let mut chars = 0usize;
-        // the price page is read while the answer comes
-        super::prices::warm(self.inner.kind(), self.inner.model(), &self.base_url);
-        let r = self.inner.chat(req, cancel, &mut |ev| {
-            if let ChatEvent::Token(t) = &ev {
-                chars += t.chars().count();
-            }
-            on_event(ev)
-        });
-        if let Ok(done) = &r {
-            let chars = chars + done.tool_calls.iter().map(|c| c.raw.chars().count()).sum::<usize>();
-            let t = tally_of(self.inner.kind(), self.inner.model(), req, done, chars);
-            record(&self.connection, crate::clock::Clock::now().today(), &t);
-            TURN.with(|acc| {
-                if let Some(acc) = acc.borrow().as_ref() {
+        folio_llm::now(self.chat_later(req, cancel, on_event))
+    }
+    fn chat_later<'a>(&'a self, req: &'a ChatRequest, cancel: &'a CancelToken, on_event: &'a mut dyn FnMut(ChatEvent)) -> folio_llm::Later<'a, ChatDone> {
+        Box::pin(async move {
+            let mut chars = 0usize;
+            // the price page is read while the answer comes
+            super::prices::warm(self.inner.kind(), self.inner.model(), &self.base_url);
+            let r = self.inner.chat_later(req, cancel, &mut |ev| {
+                if let ChatEvent::Token(t) = &ev {
+                    chars += t.chars().count();
+                }
+                on_event(ev)
+            }).await;
+            if let Ok(done) = &r {
+                let chars = chars + done.tool_calls.iter().map(|c| c.raw.chars().count()).sum::<usize>();
+                let t = tally_of(self.inner.kind(), self.inner.model(), req, done, chars);
+                record(&self.connection, crate::clock::Clock::now().today(), &t);
+                if let Some(acc) = &self.turn {
                     acc.lock().unwrap_or_else(|e| e.into_inner()).add(&t);
                 }
-            });
-        }
-        r
+            }
+            r
+        })
     }
 }
 
 thread_local! {
-    /// The turn being answered on this thread (see [`TurnTally`]).
+    /// The turn that begins on this thread: the next provider built here is its (see [`TurnTally`]).
     static TURN: std::cell::RefCell<Option<Arc<Mutex<Tally>>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// While alive, every request on this thread also adds to the turn's tally (a question's thread: compaction,
-/// tool rounds and the answer).
+/// Every request of the provider built right after this also adds to the turn's tally (compaction, tool rounds and
+/// the answer). Several turns may go on at once on a browser's only thread, each with its provider.
 pub struct TurnTally {
     acc: Arc<Mutex<Tally>>,
 }

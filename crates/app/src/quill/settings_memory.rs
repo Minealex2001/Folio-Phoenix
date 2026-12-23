@@ -68,7 +68,11 @@ impl QuillHub {
                             ),
                     ),
             )
-            .child(SettingsGroup::new().row(SettingsRow::new(tr!("quillset-memset-learn-from")).badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).child(switches))))
+            // it learns with a model of this computer: not in the browser
+            .children(
+                cfg!(not(target_arch = "wasm32"))
+                    .then(|| SettingsGroup::new().row(SettingsRow::new(tr!("quillset-memset-learn-from")).badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).child(switches)))),
+            )
             .into_any_element()
     }
 }

@@ -51,6 +51,22 @@ function clipboard() {
   }, true);
 }
 
+// Folio as an app of its own: the browser says when it can be (never on an iPhone, where it is «Share › Add to Home Screen»),
+// and Folio's menu offers it (crates/app/src/web.rs).
+addEventListener('beforeinstallprompt', (e) => {
+  window.folioInstall = () => { window.folioInstall = undefined; e.prompt(); };
+});
+addEventListener('appinstalled', () => { window.folioInstall = undefined; });
+
+// The next time it opens even without a connection (worker.js).
+async function keep() {
+  const at = new URL('./', location).href;
+  await navigator.serviceWorker.register('worker.js');
+  const { active } = await navigator.serviceWorker.ready;
+  const files = performance.getEntriesByType('resource').map((r) => r.name.split(/[?#]/)[0]).filter((f) => /\.(js|css|bin|png|webmanifest)$/.test(f));
+  active.postMessage({ program: document.documentElement.dataset.program, files: [...new Set([at, `${at}folio.webmanifest`, `${at}icon-192.png`, ...files])] });
+}
+
 try {
   if (!isSecureContext) throw 'https';
   await init({ module_or_path: download() });
@@ -61,6 +77,7 @@ try {
   const keys = document.querySelector('textarea');
   addEventListener('focus', () => keys?.focus());
   keys?.focus();
+  keep().catch((e) => console.warn(e));
 } catch (e) {
   console.error(e);
   if (e === 'tab') stop(es ? 'Folio está abierto en otra pestaña.' : 'Folio is open in another tab.');

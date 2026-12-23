@@ -255,7 +255,6 @@ impl QuillHub {
 
     /// The chrome shows the corner or not (another screen, the panel's Quill tab, hidden by the user).
     pub fn set_corner_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
-        let shown = shown && cfg!(not(target_arch = "wasm32"));
         if self.look.shown.is_open() == shown {
             return;
         }

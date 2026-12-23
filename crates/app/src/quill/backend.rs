@@ -169,9 +169,17 @@ impl ChatProvider for WithContext {
         self.inner.model()
     }
     fn chat(&self, req: &folio_llm::ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(folio_llm::ChatEvent)) -> Result<folio_llm::ChatDone, LlmError> {
-        let mut req = req.clone();
-        req.context_tokens = Some(self.context);
-        self.inner.chat(&req, cancel, on_event)
+        folio_llm::now(self.chat_later(req, cancel, on_event))
+    }
+    fn chat_later<'a>(&'a self, req: &'a folio_llm::ChatRequest, cancel: &'a CancelToken, on_event: &'a mut dyn FnMut(folio_llm::ChatEvent)) -> folio_llm::Later<'a, folio_llm::ChatDone> {
+        Box::pin(async move {
+            let mut req = req.clone();
+            req.context_tokens = Some(self.context);
+            self.inner.chat_later(&req, cancel, on_event).await
+        })
+    }
+    fn list_models_later(&self) -> folio_llm::Later<'_, Vec<String>> {
+        self.inner.list_models_later()
     }
     fn list_models(&self) -> Result<Vec<String>, LlmError> {
         self.inner.list_models()
@@ -239,8 +247,8 @@ impl ChatProvider for Posing {
     }
 }
 
-/// The models a server or provider offers (for the pickers). Blocking.
-pub fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Result<Vec<String>, LlmError> {
+/// The models a server or provider offers (for the pickers). In a [`crate::threads::job`].
+pub async fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Result<Vec<String>, LlmError> {
     if kind == ProviderKind::Fake {
         return if super::service::fake_mode() { Ok(fake_models()) } else { Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-backend-no-such-provider"))) };
     }
@@ -252,7 +260,7 @@ pub fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Res
         // Copilot starts its CLI (and a session) to answer
         timeout: Duration::from_secs(if kind == ProviderKind::Copilot { 30 } else { 8 }),
     };
-    let mut list = folio_llm::provider_for(cfg).list_models()?; // the provider logs the request and its failure
+    let mut list = folio_llm::provider_for(cfg).list_models_later().await?; // the provider logs the request and its failure
     list.sort();
     list.dedup();
     Ok(list)
@@ -266,7 +274,7 @@ pub fn fake_models() -> Vec<String> {
 }
 
 /// A tiny request that proves the provider answers (the set-up flow's «Probar»). Sends nothing of the notebook.
-pub fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dyn FnMut(&str)) -> Result<String, LlmError> {
+pub async fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dyn FnMut(&str)) -> Result<String, LlmError> {
     let cancel = CancelToken::new();
     let provider = make_provider(setup, engine, &cancel, step)?;
     step(&tr!("quillset-backend-waiting"));
@@ -278,11 +286,13 @@ pub fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dy
     };
     let t0 = Instant::now();
     let mut text = String::new();
-    provider.chat(&req, &cancel, &mut |ev| {
-        if let folio_llm::ChatEvent::Token(t) = ev {
-            text.push_str(&t);
-        }
-    })?;
+    provider
+        .chat_later(&req, &cancel, &mut |ev| {
+            if let folio_llm::ChatEvent::Token(t) = ev {
+                text.push_str(&t);
+            }
+        })
+        .await?;
     let ms = t0.elapsed().as_millis();
     let said = text.trim().chars().take(40).collect::<String>();
     Ok(if said.is_empty() {
@@ -531,7 +541,7 @@ pub fn copilot_with_tools(
 /// Ask the model with those passages and the registry's tools (reads and changes through `host`), streaming the
 /// visible text. A model without tools answers without them and says so (`agent::NOTE_NO_TOOLS`).
 #[allow(clippy::too_many_arguments)]
-pub fn answer(
+pub async fn answer(
     provider: &dyn ChatProvider,
     question: &str,
     history: &[Turn],
@@ -566,12 +576,12 @@ pub fn answer(
         // with tools (Copilot) uses them itself: Quill's own through the bridge (`agent_folio`: what its reads found,
         // for the citations).
         let none = Vec::new;
-        return folio_quill::ask::answer_with_more(provider, question, history, sources, today, &opts, agent_folio.unwrap_or(&none), cancel, on_token);
+        return folio_quill::ask::answer_with_more_later(provider, question, history, sources, today, &opts, agent_folio.unwrap_or(&none), cancel, on_token).await;
     }
     // The same set the context meter counts (`context.rs`): a small context gets the compact one.
     let mut specs = folio_quill::tools::specs_for_context(context_tokens);
     specs.extend(external);
-    let r = folio_quill::ask::answer_with_tools(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event)?;
+    let r = folio_quill::ask::answer_with_tools_later(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event).await?;
     if r.tools_unavailable {
         crate::diag::info("quill: model without tools", &[]);
     }
@@ -1051,7 +1061,7 @@ pub struct IndexReport {
 /// The indexer of one notebook: small steps through the notebook's writer (so it never fights the
 /// editor's saves), the embedding model run between them with nothing locked; paused while a meeting
 /// records; idle when there is nothing to do. Ends when `stop` is set. Nothing leaves the computer.
-pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: EngineHandle, stop: Arc<AtomicBool>, pause: Arc<AtomicBool>, tx: UnboundedSender<IndexReport>) {
+pub async fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: EngineHandle, stop: Arc<AtomicBool>, pause: Arc<AtomicBool>, tx: UnboundedSender<IndexReport>) {
     let report = |r: IndexReport| {
         let _ = tx.unbounded_send(r);
     };
@@ -1073,7 +1083,7 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
             was_paused = paused;
         }
         if paused {
-            sleep_unless(&stop, Duration::from_millis(500));
+            sleep_unless(&stop, Duration::from_millis(500)).await;
             continue;
         }
         let embedder = if embed { engine.embedder() } else { None };
@@ -1120,16 +1130,16 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
                 first = false;
                 if busy {
                     // A short breath between steps keeps the writer free for the editor.
-                    std::thread::sleep(Duration::from_millis(40));
+                    crate::threads::pause(Duration::from_millis(40)).await;
                 } else {
-                    sleep_unless(&stop, Duration::from_secs(3));
+                    sleep_unless(&stop, Duration::from_secs(3)).await;
                 }
             }
             Err(e) => {
                 crate::diag::warn("quill: index step failed", &[("error", crate::diag::err(&e))]);
                 report(IndexReport { error: Some(tr!("quillset-backend-index-failed")), ..Default::default() });
                 last_report = Instant::now();
-                sleep_unless(&stop, Duration::from_secs(15));
+                sleep_unless(&stop, Duration::from_secs(15)).await;
             }
         }
     }
@@ -1140,10 +1150,10 @@ fn embed_backoff(failures: u32) -> Duration {
     Duration::from_secs((3u64 << failures.saturating_sub(1).min(8)).min(600))
 }
 
-fn sleep_unless(stop: &AtomicBool, d: Duration) {
+async fn sleep_unless(stop: &AtomicBool, d: Duration) {
     let until = Instant::now() + d;
     while Instant::now() < until && !stop.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(100));
+        crate::threads::pause(Duration::from_millis(100)).await;
     }
 }
 
@@ -1234,7 +1244,7 @@ mod tests {
         let (stop, pause) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(true)));
         let (tx, rx) = futures::channel::mpsc::unbounded::<IndexReport>();
         let (db, w, s2, p2) = (info.db.clone(), writer.clone(), stop.clone(), pause.clone());
-        let th = std::thread::spawn(move || index_loop(db, w, false, EngineHandle::default(), s2, p2, tx));
+        let th = std::thread::spawn(move || futures::executor::block_on(index_loop(db, w, false, EngineHandle::default(), s2, p2, tx)));
         let mut rx = rx;
         // recording: nothing is indexed and nothing is reported
         std::thread::sleep(Duration::from_millis(1500));

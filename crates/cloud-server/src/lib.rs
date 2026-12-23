@@ -164,7 +164,7 @@ impl Config {
             batches_per_sec: 50,
             batch_burst: 200,
             quota_bytes: 1_000_000_000,
-            snapshot_every: 500,
+            snapshot_every: 2000,
             retention: Duration::from_secs(30 * 24 * 3600),
             unused: Duration::from_secs(30 * 24 * 3600),
             compact_every: Duration::from_secs(600),

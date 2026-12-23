@@ -83,6 +83,9 @@ pub fn system_name_for(os: Os) -> &'static str {
 /// Where an API key is kept (Quill, `quill/keys.rs`), for the middle of a sentence: «el Administrador
 /// de credenciales de Windows» / «el Llavero de macOS» / «el llavero del sistema» (Secret Service).
 pub fn key_store() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        return tr_static!("shell-wording-key-store-web");
+    }
     key_store_for(OS)
 }
 

@@ -226,7 +226,7 @@ pub fn asks_server(kind: ProviderKind) -> bool {
 
 /// Ask Ollama (`/api/show`), LM Studio (its REST API) or a cloud provider's model list about the model. Blocking; a
 /// failure keeps the default.
-pub fn refresh_server_ctx(setup: &ProviderSetup) {
+pub async fn refresh_server_ctx(setup: &ProviderSetup) {
     if !asks_server(setup.kind) || setup.model.trim().is_empty() {
         return;
     }
@@ -239,7 +239,7 @@ pub fn refresh_server_ctx(setup: &ProviderSetup) {
         } else {
             let timeout = Duration::from_secs(if setup.kind == ProviderKind::Copilot { 60 } else { 8 });
             let cfg = folio_llm::ProviderConfig { kind: setup.kind, base_url: backend::test_wire_url(&setup.base_url), model: setup.model.clone(), api_key: key, timeout };
-            match folio_llm::provider_for(cfg).model_context_max() {
+            match folio_llm::provider_for(cfg).model_context_max_later().await {
                 Ok(m) => m,
                 Err(e) => {
                     crate::diag::info("quill: model context not read", &[("provider", setup.kind.id().into()), ("why", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
@@ -472,7 +472,7 @@ impl QuillHub {
         if asks_server(setup.kind) && !self.ctx.server_task && server_stale(setup) {
             self.ctx.server_task = true;
             let s = setup.clone();
-            let task = cx.background_spawn(async move { refresh_server_ctx(&s) });
+            let task = crate::threads::job_for("folio-quill-io", move || async move { refresh_server_ctx(&s).await });
             cx.spawn(async move |this, cx| {
                 task.await;
                 this.update(cx, |this, cx| {
@@ -603,10 +603,10 @@ impl QuillHub {
         let job_cancel = cancel.clone();
         let engine = self.engine.handle();
         let epoch = self.chat.epoch;
-        let task = cx.background_spawn(async move {
+        let task = crate::threads::job_for("folio-quill-io", move || async move {
             let provider = backend::make_provider(&setup, &engine, &job_cancel, &mut |_| {})?;
             let ctx = context_tokens(&setup) as u32;
-            let text = budget::summarize(provider.as_ref(), prev.as_deref(), &to_fold, Some(ctx), &job_cancel)?;
+            let text = budget::summarize_later(provider.as_ref(), prev.as_deref(), &to_fold, Some(ctx), &job_cancel).await?;
             Ok::<_, LlmError>((text, provider.egress()))
         });
         let t = cx.spawn(async move |this, cx| {

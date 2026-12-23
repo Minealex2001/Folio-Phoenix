@@ -82,6 +82,9 @@ impl FolioApp {
                 cx.notify();
             }
             CloudEvent::Status => {
+                if let Some(w) = &self.writer {
+                    w.set_live(self.cloud.read(cx).syncs_open());
+                }
                 self.cloud_conflicts_follow(cx);
                 cx.notify();
             }

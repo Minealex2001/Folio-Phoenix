@@ -188,7 +188,7 @@ impl FolioApp {
     pub(crate) fn quill_available(&self, cx: &gpui::App) -> bool {
         let h = self.quill.hub.read(cx);
         let turned_off = !h.prefs.enabled && h.prefs.provider.is_some();
-        cfg!(not(target_arch = "wasm32")) && h.nb.is_some() && !self.is_locked() && !turned_off
+        h.nb.is_some() && !self.is_locked() && !turned_off
     }
 
     /// Open Quill from anywhere (its button, Ctrl+J, Ctrl+K): the small chat, or beside the page while one of
@@ -207,9 +207,6 @@ impl FolioApp {
 
     /// Ctrl+J: open Quill, or put it away if it is open.
     pub(crate) fn quill_toggle(&mut self, cx: &mut Context<Self>) {
-        if cfg!(target_arch = "wasm32") {
-            return self.toast_info(folio_i18n::tr!("shell-app-desktop-only"), cx);
-        }
         let beside = self.panel.is_open() && self.panel_tab == super::TAB_QUILL && self.side_panel_shown();
         if self.screens.main == MainView::Quill || beside {
             self.quill_leave_full(cx);

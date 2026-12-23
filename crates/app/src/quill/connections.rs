@@ -17,7 +17,6 @@ use gpui::{AnyElement, ClickEvent, Context, Entity, FontWeight, Pixels, Point, S
 
 use super::prefs::{Connection, ENGINE_ID, QuillPrefs, Where};
 use super::service::{QuillEvent, QuillHub, Surface};
-use super::view::run_blocking;
 use crate::field::TextField;
 
 /// The state of the chip menu and of removing a connection.
@@ -161,7 +160,7 @@ impl QuillHub {
         for c in self.prefs.connections.iter().filter(|c| c.is_local_server()).cloned() {
             cx.spawn(async move |this, cx| {
                 let (kind, url) = (c.kind, c.base_url());
-                let res = run_blocking(move || super::backend::list_models(kind, &url, None).map_err(|e| e.message)).await;
+                let res = crate::threads::job_for("folio-quill-io", move || async move { super::backend::list_models(kind, &url, None).await.map_err(|e| e.message) }).await;
                 this.update(cx, |this, cx| {
                     this.conns.servers.insert(c.id.clone(), res);
                     cx.notify();

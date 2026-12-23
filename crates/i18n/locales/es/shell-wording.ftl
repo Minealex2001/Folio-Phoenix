@@ -22,6 +22,7 @@ shell-wording-system-linux = Linux
 shell-wording-key-store-windows = el Administrador de credenciales de Windows
 shell-wording-key-store-macos = el Llavero de macOS
 shell-wording-key-store-linux = el llavero del sistema
+shell-wording-key-store-web = el almacén de este navegador
 
 shell-wording-calendar-name-windows = Calendario de Windows
 shell-wording-calendar-name-macos = Calendario de macOS

@@ -326,20 +326,22 @@ impl ChatHost {
     }
 
     /// Wait for the card's answer; stopping the answer counts as «No».
-    fn wait(&self, rx: &Receiver<Decision>) -> Decision {
+    async fn wait(&self, rx: &Receiver<Decision>) -> Decision {
         loop {
             if self.cancel.is_cancelled() {
                 return Decision::No;
             }
+            // In a browser it does not wait at all: the page goes on meanwhile.
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(d) => return d,
+                Err(RecvTimeoutError::Timeout) if cfg!(target_arch = "wasm32") => crate::threads::pause(Duration::from_millis(100)).await,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Decision::No,
             }
         }
     }
 
-    fn change(&mut self, call: &ToolCall, action: Action, taint: Taint) -> ToolOutcome {
+    async fn change(&mut self, call: &ToolCall, action: Action, taint: Taint) -> ToolOutcome {
         let plan = {
             let store = match crate::opener::open_reader(&self.db) {
                 Ok(s) => s,
@@ -375,7 +377,7 @@ impl ChatHost {
                 crate::diag::info("quill: permission requested", &[("action", action.id().into()), ("rule", match rule { Rule::Always => "always", Rule::Never => "never", _ => "ask" }.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("after_web", taint.web.into()), ("can_always", can_always.into())]);
                 self.send(HostMsg::Ask(PermAsk { call_id: call.id.clone(), plan: plan.clone(), tainted, from, can_always, reply }));
                 let asked = web_time::Instant::now();
-                let d = self.wait(&rx);
+                let d = self.wait(&rx).await;
                 let (keep, res) = after_decision(action, d, tainted);
                 crate::diag::info(
                     "quill: permission answered",
@@ -572,7 +574,7 @@ pub fn memory_refusal(temporary: bool, taint: Taint) -> Option<&'static str> {
 impl ChatHost {
     /// An external MCP tool: its rule or a card, then the call on the server; the result goes back marked as
     /// another app's data and taints the rest of the turn.
-    fn external_call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
+    async fn external_call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
         let Some(target) = self.external.targets.get(&call.name).cloned() else {
             return ToolOutcome::error(format!("There is no tool \"{}\".", call.name));
         };
@@ -591,7 +593,7 @@ impl ChatHost {
                 let (reply, rx) = channel();
                 let from = TaintFrom::of(taint);
                 self.send(HostMsg::AskExternal(ExtPermAsk { call_id: call.id.clone(), ask, tainted, from, can_always, reply }));
-                let d = self.wait(&rx);
+                let d = self.wait(&rx).await;
                 let (keep, allowed) = after_external(d, tainted);
                 if let Some(r) = keep {
                     if let Some(t) = self.external.targets.values_mut().find(|t| t.server.id == target.server.id && t.tool.name == target.tool.name) {
@@ -636,52 +638,58 @@ impl ToolHost for ChatHost {
     }
 
     fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
-        let started = web_time::Instant::now();
-        let kind = if folio_quill::external::is_external(&call.name) {
-            "external"
-        } else if folio_quill::web::is_web(&call.name) {
-            "web"
-        } else if tools::is_memory_write(&call.name) {
-            "memory"
-        } else if tools::find(&call.name).and_then(|t| t.action).is_some() {
-            "change"
-        } else {
-            "read"
-        };
-        // Arguments can hold what the user asked: only their size and whether they parsed.
-        crate::diag::debug(
-            "quill: tool requested by the model",
-            &[("tool", crate::diag::text(&call.name)), ("kind", kind.into()), ("args_bytes", call.arguments.to_string().len().into()), ("valid_json", call.valid_json.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("after_web", taint.web.into())],
-        );
-        let out = if kind == "external" {
-            self.external_call(call, taint)
-        } else if kind == "web" {
-            let tx = self.tx.clone();
-            self.web.call(call, &self.cancel, &mut |u| {
-                let _ = tx.unbounded_send(HostMsg::WebUsed(u));
-            })
-        } else if kind == "memory" {
-            self.memory(call, taint)
-        } else {
-            match tools::find(&call.name).and_then(|t| t.action) {
-                None => self.read(call),
-                Some(action) => self.change(call, action, taint),
+        folio_llm::at_once(self.call_later(call, taint)).unwrap_or_else(|| ToolOutcome::error("Not available now."))
+    }
+
+    fn call_later<'a>(&'a mut self, call: &'a ToolCall, taint: Taint) -> std::pin::Pin<Box<dyn Future<Output = ToolOutcome> + 'a>> {
+        Box::pin(async move {
+            let started = web_time::Instant::now();
+            let kind = if folio_quill::external::is_external(&call.name) {
+                "external"
+            } else if folio_quill::web::is_web(&call.name) {
+                "web"
+            } else if tools::is_memory_write(&call.name) {
+                "memory"
+            } else if tools::find(&call.name).and_then(|t| t.action).is_some() {
+                "change"
+            } else {
+                "read"
+            };
+            // Arguments can hold what the user asked: only their size and whether they parsed.
+            crate::diag::debug(
+                "quill: tool requested by the model",
+                &[("tool", crate::diag::text(&call.name)), ("kind", kind.into()), ("args_bytes", call.arguments.to_string().len().into()), ("valid_json", call.valid_json.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("after_web", taint.web.into())],
+            );
+            let out = if kind == "external" {
+                self.external_call(call, taint).await
+            } else if kind == "web" {
+                let tx = self.tx.clone();
+                self.web.call(call, &self.cancel, &mut |u| {
+                    let _ = tx.unbounded_send(HostMsg::WebUsed(u));
+                })
+            } else if kind == "memory" {
+                self.memory(call, taint)
+            } else {
+                match tools::find(&call.name).and_then(|t| t.action) {
+                    None => self.read(call),
+                    Some(action) => self.change(call, action, taint).await,
+                }
+            };
+            let fields: [(&'static str, crate::diag::Value); 6] = [
+                ("tool", crate::diag::text(&call.name)),
+                ("kind", kind.into()),
+                ("ok", out.ok.into()),
+                ("result_bytes", out.content.len().into()),
+                ("sources", out.sources.len().into()),
+                ("ms", crate::diag::since(started)),
+            ];
+            if out.ok {
+                crate::diag::debug("quill: tool finished", &fields);
+            } else {
+                crate::diag::info("quill: tool finished with error", &fields);
             }
-        };
-        let fields: [(&'static str, crate::diag::Value); 6] = [
-            ("tool", crate::diag::text(&call.name)),
-            ("kind", kind.into()),
-            ("ok", out.ok.into()),
-            ("result_bytes", out.content.len().into()),
-            ("sources", out.sources.len().into()),
-            ("ms", crate::diag::since(started)),
-        ];
-        if out.ok {
-            crate::diag::debug("quill: tool finished", &fields);
-        } else {
-            crate::diag::info("quill: tool finished with error", &fields);
-        }
-        out
+            out
+        })
     }
 }
 

@@ -231,14 +231,18 @@ impl AboutState {
     }
 }
 
+const WEB: bool = cfg!(target_arch = "wasm32");
+
 impl SettingsView {
     pub(crate) fn about_pane(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let build = format!(
             "{} · {} {}",
             if cfg!(debug_assertions) { folio_i18n::tr!("shell-about-build-debug") } else { folio_i18n::tr!("shell-about-build-release") },
-            std::env::consts::OS,
+            if WEB { "web" } else { std::env::consts::OS },
             std::env::consts::ARCH
         );
+        // The page is always the last one of whoever serves it: there is nothing to update.
+        let yours = if WEB { folio_i18n::tr!("shell-about-your-data-web") } else { folio_i18n::tr!("shell-about-your-data-detail") };
         let n = notices();
         let count = n.components.iter().filter(|c| c.os.iter().any(|o| o == this_os())).count();
         let open_src = Button::new("about-src", folio_i18n::tr!("shell-about-open-browser")).outline().icon(IconName::ExternalLink).on_click(|_, _, cx| crate::kinds::open_url(cx, SOURCE_URL));
@@ -248,7 +252,7 @@ impl SettingsView {
                 .row(SettingsRow::new(folio_i18n::tr!("shell-about-version")).control(div().text_color(t.text_muted).child(folio_update::version::current_version_text())))
                 .row(SettingsRow::new(folio_i18n::tr!("shell-about-build")).control(div().text_color(t.text_muted).child(build)))
                 .row(SettingsRow::new(folio_i18n::tr!("shell-about-source")).description(SOURCE_URL).control(open_src))
-                .row(SettingsRow::new(folio_i18n::tr!("shell-about-your-data")).description(folio_i18n::tr!("shell-about-your-data-detail")))
+                .row(SettingsRow::new(folio_i18n::tr!("shell-about-your-data")).description(yours))
                 .row(
                     SettingsRow::new(folio_i18n::tr!("shell-about-licenses"))
                         .description(SharedString::from(folio_i18n::tr!("shell-about-licenses-detail", count = count)))
@@ -259,7 +263,7 @@ impl SettingsView {
                 ),
         );
         // «Actualizaciones» lives here, under the version (the owner asked for it on 2026-12-11).
-        div().flex().flex_col().gap(t.space_6).child(about).child(self.updates_section(t, cx)).into_any_element()
+        div().flex().flex_col().gap(t.space_6).child(about).when(!WEB, |d| d.child(self.updates_section(t, cx))).into_any_element()
     }
 
     /// The licences page. It fills the pane and scrolls by itself: `SettingsView` does not scroll

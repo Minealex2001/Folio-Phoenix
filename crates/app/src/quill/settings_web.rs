@@ -547,10 +547,13 @@ impl Render for WebSettings {
             .flex_col()
             .gap(t.space_4)
             .child(top)
-            .child(engines)
+            .children(cfg!(not(target_arch = "wasm32")).then_some(engines))
             .child(warn)
             .children(menu)
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(tr!("quillset-webset-tools-note")))
+            .children(
+                cfg!(not(target_arch = "wasm32"))
+                    .then(|| div().text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(tr!("quillset-webset-tools-note"))),
+            )
     }
 }
 

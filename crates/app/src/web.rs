@@ -157,6 +157,12 @@ pub fn clipboard(_: &App) -> Option<ClipboardItem> {
     }
 }
 
+/// What the page leaves here when this browser can install it.
+pub fn installer() -> Option<js_sys::Function> {
+    use wasm_bindgen::JsCast;
+    js_sys::Reflect::get(&js_sys::global(), &"folioInstall".into()).ok()?.dyn_into().ok()
+}
+
 // ------------------------------------------------------------------ the start
 
 /// `"tab"`: Folio is open in another tab. Anything else: what went wrong, in English, for the console.

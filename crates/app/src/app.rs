@@ -288,6 +288,8 @@ pub struct FolioApp {
     pub(crate) upd: crate::updates::UpdateGlue,
     /// The crash report offered on this start, while its dialog is up (`crash_ui.rs`).
     pub(crate) crash: Option<(Entity<crate::crash_ui::CrashDialog>, gpui::Subscription)>,
+    /// What a browser cannot do, being said (`desktop_only.rs`).
+    pub(crate) desktop_only: Option<crate::desktop_only::Open>,
     pub(crate) save_state: SaveState,
     pub(crate) perf: Rc<RefCell<Perf>>,
     /// Stress mode: nothing is stored.
@@ -542,6 +544,7 @@ impl FolioApp {
             impex: Default::default(),
             upd,
             crash: None,
+            desktop_only: None,
             save_state: SaveState::Saved,
             perf,
             in_memory: false,

@@ -769,6 +769,7 @@ impl FolioApp {
         out.extend(self.cloud_overlays(cx));
         out.extend(self.backup_overlays(cx));
         out.extend(self.impex_overlay());
+        out.extend(self.desktop_only_overlay());
         if let Some(v) = &self.sec.lock {
             out.push(v.clone().into_any_element());
         }

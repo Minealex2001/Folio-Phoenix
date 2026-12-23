@@ -966,10 +966,7 @@ impl QuillHub {
         let job_cancel = cancel.clone();
         let engine = self.engine.handle();
         let vcache = self.vcache.clone();
-        crate::threads::Builder::new()
-            .name("folio-quill-ask".into())
-            .spawn(move || ask_thread(turn, task.id(), nb.db, vcache, question, past, open, attached, images, setup, embed, engine, host, job_cancel, tx))
-            .is_err()
+        (!crate::threads::job("folio-quill-ask", move || ask_thread(turn, task.id(), nb.db, vcache, question, past, open, attached, images, setup, embed, engine, host, job_cancel, tx)))
             .then(|| crate::diag::error("quill: could not spawn the question thread", &[("turn", turn.into())]));
         
         let task = cx.spawn(async move |this, cx| {
@@ -1668,10 +1665,7 @@ impl QuillHub {
         // Vectors only with Quill on: for the MCP server alone, words (no model is loaded for it).
         let embed = self.prefs.local_embeddings && self.prefs.enabled;
         let engine = self.engine.handle();
-        crate::threads::Builder::new()
-            .name("folio-quill-index".into())
-            .spawn(move || backend::index_loop(nb.db, nb.writer, embed, engine, s2, p2, tx))
-            .ok();
+        crate::threads::job("folio-quill-index", move || backend::index_loop(nb.db, nb.writer, embed, engine, s2, p2, tx));
         let task = cx.spawn(async move |this, cx| {
             while let Some(r) = rx.next().await {
                 if this.update(cx, |this, cx| {
@@ -1927,7 +1921,7 @@ struct Past {
 
 /// The question's thread: retrieve, start the model if needed, stream the answer.
 #[allow(clippy::too_many_arguments)]
-fn ask_thread(
+async fn ask_thread(
     turn: u64,
     task: &'static str,
     db: PathBuf,
@@ -1978,10 +1972,12 @@ fn ask_thread(
     // Tools, cards and changes go to the hub through the same channel as the text.
     let (htx, mut hrx) = unbounded::<super::host::HostMsg>();
     let fwd = tx.clone();
-    let pump = std::thread::spawn(move || {
-        while let Some(m) = futures::executor::block_on(hrx.next()) {
+    let (over, pumped) = futures::channel::oneshot::channel::<()>();
+    crate::threads::job("folio-quill-cards", move || async move {
+        while let Some(m) = hrx.next().await {
             let _ = fwd.unbounded_send(AskMsg::Host(m));
         }
+        drop(over);
     });
     let mut step = |s: &str| send(AskMsg::Step(s.to_string()));
     let agent_tools = host.copilot_tools;
@@ -2008,7 +2004,7 @@ fn ask_thread(
         Ok(p) => p,
         Err(e) => {
             drop(htx);
-            let _ = pump.join();
+            let _ = pumped.await;
             return fail("provider", e);
         }
     };
@@ -2080,7 +2076,7 @@ fn ask_thread(
             let fold = fold.min(titled.len());
             let t_compact = web_time::Instant::now();
             crate::diag::info("quill: compacting the chat", &[("turn", turn.into()), ("turns_to_summarize", fold.into()), ("already_summarized", covers.into()), ("has_summary", summary.is_some().into()), ("provider", provider.kind().id().into())]);
-            match folio_quill::budget::summarize(provider.as_ref(), summary.as_deref(), &titled[..fold], Some(context as u32), &cancel) {
+            match folio_quill::budget::summarize_later(provider.as_ref(), summary.as_deref(), &titled[..fold], Some(context as u32), &cancel).await {
                 Ok(text) => {
                     crate::diag::info("quill: chat compacted", &[("turn", turn.into()), ("summary_chars", text.chars().count().into()), ("turns", fold.into()), ("ms", crate::diag::since(t_compact))]);
                     send(AskMsg::Compacted { text: text.clone(), covers: covers + fold, egress: provider.egress() });
@@ -2121,7 +2117,7 @@ fn ask_thread(
     let native_flag = web.native.is_some() && setup.kind != folio_llm::ProviderKind::Gemini;
     if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini {
         let _ = htx.unbounded_send(super::host::HostMsg::Event(folio_quill::agent::AgentEvent::ToolStarted { call_id: "native-search".into(), tool: "native-search".into(), summary: tr!("quillset-service-web-search", provider = web.native.as_deref().unwrap_or("")) }));
-        let r = folio_quill::web::research(provider.as_ref(), &question, &cancel);
+        let r = folio_quill::web::research_later(provider.as_ref(), &question, &cancel).await;
         let ok = r.is_ok();
         match r {
             Ok(r) if !r.citations.is_empty() => {
@@ -2171,7 +2167,7 @@ fn ask_thread(
             Some(h) => h,
             None => &mut no_tools,
         };
-        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event)
+        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event).await
     };
     // the separate search's pages are always listed with the answer (Google's terms), and its suggestions shown
     let res = res.map(|mut a| {
@@ -2193,7 +2189,7 @@ fn ask_thread(
     drop(ev_tx);
     // Copilot with tools keeps senders in its callbacks: the pump only ends once the provider is gone too
     drop(provider);
-    let _ = pump.join();
+    let _ = pumped.await;
     crate::diag::info("quill: timings", &[("turn", turn.into()), ("first_token_ms", first.map(|f| f as u64).into()), ("model_ms", crate::diag::since(t0)), ("total_ms", crate::diag::since(t_all)), ("sources", sources.len().into()), ("vectors", embedder.is_some().into()), ("ok", res.is_ok().into())]);
     send(AskMsg::Usage(tally.total()));
     match res {

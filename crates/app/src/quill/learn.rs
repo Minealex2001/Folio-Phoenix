@@ -539,7 +539,7 @@ impl QuillHub {
     /// Hook (service.rs: after the notebook, the preferences or the recording state changed): start, update or
     /// stop the learner to match.
     pub(crate) fn learn_sync(&mut self, cx: &mut Context<Self>) {
-        let want = self.nb.clone().filter(|_| self.prefs.enabled && !self.locked);
+        let want = self.nb.clone().filter(|_| self.prefs.enabled && !self.locked && cfg!(not(target_arch = "wasm32"))); // only models of this computer learn
         let Some(nb) = want else {
             self.learner.stop();
             self.learner.notices.clear();

@@ -6,7 +6,7 @@
 //! participant says can make Quill act. A long meeting is summarised in parts that fit the model's context and
 //! the parts are then joined (map, then reduce).
 
-use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, ErrorKind, LlmError, Message};
+use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, ErrorKind, LlmError, Message, now};
 use serde_json::{Value, json};
 
 use crate::prompt::escape_text;
@@ -423,7 +423,7 @@ fn data_message(header: &str, label: &str, body: &str) -> String {
     format!("<data>\n{header}{label}:\n{body}\n</data>")
 }
 
-fn ask(provider: &dyn ChatProvider, system: &str, user: String, cancel: &CancelToken) -> Result<String, LlmError> {
+async fn ask(provider: &dyn ChatProvider, system: &str, user: String, cancel: &CancelToken) -> Result<String, LlmError> {
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }
@@ -431,11 +431,13 @@ fn ask(provider: &dyn ChatProvider, system: &str, user: String, cancel: &CancelT
     let req = ChatRequest { messages: vec![Message::system(system), Message::user(user)], max_tokens: 2048, temperature: 0.2, ..Default::default() };
     let mut raw = String::new();
     let t = web_time::Instant::now();
-    let done = provider.chat(&req, cancel, &mut |e| {
-        if let ChatEvent::Token(t) = e {
-            raw.push_str(&t);
-        }
-    });
+    let done = provider
+        .chat_later(&req, cancel, &mut |e| {
+            if let ChatEvent::Token(t) = e {
+                raw.push_str(&t);
+            }
+        })
+        .await;
     if let Err(e) = &done {
         if e.kind != ErrorKind::Cancelled {
             folio_log::warn(
@@ -523,6 +525,17 @@ pub fn summarize(
     cancel: &CancelToken,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<SummaryOut, LlmError> {
+    now(summarize_later(provider, input, context_chars, cancel, progress))
+}
+
+/// [`summarize`], waited for (the only way in a browser).
+pub async fn summarize_later(
+    provider: &dyn ChatProvider,
+    input: &MeetingInput,
+    context_chars: usize,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<SummaryOut, LlmError> {
     let check = Check::new(input);
     let head = header(input, context_chars);
     let lines: Vec<String> = input.lines.iter().map(format_line).collect();
@@ -536,7 +549,7 @@ pub fn summarize(
     );
     if fits {
         progress(0, 1);
-        let raw = ask(provider, &system(), data_message(&head, "Transcript", &lines.join("\n")), cancel)?;
+        let raw = ask(provider, &system(), data_message(&head, "Transcript", &lines.join("\n")), cancel).await?;
         return match parse_answer(&raw, &check) {
             Some(out) => {
                 folio_log::info("quill: meeting: summary done", &[("requests", 1usize.into()), ("points", out.key_points.len().into()), ("decisions", out.decisions.len().into()), ("actions", out.actions.len().into()), ("speakers_proposed", out.speakers.len().into()), ("ms", folio_log::since(t_all))]);
@@ -559,7 +572,7 @@ pub fn summarize(
             return Err(LlmError::cancelled());
         }
         progress(i, total);
-        let raw = ask(provider, &system(), data_message(&head, &format!("Transcript (part {} of {n})", i + 1), &part.join("\n")), cancel)?;
+        let raw = ask(provider, &system(), data_message(&head, &format!("Transcript (part {} of {n})", i + 1), &part.join("\n")), cancel).await?;
         // A part the model garbled is skipped: the others still tell the story.
         match parse_answer(&raw, &check) {
             Some(r) => results.push(r),
@@ -578,7 +591,7 @@ pub fn summarize(
     for (i, r) in results.iter().enumerate() {
         body.push_str(&format!("Part {}: {}\n", i + 1, escape_text(&to_json(r).to_string())));
     }
-    let raw = ask(provider, &reduce_system(), data_message(&header(input, context_chars / 2), "Partial results", body.trim_end()), cancel)?;
+    let raw = ask(provider, &reduce_system(), data_message(&header(input, context_chars / 2), "Partial results", body.trim_end()), cancel).await?;
     let merged = parse_answer(&raw, &check);
     if merged.is_none() {
         folio_log::warn("quill: meeting: merge of the parts is unreadable, merging without the model", &[("reason", folio_log::text(unreadable_why(&raw))), ("parts_read", results.len().into())]);

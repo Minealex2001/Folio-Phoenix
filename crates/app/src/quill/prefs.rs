@@ -518,7 +518,8 @@ impl QuillPrefs {
 
     /// Every connection in the order the chip and Ajustes show them: Folio's engine first, then the saved ones.
     pub fn all_connections(&self) -> Vec<Connection> {
-        std::iter::once(Connection::engine()).chain(self.connections.iter().cloned()).collect()
+        let engine = cfg!(not(target_arch = "wasm32")).then(Connection::engine);
+        engine.into_iter().chain(self.connections.iter().cloned()).collect()
     }
 
     /// The active connection, if it still exists.
@@ -980,17 +981,17 @@ pub struct QuillPrefsGlobal {
 
 impl Global for QuillPrefsGlobal {}
 
-/// In a browser Quill rests: it has no way to its models yet.
-fn at_rest(p: &mut QuillPrefs) {
+/// What a browser cannot do: serve other apps, or run a model of its own.
+fn in_a_browser(p: &mut QuillPrefs) {
     if cfg!(target_arch = "wasm32") {
-        p.enabled = false;
         p.mcp.enabled = false;
+        p.local_embeddings = false;
     }
 }
 
 pub fn init(dir: Option<PathBuf>, cx: &mut App) {
     let mut prefs = dir.as_deref().map(QuillPrefs::load).unwrap_or_default();
-    at_rest(&mut prefs);
+    in_a_browser(&mut prefs);
     if super::service::fake_mode() {
         // The test provider is one more connection (debug builds with `FOLIO_QUILL_FAKE` only).
         prefs.ensure_fake();
@@ -1021,7 +1022,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut QuillPrefs)) -> QuillPrefs {
     g.prefs.sync_view();
     let before = g.prefs.view();
     f(&mut g.prefs);
-    at_rest(&mut g.prefs);
+    in_a_browser(&mut g.prefs);
     if g.prefs.view() != before {
         g.prefs.absorb_view();
     }

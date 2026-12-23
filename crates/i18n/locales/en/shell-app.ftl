@@ -1,4 +1,3 @@
-shell-app-desktop-only = For now, only in Folio for desktop.
 shell-app-page-locked = Page locked
 shell-app-unlock = Unlock
 shell-app-errors-notice = { $count ->
@@ -16,3 +15,9 @@ shell-app-page-create-failed = Couldn't create the page: { $error }
 shell-app-page-create-timeout = Couldn't create the page: timed out
 shell-app-trash-failed = Couldn't move to Trash: { $error }
 shell-app-trash-timeout = Couldn't move to Trash: timed out
+shell-app-desktop-meetings = Meetings are recorded on your computer
+shell-app-desktop-meetings-text = Recording and transcribing needs Folio for desktop. With the notebook synced, you will see it here too.
+shell-app-desktop-calendars = Calendars are connected on your computer
+shell-app-desktop-calendars-text = Connecting an account or an address needs Folio for desktop.
+shell-app-desktop-later = Not now
+shell-app-desktop-download = Download Folio

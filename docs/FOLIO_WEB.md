@@ -25,11 +25,23 @@ Preparación, una sola vez:
 
 Sin los secretos no se sube nada; la página queda como artefacto de la ejecución.
 
+## Qué tiene la web y qué no (dueño, 2026-12-23)
+
+- **Quill, con la clave del usuario**: Mistral, OpenAI, Claude, Gemini, Meta y DeepSeek, directamente desde el navegador (los seis lo
+  permiten). La clave se queda en el almacén de ese navegador. Sin modelos locales, MCP, Copilot, índice por significado, aprender ni
+  precios estimados: los proveedores no dejan que un navegador lea sus páginas de precios.
+- **Solo en el escritorio**, con un diálogo que lleva a la página de descargas (`desktop_only.rs`): grabar reuniones y conectar calendarios.
+- «Descargar Folio», fijo en la barra lateral. «Acerca de», sin actualizaciones: la web es siempre la última.
+- **Instalable** (`folio.webmanifest`, `worker.js`): desde el propio navegador o, donde lo permite, menú › «Instalar como aplicación…».
+  Abre sin conexión con la última versión que arrancó; con red, siempre la del servidor.
+
 ## Al programar
 
 `crates/app` compila también a wasm32, así que en él y en lo que usa:
 
 - Ficheros con `folio_store::fs`, reloj con `web_time` y `clock::ago`, hilos con `crate::threads`, y elegir ficheros o usar el portapapeles
   con `crate::picker`. Nunca `std::fs`, `std::time::Instant`, `std::thread` ni `cx.prompt_for_paths`.
+- Lo que habla con un modelo es `async`: `threads::job` / `job_for` y las funciones `_later` de `folio-llm` y `folio-quill`. El navegador
+  tiene un solo hilo: esperar bloqueando lo para todo. En escritorio esas mismas funciones corren en su hilo.
 - Lo que un navegador no tiene no se enseña: `cfg!(target_arch = "wasm32")` donde se ofrece.
 - Comprobarlo: `cargo check --target wasm32-unknown-unknown -p folio-app`.

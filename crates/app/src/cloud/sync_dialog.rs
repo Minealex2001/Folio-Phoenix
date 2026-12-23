@@ -118,7 +118,7 @@ pub(super) fn error_line(e: SharedString, t: &Tokens) -> gpui::Div {
 
 /// A dialog over the window that has the keyboard. Escape reaches `on_escape` only when no field has it (a
 /// field says it itself).
-pub(super) fn modal(d: Dialog, focus: &FocusHandle, on_escape: impl Fn(&(), &mut Window, &mut App) + 'static) -> AnyElement {
+pub(crate) fn modal(d: Dialog, focus: &FocusHandle, on_escape: impl Fn(&(), &mut Window, &mut App) + 'static) -> AnyElement {
     let f = focus.clone();
     div()
         .absolute()

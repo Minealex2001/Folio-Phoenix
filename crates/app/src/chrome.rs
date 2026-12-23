@@ -89,6 +89,17 @@ impl FolioApp {
                 .into_any_element(),
             None => self.render_tree_list(t, cx),
         };
+        // In a browser, always in sight: the Folio that does everything (owner, 2026-12-23).
+        let tree = if cfg!(target_arch = "wasm32") {
+            let get = folio_ui::primitives::Button::new("sidebar-download", folio_i18n::tr_static!("shell-app-desktop-download"))
+                .sm()
+                .outline()
+                .icon(IconName::Download)
+                .on_click(cx.listener(|_, _, _, cx| crate::kinds::open_url(cx, crate::desktop_only::download_url())));
+            div().flex_1().min_h_0().flex().flex_col().child(tree).child(div().flex_none().flex().justify_center().py(t.space_2).child(get)).into_any_element()
+        } else {
+            tree
+        };
         let footer = SidebarFooter::new(self.trash_count)
             .in_trash(self.screens.main == MainView::Trash)
             .on_trash(cx.listener(|this, _, window, cx| this.open_trash(window, cx)))

@@ -197,38 +197,35 @@ impl QuillHub {
         let url = setup.base_url.clone();
         let (model_log, task_id) = (setup.model.clone(), task.id());
         let model_start = model_log.clone();
-        crate::threads::Builder::new()
-            .name("folio-quill-meeting".into())
-            .spawn(move || {
-                let t0 = web_time::Instant::now();
-                let r = run(&nb.writer, &p2, &b2, &t2, &setup, &engine, &c2, &tx);
-                match &r {
-                    Ok((out, egress)) => crate::diag::info(
-                        "quill: meeting: finished",
-                        &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("provider", setup.kind.id().into()), ("model", crate::diag::text(&model_log)), ("left_device", egress.left_machine().into()), ("points", out.key_points.len().into()), ("decisions", out.decisions.len().into()), ("actions", out.actions.len().into()), ("speakers", out.speakers.len().into()), ("ms", crate::diag::since(t0))],
-                    ),
-                    Err(e) if e.kind == ErrorKind::Cancelled => crate::diag::info("quill: meeting: cancelled", &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("ms", crate::diag::since(t0))]),
-                    Err(e) => crate::diag::warn(
-                        "quill: meeting: failed",
-                        &[
-                            ("part", task_id.into()),
-                            ("block", crate::diag::text(&b2)),
-                            ("page", crate::diag::text(&p2)),
-                            ("kind", super::service::error_word(e.kind).into()),
-                            ("provider", setup.kind.id().into()),
-                            ("model", crate::diag::text(&model_log)),
-                            ("message", crate::diag::text(&e.message)),
-                            ("detail", e.detail.as_deref().map(crate::diag::text).into()),
-                            ("ms", crate::diag::since(t0)),
-                        ],
-                    ),
-                }
-                let _ = tx.unbounded_send(match r {
-                    Ok((out, egress)) => Msg::Done(out, egress),
-                    Err(e) => Msg::Failed(e),
-                });
-            })
-            .ok();
+        crate::threads::job("folio-quill-meeting", move || async move {
+            let t0 = web_time::Instant::now();
+            let r = run(&nb.writer, &p2, &b2, &t2, &setup, &engine, &c2, &tx).await;
+            match &r {
+                Ok((out, egress)) => crate::diag::info(
+                    "quill: meeting: finished",
+                    &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("provider", setup.kind.id().into()), ("model", crate::diag::text(&model_log)), ("left_device", egress.left_machine().into()), ("points", out.key_points.len().into()), ("decisions", out.decisions.len().into()), ("actions", out.actions.len().into()), ("speakers", out.speakers.len().into()), ("ms", crate::diag::since(t0))],
+                ),
+                Err(e) if e.kind == ErrorKind::Cancelled => crate::diag::info("quill: meeting: cancelled", &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("ms", crate::diag::since(t0))]),
+                Err(e) => crate::diag::warn(
+                    "quill: meeting: failed",
+                    &[
+                        ("part", task_id.into()),
+                        ("block", crate::diag::text(&b2)),
+                        ("page", crate::diag::text(&p2)),
+                        ("kind", super::service::error_word(e.kind).into()),
+                        ("provider", setup.kind.id().into()),
+                        ("model", crate::diag::text(&model_log)),
+                        ("message", crate::diag::text(&e.message)),
+                        ("detail", e.detail.as_deref().map(crate::diag::text).into()),
+                        ("ms", crate::diag::since(t0)),
+                    ],
+                ),
+            }
+            let _ = tx.unbounded_send(match r {
+                Ok((out, egress)) => Msg::Done(out, egress),
+                Err(e) => Msg::Failed(e),
+            });
+        });
         crate::diag::info("quill: meeting: starting", &[("provider", kind.id().into()), ("part", task_id.into()), ("page", crate::diag::text(&page_id)), ("block", crate::diag::text(&block_id)), ("model", crate::diag::text(&model_start))]);
         let (p3, b3) = (page_id.clone(), block_id.clone());
         let task = cx.spawn(async move |this, cx| {
@@ -286,7 +283,7 @@ impl QuillHub {
 
 /// The job's thread: read the meeting, build the provider, summarise.
 #[allow(clippy::too_many_arguments)]
-fn run(
+async fn run(
     writer: &crate::writer::WriterHandle,
     page_id: &str,
     block_id: &str,
@@ -311,9 +308,10 @@ fn run(
     };
     let egress = provider.egress();
     let chars = backend::context_tokens(setup).saturating_sub(ANSWER_ROOM).max(1024) * 3;
-    let out = meeting_ai::summarize(provider.as_ref(), &input, chars, cancel, &mut |done, total| {
+    let out = meeting_ai::summarize_later(provider.as_ref(), &input, chars, cancel, &mut |done, total| {
         let _ = tx.unbounded_send(Msg::Progress(done, total));
-    })?;
+    })
+    .await?;
     Ok((out, egress))
 }
 

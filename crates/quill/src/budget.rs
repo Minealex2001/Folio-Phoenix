@@ -19,7 +19,7 @@
 //! sources are dropped first) and, if it still does not fit, its oldest turns are summarised ([`Plan::Compact`]).
 //! When not even the fixed parts fit, the question cannot be sent ([`Plan::TooBig`]).
 
-use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, LlmError, Message, ProviderKind, ToolSpec};
+use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, LlmError, Message, ProviderKind, ToolSpec, now};
 
 use crate::Turn;
 use crate::prompt::{escape_text, strip_markers};
@@ -339,13 +339,19 @@ pub fn tidy_summary(raw: &str, truncated: bool) -> String {
 /// Summarise `turns` (oldest first, answers with their sources' titles: [`answer_with_titles`]) on top of
 /// `previous`, with the same provider the conversation uses. Blocking; cancellable with `cancel`.
 pub fn summarize(provider: &dyn ChatProvider, previous: Option<&str>, turns: &[Turn], context_tokens: Option<u32>, cancel: &CancelToken) -> Result<String, LlmError> {
+    now(summarize_later(provider, previous, turns, context_tokens, cancel))
+}
+
+/// [`summarize`], waited for (the only way in a browser).
+pub async fn summarize_later(provider: &dyn ChatProvider, previous: Option<&str>, turns: &[Turn], context_tokens: Option<u32>, cancel: &CancelToken) -> Result<String, LlmError> {
     let req = ChatRequest { messages: summary_messages(previous, turns), max_tokens: (SUMMARY_MAX_TOKENS + 300) as u32, temperature: 0.1, tools: Vec::new(), context_tokens, native_web_search: false };
     let mut raw = String::new();
-    let done = provider.chat(&req, cancel, &mut |ev| {
+    let done = provider.chat_later(&req, cancel, &mut |ev| {
         if let ChatEvent::Token(t) = ev {
             raw.push_str(&t);
         }
-    })?;
+    })
+    .await?;
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }

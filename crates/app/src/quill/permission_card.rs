@@ -237,8 +237,19 @@ fn answers(id: &str, opts: &CardOpts, danger: bool, always_hint: &str, why: Opti
             .border_color(border)
             .text_color(fg)
             .child(Icon::new(icon).size(t.icon_sm).color(sub))
-            .child(div().flex_1().min_w_0().child(label.to_string()))
-            .child(div().text_size(t.text_xs).font_weight(FontWeight::NORMAL).text_color(sub).child(hint));
+            .child(
+                // side by side when both fit, the hint on its own line in the small chat
+                div()
+                    .flex()
+                    .flex_1()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .min_w_0()
+                    .gap_x(t.space_2)
+                    .child(div().flex_none().child(label.to_string()))
+                    .child(div().max_w_full().text_size(t.text_xs).font_weight(FontWeight::NORMAL).text_color(sub).child(hint)),
+            );
         if enabled {
             let hover = if primary { bg.opacity(0.88) } else if sid == "third" { t.danger_soft } else { t.surface_hover };
             el.cursor_pointer().hover(move |s| s.bg(hover)).active(|s| s.opacity(0.85))

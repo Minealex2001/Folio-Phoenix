@@ -394,8 +394,8 @@ folio-sync
 └── engine     bucle: subir, bajar, presencia, estado para la interfaz
 ```
 
-- **Agrupar.** Los cambios locales se agrupan en un lote cada ~300 ms mientras se escribe, y al dejar de escribir. Es casi
-  tiempo real sin un mensaje por tecla.
+- **Agrupar.** En una libreta que se sincroniza, lo escrito se guarda y sale como mucho cada 0,5 s mientras se escribe (0,2 s al parar);
+  en las demás, cada 2 s. Es casi tiempo real sin un mensaje por tecla. Los cursores, en C7.
 - **Lotes.** Un lote es la lista de actualizaciones CRDT de uno o varios documentos de una libreta, comprimida (zstd), sellada
   y firmada (sección 6).
 - **Bajar.** El servidor reenvía los lotes de las libretas a las que está suscrito el dispositivo. Si estaba desconectado,
@@ -1310,7 +1310,9 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   verla cambiar al momento en otro navegador, probado en Chromium contra `folio-cloud`. Cada Folio Cloud lleva la web dentro, en su
   propia dirección (`--web-dir`; en la imagen, `/web`); `app.folio.com.es` va en **Cloudflare Pages** (dueño, 2026-12-23). Cómo se
   compila y se despliega: `docs/FOLIO_WEB.md`. Qué no está: `docs/INFORME_WEB.md`.
-- C5d, pendiente: Quill, cuentas de calendario y passkeys en la web; entrar en la cuenta sin crear antes una libreta; Firefox, Safari y móvil.
+- **Empezada la C5d (2026-12-23):** Quill con la clave del usuario, web instalable que abre sin conexión y «Descargar Folio» (`docs/FOLIO_WEB.md`).
+  Probado en Chromium con un proveedor de imitación, sin claves de verdad.
+- C5d, pendiente: cuentas de calendario y passkeys en la web; entrar en la cuenta sin crear antes una libreta; Firefox, Safari y móvil.
 - **Cloudflare solo (2026-12-23):** al escribir el nombre del servidor, el panel mira si está en Cloudflare y lo prepara con un token, con
   túnel o directo a casa (`cloud-server/src/home/{cloudflare,tunnel}.rs`, `docs/FOLIO_CLOUD_PROPIO.md`). Probado contra un Cloudflare de
   imitación, no con una cuenta de verdad.

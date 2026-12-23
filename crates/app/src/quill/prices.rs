@@ -39,8 +39,9 @@ fn with<R>(f: impl FnOnce(&mut Cache) -> R) -> R {
 }
 
 /// The providers that publish a price per token for the models Folio talks to with the user's key.
+/// Not in a browser: their pages with the prices cannot be read from another's.
 pub fn priced(kind: ProviderKind) -> bool {
-    matches!(kind, ProviderKind::OpenAi | ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Mistral | ProviderKind::DeepSeek)
+    cfg!(not(target_arch = "wasm32")) && matches!(kind, ProviderKind::OpenAi | ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Mistral | ProviderKind::DeepSeek)
 }
 
 fn now_unix() -> i64 {

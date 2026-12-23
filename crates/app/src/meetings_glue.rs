@@ -854,7 +854,7 @@ impl FolioApp {
 
     pub(crate) fn meet_open_sheet(&mut self, cx: &mut Context<Self>) {
         if cfg!(target_arch = "wasm32") {
-            return self.toast_info(folio_i18n::tr!("shell-app-desktop-only"), cx);
+            return self.desktop_only(crate::desktop_only::DesktopOnly::Meetings, cx);
         }
         self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
         let status = self.meet.engine.status();

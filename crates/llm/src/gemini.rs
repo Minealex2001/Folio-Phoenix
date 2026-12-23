@@ -134,54 +134,72 @@ impl ChatProvider for GeminiProvider {
     }
 
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
-        let post = HttpPost {
-            url: format!("{}/models/{}:streamGenerateContent?alt=sse", self.cfg.base_url, encode(&self.cfg.model)),
-            headers: self.headers(),
-            body: self.body(req),
-        };
-        let who = Who { tools: !req.tools.is_empty(), ..self.who() };
-        let parser = Box::new(GeminiParser { who: who.clone(), usage: None, finish: None, any_text: false, calls: Vec::new(), web: Grounding::default() });
-        sse::run_stream(who, self.cfg.timeout, post, None, parser, cancel, on_event)
+        now(self.chat_later(req, cancel, on_event))
+    }
+
+    fn chat_later<'a>(&'a self, req: &'a ChatRequest, cancel: &'a CancelToken, on_event: &'a mut dyn FnMut(ChatEvent)) -> Later<'a, ChatDone> {
+        Box::pin(async move {
+            let post = HttpPost {
+                url: format!("{}/models/{}:streamGenerateContent?alt=sse", self.cfg.base_url, encode(&self.cfg.model)),
+                headers: self.headers(),
+                body: self.body(req),
+            };
+            let who = Who { tools: !req.tools.is_empty(), ..self.who() };
+            let parser = Box::new(GeminiParser { who: who.clone(), usage: None, finish: None, any_text: false, calls: Vec::new(), web: Grounding::default() });
+            sse::run_stream_later(who, self.cfg.timeout, post, None, parser, cancel, on_event).await
+        })
     }
 
     fn list_models(&self) -> Result<Vec<String>, LlmError> {
-        let mut out = Vec::new();
-        let mut token: Option<String> = None;
-        for _ in 0..10 {
-            let mut url = format!("{}/models?pageSize=1000", self.cfg.base_url);
-            if let Some(t) = &token {
-                url.push_str("&pageToken=");
-                url.push_str(&encode(t));
-            }
-            let v = sse::get_json(&self.who(), self.cfg.timeout, &url, &self.headers())?;
-            let models = v.get("models").and_then(|d| d.as_array()).cloned().unwrap_or_default();
-            for m in &models {
-                let generates = m
-                    .get("supportedGenerationMethods")
-                    .and_then(|s| s.as_array())
-                    .is_some_and(|s| s.iter().any(|x| x.as_str() == Some("generateContent")));
-                if let (true, Some(name)) = (generates, m.get("name").and_then(|n| n.as_str())) {
-                    out.push(name.strip_prefix("models/").unwrap_or(name).to_string());
+        now(self.list_models_later())
+    }
+
+    fn list_models_later(&self) -> Later<'_, Vec<String>> {
+        Box::pin(async move {
+            let mut out = Vec::new();
+            let mut token: Option<String> = None;
+            for _ in 0..10 {
+                let mut url = format!("{}/models?pageSize=1000", self.cfg.base_url);
+                if let Some(t) = &token {
+                    url.push_str("&pageToken=");
+                    url.push_str(&encode(t));
+                }
+                let v = sse::get_json_later(&self.who(), self.cfg.timeout, &url, &self.headers()).await?;
+                let models = v.get("models").and_then(|d| d.as_array()).cloned().unwrap_or_default();
+                for m in &models {
+                    let generates = m
+                        .get("supportedGenerationMethods")
+                        .and_then(|s| s.as_array())
+                        .is_some_and(|s| s.iter().any(|x| x.as_str() == Some("generateContent")));
+                    if let (true, Some(name)) = (generates, m.get("name").and_then(|n| n.as_str())) {
+                        out.push(name.strip_prefix("models/").unwrap_or(name).to_string());
+                    }
+                }
+                token = v.get("nextPageToken").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).map(str::to_string);
+                if token.is_none() {
+                    break;
                 }
             }
-            token = v.get("nextPageToken").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).map(str::to_string);
-            if token.is_none() {
-                break;
-            }
-        }
-        Ok(out)
+            Ok(out)
+        })
     }
 
     /// `GET /v1beta/models/{model}` → `inputTokenLimit` (https://ai.google.dev/api/models).
     fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
-        let model = self.cfg.model.trim();
-        let model = model.strip_prefix("models/").unwrap_or(model);
-        if model.is_empty() {
-            return Ok(None);
-        }
-        let url = format!("{}/models/{}", self.cfg.base_url, encode(model));
-        let v = sse::get_json(&self.who(), self.cfg.timeout, &url, &self.headers())?;
-        Ok(crate::types::positive_u32(v.get("inputTokenLimit")))
+        now(self.model_context_max_later())
+    }
+
+    fn model_context_max_later(&self) -> Later<'_, Option<u32>> {
+        Box::pin(async move {
+            let model = self.cfg.model.trim();
+            let model = model.strip_prefix("models/").unwrap_or(model);
+            if model.is_empty() {
+                return Ok(None);
+            }
+            let url = format!("{}/models/{}", self.cfg.base_url, encode(model));
+            let v = sse::get_json_later(&self.who(), self.cfg.timeout, &url, &self.headers()).await?;
+            Ok(crate::types::positive_u32(v.get("inputTokenLimit")))
+        })
     }
 }
 

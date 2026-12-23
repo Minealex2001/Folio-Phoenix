@@ -566,6 +566,9 @@ impl CancelToken {
 
 /// A chat model. Blocking: `chat` returns when the answer ends, is cancelled (Err Cancelled) or fails.
 /// Cancelling must stop the request within ~200 ms and close the connection (servers then abort generation).
+///
+/// Each call has two faces: the plain one stops its thread until it is done; the `_later` one is waited for, which is
+/// the only way in a browser, where there is one thread and it is the page's. On a computer both do the same.
 pub trait ChatProvider: Send + Sync {
     fn kind(&self) -> ProviderKind;
     fn egress(&self) -> Egress;
@@ -578,6 +581,33 @@ pub trait ChatProvider: Send + Sync {
     /// say; GitHub Copilot reports it during a session, see [`crate::acp::reported_context`]).
     fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
         Ok(None)
+    }
+
+    fn chat_later<'a>(&'a self, req: &'a ChatRequest, cancel: &'a CancelToken, on_event: &'a mut dyn FnMut(ChatEvent)) -> Later<'a, ChatDone> {
+        Box::pin(async move { self.chat(req, cancel, on_event) })
+    }
+    fn list_models_later(&self) -> Later<'_, Vec<String>> {
+        Box::pin(async { self.list_models() })
+    }
+    fn model_context_max_later(&self) -> Later<'_, Option<u32>> {
+        Box::pin(async { self.model_context_max() })
+    }
+}
+
+/// An answer that is waited for.
+pub type Later<'a, T> = std::pin::Pin<Box<dyn Future<Output = Result<T, LlmError>> + 'a>>;
+
+/// Do it now, on this thread. On a computer nothing written with the `_later` calls ever waits (they stop the thread
+/// they run on), so it is done in one go. In a browser what has to wait cannot be done this way, and says so.
+pub fn now<T>(f: impl Future<Output = Result<T, LlmError>>) -> Result<T, LlmError> {
+    at_once(f).unwrap_or_else(|| Err(LlmError::new(ErrorKind::Network, folio_i18n::tr!("net-llm-provider-request-failed")).with_detail("asked for at once where it has to be waited for")))
+}
+
+/// What `f` comes to if it never waits (see [`now`]).
+pub fn at_once<T>(f: impl Future<Output = T>) -> Option<T> {
+    match std::pin::pin!(f).poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+        std::task::Poll::Ready(r) => Some(r),
+        std::task::Poll::Pending => None,
     }
 }
 

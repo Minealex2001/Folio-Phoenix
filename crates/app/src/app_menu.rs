@@ -59,6 +59,7 @@ actions!(
         RequestFeature,
         OpenLogs,
         About,
+        InstallWeb,
         CheckUpdates,
         Quit,
         Hide,
@@ -219,6 +220,9 @@ impl State {
     }
 }
 
+/// In a browser there is nothing to update, no folder to open and no program to quit.
+const WEB: bool = cfg!(target_arch = "wasm32");
+
 /// Every menu, in the order of the macOS menu bar.
 pub fn menus(s: &State) -> Vec<Top> {
     let nb = !s.notebook;
@@ -373,7 +377,10 @@ pub fn menus(s: &State) -> Vec<Top> {
                 it(folio_i18n::tr_static!("shell-menu-report-a-bug"), ReportBug),
                 it(folio_i18n::tr_static!("shell-menu-request-a-feature"), RequestFeature),
                 it(folio_i18n::tr_static!("shell-menu-open-logs-folder"), OpenLogs),
-            ],
+            ]
+            .into_iter()
+            .take(if WEB { 4 } else { 5 })
+            .collect(),
         },
     ]
 }
@@ -384,11 +391,17 @@ pub fn hamburger(s: &State) -> Vec<Entry> {
     out.extend([
         Entry::Sep,
         it(folio_i18n::tr_static!("shell-menu-settings"), crate::lock::OpenSettings),
-        it(folio_i18n::tr_static!("shell-menu-check-for-updates"), CheckUpdates),
-        it(folio_i18n::tr_static!("shell-menu-about-folio"), About),
-        Entry::Sep,
-        it(folio_i18n::tr_static!("shell-menu-quit-folio"), Quit),
     ]);
+    if !WEB {
+        out.push(it(folio_i18n::tr_static!("shell-menu-check-for-updates"), CheckUpdates));
+    }
+    out.push(it(folio_i18n::tr_static!("shell-menu-about-folio"), About));
+    if crate::desktop_only::can_install() {
+        out.extend([Entry::Sep, it(folio_i18n::tr_static!("shell-menu-install-web"), InstallWeb)]);
+    }
+    if !WEB {
+        out.extend([Entry::Sep, it(folio_i18n::tr_static!("shell-menu-quit-folio"), Quit)]);
+    }
     out
 }
 
@@ -694,6 +707,8 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
             }
             None => app.toast_info(folio_i18n::tr!("shell-menu-no-data-folder"), cx),
         }
+    } else if on!(InstallWeb) {
+        crate::desktop_only::install();
     } else if on!(About) {
         app.open_update_settings(cx);
     } else if on!(CheckUpdates) {
@@ -743,7 +758,7 @@ macro_rules! window_actions {
         $m!(SwitchNotebook, NewNotebook, ImportPages, ImportNotebook, RestoreBackup, ExportPage, BackupNow, PanelOutline,
             PanelHistory, PanelLinks, PanelGraph, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, GoHome, GoTasks,
             GoCalendar, GoMeetings, RecordMeeting, PauseMeeting, ResumeMeeting, ToggleMicMute, ShowMeetingPopup,
-            OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, CheckUpdates, Minimize,
+            OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, InstallWeb, CheckUpdates, Minimize,
             Zoom, ToggleAppMenu)
     };
 }

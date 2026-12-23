@@ -6,8 +6,9 @@
 //! * **Order.** Changes are executed in the order they were sent. Typing is
 //!   coalesced: a pending text change for a block is replaced by a newer one
 //!   (debounce 300 ms after the last keystroke, never later than 2 s after the
-//!   first), but any other kind of change ends the typing run and makes pending
-//!   text changes due immediately, so structure never overtakes text.
+//!   first; 200 and 500 ms in a notebook that syncs), but any other kind of
+//!   change ends the typing run and makes pending text changes due immediately,
+//!   so structure never overtakes text.
 //! * **Durability.** Each executed change is one SQLite transaction on a
 //!   connection with `synchronous = FULL`: once the writer has *acknowledged*
 //!   a change (`flush`/`shutdown` returned, or `state()` says `Saved` after it
@@ -45,6 +46,8 @@ use crate::maintenance::{MaintenanceConfig, Runner};
 pub struct WriterOptions {
     pub debounce: Duration,
     pub max_delay: Duration,
+    /// The same two while others see what is written as it is written ([`WriterHandle::set_live`]).
+    pub live: (Duration, Duration),
     pub synchronous: Synchronous,
     pub actor: String,
     pub retries: u32,
@@ -58,6 +61,7 @@ impl Default for WriterOptions {
         Self {
             debounce: Duration::from_millis(300),
             max_delay: Duration::from_secs(2),
+            live: (Duration::from_millis(200), Duration::from_millis(500)),
             synchronous: Synchronous::Full,
             actor: "folio-app".into(),
             retries: 3,
@@ -94,6 +98,8 @@ struct Shared {
     /// Changes finished: committed, merged into another one, or given up.
     done: AtomicU64,
     inflight: AtomicBool,
+    /// The notebook syncs.
+    live: AtomicBool,
     errors: AtomicU64,
     /// Changes that addressed a block that no longer exists (should stay 0).
     misses: AtomicU64,
@@ -149,11 +155,12 @@ impl Item {
         matches!(self.kind, Kind::Title { .. } | Kind::Block { op: BlockOp::Text { .. }, .. })
     }
 
-    fn deadline(&self, o: &WriterOptions) -> Instant {
+    fn deadline(&self, o: &WriterOptions, live: bool) -> Instant {
         if self.force || !self.coalescible() {
             self.first
         } else {
-            (self.last + o.debounce).min(self.first + o.max_delay)
+            let (quiet, most) = if live { o.live } else { (o.debounce, o.max_delay) };
+            (self.last + quiet).min(self.first + most)
         }
     }
 }
@@ -237,6 +244,11 @@ impl WriterHandle {
             live.push(Arc::downgrade(&inner));
         }
         Ok(Self { inner })
+    }
+
+    /// The notebook syncs: what is typed is saved sooner, so it is seen on other devices while it is typed.
+    pub fn set_live(&self, on: bool) {
+        self.inner.shared.live.store(on, Ordering::Relaxed);
     }
 
     /// A handle with no thread behind it: every write fails with «the writer is not running». For the
@@ -516,7 +528,8 @@ impl Work {
 
     /// Until there is something to do even if nothing comes.
     fn wait(&mut self) -> Option<Duration> {
-        let front = self.q.front().map(|h| h.deadline(&self.opts).saturating_duration_since(Instant::now()));
+        let live = self.sh.live.load(Ordering::Relaxed);
+        let front = self.q.front().map(|h| h.deadline(&self.opts, live).saturating_duration_since(Instant::now()));
         match (front, self.runner.next_wake(wall_ms())) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, None) => a,
@@ -594,7 +607,8 @@ impl Work {
             Cmd::Abort => return Err(Stopped),
             }
         }
-        while q.front().is_some_and(|h| h.deadline(opts) <= Instant::now()) {
+        let live = sh.live.load(Ordering::Relaxed);
+        while q.front().is_some_and(|h| h.deadline(opts, live) <= Instant::now()) {
             let it = q.pop_front().unwrap();
             execute(store, it, sh, opts);
         }
@@ -971,6 +985,21 @@ mod tests {
         assert!(mid[0].starts_with('v'), "max delay should have forced a write, got {mid:?}");
         assert!(w.flush(Duration::from_secs(5)));
         assert_eq!(texts(&open(&path), &page), vec![format!("v{i}")]);
+    }
+
+    #[test]
+    fn a_synced_notebook_saves_while_typing() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        let slow = Duration::from_secs(30);
+        let w = WriterHandle::spawn(&path, WriterOptions { debounce: slow, max_delay: slow, live: (Duration::from_millis(300), Duration::from_millis(400)), ..fast() }).unwrap();
+        w.set_live(true);
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_millis(1500) && texts(&open(&path), &page)[0] != "typed" {
+            w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "typed".into(), base: None }]);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(texts(&open(&path), &page)[0], "typed");
     }
 
     #[test]

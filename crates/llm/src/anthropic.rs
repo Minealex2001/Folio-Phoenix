@@ -80,6 +80,10 @@ impl AnthropicProvider {
 
     fn headers(&self) -> Vec<(&'static str, String)> {
         let mut h = vec![("anthropic-version", API_VERSION.to_string())];
+        // Without it Anthropic does not answer to a page (https://platform.claude.com/docs/en/api/overview).
+        if cfg!(target_arch = "wasm32") {
+            h.push(("anthropic-dangerous-direct-browser-access", "true".to_string()));
+        }
         if let Some(k) = self.cfg.api_key.as_ref().filter(|k| !k.is_empty()) {
             h.push(("x-api-key", k.as_str().to_string()));
         }
@@ -132,42 +136,60 @@ impl ChatProvider for AnthropicProvider {
     }
 
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
-        let post = HttpPost { url: format!("{}/messages", self.cfg.base_url), headers: self.headers(), body: self.body(req) };
-        let who = Who { tools: !req.tools.is_empty(), ..self.who() };
-        let parser = Box::new(AnthropicParser { who: who.clone(), input: None, output: None, stop_reason: None, calls: Vec::new(), citations: Vec::new(), searches: None, search_blocks: 0 });
-        sse::run_stream(who, self.cfg.timeout, post, None, parser, cancel, on_event)
+        now(self.chat_later(req, cancel, on_event))
+    }
+
+    fn chat_later<'a>(&'a self, req: &'a ChatRequest, cancel: &'a CancelToken, on_event: &'a mut dyn FnMut(ChatEvent)) -> Later<'a, ChatDone> {
+        Box::pin(async move {
+            let post = HttpPost { url: format!("{}/messages", self.cfg.base_url), headers: self.headers(), body: self.body(req) };
+            let who = Who { tools: !req.tools.is_empty(), ..self.who() };
+            let parser = Box::new(AnthropicParser { who: who.clone(), input: None, output: None, stop_reason: None, calls: Vec::new(), citations: Vec::new(), searches: None, search_blocks: 0 });
+            sse::run_stream_later(who, self.cfg.timeout, post, None, parser, cancel, on_event).await
+        })
     }
 
     fn list_models(&self) -> Result<Vec<String>, LlmError> {
-        let mut out = Vec::new();
-        let mut after: Option<String> = None;
-        // A few pages at most: the list is short, and a misbehaving server must not loop forever.
-        for _ in 0..10 {
-            let mut url = format!("{}/models?limit=1000", self.cfg.base_url);
-            if let Some(a) = &after {
-                url.push_str("&after_id=");
-                url.push_str(&encode(a));
+        now(self.list_models_later())
+    }
+
+    fn list_models_later(&self) -> Later<'_, Vec<String>> {
+        Box::pin(async move {
+            let mut out = Vec::new();
+            let mut after: Option<String> = None;
+            // A few pages at most: the list is short, and a misbehaving server must not loop forever.
+            for _ in 0..10 {
+                let mut url = format!("{}/models?limit=1000", self.cfg.base_url);
+                if let Some(a) = &after {
+                    url.push_str("&after_id=");
+                    url.push_str(&encode(a));
+                }
+                let v = sse::get_json_later(&self.who(), self.cfg.timeout, &url, &self.headers()).await?;
+                let data = v.get("data").and_then(|d| d.as_array()).ok_or_else(|| self.who().garbled())?;
+                out.extend(data.iter().filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string)));
+                let more = v.get("has_more").and_then(|h| h.as_bool()).unwrap_or(false);
+                after = v.get("last_id").and_then(|l| l.as_str()).map(str::to_string);
+                if !more || after.is_none() {
+                    break;
+                }
             }
-            let v = sse::get_json(&self.who(), self.cfg.timeout, &url, &self.headers())?;
-            let data = v.get("data").and_then(|d| d.as_array()).ok_or_else(|| self.who().garbled())?;
-            out.extend(data.iter().filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string)));
-            let more = v.get("has_more").and_then(|h| h.as_bool()).unwrap_or(false);
-            after = v.get("last_id").and_then(|l| l.as_str()).map(str::to_string);
-            if !more || after.is_none() {
-                break;
-            }
-        }
-        Ok(out)
+            Ok(out)
+        })
     }
 
     /// `GET /v1/models/{id}` → `max_input_tokens` (https://platform.claude.com/docs/en/api/models-list).
     fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
-        if self.cfg.model.trim().is_empty() {
-            return Ok(None);
-        }
-        let url = format!("{}/models/{}", self.cfg.base_url, encode(self.cfg.model.trim()));
-        let v = sse::get_json(&self.who(), self.cfg.timeout, &url, &self.headers())?;
-        Ok(crate::types::positive_u32(v.get("max_input_tokens")))
+        now(self.model_context_max_later())
+    }
+
+    fn model_context_max_later(&self) -> Later<'_, Option<u32>> {
+        Box::pin(async move {
+            if self.cfg.model.trim().is_empty() {
+                return Ok(None);
+            }
+            let url = format!("{}/models/{}", self.cfg.base_url, encode(self.cfg.model.trim()));
+            let v = sse::get_json_later(&self.who(), self.cfg.timeout, &url, &self.headers()).await?;
+            Ok(crate::types::positive_u32(v.get("max_input_tokens")))
+        })
     }
 }
 

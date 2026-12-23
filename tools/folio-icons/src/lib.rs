@@ -163,6 +163,28 @@ pub fn ico() -> Result<Vec<u8>, Error> {
     Ok(ico_from(&images))
 }
 
+/// The icon with no corners of its own, for whoever cuts it to a shape (Android, iPhone): the dark goes to the edge.
+fn full(n: u32) -> Result<Vec<u8>, Error> {
+    let svg = SOURCE.replacen("rx=\"200\"", "", 1).replacen("<rect x=\"64\" y=\"64\" width=\"896\" height=\"896\"", "<rect width=\"1024\" height=\"1024\"", 1);
+    let svg: String = svg.lines().filter(|l| !l.contains("fill=\"none\" stroke=\"#33342f\"")).collect();
+    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())?;
+    let mut pixmap = tiny_skia::Pixmap::new(n, n).ok_or("empty icon size")?;
+    let t = tiny_skia::Transform::from_scale(n as f32 / tree.size().width(), n as f32 / tree.size().height());
+    resvg::render(&tree, t, &mut pixmap.as_mut());
+    Ok(pixmap.encode_png()?)
+}
+
+/// The icons Folio's page names (`crates/app/web/folio.webmanifest`, `index.html`).
+pub fn write_web(out: &Path) -> Result<(), Error> {
+    std::fs::create_dir_all(out)?;
+    for n in [192, 512] {
+        std::fs::write(out.join(format!("icon-{n}.png")), png(n)?)?;
+    }
+    std::fs::write(out.join("icon-full-512.png"), full(512)?)?;
+    std::fs::write(out.join("icon-full-180.png"), full(180)?)?;
+    Ok(())
+}
+
 /// Writes into `out`:
 /// - `folio.ico` (Windows: the installer's own icon);
 /// - `folio.png` (256 px: the AppImage's top-level icon);
@@ -209,6 +231,15 @@ mod tests {
         let corner = pm.pixel(0, 0).unwrap();
         assert_eq!(corner.alpha(), 0, "the corners are transparent (rounded square)");
         assert_eq!(centre.alpha(), 255);
+    }
+
+    #[test]
+    fn the_full_one_has_no_transparent_corner() {
+        let pm = tiny_skia::Pixmap::decode_png(&full(64).unwrap()).unwrap();
+        for (x, y) in [(0, 0), (63, 0), (0, 63), (63, 63)] {
+            assert_eq!(pm.pixel(x, y).unwrap().alpha(), 255);
+        }
+        assert_eq!(pm.pixel(0, 0), pm.pixel(6, 32), "no border is left");
     }
 
     #[test]

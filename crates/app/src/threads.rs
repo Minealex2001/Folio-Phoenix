@@ -29,6 +29,42 @@ mod browser {
     }
 }
 
+/// Work that waits for others (a model's answer, the user's), on a thread of its own; in a browser, between the page's
+/// turns. `f` may wait with [`pause`] and the `_later` calls of Quill's crates, never stopping the thread.
+/// `false`: it could not start.
+pub fn job<F: Future<Output = ()> + 'static>(name: &str, f: impl FnOnce() -> F + Send + 'static) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = name;
+        wasm_bindgen_futures::spawn_local(async move { f().await });
+        true
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    Builder::new().name(name.into()).spawn(move || futures::executor::block_on(f())).is_ok()
+}
+
+/// [`job`], and what came of it. A job that breaks never answers (the crash hook reports it).
+pub async fn job_for<T: Send + 'static, F: Future<Output = T> + 'static>(name: &str, f: impl FnOnce() -> F + Send + 'static) -> T {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    job(name, move || async move { drop(tx.send(f().await)) });
+    match rx.await {
+        Ok(v) => v,
+        Err(_) => futures::future::pending().await,
+    }
+}
+
+/// Let some time go by inside a [`job`].
+pub async fn pause(d: web_time::Duration) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        crate::web::after(d, move || drop(tx.send(())));
+        let _ = rx.await;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::sleep(d);
+}
+
 /// The channel an answer comes back through (`std::sync::mpsc`).
 #[cfg(not(target_arch = "wasm32"))]
 pub use std::sync::mpsc::{Receiver, channel};

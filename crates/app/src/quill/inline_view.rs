@@ -123,10 +123,7 @@ pub fn start(req: Request, cx: &mut App) -> Result<Started, Blocked> {
     let (tx, rx) = unbounded::<Msg>();
     let job = cancel.clone();
     let db = nb.db.clone();
-    crate::threads::Builder::new()
-        .name("folio-quill-inline".into())
-        .spawn(move || super::inline::run(db, setup, engine, req, job, tx))
-        .ok();
+    crate::threads::job("folio-quill-inline", move || super::inline::run(db, setup, engine, req, job, tx));
     crate::diag::debug("quill: editor: request thread spawned", &[]);
     Ok(Started { rx, cancel, place: Place { region, via } })
 }

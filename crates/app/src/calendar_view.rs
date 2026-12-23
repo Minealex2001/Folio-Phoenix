@@ -64,6 +64,8 @@ pub enum CalEvent {
     /// New texts for task blocks: (page, block, text).
     TaskTexts(Vec<(String, String, String)>),
     CreateTask(NewTask),
+    /// Accounts and addresses of calendars are connected in a computer.
+    DesktopOnly,
     Info(String),
     Error(String),
     /// A change that can be taken back: the app shows `message` with «Deshacer».
@@ -732,6 +734,9 @@ impl CalendarScreen {
     }
 
     fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(target_arch = "wasm32") {
+            return cx.emit(CalEvent::DesktopOnly);
+        }
         let d = cx.new(|cx| ConnectDialog::new(self.writer.clone(), self.registry.clone(), self.db.clone(), window, cx));
         self.connect_subs = vec![cx.subscribe(&d, |this, _, ev: &ConnectEvent, cx| match ev {
             ConnectEvent::Close => this.close_connect(cx),

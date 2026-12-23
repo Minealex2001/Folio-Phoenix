@@ -192,6 +192,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   C5c hecha (2026-12-23): `crates/app` entera en el navegador (`web.rs`, `web/`, `docs/FOLIO_WEB.md`); probada en Chromium. En `crates/app`:
   `crate::threads`, `crate::picker` (ficheros y portapapeles) y `clock::ago`, nunca `std::thread`, `cx.prompt_for_paths` ni restar a un `Instant`.
   `app.folio.com.es` va en Cloudflare Pages (`web.yml`; a mano desde una rama, Release con «Sistemas» `web`); cada Folio Cloud lleva la suya
+  C5d empezada (2026-12-23): Quill con la clave del usuario, web instalable y sin conexión, «Descargar Folio» (`desktop_only.rs`). Lo que espera a un
+  modelo va con `threads::job` y las funciones `_later`, nunca bloqueando un hilo. Al sincronizar, lo escrito sale cada 0,5 s (`WriterHandle::set_live`).
   (`site.rs`). Cloudflare automático en el panel (`home/cloudflare.rs`), sin probar con una cuenta real.
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio

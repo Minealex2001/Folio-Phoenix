@@ -59,7 +59,8 @@ impl WebPrefs {
 
     /// «La búsqueda de tu proveedor de Quill» is chosen.
     pub fn provider_search(&self) -> bool {
-        self.engine.as_deref() == Some(PROVIDER)
+        // a page cannot read others, nor ask the search engines
+        cfg!(target_arch = "wasm32") || self.engine.as_deref() == Some(PROVIDER)
     }
 }
 
@@ -149,7 +150,7 @@ impl WebTurn {
     }
 
     pub fn specs(&self) -> Vec<ToolSpec> {
-        if self.on { qweb::specs(self.search.is_some()) } else { Vec::new() }
+        if self.on && cfg!(not(target_arch = "wasm32")) { qweb::specs(self.search.is_some()) } else { Vec::new() }
     }
 
     /// Run `web_search` or `read_web`. `used` hears every search sent and page downloaded.

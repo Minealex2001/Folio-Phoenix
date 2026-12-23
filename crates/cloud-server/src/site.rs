@@ -19,7 +19,7 @@ use sha2::{Digest as _, Sha256};
 const WEBSITES: [&str; 2] = ["https://app.folio.com.es", "https://nightly.folio-web-6wm.pages.dev"];
 
 /// `connect-src` is open to other servers: whoever opened the page can say another one.
-const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src blob:; font-src 'self'; connect-src 'self' https: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src blob:; font-src 'self'; connect-src 'self' https: wss:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 struct File {
     bytes: Bytes,
@@ -85,6 +85,8 @@ fn kind(p: &Path) -> &'static str {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
+        Some("webmanifest") => "application/manifest+json",
+        Some("png") => "image/png",
         Some("wasm") => "application/wasm",
         // It is undone by the page, not by the browser: no `Content-Encoding`.
         Some("gz") => "application/gzip",
