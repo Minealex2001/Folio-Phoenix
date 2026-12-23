@@ -15,13 +15,13 @@ vez, GitHub crea el paquete en privado: en su página, *Package settings › Cha
    docker compose up -d
    ```
 
-2. Abre `http://<la dirección del NAS>:8788` desde casa. Elige la contraseña y sigue los pasos.
+2. Abre `http://<la dirección del NAS>:23651` desde casa. Elige la contraseña y sigue los pasos.
 3. **Guarda la llave** que ofrece al final, en otro sitio: sin ella, al restaurar una copia nadie entra con su contraseña de cifrado.
-4. Copia la dirección que te da (`192.168.1.20:8787#K7QM-…`). En Folio, Ajustes › Folio Cloud › Servidor › Propio, pégala entera.
+4. Copia la dirección que te da (`192.168.1.20:23650#K7QM-…`). En Folio, Ajustes › Folio Cloud › Servidor › Propio, pégala entera.
 5. Invita a los tuyos desde el Resumen. Sin correo configurado, el código para entrar sale en el panel y se lo dices tú.
 
-**Fuera de casa**, tres formas (Ajustes › Dirección): tu VPN, sin tocar nada; un nombre tuyo, con el puerto **443** del router llevado al **8787** del NAS (el
-certificado se pide y se renueva solo); o un proxy o túnel que ya tengas, apuntado a `http://<NAS>:8787`. **El 8788 no se abre nunca en el router.**
+**Fuera de casa**, tres formas (Ajustes › Dirección): tu VPN, sin tocar nada; un nombre tuyo, con el puerto **443** del router llevado al **23650** del NAS (el
+certificado se pide y se renueva solo); o un proxy o túnel que ya tengas, apuntado a `http://<NAS>:23650`. **El 23651 no se abre nunca en el router.**
 
 **Las copias**, mejor en otro disco: cambia `./copias` por una carpeta suya en `compose.yml`. El panel avisa si están en el mismo.
 

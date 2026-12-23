@@ -47,6 +47,8 @@ foreach ($f in 'Caddyfile', '.env.example', 'compose.dev.yml', 'dev.caddy') {
     [IO.File]::WriteAllText((Join-Path $Salida $f), $text)
 }
 
+Copy-Item (Join-Path $PSScriptRoot 'cloud-panel.ps1') $Salida
+
 $mb = [math]::Round((Get-Item $tar).Length / 1MB, 1)
 Write-Host ''
 Write-Host "Listo: $Salida"

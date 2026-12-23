@@ -20,7 +20,7 @@ const NO_LIMIT: u64 = (1 << 53) - 1;
 
 /// Docker starts the container as root, with folders of root's: make them this program's and stop being root.
 /// If the folder is already somebody's, the server works as them. Before any other thread exists.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn give_up_root(data: &Path, backups: Option<&Path>) -> Result<()> {
     use std::os::unix::fs::MetadataExt as _;
     use rustix::thread as th;
@@ -44,13 +44,13 @@ pub fn give_up_root(data: &Path, backups: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 pub fn give_up_root(_: &Path, _: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
 /// What root has in `p`, for `uid`. What is somebody else's stays theirs; links are not followed.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn own(p: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt as _;
     let m = std::fs::symlink_metadata(p)?;

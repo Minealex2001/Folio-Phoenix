@@ -128,7 +128,7 @@ pub struct Config {
 impl Config {
     pub fn new(data_dir: PathBuf) -> Config {
         Config {
-            listen: "127.0.0.1:8787".parse().expect("valid address"),
+            listen: "127.0.0.1:23650".parse().expect("valid address"),
             data_dir,
             dev: false,
             setup_key: None,
@@ -153,7 +153,7 @@ impl Config {
             unused: Duration::from_secs(30 * 24 * 3600),
             compact_every: Duration::from_secs(600),
             metrics_listen: None,
-            admin_listen: Some("127.0.0.1:8788".parse().expect("valid address")),
+            admin_listen: Some("127.0.0.1:23651".parse().expect("valid address")),
             admin_url: None,
             trusted_proxies: Default::default(),
             backup_dir: None,

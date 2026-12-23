@@ -351,10 +351,10 @@ mod tests {
 
     #[test]
     fn public_address_and_rp_id() {
-        for (url, rp) in [("https://api.example.org", None), ("https://api.example.org/", Some("example.org")), ("http://localhost:8787", None)] {
+        for (url, rp) in [("https://api.example.org", None), ("https://api.example.org/", Some("example.org")), ("http://localhost:23650", None)] {
             assert!(Passkeys::new(url, rp).is_ok(), "{url}");
         }
-        for (url, rp) in [("http://api.example.org", None), ("http://127.0.0.1:8787", None), ("https://api.example.org", Some("other.org")), ("https://api.example.org/x", None), ("nothing", None)] {
+        for (url, rp) in [("http://api.example.org", None), ("http://127.0.0.1:23650", None), ("https://api.example.org", Some("other.org")), ("https://api.example.org/x", None), ("nothing", None)] {
             assert!(Passkeys::new(url, rp).is_err(), "{url}");
         }
     }

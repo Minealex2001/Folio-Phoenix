@@ -1,5 +1,5 @@
 //! How a server of one's own is found at home, without a name or a certificate anybody else vouches for: its
-//! address and the fingerprint of its TLS key (`192.168.1.20:8787#K7QM-2XVD-9RTH-4WPA`). The app checks the
+//! address and the fingerprint of its TLS key (`192.168.1.20:23650#K7QM-2XVD-9RTH-4WPA`). The app checks the
 //! fingerprint every time, so nobody else in the network can take the server's place.
 
 use sha2::{Digest, Sha256};
@@ -57,7 +57,7 @@ mod tests {
         for bad in ["", "AAAA", "AAAA-AAAA-AAAA-AAA0", "AAAA-AAAA-AAAA-AAAAA", "ññññ-AAAA-AAAA-AAAA"] {
             assert_eq!(parse_fingerprint(bad), None, "{bad}");
         }
-        assert_eq!(split_address(&format!(" 10.0.0.2:8787#{f} ")), Some(("10.0.0.2:8787", Some(f))));
+        assert_eq!(split_address(&format!(" 10.0.0.2:23650#{f} ")), Some(("10.0.0.2:23650", Some(f))));
         assert_eq!(split_address("folio.example.org"), Some(("folio.example.org", None)));
         assert_eq!(split_address("10.0.0.2#nonsense"), None);
     }

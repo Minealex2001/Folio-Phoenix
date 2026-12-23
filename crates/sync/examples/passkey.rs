@@ -1,8 +1,8 @@
 //! Try a real passkey against a development server (docs/FOLIO_CLOUD_DESARROLLO.md, «Probar una passkey»):
 //!
 //! ```text
-//! folio-cloud --dev --listen 127.0.0.1:8787 --data-dir <temporary folder>
-//! cargo run -p folio-sync --example passkey -- http://127.0.0.1:8787 [--page | --check]
+//! folio-cloud --dev --listen 127.0.0.1:23650 --data-dir <temporary folder>
+//! cargo run -p folio-sync --example passkey -- http://127.0.0.1:23650 [--page | --check]
 //! ```
 //!
 //! It makes an account with an invented address and password, adds a passkey, signs a second device in with

@@ -2,8 +2,8 @@
 //! (docs/FOLIO_CLOUD_DESARROLLO.md):
 //!
 //! ```text
-//! folio-cloud --dev --listen 127.0.0.1:8787 --data-dir <temporary folder>
-//! cargo run -p folio-sync --example signed_in -- http://127.0.0.1:8787 <data folder> <email> <password file> [device name]
+//! folio-cloud --dev --listen 127.0.0.1:23650 --data-dir <temporary folder>
+//! cargo run -p folio-sync --example signed_in -- http://127.0.0.1:23650 <data folder> <email> <password file> [device name]
 //! ```
 //!
 //! The password is read from the file; if there is none, one is generated and written there, so a second

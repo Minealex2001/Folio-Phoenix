@@ -6,7 +6,7 @@ arranca sin rellenar nada; lo demás se hace en el navegador. El servidor de Fol
 ## Arrancar
 
 `folio-cloud home` = la edición «servidor propio». Valores de partida: `--data-dir /data`, `--backup-dir /copias`, Folio en
-`0.0.0.0:8787` y el panel en `0.0.0.0:8788`. Admite las demás opciones, para pruebas. No hace falta `--smtp-*` ni `--public-url`.
+`0.0.0.0:23650` y el panel en `0.0.0.0:23651`. Admite las demás opciones, para pruebas. No hace falta `--smtp-*` ni `--public-url`.
 
 Si arranca como `root` (lo normal en Docker), hace suyas las carpetas de datos y copias y suelta los privilegios antes de abrir ningún puerto.
 
@@ -59,7 +59,7 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
   },
   "disk": {"total": 4000000000000, "free": 2800000000000, "folio": 86000000000},
   "backup": {"folder": true, "same_disk": false, "last": 1798048162000, "bytes": 84000000000},
-  "address": {"url": "192.168.1.20:8787", "connect": "192.168.1.20:8787#K7QM-…", "fingerprint": "K7QM-…", "cert_until": null},
+  "address": {"url": "192.168.1.20:23650", "connect": "192.168.1.20:23650#K7QM-…", "fingerprint": "K7QM-…", "cert_until": null},
   "sessions": 2, "seats": 6, "people": 3,
   "version": {"current": "1.0.0", "latest": null, "checked": null}
 }

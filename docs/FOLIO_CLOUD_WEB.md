@@ -80,7 +80,7 @@ abre las notas. Es la misma cuenta en todos los casos.
 
 Es la API de la **app**, no de la web. Se explica para que no la uses por error.
 
-- Base en desarrollo: `http://127.0.0.1:8787`. Producción prevista: `https://api.folio.com.es`.
+- Base en desarrollo: `http://127.0.0.1:23650`. Producción prevista: `https://api.folio.com.es`.
 - Los cuerpos son **CBOR con un byte de versión delante** (`0x01`), no JSON. Con JSON responde 400.
 - Los errores sí son JSON: `{"reject": null, "message": "missing session"}`.
 - Sesión: `Authorization: Bearer <token>`. El token es opaco y caduca tras 90 días sin uso.
@@ -359,8 +359,8 @@ pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- admin web add web http://loc
 ```
 
 El segundo comando, con el primero en marcha, escribe `FOLIO_CLIENT_ID` y `FOLIO_CLIENT_SECRET`. El emisor es
-`http://localhost:8787`, escrito así: con `127.0.0.1` no coincide. Los códigos no se envían por correo; se leen en
-`http://localhost:8787/dev/last-code?email=<correo>`.
+`http://localhost:23650`, escrito así: con `127.0.0.1` no coincide. Los códigos no se envían por correo; se leen en
+`http://localhost:23650/dev/last-code?email=<correo>`.
 
 El modo `mock` no debe poder activarse en producción. Variables previstas: `FOLIO_ISSUER`, `FOLIO_CLIENT_ID`,
 `FOLIO_CLIENT_SECRET`, `FOLIO_REDIRECT_URI`.

@@ -12,11 +12,12 @@ services:
     command:
       - --data-dir=/data
       - --backup-dir=/backups
-      - --listen=0.0.0.0:8787
+      - --listen=0.0.0.0:23650
       - --public-url=https://${FOLIO_DOMAIN:?}
       - --rp-id=${FOLIO_RP_ID:-${FOLIO_DOMAIN}}
       - --trusted-proxy=private
-      - --admin-listen=0.0.0.0:8788
+      - --admin-listen=0.0.0.0:23651
+      - --admin-url=${FOLIO_PANEL_DOMAIN:+https://}${FOLIO_PANEL_DOMAIN:-}
       - --smtp-host=${SMTP_HOST:?}
       - --smtp-port=${SMTP_PORT:-587}
       - --smtp-user=${SMTP_USER:?}
@@ -27,8 +28,8 @@ services:
       - data:/data
       - ${FOLIO_BACKUPS:-backups}:/backups
     ports:
-      # The panel, only from this machine (from yours, an SSH tunnel).
-      - 127.0.0.1:8788:8788
+      # The panel, only from this machine (from yours, an SSH tunnel), unless FOLIO_PANEL_DOMAIN gives it a name.
+      - 127.0.0.1:23651:23651
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -43,10 +44,12 @@ services:
         condition: service_healthy
     environment:
       FOLIO_DOMAIN: ${FOLIO_DOMAIN:?}
+      FOLIO_PANEL_DOMAIN: ${FOLIO_PANEL_DOMAIN:-http://panel.invalid}
     ports:
-      - ${HTTP_PORT:-80}:80
-      - ${HTTPS_PORT:-443}:443
-      - ${HTTPS_PORT:-443}:443/udp
+      # Ports nothing else uses. The router sends its 80 and 443 to them: the certificate is asked for through those.
+      - ${HTTP_PORT:-23653}:80
+      - ${HTTPS_PORT:-23654}:443
+      - ${HTTPS_PORT:-23654}:443/udp
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data

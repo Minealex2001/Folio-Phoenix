@@ -1,5 +1,5 @@
 //! A server of one's own at home has no name anybody else vouches for: its address carries the fingerprint of its
-//! TLS key (`https://192.168.1.20:8787#K7QM-2XVD-9RTH-4WPA`, `folio_cloud_proto::pin`), and it is that key or
+//! TLS key (`https://192.168.1.20:23650#K7QM-2XVD-9RTH-4WPA`, `folio_cloud_proto::pin`), and it is that key or
 //! nothing. The certificate's name and dates say nothing here, and are not looked at.
 
 use std::sync::Arc;
@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn an_address_brings_its_fingerprint() {
-        assert_eq!(split("https://10.0.0.2:8787#abcd-efgh-jklm-npqr"), ("https://10.0.0.2:8787", Some("ABCD-EFGH-JKLM-NPQR".into())));
+        assert_eq!(split("https://10.0.0.2:23650#abcd-efgh-jklm-npqr"), ("https://10.0.0.2:23650", Some("ABCD-EFGH-JKLM-NPQR".into())));
         assert_eq!(split("https://folio.example.org/"), ("https://folio.example.org", None));
         assert_eq!(split("https://10.0.0.2#x"), ("https://10.0.0.2", Some(String::new())));
     }

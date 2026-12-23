@@ -1,7 +1,16 @@
 {$FOLIO_DOMAIN} {
 	encode gzip
 	header Strict-Transport-Security "max-age=31536000"
-	reverse_proxy folio-cloud:8787
+	reverse_proxy folio-cloud:23650
+}
+
+# The administration panel, with a name of its own (FOLIO_PANEL_DOMAIN) and only for the machines at home. It asks for
+# the passkey all the same. With no name, nothing leads here.
+{$FOLIO_PANEL_DOMAIN:http://panel.invalid} {
+	@away not remote_ip private_ranges
+	abort @away
+	encode gzip
+	reverse_proxy folio-cloud:23651
 }
 
 import /etc/caddy/more/*.caddy

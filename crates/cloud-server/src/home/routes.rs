@@ -549,10 +549,10 @@ mod tests {
 
     #[test]
     fn the_panel_is_not_opened_by_a_name_of_the_internet() {
-        for h in ["192.168.1.20:8788", "localhost:8788", "nas:8788", "nas.local", "[fd00::1]:8788", "folio.example.org:8788", "NAS.LAN:8788"] {
+        for h in ["192.168.1.20:23651", "localhost:23651", "nas:23651", "nas.local", "[fd00::1]:23651", "folio.example.org:23651", "NAS.LAN:23651"] {
             assert!(may_open(h, "folio.example.org"), "{h}");
         }
-        for h in ["evil.example.com:8788", "folio.example.org.evil.com", "", "[evil]:1", "192.168.1.20.evil.com:8788"] {
+        for h in ["evil.example.com:23651", "folio.example.org.evil.com", "", "[evil]:1", "192.168.1.20.evil.com:23651"] {
             assert!(!may_open(h, "folio.example.org"), "{h}");
         }
         assert!(["192.168.1.2", "10.1.1.1", "::1", "fe80::1", "::ffff:172.18.0.1"].iter().all(|i| from_home(i.parse().unwrap())));

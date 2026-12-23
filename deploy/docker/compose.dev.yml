@@ -7,10 +7,10 @@ services:
       service: folio-cloud
     command:
       - --data-dir=/data
-      - --listen=0.0.0.0:8787
+      - --listen=0.0.0.0:23650
       - --public-url=https://${FOLIO_DEV_DOMAIN:?}
       - --trusted-proxy=private
-      - --admin-listen=0.0.0.0:8789
+      - --admin-listen=0.0.0.0:23652
       - --smtp-host=${SMTP_HOST:?}
       - --smtp-port=${SMTP_PORT:-587}
       - --smtp-user=${SMTP_USER:?}
@@ -19,7 +19,7 @@ services:
     volumes: !override
       - data-dev:/data
     ports: !override
-      - 127.0.0.1:8789:8789
+      - 127.0.0.1:23652:23652
 
   caddy:
     environment:

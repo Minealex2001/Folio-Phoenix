@@ -274,6 +274,20 @@ pub struct SmtpConfig {
     pub from: String,
 }
 
+/// In a container the file is of whoever made it on the machine, and the server is somebody else: say what to do.
+fn read_password(file: &std::path::Path) -> Result<String> {
+    std::fs::read_to_string(file).map_err(|e| {
+        let what = anyhow::anyhow!("reading {}: {e}", file.display());
+        if e.kind() != std::io::ErrorKind::PermissionDenied {
+            return what;
+        }
+        what.context(
+            "the server may not read the file with the mail password. With Docker, in the folder of compose.yml: sudo chmod 644 smtp-password.txt && sudo chmod 700 . \
+             / El servidor no puede leer el fichero de la contraseña del correo. Con Docker, en la carpeta de compose.yml, esa misma orden",
+        )
+    })
+}
+
 pub struct SmtpMailer {
     transport: lettre::SmtpTransport,
     from: lettre::message::Mailbox,
@@ -287,7 +301,7 @@ impl SmtpMailer {
                 Some(p) => p.clone(),
                 None => {
                     let file = cfg.password_file.as_ref().context("--smtp-user needs --smtp-password-file")?;
-                    std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?
+                    read_password(file)?
                 }
             };
             b = b.credentials(lettre::transport::smtp::authentication::Credentials::new(user.clone(), pw.trim_end().to_string()));
@@ -379,14 +393,14 @@ mod tests {
             Mail::AddressChanged,
             Mail::NotInvited,
             Mail::Invite { server: "https://api.example.test".into(), days: 14, own: false },
-            Mail::Invite { server: "192.168.1.20:8787".into(), days: 7, own: true },
+            Mail::Invite { server: "192.168.1.20:23650".into(), days: 7, own: true },
             Mail::NewDevice { device: folio_cloud_proto::Uuid::nil() },
             Mail::NewPasskey { label: "Portátil".into() },
             Mail::NewPassword,
             Mail::NewRecoveryKey,
             Mail::Deleting { at_ms: 1_800_489_600_000 },
             Mail::Test,
-            Mail::Alert { problems: vec!["disk".into(), "backup".into()], panel: "http://localhost:8788".into() },
+            Mail::Alert { problems: vec!["disk".into(), "backup".into()], panel: "http://localhost:23651".into() },
         ];
         for mail in &all {
             let [es, en, both] = [Some(Lang::Es), Some(Lang::En), None].map(|l| mail.text(l, "PC"));

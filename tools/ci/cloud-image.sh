@@ -23,12 +23,13 @@ finish() {
 trap finish EXIT
 
 # `tls internal`: a certificate of Caddy's own, for names that exist only here.
-sed -i 's/^{\$FOLIO.*DOMAIN} {$/&\n\ttls internal/' Caddyfile dev.caddy
+sed -i 's/^{\$FOLIO.*} {$/&\n\ttls internal/' Caddyfile dev.caddy
 head -c 24 /dev/urandom | base64 > smtp-password.txt
 chmod 644 smtp-password.txt
 cat > .env <<EOF
 FOLIO_DOMAIN=cloud.localhost
 FOLIO_DEV_DOMAIN=cloud-dev.localhost
+FOLIO_PANEL_DOMAIN=panel.localhost
 SMTP_HOST=smtp.invalid
 SMTP_USER=test
 MAIL_FROM=folio@example.org
@@ -55,6 +56,16 @@ for p in /dev/last-code /admin /metrics; do
     [ "$page_status" = 404 ] || { echo "$p: $page_status"; exit 1; }
   fi
 done
+
+echo "- the panel has its own name, for the machines at home and nobody else"
+panel() { curl -sk --noproxy '*' --resolve "panel.localhost:$https:127.0.0.1" -H 'Host: panel.localhost' "https://panel.localhost:$https/api/state"; }
+panel | grep '"has_admin":false' > /dev/null
+cp Caddyfile Caddyfile.home
+sed 's/ private_ranges$/ 203.0.113.0\/24/' Caddyfile.home > Caddyfile
+dc exec -T caddy caddy reload --config /etc/caddy/Caddyfile 2> /dev/null
+if panel > /dev/null; then echo "it answers from outside"; exit 1; fi
+cat Caddyfile.home > Caddyfile
+dc exec -T caddy caddy reload --config /etc/caddy/Caddyfile 2> /dev/null
 
 echo "- the terminal works next to the running server"
 cli admin create admin@example.org --data-dir /data | grep 'administra' > /dev/null

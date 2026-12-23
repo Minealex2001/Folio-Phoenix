@@ -1018,9 +1018,9 @@ mod tests {
     #[test]
     fn server_addresses() {
         assert_eq!(tidy_server(" cloud.example.com/ ").as_deref(), Some("https://cloud.example.com"));
-        assert_eq!(tidy_server("http://127.0.0.1:8787").as_deref(), Some("http://127.0.0.1:8787"));
-        assert_eq!(tidy_server("http://[::1]:8787").as_deref(), Some("http://[::1]:8787"));
-        assert_eq!(tidy_server("192.168.1.20:8787#abcd-efgh-jklm-npqr").as_deref(), Some("https://192.168.1.20:8787#ABCD-EFGH-JKLM-NPQR"));
+        assert_eq!(tidy_server("http://127.0.0.1:23650").as_deref(), Some("http://127.0.0.1:23650"));
+        assert_eq!(tidy_server("http://[::1]:23650").as_deref(), Some("http://[::1]:23650"));
+        assert_eq!(tidy_server("192.168.1.20:23650#abcd-efgh-jklm-npqr").as_deref(), Some("https://192.168.1.20:23650#ABCD-EFGH-JKLM-NPQR"));
         for bad in ["", "192.168.1.20#x", "http://127.0.0.1#ABCD-EFGH-JKLM-NPQR", "http://cloud.example.com", "ftp://x", "https://a b", "https://u@h", "https://h:99999", "https://h/path"] {
             assert_eq!(tidy_server(bad), None, "{bad}");
         }

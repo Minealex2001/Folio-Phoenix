@@ -11,7 +11,7 @@ folio-cloud: the Folio Cloud server (phase C3d, development).
 
 Usage: folio-cloud --data-dir <folder> [options]            the server
        folio-cloud home [options]                           a server of one's own: nothing to fill in, the rest is done
-                             in the browser (panel on port 8788). By default --data-dir /data --backup-dir /copias
+                             in the browser (panel on port 23651). By default --data-dir /data --backup-dir /copias
        folio-cloud home password [--data-dir <folder>]      a new password for its panel, if it was lost
        folio-cloud admin create <email> --data-dir <folder>
                              a one-use code (15 minutes) to make a passkey in the administration panel. Also
@@ -26,12 +26,12 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
                              its id and secret (shown once); with a name that exists, a new secret
        folio-cloud admin web remove <name> --data-dir <folder>
        folio-cloud backup check [<id>] --backup-dir <folder>          read a backup whole (default: the last)
-       folio-cloud health [<addr:port>]                     is the server there answering? (default 127.0.0.1:8787)
+       folio-cloud health [<addr:port>]                     is the server there answering? (default 127.0.0.1:23650)
        folio-cloud backup restore [<id>] --backup-dir <folder> --data-dir <new folder>
                              into a folder without data; copy the server's own secrets there by hand
 
   --data-dir <folder>        where the database and the sealed blobs live (required)
-  --listen <addr:port>       address to listen on (default 127.0.0.1:8787; port 0 = any free port)
+  --listen <addr:port>       address to listen on (default 127.0.0.1:23650; port 0 = any free port)
   --dev                      development mode: sign-in codes are not mailed but readable at
                              GET /dev/last-code?email=. Never use --dev on a public server.
   --setup-key <file>         the server's own secrets (OPAQUE setup, code key); made on the first start
@@ -63,7 +63,7 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
   --compact-every-secs <n>   how often compaction runs (default 600)
   --trusted-proxy <list>     the proxy in front (Caddy), whose X-Forwarded-For is believed: addresses or ranges
                              separated by commas, or `private` (this computer and private networks)
-  --admin-listen <addr:port> where the administration panel listens (default 127.0.0.1:8788; with --dev, only if
+  --admin-listen <addr:port> where the administration panel listens (default 127.0.0.1:23651; with --dev, only if
                              given), or `none`. Not to be opened to the internet: use an SSH tunnel
   --admin-url <url>          the address the panel is opened at (default http://localhost:<port>); its passkeys are
                              tied to its host
@@ -88,8 +88,8 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             cfg.home = true;
             data_dir = Some("/data".into());
             cfg.backup_dir = Some("/copias".into());
-            cfg.listen = "0.0.0.0:8787".parse().expect("valid address");
-            cfg.admin_listen = Some("0.0.0.0:8788".parse().expect("valid address"));
+            cfg.listen = "0.0.0.0:23650".parse().expect("valid address");
+            cfg.admin_listen = Some("0.0.0.0:23651".parse().expect("valid address"));
             rest
         }
         _ => args,
@@ -136,7 +136,7 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             }
             "--metrics-listen" => cfg.metrics_listen = Some(val(a)?.parse().context("--metrics-listen: not an address")?),
             "--trusted-proxy" => cfg.trusted_proxies = folio_cloud::proxy::Trusted::parse(&val(a)?).context("--trusted-proxy")?,
-            "--admin-url" => cfg.admin_url = Some(val(a)?),
+            "--admin-url" => cfg.admin_url = Some(val(a)?).filter(|u| !u.is_empty()),
             "--backup-dir" => cfg.backup_dir = Some(PathBuf::from(val(a)?)),
             "--acme-directory" => cfg.acme_directory = Some(val(a)?),
             "--backup-hour" => cfg.backup_hour = num(val(a)?, a).ok().filter(|h| *h < 24).context("--backup-hour: from 0 to 23")? as u32,
@@ -207,8 +207,13 @@ fn split(args: impl Iterator<Item = String>) -> Vec<String> {
 fn main() {
     let args = split(std::env::args().skip(1));
     if args.first().is_some_and(|a| a == "health") {
-        let at = args.get(1).map_or("127.0.0.1:8787", String::as_str);
-        if let Err(e) = at.parse().context("not an address").and_then(folio_cloud::health) {
+        let ask = |at: &str| at.parse().context("not an address").and_then(folio_cloud::health);
+        let r = match args.get(1) {
+            Some(at) => ask(at),
+            // 8787 was the port before 2026-12-23: a compose.yml of then still names it.
+            None => ask("127.0.0.1:23650").or_else(|e| ask("127.0.0.1:8787").map_err(|_| e)),
+        };
+        if let Err(e) = r {
             eprintln!("folio-cloud: {e:#}");
             std::process::exit(1);
         }

@@ -11,9 +11,9 @@ Maqueta: `index.html`, con el CSS de verdad del panel (`crates/cloud-server/src/
 
 - **Un contenedor, dos puertos y dos carpetas (datos y copias).** Se pega un `compose` de diez líneas y se arranca. Sin `.env`, sin ficheros a mano, sin SSH y sin
   Caddy: el certificado lo pide el propio servidor (reto TLS-ALPN-01, solo por el 443).
-- El 443 del router va al 8787 del NAS, así que los puertos 80 y 443 que usa el NAS no estorban.
+- El 443 del router va al 23650 del NAS, así que los puertos 80 y 443 que usa el NAS no estorban.
 - El contenedor arranca, hace suya la carpeta de datos y suelta los privilegios. Lo demás de la imagen sigue igual.
-- El asistente y el panel, en el 8788. Hasta que hay contraseña, el asistente solo contesta a direcciones de la red de casa.
+- El asistente y el panel, en el 23651. Hasta que hay contraseña, el asistente solo contesta a direcciones de la red de casa.
 - **Solo en casa:** el servidor hace su propio certificado y Folio comprueba su huella, que va dentro de lo que se copia.
 - **Correo opcional.** Sin él, el panel da un enlace de invitación y los códigos.
 - En Folio falta «Usar mi servidor»: hoy solo se elige con un fichero. Su maqueta sale de la app y va aparte.

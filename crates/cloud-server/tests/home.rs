@@ -233,7 +233,7 @@ fn the_panel_is_only_for_who_knows_the_password() {
 
     // A page of the internet whose name leads here, and one that sends from elsewhere.
     let origin = h.panel.clone();
-    for (host, from) in [("evil.example.com:8788", "http://evil.example.com:8788"), ("", "http://evil.example.com"), ("", "null")] {
+    for (host, from) in [("evil.example.com:23651", "http://evil.example.com:23651"), ("", "http://evil.example.com"), ("", "null")] {
         let mut hs = vec![("Origin", from), ("Content-Type", "application/json")];
         if !host.is_empty() {
             hs.push(("Host", host));

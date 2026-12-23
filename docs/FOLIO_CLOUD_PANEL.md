@@ -17,8 +17,10 @@ Lo que el servidor le da a la página del panel, y quién hace qué. Aspecto y t
 
 ## Reglas
 
-- **Puerto aparte**, por defecto `127.0.0.1:8788`; no se abre a internet salvo que se configure (`--admin-listen`, `--admin-url`).
-  Con el valor de fábrica se entra desde el propio servidor o con un túnel SSH (`http://localhost:8788`).
+- **Puerto aparte**, por defecto `127.0.0.1:23651`; no se abre a internet salvo que se configure (`--admin-listen`, `--admin-url`).
+  Con el valor de fábrica se entra desde el propio servidor o con un túnel SSH (`http://localhost:23651`; en Windows, `tools/windows/cloud-panel.ps1`).
+- **Desde la red de casa** (`deploy/docker`): `FOLIO_PANEL_DOMAIN` le da un nombre con HTTPS, que la passkey necesita, y Caddy solo deja pasar
+  direcciones privadas. Las passkeys van atadas a esa dirección: con el nombre puesto, `localhost` deja de valer.
 - El primer administrador se crea en la terminal: `folio-cloud admin create <correo> --data-dir …` escribe un código (15 minutos, 5
   intentos). El mismo comando sirve si se pierden todas las passkeys.
 - Solo se entra con passkey. La sesión va en una cookie `HttpOnly`, `SameSite=Strict`, y dura 12 horas sin usarla. Lo que la página pide sola (`X-Folio-Alone`) no la alarga.

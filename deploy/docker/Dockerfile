@@ -20,8 +20,8 @@ COPY --from=build /folio-cloud /usr/local/bin/folio-cloud
 COPY --from=build --chown=10001:10001 /out/ /
 # It starts as root to make its folders its own, and gives it up before opening a port (crates/cloud-server/src/home/start.rs).
 VOLUME ["/data", "/copias"]
-# 8787: Folio. 8788: the administration panel, never open to the internet.
-EXPOSE 8787 8788
+# 23650: Folio. 23651: the administration panel, never open to the internet.
+EXPOSE 23650 23651
 LABEL org.opencontainers.image.source=https://github.com/Minealex2001/Folio-Phoenix org.opencontainers.image.title="Folio Cloud"
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["/usr/local/bin/folio-cloud", "health"]
 ENTRYPOINT ["/usr/local/bin/folio-cloud"]

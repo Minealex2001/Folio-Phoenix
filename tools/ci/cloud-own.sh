@@ -22,7 +22,7 @@ finish() {
 trap finish EXIT
 cat > test.yml <<EOF
 services:
-  folio: { image: "$image", pull_policy: never, container_name: "$COMPOSE_PROJECT_NAME", ports: !override ["127.0.0.1:$api:8787", "127.0.0.1:$panel:8788"] }
+  folio: { image: "$image", pull_policy: never, container_name: "$COMPOSE_PROJECT_NAME", ports: !override ["127.0.0.1:$api:23650", "127.0.0.1:$panel:23651"] }
 EOF
 
 dc up -d --wait --wait-timeout 90

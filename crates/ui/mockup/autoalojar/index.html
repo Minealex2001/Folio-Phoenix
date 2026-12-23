@@ -80,8 +80,8 @@ const YML = `services:
     image: ghcr.io/minealex2001/folio-cloud
     restart: unless-stopped
     ports:
-      - 8788:8788   # este asistente y el panel
-      - 8787:8787   # Folio
+      - 23651:23651   # este asistente y el panel
+      - 23650:23650   # Folio
     volumes:
       - ./datos:/data       # las libretas, cifradas
       - ./copias:/copias    # mejor, en otro disco`;
@@ -91,10 +91,10 @@ const btn = (t, a, c = '', x = '') => `<button type="button" class="btn lg ${c}"
 const foot = (dis = false, t = 'Continuar') => `<div class="ft">${btn('Atrás', 'back')}${btn(t, 'next', 'pri', dis ? 'disabled' : '')}</div>`;
 const line = (c, i, t) => `<div class="ck ${c}">${ic(i, 16, i === 'spin' ? 'spin' : '')}<span>${t}</span></div>`;
 const opt = (k, i, t, d, inner) => `<div><button type="button" class="opt ${S.way === k ? 'on' : ''}" data-way="${k}" role="radio" aria-checked="${S.way === k}">${ic(i, 20)}<span><b>${t}</b><small>${d}</small></span><i class="rd"></i></button><div class="fold ${S.way === k && inner ? 'open' : ''}"><div><div class="sub2">${inner}</div></div></div></div>`;
-const url = () => S.way === 'home' ? `${IP}:8787` : S.name;
+const url = () => S.way === 'home' ? `${IP}:23650` : S.name;
 
 const checks = () => !S.check ? '' : S.check === 'run' ? line('go', 'spin', 'Comprobando…')
-  : S.fail ? line('', 'ok', 'El nombre existe') + line('bad', 'bad', `<b>No se llega desde internet.</b><br>En el router, manda el puerto 443 a ${IP}, puerto 8787.`)
+  : S.fail ? line('', 'ok', 'El nombre existe') + line('bad', 'bad', `<b>No se llega desde internet.</b><br>En el router, manda el puerto 443 a ${IP}, puerto 23650.`)
   : line('', 'ok', 'El nombre existe') + line('', 'ok', 'Se llega desde internet') + line('', 'ok', S.way === 'name' ? 'Certificado listo; se renueva solo' : 'El certificado es válido');
 const nameField = a => `<label class="fl"><span class="lbl">${a}</span><span class="field"><input id="nm" value="${esc(S.name)}" spellcheck="false" autocapitalize="off"></span></label>${checks()}<button type="button" class="btn" data-a="check" ${S.check === 'run' ? 'disabled' : ''}>${S.check && S.check !== 'run' ? 'Volver a comprobar' : 'Comprobar'}</button>`;
 
@@ -115,7 +115,7 @@ const foot2 = () => `<div class="ft">${btn('Atrás', 'back')}<i style="flex:1"><
 
 const V = {
   compose: () => head('Antes: en la app de Docker de tu NAS', 'Esto no es una pantalla de Folio. Es el texto de la guía: proyecto nuevo, pegar y arrancar.')
-    + `<pre style="border-style:dashed">${esc(YML)}</pre><div class="ft"><button type="button" class="btn lg" data-a="copyyml">Copiar</button>${btn(`Abrir ${IP}:8788`, 'next', 'pri')}</div>`,
+    + `<pre style="border-style:dashed">${esc(YML)}</pre><div class="ft"><button type="button" class="btn lg" data-a="copyyml">Copiar</button>${btn(`Abrir ${IP}:23651`, 'next', 'pri')}</div>`,
   pass: () => bar(1) + head('Tu servidor de Folio', 'Elige la contraseña del administrador.', ic('leaf', 34))
     + `<label class="fl"><span class="lbl">Contraseña</span><span class="field"><input id="pw" type="password" autocomplete="new-password"></span></label>
        <p class="note">Solo para este panel. No abre las libretas de nadie.</p><div class="ft">${btn('Restaurar una copia', 'restore')}${btn('Continuar', 'next', 'pri', S.pw.length < 10 ? 'disabled' : '')}</div>
@@ -124,7 +124,7 @@ const V = {
     + `<div class="grp" role="radiogroup">
       ${opt('home', 'house', 'Solo en casa', 'Sin dominio ni abrir puertos. Fuera, con tu VPN.', '')}
       ${opt('name', 'globe', 'Desde cualquier sitio', 'Con un nombre tuyo. El certificado se pide solo.', nameField('Nombre'))}
-      ${opt('proxy', 'route', 'Ya tengo un proxy o un túnel', `Apúntalo a ${IP}:8787.`, nameField('Dirección pública'))}
+      ${opt('proxy', 'route', 'Ya tengo un proxy o un túnel', `Apúntalo a ${IP}:23650.`, nameField('Dirección pública'))}
     </div>` + foot(S.way !== 'home' && (S.check !== 'done' || S.fail)),
   space: () => bar(3) + head('Espacio', `El disco tiene ${gb(FREE)} libres.`) + `<div class="grp">${maxRow()}${row('Por persona', perNote(), sel('per', PER))}${row('Historial de páginas', 'Versiones anteriores en la nube', sel('hist', HIST))}</div>` + foot2(),
   backup: () => bar(4) + head('Copias', 'Una copia entera del servidor, cifrada como lo demás.') + sameDisk()
