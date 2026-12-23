@@ -13,13 +13,16 @@
 //! - macOS: `apple-native-keyring-store`, legacy `keychain` feature (https://docs.rs/apple-native-keyring-store)
 //! - Linux: `zbus-secret-service-keyring-store` (https://docs.rs/zbus-secret-service-keyring-store), no libdbus.
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // only for the system's
 mod chunked;
 mod error;
+#[cfg(not(target_arch = "wasm32"))] // a browser has none
 mod keyring;
 mod memory;
 
 pub use chunked::{CHUNK_SIZE, MAX_VALUE_LEN};
 pub use error::{SecretError, SecretErrorKind};
+#[cfg(not(target_arch = "wasm32"))]
 pub use keyring::SystemKeyring;
 pub use memory::MemoryStore;
 

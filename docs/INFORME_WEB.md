@@ -1,7 +1,7 @@
 # Folio en el navegador: prueba de concepto (C5, fase 0)
 
-2026-12-23. Responde a la fase 0 de `PLAN_WEB_MOVIL.md`, solo la parte web. Es **preparación**: nada de esto está en la app ni
-en el servidor. La prueba se hizo en una copia aparte, ya borrada.
+2026-12-23. Responde a la fase 0 de `PLAN_WEB_MOVIL.md`, solo la parte web. La prueba se hizo en una copia aparte, ya borrada. Lo que
+ha salido de ella está en «Hecho después»; sigue siendo **preparación**: no hay nada visible.
 
 ## Conclusión
 
@@ -60,11 +60,43 @@ que agruparlas, y el almacén va en un worker, así que no paran la interfaz. Co
 
 ## Orden propuesto
 
-1. **C5a, sin nada visible:** `folio-store` detrás de una interfaz de ficheros y con `rusqlite` 0.44 en los tres sistemas; la CI
+1. **C5a, sin nada visible (hecha):** `folio-store` detrás de una interfaz de ficheros y con `rusqlite` 0.44 en los tres sistemas; la CI
    compila y prueba el almacén en wasm.
-2. **C5b, sin nada visible:** `folio-sync` con la red del navegador; prueba en CI de un navegador y un escritorio que convergen.
+2. **C5b, sin nada visible (hecha):** `folio-sync` con la red del navegador; prueba en CI de un navegador y un escritorio que convergen.
 3. **C5c, visible:** entrar, abrir una libreta, páginas y editor, con maqueta antes.
 4. **C5d:** el resto de «Web v1», modo «ordenador ajeno», integridad y versión firmada.
+
+## Hecho después: C5a y C5b (2026-12-23)
+
+Los mismos `folio-store` y `folio-sync` del escritorio, compilados para el navegador. Van en un worker.
+
+- **Almacén:** `folio_store::web::start` abre el almacenamiento (OPFS); `folio_store::fs` son los ficheros de al lado (claves, adjuntos).
+  En la web toda libreta va cifrada y solo se abre una vez.
+- **Sincronización:** `rt.rs` tiene el reloj y las tareas del navegador, y `transport/web.rs` su `fetch` y su WebSocket. `Account::join_in` trae
+  una libreta a un almacén cifrado.
+- **No están en la web:** el buzón de las libretas bloqueadas, los diálogos de passkey del sistema (en la web los da el propio navegador; C5c) y
+  los servidores con huella: el navegador no la puede comprobar. Un servidor propio necesita un nombre con certificado para usarse desde la web.
+- **Los secretos solo están en memoria:** al cerrar la pestaña se pierden y al volver a entrar es otro dispositivo de la cuenta. Si se
+  recuerdan, y cómo, se decide en C5c.
+- **La página y el servidor van en la misma dirección.** Si se separan, el servidor tendrá que permitirlo (CORS).
+
+**Pruebas** (`tools/ci/web-check.sh`, en la CI; crate `crates/web-check`), en Chromium:
+
+- Crear, cerrar la página y volver a abrir; contraseña equivocada; cambiarla; historial, búsqueda y un adjunto de 1 MB.
+- Cerrar el worker mientras escribe, tres veces: todo lo que dijo que había guardado, está.
+- Una segunda pestaña recibe un error claro y no estropea nada.
+- En el disco no hay nada legible.
+- Un navegador y un equipo con la misma libreta, contra el servidor de verdad: entrar con código y contraseña, traer la libreta y su imagen,
+  escribir en los dos sentidos, escribir los dos sin conexión y cerrar la pestaña con algo recién escrito.
+
+| Medido aquí | |
+|---|---|
+| Entrar y tener la libreta (pequeña) | 1 s |
+| Un cambio, de un lado al otro | unos 0,4 s |
+| Un bloque nuevo, escrito suelto | 16 a 26 ms |
+| Descarga del almacén y la sincronización | 14,3 MB sin comprimir ni pasar `wasm-opt` |
+
+Sin probar: Firefox, Safari, libretas grandes, y quedarse sin espacio en el navegador.
 
 ## Cómo repetirla
 

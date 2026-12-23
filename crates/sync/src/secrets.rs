@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::crypto::{hex, unhex};
 use folio_secrets::{Place, SecretError, SecretErrorKind, SecretStore};
+use folio_store::fs;
 use zeroize::Zeroizing;
 
 pub fn device_key(device: Uuid) -> String {
@@ -37,7 +38,15 @@ pub fn member_key(account: Uuid, notebook: Uuid) -> String {
 
 /// The secrets of this data folder: the system keychain (service `service`), or [`FileSecrets`]
 /// when `FOLIO_TEST_NO_KEYRING` is set.
+///
+/// In a browser, memory: they are gone with the tab.
 pub fn secret_store(service: &str, data_dir: &Path) -> Arc<dyn SecretStore> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (service, data_dir);
+        Arc::new(folio_secrets::MemoryStore::new())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     if std::env::var_os("FOLIO_TEST_NO_KEYRING").is_some() {
         Arc::new(FileSecrets::in_data_dir(data_dir))
     } else {
@@ -61,7 +70,7 @@ impl FileSecrets {
     }
 
     fn read(&self) -> Result<BTreeMap<String, String>, SecretError> {
-        match std::fs::read(&self.path) {
+        match fs::read(&self.path) {
             Ok(b) => serde_json::from_slice(&Zeroizing::new(b)).map_err(|_| other("the secrets file does not parse")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
             Err(_) => Err(other("the secrets file cannot be read")),
@@ -71,12 +80,12 @@ impl FileSecrets {
     fn write(&self, m: &BTreeMap<String, String>) -> Result<(), SecretError> {
         let err = |_| other("the secrets file cannot be written");
         let dir = self.path.parent().expect("a folder");
-        std::fs::create_dir_all(dir).map_err(err)?;
+        fs::create_dir_all(dir).map_err(err)?;
         let body = Zeroizing::new(serde_json::to_vec(m).map_err(|_| other("encoding"))?);
         let tmp = dir.join(format!(".secrets-{}.tmp", Uuid::new_v4().simple()));
         {
             use std::io::Write as _;
-            let mut o = std::fs::OpenOptions::new();
+            let mut o = fs::OpenOptions::new();
             o.write(true).create_new(true);
             #[cfg(unix)]
             {
@@ -87,8 +96,8 @@ impl FileSecrets {
             f.write_all(&body).map_err(err)?;
             f.sync_all().map_err(err)?;
         }
-        std::fs::rename(&tmp, &self.path).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
+        fs::rename(&tmp, &self.path).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
             err(e)
         })
     }

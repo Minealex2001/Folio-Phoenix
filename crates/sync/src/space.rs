@@ -11,9 +11,11 @@ use folio_cloud_proto::Uuid;
 use folio_cloud_proto::api::{BackupPolicy, Backups, CLEAN_CTX, Clean, CleanWhat, Cleaned, Signed, SpaceReport, StartBackup};
 use folio_cloud_proto::backup::{self, About, MAX_PIECES, PIECE, Sealer};
 use folio_cloud_proto::wire;
+use folio_store::fs;
 use sha2::{Digest as _, Sha256};
 
 use crate::account::Account;
+use crate::rt;
 use crate::transport::{Unreachable, WsTransport};
 
 /// Times a piece is tried when the connection fails.
@@ -41,10 +43,10 @@ struct Halfway(Option<(WsTransport, Uuid)>);
 
 impl Drop for Halfway {
     fn drop(&mut self) {
-        if let (Some((t, id)), Ok(rt)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
-            rt.spawn(async move {
+        if let Some((t, id)) = self.0.take() {
+            rt::try_spawn(async move {
                 // What was being asked for may still be on its way there.
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                rt::sleep(std::time::Duration::from_secs(1)).await;
                 let _ = t.cbor::<(), ()>("DELETE", &format!("/backups/{id}"), None, true).await;
             });
         }
@@ -57,7 +59,7 @@ async fn insist<R, F: Future<Output = Result<R>>>(f: impl Fn() -> F) -> Result<R
     loop {
         match f().await {
             Err(e) if n < TRIES && e.is::<Unreachable>() => {
-                tokio::time::sleep(std::time::Duration::from_millis(500 << (2 * n))).await;
+                rt::sleep(std::time::Duration::from_millis(500 << (2 * n))).await;
                 n += 1;
             }
             r => return r,
@@ -66,7 +68,7 @@ async fn insist<R, F: Future<Output = Result<R>>>(f: impl Fn() -> F) -> Result<R
 }
 
 async fn work<R: Send + 'static>(f: impl FnOnce() -> Result<R> + Send + 'static) -> Result<R> {
-    tokio::task::spawn_blocking(f).await.context("the task stopped")?
+    rt::spawn_blocking(f).await.context("the task stopped")?
 }
 
 impl Account {
@@ -110,7 +112,7 @@ impl Account {
     pub async fn send_backup(&self, notebook: Uuid, file: &Path, name: &str, locked: bool, device: &str, progress: Progress) -> Result<Uuid> {
         let path = file.to_path_buf();
         let (len, sha256) = work(move || {
-            let mut f = std::fs::File::open(&path)?;
+            let mut f = fs::File::open(&path)?;
             let mut h = Sha256::new();
             let (mut buf, mut len) = (vec![0; 1 << 20], 0u64);
             loop {
@@ -142,7 +144,7 @@ impl Account {
     }
 
     async fn send_pieces(&self, id: Uuid, file: &Path, sealer: Arc<Sealer>, len: u64, pieces: u32, progress: &Progress) -> Result<()> {
-        let mut f = std::fs::File::open(file)?;
+        let mut f = fs::File::open(file)?;
         progress(0, len);
         for n in 0..pieces {
             let want = (len - u64::from(n) * PIECE as u64).min(PIECE as u64) as usize;
@@ -173,15 +175,15 @@ impl Account {
         }
         let sealer = Arc::new(Sealer::new(&self.ak, self.account, b.id));
         let part = dest.with_extension("part");
-        let r = self.fetch_pieces(b, &about, sealer, &part, &progress).await.and_then(|()| std::fs::rename(&part, dest).map_err(Into::into));
+        let r = self.fetch_pieces(b, &about, sealer, &part, &progress).await.and_then(|()| fs::rename(&part, dest).map_err(Into::into));
         if r.is_err() {
-            let _ = std::fs::remove_file(&part);
+            let _ = fs::remove_file(&part);
         }
         r
     }
 
     async fn fetch_pieces(&self, b: &CloudBackup, about: &About, sealer: Arc<Sealer>, part: &Path, progress: &Progress) -> Result<()> {
-        let mut f = std::fs::File::create(part)?;
+        let mut f = fs::File::create(part)?;
         let mut h = Sha256::new();
         let mut left = about.len;
         progress(0, about.len);

@@ -18,8 +18,9 @@ use zeroize::Zeroizing;
 
 use crate::account::{Account, AccountError, Unlock, cloud_notebook, linked_notebook, needs_password, opaque_register, remember_kind};
 use crate::engine::{KV_BUNDLE, KV_ENVELOPES, KV_RESEAL, blocking};
+use crate::rt;
 use crate::secrets;
-use crate::transport::{Rejected, Transport as _, Unreachable, http_status};
+use crate::transport::{Rejected, Transport as _, http_status};
 
 /// What a server says about itself before signing in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,32 +61,14 @@ pub struct CloudNotebook {
     pub changed_ms: Option<i64>,
 }
 
-/// Ask a server who it is (Ajustes › Folio Cloud › Servidor › «Probar»). [`Unreachable`]: nobody answers;
+/// Ask a server who it is (Ajustes › Folio Cloud › Servidor › «Probar»). [`Unreachable`](crate::Unreachable): nobody answers;
 /// [`AccountError::NotFolioCloud`]: something else does.
 pub async fn probe_server(base: &str) -> Result<ServerInfo> {
-    let (base, print) = crate::pinned::split(base.trim());
-    let base = base.to_string();
+    let base = base.trim();
     if !(base.starts_with("http://") || base.starts_with("https://")) {
         bail!(AccountError::NotFolioCloud);
     }
-    let (status, body) = tokio::task::spawn_blocking(move || -> Result<(u16, Vec<u8>)> {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .proxy(None)
-            .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")))
-            .timeout_global(Some(Duration::from_secs(6)))
-            .build();
-        let agent = crate::pinned::agent(config, print.as_deref(), crate::transport::provider());
-        let r = agent.get(&format!("{base}/status")).call().map_err(|e| match crate::pinned::unproven(&e) {
-            true => anyhow::Error::from(AccountError::Unproven),
-            false => Unreachable(format!("GET /status: {e}")).into(),
-        })?;
-        let status = r.status().as_u16();
-        // More than this is not a status (and what it is does not matter).
-        Ok((status, r.into_body().into_with_config().limit(64 * 1024).read_to_vec().unwrap_or_default()))
-    })
-    .await
-    .context("HTTP task")??;
+    let (status, body) = crate::transport::probe(base).await?;
     match serde_json::from_slice::<Status>(&body) {
         Ok(s) if status == 200 && s.service == "folio-cloud" && s.proto_major == wire::PROTO_MAJOR => Ok(ServerInfo { version: s.version, passkeys: s.passkeys }),
         Ok(s) if status == 200 && s.service == "folio-cloud" => bail!(AccountError::version(s.proto_major)),
@@ -317,7 +300,7 @@ impl Account {
                     folio_log::info("sync: notebook opens another way", &[("notebook", folio_log::text(id.to_string())), ("own_password", password.is_some().into()), ("epoch", (epoch as i64).into()), ("reseal", reseal.into())]);
                     return self.rekeyed(id, store).await;
                 }
-                Err(e) if http_status(&e) == Some(409) && attempt < 4 => tokio::time::sleep(Duration::from_millis(50 << attempt)).await,
+                Err(e) if http_status(&e) == Some(409) && attempt < 4 => rt::sleep(Duration::from_millis(50 << attempt)).await,
                 Err(e) => return Err(e),
             }
         }

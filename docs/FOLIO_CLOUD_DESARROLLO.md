@@ -15,7 +15,7 @@ final.
 | `crates/store/src/crdt/sync.rs` | Lo que el motor le pide al almacén (cola, instantánea, miembros, adjuntos) | |
 
 La frontera de portabilidad es `folio-cloud-proto`: todo lo que necesitan web y móvil para hablar con el servidor y abrir
-lo que baja. `folio-sync` es el lado de escritorio (tokio, sockets, SQLite).
+lo que baja. `folio-sync` es el dispositivo entero, en un equipo y en un navegador (`rt.rs` y `transport/` tienen las dos versiones).
 
 ## Arrancar el servidor de desarrollo
 
@@ -25,7 +25,7 @@ Desde la raíz de `Octavo`, en PowerShell (como todo lo demás, con `./x.ps1`):
 pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- --dev --data-dir $env:TEMP\folio-cloud-dev
 ```
 
-- Escucha en `127.0.0.1:8787` (`--listen 127.0.0.1:0` elige un puerto libre). Cuando está listo escribe
+- Escucha en `127.0.0.1:23650` (`--listen 127.0.0.1:0` elige un puerto libre). Cuando está listo escribe
   `listening on <dirección>` en la salida estándar.
 - Las cuentas son las de verdad (código por correo, contraseña con OPAQUE, clave de cuenta; ver
   `docs/FOLIO_CLOUD_CRIPTO.md`). `--dev` solo cambia **cómo llega el código**: no se manda ningún correo y
@@ -42,7 +42,7 @@ pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- --dev --data-dir $env:TEMP\f
 - El servidor habla `http://`; el TLS lo pone un proxy delante (Caddy). La app habla `https://` y `wss://` con los certificados en los
   que confía el sistema, y `http://` solo con este mismo equipo. Con proxy, `--trusted-proxy` (sus direcciones, o `private`): sin eso
   los límites por dirección contarían a todo el mundo como uno.
-- El panel de administración va en otro puerto (`127.0.0.1:8788`; con `--dev`, solo si se da `--admin-listen`): `docs/FOLIO_CLOUD_PANEL.md`.
+- El panel de administración va en otro puerto (`127.0.0.1:23651`; con `--dev`, solo si se da `--admin-listen`): `docs/FOLIO_CLOUD_PANEL.md`.
   Con `--dev` cualquiera se registra; sin él, solo quien tiene invitación.
 - `--help` lista los límites: tamaño de lote, de instantánea y de adjunto, lotes por segundo y cuenta, cuota (de momento
   solo un tope fijo), cada cuántos lotes se pide una instantánea, retención y cada cuánto se compacta.
@@ -144,8 +144,8 @@ pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- --dev --data-dir $env:TEMP\f
 En otra, el ejemplo:
 
 ```powershell
-pwsh -NoProfile -File ./x.ps1 run -p folio-sync --example passkey -- http://127.0.0.1:8787          # diálogo de Windows
-pwsh -NoProfile -File ./x.ps1 run -p folio-sync --example passkey -- http://127.0.0.1:8787 --page   # página en el navegador
+pwsh -NoProfile -File ./x.ps1 run -p folio-sync --example passkey -- http://127.0.0.1:23650          # diálogo de Windows
+pwsh -NoProfile -File ./x.ps1 run -p folio-sync --example passkey -- http://127.0.0.1:23650 --page   # página en el navegador
 ```
 
 Crea una cuenta inventada, le añade una passkey y entra con ella desde un segundo dispositivo. Tiene que acabar en «Signed in, and
@@ -173,7 +173,7 @@ con un `folio-cloud --dev` local. Todo se hace con la interfaz; las variables `F
 ### Qué servidor usa la app
 
 `https://api.folio.com.es`, salvo que se elija otro en Ajustes › Folio Cloud › Servidor (solo sin sesión). Se guarda en
-`<datos>/cloud/server.json` al pulsar «Probar» y contestar: `{"kind":"folio"}` o `{"kind":"own","base":"http://127.0.0.1:8787"}`.
+`<datos>/cloud/server.json` al pulsar «Probar» y contestar: `{"kind":"folio"}` o `{"kind":"own","base":"http://127.0.0.1:23650"}`.
 Sin `https://` solo vale este mismo equipo. En las pruebas se puede escribir ese fichero antes de abrir Folio.
 
 ### Preparar
@@ -184,7 +184,7 @@ En PowerShell, desde la raíz de `Octavo`:
 pwsh -NoProfile -File ./x.ps1 build -p folio-app -p folio-cloud
 $base = Join-Path $env:TEMP 'folio-cloud-prueba'
 New-Item -ItemType Directory -Force "$base\server", "$base\a\cloud", "$base\b\cloud" | Out-Null
-'{"kind":"own","base":"http://127.0.0.1:8787"}' | Set-Content "$base\a\cloud\server.json", "$base\b\cloud\server.json"
+'{"kind":"own","base":"http://127.0.0.1:23650"}' | Set-Content "$base\a\cloud\server.json", "$base\b\cloud\server.json"
 $env:FOLIO_TEST_NO_KEYRING = '1'      # las claves, en <datos>\cloud\secrets.json y no en el llavero
 $env:FOLIO_BACKUP_DIR = "$base\copias"
 
@@ -196,7 +196,7 @@ $b = Start-Process .\target\debug\folio.exe -ArgumentList '--data-dir', "$base\b
 ### Recorrido
 
 1. **A:** crear una libreta. Ajustes › Folio Cloud › «Crear cuenta…» con un correo inventado. El código no se manda; se pide con
-   `(Invoke-RestMethod 'http://127.0.0.1:8787/dev/last-code?email=<correo>').code`.
+   `(Invoke-RestMethod 'http://127.0.0.1:23650/dev/last-code?email=<correo>').code`.
 2. **A:** Ajustes › Libreta y seguridad › «Sincronizar esta libreta». Si está cifrada pide su contraseña y enseña una clave de
    recuperación para Folio Cloud. Abajo, junto a «Guardado», pone «Sincronizado».
 3. **B:** Ajustes › Folio Cloud › «Entrar…» con el mismo correo. Después, menú de libretas › «En Folio Cloud…» › «Añadir» › «Abrir».
@@ -211,7 +211,7 @@ Al acabar: `Stop-Process -Id $a.Id, $b.Id, $srv.Id` y `Remove-Item -Recurse -For
 Para capturas y pruebas sin pasar por los diálogos (con `FOLIO_TEST_NO_KEYRING=1` también al abrir Folio):
 
 ```powershell
-pwsh -NoProfile -File ./x.ps1 run -p folio-sync --example signed_in -- http://127.0.0.1:8787 "$base\a" ana@example.test "$base\clave.txt" "PC de Ana"
+pwsh -NoProfile -File ./x.ps1 run -p folio-sync --example signed_in -- http://127.0.0.1:23650 "$base\a" ana@example.test "$base\clave.txt" "PC de Ana"
 ```
 
 Crea la cuenta si no existe. La contraseña se lee del fichero; si no está, genera una y la escribe ahí. Con el mismo fichero y
@@ -494,10 +494,10 @@ En Linux no hay `x.ps1`: se usa `cargo` directamente, con `CARGO_PROFILE_DEV_DEB
 ## El servidor propio
 
 ```sh
-cargo run -p folio-cloud -- home --data-dir <carpeta> --backup-dir <otra> --listen 127.0.0.1:8787 --admin-listen 127.0.0.1:8788
+cargo run -p folio-cloud -- home --data-dir <carpeta> --backup-dir <otra> --listen 127.0.0.1:23650 --admin-listen 127.0.0.1:23651
 ```
 
-El panel, en `http://127.0.0.1:8788`. Pruebas: `cargo test -p folio-cloud --test home` y, con la imagen hecha, `tools/ci/cloud-own.sh`.
+El panel, en `http://127.0.0.1:23651`. Pruebas: `cargo test -p folio-cloud --test home` y, con la imagen hecha, `tools/ci/cloud-own.sh`.
 
 **El certificado, sin internet:** con [Pebble](https://github.com/letsencrypt/pebble) (`-dnsserver` a su `pebble-challtestsrv` con todo a `127.0.0.1`),
 Folio en el puerto 5001 (`--listen 127.0.0.1:5001`) y `--acme-directory`. Pebble usa un certificado que Folio no acepta: delante, un proxy

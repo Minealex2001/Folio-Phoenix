@@ -13,10 +13,12 @@ use anyhow::{Context, Result, bail};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::api::DeviceRevoked;
 use folio_cloud_proto::wire::{Reject, Role};
+use folio_store::fs;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::account::{Account, AccountError, needs_password};
+use crate::rt;
 use crate::transport::{Rejected, http_status};
 
 /// What the clones of an [`Account`] share.
@@ -48,7 +50,7 @@ fn path(data_dir: &Path) -> PathBuf {
 }
 
 fn read(data_dir: &Path) -> Result<Vec<Removal>> {
-    match std::fs::read(path(data_dir)) {
+    match fs::read(path(data_dir)) {
         Ok(b) => serde_json::from_slice(&b).context("the removals not finished"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e.into()),
@@ -58,14 +60,14 @@ fn read(data_dir: &Path) -> Result<Vec<Removal>> {
 fn write(data_dir: &Path, all: &[Removal]) -> Result<()> {
     let p = path(data_dir);
     if all.is_empty() {
-        return match std::fs::remove_file(&p) {
+        return match fs::remove_file(&p) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         };
     }
-    std::fs::create_dir_all(p.parent().expect("a folder"))?;
+    fs::create_dir_all(p.parent().expect("a folder"))?;
     let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(all)?).and_then(|()| std::fs::rename(&tmp, &p)).with_context(|| format!("writing {}", p.display()))
+    fs::write(&tmp, serde_json::to_vec(all)?).and_then(|()| fs::rename(&tmp, &p)).with_context(|| format!("writing {}", p.display()))
 }
 
 /// Keep what is left of a removal, or forget it when nothing is `left`.
@@ -127,7 +129,7 @@ impl Account {
             return;
         }
         let a = self.clone();
-        tokio::spawn(async move {
+        rt::spawn(async move {
             let mut wait = Duration::from_millis(500);
             while a.removals_pending() {
                 match a.finish_removals().await {
@@ -135,7 +137,7 @@ impl Account {
                     Err(e) if http_status(&e) == Some(401) || matches!(e.downcast_ref(), Some(Rejected(Reject::Unproven))) => break,
                     Err(e) => folio_log::info("sync: a device removal is not finished yet", &[("error", folio_log::err(&e))]),
                 }
-                tokio::time::sleep(wait).await;
+                rt::sleep(wait).await;
                 wait = (wait * 2).min(Duration::from_secs(300));
             }
             a.shared.later.store(false, Ordering::Release);

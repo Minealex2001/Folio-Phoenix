@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::account::{self as acct, AccountKey, CredId, DeviceList, Identity, IdentityPublic, Purpose, SlotKind};
 use folio_cloud_proto::api::{
-    AccountCard, AccountKeys, AccountSetup, AccountState, ChangeEmail, ChangeEmailFinish, CreateNotebook, Deleting, DesktopPurpose, EmailStart, EmailVerify, EnvelopePut, MemberKeys, OpaqueFinish, OpaqueReply, OpaqueScope,
+    AccountCard, AccountKeys, AccountSetup, AccountState, ChangeEmail, ChangeEmailFinish, CreateNotebook, Deleting, EmailStart, EmailVerify, EnvelopePut, MemberKeys, OpaqueFinish, OpaqueReply, OpaqueScope,
     OpaqueStart, PasskeyAdded, PasskeyInfo, PasskeyList, PasskeyLoginFinish, PasskeyOptions, PasskeyRegisterFinish, PasskeySession, PutAccountSlots, PutDeviceList, PutRoster, RecoveryProof, SessionInfo, Slot,
 };
 use folio_cloud_proto::crypto::{X25519Pair, hex, unhex};
@@ -39,15 +39,19 @@ use folio_cloud_proto::roster::{self, NotebookKey, OwnerPin, Recipient, Roster};
 use folio_cloud_proto::wire::{self, Reject, Role};
 use folio_cloud_proto::Uuid;
 use folio_secrets::SecretStore;
-use folio_store::{Store, StoreOptions};
+use folio_store::{Store, StoreOptions, fs};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::device::{Device, SecretKeyStore};
 use crate::engine::{Engine, EngineConfig, KV_NOTEBOOK, KV_OWN_PASSWORD, NotebookAccess, NotebookSync, blocking};
+#[cfg(not(target_arch = "wasm32"))]
+use folio_cloud_proto::api::DesktopPurpose;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::passkey::page::{self, Browser};
 use crate::passkey::{self, PasskeyAnswer, PasskeyProvider, PasskeyRequest};
 use crate::removals::Shared;
+use crate::rt;
 use crate::secrets;
 use crate::transport::{Rejected, Transport, WsTransport, http_status, rejected_locked};
 
@@ -245,9 +249,9 @@ fn saved_path(data_dir: &Path) -> PathBuf {
 /// Written aside first: a file cut short would sign the device out.
 fn write_saved(data_dir: &Path, s: &Saved) -> Result<()> {
     let p = saved_path(data_dir);
-    std::fs::create_dir_all(p.parent().expect("a folder"))?;
+    fs::create_dir_all(p.parent().expect("a folder"))?;
     let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?).and_then(|()| std::fs::rename(&tmp, &p)).with_context(|| format!("writing {}", p.display()))
+    fs::write(&tmp, serde_json::to_vec_pretty(s)?).and_then(|()| fs::rename(&tmp, &p)).with_context(|| format!("writing {}", p.display()))
 }
 
 /// Where the account lives on this device: its data folder and its secret store.
@@ -445,7 +449,7 @@ pub fn forget(place: &Place) -> Result<()> {
     let Some(s) = read_saved(&place.data_dir)? else { return Ok(()) };
     let _ = place.secrets.delete(&secrets::session_key(s.device));
     let _ = place.secrets.delete(&secrets::account_key(s.account));
-    std::fs::remove_file(saved_path(&place.data_dir)).context("forgetting the account")
+    fs::remove_file(saved_path(&place.data_dir)).context("forgetting the account")
 }
 
 /// The account this data folder is signed in to: server and address (no network, no keys).
@@ -551,7 +555,7 @@ pub async fn sign_in_code(base: &str, email: &str, code: &str, place: &Place, la
 /// Run one ceremony on a blocking thread (the dialog waits for the person).
 async fn ask(p: &Arc<dyn PasskeyProvider>, req: PasskeyRequest, create: bool) -> Result<PasskeyAnswer> {
     let p = p.clone();
-    let r = tokio::task::spawn_blocking(move || if create { p.create(&req) } else { p.get(&req) }).await.context("passkey task")?;
+    let r = rt::spawn_blocking(move || if create { p.create(&req) } else { p.get(&req) }).await.context("passkey task")?;
     r.map_err(|e| AccountError::from(e).into())
 }
 
@@ -572,6 +576,7 @@ pub async fn sign_in_with_passkey(base: &str, provider: &Arc<dyn PasskeyProvider
     after_passkey(base, s, a.prf, device, place).await
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Sign in with a passkey in the server's page.
 pub async fn sign_in_in_browser(base: &str, browser: &Browser<'_>, place: &Place, label: &str) -> Result<SignIn> {
     let mut device = place.device()?;
@@ -894,6 +899,7 @@ impl Account {
         Ok((added.credential, opens))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     /// [`Account::add_passkey`] in the server's page.
     pub async fn add_passkey_in_browser(&self, browser: &Browser<'_>, label: &str) -> Result<(CredId, bool)> {
         let r = page::run(&self.t, &self.base, DesktopPurpose::Register { label: label.to_string() }, browser, &mut self.device.clone(), None, "").await?;
@@ -1029,9 +1035,16 @@ impl Account {
     }
 
     pub(crate) async fn join_telling(&self, notebook: Uuid, unlock: Option<Unlock<'_>>, path: &Path, opts: StoreOptions, got: Option<Arc<dyn Fn(u64) + Send + Sync>>) -> Result<Arc<Mutex<Store>>> {
+        let p = path.to_path_buf();
+        self.join_in(notebook, unlock, move || Store::create(&p, opts), got).await
+    }
+
+    /// [`Account::join`] in the empty notebook `make` creates (in a browser it has to be an encrypted one). `got`: told
+    /// the bytes received since the last call.
+    pub async fn join_in(&self, notebook: Uuid, unlock: Option<Unlock<'_>>, make: impl FnOnce() -> Result<Store> + Send + 'static, got: Option<Arc<dyn Fn(u64) + Send + Sync>>) -> Result<Arc<Mutex<Store>>> {
         let access = self.access(notebook, unlock).await?;
         let kind = access.kind;
-        let store = crate::bootstrap::join(&self.t, &self.device, &self.engine_config(), notebook, access, path, opts, got).await?;
+        let store = crate::bootstrap::join(&self.t, &self.device, &self.engine_config(), notebook, access, make, got).await?;
         remember_kind(&store, kind).await?;
         Ok(store)
     }
@@ -1069,7 +1082,14 @@ impl Account {
                 a
             }
         };
-        engine.attach_boxed(ticket, NotebookSync { notebook: id, access, store }, notebook_dir).await?;
+        let ns = NotebookSync { notebook: id, access, store };
+        #[cfg(not(target_arch = "wasm32"))]
+        engine.attach_boxed(ticket, ns, notebook_dir).await?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = notebook_dir; // there is no mailbox in a browser
+            engine.attach_as(ticket, ns).await?;
+        }
         Ok(id)
     }
 
@@ -1152,7 +1172,7 @@ impl Account {
                 }
                 Err(e) if http_status(&e) == Some(409) && attempt < 4 => {
                     folio_log::debug("sync: roster moved on while rotating; retrying", &[("attempt", (attempt as i64).into())]);
-                    tokio::time::sleep(std::time::Duration::from_millis(50 << attempt)).await;
+                    rt::sleep(std::time::Duration::from_millis(50 << attempt)).await;
                 }
                 Err(e) => return Err(e),
             }
@@ -1179,7 +1199,7 @@ impl Account {
                     folio_log::info("sync: notebook handed over", &[("notebook", folio_log::text(notebook.to_string())), ("to", folio_log::text(to.to_string()))]);
                     return Ok(());
                 }
-                Err(e) if http_status(&e) == Some(409) && attempt < 4 => tokio::time::sleep(std::time::Duration::from_millis(50 << attempt)).await,
+                Err(e) if http_status(&e) == Some(409) && attempt < 4 => rt::sleep(std::time::Duration::from_millis(50 << attempt)).await,
                 Err(e) if http_status(&e) == Some(422) => return Err(AccountError::CannotTakeNotebook.into()),
                 Err(e) => return Err(needs_password(e)),
             }
@@ -1263,7 +1283,7 @@ impl Keeper {
 }
 
 fn read_saved(data_dir: &Path) -> Result<Option<Saved>> {
-    match std::fs::read(saved_path(data_dir)) {
+    match fs::read(saved_path(data_dir)) {
         Ok(b) => Ok(serde_json::from_slice::<Saved>(&b).ok().filter(|s| (1..=2).contains(&s.format) && unhex(&s.identity_ed25519).is_some())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),

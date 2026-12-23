@@ -542,6 +542,15 @@ pub fn init(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// In a browser there is no file: each line goes to `f` (the console).
+#[cfg(target_arch = "wasm32")]
+pub fn init_console(f: fn(&str)) {
+    let _ = CONSOLE.set(f);
+}
+
+#[cfg(target_arch = "wasm32")]
+static CONSOLE: OnceLock<fn(&str)> = OnceLock::new();
+
 /// The folder being written to, if [`init`] was called.
 pub fn dir() -> Option<PathBuf> {
     log_file().lock().ok().and_then(|l| l.as_ref().map(|f| f.dir.clone()))
@@ -606,6 +615,10 @@ pub fn log(level: Level, event: &'static str, fields: &[(&'static str, Value)]) 
         return;
     }
     let body = format_line(level, event, fields);
+    #[cfg(target_arch = "wasm32")]
+    if let Some(f) = CONSOLE.get() {
+        f(&body);
+    }
     if let Ok(mut l) = log_file().try_lock().or_else(|_| log_file().lock()) {
         if let Some(f) = l.as_mut() {
             f.write_entry(now_ms(), &body);

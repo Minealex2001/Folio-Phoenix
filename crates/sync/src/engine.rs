@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::seal::{self, Counters};
@@ -62,9 +62,11 @@ use folio_cloud_proto::{Kind, NotebookKeys, Uuid};
 use folio_store::{ImportAuth, RosterEntry, Store};
 use sha2::Digest as _;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use web_time::Instant;
 
 use crate::account::AccountError;
 use crate::device::Device;
+use crate::rt;
 use crate::transport::{Channels, Rejected, Transport, Unreachable, http_status};
 
 pub(crate) const KV_NOTEBOOK: &str = "local.sync.notebook";
@@ -512,7 +514,7 @@ impl Engine {
             listed: false,
             posts: HashMap::new(),
         };
-        tokio::spawn(core.run(rx));
+        rt::spawn(core.run(rx));
         Engine { cmd, urgent, tickets: AtomicU64::new(0), status, events, device: device2, cfg: cfg2 }
     }
 
@@ -606,7 +608,7 @@ impl Engine {
         let (reply, rx) = oneshot::channel();
         self.send(Cmd::Post { notebook, counter, batch, reply })?;
         let lost = || Unreachable("the connection was lost before the server answered".into());
-        tokio::time::timeout(POST_WAIT, rx).await.map_err(|_| lost())?.map_err(|_| lost())?
+        rt::timeout(POST_WAIT, rx).await.map_err(|_| lost())?.map_err(|_| lost())?
     }
 
     /// Where this engine's [`SyncEvent`]s go.
@@ -780,7 +782,7 @@ impl<T: Transport> Ctx<'_, T> {
 /// Run `f` on the store, on a blocking thread. Never dropped before it ends inside the engine.
 pub(crate) async fn blocking<R: Send + 'static>(store: &Arc<Mutex<Store>>, f: impl FnOnce(&mut Store) -> Result<R> + Send + 'static) -> Result<R> {
     let s = store.clone();
-    tokio::task::spawn_blocking(move || {
+    rt::spawn_blocking(move || {
         let mut g = s.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut g)
     })
@@ -794,7 +796,7 @@ async fn keep(store: &Arc<Mutex<Store>>, key: &'static str, value: Vec<u8>) -> R
 }
 
 async fn seal_blocking(kind: Kind, keys: Arc<NotebookKeys>, device: Arc<Device>, counter: u64, aux: Vec<u8>, plain: Vec<u8>) -> Result<Vec<u8>> {
-    tokio::task::spawn_blocking(move || seal::seal(kind, &keys, device.signer(), counter, &aux, &plain).map_err(|e| anyhow!("sealing: {e}")))
+    rt::spawn_blocking(move || seal::seal(kind, &keys, device.signer(), counter, &aux, &plain).map_err(|e| anyhow!("sealing: {e}")))
         .await
         .context("seal task")?
 }
@@ -2308,7 +2310,7 @@ impl<T: Transport> Core<T> {
             }
             let wait = jitter(backoff);
             backoff = (backoff * 2).min(self.cfg.backoff_max);
-            let sleep = tokio::time::sleep(wait);
+            let sleep = rt::sleep(wait);
             tokio::pin!(sleep);
             loop {
                 tokio::select! {
@@ -2493,7 +2495,7 @@ impl<T: Transport> Core<T> {
         };
         let hello = ClientMsg::Hello { minor: wire::PROTO_MINOR, device: self.device.id(), session: self.cfg.session.clone(), subs: subs.iter().map(|(_, s)| s.clone()).collect() };
         tx.try_send(hello).map_err(|_| Closed)?;
-        let late = tokio::time::sleep(Duration::from_secs(15));
+        let late = rt::sleep(Duration::from_secs(15));
         tokio::pin!(late);
         let welcome = loop {
             tokio::select! {
@@ -2537,8 +2539,8 @@ impl<T: Transport> Core<T> {
         }
         folio_log::info("sync: connected", &[("notebooks", self.nbs.len().into())]);
         self.publish();
-        let mut tick = tokio::time::interval(self.cfg.tick);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut tick = rt::interval(self.cfg.tick);
+        tick.set_missed_tick_behavior(rt::MissedTickBehavior::Delay);
         // A message whose handling was interrupted: handled again after the commands.
         let mut held: Option<ServerMsg> = None;
         loop {
@@ -2872,7 +2874,10 @@ mod tests {
         let (ta, tb) = (hub.transport(acc_a), hub.transport(acc_b));
         crate::bootstrap::publish(&ta, &da, &cfg(acc_a), NotebookSync { notebook: nb, access: xa.clone(), store: sa.clone() }, create).await.unwrap();
         ta.put_roster(nb, add_b).await.unwrap();
-        let sb = crate::bootstrap::join(&tb, &db, &cfg(acc_b), nb, xb.clone(), &dir.path().join("b.db"), opts(&db), None).await.unwrap();
+        let sb = crate::bootstrap::join(&tb, &db, &cfg(acc_b), nb, xb.clone(), {
+            let (p, o) = (dir.path().join("b.db"), opts(&db));
+            move || Store::create(p, o)
+        }, None).await.unwrap();
         assert_eq!(sb.lock().unwrap().page_tree().unwrap().len(), 1);
 
         let ea = Engine::start(ta, da.clone(), cfg(acc_a));

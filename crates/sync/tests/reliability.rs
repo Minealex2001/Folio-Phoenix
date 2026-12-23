@@ -246,7 +246,10 @@ impl World {
 
     async fn join(&self, d: &Dev, nb: Uuid) -> Arc<Mutex<Store>> {
         let path = self.dir.path().join(format!("{}-{nb}.db", d.name));
-        folio_sync::bootstrap::join(&d.t, &d.device, &d.cfg, nb, self.access(), &path, World::opts(d), None).await.unwrap()
+        folio_sync::bootstrap::join(&d.t, &d.device, &d.cfg, nb, self.access(), {
+            let (p, o) = (path.clone(), World::opts(d));
+            move || Store::create(p, o)
+        }, None).await.unwrap()
     }
 
     fn start(&self, d: &Dev) -> Engine {

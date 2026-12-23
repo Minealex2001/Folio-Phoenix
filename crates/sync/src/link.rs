@@ -6,7 +6,7 @@
 //! shows a code ([`Account::show_link_code`] → [`LinkHost`]) and the person types it on the new one.
 //! The server only carries messages; the key goes wrapped for a device that proved it has the code.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use folio_cloud_proto::Uuid;
@@ -14,6 +14,7 @@ use folio_cloud_proto::account::AccountKey;
 use folio_cloud_proto::api::{LinkAnswer, LinkClaim, LinkClaimed, LinkEnd, LinkGrant, LinkList, LinkOffer, LinkPhase, LinkRequest, LinkStarted, LinkView};
 use folio_cloud_proto::link::{GuestRun, HostRun, LinkCode, LinkContext, MAX_TRIES, Party};
 use zeroize::Zeroizing;
+use web_time::Instant;
 
 use crate::account::{Account, AccountError, SignedIn};
 use crate::transport::{WsTransport, http_status, rejected_locked};

@@ -363,6 +363,31 @@ jobs:
       - run: tools/ci/cloud-image.sh folio-cloud
       - run: tools/ci/cloud-own.sh folio-cloud
 
+  # What the web version stands on (crates/web-check), in Chromium.
+  web:
+    needs: scope
+    if: needs.scope.outputs.linux == 'true' && (needs.scope.outputs.all == 'true' || contains(needs.scope.outputs.cargo_args, 'folio-web-check'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
+      - name: wasm-bindgen (the version in Cargo.lock) and Chromium
+        run: |
+          v=$(cargo metadata --locked --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')
+          cargo install wasm-bindgen-cli --version "$v" --locked --root "$RUNNER_TEMP/wb"
+          mkdir "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y > /dev/null
+          npm install playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: tools/ci/web-check.sh
+        env:
+          WASM_BINDGEN: ${{ runner.temp }}/wb/bin/wasm-bindgen
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+
   worker-macos:
     needs: scope
     if: github.event_name == 'workflow_dispatch' && inputs.worker && needs.scope.outputs.macos == 'true'

@@ -17,8 +17,16 @@ folio-log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+web-time.workspace = true
+# What a browser has of it: channels and `select!`.
+tokio = { version = "1", features = ["macros", "sync"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+sha2 = "0.11"
+getrandom = "0.4"
+zeroize = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"] }
 # The WebSocket client (plain ws:// to the dev server; TLS is C3d). MIT.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "__rustls-tls"] }
 # HTTP calls, blocking on a helper thread: the same ureq the rest of Folio uses.
@@ -27,9 +35,16 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 # with its own authority works too. MIT or Apache-2.0. https://docs.rs/rustls-platform-verifier
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 rustls-platform-verifier = "0.7"
-sha2 = "0.11"
-getrandom = "0.4"
-zeroize = "1"
+
+# In a browser, its own network and clock. MIT OR Apache-2.0.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "AbortController", "AbortSignal", "BinaryType", "Headers", "MessageEvent", "ReadableStream", "ReadableStreamDefaultReader",
+    "Request", "RequestCache", "RequestCredentials", "RequestInit", "RequestRedirect", "Response", "WebSocket",
+] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows' passkey dialog (webauthn.dll, loaded when needed): the types and constants of webauthn.h. The same

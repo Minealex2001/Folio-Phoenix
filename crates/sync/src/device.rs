@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::seal::{DeviceSigner, SigningKeyPair};
 use folio_cloud_proto::Uuid;
+use folio_store::fs;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -73,7 +74,7 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
 
 impl DeviceKeyStore for FileKeyStore {
     fn load(&self) -> Result<Option<DeviceRecord>> {
-        let text = match std::fs::read_to_string(&self.path) {
+        let text = match fs::read_to_string(&self.path) {
             Ok(t) => Zeroizing::new(t),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e).with_context(|| format!("reading {}", self.path.display())),
@@ -93,7 +94,7 @@ impl DeviceKeyStore for FileKeyStore {
 
 impl FileKeyStore {
     fn read_any(&self) -> Result<Option<FileFormat>> {
-        let text = match std::fs::read_to_string(&self.path) {
+        let text = match fs::read_to_string(&self.path) {
             Ok(t) => Zeroizing::new(t),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e).with_context(|| format!("reading {}", self.path.display())),
@@ -103,12 +104,12 @@ impl FileKeyStore {
 
     fn write(&self, f: &FileFormat) -> Result<()> {
         let dir = self.path.parent().context("device file has no folder")?;
-        std::fs::create_dir_all(dir)?;
+        fs::create_dir_all(dir)?;
         let body = Zeroizing::new(serde_json::to_string(f)?);
         let tmp = dir.join(format!(".device-{}.tmp", Uuid::new_v4().simple()));
         {
             use std::io::Write as _;
-            let mut o = std::fs::OpenOptions::new();
+            let mut o = fs::OpenOptions::new();
             o.write(true).create_new(true);
             #[cfg(unix)]
             {
@@ -119,8 +120,8 @@ impl FileKeyStore {
             f.write_all(body.as_bytes())?;
             f.sync_all()?;
         }
-        if let Err(e) = std::fs::rename(&tmp, &self.path) {
-            let _ = std::fs::remove_file(&tmp);
+        if let Err(e) = fs::rename(&tmp, &self.path) {
+            let _ = fs::remove_file(&tmp);
             return Err(e).with_context(|| format!("writing {}", self.path.display()));
         }
         Ok(())
@@ -149,6 +150,10 @@ impl DeviceKeyStore for SecretKeyStore {
             bail!("device file format {} is not supported here", f.format);
         }
         let key = self.secrets.get(&crate::secrets::device_key(f.device)).map_err(|e| anyhow::anyhow!("keychain: {e}"))?;
+        // A browser keeps no keys when the tab closes: it is another device then.
+        if cfg!(target_arch = "wasm32") && key.is_none() {
+            return Ok(None);
+        }
         let Some(key) = key else { bail!("this device's key is missing from the keychain") };
         let seed: [u8; 32] = key.as_slice().try_into().context("the device key is malformed")?;
         *self.saved_key.lock().unwrap_or_else(|e| e.into_inner()) = Some(f.device);

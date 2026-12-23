@@ -14,18 +14,32 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::api::{CreateNotebook, DropVersions, MemberKeys, PutRoster, PutVersion, RosterBundle, SignedDevices, SignedPurge, UsedBlobs, UsedReply, Versions};
 use folio_cloud_proto::wire::{self, ApiError, BatchPage, ClientMsg, Limits, Reject, ServerMsg, StoredBatch, WireError};
-use futures_util::{SinkExt as _, StreamExt as _};
+use futures_util::{Sink, SinkExt as _, Stream, StreamExt as _};
 use tokio::sync::mpsc;
+use web_time::{Instant, SystemTime};
 
 use crate::account::AccountError;
+use crate::rt;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod computer;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(not(target_arch = "wasm32"))]
+use computer::Net;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use computer::probe;
+#[cfg(target_arch = "wasm32")]
+use web::Net;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::probe;
 
 /// The two directions of one connection.
 pub struct Channels {
@@ -99,22 +113,20 @@ pub trait Transport: Send + Sync + 'static {
 
 // ------------------------------------------------------------------ real
 
-/// The server over WebSocket and HTTP. `base`: `https://host`, `https://host#fingerprint` ([`crate::pinned`]), or
-/// `http://127.0.0.1:port`.
+/// The server over WebSocket and HTTP. `base`: `https://host`, `https://host#fingerprint` (only on a computer:
+/// `pinned.rs`), or `http://127.0.0.1:port`.
 #[derive(Clone)]
 pub struct WsTransport {
-    /// Without the fingerprint.
-    base: String,
-    print: Option<String>,
+    net: Net,
     session: String,
-    /// Shared by every clone. Each new WebSocket starts it afresh ([`Transport::connect`]).
-    agent: Arc<Mutex<ureq::Agent>>,
-    stall: Duration,
     silence: Duration,
 }
 
 /// Biggest HTTP body read (a snapshot): what the server allows plus room.
 const MAX_HTTP_BODY: u64 = 600 * 1024 * 1024;
+
+/// How long a server has to say who it is.
+const PROBE: Duration = Duration::from_secs(6);
 
 /// An HTTP transfer in which no byte moves for this long fails. It is per read and per write on the
 /// socket (ureq's `timeout_per_read` / `timeout_per_write`), not for the whole body. After a big upload the
@@ -124,50 +136,91 @@ pub const HTTP_STALL: Duration = Duration::from_secs(60);
 /// The server sends a ping every 30 s; three missed in a row and the connection is taken for dead.
 pub const WS_SILENCE: Duration = Duration::from_secs(90);
 
-/// Tells the blocking half of a call that nobody waits for it any more.
-struct Abandon(Arc<AtomicBool>);
-
-impl Drop for Abandon {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-}
-
-/// A request body that ends with an error once the call is abandoned.
-struct Upload {
-    bytes: std::io::Cursor<Vec<u8>>,
-    abandoned: Arc<AtomicBool>,
-}
-
-impl std::io::Read for Upload {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.abandoned.load(Ordering::Relaxed) {
-            return Err(std::io::Error::other("the call was given up"));
-        }
-        self.bytes.read(buf)
-    }
-}
-
 /// How long since `last`, on the clock that says more. The monotonic clock stops while the computer sleeps on
 /// Linux and macOS; the wall clock does not, and a connection is as dead after a night asleep.
 fn silent_for(last: (Instant, SystemTime)) -> Duration {
     last.0.elapsed().max(last.1.elapsed().unwrap_or_default())
 }
 
-pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    static P: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
-    P.get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider())).clone()
+/// Told the bytes received since the last call.
+type Got = Arc<dyn Fn(u64) + Send + Sync>;
+
+/// One HTTP call. Its future dropped, it is given up.
+struct Call<'a> {
+    method: &'static str,
+    path: &'a str,
+    /// Its type and itself.
+    body: Option<(&'static str, Vec<u8>)>,
+    token: Option<String>,
+    got: Option<Got>,
 }
 
-/// TLS for the WebSocket (made once: on Linux it reads every certificate of the system).
-fn tls() -> Result<Arc<rustls::ClientConfig>> {
-    use rustls_platform_verifier::BuilderVerifierExt as _;
-    static C: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
-    if let Some(c) = C.get() {
-        return Ok(c.clone());
+/// What arrives over a WebSocket.
+enum Frame {
+    Data(Vec<u8>),
+    /// Its own pings and pongs.
+    Alive,
+    End,
+}
+
+/// Carry the messages of one connection, both ways, until it ends.
+async fn pump(socket: (impl Sink<Vec<u8>> + Unpin, impl Stream<Item = Frame> + Unpin), mut from_engine: mpsc::Receiver<ClientMsg>, to_engine: mpsc::Sender<ServerMsg>, silence: Duration) {
+    let (mut sink, mut stream) = socket;
+    // Both ways at once, so a send that no longer goes anywhere does not hide the silence.
+    let up = async {
+        while let Some(m) = from_engine.recv().await {
+            if sink.send(wire::encode(&m)).await.is_err() {
+                break;
+            }
+        }
+    };
+    let down = async {
+        let mut last = (Instant::now(), SystemTime::now());
+        let mut check = rt::interval((silence / 6).clamp(Duration::from_millis(10), Duration::from_secs(5)));
+        check.set_missed_tick_behavior(rt::MissedTickBehavior::Delay);
+        loop {
+            let f = tokio::select! {
+                // First what arrived: after a sleep it may have been waiting here.
+                biased;
+                f = stream.next() => f,
+                _ = check.tick() => {
+                    if silent_for(last) >= silence {
+                        folio_log::info("sync: nothing from the server for too long; connection dropped", &[("limit_ms", (silence.as_millis() as i64).into())]);
+                        break;
+                    }
+                    continue;
+                }
+            };
+            // Whatever it is: the server's pings, and the WebSocket's own.
+            match f {
+                Some(Frame::Data(b)) => match wire::decode::<ServerMsg>(&b) {
+                    Ok(m) => {
+                        if to_engine.send(m).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        folio_log::warn("sync: server frame refused", &[("error", folio_log::text(e.to_string()))]);
+                        if let WireError::UnsupportedMajor { got, .. } = e {
+                            let code = wire::ErrorCode::UnsupportedVersion { supported_major: got };
+                            let _ = to_engine.send(ServerMsg::Error { code, message: e.to_string() }).await;
+                        }
+                        break;
+                    }
+                },
+                Some(Frame::End) | None => break,
+                Some(Frame::Alive) => {}
+            }
+            // After handing it over: a busy engine is not a silent server.
+            last = (Instant::now(), SystemTime::now());
+        }
+    };
+    tokio::select! {
+        _ = up => {}
+        _ = down => {}
     }
-    let c = rustls::ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions()?.with_platform_verifier()?.with_no_client_auth();
-    Ok(C.get_or_init(|| Arc::new(c)).clone())
+    drop(to_engine);
+    let _ = rt::timeout(Duration::from_secs(2), sink.close()).await;
 }
 
 impl WsTransport {
@@ -177,27 +230,7 @@ impl WsTransport {
 
     /// [`WsTransport::new`] with other values for [`HTTP_STALL`] and [`WS_SILENCE`] (tests).
     pub fn with_limits(base: &str, session: &str, stall: Duration, silence: Duration) -> WsTransport {
-        let (base, print) = crate::pinned::split(base);
-        let agent = Arc::new(Mutex::new(Self::new_agent(base, print.as_deref(), stall)));
-        WsTransport { base: base.to_string(), print, session: session.to_string(), agent, stall, silence }
-    }
-
-    fn new_agent(base: &str, print: Option<&str>, stall: Duration) -> ureq::Agent {
-        use ureq::tls::{RootCerts, TlsConfig};
-        let config = ureq::Agent::config_builder()
-            .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).unversioned_rustls_crypto_provider(provider()).build())
-            // Nothing sends it elsewhere, and never without TLS once with it.
-            .https_only(base.starts_with("https://"))
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .proxy(None)
-            .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")))
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_recv_response(Some(Duration::from_secs(120)))
-            .timeout_per_read(Some(stall))
-            .timeout_per_write(Some(stall))
-            .build();
-        crate::pinned::agent(config, print, provider())
+        WsTransport { net: Net::new(base, stall), session: session.to_string(), silence }
     }
 
     /// Whether the server still knows this session (`false`: log in again; a dev server started
@@ -229,74 +262,8 @@ impl WsTransport {
         self.call_with(method, path, body, auth, None).await
     }
 
-    async fn call_with(&self, method: &'static str, path: &str, body: Option<(&'static str, Vec<u8>)>, auth: bool, got: Option<Arc<dyn Fn(u64) + Send + Sync>>) -> Result<(u16, Vec<u8>)> {
-        let url = format!("{}{}", self.base, path);
-        let agent = self.agent.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let slow_answer = self.stall * 2;
-        let lang = folio_i18n::lang().code();
-        let token = auth.then(|| format!("Bearer {}", self.session));
-        let abandoned = Arc::new(AtomicBool::new(false));
-        let _guard = Abandon(abandoned.clone());
-        tokio::task::spawn_blocking(move || -> Result<(u16, Vec<u8>)> {
-            let path_only = url.rsplit_once("//").map_or(url.as_str(), |x| x.1).to_string();
-            let unreachable = |e: ureq::Error| Unreachable(format!("{method} {path_only}: {e}"));
-            let resp = match (method, body) {
-                ("GET", _) => {
-                    let mut r = agent.get(&url).header("Accept-Language", lang);
-                    if let Some(t) = &token {
-                        r = r.header("Authorization", t);
-                    }
-                    r.call()
-                }
-                ("DELETE", _) => {
-                    let mut r = agent.delete(&url).header("Accept-Language", lang);
-                    if let Some(t) = &token {
-                        r = r.header("Authorization", t);
-                    }
-                    r.call()
-                }
-                (m, b) => {
-                    let mut r = if m == "PUT" { agent.put(&url) } else { agent.post(&url) }.header("Accept-Language", lang);
-                    if let Some(t) = &token {
-                        r = r.header("Authorization", t);
-                    }
-                    let (ct, bytes) = b.unwrap_or(("application/octet-stream", Vec::new()));
-                    let len = bytes.len();
-                    if len > 1024 * 1024 {
-                        r = r.config().timeout_per_read(Some(slow_answer)).build();
-                    }
-                    let up = Upload { bytes: std::io::Cursor::new(bytes), abandoned: abandoned.clone() };
-                    r.header("Content-Type", ct).header("Content-Length", len.to_string()).send(ureq::SendBody::from_owned_reader(up))
-                }
-            }
-            .map_err(unreachable)?;
-            let status = resp.status().as_u16();
-            let got = got.filter(|_| status == 200);
-            let mut r = resp.into_body().into_with_config().limit(MAX_HTTP_BODY).reader();
-            let (mut bytes, mut buf) = (Vec::new(), vec![0u8; 64 * 1024]);
-            loop {
-                if abandoned.load(Ordering::Relaxed) {
-                    bail!("the call was given up");
-                }
-                let n = match std::io::Read::read(&mut r, &mut buf) {
-                    Ok(n) => n,
-                    Err(e) => match ureq::Error::from(e) {
-                        e @ ureq::Error::BodyExceedsLimit(_) => return Err(e.into()),
-                        // Cut or stalled half way: the line, not the server.
-                        e => return Err(unreachable(e).into()),
-                    },
-                };
-                if n == 0 {
-                    return Ok((status, bytes));
-                }
-                bytes.extend_from_slice(&buf[..n]);
-                if let Some(got) = &got {
-                    got(n as u64);
-                }
-            }
-        })
-        .await
-        .context("HTTP task")?
+    async fn call_with(&self, method: &'static str, path: &str, body: Option<(&'static str, Vec<u8>)>, auth: bool, got: Option<Got>) -> Result<(u16, Vec<u8>)> {
+        self.net.call(Call { method, path, body, token: auth.then(|| format!("Bearer {}", self.session)), got }).await
     }
 
     /// Turn a non-200 answer into an error, typed when the server sent a refusal.
@@ -373,82 +340,10 @@ fn error_text(status: u16, bytes: &[u8]) -> String {
 
 impl Transport for WsTransport {
     async fn connect(&self) -> Result<Channels> {
-        // The connections kept for HTTP may be as dead as the one being replaced (after a sleep, or
-        // another network): using one would wait for the stall limit before finding out.
-        *self.agent.lock().unwrap_or_else(|e| e.into_inner()) = Self::new_agent(&self.base, self.print.as_deref(), self.stall);
-        let url = format!("{}/ws", self.base.replacen("http://", "ws://", 1).replacen("https://", "wss://", 1));
-        let connector = match &self.print {
-            _ if !self.base.starts_with("https://") => tokio_tungstenite::Connector::Plain,
-            None => tokio_tungstenite::Connector::Rustls(tls()?),
-            Some(p) => tokio_tungstenite::Connector::Rustls(crate::pinned::tls(p, provider())?),
-        };
-        let mut cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
-        cfg.max_message_size = Some(MAX_HTTP_BODY as usize);
-        let (ws, _) = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async_tls_with_config(url, Some(cfg), true, Some(connector)))
-            .await
-            .context("connecting timed out")??;
-        let (mut sink, mut stream) = ws.split();
-        let (to_server, mut from_engine) = mpsc::channel::<ClientMsg>(256);
-        let (to_engine, from_server) = mpsc::channel::<ServerMsg>(1024);
-        let silence = self.silence;
-        tokio::spawn(async move {
-            use tokio_tungstenite::tungstenite::Message;
-            // Both ways at once, so a send that no longer goes anywhere does not hide the silence.
-            let up = async {
-                while let Some(m) = from_engine.recv().await {
-                    if sink.send(Message::Binary(wire::encode(&m).into())).await.is_err() {
-                        break;
-                    }
-                }
-            };
-            let down = async {
-                let mut last = (Instant::now(), SystemTime::now());
-                let mut check = tokio::time::interval((silence / 6).clamp(Duration::from_millis(10), Duration::from_secs(5)));
-                check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                loop {
-                    let f = tokio::select! {
-                        // First what arrived: after a sleep it may have been waiting here.
-                        biased;
-                        f = stream.next() => f,
-                        _ = check.tick() => {
-                            if silent_for(last) >= silence {
-                                folio_log::info("sync: nothing from the server for too long; connection dropped", &[("limit_ms", (silence.as_millis() as i64).into())]);
-                                break;
-                            }
-                            continue;
-                        }
-                    };
-                    // Whatever it is: the server's pings, and the WebSocket's own.
-                    match f {
-                        Some(Ok(Message::Binary(b))) => match wire::decode::<ServerMsg>(&b) {
-                            Ok(m) => {
-                                if to_engine.send(m).await.is_err() {
-                                    break;
-                                }
-                            }
-                            Err(e) => {
-                                folio_log::warn("sync: server frame refused", &[("error", folio_log::text(e.to_string()))]);
-                                if let WireError::UnsupportedMajor { got, .. } = e {
-                                    let code = wire::ErrorCode::UnsupportedVersion { supported_major: got };
-                                    let _ = to_engine.send(ServerMsg::Error { code, message: e.to_string() }).await;
-                                }
-                                break;
-                            }
-                        },
-                        Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                        Some(Ok(_)) => {}
-                    }
-                    // After handing it over: a busy engine is not a silent server.
-                    last = (Instant::now(), SystemTime::now());
-                }
-            };
-            tokio::select! {
-                _ = up => {}
-                _ = down => {}
-            }
-            drop(to_engine);
-            let _ = tokio::time::timeout(Duration::from_secs(2), sink.close()).await;
-        });
+        let socket = rt::timeout(Duration::from_secs(10), self.net.socket()).await.context("connecting timed out")??;
+        let (to_server, from_engine) = mpsc::channel(256);
+        let (to_engine, from_server) = mpsc::channel(1024);
+        rt::spawn(pump(socket, from_engine, to_engine, self.silence));
         Ok(Channels { tx: to_server, rx: from_server })
     }
 
@@ -623,7 +518,7 @@ impl Transport for MemoryTransport {
         };
         let hub = self.hub.clone();
         let account = self.account;
-        tokio::spawn(async move {
+        rt::spawn(async move {
             while let Some(m) = from_engine.recv().await {
                 let out: Vec<(u64, ServerMsg)> = {
                     let mut s = hub.inner.lock().unwrap();

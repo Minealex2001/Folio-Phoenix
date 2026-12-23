@@ -1301,6 +1301,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 **C5, web**
 - Prueba de concepto hecha (2026-12-23, `docs/INFORME_WEB.md`): la interfaz y el almacén de Folio funcionan en el navegador. Partida
   en C5a (almacén) y C5b (sincronización), sin nada visible, y C5c (entrar, páginas y editor) y C5d (el resto).
+- **C5a y C5b hechas (2026-12-23), sin nada visible:** un navegador es un dispositivo más, con el mismo almacén y el mismo motor. Probado en
+  Chromium contra el servidor de verdad (`tools/ci/web-check.sh`). Detalle y límites en `docs/INFORME_WEB.md`, «Hecho después».
 - Modo «ordenador ajeno», integridad de los ficheros y versión firmada (8.2).
 
 **C6, móvil**

@@ -32,6 +32,7 @@ use sha2::Digest as _;
 
 use crate::account::Account;
 use crate::engine::{Ctx, Engine, KV_BLOB_UP, KV_BUNDLE, KV_ENVELOPES, Nb, NotebookSync, Ticket, blocking};
+use crate::rt;
 use crate::transport::{Channels, Rejected, Transport};
 
 /// The mailbox's folder, next to the notebook's file.
@@ -218,7 +219,7 @@ fn remove(dir: &Path) -> std::io::Result<()> {
 
 /// Run on a blocking thread, with the files to itself.
 async fn with_files<R: Send + 'static>(f: impl FnOnce() -> Result<R> + Send + 'static) -> Result<R> {
-    tokio::task::spawn_blocking(move || {
+    rt::spawn_blocking(move || {
         let _one = files();
         f()
     })

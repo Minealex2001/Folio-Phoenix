@@ -18,11 +18,14 @@
 //!   device from the server ([`bootstrap::join`]).
 //! - [`dev`]: the sign-in code read from a `--dev` server (development and tests).
 //!
-//! **Portability boundary.** The protocol and the crypto are in `folio-cloud-proto` (no tokio, no
-//! files). This crate is the desktop side: tokio, sockets, SQLite through `folio-store`. A web or
-//! mobile client reuses `folio-cloud-proto` and writes its own equivalent of this crate.
+//! **In a browser** the same crate runs in a worker, over `folio_store::web`: `rt.rs` has its clock and tasks and
+//! `transport/web.rs` its network. What needs a computer is not there: the sealed mailbox, the passkey page and
+//! the system's dialogs. Secrets are in memory only.
 //!
 //! **Keys.** Formats and labels are in docs/FOLIO_CLOUD_CRIPTO.md.
+
+// Some of it only the mailbox uses.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 pub mod account;
 pub mod bootstrap;
@@ -30,11 +33,14 @@ pub mod dev;
 pub mod device;
 pub mod engine;
 pub mod link;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mailbox;
 pub mod manage;
 pub mod passkey;
+#[cfg(not(target_arch = "wasm32"))]
 mod pinned;
 mod removals;
+mod rt;
 pub mod secrets;
 pub mod space;
 pub mod transport;
@@ -45,6 +51,7 @@ pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookS
 pub use link::{LinkGuest, LinkHost};
 pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
 pub use space::CloudBackup;
+#[cfg(not(target_arch = "wasm32"))]
 pub use passkey::page::Browser;
 pub use passkey::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};
 pub use transport::{HttpError, MemoryHub, MemoryTransport, Rejected, Transport, Unreachable, WsTransport, http_status};

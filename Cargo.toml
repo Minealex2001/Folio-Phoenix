@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/log", "crates/i18n", "crates/app", "crates/store", "crates/ui", "crates/meeting", "crates/interop", "crates/formula", "crates/update", "crates/secrets", "crates/llm", "crates/llm-worker", "crates/quill", "crates/mcp", "crates/web", "tools/licenses", "tools/folio-sign", "tools/folio-icons", "crates/setup", "crates/cloud-proto", "crates/cloud-server", "crates/sync"]
+members = ["crates/core", "crates/log", "crates/i18n", "crates/app", "crates/store", "crates/ui", "crates/meeting", "crates/interop", "crates/formula", "crates/update", "crates/secrets", "crates/llm", "crates/llm-worker", "crates/quill", "crates/mcp", "crates/web", "tools/licenses", "tools/folio-sign", "tools/folio-icons", "crates/setup", "crates/cloud-proto", "crates/cloud-server", "crates/sync", "crates/web-check"]
 # The meeting worker (Whisper, C++ toolchain) is built on its own: `./x.ps1 worker`.
 # tools/crdt-spike: Folio Cloud C0, compares CRDT libraries on its own (own lockfile and target).
 exclude = ["crates/meeting-worker", "crates/audio", "vendor/cosmic-text", "tools/crdt-spike"]
@@ -41,6 +41,12 @@ opt-level = 3
 
 [profile.release]
 lto = "thin"
+
+# The browser: small, because it is downloaded, and no thin LTO, which is what takes long.
+[profile.web]
+inherits = "release"
+lto = false
+strip = "debuginfo"
 
 # Colour emoji on Linux: see vendor/cosmic-text/FOLIO.md.
 [patch.crates-io]

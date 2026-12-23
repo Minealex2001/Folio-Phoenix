@@ -8,17 +8,17 @@
 //!   snapshot, then the batches after it, until it reaches the server's head. Then
 //!   `Engine::attach` keeps it in sync.
 
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::wire::WHOLE_NOTEBOOK;
 use folio_cloud_proto::api::CreateNotebook;
 use folio_cloud_proto::{Kind, Uuid, seal};
-use folio_store::{Store, StoreOptions};
+use folio_store::Store;
 
 use crate::device::Device;
 use crate::engine::{Ctx, EngineConfig, KV_NOTEBOOK, Nb, NotebookAccess, NotebookSync, blocking};
+use crate::rt;
 use crate::transport::Transport;
 
 /// Register `ns` on the server with `create` (its signed roster and envelopes) and upload its first
@@ -48,7 +48,7 @@ async fn first_upload<T: Transport>(ctx: &Ctx<'_, T>, ns: NotebookSync) -> Resul
     let keys = nb.current_keys().context("no notebook key after publishing")?;
     let dev = device.clone();
     let n = env.len();
-    let sealed = tokio::task::spawn_blocking(move || seal::seal(Kind::Snapshot, &keys, dev.signer(), 0, WHOLE_NOTEBOOK.as_bytes(), &env))
+    let sealed = rt::spawn_blocking(move || seal::seal(Kind::Snapshot, &keys, dev.signer(), 0, WHOLE_NOTEBOOK.as_bytes(), &env))
         .await?
         .map_err(|e| anyhow::anyhow!("sealing: {e}"))?;
     t.put_snapshot(nb.id, WHOLE_NOTEBOOK, sealed).await.context("uploading the first snapshot")?;
@@ -62,30 +62,27 @@ async fn first_upload<T: Transport>(ctx: &Ctx<'_, T>, ns: NotebookSync) -> Resul
     Ok(())
 }
 
-/// Build a fresh local notebook at `path` from the server. The store starts as the implicit owner
+/// Build a local notebook from the server in the empty one `make` creates. The store starts as the implicit owner
 /// `local` and the server's roster turns it into this account, with the role the roster gives it
 /// (kv `local.sync.member`: later handles opened with the default member act as the account).
 ///
-/// `opts.device` is used as given: `None` (the app) makes the file keep its own device id in kv
+/// Its `StoreOptions::device` is used as given: `None` (the app) makes the file keep its own device id in kv
 /// `local.device_id`, the one every later handle opened with `None` uses too, so all handles of the
 /// file write as one device (one CRDT peer). The store's device id is not the sync device's id:
 /// the server knows the sync device (it signs the batches), the store's id names the CRDT peer.
 ///
 /// `got`: told the bytes received since the last call.
-#[allow(clippy::too_many_arguments)]
 pub async fn join<T: Transport>(
     t: &T,
     device: &Arc<Device>,
     cfg: &EngineConfig,
     notebook: Uuid,
     access: NotebookAccess,
-    path: &Path,
-    opts: StoreOptions,
+    make: impl FnOnce() -> Result<Store> + Send + 'static,
     got: Option<Arc<dyn Fn(u64) + Send + Sync>>,
 ) -> Result<Arc<Mutex<Store>>> {
     let ctx = Ctx { t, device, account: cfg.account, cfg, events: None, got: got.clone(), server_minor: 0 };
-    let p = path.to_path_buf();
-    let store = tokio::task::spawn_blocking(move || Store::create(&p, opts)).await??;
+    let store = rt::spawn_blocking(make).await??;
     let store = Arc::new(Mutex::new(store));
     let mut nb = Nb::load(NotebookSync { notebook, access, store: store.clone() }, true).await?;
     nb.joining = true;

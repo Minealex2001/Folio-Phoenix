@@ -186,13 +186,18 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   principio, selladas con la clave de cuenta), historial de páginas entre equipos (`crates/store/src/history_share.rs`, migración 18; en
   `history_view.rs`, `id < 0` es una versión que solo está en la nube) y planes en el panel. Decidido por el dueño: **las copias se guardan en el propio
   servidor, nada de S3**; 7 últimas y 14 días sin poder borrarse (`crates/cloud-server/src/copies.rs`; ninguna ruta puede saltárselo); la beta las tiene.
-  C5 (web), prueba de concepto hecha (2026-12-23, `docs/INFORME_WEB.md`): `folio-ui` y `folio-store` funcionan en el navegador; solo preparación.
+  C5 (web, `docs/INFORME_WEB.md`): C5a y C5b hechas (2026-12-23), sin nada visible: `folio-store` y `folio-sync` funcionan en Chromium, en un worker
+  (`crates/web-check`, `tools/ci/web-check.sh`). En esos dos crates: ficheros con `folio_store::fs`, reloj con `web_time` y tareas con `crate::rt`,
+  nunca `std::fs`, `std::time::Instant` ni `tokio::spawn`; si no, la web deja de compilar o de funcionar.
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:
   los edita el dueño en su panel de administración.
   Imagen de Docker en `deploy/docker/`; guía del servidor propio en `docs/FOLIO_CLOUD_SERVIDOR.md`; la del público la tiene el dueño y no va en el repositorio (dueño, 2026-12-23).
-  El dueño lo pondrá en su NAS (UGREEN DXP2800 GT, x86-64): `tools/windows/cloud-image.ps1` hace la imagen en su PC y deja el `.tar` con su `compose.yml`.
+  El dueño lo pondrá en su NAS (UGREEN DXP2800 GT, x86-64): `tools/windows/cloud-image.ps1` hace la imagen en su PC y deja el `.tar` con su `compose.yml`. El panel, con
+  un nombre solo para la red de casa (`FOLIO_PANEL_DOMAIN`) o
+  `tools/windows/cloud-panel.ps1` (túnel SSH). Puertos propios (dueño, 2026-12-23: «que no sean comunes, como Minecraft»): 23650 Folio, 23651 panel,
+  23652 panel de pruebas, 23653/23654 Caddy; el router lleva a esos dos su 80 y su 443, que el certificado necesita.
   **Servidor propio «plug and play»** (dueño, 2026-12-23; antes que la web): un contenedor sin nada que rellenar, asistente en el navegador y Ajustes en el panel.
   Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`). Hecho (2026-12-23): `folio-cloud home` (`crates/cloud-server/src/home/`, contrato en
   `docs/FOLIO_CLOUD_PROPIO.md`, `deploy/propio/`), con contraseña y HTTPS con huella (`cloud-proto/src/pin.rs`, `sync/src/pinned.rs`). El público

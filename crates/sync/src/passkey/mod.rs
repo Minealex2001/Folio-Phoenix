@@ -13,6 +13,7 @@
 //! The PRF output never leaves this process in clear: it is taken out of the credential before that goes
 //! to the server.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod page;
 #[cfg(windows)]
 mod windows;
@@ -227,14 +228,14 @@ mod tests {
     #[test]
     fn only_this_server() {
         assert!(same_server("https://api.example.org", "https://API.example.org:443/auth/desktop?flow=1"));
-        assert!(same_server("http://127.0.0.1:8787", "http://localhost:8787/auth/desktop"));
+        assert!(same_server("http://127.0.0.1:23650", "http://localhost:23650/auth/desktop"));
         for (a, b) in [
             ("https://api.example.org", "http://api.example.org/"),
             ("https://api.example.org", "https://api.example.org.evil.test/"),
             ("https://api.example.org", "https://api.example.org@evil.test/"),
             ("https://api.example.org", "https://localhost/"),
-            ("http://127.0.0.1:8787", "http://localhost:8788/"),
-            ("http://127.0.0.1:8787", "file:///C:/x"),
+            ("http://127.0.0.1:23650", "http://localhost:23651/"),
+            ("http://127.0.0.1:23650", "file:///C:/x"),
         ] {
             assert!(!same_server(a, b), "{b}");
         }

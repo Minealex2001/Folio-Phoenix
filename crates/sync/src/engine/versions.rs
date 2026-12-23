@@ -1,7 +1,7 @@
 //! Pages' versions (C4): this device sends the ones it takes, keeps the list of everybody's, and fetches one when
 //! someone wants to see it. What each side of the store does is in `folio-store`, `history_share.rs`.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use folio_cloud_proto::api::{DropVersions, MAX_VERSIONS, PutVersion};

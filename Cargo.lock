@@ -3360,6 +3360,7 @@ dependencies = [
  "folio-store",
  "futures-util",
  "getrandom 0.4.4",
+ "js-sys",
  "rustls",
  "rustls-platform-verifier",
  "serde",
@@ -3369,6 +3370,10 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.28.0",
  "ureq 3.6.0",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "windows-sys 0.61.2",
  "zeroize",
 ]
@@ -3421,6 +3426,23 @@ dependencies = [
  "serde_json",
  "ureq 3.6.0",
  "url",
+]
+
+[[package]]
+name = "folio-web-check"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "console_error_panic_hook",
+ "folio-core",
+ "folio-log",
+ "folio-store",
+ "folio-sync",
+ "js-sys",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-time",
 ]
 
 [[package]]

@@ -1,0 +1,23 @@
+[package]
+name = "folio-web-check"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "What Folio's web version stands on, tried in a real browser (tools/ci/web-check.sh). Never shipped."
+
+[lib]
+crate-type = ["cdylib"]
+
+# On a computer there is nothing to build.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+folio-store = { path = "../store" }
+folio-log.workspace = true
+folio-sync = { path = "../sync" }
+folio-core.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+web-time.workspace = true
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1.7"

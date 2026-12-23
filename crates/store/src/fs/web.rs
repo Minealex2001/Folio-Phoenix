@@ -243,19 +243,29 @@ impl Seek for File {
     }
 }
 
-/// Only for writing over a file that exists.
+/// Only for writing: over a file that exists or, with `create_new`, one that does not.
 #[derive(Debug, Default)]
-pub struct OpenOptions;
+pub struct OpenOptions {
+    new: bool,
+}
 
 impl OpenOptions {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
     pub fn write(&mut self, _: bool) -> &mut Self {
         self
     }
+    pub fn create_new(&mut self, yes: bool) -> &mut Self {
+        self.new = yes;
+        self
+    }
     pub fn open(&self, p: impl AsRef<Path>) -> io::Result<File> {
-        File::open(p)
+        match self.new {
+            true if metadata(&p).is_ok() => Err(ErrorKind::AlreadyExists.into()),
+            true => File::create(p),
+            false => File::open(p),
+        }
     }
 }
 
@@ -296,6 +306,10 @@ pub fn read(p: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
     File::open(p)?.read_to_end(&mut out)?;
     Ok(out)
+}
+
+pub fn read_to_string(p: impl AsRef<Path>) -> io::Result<String> {
+    String::from_utf8(read(p)?).map_err(|_| ErrorKind::InvalidData.into())
 }
 
 pub fn write(p: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
@@ -503,6 +517,12 @@ mod tests {
             f.write_all(&[0; 70_000]).unwrap();
             want[..70_000].fill(0);
             assert!(fs::read(at("a/long")).unwrap() == want);
+            let mut f = fs::OpenOptions::new();
+            f.write(true).create_new(true);
+            say!(f.open(at("a/long")).map(drop));
+            say!(f.open(at("a/new")).and_then(|mut f| f.write_all(b"\xffno text")));
+            say!(fs::read_to_string(at("a/new")));
+            say!(fs::remove_file(at("a/new")));
             // Copies, replacements and whole folders.
             say!(fs::copy(at("a/long"), at("a/b/copy")));
             say!(fs::copy(at("nope"), at("a/b/none")));
