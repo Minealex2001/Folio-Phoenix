@@ -196,7 +196,7 @@ pub(crate) fn commit_bulk(tx: Transaction<'_>, st: &mut CrdtState) -> Result<()>
 }
 
 fn flush_guarded(tx: &mut Transaction<'_>, st: &mut CrdtState) -> Vec<Loaded> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let sp = match tx.savepoint() {
         Ok(sp) => sp,
         Err(e) => {

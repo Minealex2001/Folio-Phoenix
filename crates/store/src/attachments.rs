@@ -43,7 +43,7 @@
 //! [`Store::export_v1`] writes them back under their v1 names.
 
 use crate::roles::Action;
-use std::fs::{self, File};
+use crate::fs::{self, File};
 use std::io::{Read, Seek, Write};
 
 /// A reader that can also seek, and be sent to another thread (an audio player's).
@@ -358,7 +358,7 @@ fn commit_staged(dir: &Path, st: &Staged) -> Result<bool> {
     let _ = fs::remove_file(&dest);
     if let Err(e) = fs::rename(&st.tmp, &dest) {
         let _ = fs::remove_file(&st.tmp);
-        if !dest.exists() {
+        if !fs::exists(&dest) {
             return Err(e).with_context(|| format!("moving attachment into {}", dest.display()));
         }
     }
@@ -459,13 +459,13 @@ fn v1_source_dirs(repo: &Path) -> Vec<PathBuf> {
     if repo.file_name().is_some_and(|n| n == "repo") {
         if let Some(parent) = repo.parent() {
             let d = parent.join("attachments");
-            if d.is_dir() {
+            if fs::is_dir(&d) {
                 v.push(d);
             }
         }
     }
     let d = repo.join("attachments");
-    if d.is_dir() {
+    if fs::is_dir(&d) {
         v.push(d);
     }
     v
@@ -639,7 +639,7 @@ impl Store {
             return Ok(None);
         }
         let p = blob_path(&self.attachments_dir(), hash);
-        Ok(p.is_file().then_some(p))
+        Ok(fs::is_file(&p).then_some(p))
     }
 
     /// Open the blob for reading.
@@ -831,7 +831,7 @@ impl Store {
         for a in self.list_attachments()? {
             rep.checked += 1;
             let p = blob_path(&dir, &a.hash);
-            if !p.is_file() {
+            if !fs::is_file(&p) {
                 rep.missing.push(a.hash);
                 continue;
             }
@@ -999,7 +999,7 @@ impl Store {
         let (mut written, mut missing) = (0usize, 0usize);
         for (name, hash) in names {
             let src = blob_path(&dir, &hash);
-            if !src.is_file() {
+            if !fs::is_file(&src) {
                 missing += 1;
                 continue;
             }

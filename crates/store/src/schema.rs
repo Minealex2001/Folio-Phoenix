@@ -881,7 +881,7 @@ pub(crate) fn migrate_with(conn: &mut Connection, migrations: &[Migration]) -> R
         bail!("database schema version {cur} is newer than this build supports ({})", migrations.len());
     }
     for (i, m) in migrations.iter().enumerate().skip(cur as usize) {
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let step = (|| -> Result<()> {
             let tx = conn.transaction()?;
             tx.execute_batch(m.sql)?;

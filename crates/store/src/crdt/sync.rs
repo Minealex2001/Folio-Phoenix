@@ -563,7 +563,7 @@ impl Store {
     /// Whether that part is here, from this time or an earlier one.
     pub fn sync_has_part(&self, hash: &str, n: u64) -> Result<bool> {
         self.require(Action::Read)?;
-        Ok(self.part_path(hash, n)?.is_file())
+        Ok(crate::fs::is_file(&self.part_path(hash, n)?))
     }
 
     /// The attachment whose `count` parts are here, if its content is what `hash` says. Its parts are removed

@@ -89,11 +89,12 @@
 //!   old password slot; the HMAC cannot detect a *consistent* older header.
 
 use std::fmt;
-use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
+use crate::fs;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
@@ -666,7 +667,7 @@ pub fn write_header(db: &Path, bytes: &[u8]) -> io::Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
     }
-    if main.exists() {
+    if fs::exists(&main) {
         let _ = fs::copy(&main, with_suffix(&main, ".bak"));
     }
     fs::rename(&tmp, &main)
@@ -688,16 +689,14 @@ pub enum NotebookKind {
 /// (Does not look for an interrupted conversion; opening resolves that first.)
 pub fn detect(db: &Path) -> NotebookKind {
     let main = header_path_for(db);
-    let has_header = main.exists() || with_suffix(&main, ".bak").exists();
-    let Ok(mut f) = fs::File::open(db) else {
+    let has_header = fs::exists(&main) || fs::exists(&with_suffix(&main, ".bak"));
+    let Some(head) = fs::database_head(db) else {
         return if has_header { NotebookKind::Encrypted } else { NotebookKind::Missing };
     };
-    let mut head = [0u8; 16];
-    let n = f.read(&mut head).unwrap_or(0);
-    let plain_magic = n == 16 && &head == b"SQLite format 3\0";
+    let plain_magic = head == b"SQLite format 3\0";
     if has_header {
         NotebookKind::Encrypted
-    } else if plain_magic || n == 0 {
+    } else if plain_magic || head.is_empty() {
         NotebookKind::Plain
     } else {
         NotebookKind::EncryptedHeaderLost

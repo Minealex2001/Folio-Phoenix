@@ -43,7 +43,7 @@ impl Store {
     /// first sections puts what was there in a section of its own.
     pub fn insert_pages_gathering(&mut self, pages: &[NewPage], gather: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<usize> {
         self.require(Action::Edit)?;
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let r = self.insert_pages_inner(pages, gather, cancelled);
         match &r {
             Ok(n) => folio_log::info("import: pages inserted", &[("pages", (*n).into()), ("requested", pages.len().into()), ("ms", folio_log::since(t0))]),

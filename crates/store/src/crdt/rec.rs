@@ -651,20 +651,20 @@ mod tests {
         for i in 0..3000 {
             a.conn.execute("INSERT INTO cal_events(id, calendar_id, first_day, last_day, data, updated_at) VALUES (?1, 'c', 0, 9, ?2, 0)", params![format!("e{i}"), serde_json::to_string(&ev("x", "c", "t").data).unwrap()]).unwrap();
         }
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         a.cal_put_event(&ev("one", "c", "one")).unwrap();
         let first = t.elapsed();
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         for i in 0..50 {
             a.cal_put_event(&ev("one", "c", &format!("one {i}"))).unwrap();
         }
         let each = t.elapsed() / 50;
         let bytes = a.crdt_export_all().unwrap();
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         b.crdt_import(&bytes).unwrap();
         println!("3,000 events: document built in {first:?}, one event written in {each:?}, taken in {:?} ({} KiB)", t.elapsed(), bytes.len() / 1024);
         assert_eq!(b.cal_all_events().unwrap().len(), 3001);
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         b.cal_delete_calendar("c").unwrap();
         println!("all deleted in {:?}", t.elapsed());
         assert!(t.elapsed().as_secs() < 10);

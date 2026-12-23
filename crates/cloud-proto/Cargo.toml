@@ -48,6 +48,12 @@ base64 = "0.22"
 # it. MIT OR Apache-2.0. https://docs.rs/spake2/0.4.0
 spake2 = "=0.4.0"
 
+# Random numbers in a browser.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { version = "1", features = ["v4", "js"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
+getrandom-02 = { package = "getrandom", version = "0.2", features = ["js"] }
+
 [dev-dependencies]
 # Fuzz-style tests of every parser. MIT OR Apache-2.0.
 proptest = "1"

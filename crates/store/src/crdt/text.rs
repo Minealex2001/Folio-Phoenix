@@ -353,7 +353,7 @@ mod tests {
             let d = doc();
             let t = d.get_text("t");
             update(&t, &long).unwrap();
-            let start = std::time::Instant::now();
+            let start = web_time::Instant::now();
             update(&t, &want).unwrap();
             let took = start.elapsed();
             assert!(t.to_string() == want, "{} characters", want.len());

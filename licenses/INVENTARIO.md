@@ -10,8 +10,8 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 556 | 592 | 698 |
-| folio-meeting-worker | 84 | 84 | 81 |
+| folio | 554 | 590 | 698 |
+| folio-meeting-worker | 85 | 85 | 82 |
 | folio-llm-worker | 29 | 27 | 27 |
 | total (sin repetir) | | | 772 crates |
 
@@ -254,7 +254,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | fluent-syntax | 0.12.0 | Apache-2.0 OR MIT | todos | folio, folio-meeting-worker | https://github.com/projectfluent/fluent-rs |
 | flume | 0.12.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/zesterer/flume |
 | fnv | 1.0.7 | Apache-2.0  OR  MIT | todos | folio | https://github.com/servo/rust-fnv |
-| foldhash | 0.1.5 | Zlib | todos | folio | https://github.com/orlp/foldhash |
+| foldhash | 0.1.5 | Zlib | linux | folio | https://github.com/orlp/foldhash |
 | foldhash | 0.2.0 | Zlib | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/orlp/foldhash |
 | font-types | 0.11.3 | MIT OR Apache-2.0 | linux | folio | https://github.com/googlefonts/fontations |
 | font-types | 0.12.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/googlefonts/fontations |
@@ -314,10 +314,10 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | hash32 | 0.2.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/japaric/hash32 |
 | hash32 | 0.3.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/japaric/hash32 |
 | hashbrown | 0.14.5 | MIT OR Apache-2.0 | linux | folio | https://github.com/rust-lang/hashbrown |
-| hashbrown | 0.15.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/hashbrown |
+| hashbrown | 0.15.5 | MIT OR Apache-2.0 | linux | folio | https://github.com/rust-lang/hashbrown |
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/hashbrown |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/rust-lang/hashbrown |
-| hashlink | 0.10.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/kyren/hashlink |
+| hashlink | 0.12.3 | MIT OR Apache-2.0 | todos | folio | https://github.com/djc/hashlink |
 | heapless | 0.7.17 | MIT OR Apache-2.0 | todos | folio | https://github.com/japaric/heapless |
 | heapless | 0.9.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-embedded/heapless |
 | heck | 0.4.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/withoutboats/heck |
@@ -384,7 +384,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | libm | 0.2.16 | MIT | todos | folio | https://github.com/rust-lang/compiler-builtins |
 | libspa | 0.10.1 | MIT | linux | folio, folio-meeting-worker | https://gitlab.freedesktop.org/pipewire/pipewire-rs |
 | libspa-sys | 0.10.1 | MIT | linux | folio, folio-meeting-worker | https://gitlab.freedesktop.org/pipewire/pipewire-rs |
-| libsqlite3-sys | 0.35.0 | MIT | todos | folio | https://github.com/rusqlite/rusqlite |
+| libsqlite3-sys | 0.41.0 | MIT | todos | folio | https://github.com/rusqlite/rusqlite |
 | linebender_resource_handle | 0.1.1 | Apache-2.0 OR MIT | linux | folio | https://github.com/linebender/raw_resource_handle |
 | link-section | 0.19.4 | Apache-2.0 OR MIT | macos | folio | https://github.com/mmastrac/linktime |
 | linktime-proc-macro | 0.2.3 | Apache-2.0 OR MIT | macos | folio | https://github.com/mmastrac/linktime |
@@ -569,7 +569,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | resvg | 0.49.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/resvg |
 | rgb | 0.8.53 | MIT | todos | folio | https://github.com/kornelski/rust-rgb |
 | roxmltree | 0.21.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/RazrFalcon/roxmltree |
-| rusqlite | 0.37.0 | MIT | todos | folio | https://github.com/rusqlite/rusqlite |
+| rusqlite | 0.44.0 | MIT | todos | folio | https://github.com/rusqlite/rusqlite |
 | rust-fontconfig | 5.3.0 | MIT | todos | folio | https://github.com/fschutt/rust-fontconfig |
 | rustc-demangle | 0.1.28 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/rustc-demangle |
 | rustc-hash | 1.1.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/rust-lang-nursery/rustc-hash |
@@ -726,7 +726,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | wayland-protocols-wlr | 0.3.12 | MIT | linux | folio | https://github.com/smithay/wayland-rs |
 | wayland-scanner | 0.31.11 | MIT | linux | folio | https://github.com/smithay/wayland-rs |
 | wayland-sys | 0.31.11 | MIT | linux | folio | https://github.com/smithay/wayland-rs |
-| web-time | 1.1.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/daxpedda/web-time |
+| web-time | 1.1.0 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/daxpedda/web-time |
 | web_atoms | 0.3.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/html5ever |
 | webpki-roots | 1.0.12 | CDLA-Permissive-2.0 | todos | folio, folio-meeting-worker | https://github.com/rustls/webpki-roots |
 | weezl | 0.1.12 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/weezl |
@@ -824,8 +824,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 |---|---|---|---|---|---|---|
 | AWS-LC | aws-lc-sys 0.47.0 | biblioteca C/C++ compilada dentro | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | folio, folio-meeting-worker | https://github.com/aws/aws-lc | Criptografía de TLS (rustls, descargas por HTTPS). Fichero de licencia completo del proyecto. |
 | OpenSSL | 3.6.3 | biblioteca C/C++ compilada dentro | Apache-2.0 | folio | https://github.com/openssl/openssl | libcrypto, proveedor criptográfico de SQLCipher; compilado dentro de folio por openssl-src. |
-| SQLCipher | 4.6.1 community | biblioteca C/C++ compilada dentro | BSD-3-Clause | folio | https://github.com/sqlcipher/sqlcipher | Compilado dentro de folio desde el código que trae libsqlite3-sys (función bundled-sqlcipher-vendored-openssl). |
-| SQLite | 3.46.1 | biblioteca C/C++ compilada dentro | blessing | folio | https://sqlite.org/copyright.html | Dominio público. Base de SQLCipher. |
+| SQLCipher | 4.21.0 community | biblioteca C/C++ compilada dentro | BSD-3-Clause | folio | https://github.com/sqlcipher/sqlcipher | Compilado dentro de folio desde el código que trae sqlcipher-src (libsqlite3-sys, función bundled-sqlcipher-vendored-openssl). |
+| SQLite | 3.54.1 | biblioteca C/C++ compilada dentro | blessing | folio | https://sqlite.org/copyright.html | Dominio público. Base de SQLCipher. |
 | whisper.cpp y ggml | whisper-rs-sys 0.15.0 | biblioteca C/C++ compilada dentro | MIT | folio-meeting-worker | https://github.com/ggml-org/whisper.cpp | Motor de transcripción, compilado dentro de folio-meeting-worker. Incluye sgemm de llamafile (Mozilla Foundation, MIT) y el código YaRN (Quesnelle y Peng, MIT). |
 | darts-clone | (dentro de simple-sentencepiece 0.7) | biblioteca precompilada junto al worker | BSD-2-Clause | folio-meeting-worker | https://github.com/s-yata/darts-clone | Enlazado de forma estática dentro de sherpa-onnx. |
 | fastcluster (hclust-cpp) | 2026-02-25 | biblioteca precompilada junto al worker | BSD-2-Clause | folio-meeting-worker | https://github.com/csukuangfj/hclust-cpp | Agrupación de hablantes, enlazada de forma estática dentro de sherpa-onnx. |
@@ -889,6 +889,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | todos |
 | folio | shlex | 1.3.0 | MIT OR Apache-2.0 | linux |
 | folio | shlex | 2.0.1 | MIT OR Apache-2.0 | todos |
+| folio | sqlcipher-src | 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2 | MIT AND BSD-3-Clause AND blessing AND WTFPL | todos |
 | folio | string_cache_codegen | 0.11.2 | MIT OR Apache-2.0 | todos |
 | folio | system-deps | 7.0.8 | MIT OR Apache-2.0 | linux |
 | folio | target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | linux |
@@ -1142,6 +1143,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | shlex | 2.0.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | spki | 0.8.1 | Apache-2.0 OR MIT | todos |
 | folio-llm-worker | sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | sqlcipher-src | 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2 | MIT AND BSD-3-Clause AND blessing AND WTFPL | todos |
 | folio-llm-worker | string_cache_codegen | 0.11.2 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | strum | 0.27.2 | MIT | todos |
 | folio-llm-worker | strum_macros | 0.27.2 | MIT | todos |

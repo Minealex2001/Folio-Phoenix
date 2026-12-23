@@ -771,7 +771,7 @@ impl Store {
     /// removed later keeps the changes it made while it could write, and nothing after.
     pub fn crdt_import_with(&mut self, bytes: &[u8], auth: ImportAuth<'_>) -> Result<CrdtImportReport> {
         self.require(Action::Read)?;
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let env = Envelope::decode(bytes)?;
         let mut rep = CrdtImportReport::default();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;

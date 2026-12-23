@@ -5406,8 +5406,8 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- libsqlite3-sys 0.35.0 (<https://github.com/rusqlite/rusqlite>)
-- rusqlite 0.37.0 (<https://github.com/rusqlite/rusqlite>)
+- libsqlite3-sys 0.41.0 (<https://github.com/rusqlite/rusqlite>)
+- rusqlite 0.44.0 (<https://github.com/rusqlite/rusqlite>)
 
 ```text
 Copyright (c) 2014 The rusqlite developers
@@ -13136,7 +13136,7 @@ SOFTWARE.
 
 Used by:
 
-- hashlink 0.10.0 (<https://github.com/kyren/hashlink>)
+- hashlink 0.12.3 (<https://github.com/djc/hashlink>)
 
 ```text
 This work is derived in part from the `linked-hash-map` crate, Copyright (c)
@@ -16945,16 +16945,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    END OF TERMS AND CONDITIONS
 ```
 
-### SQLCipher 4.6.1 community
+### SQLCipher 4.21.0 community
 
 - Licence: BSD-3-Clause
 - Source: <https://github.com/sqlcipher/sqlcipher>
 - In: folio
 
-**libsqlite3-sys/sqlcipher/LICENSE**
+**sqlcipher-src/sqlcipher/LICENSE-sqlcipher**
 
 ```text
-Copyright (c) 2008-2020 Zetetic LLC
+Copyright (c) 2025, ZETETIC LLC
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
@@ -16980,13 +16980,13 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### SQLite 3.46.1
+### SQLite 3.54.1
 
 - Licence: blessing
 - Source: <https://sqlite.org/copyright.html>
 - In: folio
 
-**libsqlite3-sys/sqlcipher/sqlite3.c**
+**sqlcipher-src/sqlcipher/sqlcipher.c**
 
 ```text
 ** 2001 September 15

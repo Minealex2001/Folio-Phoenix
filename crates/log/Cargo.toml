@@ -10,6 +10,7 @@ description = "Folio's own log: levels, private data removed by construction, si
 dirs = "6"
 # The facade most libraries log through (gpui, wgpu, reqwest, rustls…): their warnings reach Folio's log.
 log = { version = "0.4", features = ["std"] }
+web-time.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

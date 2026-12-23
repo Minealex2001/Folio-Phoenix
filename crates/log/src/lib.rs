@@ -35,7 +35,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// One log file grows to this size; then it becomes `folio.log.1` (and `.1` becomes `.2`…).
 pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -568,7 +569,7 @@ pub fn utc_stamp(ms: i64) -> String {
 }
 
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn format_value(v: &Value) -> String {

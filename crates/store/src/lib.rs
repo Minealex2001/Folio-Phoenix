@@ -9,6 +9,7 @@ mod bulk;
 mod calendar;
 mod crdt;
 pub mod crypto;
+pub mod fs;
 pub mod history;
 pub mod hlc;
 pub mod links;
@@ -36,6 +37,8 @@ mod store;
 mod trash;
 mod trashops;
 mod voices;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
 pub mod oldvault;
 mod v1io;
 

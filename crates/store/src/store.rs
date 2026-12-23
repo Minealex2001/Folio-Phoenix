@@ -3,7 +3,7 @@
 use crate::roles::Action;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
 use folio_core::{Block, PageMeta, PageTreeEntry, block_to_canonical_json};
@@ -266,7 +266,7 @@ pub(crate) fn new_device_marker(db: &Path) -> PathBuf {
 /// from a backup, see [`new_device_marker`]).
 fn device_id(conn: &Connection, db: &Path) -> Result<String> {
     let marker = new_device_marker(db);
-    let restored = marker.exists();
+    let restored = crate::fs::exists(&marker);
     let kept: Option<Vec<u8>> = if restored {
         None
     } else {
@@ -288,7 +288,7 @@ fn device_id(conn: &Connection, db: &Path) -> Result<String> {
         if n > 0 {
             folio_log::info("store: restored copy unlinked from the cloud", &[("keys", n.into())]);
         }
-        let _ = std::fs::remove_file(&marker);
+        let _ = crate::fs::remove_file(&marker);
     }
     folio_log::info("store: new device id for this notebook file", &[("restored", restored.into())]);
     Ok(id)
@@ -317,7 +317,7 @@ impl Store {
     /// Create a new PLAIN notebook (use [`Store::create_encrypted`] for one with a password).
     pub fn create(path: impl AsRef<Path>, opts: StoreOptions) -> Result<Self> {
         let path = path.as_ref();
-        if path.exists() {
+        if crate::fs::exists(path) {
             bail!("{} already exists", path.display());
         }
         crate::encrypted::guard_plain(path)?;
@@ -329,7 +329,7 @@ impl Store {
     pub fn open(path: impl AsRef<Path>, opts: StoreOptions) -> Result<Self> {
         let path = path.as_ref();
         crate::encrypted::guard_plain(path)?;
-        if !path.is_file() {
+        if !crate::fs::is_file(path) {
             bail!("{} does not exist", path.display());
         }
         Self::open_inner(path, opts, false, None)
@@ -347,7 +347,7 @@ impl Store {
         create: bool,
         key: Option<&crate::crypto::Dek>,
     ) -> Result<Self> {
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let encrypted = key.is_some();
         let actor = opts.actor.clone();
         match Self::open_inner_impl(path, opts, create, key) {
@@ -401,6 +401,10 @@ impl Store {
         create: bool,
         key: Option<&crate::crypto::Dek>,
     ) -> Result<Self> {
+        // `fs::database_head` and `crypto::detect` count on it.
+        if cfg!(target_arch = "wasm32") && key.is_none() {
+            bail!("in a browser every notebook is encrypted");
+        }
         let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         if create {
             flags |= OpenFlags::SQLITE_OPEN_CREATE;
@@ -1218,7 +1222,7 @@ pub fn file_sizes(db: &Path) -> (u64, u64, u64) {
     let len = |suffix: &str| {
         let mut p = db.as_os_str().to_owned();
         p.push(suffix);
-        std::fs::metadata(PathBuf::from(p)).map(|m| m.len()).unwrap_or(0)
+        crate::fs::metadata(PathBuf::from(p)).map(|m| m.len()).unwrap_or(0)
     };
     (len(""), len("-wal"), len("-shm"))
 }

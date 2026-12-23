@@ -923,14 +923,14 @@ mod tests {
         for i in 0..1000 {
             remember(&mut a, &format!("memory number {i}"));
         }
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         let id = remember(&mut a, "one more");
         let one = t.elapsed();
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         give(&mut a, &mut b);
         let all = t.elapsed();
         a.quill_memory_set_text(id, "changed", true).unwrap();
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         give(&mut a, &mut b);
         println!("one memory {one:?}, all {all:?}, one more {:?}", t.elapsed());
         assert_eq!(memories(&b).len(), 1001);

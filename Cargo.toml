@@ -17,6 +17,7 @@ folio-i18n = { path = "crates/i18n" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 anyhow = "1"
+web-time = "1" # std::time, also in a browser (on a computer it is std itself)
 
 [profile.dev]
 opt-level = 1

@@ -332,7 +332,7 @@ fn options(size: u64) -> zip::write::SimpleFileOptions {
 
 /// Make a backup of `src` in `out_dir` (which must exist). `stamp` goes into the file name.
 pub fn create_backup(src: &BackupSource, out_dir: &Path, created_ms: i64, stamp: &str, progress: Progress, cancel: &AtomicBool) -> Result<BackupDone> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let encrypted = crypto::detect(src.db) != crypto::NotebookKind::Plain;
     folio_log::info("backups: backup started", &[("notebook", src.db.into()), ("dest", out_dir.into()), ("encrypted", encrypted.into()), ("sealed", (encrypted && src.dek.is_none()).into())]);
     // An encrypted notebook without its key (closed and locked) is copied sealed: see `snapshot_sealed`.
@@ -496,7 +496,7 @@ fn check_layout(z: &mut zip::ZipArchive<File>, m: &Manifest) -> Result<()> {
 
 /// Read the whole file back: layout, sizes and SHA-256 of every entry, the key header decodes.
 pub fn verify_file(path: &Path, progress: Progress, cancel: &AtomicBool) -> Result<Manifest> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let r = verify_file_inner(path, progress, cancel);
     match &r {
         Ok(m) => folio_log::debug("backups: backup verified", &[("path", path.into()), ("files", m.files.len().into()), ("bytes", m.total_bytes().into()), ("ms", folio_log::since(t0))]),
@@ -576,7 +576,7 @@ pub fn prune_backups(dir: &Path, notebook_id: &str, keep: usize) -> Result<Vec<P
 /// Restore the backup at `path` as the notebook `dest_db` (its folder exists; nothing of the notebook
 /// may exist yet). Validates first; on error everything written here is removed.
 pub fn restore_backup(path: &Path, dest_db: &Path, progress: Progress, cancel: &AtomicBool) -> Result<Manifest> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     folio_log::info("backups: restoring", &[("backup", path.into()), ("dest", dest_db.into())]);
     let r = restore_backup_inner(path, dest_db, progress, cancel);
     match &r {
@@ -750,12 +750,12 @@ mod tests {
         drop(s);
         let out = d.path().join("out");
         fs::create_dir_all(&out).unwrap();
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let done = create_backup(&src(&db, None), &out, 1, "x", &none, &AtomicBool::new(false)).unwrap();
         let t_backup = t0.elapsed();
         let dest = d.path().join("restored").join("nb.db");
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
-        let t1 = std::time::Instant::now();
+        let t1 = web_time::Instant::now();
         restore_backup(&done.path, &dest, &none, &AtomicBool::new(false)).unwrap();
         println!("MEASURE size={} backup={:.1}s restore={:.1}s", done.size, t_backup.as_secs_f64(), t1.elapsed().as_secs_f64());
     }
@@ -783,7 +783,7 @@ mod tests {
         };
         // the backup has to start while the writer is really writing (opening an encrypted notebook can take
         // longer than a fixed sleep, and then the backup finished before the first write)
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         while started.load(Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(5));
         }
