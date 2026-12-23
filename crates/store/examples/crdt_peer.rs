@@ -6,9 +6,10 @@
 //! `copy.db` is made the first time; with `-` as the name it is the app's own notebook (closed), as its
 //! device. `from`: the notebook file to start from (closed), the changes the app left in `out/app.bin`, or `-`. Changes, in the page with the most blocks (blocks are named by their id):
 //! `text:<id>:<text>`, `replace:<id>:<what>:<with>` (or `<what>=><with>`, if they have colons), `add:<id before>:<new id>:<text>`, `del:<id>`,
-//! `move:<id>:<id before>`, `prop:<name>:<value>`, `title:<text>`, `purge:` (delete the page for ever).
+//! `move:<id>:<id before>`, `prop:<name>:<value>`, `event:<id>:<title>` (today at 10:00), `unevent:<id>`, `title:<text>`, `purge:` (delete the page for ever).
 
 use anyhow::{Context as _, Result, bail};
+use folio_core::calendar::{ItemData, OwnEvent, Wall, When};
 use folio_core::Block;
 use folio_store::{Store, StoreOptions};
 
@@ -58,6 +59,15 @@ fn main() -> Result<()> {
             ("move", [id, prev]) => {
                 s.move_block(&page, id, Some(prev), None)?;
             }
+            ("event", [id, title]) => {
+                // Today at 10:00, in the first calendar (made as the app does, if there is none).
+                s.cal_ensure_defaults()?;
+                let day = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64 / 86_400;
+                let at = |min| When::Floating(Wall::new(day, min));
+                let calendar_id = s.cal_calendars()?.first().context("no calendars")?.id.clone();
+                s.cal_put_event(&OwnEvent { id: id.to_string(), calendar_id, data: ItemData::new(*title, at(600), Some(at(660))) })?;
+            }
+            ("unevent", [id]) => anyhow::ensure!(s.cal_delete_event(id)?, "no such event"),
             ("prop", [name, value]) => {
                 let extra = s.page_meta(&page)?.context("no page")?.extra;
                 let mut props = extra.get("properties").cloned().unwrap_or_else(|| serde_json::json!([]));

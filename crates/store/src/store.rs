@@ -1057,8 +1057,13 @@ impl Store {
     /// device state (always allowed), `settings.notebook…` is owner-only, the rest needs `Edit`.
     pub fn kv_set(&mut self, key: &str, value: &[u8]) -> Result<()> {
         self.require(crate::roles::kv_action(key))?;
-        self.conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![key, value])?;
-        Ok(())
+        if key != crate::crdt::rec::KV_PREFS && key != crate::crdt::rec::KV_SEEDED {
+            self.conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![key, value])?;
+            return Ok(());
+        }
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![key, value])?;
+        crate::crdt::commit(tx, &mut self.crdt)
     }
 
     /// Remove a kv entry, with the check of [`Store::kv_set`]. Was it there?

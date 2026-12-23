@@ -1239,9 +1239,13 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - Del dueño: privacidad y condiciones de uso, antes de invitar a otras personas.
 
 **C3e, lo que falta por sincronizar** **(fase nueva)**. Al acabarla se invita a otras personas a la beta (dueño, 2026-12-22). Hoy viajan las páginas, las bases de datos, los lienzos y los adjuntos.
-- Calendarios propios y sus eventos **(nuevo)**.
+- **Hecho (2026-12-23):** calendarios propios y sus eventos. Los campos se fusionan uno a uno; el horario entero (inicio, fin y
+  repetición) cuenta como uno solo. Borrar no se lleva lo que otro cambió a la vez: vuelve, sin preguntar. Un calendario
+  borrado sigue si otro le añadió un evento. Mostrar u ocultar un calendario también viaja (revisar en C7).
 - Memoria, conversaciones e índice de Quill **(nuevo; decidido por el dueño el 2026-12-20)**.
-- Ajustes «Solo esta libreta» **(nuevo)**.
+- **Hecho (2026-12-23):** ajustes «Solo esta libreta». Son de cada persona: van a sus otros equipos y nadie más puede cambiarlos.
+  No viaja qué servidores MCP externos se usan, porque se configuran en cada equipo. En una libreta compartida solo el
+  propietario puede guardarlos (regla de roles de antes); revisarlo en C7.
 - Interruptor «Subir el audio de las reuniones», por libreta y apagado; en otro equipo, la reunión dice dónde está su
   audio. Con él hay que ampliar el tope de 64 MB por fichero, que una reunión larga pasa **(nuevo)**.
 - «Sincronizar con la libreta bloqueada» y las libretas que no están abiertas **(nuevo)**: hoy solo la abierta.

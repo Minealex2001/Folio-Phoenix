@@ -452,7 +452,7 @@ impl Cloud {
 
     fn session_ended(&mut self, cx: &mut Context<Self>) {
         let email = match &self.session {
-            Session::None => return,
+            Session::None | Session::Ended { .. } => return,
             _ => self.email().unwrap_or_default(),
         };
         if let Some(ended) = &mut self.deleting {
@@ -685,10 +685,15 @@ impl Cloud {
             while status.changed().await.is_ok() {
                 let s = status.borrow_and_update().clone();
                 let ok = this.update(cx, |this, cx| {
+                    // Its event is missed if the server said so before anyone listened.
+                    let over = matches!(s.state, SyncState::Error { problem: folio_sync::SyncProblem::SessionEnded, .. });
                     if this.status != s {
                         this.status = s;
                         cx.emit(CloudEvent::Status);
                         cx.notify();
+                    }
+                    if over {
+                        this.session_ended(cx);
                     }
                 });
                 if ok.is_err() {

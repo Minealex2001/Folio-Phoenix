@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use folio_ui::IconName;
 use folio_ui::primitives::Chip;
@@ -123,6 +124,8 @@ struct State {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// One write to a notebook at a time, each with the latest values.
 static WRITING: Mutex<()> = Mutex::new(());
+/// Writes that have not finished: what the notebook holds is older than what is in force.
+static UNSAVED: AtomicUsize = AtomicUsize::new(0);
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -178,7 +181,16 @@ pub fn for_file<T: Part>(p: &T) -> T {
 }
 
 fn write(db: PathBuf) {
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            UNSAVED.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    UNSAVED.fetch_add(1, Ordering::SeqCst);
+    let done = Done;
     std::thread::spawn(move || {
+        let _done = done;
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         // a notebook deleted meanwhile is not created again
         let Some(bytes) = state().as_ref().filter(|st| st.db.as_ref() == Some(&db) && db.is_file()).map(|st| st.current.to_json().to_string()) else { return };
@@ -205,6 +217,45 @@ impl crate::app::FolioApp {
         crate::meeting_prefs::update(cx, |p| p.put(&np));
         crate::quill::prefs::update(cx, |p| p.put(&np));
         self.quill.hub.update(cx, |h, cx| h.reload_prefs(cx));
+    }
+}
+
+impl crate::app::FolioApp {
+    /// Another device of this person changed these settings: read them again and put them in force.
+    pub(crate) fn notebook_prefs_reload(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        cx.spawn(async move |this, cx| {
+            let in_force = || state().as_ref().map(|st| st.current.clone());
+            loop {
+                let before = in_force();
+                let path = db.clone();
+                let read = cx.background_executor().spawn(async move { crate::opener::open_reader(&path).and_then(|s| s.kv_get(KEY)) }).await;
+                let stored = match read {
+                    Ok(Some(stored)) => stored,
+                    Ok(None) => return,
+                    Err(e) => {
+                        crate::diag::warn("settings: could not read the notebook's settings again", &[("error", crate::diag::err(&e))]);
+                        return;
+                    }
+                };
+                let done = this.update(cx, |app, cx| {
+                    if app.db.as_ref() != Some(&db) {
+                        return true;
+                    }
+                    // Changed here meanwhile: what was read lacks it.
+                    if UNSAVED.load(Ordering::SeqCst) > 0 || in_force() != before {
+                        return false;
+                    }
+                    app.notebook_prefs_opened(&db, Some(&stored), cx);
+                    true
+                });
+                if done.unwrap_or(true) {
+                    return;
+                }
+                cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .detach();
     }
 }
 

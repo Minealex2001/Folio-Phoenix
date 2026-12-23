@@ -8,6 +8,7 @@ use std::time::Duration;
 use common::*;
 use folio_cloud_proto::wire::{self, ClientMsg, Reject, Role, ServerMsg};
 use folio_cloud_proto::{Kind, Uuid, seal};
+use folio_core::calendar::{ItemData, OwnEvent, Wall, When};
 use folio_core::canvas::{CanvasData, Node, NodeType};
 use folio_core::database::{Database, Row};
 use folio_sync::{SyncEvent, Transport as _};
@@ -368,4 +369,77 @@ async fn unused_attachments_go_and_come_back() {
     b.join(nb).await;
     b.start(nb).await;
     wait_until(T, "the attachment on B", || b.read(|s| s.attachment_info(&gone).unwrap().is_some())).await;
+}
+
+/// The own calendars reach everyone; the settings of the notebook, only the devices of whoever set them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn calendars_and_settings() {
+    let srv = Server::start(&[]);
+    let mut a = Client::signup(&srv, "a@example.test", "a").await;
+    let mut b = Client::signup(&srv, "b@example.test", "b").await;
+    a.create_local();
+    let ev = |title: &str, day: i64| {
+        let at = |min| When::Floating(Wall::new(day, min));
+        OwnEvent { id: "e1".into(), calendar_id: "cal_personal".into(), data: ItemData::new(title, at(600), Some(at(660))) }
+    };
+    let set = |c: &Client, v: serde_json::Value| c.edit(|s| s.kv_set("settings.notebook", v.to_string().as_bytes()).unwrap());
+    let setting = |c: &Client, k: &str| c.read(|s| s.kv_get("settings.notebook").unwrap().map_or(serde_json::Value::Null, |v| serde_json::from_slice::<serde_json::Value>(&v).unwrap()[k].clone()));
+    let title = |c: &Client| c.read(|s| s.cal_get_event("e1").unwrap().map(|e| e.data.title));
+    a.edit(|s| {
+        s.cal_ensure_defaults().unwrap();
+        s.cal_delete_calendar("cal_trabajo").unwrap();
+        s.cal_put_event(&ev("Dentist", 100)).unwrap();
+    });
+    set(&a, serde_json::json!({ "autoLockMinutes": 5, "extEnabled": ["only here"] }));
+    let nb = a.publish().await;
+    a.add_member(nb, &b, Role::Editor).await;
+    b.join(nb).await;
+    let mut a2 = Client::another_device(&srv, &a, "a2").await;
+    a2.join(nb).await;
+    // All there on joining.
+    for c in [&b, &a2] {
+        assert_eq!(title(c).as_deref(), Some("Dentist"));
+        assert_eq!(c.read(|s| s.cal_calendars().unwrap().len()), 1);
+    }
+    a.start(nb).await;
+    b.start(nb).await;
+    a2.start(nb).await;
+    wait_until(T, "the settings on the other computer", || setting(&a2, "autoLockMinutes") == 5).await;
+    assert!(setting(&a2, "extEnabled").is_null() && setting(&b, "autoLockMinutes").is_null());
+
+    // Live, and the app is told what to read again.
+    let mut events = a.engine().events();
+    b.edit(|s| s.cal_put_event(&ev("Dentist, moved", 101)).unwrap());
+    set(&a2, serde_json::json!({ "autoLockMinutes": 10 }));
+    wait_until(T, "both changes", || title(&a).as_deref() == Some("Dentist, moved") && setting(&a, "autoLockMinutes") == 10).await;
+    assert_eq!(setting(&a, "extEnabled"), serde_json::json!(["only here"]));
+    let (mut cal, mut prefs) = (false, false);
+    tokio::time::timeout(T, async {
+        while !(cal && prefs) {
+            if let SyncEvent::Applied { calendar, settings, .. } = events.recv().await.unwrap() {
+                cal |= calendar;
+                prefs |= settings;
+            }
+        }
+    })
+    .await
+    .expect("told of the calendar and of the settings");
+
+    // As a notebook updated from the format before: it reads the history again.
+    a2.engine.take().unwrap().stop().await;
+    a2.edit(|s| {
+        s.kv_delete("local.sync.cursor").unwrap();
+        s.kv_delete("local.sync.counters").unwrap();
+    });
+    a.edit(|s| assert!(s.cal_delete_event("e1").unwrap()));
+    a2.start(nb).await;
+    converge(&[&a, &b, &a2], nb, T).await;
+    for c in [&a, &b, &a2] {
+        assert_eq!(title(c), None);
+        assert_eq!(c.read(|s| s.check_crdt_consistency().unwrap()), Vec::<String>::new());
+    }
+    assert_eq!(setting(&a2, "autoLockMinutes"), 10);
+    for c in [a, b, a2] {
+        c.engine.unwrap().stop().await;
+    }
 }

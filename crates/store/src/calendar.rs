@@ -11,14 +11,25 @@
 use crate::roles::Action;
 use anyhow::Result;
 use folio_core::calendar::{Calendar, ExternalItem, ItemData, ItemKind, OwnEvent, Source, SyncStatus};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::store::{Store, now_ms};
 
 mod accounts;
 pub use accounts::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 
-const SEEDED_KEY: &str = "cal.seeded";
+use crate::crdt::rec::KV_SEEDED as SEEDED_KEY;
+
+/// Write the row of an own event.
+pub(crate) fn write_event(conn: &rusqlite::Connection, id: &str, calendar: &str, data: &ItemData) -> Result<()> {
+    let (first, last) = bounds(data);
+    conn.prepare_cached(
+        "INSERT INTO cal_events(id, calendar_id, first_day, last_day, data, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET calendar_id = ?2, first_day = ?3, last_day = ?4, data = ?5, updated_at = ?6",
+    )?
+    .execute(params![id, calendar, first, last, serde_json::to_string(data)?, now_ms()])?;
+    Ok(())
+}
 
 fn bounds(d: &ItemData) -> (i64, Option<i64>) {
     let first = d.start.rough_day() - 1;
@@ -85,19 +96,19 @@ impl Store {
             )?;
         }
         tx.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![SEEDED_KEY, b"1".as_slice()])?;
-        tx.commit()?;
-        Ok(())
+        crate::crdt::commit(tx, &mut self.crdt)
     }
 
     /// Create or update a calendar.
     pub fn cal_put_calendar(&mut self, c: &Calendar) -> Result<()> {
         self.require(Action::Edit)?;
-        self.conn.execute(
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
             "INSERT INTO cal_calendars(id, name, color, visible, sort, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET name = ?2, color = ?3, visible = ?4, sort = ?5",
             params![c.id, c.name, c.color, c.visible as i64, c.sort, now_ms()],
         )?;
-        Ok(())
+        crate::crdt::commit(tx, &mut self.crdt)
     }
 
     /// Delete a calendar and every event in it.
@@ -106,8 +117,7 @@ impl Store {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM cal_events WHERE calendar_id = ?1", [id])?;
         tx.execute("DELETE FROM cal_calendars WHERE id = ?1", [id])?;
-        tx.commit()?;
-        Ok(())
+        crate::crdt::commit(tx, &mut self.crdt)
     }
 
     // ------------------------------------------------------------ own events
@@ -115,19 +125,18 @@ impl Store {
     /// Create or update an own event.
     pub fn cal_put_event(&mut self, e: &OwnEvent) -> Result<()> {
         self.require(Action::Edit)?;
-        let (first, last) = bounds(&e.data);
-        self.conn.execute(
-            "INSERT INTO cal_events(id, calendar_id, first_day, last_day, data, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(id) DO UPDATE SET calendar_id = ?2, first_day = ?3, last_day = ?4, data = ?5, updated_at = ?6",
-            params![e.id, e.calendar_id, first, last, serde_json::to_string(&e.data)?, now_ms()],
-        )?;
-        Ok(())
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        write_event(&tx, &e.id, &e.calendar_id, &e.data)?;
+        crate::crdt::commit(tx, &mut self.crdt)
     }
 
     /// Delete an own event; true if it existed.
     pub fn cal_delete_event(&mut self, id: &str) -> Result<bool> {
         self.require(Action::Edit)?;
-        Ok(self.conn.execute("DELETE FROM cal_events WHERE id = ?1", [id])? > 0)
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let there = tx.execute("DELETE FROM cal_events WHERE id = ?1", [id])? > 0;
+        crate::crdt::commit(tx, &mut self.crdt)?;
+        Ok(there)
     }
 
     /// One own event.

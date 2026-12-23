@@ -331,7 +331,8 @@ impl Store {
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         let nb_missing: bool = self.conn.query_row("SELECT NOT EXISTS (SELECT 1 FROM crdt_docs WHERE doc_id = 'nb')", [], |r| r.get(0))?;
-        if missing.is_empty() && !nb_missing {
+        let recs: Vec<&str> = [super::rec::CAL, super::rec::PREFS].into_iter().filter(|d| super::io::stored_version(&self.conn, d).is_ok_and(|v| v.is_none())).collect();
+        if missing.is_empty() && !nb_missing && !super::rec::missing(&self.conn, &recs, &self.crdt.member)? && !super::rec::has_dirty(&self.conn)? {
             return Ok(0);
         }
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -341,6 +342,7 @@ impl Store {
         if nb_missing {
             ids.push(super::nb::DOC.to_string());
         }
+        ids.extend(recs.iter().map(|d| d.to_string()));
         ids.extend(missing.iter().map(|p| super::page::doc_id(p)));
         for id in ids {
             if done.iter().any(|l| l.id == id) {
@@ -404,6 +406,8 @@ impl Store {
         if !has_me && local_active {
             tx.execute("UPDATE members SET member_id = ?1 WHERE member_id = ?2", params![me, LOCAL_MEMBER])?;
             tx.execute("UPDATE crdt_peers SET member = ?1 WHERE member = ?2", params![me, LOCAL_MEMBER])?;
+            // The settings of the notebook are this account's from now on (`rec.rs`).
+            tx.execute("INSERT OR IGNORE INTO crdt_dirty_recs(kind, id) VALUES ('pref', ?1)", [super::rec::KV_PREFS])?;
             renamed = true;
         }
         // Everyone not listed is removed first, so the owner can move without two owners at once.

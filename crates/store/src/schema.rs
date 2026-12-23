@@ -641,6 +641,44 @@ ALTER TABLE crdt_conflicts ADD COLUMN peer INTEGER;  -- the device that deleted 
 ALTER TABLE crdt_conflicts ADD COLUMN data TEXT;     -- 'value': the values and who wrote each (JSON)
 ";
 
+/// Migration 14 (Folio Cloud C3e, `crdt/rec.rs`): marks for what is not a page nor a block and is synced too: the
+/// own calendars and events, and the notebook's settings.
+/// It also reads the server's history again: another device may have sent these documents already, and the
+/// version before refused them. What was applied before changes nothing.
+const DIRTY_RECORDS: &str = "
+DELETE FROM kv WHERE key IN ('local.sync.cursor', 'local.sync.counters');
+CREATE TABLE crdt_dirty_recs (
+  kind TEXT NOT NULL,                      -- calendar | event | flag | pref
+  id   TEXT NOT NULL,
+  PRIMARY KEY(kind, id)
+) WITHOUT ROWID;
+-- (`ON CONFLICT`, not `OR IGNORE`: the policy of the statement that fires a trigger replaces the latter.)
+CREATE TRIGGER crdt_calendars_ai AFTER INSERT ON cal_calendars BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('calendar', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_calendars_ad AFTER DELETE ON cal_calendars BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('calendar', old.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_calendars_au AFTER UPDATE ON cal_calendars BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('calendar', old.id), ('calendar', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_events_ai AFTER INSERT ON cal_events BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('event', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_events_ad AFTER DELETE ON cal_events BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('event', old.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_events_au AFTER UPDATE ON cal_events BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('event', old.id), ('event', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_kv_ai AFTER INSERT ON kv WHEN new.key IN ('settings.notebook', 'cal.seeded') BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES (CASE new.key WHEN 'cal.seeded' THEN 'flag' ELSE 'pref' END, new.key) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_kv_au AFTER UPDATE ON kv WHEN new.key IN ('settings.notebook', 'cal.seeded') BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES (CASE new.key WHEN 'cal.seeded' THEN 'flag' ELSE 'pref' END, new.key) ON CONFLICT DO NOTHING;
+END;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -655,6 +693,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "members_and_clock", sql: MEMBERS_AND_CLOCK },
     Migration { name: "crdt", sql: CRDT },
     Migration { name: "conflict_values", sql: CONFLICT_VALUES },
+    Migration { name: "dirty_records", sql: DIRTY_RECORDS },
 ];
 
 pub fn latest_version() -> i64 {

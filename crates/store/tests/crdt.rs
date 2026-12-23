@@ -473,7 +473,7 @@ fn format_11_notebook_migrates_and_builds_documents_on_first_write() {
     let dir = TempDir::new().unwrap();
     let db = old_notebook(&dir, "old", 4);
     let mut s = Store::open(&db, opts("dev")).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 13);
+    assert_eq!(s.schema_version().unwrap(), schema::latest_version());
     assert!(s.crdt_doc_ids().unwrap().is_empty());
     s.update_block_text("p1", "b2", "**new** text").unwrap();
     assert_eq!(s.crdt_doc_ids().unwrap(), vec!["page:p1".to_string()]);

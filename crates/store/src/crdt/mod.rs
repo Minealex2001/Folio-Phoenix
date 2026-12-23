@@ -14,6 +14,10 @@
 //!   delete, plus `ext` (the id) and `rev` (a mark of the document's version, so a block-level
 //!   delete-vs-edit still sees the edit); its text entry stays empty.
 //!
+//! - `cal` and `prefs` (C3e): the own calendars, and each person's settings of the notebook (`rec.rs`).
+//! - Any other id is of a newer version of Folio: kept and passed on as it is, so that a snapshot made here
+//!   does not lose it.
+//!
 //! **JSON blocks** (C1c). Block kinds whose text is JSON, and what each becomes:
 //!
 //! | Kind | Text holds | In the CRDT |
@@ -118,6 +122,7 @@ pub(crate) mod io;
 pub(crate) mod json;
 pub(crate) mod nb;
 pub(crate) mod page;
+pub(crate) mod rec;
 mod remote;
 mod sync;
 pub(crate) mod text;
@@ -253,6 +258,9 @@ pub(crate) fn flush(conn: &Connection, st: &mut CrdtState) -> Result<Vec<Loaded>
         return Ok(done);
     }
     st.record_peer(conn)?;
+    if rec::has_dirty(conn)? {
+        rec::flush(conn, st, &mut done)?;
+    }
     let mut hlc = || -> Result<String> { Ok(crate::hlc::tick(conn)?.encode()) };
     // The notebook first: a page deleted for ever records the version of its document.
     let dpages = io::dirty_pages(conn)?;
@@ -546,7 +554,7 @@ fn place_few(
 }
 
 /// Load a document, building it from the current rows if it does not exist (saved at once, so
-/// its genesis is a local change). `None`: a page document whose page does not exist.
+/// its genesis is a local change). `None`: a page document whose page does not exist, or nothing to build.
 pub(crate) fn ensure(conn: &Connection, st: &mut CrdtState, id: &str) -> Result<Option<Loaded>> {
     if let Some(l) = io::load(conn, &mut st.cache, id, st.peer)? {
         return Ok(Some(l));
@@ -555,10 +563,13 @@ pub(crate) fn ensure(conn: &Connection, st: &mut CrdtState, id: &str) -> Result<
         st.record_peer(conn)?;
         return ext::ensure(conn, &mut st.cache, st.peer, id);
     }
+    if rec::is(id) {
+        return rec::ensure(conn, st, id);
+    }
     let doc = if id == nb::DOC {
         nb::genesis(&io::page_rows(conn)?)?
     } else {
-        let Some(pid) = id.strip_prefix("page:") else { anyhow::bail!("unknown document id") };
+        let Some(pid) = id.strip_prefix("page:") else { return Ok(None) };
         if io::page_row(conn, pid)?.is_none() {
             return Ok(None);
         }

@@ -263,6 +263,18 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 
 ## Por dónde va (2026-12-22)
 
+### C3e: calendarios propios y ajustes de la libreta
+
+- `crates/store/src/crdt/rec.rs`: documentos `cal` y `prefs`, una entrada por campo. Lo siguiente (memoria y chats de Quill) usa
+  lo mismo: un tipo nuevo es una marca en `crdt_dirty_recs` (con sus disparadores), leer su fila y escribirla.
+- Migración 14: esas marcas, y volver a leer la historia del servidor desde el principio (la versión anterior rechazaba estos
+  documentos). Un documento de un tipo que no se conoce ya no se rechaza: se guarda y se reenvía tal cual.
+- Una app anterior a esta puede subir una instantánea sin estos documentos: actualizar todos los equipos de prueba a la vez.
+- `SyncEvent::Applied` dice si cambiaron los calendarios o los ajustes; la app vuelve a leer solo eso.
+- Pruebas: `crdt::rec` en `folio-store` y `calendars_and_settings` en `crates/cloud-server/tests/sync.rs`. En la app, con
+  `FOLIO_TEST_REMOTE` y `crdt_peer … event:<id>:<título>` / `unevent:<id>`. **Dar a `crdt_peer` una copia de la libreta
+  (`notebook.db` y su `-wal`), nunca el fichero que la app tiene abierto**: al cerrarlo, SQLite retira el `-wal` y la app deja de leerlo.
+
 ### C3d: entrar con Folio en la web
 
 La web (minealexgames.com) es **otro repositorio**; aquí está solo el servidor. Contrato para quien la hace: `docs/FOLIO_CLOUD_WEB.md`.

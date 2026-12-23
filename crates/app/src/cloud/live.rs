@@ -28,6 +28,10 @@ pub(super) fn store_opts() -> StoreOptions {
 pub struct Pending {
     pub pages: BTreeSet<String>,
     pub tree: bool,
+    /// The own calendars or their events.
+    pub calendar: bool,
+    /// The notebook's settings of this person.
+    pub settings: bool,
     /// Attachments arrived.
     pub files: bool,
     /// Events were lost (a slow window): read everything again.
@@ -38,9 +42,11 @@ impl Pending {
     /// Take in a change of a notebook; anything else comes back.
     fn add(&mut self, ev: SyncEvent) -> Option<SyncEvent> {
         match ev {
-            SyncEvent::Applied { pages, tree, .. } => {
+            SyncEvent::Applied { pages, tree, calendar, settings, .. } => {
                 self.pages.extend(pages);
                 self.tree |= tree;
+                self.calendar |= calendar;
+                self.settings |= settings;
                 None
             }
             SyncEvent::Attachments { .. } => {
@@ -52,7 +58,7 @@ impl Pending {
     }
 
     fn is_empty(&self) -> bool {
-        self.pages.is_empty() && !self.tree && !self.files && !self.all
+        self.pages.is_empty() && !self.tree && !self.calendar && !self.settings && !self.files && !self.all
     }
 }
 
@@ -84,9 +90,16 @@ impl FolioApp {
             // The views that could not find a file look again.
             crate::attach::arrived();
             cx.refresh_windows();
-            if !p.tree && !p.all && p.pages.is_empty() {
-                return;
-            }
+        }
+        if p.settings || p.all {
+            self.notebook_prefs_reload(cx);
+        }
+        if p.calendar || p.all {
+            // The calendar and Home read it again, as when an account brings something.
+            self.screens.cal_sync.update(cx, |_, cx| cx.emit(crate::cal_sync::CalSyncEvent::Changed));
+        }
+        if !p.tree && !p.all && p.pages.is_empty() {
+            return;
         }
         crate::diag::debug("sync: remote changes shown", &[("pages", p.pages.len().into()), ("tree", p.tree.into()), ("all", p.all.into())]);
         self.screens_dirty(cx);
@@ -132,7 +145,7 @@ impl FolioApp {
                     Ok(Ok((r, mine))) => {
                         let _ = std::fs::create_dir_all(dir.join("out"));
                         let _ = std::fs::write(dir.join("out").join("app.tmp"), mine).and_then(|()| std::fs::rename(dir.join("out").join("app.tmp"), dir.join("out").join("app.bin")));
-                        let p = Pending { pages: r.pages, tree: r.tree, files: false, all: false };
+                        let p = Pending { pages: r.pages, tree: r.tree, calendar: r.calendar, settings: r.settings, files: false, all: false };
                         this.update(cx, |app, cx| app.cloud_apply(p, cx)).ok();
                     }
                     Ok(Err(e)) => crate::diag::error("sync: test changes refused", &[("error", crate::diag::text(&e))]),
@@ -194,10 +207,10 @@ mod tests {
         let mut p = Pending::default();
         let nb = Uuid::new_v4();
         assert!(p.is_empty());
-        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["a".to_string()]), tree: false }).is_none());
-        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["b".to_string()]), tree: true }).is_none());
+        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["a".to_string()]), tree: false, calendar: false, settings: false }).is_none());
+        assert!(p.add(SyncEvent::Applied { notebook: nb, pages: BTreeSet::from(["b".to_string()]), tree: true, calendar: true, settings: false }).is_none());
         assert_eq!(p.pages.len(), 2);
-        assert!(p.tree && !p.all && !p.is_empty());
+        assert!(p.tree && p.calendar && !p.settings && !p.all && !p.is_empty());
         assert!(!p.files);
         assert!(p.add(SyncEvent::Attachments { notebook: nb }).is_none());
         assert!(p.files);

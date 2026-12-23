@@ -271,7 +271,8 @@ async fn a_device_is_taken_out() {
     // Opened with no network it does not know yet; the server's answer ends it again.
     let again = Account::resume_local(&b.place()).await.unwrap().unwrap();
     let e = again.start_engine(again.engine_config());
-    session_ended(&mut e.events()).await;
+    // (Its event may be gone before anyone listens; the status stays.)
+    wait_until(T, "its session is over", || matches!(e.status().borrow().state, SyncState::Error { problem: SyncProblem::SessionEnded, .. })).await;
     assert!(Account::resume(&b.place(), &srv.base).await.unwrap().is_none());
 
     // What B wrote before is still good for a device that comes later, and the rest goes on.

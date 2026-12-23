@@ -364,7 +364,15 @@ pub enum SyncEvent {
     /// Remote changes (a batch, or the snapshot taken to catch up) were written into the notebook's
     /// store. `pages`: pages whose rows changed (all pages after a snapshot); `tree`: the page tree
     /// changed (a page added, deleted, moved, renamed…; always after a snapshot).
-    Applied { notebook: Uuid, pages: BTreeSet<String>, tree: bool },
+    Applied {
+        notebook: Uuid,
+        pages: BTreeSet<String>,
+        tree: bool,
+        /// The own calendars or their events changed.
+        calendar: bool,
+        /// This account's settings of the notebook changed.
+        settings: bool,
+    },
     /// Attachments the notebook was missing are now in its store. They often come after the blocks that show them.
     Attachments { notebook: Uuid },
     /// A new device of the account asks for the keys: offer to show it a code
@@ -1117,8 +1125,8 @@ impl Nb {
                     }
                     self.conflicts = rep.conflicts;
                     self.want_blobs = true;
-                    if rep.tree || !rep.pages.is_empty() {
-                        ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree });
+                    if rep.tree || rep.calendar || rep.settings || !rep.pages.is_empty() {
+                        ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree, calendar: rep.calendar, settings: rep.settings });
                     }
                     folio_log::debug("sync: batch applied", &[("seq", (seq as i64).into()), ("bytes", n.into()), ("rows", rep.rows_changed.into())]);
                 }
@@ -1147,7 +1155,7 @@ impl Nb {
                 })
                 .await?;
                 pages.extend(rep.pages.iter().cloned());
-                ctx.emit(SyncEvent::Applied { notebook: self.id, pages, tree: true });
+                ctx.emit(SyncEvent::Applied { notebook: self.id, pages, tree: true, calendar: rep.calendar, settings: rep.settings });
                 self.conflicts = rep.conflicts;
                 self.want_blobs = true;
                 if upto > self.cursor {
@@ -2141,7 +2149,7 @@ mod tests {
         }
         // B was told which page changed (typing: not a tree change).
         let ev = tokio::time::timeout(Duration::from_secs(5), events_b.recv()).await.expect("an event").unwrap();
-        assert_eq!(ev, SyncEvent::Applied { notebook: nb, pages: BTreeSet::from([page.clone()]), tree: false });
+        assert_eq!(ev, SyncEvent::Applied { notebook: nb, pages: BTreeSet::from([page.clone()]), tree: false, calendar: false, settings: false });
         // A new page on A: a tree change on B.
         let p2 = sa.lock().unwrap().create_page(None, "Second").unwrap().id;
         ea.nudge();

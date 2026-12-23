@@ -30,7 +30,7 @@ impl Store {
     pub fn check_crdt_consistency(&self) -> Result<Vec<String>> {
         let conn = &self.conn;
         let mut bad = Vec::new();
-        let pending: i64 = conn.query_row("SELECT (SELECT COUNT(*) FROM crdt_dirty_blocks) + (SELECT COUNT(*) FROM crdt_dirty_pages)", [], |r| r.get(0))?;
+        let pending: i64 = conn.query_row("SELECT (SELECT COUNT(*) FROM crdt_dirty_blocks) + (SELECT COUNT(*) FROM crdt_dirty_pages) + (SELECT COUNT(*) FROM crdt_dirty_recs)", [], |r| r.get(0))?;
         if pending > 0 {
             bad.push(format!("{pending} rows not yet in their CRDT document"));
         }
@@ -80,6 +80,11 @@ impl Store {
                 }
             }
             live_in_nb = Some(alive);
+        }
+        for id in [super::rec::CAL, super::rec::PREFS] {
+            if let Some(doc) = io::load_plain(conn, id)? {
+                bad.extend(super::rec::plan(conn, &doc, id, &self.actor.member)?.iter().map(|c| format!("{id}: {} differs", c.name())));
+            }
         }
         let docs: Vec<String> = conn.prepare("SELECT doc_id FROM crdt_docs WHERE doc_id LIKE 'page:%'")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         for id in docs {

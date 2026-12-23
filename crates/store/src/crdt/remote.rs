@@ -14,6 +14,7 @@ use super::ext;
 use super::io::{self, BRow, Loaded, PRow};
 use super::nb::{self, NbView};
 use super::page::{self, DocBlock, PageView};
+use super::rec;
 use super::values::{self, Dispute};
 use crate::Store;
 use crate::order;
@@ -113,6 +114,10 @@ pub struct CrdtImportReport {
     pub pages: BTreeSet<String>,
     /// The page tree changed (a page created, deleted, moved, renamed, re-iconed or trashed).
     pub tree: bool,
+    /// The own calendars or their events changed.
+    pub calendar: bool,
+    /// This person's settings of the notebook changed (kv `settings.notebook`).
+    pub settings: bool,
 }
 
 // ------------------------------------------------------------------ envelope
@@ -685,6 +690,10 @@ impl Store {
         let mut ids: Vec<String> = vec![nb::DOC.to_string()];
         let pages: Vec<String> = tx.prepare("SELECT id FROM pages ORDER BY id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         ids.extend(pages.iter().map(|p| page::doc_id(p)));
+        ids.extend([rec::CAL.to_string(), rec::PREFS.to_string()]);
+        // Documents of a newer version (see the module comment of `mod.rs`).
+        let known = |id: &String| id == nb::DOC || id.starts_with("page:") || ext::parse_id(id).is_some() || rec::is(id);
+        ids.extend(tx.prepare("SELECT doc_id FROM crdt_docs ORDER BY doc_id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?.into_iter().filter(|id| !known(id)));
         let mut docs = Vec::new();
         for id in ids {
             let l = match done.iter().position(|l| l.id == id) {
@@ -795,7 +804,7 @@ impl Store {
         let mut nb_created: Vec<String> = Vec::new();
         let mut ext_pages: Vec<String> = Vec::new();
         for (id, b) in docs {
-            if id != nb::DOC && !id.starts_with("page:") && ext::parse_id(id).is_none() {
+            if id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
                 rep.rejected.push(id.clone());
                 continue;
             }
@@ -899,6 +908,11 @@ impl Store {
                 if io::page_row(&tx, pid)?.is_some() {
                     plans.push(PagePlan { page: pid.to_string(), view: PageView::read(&l.doc) });
                 }
+            } else if rec::is(id) {
+                let n = rec::materialize(&tx, &l.doc, id, &st.member)?;
+                rep.rows_changed += n;
+                rep.calendar |= n > 0 && id == rec::CAL;
+                rep.settings |= n > 0 && id == rec::PREFS;
             } else if let Some((_, block)) = ext::parse_id(id) {
                 let page: Option<String> = tx.prepare_cached("SELECT page_id FROM blocks WHERE id = ?1")?.query_row([block], |r| r.get(0)).optional()?;
                 if let Some(p) = page {
@@ -1193,6 +1207,8 @@ impl Store {
             vv.sort();
             let body = if let Some((shape, _)) = ext::parse_id(&id) {
                 serde_json::to_string(&super::json::read_root(&doc.get_map("root"), shape).value)?
+            } else if rec::is(&id) {
+                rec::describe(&doc)
             } else if id == nb::DOC {
                 let v = NbView::read(&doc);
                 format!("{:?}", v.pages.iter().map(|p| (&p.id, &p.parent, &p.title, &p.emoji, &p.trashed, serde_json::to_string(&p.extra).unwrap_or_default())).collect::<Vec<_>>())

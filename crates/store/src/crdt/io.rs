@@ -387,7 +387,7 @@ pub(crate) struct DirtyPage {
 
 pub(crate) fn has_dirty(conn: &Connection) -> Result<bool> {
     Ok(conn
-        .prepare_cached("SELECT EXISTS(SELECT 1 FROM crdt_dirty_blocks) OR EXISTS(SELECT 1 FROM crdt_dirty_pages)")?
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM crdt_dirty_blocks) OR EXISTS(SELECT 1 FROM crdt_dirty_pages) OR EXISTS(SELECT 1 FROM crdt_dirty_recs)")?
         .query_row([], |r| r.get(0))?)
 }
 
@@ -466,7 +466,7 @@ pub(crate) fn clear_dirty_pages(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn clear_all_dirty(conn: &Connection) -> Result<()> {
-    conn.execute_batch("DELETE FROM crdt_dirty_blocks; DELETE FROM crdt_dirty_pages;")?;
+    conn.execute_batch("DELETE FROM crdt_dirty_blocks; DELETE FROM crdt_dirty_pages; DELETE FROM crdt_dirty_recs;")?;
     Ok(())
 }
 
