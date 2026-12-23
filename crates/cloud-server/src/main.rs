@@ -67,6 +67,7 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
                              given), or `none`. Not to be opened to the internet: use an SSH tunnel
   --admin-url <url>          the address the panel is opened at (default http://localhost:<port>); its passkeys are
                              tied to its host
+  --admin-email <address>    who administers it: until they have a passkey, each start writes a code for the first
   --metrics-listen <addr:port>
                              serve GET /metrics (Prometheus) there (default: no). Only for the internal network
   --backup-dir <folder>      where the server's backups go, better on another disk (default: none are made)
@@ -118,7 +119,7 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             "--setup-key" => cfg.setup_key = Some(PathBuf::from(val(a)?)),
             "--smtp-host" => smtp.host = val(a)?,
             "--smtp-port" => smtp.port = num(val(a)?, a)? as u16,
-            "--smtp-user" => smtp.user = Some(val(a)?),
+            "--smtp-user" => smtp.user = Some(val(a)?).filter(|u| !u.is_empty()),
             "--smtp-password-file" => smtp.password_file = Some(PathBuf::from(val(a)?)),
             "--mail-from" => smtp.from = val(a)?,
             "--code-ttl-secs" => cfg.code_ttl = Duration::from_secs(num(val(a)?, a)?.max(1)),
@@ -134,6 +135,10 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
                 cfg.admin_listen = if v == "none" { None } else { Some(v.parse().context("--admin-listen: not an address")?) };
                 admin_given = true;
             }
+            "--admin-email" => {
+                let v = val(a)?;
+                cfg.admin_email = if v.is_empty() { None } else { Some(folio_cloud::email(&v).context("--admin-email: not an address")?) };
+            }
             "--metrics-listen" => cfg.metrics_listen = Some(val(a)?.parse().context("--metrics-listen: not an address")?),
             "--trusted-proxy" => cfg.trusted_proxies = folio_cloud::proxy::Trusted::parse(&val(a)?).context("--trusted-proxy")?,
             "--admin-url" => cfg.admin_url = Some(val(a)?).filter(|u| !u.is_empty()),
@@ -147,6 +152,9 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
         cfg.admin_listen = None;
     }
     cfg.data_dir = data_dir.context("--data-dir is required (see --help)")?;
+    if smtp.password_file.is_none() {
+        smtp.password = std::env::var("FOLIO_SMTP_PASSWORD").ok().filter(|p| !p.is_empty());
+    }
     if !smtp.host.is_empty() {
         if smtp.from.is_empty() {
             bail!("--smtp-host needs --mail-from");
@@ -238,7 +246,8 @@ fn main() {
         }
     };
     let mut cfg = cfg;
-    if cfg.home {
+    // In a container, the only process: the folders Docker made are root's.
+    if cfg.home || std::process::id() == 1 {
         if let Err(e) = folio_cloud::home::start::give_up_root(&cfg.data_dir, cfg.backup_dir.as_deref()) {
             eprintln!("folio-cloud: {e:#}");
             std::process::exit(1);

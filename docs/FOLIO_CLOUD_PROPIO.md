@@ -28,6 +28,8 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
 | `POST /api/own/password` `{password}` | abierta, solo sin contraseña | La primera contraseña (10 caracteres o más) y abre sesión |
 | `GET /api/own/restorable` | abierta, solo sin contraseña | `{list: [{id, at, bytes, checked}]}`, de la carpeta de copias |
 | `POST /api/own/restore` `{id, key, without_key}` | abierta, solo sin contraseña | Restaura esa copia y vuelve a arrancar: `{restarting: true}`. `key`: el fichero de la llave, en hexadecimal; `409 need_key` si hace falta y `wrong_key` si no es la suya. `without_key`: sin ella las contraseñas de cifrado de las cuentas dejan de valer; se entra con la clave de recuperación |
+| `POST /api/own/forgot` | abierta, solo desde casa | Escribe un código en el registro (15 min, 5 intentos) |
+| `POST /api/own/forgot/finish` `{code, password}` | abierta, solo desde casa | Cambia la contraseña y cierra las demás sesiones |
 | `POST /api/own/login` `{password}` | abierta | Abre sesión. `401 refused` |
 | `POST /api/own/confirm` `{password}` | sesión | Vale para la siguiente acción que lo pida, dos minutos |
 | `POST /api/own/change-password` `{old, password}` | sesión | Cierra las demás sesiones |

@@ -8,7 +8,6 @@ services:
       dockerfile: deploy/docker/Dockerfile
     image: folio-cloud
     restart: unless-stopped
-    user: 10001:10001
     command:
       - --data-dir=/data
       - --backup-dir=/backups
@@ -18,12 +17,14 @@ services:
       - --trusted-proxy=private
       - --admin-listen=0.0.0.0:23651
       - --admin-url=${FOLIO_PANEL_DOMAIN:+https://}${FOLIO_PANEL_DOMAIN:-}
-      - --smtp-host=${SMTP_HOST:?}
+      # The mail is set up in the panel. These are for whoever would rather have it here.
+      - --smtp-host=${SMTP_HOST:-}
       - --smtp-port=${SMTP_PORT:-587}
-      - --smtp-user=${SMTP_USER:?}
-      - --smtp-password-file=/run/secrets/smtp_password
-      - --mail-from=${MAIL_FROM:?}
-    secrets: [smtp_password]
+      - --smtp-user=${SMTP_USER:-}
+      - --mail-from=${MAIL_FROM:-}
+      - --admin-email=${ADMIN_EMAIL:?}
+    environment:
+      FOLIO_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     volumes:
       - data:/data
       - ${FOLIO_BACKUPS:-backups}:/backups
@@ -32,7 +33,9 @@ services:
       - 127.0.0.1:23651:23651
     read_only: true
     tmpfs: [/tmp]
+    # It starts as root only to make the two folders its own, and then stops being root.
     cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 30s
 
@@ -53,10 +56,6 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
-
-secrets:
-  smtp_password:
-    file: ./smtp-password.txt
 
 volumes:
   data:

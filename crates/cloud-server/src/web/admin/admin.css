@@ -300,3 +300,4 @@ a.row .row-title,.row-d{overflow-wrap:anywhere}
   .wz .row-t,#view .sec .row-t,#view > .grp:not(.seclist) .row-t{flex-basis:150px}
   .field.name{width:100%}
 }
+.acts{display:flex;justify-content:flex-end;margin-top:16px}

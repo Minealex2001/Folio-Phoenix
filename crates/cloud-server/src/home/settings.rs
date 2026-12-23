@@ -9,6 +9,10 @@ use crate::db::Db;
 use crate::plans::{FREE, Plan, Text};
 
 const KEY: &str = "home";
+/// The same of Folio's own server, where the plans say what each person has.
+const RULES: &str = "rules";
+/// What only a server of one's own chooses here.
+const NOT_RULES: &[&str] = &["name", "way", "domain", "per_person", "history_days", "books", "lang"];
 /// History that is kept for good: the longest a plan allows.
 const ALWAYS_DAYS: u32 = 3650;
 
@@ -155,6 +159,11 @@ impl Default for Settings {
     }
 }
 
+/// Is this change one that Folio's own server takes?
+pub fn is_rule(field: &str) -> bool {
+    !NOT_RULES.contains(&field)
+}
+
 /// A name people can write: letters, digits and hyphens between dots.
 pub fn is_domain(d: &str) -> bool {
     d.len() <= 253
@@ -276,6 +285,32 @@ impl From<&Settings> for Policy {
 }
 
 impl Db {
+    /// The settings of Folio's own server. Until somebody changes one, what its options say; no limit that was not asked for.
+    pub fn rules(&self, cfg: &crate::Config) -> Result<Settings> {
+        if let Some(s) = self.setting(RULES)? {
+            return Ok(serde_json::from_str(&s)?);
+        }
+        let keep = self.setting("backup_keep")?.and_then(|k| k.parse().ok()).unwrap_or(30);
+        Ok(Settings {
+            ready: true,
+            file_max: None,
+            log_days: 365,
+            backup: Backup { hour: cfg.backup_hour, keep, ..Default::default() },
+            alerts: Alerts { to: To::Mail, version: false, login: false, ..Default::default() },
+            versions: false,
+            ..Default::default()
+        })
+    }
+
+    pub fn set_rules(&mut self, s: &Settings) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?1, ?2)", [RULES, &serde_json::to_string(s)?])?;
+        tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('backup_keep', ?1)", [s.backup.keep.to_string()])?;
+        tx.commit()?;
+        self.policy = s.into();
+        Ok(())
+    }
+
     pub fn home(&self) -> Result<Settings> {
         Ok(self.setting(KEY)?.map(|s| serde_json::from_str(&s)).transpose()?.unwrap_or_default())
     }

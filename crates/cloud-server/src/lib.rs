@@ -54,7 +54,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -111,6 +111,8 @@ pub struct Config {
     /// Where the administration panel listens (`None`: no panel), and the address it is opened at (by default
     /// `http://localhost:<port>`).
     pub admin_listen: Option<SocketAddr>,
+    /// The administrator to be: until there is one, each start leaves a code in the output for the first passkey.
+    pub admin_email: Option<String>,
     /// `None`: no `/metrics`.
     pub metrics_listen: Option<SocketAddr>,
     pub admin_url: Option<String>,
@@ -155,6 +157,7 @@ impl Config {
             metrics_listen: None,
             admin_listen: Some("127.0.0.1:23651".parse().expect("valid address")),
             admin_url: None,
+            admin_email: None,
             trusted_proxies: Default::default(),
             backup_dir: None,
             backup_hour: 3,
@@ -188,7 +191,7 @@ pub struct App {
     /// When a notebook of a full account was last asked for a snapshot to make room.
     room_asked: Mutex<HashMap<Uuid, Instant>>,
     pub(crate) setup: setup_key::SetupKey,
-    pub(crate) mailer: Arc<dyn mail::Mailer>,
+    mailer: RwLock<Arc<dyn mail::Mailer>>,
     /// OPAQUE logins between start and finish: id → (owner, session hash, server state, expiry).
     pub(crate) logins: Mutex<HashMap<Uuid, account::PendingLogin>>,
     /// When codes were sent, per address and per IP address (for the hourly limits).
@@ -205,6 +208,18 @@ pub struct App {
     pub(crate) admin_url: Mutex<Option<String>>,
     /// `None`: Folio's own server.
     pub(crate) home: Option<Arc<home::Home>>,
+    /// What the panel of Folio's own server changes (a server of one's own has them in `home`).
+    rules: RwLock<home::settings::Settings>,
+}
+
+/// The mail of the panel comes before the one of the options. With neither the server works, and its panel says it.
+fn mailer_of(cfg: &Config, s: &home::settings::Settings) -> Result<Arc<dyn mail::Mailer>> {
+    Ok(match (&cfg.smtp, s.mail.on) {
+        (_, true) => Arc::new(mail::SmtpMailer::new(&home::smtp(&s.mail))?),
+        (Some(o), _) => Arc::new(mail::SmtpMailer::new(o)?),
+        _ if cfg.dev => Arc::new(mail::DevMailer::default()),
+        _ => Arc::new(mail::NoMailer),
+    })
 }
 
 impl App {
@@ -212,7 +227,8 @@ impl App {
         let own = cfg.home.then(|| home::start::configure(&mut cfg)).transpose()?;
         std::fs::create_dir_all(&cfg.data_dir).with_context(|| format!("creating {}", cfg.data_dir.display()))?;
         let mut db = Db::open(&cfg.data_dir.join("folio-cloud.db"))?;
-        db.policy = own.as_ref().map(Into::into).unwrap_or_default();
+        let rules = db.rules(&cfg)?;
+        db.policy = own.as_ref().unwrap_or(&rules).into();
         let blobs = Arc::new(blob::DiskBlobStore::new(cfg.data_dir.join("blobs"))?);
         // Files left by a deletion that did not finish.
         for nb in db.deleted_notebooks()? {
@@ -220,12 +236,7 @@ impl App {
         }
         let setup = setup_key::SetupKey::load_or_create(&cfg.setup_key.clone().unwrap_or_else(|| cfg.data_dir.join("server-setup.key")))?;
         let codes: Arc<home::PanelMailer> = Default::default();
-        let mailer: Arc<dyn mail::Mailer> = match (&cfg.smtp, cfg.dev) {
-            (None, _) if own.is_some() => codes.clone(),
-            (Some(s), _) => Arc::new(mail::SmtpMailer::new(s)?),
-            (None, true) => Arc::new(mail::DevMailer::default()),
-            (None, false) => anyhow::bail!("no way to send sign-in codes: give --smtp-host and --mail-from (or --dev for development)"),
-        };
+        let mailer: Arc<dyn mail::Mailer> = if own.is_some() && cfg.smtp.is_none() { codes.clone() } else { mailer_of(&cfg, &rules)? };
         let passkeys = cfg.public_url.as_deref().map(|u| passkey::Passkeys::new(u, cfg.rp_id.as_deref())).transpose()?;
         if passkeys.is_none() && own.is_none() {
             folio_log::warn("cloud: no --public-url: passkeys are off", &[]);
@@ -261,10 +272,37 @@ impl App {
             snapshot_asked: Mutex::new(HashMap::new()),
             room_asked: Mutex::new(HashMap::new()),
             setup,
-            mailer,
+            mailer: RwLock::new(mailer),
+            rules: RwLock::new(rules),
             logins: Mutex::new(HashMap::new()),
             code_sends: Mutex::new(HashMap::new()),
         }))
+    }
+
+    /// What whoever runs this server chose in its panel, whichever the edition.
+    pub(crate) fn settings(&self) -> home::settings::Settings {
+        match &self.home {
+            Some(h) => h.settings(),
+            None => self.rules.read().unwrap_or_else(|e| e.into_inner()).clone(),
+        }
+    }
+
+    pub(crate) fn mailer(&self) -> Arc<dyn mail::Mailer> {
+        self.mailer.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Is there a way to send mail?
+    pub(crate) fn has_mail(&self) -> bool {
+        self.cfg.smtp.is_some() || self.cfg.dev || self.settings().mail.on
+    }
+
+    /// Keep the settings of Folio's own server, which rule from now on.
+    pub(crate) fn set_rules(&self, db: &mut Db, s: home::settings::Settings) -> Result<()> {
+        let mailer = mailer_of(&self.cfg, &s)?;
+        db.set_rules(&s)?;
+        *self.mailer.write().unwrap_or_else(|e| e.into_inner()) = mailer;
+        *self.rules.write().unwrap_or_else(|e| e.into_inner()) = s;
+        Ok(())
     }
 
     /// Run `f` with the database on a blocking thread.
@@ -523,6 +561,11 @@ async fn asked_to_stop() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+/// An address as the server keeps it, or `None` if it is not one.
+pub fn email(s: &str) -> Option<String> {
+    account::normalize_email(s).filter(|e| e.parse::<lettre::Address>().is_ok())
+}
+
 /// Is the server at `addr` answering? For Docker's health check and the like (`folio-cloud health`).
 pub fn health(addr: SocketAddr) -> Result<()> {
     use std::io::{Read as _, Write as _};
@@ -565,12 +608,20 @@ pub async fn serve(kept: &mut Config) -> Result<End> {
             Some((l, url))
         }
     };
+    let panel_port = kept.admin_listen.map(|a| a.port());
     let app = App::new(cfg)?;
     let trusted = Arc::new(app.cfg.trusted_proxies.clone());
     if let Some((l, url)) = panel {
         let r = admin::router(Arc::new(admin::Admin::new(app.clone(), &url)?)).layer(axum::middleware::from_fn_with_state(trusted.clone(), proxy::caller));
         folio_log::info("admin: listening", &[("address", folio_log::text(l.local_addr()?.to_string())), ("url", folio_log::text(&url))]);
         println!("administration panel at {url}");
+        if app.home.is_none() && app.cfg.admin_email.is_some() {
+            let given = app.cfg.admin_email.clone();
+            let code = app.db(move |db| if db.has_admin()? { Ok(None) } else { db.code_to_say(given.as_deref()) }).await?;
+            if let Some(c) = code {
+                home::say_code(&c);
+            }
+        }
         tokio::spawn(async move { axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await });
     }
     if let Some(at) = app.cfg.metrics_listen {
@@ -615,7 +666,7 @@ pub async fn serve(kept: &mut Config) -> Result<End> {
             }
             r
         }));
-        let s = axum::serve(home::tls::Ready::new(listener, certs)?, router.into_make_service_with_connect_info::<home::tls::Peer>()).with_graceful_shutdown(asked_to_stop());
+        let s = axum::serve(home::tls::Ready::new(listener, certs, panel_port)?, router.into_make_service_with_connect_info::<home::tls::Peer>()).with_graceful_shutdown(asked_to_stop());
         return tokio::select! {
             r = std::future::IntoFuture::into_future(s) => { r?; folio_log::info("cloud: stopped", &[]); Ok(End::Asked) }
             () = h.again.notified() => { folio_log::info("home: starting again with other settings", &[]); Ok(End::Again) }

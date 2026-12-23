@@ -4,6 +4,7 @@
 use std::io::{BufRead as _, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use folio_cloud::admin::{Access, ROUTES};
@@ -15,6 +16,8 @@ struct Home {
     folio: String,
     panel: String,
     cookie: Option<String>,
+    /// What Docker would keep as its log.
+    said: Arc<Mutex<Vec<String>>>,
 }
 
 impl Drop for Home {
@@ -55,8 +58,10 @@ impl Home {
                 break a.trim().to_string();
             }
         };
-        std::thread::spawn(move || for _ in lines {});
-        Home { child, folio, panel, cookie: None }
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let to = said.clone();
+        std::thread::spawn(move || lines.map_while(Result::ok).for_each(|l| to.lock().unwrap().push(l)));
+        Home { child, folio, panel, cookie: None, said }
     }
 
     fn raw(&mut self, method: &str, path: &str, body: Value, headers: &[(&str, &str)]) -> (u16, Vec<u8>) {
@@ -138,7 +143,7 @@ fn from_nothing_to_a_server_of_ones_own() {
     h.ok("POST", "/api/own/password", json!({ "password": pw }));
     assert!(h.cookie.is_some());
     // Whoever comes later is not the owner.
-    let mut other = Home { child: Command::new("true").spawn().unwrap(), folio: h.folio.clone(), panel: h.panel.clone(), cookie: None };
+    let mut other = Home { child: Command::new("true").spawn().unwrap(), folio: h.folio.clone(), panel: h.panel.clone(), cookie: None, said: Default::default() };
     other.no("POST", "/api/own/password", json!({ "password": new_password() }), "conflict");
     other.no("GET", "/api/own/restorable", Value::Null, "conflict");
     other.no("POST", "/api/own/restore", json!({ "id": "x" }), "conflict");
@@ -303,4 +308,39 @@ fn a_backup_makes_the_same_server_somewhere_else() {
     h.back();
     h.ok("POST", "/api/own/login", json!({ "password": pw }));
     assert_ne!(h.ok("GET", "/api/own", Value::Null)["address"]["fingerprint"], print);
+}
+
+#[test]
+fn a_forgotten_password_is_changed_with_the_code_of_the_log() {
+    let (data, copies) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut h = Home::start(data.path(), copies.path());
+    let (old, new) = (new_password(), new_password());
+    h.no("POST", "/api/own/forgot", json!({}), "conflict");
+    h.ok("POST", "/api/own/password", json!({ "password": old }));
+    let mine = h.cookie.take();
+    let codes = |h: &Home| -> Vec<String> {
+        std::thread::sleep(Duration::from_millis(200));
+        h.said.lock().unwrap().iter().filter(|l| l.contains("15 minutes")).map(|l| l.rsplit(' ').next().unwrap().to_string()).collect()
+    };
+    h.no("POST", "/api/own/forgot/finish", json!({ "code": "AAAA-AAAA", "password": new }), "code_gone");
+    h.ok("POST", "/api/own/forgot", json!({}));
+    h.ok("POST", "/api/own/forgot", json!({}));
+    let first = codes(&h);
+    assert_eq!(first.len(), 1, "asked for twice, it is the same");
+    for _ in 0..5 {
+        h.no("POST", "/api/own/forgot/finish", json!({ "code": "AAAA-AAAA", "password": new }), "wrong_code");
+    }
+    h.no("POST", "/api/own/forgot/finish", json!({ "code": first[0], "password": new }), "code_gone");
+    h.ok("POST", "/api/own/forgot", json!({}));
+    let code = codes(&h).pop().unwrap();
+    assert_ne!(code, first[0]);
+    h.no("POST", "/api/own/forgot/finish", json!({ "code": code, "password": "short" }), "bad");
+    h.ok("POST", "/api/own/forgot/finish", json!({ "code": code.to_lowercase().replace('-', " "), "password": new }));
+    assert_eq!(h.call("GET", "/api/own", Value::Null).0, 200);
+    // Whoever was in is out, the code is spent, and only the new one is good.
+    h.cookie = mine;
+    assert_eq!(h.call("GET", "/api/own", Value::Null).0, 401);
+    h.no("POST", "/api/own/forgot/finish", json!({ "code": code, "password": old }), "code_gone");
+    h.no("POST", "/api/own/login", json!({ "password": old }), "refused");
+    h.ok("POST", "/api/own/login", json!({ "password": new }));
 }

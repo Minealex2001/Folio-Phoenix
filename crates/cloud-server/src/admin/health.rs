@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::backup::{BackupInfo, Backups};
-use super::db::{AdminWho, DAY_MS};
+use super::db::AdminWho;
 use super::disk::{self, Space};
 use super::{Admin, AdminErr, Body, Res, done};
 use crate::App;
@@ -20,8 +20,6 @@ use crate::db::{Db, now_ms};
 use crate::mail::Mail;
 
 const KEEP: &[usize] = &[7, 14, 30];
-/// A night was missed.
-const BACKUP_OLD_MS: i64 = 2 * DAY_MS;
 
 /// The server's backups, and the one being made.
 pub(crate) struct Copies {
@@ -64,19 +62,19 @@ fn health(app: &App) -> anyhow::Result<Health> {
     let mail = db.mail_state()?;
     let used = db.all_used()?;
     drop(db);
-    let own = app.home.as_ref().map(|h| h.settings());
-    let backups_on = own.as_ref().is_none_or(|s| s.backup.on);
-    let old = copies.first().is_some_and(|c| now_ms() - c.at_ms > own.as_ref().map_or(BACKUP_OLD_MS, crate::home::backup_old_ms));
+    let own = app.settings();
+    let backups_on = own.backup.on;
+    let old = copies.first().is_some_and(|c| now_ms() - c.at_ms > crate::home::backup_old_ms(&own));
     let mut problems = Vec::new();
-    // On a server of one's own, also what its owner let Folio take.
-    let near = own.as_ref().and_then(|s| Some(used as f64 >= s.space_max? as f64 * f64::from(s.warn_at) / 100.)).unwrap_or(false);
+    // Also what whoever runs it let Folio take.
+    let near = own.space_max.is_some_and(|m| used as f64 >= m as f64 * f64::from(own.warn_at) / 100.);
     if near || (disk.total > 0 && (disk.total - disk.free) as f64 >= disk.total as f64 * 0.9) {
         problems.push("disk".to_string());
     }
     if app.copies.is_some() && backups_on && (backup_failed || old) {
         problems.push("backup".into());
     }
-    if mail.0 == Some(false) {
+    if mail.0 == Some(false) || (app.home.is_none() && !app.has_mail()) {
         problems.push("mail".into());
     }
     Ok(Health { disk, copies, backup_failed, mail, problems })
@@ -132,7 +130,7 @@ pub async fn server(State(a): State<Arc<Admin>>) -> Res {
             "version": env!("CARGO_PKG_VERSION"),
             "disk": { "attachments": stored.attachments, "notebooks": stored.notebooks, "system": used.saturating_sub(stored.attachments + stored.notebooks), "free": h.disk.free, "total": h.disk.total },
             "backup": { "configured": app.copies.is_some(), "keep": keep(&db)?, "running": running(app), "progress": progress, "failed": h.backup_failed, "list": list },
-            "mail": { "ok": h.mail.0, "last": h.mail.1, "dev": app.cfg.smtp.is_none() },
+            "mail": { "ok": h.mail.0, "last": h.mail.1, "dev": app.cfg.dev && app.cfg.smtp.is_none(), "none": !app.has_mail() },
             "errors": errors,
         }))
     })
@@ -221,11 +219,13 @@ pub async fn set_keep(State(a): State<Arc<Admin>>, Extension(who): Extension<Adm
     }
     let deleted = blocking(&a.app, move |app| {
         let n_now = app.copies.as_ref().map(|c| c.store.list()).transpose()?.unwrap_or_default().len();
-        let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
+        let mut db = app.db.lock().unwrap_or_else(|e| e.into_inner());
         if n_now > req.n && req.n < keep(&db)? && !db.take_confirmation(&who.token_hash)? {
             return Ok(None);
         }
-        db.set_setting("backup_keep", &req.n.to_string())?;
+        let mut s = app.settings();
+        s.backup.keep = req.n;
+        app.set_rules(&mut db, s)?;
         db.log_admin(&who.email, "srv", "keep", json!({ "n": req.n }))?;
         drop(db);
         // While one is being made, its end deletes the ones too many.
@@ -239,7 +239,7 @@ pub async fn set_keep(State(a): State<Arc<Admin>>, Extension(who): Extension<Adm
     Ok(Json(json!({ "deleted": deleted })).into_response())
 }
 
-/// Every night at the hour of the options (UTC), or as soon as one is a day late or there is none.
+/// Every night (or week) at the hour of the settings, or as soon as one is a day late or there is none.
 pub(crate) fn backup_due(app: &App) -> anyhow::Result<bool> {
     let Some(c) = &app.copies else { return Ok(false) };
     if app.db.lock().unwrap_or_else(|e| e.into_inner()).setting("backup_failed")?.as_deref() == Some("1") {
@@ -247,12 +247,7 @@ pub(crate) fn backup_due(app: &App) -> anyhow::Result<bool> {
         let last = app.db.lock().unwrap_or_else(|e| e.into_inner()).server_errors()?.into_iter().find(|e| e.kind == "backup").map_or(0, |e| e.last);
         return Ok(now_ms() - last > 3600 * 1000);
     }
-    if let Some(h) = &app.home {
-        return Ok(crate::home::backup_due(&h.settings(), c.store.list()?.first().map(|b| b.at_ms), now_ms()));
-    }
-    let Some(last) = c.store.list()?.first().map(|b| now_ms() - b.at_ms) else { return Ok(true) };
-    let hour = now_ms() / (3600 * 1000) % 24;
-    Ok(last > 26 * 3600 * 1000 || (last > 20 * 3600 * 1000 && hour == app.cfg.backup_hour as i64))
+    Ok(crate::home::backup_due(&app.settings(), c.store.list()?.first().map(|b| b.at_ms), now_ms()))
 }
 
 // ------------------------------------------------------------------ mail, errors, log
@@ -298,14 +293,12 @@ impl App {
 /// Write to the administrators about the problems that have begun since the last time (on a blocking thread).
 /// That the mail fails, only the panel can say.
 pub(crate) fn alert(app: &App) -> anyhow::Result<()> {
-    let mut now: Vec<String> = health(app)?.problems.into_iter().filter(|p| p != "mail").collect();
-    let own = app.home.as_ref().map(|h| h.settings());
-    if let Some(s) = &own {
-        if !s.ready {
-            return Ok(());
-        }
-        now = crate::home::own_problems(app, s, now)?;
+    let now: Vec<String> = health(app)?.problems.into_iter().filter(|p| p != "mail").collect();
+    let s = app.settings();
+    if !s.ready {
+        return Ok(());
     }
+    let now = crate::home::own_problems(app, &s, now)?;
     let (told, admins) = {
         let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
         (db.setting("alerted")?.unwrap_or_default(), db.admin_emails()?)
@@ -317,9 +310,13 @@ pub(crate) fn alert(app: &App) -> anyhow::Result<()> {
     }
     let mut sent = true;
     if !new.is_empty() && !admins.is_empty() {
-        let panel = if own.is_some() { crate::home::panel_url(app) } else { app.admin_url.lock().unwrap_or_else(|e| e.into_inner()).clone() };
+        let panel = if app.home.is_some() { crate::home::panel_url(app) } else { app.admin_url.lock().unwrap_or_else(|e| e.into_inner()).clone() };
         let mail = Mail::Alert { problems: new.clone(), panel: panel.unwrap_or_default() };
-        sent = if let Some(s) = &own { crate::home::tell(app, s, &mail) } else { admins.iter().fold(false, |ok, to| app.mail_now(to, &mail).is_ok() || ok) };
+        sent = if app.home.is_none() && s.alerts.to == crate::home::settings::To::Mail {
+            admins.iter().fold(false, |ok, to| app.mail_now(to, &mail).is_ok() || ok)
+        } else {
+            crate::home::tell(app, &s, &mail)
+        };
     }
     // What could not be sent is tried again.
     let told: Vec<&str> = now.iter().filter(|p| sent || !new.contains(p)).map(String::as_str).collect();

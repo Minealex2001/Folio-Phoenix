@@ -24,8 +24,6 @@ trap finish EXIT
 
 # `tls internal`: a certificate of Caddy's own, for names that exist only here.
 sed -i 's/^{\$FOLIO.*} {$/&\n\ttls internal/' Caddyfile dev.caddy
-head -c 24 /dev/urandom | base64 > smtp-password.txt
-chmod 644 smtp-password.txt
 cat > .env <<EOF
 FOLIO_DOMAIN=cloud.localhost
 FOLIO_DEV_DOMAIN=cloud-dev.localhost
@@ -33,6 +31,8 @@ FOLIO_PANEL_DOMAIN=panel.localhost
 SMTP_HOST=smtp.invalid
 SMTP_USER=test
 MAIL_FROM=folio@example.org
+SMTP_PASSWORD=$(head -c 24 /dev/urandom | base64)
+ADMIN_EMAIL=admin@example.org
 EOF
 cat > test.yml <<EOF
 services:
@@ -60,6 +60,8 @@ done
 echo "- the panel has its own name, for the machines at home and nobody else"
 panel() { curl -sk --noproxy '*' --resolve "panel.localhost:$https:127.0.0.1" -H 'Host: panel.localhost' "https://panel.localhost:$https/api/state"; }
 panel | grep '"has_admin":false' > /dev/null
+echo "- the first administrator's code is in the log"
+dc logs folio-cloud | grep -E '15 minutes\): +[A-Z2-9]{4}-[A-Z2-9]{4}' > /dev/null
 cp Caddyfile Caddyfile.home
 sed 's/ private_ranges$/ 203.0.113.0\/24/' Caddyfile.home > Caddyfile
 dc exec -T caddy caddy reload --config /etc/caddy/Caddyfile 2> /dev/null
@@ -74,7 +76,10 @@ cli admin stats --data-dir /data | grep accounts > /dev/null
 
 echo "- it runs without privileges and stops when asked"
 c=$(dc ps -q folio-cloud)
-[ "$(docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}}' "$c")" = "10001:10001 true" ]
+[ "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$c")" = true ]
+pid=$(docker inspect -f '{{.State.Pid}}' "$c")
+awk '/^Uid:/ { exit !($2 == 10001 && $3 == 10001 && $4 == 10001) }' "/proc/$pid/status"
+awk '/^CapEff:/ { exit $2 !~ /^0+$/ }' "/proc/$pid/status"
 t=$(date +%s)
 dc stop folio-cloud > /dev/null 2>&1
 [ $(($(date +%s) - t)) -lt 8 ] || { echo "it had to be killed"; exit 1; }

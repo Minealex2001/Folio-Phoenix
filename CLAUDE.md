@@ -202,6 +202,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`). Hecho (2026-12-23): `folio-cloud home` (`crates/cloud-server/src/home/`, contrato en
   `docs/FOLIO_CLOUD_PROPIO.md`, `deploy/propio/`), con contraseña y HTTPS con huella (`cloud-proto/src/pin.rs`, `sync/src/pinned.rs`). El público
   sigue con `deploy/docker/` y sus opciones. La imagen de ghcr.io sale de `cloud-image.yml`, que solo publica desde `master`. Sin probar en un NAS.
+  **Instalar sin comandos** (dueño, 2026-12-23, tajante: «tiene que ser lo más fácil posible»): el usuario solo pega el compose; nada de `.env`, permisos,
+  secretos ni SSH. Todo lo demás, en el navegador. El servidor público tiene sus ajustes en el panel (`/api/settings`, kv `rules`; los planes siguen mandando
+  en el espacio por persona). Maqueta de instalar y conectar, sin aprobar: `crates/ui/mockup/instalar/`. La web irá en `app.folio.com.es` y se podrá usar sin
+  cuenta: entonces todo vive en el navegador y se pierde al borrar sus datos (con aviso).
   Entrar en la web con Folio (2026-12-23): `crates/cloud-server/src/oauth/`, solo el servidor (la web es otro repositorio). Una ruta
   para la web lleva `Access::Website`; un token suyo no abre nada más. Beta cerrada en `api.folio.com.es`; pruebas en `cloud-dev`.
   Maqueta del panel de administración aprobada (2026-12-22, con tres ediciones, planes, descuentos y licencias): `crates/ui/mockup/admin/`.

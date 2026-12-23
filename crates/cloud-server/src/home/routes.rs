@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::settings::{Settings, Way, is_domain};
+use super::settings::{Settings, Way, is_domain, is_rule};
 use super::{ADMIN, BAD_LOGINS, HOST, Home, KEY_TAG, SEATS, acme, hash, is_password, known_version, start, web};
 use crate::App;
 use crate::admin::db::AdminWho;
@@ -20,6 +20,9 @@ use crate::admin::{Admin, AdminErr, Body, Res, disk, done};
 use crate::db::now_ms;
 use crate::mail::{Mail, Mailer as _, SmtpMailer};
 
+/// How long the code for a forgotten password is good, and the tries it stands.
+const FORGOT: Duration = Duration::from_secs(15 * 60);
+const FORGOT_TRIES: u32 = 5;
 const MIN_PASSWORD: usize = 10;
 /// Wrong passwords before it makes one wait, and the longest wait.
 const TRIES: u32 = 5;
@@ -173,6 +176,59 @@ pub async fn change_password(State(a): State<Arc<Admin>>, ConnectInfo(peer): Con
     Ok(done().into_response())
 }
 
+/// Forgotten: a code goes to the server's log, which only its owner sees. Asked for again, it is the same one.
+pub async fn forgot(State(a): State<Arc<Admin>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Body(_): Body<Value>) -> Res {
+    only_home(peer)?;
+    if !a.app.db(|db| db.has_password()).await? {
+        return Err(AdminErr::conflict("there is no password yet"));
+    }
+    let mut f = home(&a).forgot.lock().unwrap_or_else(|e| e.into_inner());
+    if !f.as_ref().is_some_and(|(_, until, left)| *until > Instant::now() && *left > 0) {
+        let code = crate::admin::db::new_code();
+        super::say_code(&code);
+        folio_log::info("home: a code for a forgotten password is in the server's output", &[]);
+        *f = Some((code, Instant::now() + FORGOT, FORGOT_TRIES));
+    }
+    Ok(done().into_response())
+}
+
+#[derive(Deserialize)]
+pub struct Forgotten {
+    code: String,
+    password: String,
+}
+
+pub async fn forgot_finish(State(a): State<Arc<Admin>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Body(req): Body<Forgotten>) -> Res {
+    only_home(peer)?;
+    fit(&req.password)?;
+    let clean = |c: &str| c.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_uppercase();
+    {
+        let mut f = home(&a).forgot.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((code, _, left)) = f.as_mut().filter(|(_, until, left)| *until > Instant::now() && *left > 0) else {
+            return Err(AdminErr::new(StatusCode::GONE, "code_gone", "ask for another code"));
+        };
+        if !folio_cloud_proto::crypto::ct_eq(clean(code).as_bytes(), clean(&req.code).as_bytes()) {
+            *left -= 1;
+            return Err(AdminErr::new(StatusCode::BAD_REQUEST, "wrong_code", "wrong code"));
+        }
+        *f = None;
+    }
+    let hashed = blocking(move || hash(&req.password)).await?;
+    a.app
+        .db(move |db| {
+            db.set_password(&hashed, false)?;
+            db.end_sessions()?;
+            db.log_admin(ADMIN, "srv", "password", json!({}))
+        })
+        .await?;
+    home(&a).tries.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    open_session(&a).await
+}
+
+fn only_home(peer: SocketAddr) -> Result<(), AdminErr> {
+    if from_home(peer.ip()) { Ok(()) } else { Err(AdminErr::new(StatusCode::FORBIDDEN, "home_only", "open it from the network the server is in")) }
+}
+
 pub async fn end_sessions(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>) -> Res {
     let n = a.app.db(move |db| db.end_other_sessions(&who.token_hash)).await?;
     Ok(Json(json!({ "closed": n })).into_response())
@@ -248,10 +304,9 @@ pub async fn restore(State(a): State<Arc<Admin>>, Body(req): Body<Restore>) -> R
 
 /// The settings, everywhere they rule.
 fn keep(app: &App, db: &mut crate::db::Db, s: Settings) -> anyhow::Result<()> {
+    let Some(h) = &app.home else { return app.set_rules(db, s) };
     db.set_home(&s)?;
-    if let Some(h) = &app.home {
-        *h.settings.write().unwrap_or_else(|e| e.into_inner()) = s;
-    }
+    *h.settings.write().unwrap_or_else(|e| e.into_inner()) = s;
     Ok(())
 }
 
@@ -284,12 +339,30 @@ fn host_of(headers: &HeaderMap) -> String {
 }
 
 fn state(app: &App, host: &str) -> anyhow::Result<Value> {
-    let h = app.home.as_ref().expect("this edition");
-    let s = h.settings();
+    let s = app.settings();
     let space = disk::space(&app.cfg.data_dir).unwrap_or_default();
     let last = app.copies.as_ref().map(|c| c.store.list()).transpose()?.unwrap_or_default().into_iter().next();
     let same = app.cfg.backup_dir.as_ref().is_some_and(|b| super::same_disk(&app.cfg.data_dir, b));
     let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
+    let mut v = serde_json::to_value(&s)?;
+    if let Some(o) = v.as_object_mut() {
+        o.retain(|k, _| k != "ready" && (app.home.is_some() || is_rule(k)));
+        o["mail"]["has_password"] = json!(!s.mail.password.is_empty());
+        o["mail"].as_object_mut().map(|m| m.remove("password"));
+    }
+    let (checked, latest) = known_version(&db)?;
+    let mut all = json!({
+        "settings": v,
+        "disk": { "total": space.total, "free": space.free, "folio": db.all_used()? },
+        "backup": { "folder": app.copies.is_some(), "same_disk": same, "last": last.as_ref().map(|b| b.at_ms), "bytes": last.map(|b| b.bytes) },
+        "sessions": db.admin_sessions()?,
+        "version": { "current": env!("CARGO_PKG_VERSION"), "latest": latest, "checked": checked },
+    });
+    let Some(h) = &app.home else {
+        // The mail of the options, which the panel's comes before.
+        all["mail_given"] = json!(app.cfg.smtp.as_ref().map(|m| &m.host));
+        return Ok(all);
+    };
     // Opened from this very computer, the address the others see it at.
     let seen = db.setting(HOST)?;
     let host = if !host.starts_with("localhost") && !host.starts_with("127.") {
@@ -300,23 +373,16 @@ fn state(app: &App, host: &str) -> anyhow::Result<Value> {
     } else {
         seen.unwrap_or_else(|| host.to_string())
     };
-    let mut v = serde_json::to_value(&s)?;
-    if let Some(o) = v.as_object_mut() {
-        o.remove("ready");
-        o["mail"]["has_password"] = json!(!s.mail.password.is_empty());
-        o["mail"].as_object_mut().map(|m| m.remove("password"));
-    }
     let (url, connect) = address(app, &s, &host);
-    let (checked, latest) = known_version(&db)?;
-    Ok(json!({
-        "settings": v,
-        "disk": { "total": space.total, "free": space.free, "folio": db.all_used()? },
-        "backup": { "folder": app.copies.is_some(), "same_disk": same, "last": last.as_ref().map(|b| b.at_ms), "bytes": last.map(|b| b.bytes) },
-        "address": { "url": url, "connect": connect, "fingerprint": (s.way == Way::Home).then(|| h.certs.fingerprint()), "cert_until": (s.way == Way::Domain).then(|| h.certs.until(&s.domain)).flatten() },
-        "sessions": db.admin_sessions()?, "seats": SEATS, "people": db.seats_taken()?,
-        "version": { "current": env!("CARGO_PKG_VERSION"), "latest": latest, "checked": checked },
-        "restarting": h.restarting.load(Ordering::SeqCst),
-    }))
+    for (k, v) in [
+        ("address", json!({ "url": url, "connect": connect, "fingerprint": (s.way == Way::Home).then(|| h.certs.fingerprint()), "cert_until": (s.way == Way::Domain).then(|| h.certs.until(&s.domain)).flatten() })),
+        ("seats", json!(SEATS)),
+        ("people", json!(db.seats_taken()?)),
+        ("restarting", json!(h.restarting.load(Ordering::SeqCst))),
+    ] {
+        all[k] = v;
+    }
+    Ok(all)
 }
 
 pub async fn get(State(a): State<Arc<Admin>>, headers: HeaderMap) -> Res {
@@ -349,12 +415,15 @@ pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
     if let Some(d) = change.get_mut("domain") {
         *d = json!(d.as_str().unwrap_or_default().trim().trim_end_matches('.').to_ascii_lowercase());
     }
-    let (app, h) = (a.app.clone(), home(&a).clone());
+    let app = a.app.clone();
     let fields: Vec<String> = change.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    if app.home.is_none() && !fields.iter().all(|f| is_rule(f)) {
+        return Err(AdminErr::bad("no such setting"));
+    }
     let restart = blocking(move || {
         let made = app.copies.as_ref().map(|c| c.store.list()).transpose()?.unwrap_or_default().len();
         let mut db = app.db.lock().unwrap_or_else(|e| e.into_inner());
-        let old = h.settings();
+        let old = app.settings();
         let mut v = serde_json::to_value(&old)?;
         merge(&mut v, change);
         let new = match serde_json::from_value::<Settings>(v) {
@@ -364,18 +433,20 @@ pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
         if let Some(what) = new.problem() {
             return Ok(Err(AdminErr::bad(what)));
         }
-        let restart = old.restarts(&new);
+        let restart = app.home.is_some() && old.restarts(&new);
         if restart && crate::admin::health::running(&app) {
             return Ok(Err(AdminErr::conflict("a backup is being made")));
         }
         // While the wizard runs there is nothing to lose.
         let fewer = new.backup.keep < old.backup.keep && made > new.backup.keep;
-        let gone = fewer || old.deletes(&new) || (old.books && !new.books);
+        // Whoever chooses the mail of Folio's server reads the codes people sign in with.
+        let mail = app.home.is_none() && old.mail != new.mail;
+        let gone = mail || fewer || old.deletes(&new) || (old.books && !new.books);
         if old.ready && gone && !db.take_confirmation(&who.token_hash)? {
             return Ok(Err(AdminErr::confirm()));
         }
         let n = new.backup.keep;
-        db.log_admin(ADMIN, "srv", "settings", json!({ "fields": fields }))?;
+        db.log_admin(&who.email, "srv", "settings", json!({ "fields": fields }))?;
         keep(&app, &mut db, new)?;
         drop(db);
         if let Some(c) = app.copies.as_ref().filter(|_| fewer && !crate::admin::health::running(&app)) {
@@ -459,7 +530,7 @@ pub async fn mail_test(State(a): State<Arc<Admin>>, Body(req): Body<TryMail>) ->
     if !crate::account::under_limit(&a.app, "admin-mail-test".into(), 20) {
         return Err(AdminErr::new(StatusCode::TOO_MANY_REQUESTS, "wait", "too many tests"));
     }
-    let s = home(&a).settings();
+    let s = a.app.settings();
     let mut v = serde_json::to_value(&s.mail).map_err(anyhow::Error::from)?;
     merge(&mut v, req.mail);
     let mail: super::settings::Mail = serde_json::from_value(v).map_err(|_| AdminErr::bad("mail"))?;
@@ -492,12 +563,12 @@ pub async fn key(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
     let app = a.app.clone();
     let b = blocking(move || {
         // The wizard asks for it with the password just typed.
-        let ready = app.home.as_ref().is_some_and(|h| h.settings().ready);
+        let ready = app.settings().ready;
         let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
         if ready && !db.take_confirmation(&who.token_hash)? {
             return Ok(None);
         }
-        db.log_admin(ADMIN, "srv", "key", json!({}))?;
+        db.log_admin(&who.email, "srv", "key", json!({}))?;
         let at = app.cfg.setup_key.clone().unwrap_or_else(|| app.cfg.data_dir.join(start::KEY_FILE));
         Ok(Some(std::fs::read(at)?))
     })
@@ -510,13 +581,13 @@ pub async fn diagnostics(State(a): State<Arc<Admin>>) -> Res {
     let app = a.app.clone();
     let text = blocking(move || {
         use std::fmt::Write as _;
-        let s = app.home.as_ref().expect("this edition").settings();
+        let s = app.settings();
         let space = disk::space(&app.cfg.data_dir).unwrap_or_default();
         let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
         let (accounts, books) = db.live_counts()?;
         let mut t = String::new();
         writeln!(t, "folio-cloud {} ({} {})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)?;
-        writeln!(t, "way {:?}, mail {}, alerts {:?}, backups {} {:?} keep {}", s.way, s.mail.on, s.alerts.to, s.backup.on, s.backup.every, s.backup.keep)?;
+        writeln!(t, "edition {}, way {:?}, mail {}, alerts {:?}, backups {} {:?} keep {}", if app.home.is_some() { "own" } else { "folio" }, s.way, app.has_mail(), s.alerts.to, s.backup.on, s.backup.every, s.backup.keep)?;
         writeln!(t, "accounts {accounts}, notebooks {books}, used {}, limit {:?}, disk {} free {}", db.all_used()?, s.space_max, space.total, space.free)?;
         writeln!(t, "connected {}, mail {:?}, backup failed {:?}", app.connections(), db.mail_state()?, db.setting("backup_failed")?)?;
         for e in db.server_errors()? {

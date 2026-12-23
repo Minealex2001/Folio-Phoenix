@@ -49,6 +49,14 @@ foreach ($f in 'Caddyfile', '.env.example', 'compose.dev.yml', 'dev.caddy') {
 
 Copy-Item (Join-Path $PSScriptRoot 'cloud-panel.ps1') $Salida
 
+# El servidor para casa: el mismo fichero que usa todo el mundo, con la imagen importada.
+$own = [IO.File]::ReadAllText((Join-Path (Join-Path (Join-Path $root 'deploy') 'propio') 'compose.yml')) -replace "`r`n", "`n"
+$from = "    image: ghcr.io/minealex2001/folio-cloud:latest`n    pull_policy: always # Para actualizar: parar y arrancar.`n"
+if (-not $own.Contains($from)) { throw 'deploy/propio/compose.yml ha cambiado: hay que actualizar este guion.' }
+$dir = Join-Path $Salida 'propio'
+New-Item -ItemType Directory -Force $dir | Out-Null
+[IO.File]::WriteAllText((Join-Path $dir 'compose.yml'), $own.Replace($from, "    image: folio-cloud:latest`n    pull_policy: never`n"))
+
 $mb = [math]::Round((Get-Item $tar).Length / 1MB, 1)
 Write-Host ''
 Write-Host "Listo: $Salida"

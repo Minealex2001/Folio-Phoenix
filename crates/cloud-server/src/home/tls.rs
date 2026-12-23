@@ -15,7 +15,7 @@ use anyhow::{Context, Result};
 use axum::extract::connect_info::Connected;
 use axum::serve::{IncomingStream, Listener};
 use rcgen::{CertificateParams, CustomExtension, DnType, KeyPair, PublicKeyData as _};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncReadExt as _, AsyncWriteExt as _, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio_rustls::TlsAcceptor;
@@ -263,8 +263,9 @@ pub struct Ready {
 }
 
 impl Ready {
-    /// `certs`: `None`, plain HTTP (a proxy in front has the certificate).
-    pub fn new(l: TcpListener, certs: Option<Arc<Certs>>) -> Result<Ready> {
+    /// `certs`: `None`, plain HTTP (a proxy in front has the certificate). `panel`: its port, for the browsers that
+    /// come to this one.
+    pub fn new(l: TcpListener, certs: Option<Arc<Certs>>, panel: Option<u16>) -> Result<Ready> {
         let at = l.local_addr()?;
         // Ring, and not aws-lc: it builds for the image (musl, x86-64 and ARM) without more tools.
         #[allow(deprecated)]
@@ -286,7 +287,7 @@ impl Ready {
                 };
                 let (tx, tls) = (tx.clone(), tls.clone());
                 tokio::spawn(async move {
-                    if let Ok(Some(io)) = tokio::time::timeout(PATIENCE, greet(s, peer, tls)).await {
+                    if let Ok(Some(io)) = tokio::time::timeout(PATIENCE, greet(s, peer, tls, panel)).await {
                         let _ = tx.send((io, peer)).await;
                     }
                 });
@@ -297,7 +298,7 @@ impl Ready {
 }
 
 /// The handshake, or `None` if there is nothing to serve.
-async fn greet(mut s: TcpStream, peer: SocketAddr, tls: Option<TlsAcceptor>) -> Option<Io> {
+async fn greet(mut s: TcpStream, peer: SocketAddr, tls: Option<TlsAcceptor>, panel: Option<u16>) -> Option<Io> {
     let _ = s.set_nodelay(true);
     let Some(tls) = tls else { return Some(Io::Plain(s)) };
     let mut first = [0u8; 1];
@@ -309,6 +310,13 @@ async fn greet(mut s: TcpStream, peer: SocketAddr, tls: Option<TlsAcceptor>) -> 
         if peer.ip().to_canonical().is_loopback() {
             return Some(Io::Plain(s));
         }
+        let mut head = [0u8; 1024];
+        let n = s.read(&mut head).await.ok()?;
+        if let Some(to) = panel.filter(|_| super::routes::from_home(peer.ip())).and_then(|p| to_panel(&head[..n], p)) {
+            let _ = s.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
+            let _ = s.shutdown().await;
+            return None;
+        }
         let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 39\r\nConnection: close\r\n\r\nFolio Cloud: this address needs https.\n").await;
         let _ = s.shutdown().await;
         return None;
@@ -318,6 +326,17 @@ async fn greet(mut s: TcpStream, peer: SocketAddr, tls: Option<TlsAcceptor>) -> 
         return None; // Seeing the certificate was all.
     }
     Some(Io::Tls(Box::new(s)))
+}
+
+/// Somebody wrote Folio's port in a browser and meant the panel: where it is, if this is the front page.
+fn to_panel(head: &[u8], port: u16) -> Option<String> {
+    let mut lines = std::str::from_utf8(head).ok()?.split("\r\n");
+    if !lines.next()?.starts_with("GET / ") {
+        return None;
+    }
+    let host = lines.find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("host")))?.1.trim();
+    let name = if host.starts_with('[') { &host[..=host.find(']')?] } else { host.split(':').next()? };
+    (super::routes::may_open(host, "") && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:[]".contains(&b))).then(|| format!("http://{name}:{port}/"))
 }
 
 impl Listener for Ready {
@@ -358,6 +377,16 @@ mod tests {
         let c = |k: &SetupKey| Certs::new(k, dir.path().into()).unwrap().fingerprint().to_string();
         assert_eq!(c(&k("a")), c(&k("a")));
         assert_ne!(c(&k("a")), c(&k("b")));
+    }
+
+    #[test]
+    fn a_browser_at_folios_port_goes_to_the_panel() {
+        let ask = |path: &str, host: &str| to_panel(format!("GET {path} HTTP/1.1\r\nAccept: */*\r\nHost: {host}\r\n\r\n").as_bytes(), 23651);
+        assert_eq!(ask("/", "192.168.1.20:23650").as_deref(), Some("http://192.168.1.20:23651/"));
+        assert_eq!(ask("/", "[fd00::1]:23650").as_deref(), Some("http://[fd00::1]:23651/"));
+        for (p, h) in [("/status", "192.168.1.20"), ("/", "evil.example.com"), ("/", "a\"b"), ("/", "")] {
+            assert_eq!(ask(p, h), None, "{p} {h}");
+        }
     }
 
     #[test]

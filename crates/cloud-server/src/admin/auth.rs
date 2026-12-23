@@ -93,6 +93,17 @@ pub async fn first_code(State(a): State<Arc<Admin>>, ConnectInfo(peer): ConnectI
     Ok(Json(json!({ "setup": setup, "email": email, "options": options })).into_response())
 }
 
+/// A code in the server's log, which only who runs it sees: for the first passkey, or if they are all lost.
+pub async fn first_ask(State(a): State<Arc<Admin>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Body(_): Body<serde_json::Value>) -> Res {
+    limit(&a, peer)?;
+    let given = a.app.cfg.admin_email.clone();
+    match a.app.db(move |db| db.code_to_say(given.as_deref())).await? {
+        Some(code) => crate::home::say_code(&code),
+        None => return Err(AdminErr::new(StatusCode::CONFLICT, "no_admin", "the server has no administrator: --admin-email")),
+    }
+    Ok(super::done().into_response())
+}
+
 pub async fn first_finish(State(a): State<Arc<Admin>>, Body(req): Body<NewPasskey>) -> Res {
     let w = a.pk.take(req.setup).ok_or_else(AdminErr::gone)?;
     let id: Uuid = w

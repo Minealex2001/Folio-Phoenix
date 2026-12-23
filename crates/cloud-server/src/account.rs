@@ -288,7 +288,7 @@ pub async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
 
 pub async fn dev_last_code(State(app): State<Arc<App>>, Query(q): Query<EmailQuery>) -> Res {
     let email = normalize_email(&q.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;
-    match app.mailer.last_code(&email) {
+    match app.mailer().last_code(&email) {
         Some(code) => Ok(axum::Json(DevCode { code }).into_response()),
         None => Err(plain(StatusCode::NOT_FOUND, "no code sent to that address")),
     }

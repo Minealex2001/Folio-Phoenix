@@ -288,6 +288,15 @@ fn read_password(file: &std::path::Path) -> Result<String> {
     })
 }
 
+/// A server whose mail nobody has set up yet.
+pub struct NoMailer;
+
+impl Mailer for NoMailer {
+    fn send(&self, _: &str, _: &Mail, _: &str, _: &str) -> Result<(), MailError> {
+        Err(MailError { detail: "no mail set up".into(), cause: anyhow::anyhow!("the panel's settings and the options have no mail") })
+    }
+}
+
 pub struct SmtpMailer {
     transport: lettre::SmtpTransport,
     from: lettre::message::Mailbox,
@@ -359,7 +368,7 @@ impl App {
         };
         // A device names itself: nothing in it may look like another line of the mail.
         let (subject, body) = mail.text(lang, &crate::passkey::label(&name));
-        let r = self.mailer.send(to, mail, &subject, &body);
+        let r = self.mailer().send(to, mail, &subject, &body);
         let tag = crate::account::email_tag(to);
         let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
         let noted = match &r {

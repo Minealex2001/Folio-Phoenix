@@ -130,10 +130,10 @@ async function api(method, path, body, signal) {
   }
 }
 const SAID = {offline: 'err.offline', wait: 'err.wait', gone: 'err.gone', conflict: 'err.conflict', bad: 'err.bad', origin: 'err.origin', confirm: 'err.confirm',
-  cancelled: 'err.confirm', refused: 'login.refused', unsupported: 'err.unsupported', wrong_code: 'first.wrong', code_gone: 'first.gone', exists: 'make.exists', shared: 'err.shared', signed_out: 'err.signed_out'};
+  cancelled: 'err.confirm', refused: 'login.refused', unsupported: 'err.unsupported', wrong_code: 'first.wrong', code_gone: 'first.gone', no_admin: 'first.no_admin', exists: 'make.exists', shared: 'err.shared', signed_out: 'err.signed_out'};
 const said = e => t(own() && e.code === 'refused' ? 'own.wrong_password' : SAID[e.code] || 'err.internal');
 
-const PATHS = {own: '/own', codes: '/own/codes', restorable: '/own/restorable', overview: '/overview', invites: '/invites', accounts: '/accounts', plans: '/plans', server: '/server'};
+const PATHS = {own: '/own', settings: '/settings', codes: '/own/codes', restorable: '/own/restorable', overview: '/overview', invites: '/invites', accounts: '/accounts', plans: '/plans', server: '/server'};
 const pathOf = k => PATHS[k] || (k.startsWith('account/') ? '/accounts/' + encodeURIComponent(k.slice(8)) : '/log?kind=' + k.slice(4));
 const data = k => S.d[k]?.v;
 // Keeps what is on screen while it asks again; only the last answer counts.
@@ -151,7 +151,7 @@ async function load(k) {
   render(first && needs()[0] === k ? 'fresh' : '');
 }
 const drop = (...ks) => ks.forEach(k => { if (S.d[k]) S.d[k].seq++; });
-const needs = () => own() ? OWN.needs() : ({home: ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], plans: ['plans', 'overview'], plan: ['plans', 'overview'], server: ['server', 'overview'], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
+const needs = () => own() ? OWN.needs() : ({home: ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], plans: ['plans', 'overview'], plan: ['plans', 'overview'], server: S.arg ? ['settings', 'server', 'overview'] : ['server', 'overview', 'settings'], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
 const reload = () => Promise.all(needs().map(load));
 const inNet = () => S.me?.signed_in;
 
@@ -169,7 +169,7 @@ function watchCopy(k, v) {
   if (!S.copying) return;
   S.copying = false;
   for (const x of ['server', 'overview']) if (x !== k && data(x)) { data(x).backup.running = false; load(x); }
-  if (own()) load('own');
+  load(own() ? 'own' : 'settings');
   v.backup.failed ? toast(t('srv.not_done'), {bad: 1}) : toast(t('srv.done'));
 }
 let asking = false;
@@ -270,7 +270,7 @@ const V = {
   boot: () => S.boot === 'home' ? `<div class="gate-in">${empty('house', t('own.home_only'))}</div>` : S.boot === 'error' ? `<div class="gate-in">${failed()}</div>` : `<div role="status">${ic('loader-circle', 24, 'spin')}<span class="sr">${T('state.loading')}</span></div>`,
   login: () => own() ? OWN.login() : gate('Folio Cloud', t('login.sub'), `${btn(t(S.busy.has('gate') ? 'login.busy' : 'login.go'), 'enter', {v: 'pri lg', icon: 'key-round', busy: S.busy.has('gate')})}${gerr()}<button type="button" class="link" data-act="lost">${T('login.lost')}</button>`),
   first: () => S.step === 'code'
-    ? gate(t('first.title'), t('first.text'), `<label class="field code ${S.gateErr ? 'bad' : ''}"><span class="sr">${T('first.field')}</span><input id="fc" maxlength="9" placeholder="····-····" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"></label>${gerr()}${btn(t(S.busy.has('gate') ? 'first.busy' : 'first.go'), 'code', {v: 'pri lg', id: 'fcGo', dis: S.code.length < 8, busy: S.busy.has('gate')})}${S.me.has_admin ? `<a class="link" href="#/login">${T('first.have')}</a>` : ''}`)
+    ? gate(t('first.title'), t('first.text'), `<label class="field code ${S.gateErr ? 'bad' : ''}"><span class="sr">${T('first.field')}</span><input id="fc" maxlength="9" placeholder="····-····" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"></label>${gerr()}${btn(t(S.busy.has('gate') ? 'first.busy' : 'first.go'), 'code', {v: 'pri lg', id: 'fcGo', dis: S.code.length < 8, busy: S.busy.has('gate')})}<button type="button" class="link" data-act="again">${T('first.again')}</button>${S.me.has_admin ? `<a class="link" href="#/login">${T('first.have')}</a>` : ''}`)
     : gate(t('make.title'), t('make.text', {email: S.setup.email}), `${btn(t(S.busy.has('gate') ? 'make.busy' : 'make.go'), 'register', {v: 'pri lg', icon: 'key-round', busy: S.busy.has('gate')})}${gerr()}`),
 
   home() {
@@ -284,7 +284,7 @@ const V = {
       <div class="sub"><span>${T('home.checked', {ago: ago(o.checked)})}</span><button type="button" class="ib" data-act="check" aria-label="${T('home.check')}" title="${T('home.check')}">${ic('refresh-cw', 14, S.busy.has('check') ? 'spin' : '')}</button></div></div>${inviteBtn()}</header>`
       + (has('disk') ? callout('warn', 'hard-drive', t('home.disk_title'), t('home.disk_text'), link(t('home.disk_see'), '#/server'), 'b-disk') : '')
       + (has('backup') ? backupCallout(b) : '')
-      + (has('mail') ? callout('warn', 'mail', t('home.mail_title'), t('home.mail_text'), mailBtn(), 'b-mail') : '')
+      + (has('mail') ? callout('warn', 'mail', t('home.mail_title'), t('home.mail_text'), link(t('inv.mail_see'), '#/server/mail'), 'b-mail') : '')
       + sec(t('nav.server'), grp([
         row(t('home.disk'), '', val(t('size.of', {a: size(o.disk.used), b: size(o.disk.total)})), {href: '#/server', icon: 'hard-drive', cls: bad('disk'), belowH: bar(o.disk.used / o.disk.total, has('disk') ? 'warn' : '')}),
         row(t('home.backup'), '', val(copy), {href: '#/server', icon: 'download', cls: bad('backup')}),
@@ -379,8 +379,9 @@ const V = {
   },
 
   server() {
+    if (S.arg) return OWN.page(S.arg);
     const s = data('server'); if (!s) return top_(t('nav.server')) + guard('server', 5);
-    const d = s.disk, b = s.backup, used = d.total - d.free, full = used / d.total >= .9, bm = s.mail.ok === false;
+    const d = s.disk, b = s.backup, used = d.total - d.free, full = used / d.total >= .9, bm = s.mail.ok === false || s.mail.none;
     const parts = [['srv.attachments', d.attachments, 'c1'], ['srv.notebooks', d.notebooks, 'c2'], ['srv.system', d.system, 'c3'], ['srv.free', d.free, '']], part = x => T('srv.part', {name: t(x[0]), size: size(x[1])});
     const nothing = b.configured && !b.list.length && !running();
     return top_(t('nav.server'), '', s.version)
@@ -388,16 +389,17 @@ const V = {
           <div class="stack" aria-hidden="true">${parts.map(x => x[2] ? `<i class="${x[2]}" data-w="${(x[1] / d.total * 100).toFixed(2)}" title="${part(x)}"></i>` : `<i title="${part(x)}"></i>`).join('')}</div>
           <div class="legend">${parts.map(x => `<div><span><i class="${x[2]}"></i>${T(x[0])}</span><b>${esc(size(x[1]))}</b></div>`).join('')}</div></div>`]))
       + sec(t('srv.backups'), grp([
-        b.configured ? row(t('srv.new'), t(b.failed && !running() ? 'srv.failed' : nothing ? 'home.backup_never' : 'srv.nightly'), copyBtn(), {icon: b.failed ? 'triangle-alert' : 'download', cls: b.failed ? 'bad' : '', belowH: running() ? bar(b.progress || 0) : ''})
+        b.configured ? row(t('srv.new'), t(b.failed && !running() ? 'srv.failed' : nothing ? 'home.backup_never' : 'srv.nightly', {when: OWN.nightly()}), copyBtn(), {icon: b.failed ? 'triangle-alert' : 'download', cls: b.failed ? 'bad' : '', belowH: running() ? bar(b.progress || 0) : ''})
           : row(t('home.backup_unset'), t('srv.unset'), '', {icon: 'triangle-alert', cls: 'bad'}),
         ...(b.configured ? [row(t('srv.keep'), '', select(t('srv.keep_n', {n: b.keep}), 'keepMenu', 'keepB', ''), {icon: 'layers'})] : []),
         ...b.list.slice(0, 4).map(c => { const busy = S.busy.has('verify' + c.id);
           return row(stamp(c.at), size(c.bytes), S.damaged.has(c.id) ? chip(t('srv.damaged'), 'dang') : c.checked ? chip(t('srv.verified'), 'acc') : btn(t(busy ? 'srv.verifying' : 'srv.verify'), 'verify', {v: 'sm', arg: c.id, busy, al: t('srv.verify_of', {date: stamp(c.at)})}), {id: c.id}); }),
-        `<div class="lrow">${ic('key-round')}<span class="w">${T('srv.key')}</span></div>`]))
-      + sec(t('srv.mail'), grp([row(t(bm ? 'srv.mail_bad' : s.mail.ok == null ? 'home.mail_unknown' : 'home.mail_ok'), s.mail.dev ? t('srv.mail_dev') : bm ? t('srv.mail_fix') : s.mail.last ? t('srv.mail_last', {ago: ago(s.mail.last)}) : t('srv.mail_none'), mailBtn(), {icon: bm ? 'triangle-alert' : 'mail', cls: bm ? 'bad' : ''})]))
+        `<div class="lrow">${ic('key-round')}<span class="w">${T('srv.key')}</span>${btn(t('own.download'), 'oKey', {v: 'sm', busy: S.busy.has('key')})}</div>`]))
+      + sec(t('srv.mail'), grp([row(t(bm ? 'srv.mail_bad' : s.mail.ok == null ? 'home.mail_unknown' : 'home.mail_ok'), s.mail.none ? t('own.mail_needed') : s.mail.dev ? t('srv.mail_dev') : bm ? t('srv.mail_fix') : s.mail.last ? t('srv.mail_last', {ago: ago(s.mail.last)}) : t('srv.mail_none'), s.mail.none ? link(t('srv.mail_set'), '#/server/mail') : mailBtn(), {icon: bm ? 'triangle-alert' : 'mail', cls: bm ? 'bad' : ''})]))
       + sec(t('srv.errors'), s.errors.length ? grp(s.errors.map(e => { const o = S.openErr === e.kind, x = T_EN['e.' + e.kind] ? 'e.' + e.kind : 'e.other';
         return `<div data-row="${esc(e.kind)}"><button type="button" class="row ${o ? 'open' : ''}" data-act="err" data-arg="${esc(e.kind)}" aria-expanded="${o}"><span class="row-h">${ic('circle-alert', 18, 'lead')}<span class="row-t"><span class="row-title"><span>${T(x)}</span></span><span class="row-d">${T('srv.times', {n: e.count})} · ${esc(ago(e.last))}</span></span>${ic('chevron-down', 16, 'chev')}</span></button>
-          <div class="fold ${o ? 'open' : ''}"><div><div class="in"><span>${T(x + '_fix')}</span><dl class="kv">${e.detail ? `<dt>${T('srv.code')}</dt><dd><code>${esc(e.detail)}</code></dd>` : ''}<dt>${T('srv.since')}</dt><dd>${esc(stamp(e.first))}</dd>${e.accounts == null ? '' : `<dt>${T('srv.accounts')}</dt><dd>${num(e.accounts)}</dd>`}</dl>${btn(t('srv.seen'), 'seen', {v: 'sm', arg: e.kind, busy: S.busy.has('seen' + e.kind)})}</div></div></div></div>`; })) : empty('circle-check', t('srv.no_errors')));
+          <div class="fold ${o ? 'open' : ''}"><div><div class="in"><span>${T(x + '_fix')}</span><dl class="kv">${e.detail ? `<dt>${T('srv.code')}</dt><dd><code>${esc(e.detail)}</code></dd>` : ''}<dt>${T('srv.since')}</dt><dd>${esc(stamp(e.first))}</dd>${e.accounts == null ? '' : `<dt>${T('srv.accounts')}</dt><dd>${num(e.accounts)}</dd>`}</dl>${btn(t('srv.seen'), 'seen', {v: 'sm', arg: e.kind, busy: S.busy.has('seen' + e.kind)})}</div></div></div></div>`; })) : empty('circle-check', t('srv.no_errors')))
+      + OWN.folio();
   },
 
   log() {
@@ -512,7 +514,7 @@ function render(how = '') {
   if (how === 'enter') { for (const k in segPos) delete segPos[k]; v.innerHTML = V[screen](); } else morph(v, V[screen]());
   if (how) v.className = how;
   widths(v); placeSegs(); renderNav();
-  if (own()) OWN.after(how);
+  if (own() || (S.route === 'server' && S.arg)) OWN.after(how);
   const q = $('#q'); if (q && q.value !== S.q) q.value = S.q;
   if (menu?.at.isConnected) { menu.at.classList.add('open'); menu.at.setAttribute('aria-expanded', 'true'); } else closeMenu();
   if (mine && !v.contains(document.activeElement) && !$('#layers .backdrop:not(.leaving)')) ((sel && $(sel, v)) || $('h1', v))?.focus({preventScroll: true});
@@ -541,14 +543,15 @@ function route(err = '') {
   if (to !== r) history.replaceState(null, '', '#/' + to);
   if (to !== S.route) { S.openErr = ''; S.fresh.clear(); }
   if (S.edit) { flushPlan(S.edit); S.edit = null; }
-  let arg = ''; try { arg = to === 'account' || to === 'plan' ? decodeURIComponent(a || '') : ''; } catch { /* a broken address: no such account */ }
+  let arg = ''; try { arg = to === 'account' || to === 'plan' ? decodeURIComponent(a || '') : to === 'server' && OWN.has(a) ? a : ''; } catch { /* a broken address: no such account */ }
+  if (to !== S.route || arg !== S.arg) OWN.reset();
   S.route = to; S.arg = arg; S.gateErr = err;
   if (to === 'first') { S.step = 'code'; S.setup = null; S.code = ''; }
   title(); render('enter'); $('#main').scrollTop = 0; S.refreshed = Date.now();
   ($('#fc') || $('#view h1'))?.focus({preventScroll: true});
   if (inNet()) reload();
 }
-const title = () => { document.title = `${t(NAV.some(n => n[0] === S.route) ? 'nav.' + S.route : 'title.' + S.route)} · Folio Cloud`; };
+const title = () => { document.title = `${t(S.route === 'server' && S.arg ? 'own.set.' + S.arg : NAV.some(n => n[0] === S.route) ? 'nav.' + S.route : 'title.' + S.route)} · Folio Cloud`; };
 async function boot() {
   S.me = null; S.boot = ''; render('enter');
   try { S.me = await send('GET', '/state'); } catch (e) { S.boot = e.code === 'home_only' ? 'home' : 'error'; return render('enter'); }
@@ -793,7 +796,8 @@ const ACT = {
     if (i.k === 'es' || i.k === 'en') store('lang', S.lang = i.k); else store('theme', S.theme = i.k);
     applyLook(); title(); render(); }); },
   enter: () => pass(async () => { await prove('/login'); await boot(); }, 'login.failed'),
-  async lost() { if (await layer(`${head('key-round', t('lost.title'), t('lost.text'))}<div class="dlg-actions"><button type="button" class="btn" data-x>${T('do.cancel')}</button><button type="button" class="btn pri" id="ok">${T('lost.go')}</button></div>`, (d, close) => { $('#ok', d).onclick = () => close(true); })) go('first'); },
+  async lost() { if (await layer(`${head('key-round', t('lost.title'), t('lost.text'))}<div class="dlg-actions"><button type="button" class="btn" data-x>${T('do.cancel')}</button><button type="button" class="btn pri" id="ok">${T('lost.go')}</button></div>`, (d, close) => { $('#ok', d).onclick = () => close(true); })) { go('first'); ACT.again(); } },
+  async again() { try { await send('POST', '/first/ask'); toast(t('first.asked')); } catch (e) { toast(said(e), {bad: 1}); } },
   code: () => pass(async () => { try { S.setup = await send('POST', '/first/code', {code: $('#fc').value}); } catch (e) { $('#fc')?.focus(); throw e; } S.step = 'key'; S.busy.delete('gate'); render('enter'); $('#view h1').focus(); }, 'make.failed'),
   register: () => pass(async () => { const c = await webauthn('create', S.setup.options); await send('POST', '/first/finish', {setup: S.setup.setup, credential: encode(c), label: keyName(c)}); S.after = ''; await boot(); toast(t('make.done')); }, 'make.failed'),
 };

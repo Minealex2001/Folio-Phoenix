@@ -1,21 +1,13 @@
-# Tu servidor de Folio. No hay que rellenar nada: pégalo en la app de Docker de tu NAS (o «docker compose up -d») y abre
-# http://<la dirección de tu servidor>:23651. Guía: docs/FOLIO_CLOUD_SERVIDOR.md, «Tu propio servidor».
+# Tu servidor de Folio. Pégalo tal cual en la app de Docker de tu NAS y abre http://<la dirección de tu NAS>:23651.
+# Lo demás se elige ahí. Guía: docs/FOLIO_CLOUD_SERVIDOR.md, «Tu propio servidor».
 services:
   folio:
     image: ghcr.io/minealex2001/folio-cloud:latest
-    container_name: folio
+    pull_policy: always # Para actualizar: parar y arrancar.
     restart: unless-stopped
     ports:
       - 23650:23650 # Folio
       - 23651:23651 # El panel. No lo abras en el router.
     volumes:
       - ./datos:/data
-      # Mejor en otro disco: si se rompe el de los datos, quedan las copias.
-      - ./copias:/copias
-    read_only: true
-    tmpfs: [/tmp]
-    # Arranca como root solo para hacer suyas las dos carpetas; después deja de serlo.
-    cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
-    security_opt: [no-new-privileges:true]
-    stop_grace_period: 30s
+      - ./copias:/copias # Mejor en otro disco.

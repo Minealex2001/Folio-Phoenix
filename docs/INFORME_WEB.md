@@ -1,5 +1,8 @@
 # Folio en el navegador: prueba de concepto (C5, fase 0)
 
+> Decidido por el dueño (2026-12-23): la dirección es `app.folio.com.es`. Se puede usar sin cuenta; entonces todo vive en el navegador y se pierde al
+> borrar sus datos, con un aviso claro. Falta la maqueta.
+
 2026-12-23. Responde a la fase 0 de `PLAN_WEB_MOVIL.md`, solo la parte web. La prueba se hizo en una copia aparte, ya borrada. Lo que
 ha salido de ella está en «Hecho después»; sigue siendo **preparación**: no hay nada visible.
 

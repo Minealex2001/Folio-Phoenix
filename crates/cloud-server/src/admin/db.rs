@@ -86,6 +86,13 @@ pub struct Stored {
     pub notebooks: u64,
 }
 
+/// `ABCD-2345`: without the letters and digits that look alike, 40 bits.
+pub(crate) fn new_code() -> String {
+    const ABC: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let c: String = folio_cloud_proto::crypto::random::<8>().iter().map(|b| ABC[(b % 32) as usize] as char).collect();
+    format!("{}-{}", &c[..4], &c[4..])
+}
+
 impl Db {
     // ------------------------------------------------------------ settings
 
@@ -117,10 +124,8 @@ impl Db {
 
     /// A one-use code for `email`, who becomes an administrator if they are not. It replaces any earlier one.
     pub fn new_admin_code(&mut self, email: &str) -> Result<(String, bool)> {
-        // Without the letters and digits that look alike: 40 bits.
-        const ABC: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        let raw = folio_cloud_proto::crypto::random::<8>();
-        let code: String = raw.iter().map(|b| ABC[(b % 32) as usize] as char).collect();
+        let shown = new_code();
+        let code = shown.replace('-', "");
         let tx = self.conn.transaction()?;
         let new = tx.execute("INSERT OR IGNORE INTO admins(id, email, created_at) VALUES (?1, ?2, ?3)", params![Uuid::new_v4().to_string(), email, now_ms()])? > 0;
         tx.execute(
@@ -128,7 +133,15 @@ impl Db {
             params![email, token_hash(&code), now_ms() + CODE_MS],
         )?;
         tx.commit()?;
-        Ok((format!("{}-{}", &code[..4], &code[4..]), new))
+        Ok((shown, new))
+    }
+
+    /// A code for the administrator there is, or for `given` if there is none yet.
+    pub fn code_to_say(&mut self, given: Option<&str>) -> Result<Option<String>> {
+        let given = given.map(str::to_string);
+        // Nobody has come in yet: what is written now is what counts.
+        let who = if self.has_admin()? { self.admin_emails()?.into_iter().next() } else { given.or(self.admin_emails()?.into_iter().next()) };
+        who.map(|w| Ok(self.new_admin_code(&w)?.0)).transpose()
     }
 
     /// Whose code it is. A right one stays until [`Db::admin_code_used`]; a wrong one spends a try of every code.

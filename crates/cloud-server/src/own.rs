@@ -149,7 +149,7 @@ pub async fn keep(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
 }
 
 pub async fn dev_mails(State(app): State<Arc<App>>, Query(q): Query<EmailQuery>) -> Res {
-    Ok(Json(app.mailer.sent(&address(&q.email)?)).into_response())
+    Ok(Json(app.mailer().sent(&address(&q.email)?)).into_response())
 }
 
 impl Db {

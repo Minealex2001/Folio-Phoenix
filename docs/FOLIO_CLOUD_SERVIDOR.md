@@ -27,7 +27,7 @@ certificado se pide y se renueva solo); o un proxy o túnel que ya tengas, apunt
 
 **Actualizar:** en la app de Docker, o `docker compose pull && docker compose up -d`. El panel dice cuándo hay versión nueva.
 
-**Contraseña perdida:** `docker exec folio folio-cloud home password` escribe una nueva.
+**Contraseña perdida:** en la entrada del panel, «¿La has olvidado?». El código sale en el registro del contenedor, en la app de Docker.
 
 **Pasar a otro equipo:** arranca allí uno nuevo con la carpeta de copias, y en la primera pantalla «Restaurar una copia», con la llave.
 

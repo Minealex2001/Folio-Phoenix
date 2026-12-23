@@ -624,3 +624,66 @@ async fn plans_are_published_given_and_taken() {
     let log = p.get("/api/log?kind=plan")["entries"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!(log, ["plan_delete", "plan_publish"]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_settings_of_folios_server_rule_and_leave_the_plans_alone() {
+    let mut srv = Server::start(PANEL);
+    let mut p = Panel::open(&srv);
+    let a = Client::signup(&srv, "a@example.test", "a").await;
+    let plan = p.get("/api/plans")["plans"][0]["published"].clone();
+    let s = p.get("/api/settings");
+    assert_eq!((&s["settings"]["space_max"], &s["settings"]["file_max"]), (&Value::Null, &Value::Null), "no limit nobody asked for");
+    assert!(s["settings"].get("per_person").is_none() && s["settings"]["mail"].get("password").is_none() && s.get("address").is_none());
+
+    // At once, and for everybody together.
+    let free = a.acct.info().await.unwrap().quota_bytes;
+    let s = p.ok("PUT", "/api/settings", json!({ "space_max": 1_000_000_000u64, "file_max": 5_000_000, "warn_at": 70, "backup": { "hour": 6 }, "tz": 60 }));
+    assert_eq!((&s["settings"]["space_max"], &s["settings"]["backup"]["hour"]), (&json!(1_000_000_000u64), &json!(6)));
+    assert!(a.acct.info().await.unwrap().quota_bytes <= free.min(1_000_000_000));
+    // What the plans say is only changed in the plans.
+    for bad in [json!({ "per_person": 1_000_000_000u64 }), json!({ "history_days": 7 }), json!({ "books": false }), json!({ "way": "proxy" }), json!({ "ready": false }), json!({ "space_max": 5 }), json!({ "nothing": 1 })] {
+        assert_eq!(code_of(&p.call("PUT", "/api/settings", bad)), (400, "bad"));
+    }
+    assert_eq!(p.get("/api/plans")["plans"][0]["published"], plan);
+    // The other edition's stay closed.
+    assert_eq!(p.call("GET", "/api/own", Value::Null).0, 404);
+
+    // The mail carries the codes people sign in with; the log goes for good; the key opens the server's secrets.
+    let password = Uuid::new_v4().to_string();
+    let mail = json!({ "mail": { "on": true, "host": "smtp.invalid", "port": 587, "user": "u", "from": "folio@example.test", "password": password } });
+    assert_eq!(code_of(&p.call("PUT", "/api/settings", mail.clone())), (403, "confirm"));
+    assert_eq!(code_of(&p.call("PUT", "/api/settings", json!({ "log_days": 30 }))), (403, "confirm"));
+    assert_eq!(code_of(&p.call("GET", "/api/settings/key", Value::Null)), (403, "confirm"));
+    p.confirm();
+    let s = p.ok("PUT", "/api/settings", mail);
+    assert_eq!(s["settings"]["mail"]["has_password"], json!(true));
+    assert!(!s.to_string().contains(&password));
+    // It is used from now on, without starting again.
+    assert_eq!(p.ok("POST", "/api/mail/test", json!({})), json!({ "ok": false }));
+    p.confirm();
+    p.ok("PUT", "/api/settings", json!({ "mail": { "on": false } }));
+    assert_eq!(p.ok("POST", "/api/mail/test", json!({})), json!({ "ok": true }));
+
+    srv.kill();
+    srv.restart();
+    let s = p.get("/api/settings");
+    assert_eq!((&s["settings"]["warn_at"], &s["settings"]["file_max"]), (&json!(70), &json!(5_000_000)), "they are kept");
+    p.cookie = None;
+    assert_eq!(p.call("GET", "/api/settings", Value::Null).0, 401);
+}
+
+#[test]
+fn without_mail_the_server_works_and_its_panel_says_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = folio_cloud::Config::new(dir.path().into());
+    assert!(folio_cloud::App::new(cfg).is_ok());
+}
+
+#[test]
+fn another_code_is_only_for_an_administrator_there_is() {
+    let srv = Server::start(PANEL);
+    let mut p = Panel::at(&srv);
+    assert_eq!(code_of(&p.call("POST", "/api/first/ask", json!({}))), (409, "no_admin"));
+    terminal_code(&srv);
+    assert_eq!(p.ok("POST", "/api/first/ask", json!({})).get("code"), None, "it is only said in the log");
+}

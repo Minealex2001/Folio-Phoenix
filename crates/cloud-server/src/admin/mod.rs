@@ -149,6 +149,7 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/fonts/{file}", Open),
         ("GET", "/api/state", Open),
         ("POST", "/api/first/code", Open),
+        ("POST", "/api/first/ask", Open),
         ("POST", "/api/first/finish", Open),
         ("POST", "/api/login/start", Open),
         ("POST", "/api/login/finish", Open),
@@ -196,9 +197,21 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/api/own/restorable", Open),
         ("POST", "/api/own/restore", Open),
         ("POST", "/api/own/login", Open),
+        ("POST", "/api/own/forgot", Open),
+        ("POST", "/api/own/forgot/finish", Open),
         ("POST", "/api/own/confirm", SignedIn),
         ("POST", "/api/own/change-password", SignedIn),
         ("DELETE", "/api/own/sessions", SignedIn),
+        // The settings of Folio's own server. Changing them asks for the passkey itself when something would be
+        // deleted, or when it is the mail, which carries the codes people sign in with.
+        ("GET", "/api/settings", SignedIn),
+        ("PUT", "/api/settings", SignedIn),
+        ("POST", "/api/settings/mail-test", SignedIn),
+        ("POST", "/api/settings/version", SignedIn),
+        ("DELETE", "/api/settings/sessions", SignedIn),
+        // It asks for the passkey itself.
+        ("GET", "/api/settings/key", SignedIn),
+        ("GET", "/api/settings/diagnostics", SignedIn),
         ("GET", "/api/own", SignedIn),
         // It asks for the password itself when something would be deleted.
         ("PUT", "/api/own", SignedIn),
@@ -220,6 +233,7 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .route("/fonts/{file}", get(font))
         .route("/api/state", get(state))
         .route("/api/first/code", post(auth::first_code))
+        .route("/api/first/ask", post(auth::first_ask))
         .route("/api/first/finish", post(auth::first_finish))
         .route("/api/login/start", post(auth::use_start))
         .route("/api/login/finish", post(auth::login_finish))
@@ -255,11 +269,19 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .route("/api/mail/test", post(health::mail_test))
         .route("/api/errors/{kind}/seen", post(health::error_seen))
         .route("/api/log", get(health::log))
+        .route("/api/settings", get(own::get).put(own::put))
+        .route("/api/settings/mail-test", post(own::mail_test))
+        .route("/api/settings/version", post(own::version))
+        .route("/api/settings/sessions", delete(own::end_sessions))
+        .route("/api/settings/key", get(own::key))
+        .route("/api/settings/diagnostics", get(own::diagnostics))
         .route("/api/own", get(own::get).put(own::put))
         .route("/api/own/password", post(own::password))
         .route("/api/own/restorable", get(own::restorable))
         .route("/api/own/restore", post(own::restore))
         .route("/api/own/login", post(own::login))
+        .route("/api/own/forgot", post(own::forgot))
+        .route("/api/own/forgot/finish", post(own::forgot_finish))
         .route("/api/own/confirm", post(own::confirm))
         .route("/api/own/change-password", post(own::change_password))
         .route("/api/own/sessions", delete(own::end_sessions))
@@ -277,7 +299,7 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
 
 /// What only one of the editions has: coming in with a passkey, plans and open registration are Folio's.
 fn in_edition(path: &str, home: bool) -> bool {
-    const FOLIO: &[&str] = &["/api/first/", "/api/login/", "/api/confirm/", "/api/passkeys", "/api/plans", "/api/registration", "/api/accounts/{id}/plan", "/api/backups/keep", "/api/mail/test"];
+    const FOLIO: &[&str] = &["/api/first/", "/api/login/", "/api/confirm/", "/api/passkeys", "/api/plans", "/api/registration", "/api/accounts/{id}/plan", "/api/backups/keep", "/api/mail/test", "/api/settings"];
     if path.starts_with("/api/own") { home } else { !home || !FOLIO.iter().any(|f| path.starts_with(f)) }
 }
 
@@ -460,6 +482,6 @@ mod tests {
         }
         assert_eq!(n, ROUTES.len(), "a route of the table is not in the router");
         // What needs no session is the page and coming in, nothing else.
-        assert!(ROUTES.iter().all(|(_, p, a)| *a != Access::Open || !p.starts_with("/api/") || ["/api/state", "/api/first/", "/api/login/", "/api/own/password", "/api/own/restor", "/api/own/login"].iter().any(|s| p.starts_with(s))));
+        assert!(ROUTES.iter().all(|(_, p, a)| *a != Access::Open || !p.starts_with("/api/") || ["/api/state", "/api/first/", "/api/login/", "/api/own/password", "/api/own/restor", "/api/own/login", "/api/own/forgot"].iter().any(|s| p.starts_with(s))));
     }
 }

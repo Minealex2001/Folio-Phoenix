@@ -90,6 +90,7 @@ impl Server {
             .args(["--dev", "--listen", &addr, "--data-dir"])
             .arg(self.dir.path())
             .args(["--codes-per-email", "1000", "--codes-per-ip", "100000"])
+            .args(self.panel.iter().flat_map(|p| ["--admin-listen".to_string(), format!("127.0.0.1:{}", p.rsplit(':').next().unwrap())]))
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()

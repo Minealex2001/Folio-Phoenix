@@ -38,6 +38,7 @@ Los errores son `{"code": "…", "message": "…"}`: 401 `signed_out`, 403 `conf
 |---|---|---|
 | `GET /api/state` (sin sesión) | | `{signed_in, email, host, has_admin}`; `email` nulo sin sesión |
 | `POST /api/first/code` (sin sesión) | `{code}` | `{setup, email, options}`; 400 `wrong_code`, 410 `code_gone` |
+| `POST /api/first/ask` (sin sesión) | `{}` | `{}`; el código sale en el registro. `409 no_admin` si no hay administrador |
 | `POST /api/first/finish` (sin sesión) | `{setup, credential, label}` | `{}` y la cookie |
 | `POST /api/login/start` (sin sesión) | `{}` | `{challenge, options}` |
 | `POST /api/login/finish` (sin sesión) | `{challenge, credential}` | `{}` y la cookie; 401 `refused` |
@@ -68,6 +69,9 @@ Los errores son `{"code": "…", "message": "…"}`: 401 `signed_out`, 403 `conf
 | `GET /api/server` | | ver abajo |
 | `POST /api/backups` | `{}` | `{}` (empieza; se sigue con `GET /api/server`); 409 si ya hay una en marcha o no hay carpeta |
 | `POST /api/backups/{id}/check` | `{}` | `{ok}` |
+| `GET, PUT /api/settings` | los ajustes del servidor que no son de los planes; **confirma** el correo y lo que borra | los ajustes, el disco, las copias y la versión |
+| `POST /api/settings/mail-test`, `POST /api/settings/version`, `DELETE /api/settings/sessions` | como en `/api/own` | |
+| `GET /api/settings/key`, `GET /api/settings/diagnostics` | la llave **confirma** | un fichero |
 | `PUT /api/backups/keep` | `{n}` (7, 14 o 30); **confirma** si baja y hay copias que se borran | `{deleted}` |
 | `POST /api/mail/test` | `{}` | `{ok}`: manda un correo al administrador |
 | `POST /api/errors/{kind}/seen` | `{}` | `{}` |

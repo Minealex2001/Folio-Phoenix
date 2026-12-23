@@ -50,6 +50,8 @@ pub(crate) struct Home {
     restarting: AtomicBool,
     /// Wrong passwords in a row, per address, and until when it waits.
     tries: Mutex<HashMap<String, (u32, Instant)>>,
+    /// The code that changes a forgotten password, until when, and the wrong tries it has left.
+    forgot: Mutex<Option<(String, Instant, u32)>>,
     /// One certificate asked for at a time.
     asking: tokio::sync::Mutex<()>,
     pub(crate) key_tag: String,
@@ -64,6 +66,7 @@ impl Home {
             again: tokio::sync::Notify::new(),
             restarting: AtomicBool::new(false),
             tries: Default::default(),
+            forgot: Default::default(),
             asking: Default::default(),
             key_tag,
         }
@@ -84,6 +87,11 @@ impl Home {
             me.again.notify_one();
         });
     }
+}
+
+/// For whoever sees the server's log, in the Docker app: it proves that the server is theirs, with no terminal.
+pub(crate) fn say_code(code: &str) {
+    println!("\n  Código para el panel (vale 15 minutos) / Code for the panel (good for 15 minutes):  {code}\n");
 }
 
 pub(crate) fn smtp(m: &settings::Mail) -> SmtpConfig {
@@ -294,8 +302,7 @@ fn known_version(db: &Db) -> Result<(Option<i64>, Option<String>)> {
 
 /// On a blocking thread, with the rest of what the server does every few minutes.
 pub(crate) fn every_so_often(app: &App) -> Result<()> {
-    let Some(h) = &app.home else { return Ok(()) };
-    let s = h.settings();
+    let s = app.settings();
     if !s.ready {
         return Ok(());
     }

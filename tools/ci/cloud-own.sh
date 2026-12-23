@@ -48,9 +48,16 @@ awk '/^Uid:/ { exit !($2 == 10001 && $3 == 10001 && $4 == 10001) }' "/proc/$pid/
 awk '/^CapEff:/ { exit $2 !~ /^0+$/ }' "/proc/$pid/status"
 [ "$(stat -c %u datos copias | sort -u)" = 10001 ]
 
-echo "- a lost password is made again from the terminal"
-new=$(docker exec "$c" /usr/local/bin/folio-cloud home password | head -n 1)
-call POST /api/own/login "{\"password\":\"$new\"}" > /dev/null
+echo "- a browser at the other port goes to the panel"
+curl -s -o /dev/null -w '%{redirect_url}' --noproxy '*' "http://127.0.0.1:$api/" | grep ':23651/' > /dev/null
+
+echo "- a forgotten password: the code is in the log"
+rm -f "$jar"
+call POST /api/own/forgot '{}' > /dev/null
+code=$(dc logs folio | grep -oE '[A-Z2-9]{4}-[A-Z2-9]{4}$' | tail -n 1)
+call POST /api/own/forgot/finish "{\"code\":\"$code\",\"password\":\"$pw-2\"}" > /dev/null
+rm -f "$jar"
+call POST /api/own/login "{\"password\":\"$pw-2\"}" > /dev/null
 
 echo "- everything is there after making the container again"
 dc up -d --wait --wait-timeout 90 --force-recreate
