@@ -2,9 +2,9 @@
 //! plus a small `notebook.json` next to it (display name, last opened time) so
 //! they can be listed without opening each database.
 
-use std::fs;
+use folio_store::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -41,7 +41,7 @@ pub fn list(data: &Path) -> Vec<NotebookInfo> {
     for e in rd.flatten() {
         let dir = e.path();
         let db = dir.join("notebook.db");
-        if !db.is_file() {
+        if !folio_store::fs::is_file(&db) {
             continue;
         }
         let id = e.file_name().to_string_lossy().into_owned();
@@ -57,7 +57,7 @@ pub fn list(data: &Path) -> Vec<NotebookInfo> {
             fs::metadata(&db)
                 .and_then(|m| m.modified())
                 .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0)
         });
@@ -130,13 +130,13 @@ impl TrashedNotebook {
 /// Move a notebook (its folder must not be open) to the trash.
 pub fn move_to_trash(data: &Path, id: &str, now_ms: u64) -> std::io::Result<()> {
     let from = notebooks_dir(data).join(id);
-    if id.is_empty() || id.contains(['/', '\\', '.']) || !from.is_dir() {
+    if id.is_empty() || id.contains(['/', '\\', '.']) || !folio_store::fs::is_dir(&from) {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such notebook"));
     }
     let to = trash_dir(data).join(id);
     let r = (|| {
         fs::create_dir_all(trash_dir(data))?;
-        if to.exists() {
+        if folio_store::fs::exists(&to) {
             fs::remove_dir_all(&to)?;
         }
         fs::write(from.join("trashed.json"), json!({"trashedMs": now_ms}).to_string())?;
@@ -156,7 +156,7 @@ pub fn list_trash(data: &Path) -> Vec<TrashedNotebook> {
     let Ok(rd) = fs::read_dir(trash_dir(data)) else { return Vec::new() };
     let mut v: Vec<TrashedNotebook> = rd
         .flatten()
-        .filter(|e| e.path().is_dir())
+        .filter(|e| folio_store::fs::is_dir(&e.path()))
         .map(|e| {
             let dir = e.path();
             let id = e.file_name().to_string_lossy().into_owned();
@@ -176,10 +176,10 @@ pub fn list_trash(data: &Path) -> Vec<TrashedNotebook> {
 pub fn restore_from_trash(data: &Path, id: &str) -> std::io::Result<()> {
     let from = trash_dir(data).join(id);
     let to = notebooks_dir(data).join(id);
-    if id.is_empty() || id.contains(['/', '\\', '.']) || !from.is_dir() {
+    if id.is_empty() || id.contains(['/', '\\', '.']) || !folio_store::fs::is_dir(&from) {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such notebook in the trash"));
     }
-    if to.exists() {
+    if folio_store::fs::exists(&to) {
         return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a notebook with that id exists"));
     }
     let r = fs::create_dir_all(notebooks_dir(data)).and_then(|_| fs::rename(&from, &to));
@@ -198,7 +198,7 @@ pub fn purge(data: &Path, id: &str) -> std::io::Result<()> {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad id"));
     }
     let dir = trash_dir(data).join(id);
-    if !dir.is_dir() {
+    if !folio_store::fs::is_dir(&dir) {
         return Ok(());
     }
     let r = fs::remove_dir_all(&dir);
@@ -239,7 +239,7 @@ mod tests {
         let d = TempDir::new().unwrap();
         assert!(list(d.path()).is_empty());
         let a = create(d.path(), "A").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(web_time::Duration::from_millis(5));
         let b = create(d.path(), "B").unwrap();
         // a folder without a database is ignored
         assert!(list(d.path()).is_empty());
@@ -247,7 +247,7 @@ mod tests {
         fs::write(&b.db, b"").unwrap();
         let l = list(d.path());
         assert_eq!(l.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["B", "A"]);
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(web_time::Duration::from_millis(5));
         touch(&a);
         let l = list(d.path());
         assert_eq!(l[0].name, "A");
@@ -273,7 +273,7 @@ mod tests {
         restore_from_trash(d.path(), &a.id).unwrap();
         assert_eq!(list(d.path()).len(), 2);
         assert!(list_trash(d.path()).is_empty());
-        assert!(!a.dir.join("trashed.json").exists());
+        assert!(!folio_store::fs::exists(&a.dir.join("trashed.json")));
         // expiry with an injected clock: kept on day 29, removed on day 30
         move_to_trash(d.path(), &a.id, t0).unwrap();
         move_to_trash(d.path(), &b.id, t0 + 5 * DAY_MS).unwrap();

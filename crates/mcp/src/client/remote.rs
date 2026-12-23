@@ -15,7 +15,7 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use serde_json::{Value, json};
 

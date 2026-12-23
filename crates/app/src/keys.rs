@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use folio_store::{CryptoError, Dek, LockoutPolicy, LockoutStore, NotebookKind, RecoveryKey, SlotKind, Store, StoreOptions, Synchronous};
@@ -18,7 +18,7 @@ use folio_store::{CryptoError, Dek, LockoutPolicy, LockoutStore, NotebookKind, R
 static KEYS: Mutex<Option<HashMap<PathBuf, Dek>>> = Mutex::new(None);
 
 /// How long the clipboard keeps a copied recovery key before the app clears it.
-pub const CLIPBOARD_CLEAR_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+pub const CLIPBOARD_CLEAR_AFTER: web_time::Duration = web_time::Duration::from_secs(60);
 
 fn with_keys<T>(f: impl FnOnce(&mut HashMap<PathBuf, Dek>) -> T) -> T {
     let mut g = KEYS.lock().unwrap_or_else(|p| p.into_inner());
@@ -311,7 +311,7 @@ mod tests {
 
     fn tree_contains(dir: &std::path::Path, needle: &[u8]) -> bool {
         for e in walkdir_files(dir) {
-            if let Ok(b) = std::fs::read(&e) {
+            if let Ok(b) = folio_store::fs::read(&e) {
                 if b.windows(needle.len()).any(|w| w == needle) {
                     return true;
                 }
@@ -322,9 +322,9 @@ mod tests {
 
     fn walkdir_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
         let mut out = Vec::new();
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        for e in folio_store::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
-            if p.is_dir() { out.extend(walkdir_files(&p)) } else { out.push(p) }
+            if folio_store::fs::is_dir(&p) { out.extend(walkdir_files(&p)) } else { out.push(p) }
         }
         out
     }
@@ -338,7 +338,7 @@ mod tests {
         let r = Store::__encrypt_with_fault(&info.db, PW, folio_store::KdfParams::insecure_fast_for_tests(), Some(2));
         assert!(r.is_err() || r.is_ok());
         let list = |dir: &std::path::Path| {
-            let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| (e.file_name(), e.metadata().unwrap().len())).collect();
+            let mut v: Vec<_> = folio_store::fs::read_dir(dir).unwrap().flatten().map(|e| (e.file_name(), e.metadata().unwrap().len())).collect();
             v.sort();
             v
         };
@@ -418,7 +418,7 @@ mod tests {
         });
         let _ = reader.lock().unwrap().page_tree().unwrap();
         // the conversion: release everything, then convert
-        w.shutdown(std::time::Duration::from_secs(5));
+        w.shutdown(web_time::Duration::from_secs(5));
         drop(w);
         drop(reader);
         decrypt(&info.db, PW).unwrap();
@@ -446,7 +446,7 @@ mod tests {
         st.rename_page(&pid, "Prueba de bloques").unwrap();
         let first = st.load_blocks(&pid).unwrap().into_iter().next().map(|b| b.id);
         let mut last: Option<String> = None;
-        for line in std::fs::read_to_string(&file).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+        for line in folio_store::fs::read_to_string(&file).unwrap().lines().filter(|l| !l.trim().is_empty()) {
             let b: folio_core::Block = serde_json::from_str(line).unwrap();
             last = Some(st.insert_block(&pid, last.as_deref(), None, &b).unwrap().id);
         }
@@ -467,7 +467,7 @@ mod tests {
         let info = crate::opener::create_notebook(std::path::Path::new(&dir), "Libreta de prueba", "leaf", None, false).unwrap().info;
         let mut st = Store::open(&info.db, opts()).unwrap();
         let first_page = st.page_tree().unwrap()[0].meta.id.clone();
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = folio_store::fs::read_to_string(&file).unwrap();
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         let mut ids = Vec::new();
         for line in &lines {

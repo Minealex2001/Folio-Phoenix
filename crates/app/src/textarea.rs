@@ -27,7 +27,7 @@
 //! press.
 
 use std::ops::Range;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::primitives::InputShell;
 use folio_ui::{IconName, tokens};
@@ -654,7 +654,7 @@ impl TextArea {
                 }
             }
             "v" if cmd => {
-                let item = cx.read_from_clipboard();
+                let item = crate::picker::clipboard(cx);
                 if self.accept_pastes {
                     let rich: Vec<gpui::ClipboardEntry> = item
                         .iter()

@@ -13,7 +13,14 @@ use axum::response::Response;
 
 /// Addresses whose `X-Forwarded-For` is believed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Trusted(Vec<(IpAddr, u8)>);
+pub struct Trusted {
+    nets: Vec<(IpAddr, u8)>,
+    /// They are Cloudflare's tunnel, which writes the caller's address in [`CF_CALLER`] whatever the caller sent.
+    cloudflare: bool,
+}
+
+/// One address, the visitor's (developers.cloudflare.com/fundamentals/reference/http-headers).
+pub(crate) const CF_CALLER: &str = "cf-connecting-ip";
 
 impl Trusted {
     /// Addresses and ranges separated by commas (`10.0.0.2, 172.16.0.0/12`), or `private`: this computer and
@@ -30,12 +37,17 @@ impl Trusted {
         if v.is_empty() {
             bail!("no address");
         }
-        Ok(Trusted(v))
+        Ok(Trusted { nets: v, cloudflare: false })
+    }
+
+    /// The program of a tunnel of Cloudflare, in this computer.
+    pub fn cloudflare() -> Trusted {
+        Trusted { nets: ["127.0.0.0/8", "::1/128"].map(|n| net(n).expect("built in")).to_vec(), cloudflare: true }
     }
 
     fn has(&self, ip: IpAddr) -> bool {
         let ip = ip.to_canonical();
-        self.0.iter().any(|(net, bits)| match (net, ip) {
+        self.nets.iter().any(|(net, bits)| match (net, ip) {
             (IpAddr::V4(n), IpAddr::V4(i)) => (n.to_bits() ^ i.to_bits()).checked_shr(32 - *bits as u32).unwrap_or(0) == 0,
             (IpAddr::V6(n), IpAddr::V6(i)) => (n.to_bits() ^ i.to_bits()).checked_shr(128 - *bits as u32).unwrap_or(0) == 0,
             _ => false,
@@ -45,6 +57,11 @@ impl Trusted {
     /// The caller's address: from the end of the list, the first that is not a trusted proxy.
     fn caller(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
         let mut who = peer;
+        if self.cloudflare && self.has(peer) {
+            if let Some(ip) = headers.get(CF_CALLER).and_then(|v| v.to_str().ok()?.trim().parse::<IpAddr>().ok()) {
+                return ip.to_canonical();
+            }
+        }
         let list: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).collect();
         for a in list.iter().rev() {
             if !self.has(who) {
@@ -114,6 +131,20 @@ mod tests {
         assert_eq!(who("0.0.0.0/0", "10.0.0.3", &["198.51.100.1"]), "198.51.100.1");
         for bad in ["", "x", "10.0.0.0/33", "10.0.0.0/x", "::/129"] {
             assert!(Trusted::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_tunnel_says_who_calls_and_only_from_this_computer() {
+        let who = |peer: &str, h: &[(&'static str, &str)]| {
+            let h: HeaderMap = h.iter().map(|(k, v)| (axum::http::HeaderName::from_static(k), v.parse().unwrap())).collect();
+            Trusted::cloudflare().caller(peer.parse().unwrap(), &h).to_string()
+        };
+        assert_eq!(who("127.0.0.1", &[(CF_CALLER, "198.51.100.1"), ("x-forwarded-for", "192.168.1.2, 198.51.100.1")]), "198.51.100.1");
+        assert_eq!(who("127.0.0.1", &[(CF_CALLER, "2001:db8::7")]), "2001:db8::7");
+        assert_eq!(who("127.0.0.1", &[]), "127.0.0.1");
+        for peer in ["192.168.1.9", "172.17.0.1", "203.0.113.9"] {
+            assert_eq!(who(peer, &[(CF_CALLER, "198.51.100.1"), ("x-forwarded-for", "198.51.100.2")]), peer);
         }
     }
 

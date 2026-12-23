@@ -10,7 +10,7 @@
 use std::io::{BufRead, BufReader};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_i18n::tr;
 use folio_llm::{ErrorKind, ProviderKind};
@@ -230,7 +230,7 @@ impl QuillHub {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<LoginMsg>();
         if let Some(out) = child.stdout.take() {
             let tx = tx.clone();
-            std::thread::spawn(move || {
+            crate::threads::spawn(move || {
                 for l in BufReader::new(out).lines().map_while(Result::ok) {
                     let l = l.trim();
                     if l.starts_with("https://github.com/") || l.starts_with("https://") && l.contains("/login/") {
@@ -241,7 +241,7 @@ impl QuillHub {
         }
         let slot = Arc::new(Mutex::new(Some(child)));
         let waiter = slot.clone();
-        std::thread::spawn(move || {
+        crate::threads::spawn(move || {
             loop {
                 let done = match waiter.lock() {
                     Ok(mut g) => match g.as_mut() {

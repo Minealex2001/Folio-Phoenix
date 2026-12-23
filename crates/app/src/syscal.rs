@@ -143,7 +143,7 @@ impl SystemProvider {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn sys_error_value(e: &SysError) -> crate::diag::Value {
@@ -281,7 +281,7 @@ impl CalendarProvider for SystemProvider {
             return Err(e);
         }
         let (from, to) = window(now_ms());
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let events = self.backend.events(calendar_id, from, to).map_err(|e| {
             crate::diag::warn("calendar: could not read the system events", &[("system", backend_word().into()), ("calendar", crate::diag::text(calendar_id)), ("error", sys_error_value(&e)), ("ms", crate::diag::since(t0))]);
             fetch_error(e)
@@ -367,7 +367,7 @@ impl Fake {
         }
         self.path
             .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|p| folio_store::fs::read_to_string(p).ok())
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default()
     }
@@ -562,14 +562,14 @@ mod tests {
     #[test]
     fn the_fake_reads_its_file_again_at_every_call() {
         let dir = std::env::temp_dir().join(format!("folio-syscal-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        folio_store::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("cal.json");
-        std::fs::write(&path, r#"{"access":"granted","calendars":[{"id":"a","name":"A"}]}"#).unwrap();
+        folio_store::fs::write(&path, r#"{"access":"granted","calendars":[{"id":"a","name":"A"}]}"#).unwrap();
         let f = Fake::from_file(&path);
         assert_eq!(f.calendars().unwrap().len(), 1);
-        std::fs::write(&path, r#"{"access":"denied"}"#).unwrap();
+        folio_store::fs::write(&path, r#"{"access":"denied"}"#).unwrap();
         assert_eq!(f.calendars().unwrap_err(), SysError::NoAccess);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = folio_store::fs::remove_dir_all(&dir);
     }
 
     #[test]

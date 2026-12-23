@@ -10,7 +10,7 @@
 use folio_i18n::{tr, tr_static};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_secrets::{MemoryStore, Place, SecretError, SecretErrorKind, SecretStore, SystemKeyring};
 use zeroize::Zeroizing;

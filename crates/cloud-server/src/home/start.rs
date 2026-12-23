@@ -128,6 +128,10 @@ pub(crate) fn configure(cfg: &mut Config) -> Result<Settings> {
     if s.way == Way::Proxy {
         cfg.trusted_proxies = crate::proxy::Trusted::parse("private")?;
     }
+    if s.way == Way::Tunnel {
+        // Its program is a child of this one: what comes from this computer, and nobody else, says who calls.
+        cfg.trusted_proxies = crate::proxy::Trusted::cloudflare();
+    }
     cfg.smtp = s.mail.on.then(|| super::smtp(&s.mail));
     if cfg.smtp.is_none() {
         // Someone reads the code in the panel and tells it.
@@ -139,6 +143,17 @@ pub(crate) fn configure(cfg: &mut Config) -> Result<Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_a_tunnel_folios_server_keeps_its_passkeys() {
+        let d = tempfile::tempdir().unwrap();
+        let mut cfg = Config { home: true, folio: true, ..Config::new(d.path().into()) };
+        let s = Settings { way: Way::Tunnel, domain: FOLIO.into(), ..Default::default() };
+        Db::open(&d.path().join(DB_FILE)).unwrap().set_home(&s, true).unwrap();
+        configure(&mut cfg).unwrap();
+        assert_eq!((cfg.public_url.as_deref(), cfg.rp_id.as_deref()), (Some("https://api.folio.com.es"), Some(FOLIO_PASSKEYS)));
+        assert_eq!(cfg.trusted_proxies, crate::proxy::Trusted::cloudflare());
+    }
 
     #[test]
     fn a_whole_restore_takes_the_place_of_what_there_was_and_half_of_one_does_not() {

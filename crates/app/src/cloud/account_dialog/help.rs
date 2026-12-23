@@ -2,7 +2,7 @@
 //! the notebook locked and with none open: the account's keys are not the notebook's.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::api::LinkRequest;

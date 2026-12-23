@@ -3,7 +3,7 @@
 //! and also while someone types in it (`page_live.rs`).
 
 use std::collections::BTreeSet;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_store::{StoreOptions, Synchronous};
 use folio_sync::SyncEvent;
@@ -159,12 +159,12 @@ impl FolioApp {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(50)).await;
-                let mut files: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "crdt" || e == "wav")).collect();
+                let mut files: Vec<_> = folio_store::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "crdt" || e == "wav")).collect();
                 files.sort();
                 let Some(f) = files.into_iter().next() else { continue };
-                let Ok(bytes) = std::fs::read(&f) else { continue };
+                let Ok(bytes) = folio_store::fs::read(&f) else { continue };
                 let Ok(Some(w)) = this.update(cx, |app, _| app.writer.clone()) else { continue };
-                let _ = std::fs::remove_file(&f);
+                let _ = folio_store::fs::remove_file(&f);
                 if f.extension().is_some_and(|e| e == "wav") {
                     let rx = w.run_job_now("test attachment", move |s| s.sync_put_attachment(&bytes, Some("m.wav"), Some("audio/wav")).map(|_| ()));
                     let _ = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(30)) }).await;
@@ -183,8 +183,8 @@ impl FolioApp {
                 let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(30)) }).await;
                 match r {
                     Ok(Ok((r, mine))) => {
-                        let _ = std::fs::create_dir_all(dir.join("out"));
-                        let _ = std::fs::write(dir.join("out").join("app.tmp"), mine).and_then(|()| std::fs::rename(dir.join("out").join("app.tmp"), dir.join("out").join("app.bin")));
+                        let _ = folio_store::fs::create_dir_all(dir.join("out"));
+                        let _ = folio_store::fs::write(dir.join("out").join("app.tmp"), mine).and_then(|()| folio_store::fs::rename(dir.join("out").join("app.tmp"), dir.join("out").join("app.bin")));
                         let p = Pending { pages: r.pages, tree: r.tree, calendar: r.calendar, settings: r.settings, chats: r.chats, memory: r.memory, voices: r.voices, accounts_gone: r.accounts_gone, files: false, all: false };
                         this.update(cx, |app, cx| app.cloud_apply(p, cx)).ok();
                     }

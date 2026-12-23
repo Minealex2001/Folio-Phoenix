@@ -378,7 +378,7 @@ impl TextField {
                 }
             }
             "v" if cmd => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                if let Some(text) = crate::picker::clipboard(cx).and_then(|c| c.text()) {
                     self.replace_selection(&text, cx);
                 }
             }

@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_cloud_proto::Uuid;
 use folio_i18n::tr;
@@ -168,7 +168,11 @@ impl StatusUi {
 impl FolioApp {
     /// What the status bar says of Folio Cloud, next to «Guardado».
     pub(crate) fn cloud_status_item(&self, t: &Tokens, cx: &Context<Self>) -> Option<AnyElement> {
-        let s = open_state(self.cloud.read(cx))?;
+        let Some(s) = open_state(self.cloud.read(cx)) else {
+            // In a browser, what is not in an account goes away with the browser's data: it is always said.
+            let alone = cfg!(target_arch = "wasm32") && self.db.is_some();
+            return alone.then(|| StatusItem::new(tr!("cloud-set-st-browser")).icon(IconName::TriangleAlert).color(t.warning).on_click(cx.listener(|this, _, _, cx| this.open_cloud_settings(cx))).into_any_element());
+        };
         let cell = self.cloud_ui.notebooks.status.at.clone();
         let mut item = StatusItem::new(s.short()).icon(s.icon()).spin(matches!(s, OpenState::Working(_))).on_click(cx.listener(|this, _, _, cx| this.toggle_cloud_status(cx)));
         if let Some(c) = s.color(t) {

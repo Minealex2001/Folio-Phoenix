@@ -3,7 +3,7 @@
 //! always the same length (a track that is off is silence).
 
 use std::path::Path;
-use std::time::Instant;
+use web_time::Instant;
 
 use crate::proto::ProblemKind;
 use crate::wav;

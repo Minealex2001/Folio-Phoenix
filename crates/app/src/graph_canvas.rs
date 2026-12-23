@@ -7,7 +7,7 @@
 //! mouse handling. Whoever hosts the canvas listens to [`CanvasEvent`]s.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::{Appearance, Tokens, tokens};
 use gpui::prelude::*;

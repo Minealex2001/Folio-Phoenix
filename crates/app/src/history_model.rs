@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn the_real_offset_is_sane() {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap().as_millis() as i64;
         let off = local_offset_ms(now);
         assert!(off.abs() <= 15 * 3_600_000, "{off}");
     }

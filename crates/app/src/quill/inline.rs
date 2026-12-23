@@ -17,7 +17,7 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_llm::{CancelToken, ChatEvent, ChatRequest, Egress, ErrorKind, LlmError, Message, ProviderKind, Role};
 use folio_quill::{OpenPage, Source};
@@ -365,7 +365,7 @@ pub struct Finished {
 
 /// Run `req` (blocking: on its own thread). `db`: the notebook, for the passages a free request may need.
 pub fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: Request, cancel: CancelToken, tx: UnboundedSender<Msg>) {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let action_word = match req.action() {
         Action::Improve => "mejorar",
         Action::Shorter => "acortar",

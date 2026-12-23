@@ -4,7 +4,7 @@
 //! shows first). The state is shared (`model_source`, `model_import`); each place owns its own view.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection};
 use folio_ui::motion::{fade_in, replay_id};
@@ -131,7 +131,7 @@ impl ModelSourceView {
 
     fn pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let forced = crate::first_run::test_pick("FOLIO_TEST_PICK_MODEL");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("meet-models-import-prompt").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("meet-models-import-prompt").into()) }));
         cx.spawn_in(window, async move |this, cx| {
             let path: Option<PathBuf> = match (forced, ask) {
                 (Some(p), _) => Some(p),

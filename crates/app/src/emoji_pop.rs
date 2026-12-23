@@ -50,7 +50,7 @@ impl EmojiPop {
         // The popover layer takes the focus when it first renders; the field takes it after that.
         let f = field.clone();
         cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+            cx.background_executor().timer(web_time::Duration::from_millis(60)).await;
             cx.update(|window, cx| {
                 let handle = gpui::Focusable::focus_handle(f.read(cx), cx);
                 window.focus(&handle, cx);
@@ -173,7 +173,7 @@ impl gpui::Global for RecentEmojis {}
 pub(crate) fn recent_emojis(cx: &mut App) -> Vec<String> {
     if cx.try_global::<RecentEmojis>().is_none() {
         let list = crate::meeting_prefs::dir(cx)
-            .and_then(|d| std::fs::read(d.join(RECENT_FILE)).ok())
+            .and_then(|d| folio_store::fs::read(d.join(RECENT_FILE)).ok())
             .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
             .unwrap_or_default()
             .into_iter()
@@ -192,8 +192,8 @@ fn remember_emoji(glyph: &str, cx: &mut App) {
         && let Ok(bytes) = serde_json::to_vec(&list)
     {
         let tmp = dir.join(format!("{RECENT_FILE}.tmp"));
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, dir.join(RECENT_FILE));
+        if folio_store::fs::write(&tmp, bytes).is_ok() {
+            let _ = folio_store::fs::rename(&tmp, dir.join(RECENT_FILE));
         }
     }
     cx.set_global(RecentEmojis(list));

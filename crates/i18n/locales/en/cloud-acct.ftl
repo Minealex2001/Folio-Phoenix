@@ -9,6 +9,7 @@ cloud-acct-start-over = Start over
 cloud-acct-create-title = Create account
 cloud-acct-create-sub = Your email identifies the account. It doesn't give access to your notes.
 cloud-acct-signin-title = Sign in to Folio Cloud
+cloud-acct-signin-sub-email = With your email.
 cloud-acct-signin-sub = With your passkey or your email.
 cloud-acct-email = Email
 cloud-acct-email-hint = you@email.com

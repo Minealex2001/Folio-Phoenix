@@ -11,7 +11,7 @@
 //! Pausing (during a recording, on battery…) is the app's: it simply stops calling.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use folio_llm::{CancelToken, Embedder, LlmError};

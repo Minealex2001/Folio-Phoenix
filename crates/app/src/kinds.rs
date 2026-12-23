@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use gpui::{AnyElement, App, Context, ExternalPaths, MouseButton, Pixels, PathPromptOptions, Point, Window, div, prelude::*, px};
 use serde_json::{Map, Value};
@@ -249,7 +249,7 @@ impl PageView {
                         match &src {
                             Source::File(p) => {
                                 let path = Path::new(p);
-                                std::fs::metadata(path)
+                                folio_store::fs::metadata(path)
                                     .map(|m| FileInfo { name: crate::file_block::name_of(p), size: m.len(), mime: String::new() })
                                     .map_err(|e| e.to_string())
                             }
@@ -345,7 +345,7 @@ impl PageView {
         let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(PathBuf::from);
         let ask = forced.is_none().then(|| {
             let dir = dirs_home();
-            cx.prompt_for_new_path(&dir, Some(&suggested))
+            crate::picker::new_path(cx, &dir, Some(&suggested))
         });
         cx.spawn(async move |this, cx| {
             let dest = match (forced, ask) {
@@ -357,7 +357,7 @@ impl PageView {
             let result = cx
                 .background_spawn(async move {
                     match src {
-                        Source::File(p) => std::fs::copy(&p, &dest).map(|_| dest).map_err(|e| e.to_string()),
+                        Source::File(p) => folio_store::fs::copy(&p, &dest).map(|_| dest).map_err(|e| e.to_string()),
                         Source::Attachment(_) | Source::V1Path(_) => {
                             attach::on_writer(&writer, move |s| attach::export_to(s, &src, &dest).map(|_| dest)).map_err(|e| format!("{e:#}"))
                         }
@@ -424,7 +424,7 @@ impl PageView {
             self.attach_file(name, uid, PathBuf::from(p), window, cx);
             return;
         }
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr!("editor-blocks-choose-file").into()) });
+        let rx = crate::picker::paths(cx, PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr!("editor-blocks-choose-file").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|v| v.into_iter().next()) else { return };
             this.update_in(cx, |p, window, cx| p.attach_file(name, uid, path, window, cx)).ok();
@@ -436,7 +436,7 @@ impl PageView {
     pub(crate) fn drop_non_images(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         for p in paths.paths() {
             let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if n.is_empty() || image::is_image_name(n) || !p.is_file() {
+            if n.is_empty() || image::is_image_name(n) || !folio_store::fs::is_file(&p) {
                 continue;
             }
             self.attach_file(crate::file_block::kind_for_name(n), None, p.clone(), window, cx);
@@ -584,7 +584,7 @@ impl PageView {
         self.open_block_menu(uid, MenuKind::Address, at, cx);
         // The popover layer takes the focus when it first renders; the field takes it after that.
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+            cx.background_executor().timer(web_time::Duration::from_millis(60)).await;
             this.update_in(cx, |_, window, cx| {
                 let handle = gpui::Focusable::focus_handle(field.read(cx), cx);
                 window.focus(&handle, cx);

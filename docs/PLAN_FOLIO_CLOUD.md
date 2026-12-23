@@ -1306,6 +1306,14 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   en C5a (almacén) y C5b (sincronización), sin nada visible, y C5c (entrar, páginas y editor) y C5d (el resto).
 - **C5a y C5b hechas (2026-12-23), sin nada visible:** un navegador es un dispositivo más, con el mismo almacén y el mismo motor. Probado en
   Chromium contra el servidor de verdad (`tools/ci/web-check.sh`). Detalle y límites en `docs/INFORME_WEB.md`, «Hecho después».
+- **C5c hecha (2026-12-23): Folio entero en el navegador.** Primer uso, libreta, editor, ajustes, entrar o crear cuenta, traer una libreta y
+  verla cambiar al momento en otro navegador, probado en Chromium contra `folio-cloud`. Cada Folio Cloud lleva la web dentro, en su
+  propia dirección (`--web-dir`; en la imagen, `/web`); `app.folio.com.es` va en **Cloudflare Pages** (dueño, 2026-12-23). Cómo se
+  compila y se despliega: `docs/FOLIO_WEB.md`. Qué no está: `docs/INFORME_WEB.md`.
+- C5d, pendiente: Quill, cuentas de calendario y passkeys en la web; entrar en la cuenta sin crear antes una libreta; Firefox, Safari y móvil.
+- **Cloudflare solo (2026-12-23):** al escribir el nombre del servidor, el panel mira si está en Cloudflare y lo prepara con un token, con
+  túnel o directo a casa (`cloud-server/src/home/{cloudflare,tunnel}.rs`, `docs/FOLIO_CLOUD_PROPIO.md`). Probado contra un Cloudflare de
+  imitación, no con una cuenta de verdad.
 - Modo «ordenador ajeno», integridad de los ficheros y versión firmada (8.2).
 
 **C6, móvil**

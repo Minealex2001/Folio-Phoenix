@@ -410,7 +410,7 @@ pub fn extract_tagged(
     cancel: &CancelToken,
 ) -> Result<Vec<(MemoryOp, Tag)>, LlmError> {
     let req = ChatRequest { messages: extraction_messages_dated(source_text, source_kind, dates, existing_similar), max_tokens: 1024, temperature: 0.1, ..Default::default() };
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     let mut raw = String::new();
     folio_log::debug(
         "quill: memory: asking the model for memories",
@@ -774,7 +774,7 @@ pub fn learn<A: StoreAccess + ?Sized>(
     cancel: &CancelToken,
 ) -> Result<LearnReport, LlmError> {
     let mut rep = LearnReport::default();
-    let t_learn = std::time::Instant::now();
+    let t_learn = web_time::Instant::now();
     let hash = source_hash(&source.text);
     let (kind, id) = (source.kind.id().to_string(), source.id.clone());
     {

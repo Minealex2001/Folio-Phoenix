@@ -32,7 +32,7 @@ const MAX_WAIT: Duration = Duration::from_secs(3600);
 /// More addresses than this trying at once are not a family.
 const MAX_TRYING: usize = 1000;
 
-fn home(a: &Admin) -> &Arc<Home> {
+pub(super) fn home(a: &Admin) -> &Arc<Home> {
     a.app.home.as_ref().expect("the panel only lets these routes in this edition")
 }
 
@@ -54,7 +54,7 @@ pub(crate) fn from_home(ip: IpAddr) -> bool {
     }
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, AdminErr> {
+pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, AdminErr> {
     Ok(tokio::task::spawn_blocking(f).await.map_err(anyhow::Error::from)??)
 }
 
@@ -377,7 +377,7 @@ fn state(app: &App, host: &str) -> anyhow::Result<Value> {
     };
     let (url, connect) = address(app, &s, &host);
     for (k, v) in [
-        ("address", json!({ "url": url, "connect": connect, "fingerprint": (s.way == Way::Home).then(|| h.certs.fingerprint()), "cert_until": (s.way == Way::Domain).then(|| h.certs.until(&s.domain)).flatten() })),
+        ("address", json!({ "url": url, "connect": connect, "fingerprint": (s.way == Way::Home).then(|| h.certs.fingerprint()), "cert_until": (s.way == Way::Domain).then(|| h.certs.until(&s.domain)).flatten(), "cloudflare": h.cloudflare().seen(h.cloudflare_problem()) })),
         ("seats", json!(app.is_own().then_some(SEATS))),
         ("key_saved", json!(db.setting(KEY_SAVED)?.is_some())),
         ("people", json!(db.seats_taken()?)),
@@ -436,6 +436,11 @@ pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
         if let Some(what) = new.problem() {
             return Ok(Err(AdminErr::bad(what)));
         }
+        let moved = (old.way, &old.domain) != (new.way, &new.domain);
+        // A tunnel is made with its own route.
+        if new.way == Way::Tunnel && moved {
+            return Ok(Err(AdminErr::bad("way")));
+        }
         let restart = app.home.is_some() && old.restarts(&new);
         if restart && crate::admin::health::running(&app) {
             return Ok(Err(AdminErr::conflict("a backup is being made")));
@@ -451,6 +456,12 @@ pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
         let n = new.backup.keep;
         db.log_admin(&who.email, "srv", "settings", json!({ "fields": fields }))?;
         keep(&app, &mut db, new)?;
+        // What Folio made in Cloudflare for the last address is removed once it starts again.
+        if let Some(h) = app.home.as_ref().filter(|h| moved && h.cloudflare().link.is_some()) {
+            let mut k = h.cloudflare();
+            k.unlink();
+            h.set_cloudflare(&db, k)?;
+        }
         drop(db);
         if let Some(c) = app.copies.as_ref().filter(|_| fewer && !crate::admin::health::running(&app)) {
             c.store.prune(n)?;
@@ -496,6 +507,13 @@ pub async fn check_address(State(a): State<Arc<Admin>>, Body(req): Body<Address>
     }
     if !crate::account::under_limit(&a.app, "home-address".into(), 30) {
         return Err(AdminErr::new(StatusCode::TOO_MANY_REQUESTS, "wait", "too many tries"));
+    }
+    if req.way == Way::Tunnel {
+        let app = a.app.clone();
+        let (up, answers) = blocking(move || Ok(super::cloudflare::check_tunnel(&app, &domain))).await??;
+        // A name just made takes a while to be known everywhere: that it is not yet is not a failure.
+        let there = (up && answers).then_some(true);
+        return Ok(Json(json!({ "tunnel": up, "name": null, "reach": there, "cert": there, "wait": false })).into_response());
     }
     if req.way == Way::Proxy {
         let r = blocking(move || {
@@ -592,6 +610,10 @@ pub async fn diagnostics(State(a): State<Arc<Admin>>) -> Res {
         let mut t = String::new();
         writeln!(t, "folio-cloud {} ({} {})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)?;
         writeln!(t, "edition {}, way {:?}, mail {}, alerts {:?}, backups {} {:?} keep {}", if app.is_own() { "own" } else { "folio" }, s.way, app.has_mail(), s.alerts.to, s.backup.on, s.backup.every, s.backup.keep)?;
+        if let Some(h) = &app.home {
+            let k = h.cloudflare();
+            writeln!(t, "cloudflare {:?}, problem {:?}", k.link.map(|l| l.by), h.cloudflare_problem())?;
+        }
         writeln!(t, "accounts {accounts}, notebooks {books}, used {}, limit {:?}, disk {} free {}", db.all_used()?, s.space_max, space.total, space.free)?;
         writeln!(t, "connected {}, mail {:?}, backup failed {:?}", app.connections(), db.mail_state()?, db.setting("backup_failed")?)?;
         for e in db.server_errors()? {

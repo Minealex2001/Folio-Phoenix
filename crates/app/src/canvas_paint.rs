@@ -6,7 +6,7 @@
 use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Instant;
+use web_time::Instant;
 
 use folio_core::canvas::{self as cv, Camera, CanvasData, EdgePath, Node, NodeType, Rect, ShapeType, Side, StrokeKind, md};
 use folio_ui::Tokens;

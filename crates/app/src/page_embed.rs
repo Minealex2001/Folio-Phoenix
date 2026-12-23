@@ -41,7 +41,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::Block;
 use folio_ui::motion::{Edge, Presence, fade_color, glided, replay_id, slide_in};

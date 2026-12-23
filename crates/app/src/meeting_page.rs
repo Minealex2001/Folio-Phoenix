@@ -7,7 +7,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_meeting::player::Player;
 
@@ -196,7 +196,7 @@ pub struct MeetingPage {
     /// Repaints while playing.
     tick: Option<gpui::Task<()>>,
     /// The last silence «Saltar silencios» jumped over (where to, and when): the bar says so briefly.
-    skipped: Option<(i64, std::time::Instant)>,
+    skipped: Option<(i64, web_time::Instant)>,
     /// «Recortar audio» is open: the stretch to keep.
     trim: Option<(i64, i64)>,
     seek_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -630,7 +630,7 @@ impl MeetingPage {
                                 && let Some(to) = meeting::skip_silence(&meeting::speech_spans(this.segments()), p.position_ms())
                             {
                                 p.seek_ms(to);
-                                this.skipped = Some((to, std::time::Instant::now()));
+                                this.skipped = Some((to, web_time::Instant::now()));
                             }
                             this.voice_sample_tick();
                             this.follow_playhead();
@@ -2985,7 +2985,7 @@ mod tests {
         let (Ok(dir), Ok(min)) = (std::env::var("FOLIO_SEED_DIR"), std::env::var("FOLIO_SEED_MINUTES")) else { return };
         let minutes: f64 = min.parse().unwrap();
         let dir = std::path::PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        folio_store::fs::create_dir_all(&dir).unwrap();
         let wav = dir.join("sweep.wav");
         let total = (minutes * 60.0 * 16_000.0) as u64;
         let mut w = folio_meeting::wav::WavWriter::create(&wav, 1, 16_000).unwrap();
@@ -3032,6 +3032,6 @@ mod tests {
         st.checkpoint().unwrap();
         drop(st);
         crate::keys::forget(&made.info.db);
-        std::fs::remove_file(&wav).unwrap();
+        folio_store::fs::remove_file(&wav).unwrap();
     }
 }

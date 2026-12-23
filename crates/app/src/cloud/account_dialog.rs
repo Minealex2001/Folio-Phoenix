@@ -17,7 +17,7 @@ mod passkey;
 mod small;
 pub(super) mod yours;
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::api::LinkRequest;

@@ -1,0 +1,175 @@
+//! Folio in a browser: what the page needs instead of `main`. The rest of the app does not know where it runs; here is
+//! the start (the storage, the letters, the notebooks' folder) and the timer of whoever has no window.
+//!
+//! The page (`crates/app/web/index.html`) calls [`start`] and gets back why it could not, if so.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+use folio_store::fs;
+use futures::channel::oneshot::{Receiver, channel};
+use gpui::{App, ClipboardEntry, ClipboardItem, ClipboardString, Image, ImageFormat, PathPromptOptions};
+use wasm_bindgen::prelude::*;
+use web_time::Duration;
+
+/// Folio's data, in the browser's storage of this site.
+pub const DATA: &str = "folio";
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name = setTimeout)]
+    fn set_timeout(f: &JsValue, ms: i32) -> JsValue;
+    #[wasm_bindgen(js_namespace = console, js_name = log)]
+    fn console(s: &str);
+}
+
+/// Run `f` once this turn of the browser's loop is over and `d` has gone by.
+pub fn after(d: Duration, f: impl FnOnce() + 'static) {
+    set_timeout(&Closure::once_into_js(f), i32::try_from(d.as_millis()).unwrap_or(i32::MAX));
+}
+
+/// The Folio Cloud this page came from (`https://host:port`). `None`: it came from Folio's website, which is only files
+/// (`tools/web/build.sh … site`).
+pub fn own_server() -> Option<String> {
+    let w = web_sys::window()?;
+    let here = w.document()?.document_element()?.get_attribute("data-server").is_some_and(|v| v == "here");
+    if here { w.location().origin().ok() } else { None }
+}
+
+/// What this device is called in the list of the account.
+pub fn browser() -> Option<String> {
+    let agent = web_sys::window()?.navigator().user_agent().ok()?;
+    let known = [("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari")];
+    known.iter().find(|(k, _)| agent.contains(k)).map(|(_, n)| (*n).to_string())
+}
+
+/// The first language of the browser (`es-ES`).
+pub fn language() -> Option<String> {
+    web_sys::window()?.navigator().language()
+}
+
+/// The page's title, icon and spinner go away once the first window is painted.
+pub fn painted() {
+    if let Some(e) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("wait")) {
+        e.remove();
+    }
+}
+
+// ------------------------------------------------------------------ files and clipboard
+
+#[wasm_bindgen(module = "/src/web.js")]
+extern "C" {
+    /// `[name, bytes]` of each file chosen; empty if none was.
+    #[wasm_bindgen(catch)]
+    async fn choose(folder: bool, many: bool) -> Result<JsValue, JsValue>;
+    fn give(name: &str, bytes: &[u8]);
+}
+
+/// Where the chosen files are copied and the ones to download are written.
+fn passing() -> PathBuf {
+    PathBuf::from(DATA).join("passing")
+}
+
+pub fn paths(_: &App, options: PathPromptOptions) -> Receiver<anyhow::Result<Option<Vec<PathBuf>>>> {
+    let (tx, rx) = channel();
+    let chosen = choose(options.directories && !options.files, options.multiple);
+    wasm_bindgen_futures::spawn_local(async move {
+        let kept = async {
+            let files = chosen.await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            let to = passing().join(format!("{:x}", js_sys::Date::now() as u64));
+            let mut out = Vec::new();
+            for f in js_sys::Array::from(&files).iter() {
+                let f = js_sys::Array::from(&f);
+                let name = f.get(0).as_string().unwrap_or_default();
+                let p = name.split('/').filter(|c| !matches!(*c, "" | "." | "..")).fold(to.clone(), |p, c| p.join(c));
+                fs::create_dir_all(p.parent().unwrap_or(&to))?;
+                fs::write(&p, js_sys::Uint8Array::new(&f.get(1)).to_vec())?;
+                out.push(p);
+            }
+            if options.directories && !options.files && !out.is_empty() {
+                // The folder itself: the first part of every name.
+                let top = out[0].strip_prefix(&to).ok().and_then(|p| p.components().next().map(|c| to.join(c)));
+                out = top.into_iter().collect();
+            }
+            anyhow::Ok((!out.is_empty()).then_some(out))
+        };
+        let _ = tx.send(kept.await);
+    });
+    rx
+}
+
+pub fn new_path(_: &App, _: &Path, name: Option<&str>) -> Receiver<anyhow::Result<Option<PathBuf>>> {
+    let (tx, rx) = channel();
+    let p = passing().join(format!("{:x}", js_sys::Date::now() as u64)).join(name.unwrap_or("Folio"));
+    let made = fs::create_dir_all(p.parent().unwrap_or(&p));
+    let _ = tx.send(made.map(|()| Some(p.clone())).map_err(Into::into));
+    wait_for(p, 0, 0);
+    rx
+}
+
+/// The file is given to the browser once it is there and has stopped growing. If ten minutes go by, nobody wrote it.
+fn wait_for(p: PathBuf, size: u64, times: u32) {
+    after(Duration::from_millis(400), move || {
+        let now = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+        if now > 0 && now == size {
+            if let Ok(b) = fs::read(&p) {
+                give(&p.file_name().unwrap_or_default().to_string_lossy(), &b);
+            }
+            let _ = fs::remove_dir_all(p.parent().unwrap_or(&p));
+        } else if times < 1500 {
+            wait_for(p, now, times + 1);
+        }
+    });
+}
+
+thread_local! {
+    /// What was last copied here, with what only Folio understands of it.
+    static COPIED: RefCell<Option<ClipboardItem>> = const { RefCell::new(None) };
+    /// What the browser gave with the last Ctrl+V.
+    static PASTED: RefCell<Option<ClipboardItem>> = const { RefCell::new(None) };
+}
+
+pub fn copied(item: &ClipboardItem) {
+    COPIED.set(Some(item.clone()));
+}
+
+/// From the page, just before it lets Folio know of the Ctrl+V.
+#[wasm_bindgen]
+pub fn pasted(text: Option<String>, kind: Option<String>, image: Option<Vec<u8>>) {
+    let mut entries = Vec::new();
+    if let Some(t) = text.filter(|t| !t.is_empty()) {
+        entries.push(ClipboardEntry::String(ClipboardString::new(t)));
+    }
+    if let (Some(f), Some(b)) = (kind.as_deref().and_then(ImageFormat::from_mime_type), image) {
+        entries.push(ClipboardEntry::Image(Image::from_bytes(f, b)));
+    }
+    PASTED.set(Some(ClipboardItem { entries }));
+}
+
+pub fn clipboard(_: &App) -> Option<ClipboardItem> {
+    let text = |i: &ClipboardItem| i.text().map(|t| t.replace("\r\n", "\n"));
+    let pasted = PASTED.with_borrow(Clone::clone);
+    let mine = COPIED.with_borrow(Clone::clone);
+    match (pasted, mine) {
+        (Some(p), Some(m)) if text(&p) == text(&m) => Some(m),
+        (Some(p), _) => Some(p),
+        (None, m) => m,
+    }
+}
+
+// ------------------------------------------------------------------ the start
+
+/// `"tab"`: Folio is open in another tab. Anything else: what went wrong, in English, for the console.
+#[wasm_bindgen]
+pub async fn start() -> Result<(), String> {
+    gpui_platform::web_init();
+    folio_log::init_console(console);
+    if let Err(e) = folio_store::web::start(DATA).await {
+        return Err(if e.is::<folio_store::web::Taken>() { "tab".into() } else { format!("{e:#}") });
+    }
+    // What was left half way through.
+    let _ = fs::remove_dir_all(passing());
+    fs::create_dir_all(DATA).map_err(|e| e.to_string())?;
+    crate::run_app();
+    Ok(())
+}

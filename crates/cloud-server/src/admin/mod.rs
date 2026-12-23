@@ -30,7 +30,7 @@ use serde_json::json;
 use webauthn_rs::prelude::Url;
 
 use crate::App;
-use crate::home::routes as own;
+use crate::home::{cloudflare, routes as own};
 use crate::passkey::Passkeys;
 use db::AdminWho;
 
@@ -217,6 +217,11 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("PUT", "/api/own", SignedIn),
         ("POST", "/api/own/finish", SignedIn),
         ("POST", "/api/own/check-address", SignedIn),
+        // It asks for the password itself when it would change what somebody else made.
+        ("POST", "/api/own/cloudflare", SignedIn),
+        ("DELETE", "/api/own/cloudflare", SignedIn),
+        ("POST", "/api/own/cloudflare/look", SignedIn),
+        ("DELETE", "/api/own/cloudflare/left", SignedIn),
         ("POST", "/api/own/mail-test", SignedIn),
         ("POST", "/api/own/version", SignedIn),
         // It asks for the password itself once the wizard is over.
@@ -287,6 +292,9 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .route("/api/own/sessions", delete(own::end_sessions))
         .route("/api/own/finish", post(own::finish))
         .route("/api/own/check-address", post(own::check_address))
+        .route("/api/own/cloudflare", post(cloudflare::setup).delete(cloudflare::stop))
+        .route("/api/own/cloudflare/look", post(cloudflare::look))
+        .route("/api/own/cloudflare/left", delete(cloudflare::seen))
         .route("/api/own/mail-test", post(own::mail_test))
         .route("/api/own/version", post(own::version))
         .route("/api/own/key", get(own::key))
@@ -346,6 +354,10 @@ async fn check(a: &Arc<Admin>, req: &mut Request) -> Result<(), AdminErr> {
 fn may_come(a: &Admin, req: &Request) -> Result<Option<Access>, AdminErr> {
     let head = |n: header::HeaderName| req.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let host = head(header::HOST);
+    // The tunnel only comes to Folio's port. Were it pointed here by hand, in Cloudflare, it is still the internet.
+    if req.headers().contains_key(crate::proxy::CF_CALLER) && a.app.home.as_ref().is_some_and(|h| h.settings().way == crate::home::settings::Way::Tunnel) {
+        return Err(AdminErr::new(StatusCode::FORBIDDEN, "home_only", "open it from the network the server is in"));
+    }
     let ours = match &a.app.home {
         Some(h) => own::may_open(host, &h.settings().domain),
         None => host == a.host,

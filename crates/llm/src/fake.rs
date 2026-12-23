@@ -31,7 +31,7 @@
 //! «la búsqueda de prueba» and a final answer to a request with [`ChatRequest::native_web_search`] comes with two
 //! citations ([`fake_web_citations`]) and `web_searches: 1`. No network.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use crate::types::*;
 

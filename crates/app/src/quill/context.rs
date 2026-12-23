@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_i18n::{tr, tr_static};
 use folio_llm::hardware::{self, ContextModel, LevelFit, Machine};
@@ -467,7 +467,7 @@ impl QuillHub {
         }
         if !self.ctx.machine_task && !machine_asked() && has_levels(setup.kind) {
             self.ctx.machine_task = true;
-            std::thread::Builder::new().name("folio-quill-machine".into()).spawn(probe_machine).ok();
+            crate::threads::Builder::new().name("folio-quill-machine".into()).spawn(probe_machine).ok();
         }
         if asks_server(setup.kind) && !self.ctx.server_task && server_stale(setup) {
             self.ctx.server_task = true;
@@ -1048,7 +1048,7 @@ pub fn compacting() -> String {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 /// Green up to 70 %, amber up to 90 %, red after; blended over a few points so the colour glides with the ring.

@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,

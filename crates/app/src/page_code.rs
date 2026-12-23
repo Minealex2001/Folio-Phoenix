@@ -1,7 +1,7 @@
 //! Code blocks on the page: the editor mode, the language picker, the wrap
 //! toggle and the copy button (the block itself is drawn by `blocks::code_body`).
 
-use std::time::Duration;
+use web_time::Duration;
 
 use gpui::{ClipboardItem, Context, Window};
 use serde_json::Value;

@@ -3,7 +3,7 @@
 //! subpages are never offered (a page cannot go inside itself). Arrows choose, Enter moves, Escape closes.
 //! The previous Folio had the same dialog («Mover», with the list of destinations).
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::motion::Presence;
 use folio_ui::overlays::{Dialog, DialogButton, DialogButtonKind};

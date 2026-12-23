@@ -3,7 +3,7 @@
 //! processing, crash recovery), writing meeting blocks through the normal writer path, and the floating
 //! window. The screens themselves (`meetings_hub.rs`, `meeting_page.rs`) only show data.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::Block;
 use folio_store::BlockPatch;
@@ -54,7 +54,7 @@ pub struct Sheet {
     /// The input levels (mic, system) measured before recording; `None` until the first measurement.
     pub levels: Option<(f32, f32)>,
     /// A list that was just closed, drawn until its leave animation ends.
-    pub leaving: Option<(Pick, std::time::Instant)>,
+    pub leaving: Option<(Pick, web_time::Instant)>,
     /// Counts every open/close of a list, so the entry and exit animations replay.
     pub pick_epoch: usize,
     /// The existing page the meeting is attached to (id, title); `None` makes a new page in "Reuniones".
@@ -359,7 +359,7 @@ fn append_meeting_to_page(
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 /// Whether the recording a meeting points at (`url`) is on this device. A synced notebook has the meetings
@@ -662,7 +662,7 @@ impl FolioApp {
         let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
         let title = self.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default();
         crate::diag::info("meetings: trimming audio", &[("page", crate::diag::text(&page_id)), ("from_ms", from_ms.into()), ("to_ms", to_ms.into())]);
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         cx.spawn(async move |this, cx| {
             let p2 = page_id.clone();
             let r = cx
@@ -681,7 +681,7 @@ impl FolioApp {
                     let len = match cut {
                         Ok(n) => n,
                         Err(e) => {
-                            let _ = std::fs::remove_file(&tmp);
+                            let _ = folio_store::fs::remove_file(&tmp);
                             return Err(e.into());
                         }
                     };
@@ -695,7 +695,7 @@ impl FolioApp {
                         }
                         Ok(st.path)
                     });
-                    let _ = std::fs::remove_file(&tmp);
+                    let _ = folio_store::fs::remove_file(&tmp);
                     let url = stored?;
                     meeting::trim_recording(&mut b, from_ms, from_ms + len);
                     b.extra.insert("url".into(), url.clone().into());
@@ -730,7 +730,7 @@ impl FolioApp {
         let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(std::path::PathBuf::from);
         let ask = forced.is_none().then(|| {
             let dir = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
-            cx.prompt_for_new_path(&dir, Some(&name))
+            crate::picker::new_path(cx, &dir, Some(&name))
         });
         cx.spawn(async move |this, cx| {
             let dest = match (forced, ask) {
@@ -823,7 +823,7 @@ impl FolioApp {
         let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(std::path::PathBuf::from);
         let ask = forced.is_none().then(|| {
             let dir = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default();
-            cx.prompt_for_new_path(&dir, Some(&name))
+            crate::picker::new_path(cx, &dir, Some(&name))
         });
         cx.spawn(async move |_, cx| {
             let dest = match (forced, ask) {
@@ -832,7 +832,7 @@ impl FolioApp {
                 _ => None,
             };
             let Some(dest) = dest else { return };
-            let r = cx.background_spawn(async move { std::fs::write(&dest, markdown).map(|_| dest) }).await;
+            let r = cx.background_spawn(async move { folio_store::fs::write(&dest, markdown).map(|_| dest) }).await;
             match r {
                 Ok(p) => crate::diag::info("meetings: transcript exported", &[("path", p.as_path().into())]),
                 Err(e) => crate::diag::warn("meetings: could not export the transcript", &[("error", crate::diag::err(&e))]),
@@ -853,6 +853,9 @@ impl FolioApp {
     }
 
     pub(crate) fn meet_open_sheet(&mut self, cx: &mut Context<Self>) {
+        if cfg!(target_arch = "wasm32") {
+            return self.toast_info(folio_i18n::tr!("shell-app-desktop-only"), cx);
+        }
         self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
         let status = self.meet.engine.status();
         self.meet.status = status.clone();
@@ -955,7 +958,7 @@ impl FolioApp {
             return;
         }
         if let Some(p) = prev {
-            s.leaving = Some((p, std::time::Instant::now() + hold));
+            s.leaving = Some((p, web_time::Instant::now() + hold));
         }
         s.picker = to;
         s.pick_epoch += 1;
@@ -1938,7 +1941,7 @@ impl FolioApp {
         let open_pick = sheet.picker;
         let epoch = sheet.pick_epoch;
         // a list closed a moment ago is still drawn, leaving
-        let leaving_pick = sheet.leaving.filter(|(_, until)| std::time::Instant::now() < *until).map(|(p, _)| p).filter(|p| open_pick != Some(*p));
+        let leaving_pick = sheet.leaving.filter(|(_, until)| web_time::Instant::now() < *until).map(|(p, _)| p).filter(|p| open_pick != Some(*p));
         // A list floats over the content under its field: opaque, above everything, out of the layout.
         let float = {
             let t = t.clone();

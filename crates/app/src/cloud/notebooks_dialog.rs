@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::recovery::RecoveryKey;

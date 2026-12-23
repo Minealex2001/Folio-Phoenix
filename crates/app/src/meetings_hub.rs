@@ -171,7 +171,7 @@ pub struct MeetingsHub {
     menu: Presence,
     /// Which menu a press outside just closed and when: that press's release is the pill's click and
     /// must not open it again.
-    menu_dismissed: Option<(&'static str, std::time::Instant)>,
+    menu_dismissed: Option<(&'static str, web_time::Instant)>,
     focus: gpui::FocusHandle,
     /// Window narrower than `NARROW_BELOW`: the rows stack their side blocks under the title.
     narrow: bool,
@@ -345,7 +345,7 @@ impl MeetingsHub {
             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                 if this.menu.is_open() && this.menu_kind == id {
                     this.close_menu(cx);
-                } else if this.menu_dismissed.is_some_and(|(k, at)| k == id && at.elapsed() < std::time::Duration::from_millis(900)) {
+                } else if this.menu_dismissed.is_some_and(|(k, at)| k == id && at.elapsed() < web_time::Duration::from_millis(900)) {
                     // the press that closed it was this pill's own
                     this.menu_dismissed = None;
                 } else {
@@ -354,7 +354,7 @@ impl MeetingsHub {
                     this.menu_at = ev.position() + gpui::point(px(-12.), px(16.));
                     let hold = tokens(cx).motion_base;
                     if this.menu.is_open() {
-                        this.menu.set(false, std::time::Duration::ZERO, cx);
+                        this.menu.set(false, web_time::Duration::ZERO, cx);
                     }
                     this.menu.set(true, hold, cx);
                     // Escape needs a focused element inside the hub; never take it from the search field.
@@ -377,7 +377,7 @@ impl MeetingsHub {
     /// A press outside the menu or Escape.
     fn dismiss_menu(&mut self, cx: &mut Context<Self>) {
         if self.menu.is_open() {
-            self.menu_dismissed = Some((self.menu_kind, std::time::Instant::now()));
+            self.menu_dismissed = Some((self.menu_kind, web_time::Instant::now()));
             self.close_menu(cx);
         }
     }
@@ -707,7 +707,7 @@ impl MeetingsHub {
                             this.close_menu(cx);
                             return;
                         }
-                        if this.menu_dismissed.is_some_and(|(k, at)| k == "row" && at.elapsed() < std::time::Duration::from_millis(900)) && this.menu_row.as_ref().is_some_and(|(p, _)| *p == menu_page) {
+                        if this.menu_dismissed.is_some_and(|(k, at)| k == "row" && at.elapsed() < web_time::Duration::from_millis(900)) && this.menu_row.as_ref().is_some_and(|(p, _)| *p == menu_page) {
                             this.menu_dismissed = None;
                             return;
                         }
@@ -716,7 +716,7 @@ impl MeetingsHub {
                         this.menu_at = ev.position() + gpui::point(px(-200.), px(14.));
                         let hold = tokens(cx).motion_base;
                         if this.menu.is_open() {
-                            this.menu.set(false, std::time::Duration::ZERO, cx);
+                            this.menu.set(false, web_time::Duration::ZERO, cx);
                         }
                         this.menu.set(true, hold, cx);
                         if !this.focus.contains_focused(window, cx) {

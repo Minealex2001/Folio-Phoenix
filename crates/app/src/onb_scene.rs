@@ -22,7 +22,7 @@ mod small_app;
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::motion::{fade_in, replay_id};
 use folio_ui::prelude::*;

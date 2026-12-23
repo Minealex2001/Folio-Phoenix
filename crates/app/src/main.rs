@@ -24,6 +24,8 @@ mod instance;
 mod shell;
 mod titlebar;
 mod tray;
+#[cfg(target_arch = "wasm32")]
+mod web;
 mod window_frame;
 mod field;
 mod textarea;
@@ -153,6 +155,7 @@ mod registry;
 mod slash;
 mod table;
 mod chrome;
+mod picker;
 mod prefs;
 mod tabs;
 mod nav_history;
@@ -181,6 +184,7 @@ mod graph_view;
 mod links_view;
 mod maintenance;
 mod side_screens;
+mod threads;
 mod toasts;
 mod trash_view;
 mod ids;
@@ -363,7 +367,7 @@ fn quit_running_command() -> Option<i32> {
         eprintln!("--quit-running: no data folder");
         return Some(1);
     };
-    let q = instance::quit_running(&instance::key_for(&dir), std::time::Duration::from_secs(30));
+    let q = instance::quit_running(&instance::key_for(&dir), web_time::Duration::from_secs(30));
     println!("quit-running: {}", match q {
         instance::Quit::NotRunning => "not running",
         instance::Quit::Closed => "closed",
@@ -381,15 +385,16 @@ fn wait_pid_arg() -> Option<u32> {
 }
 
 /// When the process started: the startup times of the log count from here.
-pub static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+pub static START: std::sync::OnceLock<web_time::Instant> = std::sync::OnceLock::new();
 
 /// Milliseconds since the process started, for the log.
 pub fn since_start() -> diag::Value {
     START.get().map(|t| diag::since(*t)).unwrap_or(diag::Value::Word("-"))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    START.get_or_init(std::time::Instant::now);
+    START.get_or_init(web_time::Instant::now);
     attach_parent_console();
     if let Some(code) = autostart_command() {
         std::process::exit(code);
@@ -408,7 +413,7 @@ fn main() {
     // A copy that takes over (after «Mover a Aplicaciones» or an installer): the old process quits first, so the
     // data folder is free to claim. Bounded: a process that never ends must not keep Folio from opening.
     if let Some(pid) = wait_pid_arg()
-        && !instance::wait_for_exit(pid, std::time::Duration::from_secs(30))
+        && !instance::wait_for_exit(pid, web_time::Duration::from_secs(30))
     {
         eprintln!("[folio] process {pid} did not end in 30 s; going on");
     }
@@ -498,11 +503,31 @@ fn main() {
     }
     // Double-clicking a backup in Explorer opens Folio on it (Windows; see file_assoc.rs for the others).
     // Never during cargo test: this is the real program only.
-    std::thread::spawn(file_assoc::ensure_registered);
+    crate::threads::spawn(file_assoc::ensure_registered);
     // Started by «Mover a Aplicaciones» from a disk image: this copy ejects the disk (macOS; nothing elsewhere).
     relocate::after_arrival(&relocate::arrival());
+    run_window(gpui_platform::application(), startup, settings_dir, instance_key, background);
+}
+
+/// The page starts it once its storage is open (`web::start`).
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(target_arch = "wasm32")]
+fn run_app() {
+    START.get_or_init(web_time::Instant::now);
+    let dir = PathBuf::from(web::DATA);
+    let theirs = web::language();
+    folio_i18n::set_names_lang(prefs::names_language_at_start(&dir, folio_i18n::resolve(theirs.as_deref())));
+    let stored = prefs::Settings::load(&dir).language;
+    folio_i18n::set_lang(folio_i18n::resolve(stored.as_deref().or(theirs.as_deref())));
+    let startup = Startup { source: Source::MostRecent, open_largest: false, data_dir: Some(dir.clone()) };
+    run_window(gpui_platform::single_threaded_web(), startup, Some(dir), None, false);
+}
+
+fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<PathBuf>, instance_key: Option<String>, background: bool) {
     // shell::hooks: Dock reopen, and files macOS hands to the running app (they reach file_assoc's queue).
-    shell::hooks(gpui_platform::application().with_assets(folio_ui::Assets)).run(move |cx: &mut App| {
+    shell::hooks(app.with_assets(folio_ui::Assets)).run(move |cx: &mut App| {
         // Tokens first (they register the bundled fonts); the Theme adapter follows them.
         let settings = settings_dir.as_deref().map(prefs::Settings::load).unwrap_or_default();
         folio_ui::init(cx, folio_ui::Appearance::Dark);
@@ -570,7 +595,7 @@ fn main() {
                     .detach();
                     FolioApp::new(startup, perf, settings_dir, cx)
                 });
-                let t0 = std::time::Instant::now();
+                let t0 = web_time::Instant::now();
                 cx.global::<theme::Theme>().warm_text(window);
                 trace!("warm_text: {:.1} ms", t0.elapsed().as_secs_f64() * 1000.);
                 app
@@ -584,6 +609,8 @@ fn main() {
             }
             Ok(main) => cx.update(|cx| {
                 diag::info("startup: window open", &[("since_start_ms", since_start())]);
+                #[cfg(target_arch = "wasm32")]
+                web::painted();
                 if let Ok(c) = main.read(cx).map(|a| a.cloud.clone()) {
                     cx.set_global(cloud::boxes::CloudGlobal(c));
                 }
@@ -597,7 +624,7 @@ fn main() {
                 }
                 // Debug builds: FOLIO_DEBUG_ERROR=<ms> panics on a background thread, an error Folio survives.
                 if let Some(after) = crash::debug_error_after() {
-                    std::thread::Builder::new()
+                    crate::threads::Builder::new()
                         .name("folio-debug-error".into())
                         .spawn(move || {
                             std::thread::sleep(after);

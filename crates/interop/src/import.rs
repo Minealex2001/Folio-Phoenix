@@ -15,7 +15,7 @@ use folio_i18n::tr;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use folio_core::Block;

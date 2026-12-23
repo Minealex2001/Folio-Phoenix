@@ -101,6 +101,20 @@ Los mismos `folio-store` y `folio-sync` del escritorio, compilados para el naveg
 
 Sin probar: Firefox, Safari, libretas grandes, y quedarse sin espacio en el navegador.
 
+## Hecho después: C5c, Folio entero en el navegador (2026-12-23)
+
+`crates/app` compila a wasm32 y arranca en Chromium. Cómo se compila, se sirve y se despliega: `docs/FOLIO_WEB.md`. Lo que cambia sobre
+lo de arriba:
+
+- **Un solo hilo, sin worker.** El almacén vive en memoria y se guarda en IndexedDB, una transacción por vuelta del bucle; una libreta
+  solo se abre en una pestaña a la vez (Web Locks). `sahpool` ya no se usa.
+- **Los secretos se recuerdan**, cifrados en IndexedDB con una clave AES-GCM que el navegador no deja sacar.
+- **Sin cuenta también funciona**: todo vive en ese navegador y un aviso fijo en la barra de estado lo dice.
+- **La página de un Folio Cloud usa ese servidor**; la de `app.folio.com.es`, el de Folio, y se puede escribir otro que tenga certificado.
+  El servidor solo admite llamadas de otra página si es la web de Folio (`cloud-server/src/site.rs`).
+- **No están en la web:** Quill, grabar reuniones, copias en una carpeta, cuentas de calendario, passkeys, libretas bloqueadas al día y
+  todo lo que es del sistema (bandeja, inicio automático, actualizador).
+
 ## Cómo repetirla
 
 `rustup target add wasm32-unknown-unknown`; `gpui_platform` con `default-features = false` y `single_threaded_web()`;

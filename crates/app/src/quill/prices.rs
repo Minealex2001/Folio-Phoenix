@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_llm::ProviderKind;
 use folio_llm::pricing::Price;
@@ -44,7 +44,7 @@ pub fn priced(kind: ProviderKind) -> bool {
 }
 
 fn now_unix() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 /// Starts reading the model's price (and the euro rate) if it is not known or is old. Returns at once.
@@ -79,7 +79,7 @@ pub fn warm(kind: ProviderKind, model: &str, base_url: &str) {
     });
     if start {
         let base = base_url.to_string();
-        std::thread::Builder::new()
+        crate::threads::Builder::new()
             .name("quill-price".into())
             .spawn(move || {
                 let p = match folio_llm::pricing::price_for(key.0, &key.1, &base, now_unix()) {
@@ -101,7 +101,7 @@ pub fn warm(kind: ProviderKind, model: &str, base_url: &str) {
     });
     if eur_stale {
         with(|c| c.eur = Some((Instant::now(), c.eur.and_then(|e| e.1))));
-        std::thread::Builder::new()
+        crate::threads::Builder::new()
             .name("quill-eur".into())
             .spawn(|| {
                 let r = folio_llm::pricing::usd_per_eur().ok().flatten();

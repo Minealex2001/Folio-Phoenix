@@ -270,7 +270,7 @@ a.row .go{color:var(--text-faint);transition:transform var(--base) var(--out)} a
 .opt b{display:block;font-weight:500;color:var(--text-strong)}.opt small{font-size:13px;color:var(--text-muted)}.opt span{flex:1;min-width:0}
 .rd{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--border-strong);flex:none;margin-top:1px;display:grid;place-items:center;transition:border-color var(--base)}
 .rd::after{content:'';width:8px;height:8px;border-radius:50%;background:var(--accent);transform:scale(0);transition:transform var(--slow) var(--emph)}.on > .rd{border-color:var(--accent)}.on > .rd::after{transform:none}
-.sub2{padding:4px 16px 16px 50px;display:flex;flex-direction:column;gap:12px;align-items:stretch}.sub2 > .btn{align-self:flex-start}.sub2.flat{padding:14px 4px 4px}
+.sub2{padding:4px 16px 16px 50px;display:flex;flex-direction:column;gap:12px;align-items:stretch}.sub2 > .btn{align-self:flex-start}.sub2.flat{padding:14px 4px 4px}.sub2 > .link{align-self:flex-start}.sub2 .opt{padding:10px 14px}.opt:disabled{opacity:.5;pointer-events:none}
 .fold > div{min-height:0}
 .ft{display:flex;justify-content:space-between;gap:8px}.ft .btn{min-width:110px}.ft .gap{flex:1}
 .chk{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--text-secondary);animation:born var(--slow) var(--out) both;padding:1px 0}.chk .ic{margin-top:1px;color:var(--accent)}.chk.bad .ic{color:var(--danger)}.chk.go .ic{color:var(--text-faint)}.chk b{font-weight:400}.chk.bad b{font-weight:500;color:var(--text-strong)}

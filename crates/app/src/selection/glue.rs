@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::Block;
 use gpui::{
@@ -83,9 +83,11 @@ struct SystemClipboard;
 
 impl ClipboardPort for SystemClipboard {
     fn read(&self, cx: &App) -> Option<ClipboardItem> {
-        cx.read_from_clipboard()
+        crate::picker::clipboard(cx)
     }
     fn write(&self, item: ClipboardItem, cx: &mut App) {
+        #[cfg(target_arch = "wasm32")]
+        crate::web::copied(&item);
         cx.write_to_clipboard(item);
     }
 }
@@ -118,7 +120,7 @@ pub fn port(cx: &mut App) -> Rc<dyn ClipboardPort> {
     let memory = false;
     let p: Rc<dyn ClipboardPort> = if memory {
         // Test hook: the memory clipboard starts with the text of `FOLIO_TEST_PASTE_TEXT`.
-        let start = std::env::var_os("FOLIO_TEST_PASTE_TEXT").and_then(|f| std::fs::read_to_string(f).ok()).map(ClipboardItem::new_string);
+        let start = std::env::var_os("FOLIO_TEST_PASTE_TEXT").and_then(|f| folio_store::fs::read_to_string(f).ok()).map(ClipboardItem::new_string);
         Rc::new(MemoryClipboard(RefCell::new(start)))
     } else {
         Rc::new(SystemClipboard)
@@ -863,7 +865,7 @@ impl PageView {
                 this.update_in(cx, |p, window, cx| p.run_test_action(&step, window, cx)).ok();
                 cx.background_executor().timer(Duration::from_millis(450)).await;
                 if let Some(dir) = &sync {
-                    let _ = std::fs::write(dir.join(format!("done{n}")), "");
+                    let _ = folio_store::fs::write(dir.join(format!("done{n}")), "");
                 }
             }
         })

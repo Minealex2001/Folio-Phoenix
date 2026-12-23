@@ -521,7 +521,7 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
                 skeleton
                     .with_animation(
                         ("embed-skeleton", ix),
-                        gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat().with_easing(gpui::pulsating_between(0.55, 1.0)),
+                        gpui::Animation::new(web_time::Duration::from_millis(1400)).repeat().with_easing(gpui::pulsating_between(0.55, 1.0)),
                         |e, v| e.opacity(v),
                     )
                     .into_any_element()
@@ -554,7 +554,7 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
                         div()
                             .size_full()
                             .child(el)
-                            .with_animation(("embed-fade", ix), gpui::Animation::new(std::time::Duration::from_millis(260)).with_easing(gpui::ease_out_quint()), |e, v| e.opacity(v))
+                            .with_animation(("embed-fade", ix), gpui::Animation::new(web_time::Duration::from_millis(260)).with_easing(gpui::ease_out_quint()), |e, v| e.opacity(v))
                             .into_any_element()
                     }
                 }

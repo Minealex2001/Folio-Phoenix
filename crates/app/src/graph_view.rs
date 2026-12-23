@@ -7,7 +7,7 @@
 use folio_i18n::tr;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::motion::{Edge, Presence, pop_in, present, pulse, replay_id};
 use folio_ui::prelude::*;

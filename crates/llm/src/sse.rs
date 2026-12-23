@@ -28,7 +28,7 @@
 
 use std::io::{self, BufRead};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use crate::types::{CancelToken, ChatDone, ChatEvent, ErrorKind, LlmError, ToolCall, Usage, WebCitation};
 
@@ -443,7 +443,7 @@ pub(crate) fn generated_call_id() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let t = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     format!("{GENERATED_ID_PREFIX}{t:x}{n:x}")
 }
 

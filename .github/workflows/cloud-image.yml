@@ -9,13 +9,18 @@ on:
   push:
     branches: [master]
     paths: ["crates/cloud-server/**", "crates/cloud-proto/**", "crates/log/**", "deploy/**", "Cargo.lock", ".github/workflows/cloud-image.yml"]
+  # From release.yml: what GITHUB_TOKEN publishes starts no other workflow.
+  workflow_call:
+    inputs:
+      channel: { type: string, required: true } # beta or stable
+      version: { type: string, required: true }
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloud-image-${{ github.event_name }}-${{ github.ref }}
+  group: cloud-image-${{ inputs.channel || github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -60,8 +65,11 @@ jobs:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name }}
           PRE: ${{ github.event.release.prerelease }}
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
         run: |
           printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if [ -n "$CHANNEL" ]; then TAG=$VERSION; [ "$CHANNEL" = stable ] || PRE=true; fi
           if [ -z "$TAG" ]; then tags=nightly; elif [ "$PRE" = true ]; then tags="beta ${TAG#v}"; else tags="latest beta ${TAG#v}"; fi
           for t in $tags; do
             docker buildx imagetools create -t "$IMAGE:$t" "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"

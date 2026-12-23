@@ -120,7 +120,7 @@ pub(crate) struct HeaderUi {
     /// The «Bloqueada» chip, kept mounted while it fades out.
     pub lock: Presence,
     /// When «Página bloqueada» was last offered (one notice per burst of keys, not one per key).
-    pub notice_at: Option<std::time::Instant>,
+    pub notice_at: Option<web_time::Instant>,
 }
 
 impl HeaderUi {
@@ -161,7 +161,7 @@ impl HeaderUi {
 }
 
 /// A locked page offers its notice at most this often.
-const NOTICE_EVERY: std::time::Duration = std::time::Duration::from_secs(4);
+const NOTICE_EVERY: web_time::Duration = web_time::Duration::from_secs(4);
 
 /// The column's maximum width with «Ancho completo» (no limit in practice: the list's width wins).
 pub(crate) const FULL_WIDTH_MAX: f32 = 100_000.;
@@ -359,7 +359,7 @@ impl PageView {
         self.hdr.load_task = Some(cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(
-                    async move { rx.recv_timeout(std::time::Duration::from_secs(30)) },
+                    async move { rx.recv_timeout(web_time::Duration::from_secs(30)) },
                 )
                 .await;
             this.update(cx, |p, cx| {
@@ -497,13 +497,13 @@ impl PageView {
 
     fn after_meta_job(
         page: String,
-        rx: std::sync::mpsc::Receiver<Result<(), String>>,
+        rx: crate::threads::Receiver<Result<(), String>>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(
-                    async move { rx.recv_timeout(std::time::Duration::from_secs(30)) },
+                    async move { rx.recv_timeout(web_time::Duration::from_secs(30)) },
                 )
                 .await;
             this.update(cx, |_, cx| match r {
@@ -561,7 +561,7 @@ impl PageView {
 
     /// Something that would change the locked page was tried: the window says so (once in a few seconds).
     pub(crate) fn locked_notice(&mut self, cx: &mut Context<Self>) {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         if self.hdr.notice_at.is_some_and(|t| now.duration_since(t) < NOTICE_EVERY) {
             return;
         }
@@ -623,7 +623,7 @@ impl PageView {
         self.hdr.meta.full_width = on;
         self.save_field("fullWidth", on.then_some(Value::Bool(true)), cx);
         // The rows on screen follow the spring each frame; the others are re-measured once it settles.
-        let settle = folio_ui::tokens(cx).motion_slow + std::time::Duration::from_millis(120);
+        let settle = folio_ui::tokens(cx).motion_slow + web_time::Duration::from_millis(120);
         self.hdr.width_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(settle).await;
             this.update(cx, |p, cx| {
@@ -691,7 +691,7 @@ impl PageView {
     /// The header row follows the animation each frame; once it has settled it is measured again.
     fn props_settle(&mut self, cx: &mut Context<Self>) {
         self.header_changed(cx);
-        let settle = folio_ui::tokens(cx).motion_base + std::time::Duration::from_millis(80);
+        let settle = folio_ui::tokens(cx).motion_base + web_time::Duration::from_millis(80);
         self.hdr.props_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(settle).await;
             this.update(cx, |p, cx| p.header_changed(cx)).ok();

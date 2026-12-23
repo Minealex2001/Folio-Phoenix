@@ -20,7 +20,7 @@
 //! (the status bar shows it) and never blocks editing.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::{Retention, Store};
 
@@ -521,7 +521,7 @@ mod tests {
         let mut r = Runner::new(cfg(), 0);
         let day = 86_400_000;
         // 31 days on: the trashed page is purged
-        let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let real = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap().as_millis() as i64;
         let rep = r.sweep(&mut s, real + 31 * day).unwrap();
         assert_eq!(rep.trash_pages_purged, 1);
         assert_eq!(s.counts().unwrap().pages, 1);

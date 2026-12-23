@@ -9,7 +9,7 @@
 use folio_i18n::tr;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::{BacklinkGroup, LinkIndexStatus, LinkKind, OutgoingLink, TargetState, UnlinkedMention};
 use folio_ui::motion::{Edge, fade_in, replay_id, slide_in};

@@ -301,7 +301,7 @@ impl CalendarScreen {
         s._tick = Some(cx.spawn(async move |this, cx| {
             // Redraw every half minute (the "now" line, "Ahora / Siguiente").
             loop {
-                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+                cx.background_executor().timer(web_time::Duration::from_secs(30)).await;
                 let alive = this.update(cx, |_, cx| cx.notify()).is_ok();
                 if !alive {
                     break;
@@ -703,7 +703,7 @@ impl CalendarScreen {
         }));
         let again = c.clone();
         cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+            cx.background_executor().timer(web_time::Duration::from_millis(60)).await;
             again.update(cx, |c, cx| c.refocus(cx));
         })
         .detach();
@@ -768,7 +768,7 @@ impl CalendarScreen {
         let name = if tasks { "folio-tareas.ics" } else { "folio-calendario.ics" };
         let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_CAL_EXPORT_DIR").map(|d| PathBuf::from(d).join(name)) } else { None };
         let dir = cal_data::export_dir();
-        let ask = forced.is_none().then(|| cx.prompt_for_new_path(&dir, Some(name)));
+        let ask = forced.is_none().then(|| crate::picker::new_path(cx, &dir, Some(name)));
         let db = self.db.clone();
         cx.spawn(async move |this, cx| {
             let path = match (forced, ask) {
@@ -791,7 +791,7 @@ impl CalendarScreen {
                         let cals = store.cal_calendars().map_err(|e| format!("{e:#}"))?;
                         (cal_data::export_events(&ev, &cals, now.now_ms), ev.len())
                     };
-                    std::fs::write(&target, text).map_err(|e| format!("{e}"))?;
+                    folio_store::fs::write(&target, text).map_err(|e| format!("{e}"))?;
                     Ok(n)
                 })
                 .await;
@@ -907,7 +907,7 @@ impl CalendarScreen {
                             s.cal_delete_event(&id)?;
                             Ok(e)
                         })
-                        .recv_timeout(std::time::Duration::from_secs(20))
+                        .recv_timeout(web_time::Duration::from_secs(20))
                         .map_err(|_| tr!("cal-conflict-timeout"))?
                 })
                 .await;

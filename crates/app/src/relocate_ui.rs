@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::guide::Guide;
 use folio_ui::mascot::{Gesture, Mode};

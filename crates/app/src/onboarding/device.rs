@@ -99,7 +99,7 @@ impl Onboarding {
 
     fn pick_backup_folder(&mut self, cx: &mut Context<Self>) {
         let forced = test_pick("FOLIO_TEST_PICK_FOLDER");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-bk-use-folder").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-bk-use-folder").into()) }));
         self.task = Some(cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {
                 (Some(p), _) => Some(p),

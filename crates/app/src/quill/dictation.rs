@@ -9,7 +9,7 @@
 //! 16-bit WAV): tests never open the microphone.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_meeting::proto::Source;
 use gpui::Context;
@@ -108,7 +108,7 @@ impl QuillHub {
         let Some(data) = crate::meeting_prefs::dir(cx).or_else(|| crate::paths::data_dir().ok()) else { return };
         let sessions = WorkerEngine::dictation_dir();
         // a dictation cut short last time (Folio closed mid-way) leaves nothing behind
-        let _ = std::fs::remove_dir_all(&sessions);
+        let _ = folio_store::fs::remove_dir_all(&sessions);
         let mut engine = WorkerEngine::for_dictation(exe, &data, sessions, debug_source());
         let mut choice = crate::meeting_prefs::choice(cx);
         choice.speakers = false;
@@ -188,7 +188,7 @@ impl QuillHub {
             e.stop();
             drop(e);
         }
-        let _ = std::fs::remove_dir_all(WorkerEngine::dictation_dir());
+        let _ = folio_store::fs::remove_dir_all(WorkerEngine::dictation_dir());
         self.dictation.state = DictState::Idle;
         cx.notify();
     }
@@ -238,7 +238,7 @@ impl QuillHub {
         if let Some(mut e) = self.dictation.engine.take() {
             e.release();
         }
-        let _ = std::fs::remove_dir_all(WorkerEngine::dictation_dir());
+        let _ = folio_store::fs::remove_dir_all(WorkerEngine::dictation_dir());
         self.dictation.state = DictState::Idle;
         self.dictation.run += 1;
         match res {

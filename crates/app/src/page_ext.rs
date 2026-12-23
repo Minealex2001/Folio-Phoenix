@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use gpui::{
     Anchor, AnyElement, App, Context, DispatchPhase, Edges, ExternalPaths, MouseButton, MouseMoveEvent,
@@ -1426,8 +1426,8 @@ impl PageView {
         self.structural(window, cx, move |doc, now| match action {
             _ if text_kind.is_some() => doc.convert(ix, text_kind.unwrap(), false, Some(now_text), caret_start, at0, now),
             SlashAction::InsertDate => {
-                let secs = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
+                let secs = web_time::SystemTime::now()
+                    .duration_since(web_time::UNIX_EPOCH)
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
                 let date = slash::date_text(secs);

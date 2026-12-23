@@ -541,7 +541,7 @@ mod tests {
         let mut files = Vec::new();
         let mut stack = vec![dir.clone()];
         while let Some(d) = stack.pop() {
-            for e in std::fs::read_dir(&d).unwrap().flatten() {
+            for e in folio_store::fs::read_dir(&d).unwrap().flatten() {
                 let p = e.path();
                 if p.is_dir() {
                     stack.push(p);
@@ -556,7 +556,7 @@ mod tests {
             if rel == "wording.rs" {
                 continue;
             }
-            let src = std::fs::read_to_string(&f).unwrap();
+            let src = folio_store::fs::read_to_string(&f).unwrap();
             for (line_no, lit) in string_literals(&src) {
                 let line = src.lines().nth(line_no - 1).unwrap_or("");
                 if line.contains("eprintln!") || is_log_event(&lit) || ALLOWED.iter().any(|a| lit == *a) {
@@ -582,15 +582,15 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../i18n/locales");
         let mut bad = Vec::new();
         let mut n = 0;
-        for lang in std::fs::read_dir(&root).unwrap().flatten() {
+        for lang in folio_store::fs::read_dir(&root).unwrap().flatten() {
             let code = lang.file_name().to_string_lossy().to_string();
-            for e in std::fs::read_dir(lang.path()).unwrap().flatten() {
+            for e in folio_store::fs::read_dir(lang.path()).unwrap().flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
                 if !name.ends_with(".ftl") || name == "shell-wording.ftl" {
                     continue;
                 }
                 n += 1;
-                let text = std::fs::read_to_string(e.path()).unwrap();
+                let text = folio_store::fs::read_to_string(e.path()).unwrap();
                 for (i, line) in text.lines().enumerate() {
                     if line.trim_start().starts_with('#') {
                         continue;

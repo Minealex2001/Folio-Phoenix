@@ -24,7 +24,7 @@ anyhow.workspace = true
 # HTTP and WebSocket. MIT.
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "matched-path", "query", "tokio", "ws"] }
 # The runtime (already in the tree). MIT.
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "macros", "net", "process", "sync", "time", "signal"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Same features as folio-store, so the workspace builds SQLite once (a database without a key is plain
 # SQLite). MIT.

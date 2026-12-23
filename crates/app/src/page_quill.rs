@@ -17,7 +17,7 @@
 //! open page). The model, provider and consent are Quill's (`quill/inline_view.rs`).
 
 use std::ops::Range;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::Block;
 use folio_i18n::tr;
@@ -201,7 +201,7 @@ fn quick_action(i: usize) -> Option<Action> {
 }
 
 fn wall_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 /// «hace un momento», «hace 5 min», «hace 2 h», «hace 3 días» (or “just now”, “5 min ago”…).

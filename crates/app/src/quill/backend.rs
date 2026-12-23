@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use folio_i18n::tr;
@@ -105,7 +105,7 @@ pub fn fake_model_for_question(kind: ProviderKind) -> Option<String> {
         return None;
     }
     let file = super::service::debug_env("FOLIO_QUILL_FAKE_MODELS")?;
-    let text = std::fs::read_to_string(file).ok()?;
+    let text = folio_store::fs::read_to_string(file).ok()?;
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let n = ASKED.fetch_add(1, Ordering::Relaxed);
     lines.get(n.min(lines.len().checked_sub(1)?)).map(|l| l.to_string())
@@ -443,14 +443,14 @@ pub fn copilot_with_tools(
                 true
             }
             Gate::Ask { can_always, tainted } => {
-                let (reply, rx) = std::sync::mpsc::channel();
+                let (reply, rx) = crate::threads::channel();
                 let from = super::host::TaintFrom::of(taint);
                 send(HostMsg::AskExternal(ExtPermAsk { call_id, ask, tainted, from, can_always, reply }));
                 let d = loop {
                     if cancel_p.is_cancelled() {
                         break folio_quill::tools::Decision::No;
                     }
-                    match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                    match rx.recv_timeout(web_time::Duration::from_millis(100)) {
                         Ok(d) => break d,
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                         Err(_) => break folio_quill::tools::Decision::No,
@@ -1056,7 +1056,7 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
         let _ = tx.unbounded_send(r);
     };
     let indexer = Arc::new(folio_quill::index::Indexer::with_offset(crate::cal_data::offset_at));
-    let mut last_report = Instant::now() - Duration::from_secs(10);
+    let mut last_report = crate::clock::ago(Duration::from_secs(10));
     let mut first = true;
     let cancel = CancelToken::new();
     let mut was_paused = false;

@@ -11,15 +11,15 @@ extern "C" {
     fn set_timeout(f: &JsValue, ms: i32) -> JsValue;
 }
 
-pub(crate) fn spawn(f: impl Future<Output = ()> + 'static) {
+pub fn spawn(f: impl Future<Output = ()> + 'static) {
     wasm_bindgen_futures::spawn_local(f);
 }
 
-pub(crate) use spawn as try_spawn;
+pub use spawn as try_spawn;
 
 /// Never happens: a panic ends the whole worker.
 #[derive(Debug)]
-pub(crate) enum Stopped {}
+pub enum Stopped {}
 
 impl std::fmt::Display for Stopped {
     fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -29,12 +29,12 @@ impl std::fmt::Display for Stopped {
 
 impl std::error::Error for Stopped {}
 
-pub(crate) async fn spawn_blocking<R>(f: impl FnOnce() -> R) -> Result<R, Stopped> {
+pub async fn spawn_blocking<R>(f: impl FnOnce() -> R) -> Result<R, Stopped> {
     Ok(f())
 }
 
 /// What JavaScript gives stays out of the future, which has to be `Send` like tokio's.
-pub(crate) fn sleep(d: Duration) -> impl Future<Output = ()> + Send {
+pub fn sleep(d: Duration) -> impl Future<Output = ()> + Send {
     let (tx, rx) = oneshot::channel::<()>();
     let done = Closure::once_into_js(move || drop(tx));
     set_timeout(&done, i32::try_from(d.as_millis()).unwrap_or(i32::MAX));
@@ -42,7 +42,7 @@ pub(crate) fn sleep(d: Duration) -> impl Future<Output = ()> + Send {
 }
 
 #[derive(Debug)]
-pub(crate) struct Elapsed;
+pub struct Elapsed;
 
 impl std::fmt::Display for Elapsed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -52,7 +52,7 @@ impl std::fmt::Display for Elapsed {
 
 impl std::error::Error for Elapsed {}
 
-pub(crate) async fn timeout<F: Future>(d: Duration, f: F) -> Result<F::Output, Elapsed> {
+pub async fn timeout<F: Future>(d: Duration, f: F) -> Result<F::Output, Elapsed> {
     tokio::select! {
         biased;
         r = f => Ok(r),
@@ -61,24 +61,24 @@ pub(crate) async fn timeout<F: Future>(d: Duration, f: F) -> Result<F::Output, E
 }
 
 /// The only one used.
-pub(crate) enum MissedTickBehavior {
+pub enum MissedTickBehavior {
     Delay,
 }
 
-pub(crate) struct Interval {
+pub struct Interval {
     next: Instant,
     every: Duration,
 }
 
 /// The first tick comes at once.
-pub(crate) fn interval(every: Duration) -> Interval {
+pub fn interval(every: Duration) -> Interval {
     Interval { next: Instant::now(), every }
 }
 
 impl Interval {
-    pub(crate) fn set_missed_tick_behavior(&mut self, _: MissedTickBehavior) {}
+    pub fn set_missed_tick_behavior(&mut self, _: MissedTickBehavior) {}
 
-    pub(crate) async fn tick(&mut self) {
+    pub async fn tick(&mut self) {
         let wait = self.next.saturating_duration_since(Instant::now());
         if !wait.is_zero() {
             sleep(wait).await;

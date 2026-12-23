@@ -40,7 +40,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::{Result, anyhow};
 use folio_cloud_proto::Uuid;
@@ -98,13 +98,22 @@ impl Server {
     }
 
     fn load(data: &Path) -> Server {
-        std::fs::read(Self::file(data)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        folio_store::fs::read(Self::file(data)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(Self::here)
+    }
+
+    /// The server of whoever has not said another one. A page that came from someone's own server is for that server.
+    fn here() -> Server {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(o) = crate::web::own_server().filter(|o| o != folio_server()) {
+            return Server::Own(o);
+        }
+        Server::Folio
     }
 
     fn save(&self, data: &Path) -> Result<()> {
         let f = Self::file(data);
-        std::fs::create_dir_all(f.parent().expect("a folder"))?;
-        std::fs::write(f, serde_json::to_vec(self)?)?;
+        folio_store::fs::create_dir_all(f.parent().expect("a folder"))?;
+        folio_store::fs::write(f, serde_json::to_vec(self)?)?;
         Ok(())
     }
 }
@@ -151,13 +160,13 @@ impl Notes {
     }
 
     fn load(data: &Path) -> Notes {
-        std::fs::read(Self::file(data)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        folio_store::fs::read(Self::file(data)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
     /// Best effort.
     fn save(&self, data: &Path) {
         let f = Self::file(data);
-        let r = std::fs::create_dir_all(f.parent().expect("a folder")).and_then(|()| std::fs::write(&f, serde_json::to_vec(self).unwrap_or_default()));
+        let r = folio_store::fs::create_dir_all(f.parent().expect("a folder")).and_then(|()| folio_store::fs::write(&f, serde_json::to_vec(self).unwrap_or_default()));
         if let Err(e) = r {
             crate::diag::warn("cloud: could not note something of the account", &[("error", crate::diag::err(&e))]);
         }
@@ -209,7 +218,7 @@ pub struct Cloud {
     /// The account is being deleted from here; true once the server ended the session, which it does before it
     /// answers.
     deleting: Option<bool>,
-    rt: Option<Arc<tokio::runtime::Runtime>>,
+    rt: Option<Arc<Runtime>>,
     server: Server,
     session: Session,
     engine: Option<Arc<Engine>>,
@@ -236,9 +245,25 @@ pub struct Cloud {
 
 impl EventEmitter<CloudEvent> for Cloud {}
 
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::runtime::Runtime;
+
+/// In a browser there is one thread, and what is to be done waits in its loop.
+#[cfg(target_arch = "wasm32")]
+struct Runtime;
+
+#[cfg(target_arch = "wasm32")]
+impl Runtime {
+    fn spawn(&self, f: impl Future<Output = ()> + 'static) {
+        folio_sync::rt::spawn(f);
+    }
+}
+
 /// A tokio task that ends with whoever waits for it.
 struct Joined<T>(tokio::task::JoinHandle<T>);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<T> Drop for Joined<T> {
     fn drop(&mut self) {
         self.0.abort();
@@ -252,7 +277,7 @@ struct Held {
     /// Dropped, it lets go.
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     /// Ends when the file is closed.
-    done: std::sync::mpsc::Receiver<()>,
+    done: crate::threads::Receiver<()>,
 }
 
 impl Held {
@@ -266,6 +291,11 @@ impl Held {
     /// not answer.
     fn let_go(mut self) -> bool {
         self.tell();
+        // In a browser it ends in the next turns, and nobody has to wait for the file: it can be open more than once
+        // (`folio_store::web`).
+        if cfg!(target_arch = "wasm32") {
+            return true;
+        }
         !matches!(self.done.recv_timeout(Duration::from_secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Timeout))
     }
 }
@@ -293,7 +323,7 @@ async fn hold<F>(
 ) where
     F: Future<Output = Result<()>>,
 {
-    let (id, store) = match tokio::task::spawn_blocking(open).await {
+    let (id, store) = match folio_sync::rt::spawn_blocking(open).await {
         Ok(Ok(Some(x))) => x,
         Ok(Ok(None)) => return,
         Ok(Err(e)) => return crate::diag::error("cloud: could not open the notebook to sync it", &[("error", crate::diag::err(&e))]),
@@ -322,7 +352,7 @@ async fn hold<F>(
     }
     // What was reading it on another thread when it was given up ends by itself.
     while Arc::strong_count(&store) > 1 {
-        tokio::time::sleep(Duration::from_millis(2)).await;
+        folio_sync::rt::sleep(Duration::from_millis(2)).await;
     }
 }
 
@@ -340,8 +370,8 @@ fn opener(db: PathBuf, given_up: Arc<AtomicBool>) -> impl FnOnce() -> Result<Opt
 }
 
 /// [`hold`] a notebook in the background.
-fn start_hold(rt: &tokio::runtime::Runtime, account: Arc<Account>, engine: Arc<Engine>, db: PathBuf, typed: Option<Arc<password::Typed>>, tell: tokio::sync::mpsc::UnboundedSender<Told>) -> Held {
-    let (closed, done) = std::sync::mpsc::channel::<()>();
+fn start_hold(rt: &Runtime, account: Arc<Account>, engine: Arc<Engine>, db: PathBuf, typed: Option<Arc<password::Typed>>, tell: tokio::sync::mpsc::UnboundedSender<Told>) -> Held {
+    let (closed, done) = crate::threads::channel::<()>();
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let given_up = Arc::new(AtomicBool::new(false));
     let dir = db.parent().map(Path::to_path_buf);
@@ -368,7 +398,7 @@ fn let_go_all(mut held: Vec<Held>) {
     if held.is_empty() {
         return;
     }
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     held.iter_mut().for_each(Held::tell);
     let ok = held.into_iter().fold(true, |ok, h| h.let_go() && ok);
     crate::diag::info("cloud: notebook released", &[("in_time", ok.into()), ("ms", crate::diag::since(t0))]);
@@ -417,11 +447,14 @@ impl Cloud {
         }));
     }
 
-    fn runtime(&mut self) -> Result<Arc<tokio::runtime::Runtime>> {
+    fn runtime(&mut self) -> Result<Arc<Runtime>> {
         if let Some(rt) = &self.rt {
             return Ok(rt.clone());
         }
+        #[cfg(not(target_arch = "wasm32"))]
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build()?;
+        #[cfg(target_arch = "wasm32")]
+        let rt = Runtime;
         let rt = Arc::new(rt);
         self.rt = Some(rt.clone());
         Ok(rt)
@@ -436,8 +469,16 @@ impl Cloud {
                 return Task::ready(Err(e));
             }
         };
-        let mut j = Joined(rt.spawn(f));
-        cx.background_spawn(async move { (&mut j.0).await.map_err(|e| anyhow!("the task stopped: {e}"))? })
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = rt;
+            cx.background_spawn(f)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut j = Joined(rt.spawn(f));
+            cx.background_spawn(async move { (&mut j.0).await.map_err(|e| anyhow!("the task stopped: {e}"))? })
+        }
     }
 
     /// [`Cloud::run`] with the account; signed out it fails.
@@ -495,6 +536,7 @@ impl Cloud {
         cfg.device_name = account_dialog::parts::device_label();
         let engine = match self.runtime() {
             Ok(rt) => {
+                #[cfg(not(target_arch = "wasm32"))]
                 let _in = rt.enter();
                 Arc::new(a.start_engine(cfg))
             }
@@ -737,7 +779,13 @@ impl Cloud {
         self.stop_boxes();
         self.let_go();
         if let (Some(e), Some(rt)) = (self.engine.take(), &self.rt) {
-            let ok = rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), e.shutdown()).await.is_ok() });
+            #[cfg(target_arch = "wasm32")]
+            let ok = {
+                rt.spawn(async move { e.shutdown().await });
+                true
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let ok = rt.block_on(async { folio_sync::rt::timeout(Duration::from_secs(5), e.shutdown()).await.is_ok() });
             crate::diag::info("cloud: engine stopped", &[("in_time", ok.into())]);
         }
         self.status = no_status();
@@ -852,7 +900,7 @@ impl Cloud {
             (Some((account, engine)), Some(rt)) => start_hold(&rt, account, engine, db.clone(), self.typed.clone().filter(|t| t.is_of(&db)), tell),
             // Signed out: only whether it is one of the cloud's. The runtime is not started for that.
             _ => {
-                let (closed, done) = std::sync::mpsc::channel::<()>();
+                let (closed, done) = crate::threads::channel::<()>();
                 let given_up = Arc::new(AtomicBool::new(false));
                 let open = opener(db, given_up.clone());
                 cx.background_spawn(async move {
@@ -921,7 +969,10 @@ impl Drop for Cloud {
     fn drop(&mut self) {
         // Closing Folio does not wait for a call the server has not answered.
         if let Some(rt) = self.rt.take().and_then(Arc::into_inner) {
+            #[cfg(not(target_arch = "wasm32"))]
             rt.shutdown_background();
+            #[cfg(target_arch = "wasm32")]
+            drop(rt);
         }
     }
 }
@@ -951,7 +1002,7 @@ mod tests {
         Store::create(&db, opts()).unwrap().kv_set("local.sync.notebook", nb.to_string().as_bytes()).unwrap();
         let start = |slow: bool| {
             let (stop, stopped) = tokio::sync::oneshot::channel();
-            let (closed, done) = std::sync::mpsc::channel::<()>();
+            let (closed, done) = crate::threads::channel::<()>();
             let (tell, told) = tokio::sync::mpsc::unbounded_channel();
             let given_up = Arc::new(AtomicBool::new(false));
             let (e, ticket, db) = (engine.clone(), engine.ticket(), db.clone());
@@ -960,7 +1011,7 @@ mod tests {
                 let attach = |store: Arc<Mutex<Store>>| async move {
                     // Somebody reading the store on another thread when it is given up.
                     let s2 = store.clone();
-                    tokio::task::spawn_blocking(move || {
+                    folio_sync::rt::spawn_blocking(move || {
                         std::thread::sleep(Duration::from_millis(50));
                         drop(s2);
                     });
@@ -989,13 +1040,13 @@ mod tests {
                 assert!(matches!(told.blocking_recv(), Some(Told::Attached)));
                 assert!(engine.status().borrow().notebooks.contains_key(&nb));
             }
-            let t0 = std::time::Instant::now();
+            let t0 = web_time::Instant::now();
             assert!(h.let_go());
             assert!(t0.elapsed() < Duration::from_millis(400), "{:?}", t0.elapsed());
             assert!(engine.status().borrow().notebooks.is_empty());
             // On Windows this fails while anyone has it open.
-            std::fs::rename(&db, &moved).unwrap();
-            std::fs::rename(&moved, &db).unwrap();
+            folio_store::fs::rename(&db, &moved).unwrap();
+            folio_store::fs::rename(&moved, &db).unwrap();
         }
         rt.block_on(engine.shutdown());
     }

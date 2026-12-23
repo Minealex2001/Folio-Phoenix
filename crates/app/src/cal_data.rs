@@ -8,7 +8,7 @@ use folio_i18n::tr;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::{Result, anyhow};
 use folio_core::calendar::ics::{ExportEvent, write_calendar};
@@ -287,7 +287,7 @@ pub fn delete_source(writer: &WriterHandle, id: String) -> Result<()> {
 /// attempt time always). Blocking. The cached copy stays when the fetch fails.
 pub fn refresh_source(registry: &Registry, writer: &WriterHandle, source: &Source, now_ms: i64) -> Result<Option<String>, FetchError> {
     let id = source.id.clone();
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let host = crate::cal_accounts::host_of(source.config.get("url").and_then(Value::as_str).unwrap_or(""));
     let provider: &'static str = crate::cal_accounts::provider_word(&source.provider);
     crate::diag::info("calendar: syncing a subscription", &[("kind", provider.into()), ("source", crate::diag::text(&source.id)), ("host", host.clone())]);
@@ -356,7 +356,7 @@ pub fn reschedule_to(items: &[CalItem], today: i64) -> Vec<(String, String, Stri
 
 /// Where the export dialog starts: the user's documents folder, else their home, else the current one.
 pub fn export_dir() -> std::path::PathBuf {
-    dirs::document_dir().filter(|p| p.is_dir()).or_else(dirs::home_dir).unwrap_or_else(|| std::path::PathBuf::from("."))
+    dirs::document_dir().filter(|p| folio_store::fs::is_dir(&p)).or_else(dirs::home_dir).unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
 // ------------------------------------------------------------------ moving own events
@@ -503,7 +503,7 @@ impl HttpGet for UreqGet {
                 .user_agent("Folio")
                 .build(),
         );
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let resp = agent.get(url).header("Accept", "text/calendar, text/plain, */*").call().map_err(|e| {
             let (estado, detalle) = match &e {
                 ureq::Error::StatusCode(c) => (Some(*c), crate::diag::text("respuesta con error")),
@@ -714,7 +714,7 @@ mod tests {
         }
         drop(s);
         let clock = Clock { now_ms: day(12, 10) * 86_400_000 + 12 * 3_600_000, offset_ms: 0 };
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let data = load(&db, day(11, 30), day(12, 31) + 4, &clock, &|_| 0).unwrap();
         let took = t0.elapsed();
         eprintln!("load of a month with {} items: {took:?}", data.items.len());
@@ -836,7 +836,7 @@ mod tests {
             std::thread::sleep(Duration::from_secs(3));
         });
         let g = UreqGet::with(1000, Duration::from_millis(400));
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let e = g.get_text(&url).unwrap_err();
         assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
         assert_eq!(e.kind, FetchErrorKind::Offline);

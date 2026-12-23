@@ -50,8 +50,13 @@ awk '/^Uid:/ { exit !($2 == 10001 && $3 == 10001 && $4 == 10001) }' "/proc/$pid/
 awk '/^CapEff:/ { exit $2 !~ /^0+$/ }' "/proc/$pid/status"
 [ "$(stat -c %u datos copias | sort -u)" = 10001 ]
 
-echo "- a browser at the other port goes to the panel"
-curl -s -o /dev/null -w '%{redirect_url}' --noproxy '*' "http://127.0.0.1:$api/" | grep ':23651/' > /dev/null
+echo "- Cloudflare's program for a tunnel is there, works, and does not run without one"
+docker exec "$c" /usr/local/bin/cloudflared --version | grep '^cloudflared version' > /dev/null
+if docker top "$c" | grep cloudflared > /dev/null; then echo "it runs"; exit 1; fi
+
+echo "- a browser at the other port gets Folio"
+curl -sk --noproxy '*' "https://127.0.0.1:$api/" | grep 'data-server="here"' > /dev/null
+curl -sk --noproxy '*' -o /dev/null -w '%{size_download}' "https://127.0.0.1:$api/folio_bg.wasm.gz" | grep -E '^[0-9]{8}$' > /dev/null
 
 echo "- a forgotten password: the code is in the log"
 rm -f "$jar"

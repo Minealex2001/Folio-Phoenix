@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::calendar::{Account, AccountStatus, FetchError, FetchErrorKind, Registry, RemoteCalendar, Source};
 use folio_core::calendar::model::PALETTE;

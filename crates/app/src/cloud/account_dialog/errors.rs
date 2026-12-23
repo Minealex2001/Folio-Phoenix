@@ -1,7 +1,7 @@
 //! What went wrong, in one short sentence. Every [`AccountError`] has its own; a server that does not answer
 //! says so, whatever was being done.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_cloud_proto::wire::Reject;
 use folio_i18n::tr;

@@ -1,11 +1,10 @@
 //! `std::fs` for the browser: the part of it the store uses, over one SQLite database. Synchronous, like
 //! the original. Tested on a computer against `std::fs` itself.
 //!
-//! The notebooks' databases are not in here but next to it, in the browser's own storage (OPFS), where
-//! SQLite opens them by name. [`Bases`] is how this module sees them, so that asking whether a notebook
+//! The notebooks' databases are not in here but next to it (`web.rs`), where SQLite opens them by name. [`Bases`] is how this module sees them, so that asking whether a notebook
 //! exists, or deleting it, is the same call as on a computer.
 //!
-//! Everything belongs to the thread that called [`mount`] (a worker): elsewhere there is no disk.
+//! Everything belongs to the thread that called [`mount`]: elsewhere there is no disk.
 
 use std::cell::RefCell;
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -23,6 +22,17 @@ pub trait Bases {
     /// `false`: there was none with that name.
     fn remove(&self, name: &str) -> io::Result<bool>;
     fn rename(&self, from: &str, to: &str) -> io::Result<()>;
+    /// Its first 16 bytes.
+    fn head(&self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn size(&self, _name: &str) -> u64 {
+        0
+    }
+    /// Those inside a folder, at any depth.
+    fn under(&self, _dir: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 struct Disk {
@@ -68,7 +78,9 @@ fn missing() -> io::Error {
 }
 
 fn name(p: &Path) -> String {
-    p.components().collect::<PathBuf>().to_string_lossy().into_owned()
+    let n = p.components().collect::<PathBuf>().to_string_lossy().into_owned();
+    // Its tests also run on Windows.
+    if cfg!(windows) { n.replace('\\', "/") } else { n }
 }
 
 /// The names under a folder are those between these two.
@@ -119,7 +131,7 @@ impl Disk {
 
     fn is_empty(&self, dir: &str) -> io::Result<bool> {
         let (a, b) = under(dir);
-        self.db.query_row("SELECT NOT EXISTS(SELECT 1 FROM file WHERE path > ?1 AND path < ?2)", [a, b], |r| r.get(0)).map_err(sql)
+        self.db.query_row("SELECT NOT EXISTS(SELECT 1 FROM file WHERE path > ?1 AND path < ?2)", [a, b], |r| r.get(0)).map_err(sql).map(|empty: bool| empty && self.bases.under(dir).is_empty())
     }
 
     fn part(&self, id: i64, n: u64) -> io::Result<Vec<u8>> {
@@ -256,6 +268,10 @@ impl OpenOptions {
     pub fn write(&mut self, _: bool) -> &mut Self {
         self
     }
+    /// For files that are only read as well: one that can be written can be read.
+    pub fn read(&mut self, _: bool) -> &mut Self {
+        self
+    }
     pub fn create_new(&mut self, yes: bool) -> &mut Self {
         self.new = yes;
         self
@@ -277,7 +293,6 @@ pub struct Metadata {
 }
 
 impl Metadata {
-    /// Zero for a notebook's database: SQLite is the one who knows.
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> u64 {
         self.len
@@ -297,9 +312,14 @@ pub fn metadata(p: impl AsRef<Path>) -> io::Result<Metadata> {
     let p = name(p.as_ref());
     with(|d| match d.row(&p)? {
         Some(r) => Ok(Metadata { dir: r.dir, len: r.len, ms: r.ms }),
-        None if d.bases.contains(&p) => Ok(Metadata { dir: false, len: 0, ms: 0 }),
+        None if d.bases.contains(&p) => Ok(Metadata { dir: false, len: d.bases.size(&p), ms: 0 }),
         None => Err(missing()),
     })
+}
+
+/// The first 16 bytes of a notebook's database.
+pub(crate) fn base_head(p: &Path) -> Option<Vec<u8>> {
+    with(|d| Ok(d.bases.head(&name(p)))).ok()?
 }
 
 pub fn read(p: impl AsRef<Path>) -> io::Result<Vec<u8>> {
@@ -334,6 +354,36 @@ pub fn create_dir_all(p: impl AsRef<Path>) -> io::Result<()> {
             }
         }
         Ok(())
+    })
+}
+
+/// Fails if it is there.
+pub fn create_dir(p: impl AsRef<Path>) -> io::Result<()> {
+    let p = name(p.as_ref());
+    change(|d| {
+        if d.row(&p)?.is_some() || d.bases.contains(&p) {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        d.has_parent(&p)?;
+        d.add(&p, true).map(drop)
+    })
+}
+
+/// With all there is inside.
+pub fn remove_dir_all(p: impl AsRef<Path>) -> io::Result<()> {
+    let p = name(p.as_ref());
+    change(|d| {
+        let Some(r) = d.row(&p)? else { return Err(missing()) };
+        if !r.dir {
+            return Err(ErrorKind::NotADirectory.into());
+        }
+        for base in d.bases.under(&p) {
+            d.bases.remove(&base)?;
+        }
+        let (a, b) = under(&p);
+        d.db.execute("DELETE FROM part WHERE file IN (SELECT id FROM file WHERE path > ?1 AND path < ?2)", [&a, &b]).map_err(sql)?;
+        d.db.execute("DELETE FROM file WHERE path > ?1 AND path < ?2", [&a, &b]).map_err(sql)?;
+        d.drop_row(r.id)
     })
 }
 
@@ -379,6 +429,9 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
         if r.dir {
             let (a, b) = under(&from);
             d.db.execute("UPDATE file SET path = ?1 || substr(path, length(?2) + 1) WHERE path > ?3 AND path < ?4", params![to, from, a, b]).map_err(sql)?;
+            for base in d.bases.under(&from) {
+                d.bases.rename(&base, &format!("{to}{}", &base[from.len()..]))?;
+            }
         }
         Ok(())
     })
@@ -412,9 +465,12 @@ impl DirEntry {
     pub fn file_type(&self) -> io::Result<FileType> {
         Ok(FileType(self.dir))
     }
+    pub fn metadata(&self) -> io::Result<Metadata> {
+        metadata(&self.path)
+    }
 }
 
-/// What is directly inside a folder (not the notebooks' databases).
+/// What is directly inside a folder.
 pub fn read_dir(p: impl AsRef<Path>) -> io::Result<std::vec::IntoIter<io::Result<DirEntry>>> {
     let p = name(p.as_ref());
     with(|d| {
@@ -424,7 +480,9 @@ pub fn read_dir(p: impl AsRef<Path>) -> io::Result<std::vec::IntoIter<io::Result
         let (a, b) = under(&p);
         let mut st = d.db.prepare_cached("SELECT path, dir FROM file WHERE path > ?1 AND path < ?2 AND instr(substr(path, length(?1) + 1), '/') = 0 ORDER BY path").map_err(sql)?;
         let all = st.query_map([a, b], |r| Ok(DirEntry { path: r.get::<_, String>(0)?.into(), dir: r.get(1)? })).map_err(sql)?;
-        Ok(all.map(|e| e.map_err(sql)).collect::<Vec<_>>().into_iter())
+        let mut all: Vec<_> = all.map(|e| e.map_err(sql)).collect();
+        all.extend(d.bases.under(&p).into_iter().filter(|n| !n[p.len() + 1..].contains('/')).map(|n| Ok(DirEntry { path: n.into(), dir: false })));
+        Ok(all.into_iter())
     })
 }
 

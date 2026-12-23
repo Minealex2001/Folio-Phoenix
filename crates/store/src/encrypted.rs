@@ -83,10 +83,6 @@ pub(crate) fn apply_key(conn: &Connection, dek: &Dek) -> Result<()> {
     if v.is_empty() {
         bail!("this build of SQLite has no encryption support (cipher_version is empty)");
     }
-    // A browser has no memory shared between connections, which WAL wants unless there is only one. It has
-    // to be said before the first read, and that is the next line.
-    #[cfg(target_arch = "wasm32")]
-    conn.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
         .map_err(|e| CryptoError::DatabaseCorrupt(format!("the database does not decrypt with the unlocked key ({e})")))?;
     Ok(())

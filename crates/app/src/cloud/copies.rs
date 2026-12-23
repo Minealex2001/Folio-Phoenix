@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::wire::Reject;
@@ -38,14 +38,14 @@ pub(crate) struct Scratch(PathBuf);
 impl Scratch {
     fn new(data: &Path) -> std::io::Result<Self> {
         let dir = scratch_dir(data).join(Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&dir)?;
+        folio_store::fs::create_dir_all(&dir)?;
         Ok(Self(dir))
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = folio_store::fs::remove_dir_all(&self.0);
     }
 }
 

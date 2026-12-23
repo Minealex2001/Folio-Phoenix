@@ -10,7 +10,7 @@
 //!    page ends exactly as stored.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::{Block, PageMeta};
 use folio_store::merge::{map_offset, merge_block, merge_order, text_edits};

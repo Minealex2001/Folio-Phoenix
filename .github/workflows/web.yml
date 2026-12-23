@@ -1,0 +1,60 @@
+# Folio in the browser, on Cloudflare Pages (decided by the owner on 2026-12-23). A push to master updates the one to try
+# it (branch `nightly` of the project); a beta or stable release, app.folio.com.es (branch `main`, the production one).
+# Any other branch, by hand, and only to the one to try it: Actions › Release › Run workflow, with «Sistemas» `web`.
+# Without the secrets nothing is uploaded: the page stays as an artifact. Setup: docs/FOLIO_WEB.md.
+name: Web
+
+on:
+  push:
+    branches: [master]
+    paths: ["crates/**", "vendor/**", "tools/web/**", "Cargo.toml", "Cargo.lock", ".github/workflows/web.yml"]
+  # From release.yml.
+  workflow_call:
+    inputs:
+      channel: { type: string, required: true }
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ inputs.channel || 'nightly' }}
+  cancel-in-progress: false
+
+env:
+  FOLIO_CHANNEL: ${{ inputs.channel || 'nightly' }}
+
+jobs:
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: wasm-bindgen (the version in Cargo.lock)
+        run: |
+          v=$(cargo metadata --locked --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')
+          cargo install wasm-bindgen-cli --version "$v" --locked --root "$RUNNER_TEMP/wb"
+      - run: tools/web/build.sh "$RUNNER_TEMP/folio-web" site
+        env:
+          WASM_BINDGEN: ${{ runner.temp }}/wb/bin/wasm-bindgen
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folio-web
+          path: ${{ runner.temp }}/folio-web
+          retention-days: 7
+      - name: Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BRANCH: ${{ github.ref == 'refs/heads/master' && (inputs.channel || 'nightly') != 'nightly' && 'main' || 'nightly' }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::notice::CLOUDFLARE_PAGES_TOKEN is not set: nothing was uploaded."; exit 0; fi
+          # The first time there is no project yet.
+          npx --yes wrangler@4 pages project list | grep -qw folio-web || npx --yes wrangler@4 pages project create folio-web --production-branch main
+          npx --yes wrangler@4 pages deploy "$RUNNER_TEMP/folio-web" --project-name folio-web --branch "$BRANCH" --commit-hash "$GITHUB_SHA"

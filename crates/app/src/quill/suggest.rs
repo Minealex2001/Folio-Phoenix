@@ -20,7 +20,7 @@
 
 use folio_i18n::tr;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::calendar::expand::expand;
 use folio_quill::OpenPage;
@@ -305,9 +305,9 @@ impl SuggestionList {
             next: 0,
             cursor: 0,
             hover: None,
-            hover_left: Instant::now() - Duration::from_secs(10),
+            hover_left: crate::clock::ago(Duration::from_secs(10)),
             loaded_at: None,
-            last_render: Instant::now() - Duration::from_secs(10),
+            last_render: crate::clock::ago(Duration::from_secs(10)),
             generation: 0,
             _load: None,
             _ticker: ticker,

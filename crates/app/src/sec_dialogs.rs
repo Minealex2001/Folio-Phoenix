@@ -10,7 +10,7 @@
 //! indeterminate and the steps are listed, not ticked off.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_store::CryptoError;
 use folio_ui::forms::{CheckRow, StrengthMeter};

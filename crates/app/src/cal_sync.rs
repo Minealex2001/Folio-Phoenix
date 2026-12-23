@@ -11,7 +11,7 @@ use folio_i18n::tr;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::calendar::{Registry, Source};
 use gpui::{AppContext as _, Context, EventEmitter, Task};

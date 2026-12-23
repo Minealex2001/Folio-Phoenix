@@ -219,11 +219,11 @@ fn write(db: PathBuf) {
     }
     UNSAVED.fetch_add(1, Ordering::SeqCst);
     let done = Done;
-    std::thread::spawn(move || {
+    crate::threads::spawn(move || {
         let _done = done;
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         // a notebook deleted meanwhile is not created again
-        let Some(bytes) = state().as_ref().filter(|st| st.db.as_ref() == Some(&db) && db.is_file()).map(|st| st.current.to_json().to_string()) else { return };
+        let Some(bytes) = state().as_ref().filter(|st| st.db.as_ref() == Some(&db) && folio_store::fs::is_file(&db)).map(|st| st.current.to_json().to_string()) else { return };
         if let Err(e) = crate::opener::open_reader(&db).and_then(|mut s| s.kv_set(KEY, bytes.as_bytes()).map_err(Into::into)) {
             crate::diag::warn("settings: could not save the notebook's settings", &[("error", crate::diag::err(&e))]);
         }
@@ -282,7 +282,7 @@ impl crate::app::FolioApp {
                 if done.unwrap_or(true) {
                     return;
                 }
-                cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+                cx.background_executor().timer(web_time::Duration::from_millis(50)).await;
             }
         })
         .detach();

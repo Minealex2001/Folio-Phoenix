@@ -576,6 +576,9 @@ pub async fn sign_in_with_passkey(base: &str, provider: &Arc<dyn PasskeyProvider
     after_passkey(base, s, a.prf, device, place).await
 }
 
+#[cfg(target_arch = "wasm32")]
+pub use crate::passkey::page::sign_in_in_browser;
+
 #[cfg(not(target_arch = "wasm32"))]
 /// Sign in with a passkey in the server's page.
 pub async fn sign_in_in_browser(base: &str, browser: &Browser<'_>, place: &Place, label: &str) -> Result<SignIn> {

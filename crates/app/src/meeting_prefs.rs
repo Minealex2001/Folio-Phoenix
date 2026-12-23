@@ -236,15 +236,15 @@ impl MeetingPrefs {
     }
 
     pub fn load(dir: &Path) -> Self {
-        std::fs::read(Self::path(dir)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| Self::from_json(&v)).unwrap_or_default()
+        folio_store::fs::read(Self::path(dir)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| Self::from_json(&v)).unwrap_or_default()
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
+        folio_store::fs::create_dir_all(dir)?;
         let tmp = dir.join("meetings.json.tmp");
         // the notebook's own fields go to the notebook (notebook_prefs.rs)
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&crate::notebook_prefs::for_file(self).to_json())?)?;
-        std::fs::rename(&tmp, Self::path(dir))
+        folio_store::fs::write(&tmp, serde_json::to_vec_pretty(&crate::notebook_prefs::for_file(self).to_json())?)?;
+        folio_store::fs::rename(&tmp, Self::path(dir))
     }
 }
 

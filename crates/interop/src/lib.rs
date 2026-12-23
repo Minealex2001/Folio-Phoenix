@@ -26,6 +26,7 @@ mod mdout;
 mod notion_props;
 mod notion_spaces;
 mod obsidian;
+#[cfg_attr(target_arch = "wasm32", path = "onenote_web.rs")]
 pub mod onenote;
 pub mod names;
 mod pdf;

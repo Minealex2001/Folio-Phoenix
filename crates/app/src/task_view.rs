@@ -484,7 +484,7 @@ impl PageView {
         self.open_block_menu(uid, MenuKind::Task, at, cx);
         // The popover layer takes the focus when it first renders; the field takes it after that.
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+            cx.background_executor().timer(web_time::Duration::from_millis(60)).await;
             this.update_in(cx, |_, window, cx| {
                 let handle = gpui::Focusable::focus_handle(field.read(cx), cx);
                 window.focus(&handle, cx);

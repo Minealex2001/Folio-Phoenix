@@ -1,7 +1,7 @@
 //! Glue between the window (`FolioApp`) and the history panel, the version preview, the
 //! trash screen and the toasts: opening and closing them, restoring versions, undoing a trash.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::overlays::ToastTone;
 use gpui::prelude::*;

@@ -3,7 +3,7 @@
 //! (collapsed to a fade under reduced motion by the design system).
 
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::motion::Presence;
 use folio_ui::overlays::{Toast, ToastStack, ToastTone};

@@ -74,6 +74,8 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
   --backup-dir <folder>      where the server's backups go, better on another disk (default: none are made)
   --backup-hour <0-23>       when, every night, in UTC (default 3)
   --acme-directory <url>     (home) where the certificate is asked for, instead of Let's Encrypt
+  --web-dir <folder>         Folio in the browser, to serve it at this address (default: none; in the image, /web)
+  --cloudflared <file>       (home) Cloudflare's program for its tunnels (default: beside this one, or in the PATH)
   -h, --help                 this text
 
 A value may also go as --option=value.
@@ -91,6 +93,7 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             cfg.folio = a == "public";
             data_dir = Some("/data".into());
             cfg.backup_dir = Some("/copias".into());
+            cfg.web_dir = Some(PathBuf::from("/web")).filter(|d| d.join("index.html").is_file());
             cfg.listen = "0.0.0.0:23650".parse().expect("valid address");
             cfg.admin_listen = Some("0.0.0.0:23651".parse().expect("valid address"));
             rest
@@ -146,6 +149,13 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             "--admin-url" => cfg.admin_url = Some(val(a)?).filter(|u| !u.is_empty()),
             "--backup-dir" => cfg.backup_dir = Some(PathBuf::from(val(a)?)),
             "--acme-directory" => cfg.acme_directory = Some(val(a)?),
+            "--web-dir" => cfg.web_dir = Some(PathBuf::from(val(a)?)),
+            "--cloudflared" => cfg.cloudflared = Some(PathBuf::from(val(a)?)),
+            // For the tests: another Cloudflare.
+            "--cloudflare-api" => cfg.cloudflare.api = val(a)?,
+            "--cloudflare-dns" => cfg.cloudflare.dns = val(a)?,
+            "--cloudflare-ip" => cfg.cloudflare.ip = val(a)?,
+            "--cloudflare-every-secs" => cfg.cloudflare.every = Duration::from_secs(num(val(a)?, a)?.max(1)),
             "--backup-hour" => cfg.backup_hour = num(val(a)?, a).ok().filter(|h| *h < 24).context("--backup-hour: from 0 to 23")? as u32,
             other => bail!("unknown option {other} (see --help)"),
         }

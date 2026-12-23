@@ -128,7 +128,7 @@ impl PageView {
             // The popover layer takes the focus when it first renders; the field takes it after that.
             cx.spawn_in(window, async move |_, cx| {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(60))
+                    .timer(web_time::Duration::from_millis(60))
                     .await;
                 cx.update(|window, cx| {
                     let handle = gpui::Focusable::focus_handle(f.read(cx), cx);
@@ -147,7 +147,7 @@ impl PageView {
                 .clone();
             cx.spawn_in(window, async move |_, cx| {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(60))
+                    .timer(web_time::Duration::from_millis(60))
                     .await;
                 cx.update(|window, cx| window.focus(&handle, cx)).ok();
             })
@@ -155,7 +155,7 @@ impl PageView {
         }
         let hold = tokens(cx).motion_base;
         if self.hdr.presence.is_open() {
-            self.hdr.presence.set(false, std::time::Duration::ZERO, cx);
+            self.hdr.presence.set(false, web_time::Duration::ZERO, cx);
         }
         self.hdr.pop = Some((pop, at));
         self.hdr.presence.set(true, hold, cx);
@@ -710,7 +710,7 @@ impl PageView {
                     this.upload_cover(p, cx);
                     return;
                 }
-                let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+                let rx = crate::picker::paths(cx, gpui::PathPromptOptions {
                     files: true,
                     directories: false,
                     multiple: false,

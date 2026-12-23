@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::hero::{Ambient, Landscape, Look, Picture, Scene, Tint};
 use folio_ui::motion::{Edge, Presence, fade_in, replay_id, slide_in, tween_bool};
@@ -329,7 +329,7 @@ impl HomeHeader {
             self.copy_in(p, cx);
             return;
         }
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("shell-home-image-use").into()) });
+        let rx = crate::picker::paths(cx, gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("shell-home-image-use").into()) });
         cx.spawn_in(window, async move |this, cx| {
             if let Some(path) = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|v| v.into_iter().next()) {
                 this.update(cx, |this, cx| this.copy_in(path, cx)).ok();

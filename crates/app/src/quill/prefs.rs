@@ -157,7 +157,7 @@ pub fn new_id() -> String {
     let mut b = [0u8; 12];
     if getrandom::fill(&mut b).is_err() {
         // No system randomness (never seen): the time is unique enough for a local list.
-        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let n = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         b[..12].copy_from_slice(&n.to_le_bytes()[..12]);
     }
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -319,7 +319,7 @@ impl QuillPrefs {
     const FILE: &'static str = "quill.json";
 
     pub fn load(dir: &Path) -> Self {
-        let Ok(raw) = std::fs::read(dir.join(Self::FILE)) else { return Self::default() };
+        let Ok(raw) = folio_store::fs::read(dir.join(Self::FILE)) else { return Self::default() };
         let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return Self::default() };
         Self::from_json(&v)
     }
@@ -499,11 +499,11 @@ impl QuillPrefs {
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
+        folio_store::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!("{}.tmp", Self::FILE));
         // the notebook's own fields go to the notebook (notebook_prefs.rs)
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&crate::notebook_prefs::for_file(self).to_json()).unwrap_or_default())?;
-        std::fs::rename(tmp, dir.join(Self::FILE))
+        folio_store::fs::write(&tmp, serde_json::to_vec_pretty(&crate::notebook_prefs::for_file(self).to_json()).unwrap_or_default())?;
+        folio_store::fs::rename(tmp, dir.join(Self::FILE))
     }
 
     // -- connections -----------------------------------------------------------------------------
@@ -980,8 +980,17 @@ pub struct QuillPrefsGlobal {
 
 impl Global for QuillPrefsGlobal {}
 
+/// In a browser Quill rests: it has no way to its models yet.
+fn at_rest(p: &mut QuillPrefs) {
+    if cfg!(target_arch = "wasm32") {
+        p.enabled = false;
+        p.mcp.enabled = false;
+    }
+}
+
 pub fn init(dir: Option<PathBuf>, cx: &mut App) {
     let mut prefs = dir.as_deref().map(QuillPrefs::load).unwrap_or_default();
+    at_rest(&mut prefs);
     if super::service::fake_mode() {
         // The test provider is one more connection (debug builds with `FOLIO_QUILL_FAKE` only).
         prefs.ensure_fake();
@@ -1012,6 +1021,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut QuillPrefs)) -> QuillPrefs {
     g.prefs.sync_view();
     let before = g.prefs.view();
     f(&mut g.prefs);
+    at_rest(&mut g.prefs);
     if g.prefs.view() != before {
         g.prefs.absorb_view();
     }

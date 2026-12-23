@@ -2,7 +2,7 @@
 //! (MIT, assets/OCTICONS_LICENSE).
 //! Generated from assets/icons; add an SVG there and a line in each list below.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use gpui::{
     App, Hsla, IntoElement, Pixels, RenderOnce, Styled, TimedTransformation, Transformation, Window, percentage, px,

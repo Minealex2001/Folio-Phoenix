@@ -38,15 +38,7 @@ pub fn member_key(account: Uuid, notebook: Uuid) -> String {
 
 /// The secrets of this data folder: the system keychain (service `service`), or [`FileSecrets`]
 /// when `FOLIO_TEST_NO_KEYRING` is set.
-///
-/// In a browser, memory: they are gone with the tab.
 pub fn secret_store(service: &str, data_dir: &Path) -> Arc<dyn SecretStore> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (service, data_dir);
-        Arc::new(folio_secrets::MemoryStore::new())
-    }
-    #[cfg(not(target_arch = "wasm32"))]
     if std::env::var_os("FOLIO_TEST_NO_KEYRING").is_some() {
         Arc::new(FileSecrets::in_data_dir(data_dir))
     } else {

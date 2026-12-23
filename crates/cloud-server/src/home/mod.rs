@@ -3,10 +3,12 @@
 //! changed later in its settings. Folio's own server runs the same program without any of this.
 
 pub(crate) mod acme;
+pub(crate) mod cloudflare;
 pub(crate) mod routes;
 pub mod settings;
 pub mod start;
 pub mod tls;
+pub(crate) mod tunnel;
 pub(crate) mod web;
 
 use std::collections::HashMap;
@@ -24,6 +26,7 @@ use crate::admin::db::DAY_MS;
 use crate::admin::disk;
 use crate::db::{Db, now_ms};
 use crate::mail::{DevMail, Lang, Mail, MailError, Mailer, SmtpConfig};
+pub use cloudflare::At as CloudflareAt;
 use settings::{Check, Every, Settings, To, Way};
 use tls::Certs;
 
@@ -55,10 +58,15 @@ pub(crate) struct Home {
     /// One certificate asked for at a time.
     asking: tokio::sync::Mutex<()>,
     pub(crate) key_tag: String,
+    /// What Folio made in Cloudflare, what is wrong with it, and to look at it now.
+    cloudflare: RwLock<cloudflare::Kept>,
+    cloudflare_wrong: Mutex<Option<&'static str>>,
+    cloudflare_now: tokio::sync::Notify,
+    tunnel_down: Arc<AtomicBool>,
 }
 
 impl Home {
-    pub(crate) fn new(s: Settings, certs: Arc<Certs>, codes: Arc<PanelMailer>, key_tag: String) -> Home {
+    pub(crate) fn new(s: Settings, certs: Arc<Certs>, codes: Arc<PanelMailer>, key_tag: String, cloudflare: cloudflare::Kept) -> Home {
         Home {
             settings: RwLock::new(s),
             certs,
@@ -69,6 +77,10 @@ impl Home {
             forgot: Default::default(),
             asking: Default::default(),
             key_tag,
+            cloudflare: RwLock::new(cloudflare),
+            cloudflare_wrong: Default::default(),
+            cloudflare_now: Default::default(),
+            tunnel_down: Default::default(),
         }
     }
 

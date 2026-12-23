@@ -3,7 +3,7 @@
 //! executor (debounced, dropped when stale), and carrying out the writes they
 //! ask for (toggle a task, quick-capture a task) through the normal writer path.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::Block;
 use folio_store::{BlockPatch, TaskItem, TaskKind};

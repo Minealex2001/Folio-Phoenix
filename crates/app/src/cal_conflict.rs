@@ -161,7 +161,7 @@ impl CalendarScreen {
                 .background_spawn(async move {
                     writer
                         .run_job_now("calendar", move |s| if recover { s.cal_conflict_reapply(seq, &crate::ids::uuid_v4()).map(|_| ()) } else { s.cal_conflict_dismiss(seq) })
-                        .recv_timeout(std::time::Duration::from_secs(20))
+                        .recv_timeout(web_time::Duration::from_secs(20))
                         .map_err(|_| tr!("cal-conflict-timeout"))?
                 })
                 .await;

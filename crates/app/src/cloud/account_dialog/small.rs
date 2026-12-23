@@ -1,7 +1,7 @@
 //! The small dialogs Ajustes opens: confirm the password, change it, make a new recovery key, add a passkey.
 
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::Result;
 use folio_i18n::tr;

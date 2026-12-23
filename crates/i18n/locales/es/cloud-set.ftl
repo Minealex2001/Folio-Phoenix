@@ -102,6 +102,7 @@ cloud-set-password-waits = En la nube tendrá la contraseña nueva cuando haya c
 cloud-set-password-waits-unlock = En la nube falta tu contraseña nueva: desbloquea la libreta con ella
 cloud-set-password-remove-waits = En la nube aún tiene contraseña
 
+cloud-set-st-browser = Solo en este navegador
 cloud-set-st-synced = Sincronizado
 cloud-set-st-working = Sincronizando…
 cloud-set-st-offline = Sin conexión

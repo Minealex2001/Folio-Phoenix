@@ -676,14 +676,14 @@ fn measure_2000_pages() {
         pages.push(page(&format!("p{i}"), parent.as_deref(), &format!("Página {i}"), blocks));
     }
     a.insert_pages(&pages, &|| false).unwrap();
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     let r = export_to(&a, ExportFormat::Markdown, ExportScope::Notebook, &dir.path().join("out"), false);
     let te = t.elapsed();
     let mut b2 = store(dir.path(), "b.folio");
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     let ri = import_from(&mut b2, vec![r.output.clone()], dir.path()).unwrap();
     let ti = t.elapsed();
-    let tz = std::time::Instant::now();
+    let tz = web_time::Instant::now();
     let rz = export_to(&a, ExportFormat::Markdown, ExportScope::Notebook, &dir.path().join("out.zip"), true);
     let tze = tz.elapsed();
     println!("MEASURE export {} pages / {} blocks / {:.1} MB in {te:?}; zip in {tze:?}; import {} pages / {} blocks in {ti:?}", r.pages, r.blocks, r.bytes as f64 / 1e6, ri.pages, ri.blocks);

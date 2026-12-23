@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::cell::Cell;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::canvas::{self as cv, Camera, CanvasData, CanvasDoc, EdgeStyle, Handle, Node, NodeType, Pt, Rect, ShapeType, Side, StrokeKind, Template};
 use gpui::{
@@ -1375,7 +1375,7 @@ impl CanvasView {
                     }
                 }
                 self.sel = ids;
-                self.sel_at = Instant::now() - Duration::from_secs(1);
+                self.sel_at = crate::clock::ago(Duration::from_secs(1));
             }
             Gesture::Draw { points, last_screen } => {
                 if ((s.0 - last_screen.0).powi(2) + (s.1 - last_screen.1).powi(2)).sqrt() >= 1.5 {

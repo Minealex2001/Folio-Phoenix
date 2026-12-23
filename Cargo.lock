@@ -2993,6 +2993,7 @@ dependencies = [
  "gpui_platform",
  "iana-time-zone",
  "image",
+ "js-sys",
  "libc",
  "notify-rust",
  "objc2 0.6.5",
@@ -3015,6 +3016,10 @@ dependencies = [
  "tray-icon",
  "unicode-segmentation",
  "ureq 3.6.0",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "x11rb",
@@ -3121,6 +3126,7 @@ dependencies = [
  "ratex-svg",
  "ratex-types",
  "resvg",
+ "web-time",
 ]
 
 [[package]]
@@ -3163,6 +3169,7 @@ dependencies = [
  "tiny-skia",
  "typed-path 0.12.4",
  "uuid",
+ "web-time",
  "zip",
 ]
 
@@ -3187,6 +3194,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "ureq 3.6.0",
+ "web-time",
  "windows-sys 0.61.2",
  "zeroize",
 ]
@@ -3226,6 +3234,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "ureq 3.6.0",
+ "web-time",
  "zeroize",
 ]
 
@@ -3246,6 +3255,7 @@ dependencies = [
  "speakrs",
  "tempfile",
  "ureq 3.6.0",
+ "web-time",
  "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
@@ -3265,6 +3275,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
+ "web-time",
 ]
 
 [[package]]
@@ -3274,7 +3285,9 @@ dependencies = [
  "apple-native-keyring-store",
  "folio-i18n",
  "folio-log",
+ "folio-store",
  "keyring-core",
+ "web-time",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
  "zeroize",
@@ -3329,6 +3342,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hkdf 0.13.0",
  "hmac 0.13.0",
+ "js-sys",
  "loro",
  "plist",
  "proptest",
@@ -3338,10 +3352,11 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sqlite-wasm-rs",
- "sqlite-wasm-vfs",
  "tempfile",
  "unicode-normalization",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-time",
  "zeroize",
  "zip",
@@ -3390,6 +3405,7 @@ dependencies = [
  "image",
  "resvg",
  "smallvec",
+ "web-time",
 ]
 
 [[package]]
@@ -3410,6 +3426,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "ureq 3.6.0",
+ "web-time",
  "zeroize",
  "zip",
 ]
@@ -3426,6 +3443,7 @@ dependencies = [
  "serde_json",
  "ureq 3.6.0",
  "url",
+ "web-time",
 ]
 
 [[package]]
@@ -9391,20 +9409,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sqlite-wasm-vfs"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "245c25c10b4800e40839d2c3b837344ce3461a7352a657310febe5b668a800f2"
-dependencies = [
- "futures-util",
- "js-sys",
- "rsqlite-vfs",
- "thiserror 2.0.21",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9627,7 +9631,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
+ "js-sys",
  "libc",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

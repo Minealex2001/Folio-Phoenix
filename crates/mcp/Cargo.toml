@@ -11,6 +11,8 @@ description = "Folio's local MCP server (Streamable HTTP on 127.0.0.1, bearer to
 # JSON body is served, so a framework would add more surface than it saves.
 
 [dependencies]
+# The clock: std's on a computer, the browser's on the web.
+web-time.workspace = true
 folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
@@ -25,10 +27,16 @@ base64 = "0.22"
 # --- client (`client` module): Quill using other MCP servers ---
 # HTTPS client with rustls, the same ureq the rest of Folio uses (≥ 3.5 for `Agent::shutdown`, which cancels a request
 # in flight). Blocking: callers run it on a background thread. MIT OR Apache-2.0.
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 # PKCE `S256` challenge (OAuth sign-in). MIT OR Apache-2.0. The version the rest of Folio uses.
 sha2 = "0.11"
 # Tokens, header values and environment secrets wiped from memory when dropped. MIT OR Apache-2.0.
 zeroize = "1"
 
 [dev-dependencies]
+
+# In a browser there is no TLS of one's own nor these system pieces: what needs them says that it cannot.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ureq = { version = "3.5", default-features = false, features = [] }

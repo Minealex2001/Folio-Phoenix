@@ -105,7 +105,7 @@ pub fn search_config(p: &WebPrefs) -> Option<SearchConfig> {
 
 /// «Probar» in Ajustes: one search for "Folio" (blocking). The number of results, or the reason in Spanish.
 pub fn try_engine(cfg: &SearchConfig) -> Result<usize, String> {
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let r = folio_web::search::search(cfg, "Folio", 3, &|| false);
     crate::diag::info("quill: web: engine tried", &[("engine", cfg.engine.id().into()), ("ok", r.is_ok().into()), ("results", r.as_ref().map(|h| h.len()).unwrap_or(0).into()), ("ms", crate::diag::since(started))]);
     r.map(|h| h.len()).map_err(|e| e.message())
@@ -161,7 +161,7 @@ impl WebTurn {
             Ok(a) => a.clone(),
             Err(e) => return ToolOutcome::error(e),
         };
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let out = match call.name.as_str() {
             T_READ_WEB => self.read(&args, cancel, used),
             T_WEB_SEARCH => self.search(&args, cancel, used),

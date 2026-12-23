@@ -38,7 +38,11 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
 | `GET /api/own` | sesión | Todo lo de abajo |
 | `PUT /api/own` `{…}` | sesión | Cambia solo los campos que lleva. Contesta como el `GET`, con `restarting` |
 | `POST /api/own/finish` | sesión | Acaba el asistente (`ready`) |
-| `POST /api/own/check-address` `{way, domain}` | sesión | `{name, reach, cert, wait}`: `true`, `false` o `null` (no se ha llegado a mirar). Con `domain` pide el certificado de verdad: hasta un minuto |
+| `POST /api/own/check-address` `{way, domain}` | sesión | `{name, reach, cert, wait}`: `true`, `false` o `null` (no se ha llegado a mirar). Con `domain` pide el certificado de verdad: hasta un minuto. Con `tunnel` añade `tunnel`: está conectado |
+| `POST /api/own/cloudflare/look` `{domain}` | sesión | ¿Está ese nombre en Cloudflare? `{cloudflare, zone, shallow, program, token_page}`; `cloudflare: null` si no se ha podido mirar |
+| `POST /api/own/cloudflare` `{by, domain, token, replace}` | sesión, y confirmación con `replace` | Lo prepara todo en Cloudflare (`by`: `tunnel` o `direct`). Sin `token`, el guardado. Contesta como el `GET`, con `restarting`, o `{there: {type, content}}` si el nombre ya apunta a otro sitio: no se ha tocado nada |
+| `DELETE /api/own/cloudflare` | sesión | Deja de llevarlo Folio y quita lo que hizo |
+| `DELETE /api/own/cloudflare/left` | sesión | Quita el aviso de lo que quedó en Cloudflare |
 | `POST /api/own/mail-test` `{mail, to}` | sesión | Prueba esos datos sin guardarlos. `{ok, detail}` |
 | `POST /api/own/version` | sesión | Mira ahora si hay versión nueva; contesta como el `GET`. `502 offline` |
 | `GET /api/own/key` | sesión, con confirmación (menos en el asistente) | La llave del servidor, como fichero `folio-server.key` |
@@ -62,14 +66,16 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
   },
   "disk": {"total": 4000000000000, "free": 2800000000000, "folio": 86000000000},
   "backup": {"folder": true, "same_disk": false, "last": 1798048162000, "bytes": 84000000000},
-  "address": {"url": "192.168.1.20:23650", "connect": "192.168.1.20:23650#K7QM-…", "fingerprint": "K7QM-…", "cert_until": null},
+  "address": {"url": "192.168.1.20:23650", "connect": "192.168.1.20:23650#K7QM-…", "fingerprint": "K7QM-…", "cert_until": null,
+    "cloudflare": {"by": null, "has_token": false, "ip": null, "problem": null, "left": []}},
   "sessions": 2, "seats": 6, "people": 3, "key_saved": true,
   "version": {"current": "1.0.0", "latest": null, "checked": null}
 }
 ```
 
 - `key_saved`: la llave se ha descargado alguna vez; mientras no, el panel lo recuerda.
-- `way`: `home` (certificado propio y huella), `domain` (certificado de Let's Encrypt) o `proxy` (HTTP; el certificado lo pone el proxy).
+- `way`: `home` (certificado propio y huella), `domain` (certificado de Let's Encrypt), `proxy` (HTTP; el certificado lo pone el proxy) o
+  `tunnel` (el túnel que prepara Folio; no se puede poner con el `PUT`).
 - `per_person` y `file_max`: `null` es sin límite. `history_days: 0`: siempre. `tz`: minutos sobre UTC, los pone el navegador.
 - `alerts.to`: `none`, `mail`, `ntfy` o `webhook`; con los dos últimos, `url`.
 - Con `alerts.to: mail`, los avisos van a la dirección de `mail.from`.
@@ -84,6 +90,31 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
 La clave TLS sale de `server-setup.key`: la misma llave da siempre la misma huella (SHA-256 de la clave pública, 80 bits, `cloud-proto/src/pin.rs`).
 En el puerto de Folio todo va por HTTPS; sin cifrar solo contesta al propio equipo (la comprobación de Docker). El certificado de Let's Encrypt
 se pide por ese mismo puerto (TLS-ALPN-01), así que basta con llevar a él el 443 del router. Se renueva solo cuando le quedan 30 días.
+
+## Con Cloudflare
+
+Decidido por el dueño el 2026-12-23: quien no quiera un túnel sigue teniendo «Desde cualquier sitio» con un nombre, quien quiera
+un túnel lo tiene, y Folio detecta solo que el dominio está en Cloudflare y lo configura. Código: `home/cloudflare.rs` y `home/tunnel.rs`.
+
+- **Detectar:** al escribir el nombre, el servidor pregunta por DNS sobre HTTPS (`cloudflare-dns.com`) los servidores de nombres de su
+  dominio. Solo sale el nombre. Si no son de Cloudflare, o no se puede mirar, todo es como siempre.
+- **Token:** lo crea la persona. Zona › DNS › Editar y Zona › Zona › Leer (el enlace del panel los trae puestos) y, para el túnel, Cuenta ›
+  Cloudflare Tunnel › Editar, que hay que añadir a mano porque Cloudflare no lo admite en ese enlace. Se guarda en la base de datos, como la contraseña del
+  correo (también va en las copias del servidor), y no se lee nunca.
+- **Con un túnel** (`way: tunnel`): Folio crea el túnel y el registro, y tiene en marcha `cloudflared` como proceso hijo: lo vuelve a arrancar si se
+  cae y lo para al parar. El túnel solo lleva al puerto de Folio, nunca al del panel, y el panel rechaza lo que venga por él.
+  Quién llama se lee de `CF-Connecting-IP`, y solo en las conexiones del propio equipo.
+  En casa el puerto 23650 sigue contestando por HTTPS con la huella, como con `way: home` (con `proxy`, no).
+  El nombre tiene que ser el dominio o uno de un solo nivel (`folio.ejemplo.org`): el certificado gratuito de Cloudflare no cubre más.
+  Cloudflare limita el tamaño de lo que se sube por él (100 MB en los planes Free y Pro).
+- **Directo a casa** (`way: domain`): el nombre apunta a la IP pública de casa, sin pasar por Cloudflare. Se mira cada 5 minutos (`1.1.1.1/cdn-cgi/trace`) y
+  solo se cambia si es otra. En el router, el 443 al 23650; el certificado, de Let's Encrypt. Con una IP compartida (CGNAT), Folio lo dice y propone el túnel.
+- **Lo que ya había:** si el nombre apunta a otro sitio, no se cambia sin preguntar. Lo que hace Folio lleva su marca en el comentario del registro, y
+  solo cambia o quita lo que la lleva.
+- **Al cambiar de nombre o de forma**, quita lo suyo. Si no puede porque el token ya no vale, el panel dice qué queda.
+- `cloudflare.problem`: `cf_token`, `cf_need_dns`, `cf_need_tunnel`, `cf_gone`, `cf_other` (el registro ya no es de Folio), `cf_shared` (CGNAT) o `cf_down` (el
+  túnel no arranca).
+- La imagen de Docker trae `cloudflared`, con versión y suma fijas (`deploy/docker/Dockerfile`). Fuera de Docker se busca en el PATH o con `--cloudflared <fichero>`; si no está, el panel no ofrece el túnel.
 
 ## Lo que no hace
 

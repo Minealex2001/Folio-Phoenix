@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use folio_store::Store;
@@ -111,7 +111,7 @@ pub fn add_bytes(store: &mut Store, bytes: &[u8], name: Option<&str>) -> Result<
 
 /// Store the file at `path` (streamed by the store, never read whole).
 pub fn add_file(store: &mut Store, path: &Path) -> Result<Stored> {
-    let len = std::fs::metadata(path)?.len();
+    let len = folio_store::fs::metadata(path)?.len();
     if len > MAX_BYTES {
         bail!("the picture is larger than {} MiB", MAX_BYTES / (1024 * 1024));
     }
@@ -177,9 +177,9 @@ pub fn export_to(store: &Store, source: &Source, dest: &Path) -> Result<u64> {
     let hash = resolve_hash(store, source)?;
     let mut reader = store.open_attachment_reader(&hash)?;
     if let Some(dir) = dest.parent() {
-        std::fs::create_dir_all(dir)?;
+        folio_store::fs::create_dir_all(dir)?;
     }
-    let mut out = std::fs::File::create(dest)?;
+    let mut out = folio_store::fs::File::create(dest)?;
     Ok(std::io::copy(&mut reader, &mut out)?)
 }
 
@@ -194,7 +194,7 @@ pub fn safe_name(name: &str) -> String {
 /// Delete the temporary copies in `dir` that are older than `max_age` (best effort: a copy that
 /// an application still holds open cannot be deleted and stays until a later cleanup).
 pub fn purge_temp(dir: &Path, max_age: Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = folio_store::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let old = e
             .metadata()
@@ -204,7 +204,7 @@ pub fn purge_temp(dir: &Path, max_age: Duration) {
             .is_some_and(|age| age >= max_age);
         if old {
             let p = e.path();
-            if let Err(e) = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) } {
+            if let Err(e) = if folio_store::fs::is_dir(&p) { folio_store::fs::remove_dir_all(&p) } else { folio_store::fs::remove_file(&p) } {
                 crate::diag::debug("attachments: could not delete an old temporary copy", &[("path", p.as_path().into()), ("error", crate::diag::err(&e))]);
             }
         }
@@ -258,10 +258,10 @@ fn fetch_inner(source: &Source, writer: Option<&WriterHandle>) -> Result<Loaded>
             if !path.is_absolute() {
                 bail!("relative file paths are not supported");
             }
-            if std::fs::metadata(path)?.len() > MAX_BYTES {
+            if folio_store::fs::metadata(path)?.len() > MAX_BYTES {
                 bail!("the picture is too large to show");
             }
-            loaded_from_bytes(std::fs::read(path)?)
+            loaded_from_bytes(folio_store::fs::read(path)?)
         }
         Source::Remote(_) => bail!("remote pictures are not downloaded yet"),
         Source::Empty => bail!("no picture"),
@@ -310,7 +310,7 @@ fn host_of(url: &str) -> String {
 }
 
 fn fetch_remote_with(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Duration) -> Result<Loaded> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let r = fetch_remote_inner(url, cache_dir, max, timeout);
     if let Err(e) = &r {
         let status = e.chain().find_map(|c| c.downcast_ref::<ureq::Error>()).and_then(|u| match u {
@@ -324,15 +324,15 @@ fn fetch_remote_with(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Dur
 
 fn fetch_remote_inner(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Duration) -> Result<Loaded> {
     let url = url.trim();
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     if !is_http_url(url) {
         bail!("only http and https pictures can be loaded");
     }
     let cached = cache_dir.map(|d| d.join(cache_name(url)));
     if let Some(p) = &cached
-        && let Ok(meta) = std::fs::metadata(p)
+        && let Ok(meta) = folio_store::fs::metadata(p)
         && meta.len() <= max
-        && let Ok(bytes) = std::fs::read(p)
+        && let Ok(bytes) = folio_store::fs::read(p)
         && let Ok(l) = loaded_from_bytes(bytes)
     {
         crate::diag::debug("image: remote image from cache", &[("host", crate::diag::text(host_of(url))), ("bytes", meta.len().into())]);
@@ -361,11 +361,11 @@ fn fetch_remote_inner(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Du
     if let Some(p) = cached {
         // Best effort: a cache that cannot be written only costs a download next time.
         if let Some(dir) = p.parent()
-            && std::fs::create_dir_all(dir).is_ok()
+            && folio_store::fs::create_dir_all(dir).is_ok()
         {
             let tmp = p.with_extension("part");
-            if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &p).is_err() {
-                let _ = std::fs::remove_file(&tmp);
+            if folio_store::fs::write(&tmp, &bytes).is_ok() && folio_store::fs::rename(&tmp, &p).is_err() {
+                let _ = folio_store::fs::remove_file(&tmp);
             }
         }
     }
@@ -391,11 +391,11 @@ pub fn store_incoming(writer: &WriterHandle, incoming: Incoming) -> Result<(Stor
             if !image::is_image_name(name) {
                 bail!("{name} is not a picture");
             }
-            let len = std::fs::metadata(&path)?.len();
+            let len = folio_store::fs::metadata(&path)?.len();
             if len > MAX_BYTES {
                 bail!("the picture is larger than {} MiB", MAX_BYTES / (1024 * 1024));
             }
-            let loaded = loaded_from_bytes(std::fs::read(&path)?)?;
+            let loaded = loaded_from_bytes(folio_store::fs::read(&path)?)?;
             let p = path.clone();
             let stored = on_writer(writer, move |s| add_file(s, &p))?;
             Ok((stored, loaded))
@@ -489,7 +489,7 @@ mod tests {
         // The server is gone: the second call can only succeed from the cache.
         let again = fetch_remote_with(&url, Some(dir.path()), 1 << 20, Duration::from_secs(2)).unwrap();
         assert_eq!(again.size, Some((30, 20)));
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(folio_store::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
@@ -498,7 +498,7 @@ mod tests {
         let (url, h) = serve(b"<html>not a picture</html>".to_vec(), "image/png");
         assert!(fetch_remote_with(&url, Some(dir.path()), 1 << 20, Duration::from_secs(5)).is_err());
         h.join().unwrap();
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing cached");
+        assert_eq!(folio_store::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing cached");
     }
 
     #[test]
@@ -515,7 +515,7 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://127.0.0.1:{}/x.png", l.local_addr().unwrap().port());
         drop(l);
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         assert!(fetch_remote_with(&url, None, 1000, Duration::from_secs(3)).is_err());
         assert!(t.elapsed() < Duration::from_secs(10));
     }
@@ -541,7 +541,7 @@ mod tests {
     fn dropped_files_are_stored_by_content_and_v1_names_resolve_by_original_name() {
         let (d, mut s) = store();
         let f = d.path().join("cat.png");
-        std::fs::write(&f, png(5, 4)).unwrap();
+        folio_store::fs::write(&f, png(5, 4)).unwrap();
         let st = add_file(&mut s, &f).unwrap();
         let by_name = read_source(&s, &Source::V1Path("attachments/cat.png".into())).unwrap();
         assert_eq!(by_name, png(5, 4));
@@ -563,7 +563,7 @@ mod tests {
     fn file_sources_must_be_absolute_and_readable() {
         let (d, _s) = store();
         let f = d.path().join("a.png");
-        std::fs::write(&f, png(2, 2)).unwrap();
+        folio_store::fs::write(&f, png(2, 2)).unwrap();
         assert_eq!(fetch(&Source::File(f.to_string_lossy().into()), None).unwrap().size, Some((2, 2)));
         assert!(fetch(&Source::File("a.png".into()), None).is_err());
     }

@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::backup::{self, BackupEntry, BackupError, Manifest, Phase};
 use folio_store::Dek;
@@ -119,13 +119,13 @@ impl BackupPrefs {
     }
 
     pub fn load(dir: &Path) -> Self {
-        std::fs::read(Self::path(dir)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| Self::from_json(&v)).unwrap_or_default()
+        folio_store::fs::read(Self::path(dir)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| Self::from_json(&v)).unwrap_or_default()
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let tmp = dir.join("backups.json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&self.to_json())?)?;
-        std::fs::rename(&tmp, Self::path(dir))
+        folio_store::fs::write(&tmp, serde_json::to_vec_pretty(&self.to_json())?)?;
+        folio_store::fs::rename(&tmp, Self::path(dir))
     }
 
     /// The folder in use.
@@ -212,10 +212,10 @@ fn migration_backup_dir(db: &Path, to: i64) -> PathBuf {
 /// changes (e.g. Quill's index tables). Without it, the open fails and the notebook stays as it was.
 pub fn backup_before_migration(db: &Path, dek: Option<&Dek>, _from: i64, to: i64) -> anyhow::Result<()> {
     let dir = migration_backup_dir(db, to);
-    std::fs::create_dir_all(&dir)?;
+    folio_store::fs::create_dir_all(&dir)?;
     let nb_dir = db.parent().unwrap_or(Path::new("."));
     let id = nb_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "notebook".into());
-    let name = std::fs::read(nb_dir.join("notebook.json"))
+    let name = folio_store::fs::read(nb_dir.join("notebook.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
@@ -464,7 +464,7 @@ impl FolioApp {
     fn refresh_backup_folder_state(&mut self) {
         // The default folder is created on use; a chosen one must exist.
         self.bk.folder_ok = match self.bk.prefs.as_ref().map(|(_, p)| p.folder.clone()) {
-            Some(Some(f)) => f.is_dir(),
+            Some(Some(f)) => folio_store::fs::is_dir(&f),
             _ => true,
         };
     }
@@ -488,7 +488,7 @@ impl FolioApp {
             None => {
                 let mut p = BackupPrefs::load(dir);
                 f(&mut p);
-                if dir.is_dir() {
+                if folio_store::fs::is_dir(&dir) {
                     let _ = p.save(dir);
                 }
             }
@@ -573,6 +573,10 @@ impl FolioApp {
 
     /// Run an automatic backup of `t` if one is due (also called when the notebook closes or locks).
     pub(crate) fn maybe_auto_backup(&mut self, t: Target, cx: &mut Context<Self>) {
+        // A browser has no folder of the user's to leave them in.
+        if cfg!(target_arch = "wasm32") {
+            return;
+        }
         if self.bk.job.is_some() || self.bk.check_task.is_some() || self.meet.busy() || self.sec.busy {
             return;
         }
@@ -612,11 +616,11 @@ impl FolioApp {
             return;
         };
         if prefs.folder.is_none() {
-            if let Err(e) = std::fs::create_dir_all(&folder) {
+            if let Err(e) = folio_store::fs::create_dir_all(&folder) {
                 self.backup_failed(&t.dir, folio_i18n::tr!("data-backup-folder-create-failed", folder = folder.display().to_string().as_str(), error = e.to_string().as_str()), auto, cx);
                 return;
             }
-        } else if !folder.is_dir() {
+        } else if !folio_store::fs::is_dir(&folder) {
             self.backup_failed(&t.dir, folio_i18n::tr!("data-backup-folder-unavailable", folder = folder.display().to_string().as_str()), auto, cx);
             return;
         }
@@ -710,7 +714,7 @@ impl FolioApp {
             BackupAction::ChangeFolder => {
                 let forced = test_pick("FOLIO_TEST_PICK_FOLDER");
                 let ask = forced.is_none().then(|| {
-                    cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("data-backup-use-folder").into()) })
+                    crate::picker::paths(cx, gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("data-backup-use-folder").into()) })
                 });
                 cx.spawn(async move |this, cx| {
                     let picked = match (forced, ask) {
@@ -730,9 +734,9 @@ impl FolioApp {
             BackupAction::OpenFolder => {
                 let Some(folder) = self.bk.prefs.as_ref().and_then(|(_, p)| p.folder_in_use()) else { return };
                 if self.bk.prefs.as_ref().is_some_and(|(_, p)| p.folder.is_none()) {
-                    let _ = std::fs::create_dir_all(&folder);
+                    let _ = folio_store::fs::create_dir_all(&folder);
                 }
-                if folder.is_dir() {
+                if folio_store::fs::is_dir(&folder) {
                     crate::kinds::open_path(cx, &folder);
                 } else {
                     self.toast_error(folio_i18n::tr!("data-backup-folder-na"), cx);
@@ -771,7 +775,7 @@ impl FolioApp {
     pub(crate) fn pick_backup_file(&mut self, cx: &mut Context<Self>) {
         let forced = test_pick("FOLIO_TEST_PICK_BACKUP");
         let ask = forced.is_none().then(|| {
-            cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("data-backup-restore-prompt").into()) })
+            crate::picker::paths(cx, gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("data-backup-restore-prompt").into()) })
         });
         cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {
@@ -811,7 +815,7 @@ impl FolioApp {
             let res = cx
                 .background_spawn(async move {
                     let m = backup::verify_file(&file, &|ph, d, t| p2.set(ph, d, t), &c2)?;
-                    let size = std::fs::metadata(&file)?.len();
+                    let size = folio_store::fs::metadata(&file)?.len();
                     anyhow::Ok((m, size))
                 })
                 .await;
@@ -1029,7 +1033,7 @@ pub fn restore_as_new_notebook(data: &Path, file: &Path, name: &str, progress: b
         Ok(()) => Ok(info),
         Err(e) => {
             // Only ever the folder this call just created inside our own data dir.
-            if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+            if let Err(r) = folio_store::fs::remove_dir_all(&info.dir) {
                 crate::diag::warn("backups: could not clean up the folder of a failed restore", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
             }
             Err(e)

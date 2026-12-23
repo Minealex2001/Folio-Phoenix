@@ -4,7 +4,7 @@
 //! tokens when the server counts them, why it ended, and, when it fails, the status and the server's own error
 //! text (`LlmError::detail`). Never what was asked or answered.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use crate::types::*;
 

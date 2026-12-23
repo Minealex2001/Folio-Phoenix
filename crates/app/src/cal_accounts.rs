@@ -11,7 +11,7 @@
 use folio_i18n::tr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::{Result, anyhow};
 use folio_core::calendar::caldav::CalDavProvider;
@@ -102,7 +102,7 @@ impl HttpClient for UreqClient {
             crate::diag::warn("accounts: address rejected (not http or https)", &[]);
             return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-http-only")));
         }
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let (method, host) = (req.method.clone(), host_of(&req.url));
         let mut b = ureq::http::Request::builder().method(req.method.as_str()).uri(req.url.as_str());
         for (k, v) in &req.headers {
@@ -197,7 +197,7 @@ pub fn default_interval(provider: &str) -> u32 {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 // ------------------------------------------------------------------ pure helpers
@@ -319,7 +319,7 @@ pub fn sign_in(reg: &Registry, provider: &str, server: &str, user: &str, passwor
     }
     let draft = Account { id: format!("acc_{}", crate::ids::uuid_v4()), provider: provider.into(), display: user.trim().into(), config: Value::Object(cfg) };
     let cred = Credentials::new(user.trim(), password.as_str());
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let word = provider_word(provider);
     crate::diag::info("accounts: signing in", &[("kind", word.into()), ("host", host_of(server)), ("with_address", (!server.trim().is_empty()).into())]);
     let account = p.discover(&draft, &cred).map_err(|e| log_sign_in(word, &e))?;
@@ -631,7 +631,7 @@ pub fn sync_source(reg: &Registry, writer: &WriterHandle, db: &Path, source: &So
     let _turn = lock.lock().unwrap_or_else(|e| e.into_inner());
     let oauth = is_oauth(&source.provider);
     let word = provider_word(&source.provider);
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     crate::diag::info("calendar: sync starting", &[("kind", word.into()), ("source", crate::diag::text(&source.id)), ("interval_min", source.interval_min.into()), ("last_ok_ago_s", source.last_ok_ms.map(|t| (now_ms - t) / 1000).into())]);
     let mut r = sync_inner(reg, writer, db, source, !oauth);
     if oauth && matches!(&r, Err(e) if e.kind == FetchErrorKind::AuthExpired) {
@@ -814,7 +814,7 @@ mod tests {
                 format!("{y:04}-{m:02}-{dd:02}")
             }
         );
-        std::fs::write(path, body).unwrap();
+        folio_store::fs::write(path, body).unwrap();
     }
 
     /// The system calendar as an account: no secret anywhere, five-minute syncs, a permission taken
@@ -824,7 +824,7 @@ mod tests {
     fn a_system_calendar_account_needs_no_secret_and_survives_a_revoked_permission() {
         let dir = tempfile::TempDir::new().unwrap();
         let nb = dir.path().join("notebooks").join("nb-sys");
-        std::fs::create_dir_all(&nb).unwrap();
+        folio_store::fs::create_dir_all(&nb).unwrap();
         let db = nb.join("notebook.db");
         drop(folio_store::Store::create(&db, folio_store::StoreOptions::default()).unwrap());
         let writer = crate::writer::WriterHandle::spawn(&db, Default::default()).unwrap();
@@ -893,7 +893,7 @@ mod tests {
         };
         let dir = tempfile::TempDir::new().unwrap();
         let nb = dir.path().join("notebooks").join("nb-test");
-        std::fs::create_dir_all(&nb).unwrap();
+        folio_store::fs::create_dir_all(&nb).unwrap();
         let db = nb.join("notebook.db");
         drop(folio_store::Store::create(&db, folio_store::StoreOptions::default()).unwrap());
         let writer = crate::writer::WriterHandle::spawn(&db, Default::default()).unwrap();

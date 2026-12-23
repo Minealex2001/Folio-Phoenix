@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::calendar::{AccountStatus, Source};
 use folio_store::StoredAccount;

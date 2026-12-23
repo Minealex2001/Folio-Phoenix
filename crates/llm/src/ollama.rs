@@ -29,7 +29,7 @@
 use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::time::Instant;
+use web_time::Instant;
 
 use serde_json::{Value, json};
 

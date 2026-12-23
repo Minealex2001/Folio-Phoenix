@@ -24,14 +24,19 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::Result;
 use folio_core::PageMeta;
 use folio_store::{Store, StoreOptions, Synchronous};
+
+use crate::threads::{Receiver, channel};
 
 use crate::edit::{BlockOp, apply};
 use crate::maintenance::{MaintenanceConfig, Runner};
@@ -156,7 +161,10 @@ impl Item {
 struct Inner {
     tx: Sender<Cmd>,
     shared: Arc<Shared>,
+    #[cfg(not(target_arch = "wasm32"))]
     join: Mutex<Option<JoinHandle<()>>>,
+    #[cfg(target_arch = "wasm32")]
+    turns: Arc<Mutex<Option<Turns>>>,
     stopped: AtomicBool,
 }
 
@@ -181,7 +189,7 @@ pub fn emergency_flush(timeout: Duration) -> bool {
             continue;
         }
         let (reply, rx) = channel();
-        if inner.tx.send(Cmd::Flush(reply)).is_err() {
+        if !inner.tell(Cmd::Flush(reply)) {
             continue;
         }
         ok &= rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_ok();
@@ -210,11 +218,20 @@ impl WriterHandle {
         )?;
         let (tx, rx) = channel();
         let shared = Arc::new(Shared::default());
-        let sh = shared.clone();
-        let join = std::thread::Builder::new()
-            .name("folio-writer".into())
-            .spawn(move || run(rx, store, sh, opts))?;
-        let inner = Arc::new(Inner { tx, shared, join: Mutex::new(Some(join)), stopped: AtomicBool::new(false) });
+        let work = Work::new(store, shared.clone(), opts);
+        #[cfg(not(target_arch = "wasm32"))]
+        let join = Mutex::new(Some(std::thread::Builder::new().name("folio-writer".into()).spawn(move || run(rx, work))?));
+        let inner = Arc::new(Inner {
+            tx,
+            shared,
+            #[cfg(not(target_arch = "wasm32"))]
+            join,
+            #[cfg(target_arch = "wasm32")]
+            turns: Arc::new(Mutex::new(Some(Turns { rx, work, alarm: None }))),
+            stopped: AtomicBool::new(false),
+        });
+        #[cfg(target_arch = "wasm32")]
+        turn(&inner.turns);
         if let Ok(mut live) = live_writers().lock() {
             live.retain(|w| w.strong_count() > 0);
             live.push(Arc::downgrade(&inner));
@@ -226,13 +243,23 @@ impl WriterHandle {
     /// calendar of a locked notebook, which must not be able to write anything.
     pub fn detached() -> Self {
         let (tx, _rx) = channel();
-        Self { inner: Arc::new(Inner { tx, shared: Arc::new(Shared::default()), join: Mutex::new(None), stopped: AtomicBool::new(true) }) }
+        Self {
+            inner: Arc::new(Inner {
+                tx,
+                shared: Arc::new(Shared::default()),
+                #[cfg(not(target_arch = "wasm32"))]
+                join: Mutex::new(None),
+                #[cfg(target_arch = "wasm32")]
+                turns: Default::default(),
+                stopped: AtomicBool::new(true),
+            }),
+        }
     }
 
     fn send(&self, cmd: Cmd, count: u64) -> bool {
         let sh = &self.inner.shared;
         sh.sent.fetch_add(count, Ordering::SeqCst);
-        if self.inner.tx.send(cmd).is_err() {
+        if !self.inner.tell(cmd) {
             sh.done.fetch_add(count, Ordering::SeqCst);
             sh.errors.fetch_add(1, Ordering::SeqCst);
             *sh.last_error.lock().unwrap() = Some("the writer is not running".into());
@@ -369,7 +396,7 @@ impl WriterHandle {
             return true;
         }
         let (reply, rx) = channel();
-        if self.inner.tx.send(Cmd::Stop(reply)).is_err() {
+        if !self.inner.tell(Cmd::Stop(reply)) {
             return true;
         }
         let t0 = Instant::now();
@@ -379,6 +406,7 @@ impl WriterHandle {
         } else {
             crate::diag::error("writer: did not finish in time; there may be unsaved changes", &[("wait_ms", crate::diag::ms(timeout))]);
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if ok && let Some(j) = self.inner.join.lock().unwrap().take() {
             let _ = j.join();
         }
@@ -425,12 +453,23 @@ impl Drop for Inner {
             return;
         }
         let (reply, rx) = channel();
-        if self.tx.send(Cmd::Stop(reply)).is_ok() {
+        if self.tell(Cmd::Stop(reply)) {
             let _ = rx.recv_timeout(Duration::from_secs(30));
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(j) = self.join.lock().unwrap().take() {
             let _ = j.join();
         }
+    }
+}
+
+impl Inner {
+    /// Hand it over; `false` if the writer is gone.
+    fn tell(&self, cmd: Cmd) -> bool {
+        let sent = self.tx.send(cmd).is_ok();
+        #[cfg(target_arch = "wasm32")]
+        let sent = sent && turn(&self.turns);
+        sent
     }
 }
 
@@ -447,7 +486,7 @@ fn latency_stats(sh: &Shared) -> Option<LatencyStats> {
 // ---------------------------------------------------------------- the thread
 
 fn wall_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn page_of(kind: &Kind) -> Option<&str> {
@@ -457,49 +496,55 @@ fn page_of(kind: &Kind) -> Option<&str> {
     }
 }
 
-fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions) {
-    let mut q: VecDeque<Item> = VecDeque::new();
-    let mut runner = Runner::new(opts.maintenance.clone(), wall_ms());
-    loop {
-        let front = q.front().map(|h| h.deadline(&opts).saturating_duration_since(Instant::now()));
-        let timeout = match (front, runner.next_wake(wall_ms())) {
+/// Carries the changes out: on a computer on a thread of its own ([`run`]); in a browser, where there is one thread
+/// for everything, as they come ([`Turns`]).
+struct Work {
+    q: VecDeque<Item>,
+    runner: Runner,
+    store: Store,
+    sh: Arc<Shared>,
+    opts: WriterOptions,
+}
+
+/// What came to ask ends the writer.
+struct Stopped;
+
+impl Work {
+    fn new(store: Store, sh: Arc<Shared>, opts: WriterOptions) -> Self {
+        Self { q: VecDeque::new(), runner: Runner::new(opts.maintenance.clone(), wall_ms()), store, sh, opts }
+    }
+
+    /// Until there is something to do even if nothing comes.
+    fn wait(&mut self) -> Option<Duration> {
+        let front = self.q.front().map(|h| h.deadline(&self.opts).saturating_duration_since(Instant::now()));
+        match (front, self.runner.next_wake(wall_ms())) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, None) => a,
             (None, b) => b,
-        };
-        let mut cmds: Vec<Cmd> = Vec::new();
-        match timeout {
-            Some(t) if t.is_zero() => {}
-            Some(t) => match rx.recv_timeout(t) {
-                Ok(c) => cmds.push(c),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
-                    drain(&mut q, &mut store, &sh, &opts);
-                    runner.on_stop(&mut store, wall_ms());
-                    return;
-                }
-            },
-            None => match rx.recv() {
-                Ok(c) => cmds.push(c),
-                Err(_) => return,
-            },
         }
-        while let Ok(c) = rx.try_recv() {
-            cmds.push(c);
-        }
+    }
+
+    /// Nobody is left to ask for anything.
+    fn end(&mut self) {
+        drain(&mut self.q, &mut self.store, &self.sh, &self.opts);
+        self.runner.on_stop(&mut self.store, wall_ms());
+    }
+
+    fn turn(&mut self, cmds: Vec<Cmd>) -> Result<(), Stopped> {
+        let Self { q, runner, store, sh, opts } = self;
         for cmd in cmds {
             match cmd {
                 Cmd::Ops { page, ops } => {
                     let now = wall_ms();
-                    runner.before_first_edit(&mut store, &page, now);
+                    runner.before_first_edit(store, &page, now);
                     runner.tracker.note_edit(&page, now);
                     for op in ops {
-                        enqueue_op(&mut q, &sh, page.clone(), op);
+                        enqueue_op(q, sh, page.clone(), op);
                     }
                 }
                 Cmd::Title { page, title } => {
                     let now = wall_ms();
-                    runner.before_first_edit(&mut store, &page, now);
+                    runner.before_first_edit(store, &page, now);
                     runner.tracker.note_edit(&page, now);
                     let merged = q.iter_mut().rev().find_map(|it| match &mut it.kind {
                         Kind::Title { page: p, title: t } if *p == page => Some((t, &mut it.last)),
@@ -514,54 +559,124 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
                     }
                 }
                 Cmd::CreatePage { parent, title, reply } => {
-                    push_structural(&mut q, Kind::CreatePage { parent, title, reply });
+                    push_structural(q, Kind::CreatePage { parent, title, reply });
                 }
-                Cmd::Trash { page, reply } => push_structural(&mut q, Kind::Trash { page, reply }),
-                Cmd::RepairIds { page, reply } => push_structural(&mut q, Kind::RepairIds { page, reply }),
+                Cmd::Trash { page, reply } => push_structural(q, Kind::Trash { page, reply }),
+                Cmd::RepairIds { page, reply } => push_structural(q, Kind::RepairIds { page, reply }),
                 Cmd::Job { name, run, now: true } => {
                     let _ = name;
-                    run(&mut store);
+                    run(store);
                 }
-                Cmd::Job { name, run, now: false } => push_structural(&mut q, Kind::Job { name, run }),
+                Cmd::Job { name, run, now: false } => push_structural(q, Kind::Job { name, run }),
                 Cmd::PageClosed(page) => {
                     if runner.tracker.is_dirty(&page) {
-                        drain(&mut q, &mut store, &sh, &opts);
-                        runner.page_closed(&mut store, &page, wall_ms());
+                        drain(q, store, sh, opts);
+                        runner.page_closed(store, &page, wall_ms());
                     }
                 }
                 Cmd::Flush(reply) => {
-                    drain(&mut q, &mut store, &sh, &opts);
+                    drain(q, store, sh, opts);
                     let _ = reply.send(());
                 }
                 Cmd::Stop(reply) => {
-                    drain(&mut q, &mut store, &sh, &opts);
-                    runner.on_stop(&mut store, wall_ms());
-                    if let Some(s) = latency_stats(&sh) {
+                    drain(q, store, sh, opts);
+                    runner.on_stop(store, wall_ms());
+                    if let Some(s) = latency_stats(sh) {
                         crate::diag::info(
                             "writer: stopped, save summary",
                             &[("saved", s.n.into()), ("min_ms", s.min_ms.into()), ("median_ms", s.median_ms.into()), ("p99_ms", s.p99_ms.into()), ("max_ms", s.max_ms.into())],
                         );
                     }
                     let _ = reply.send(());
-                    return;
+                    return Err(Stopped);
                 }
             #[cfg(test)]
-            Cmd::Abort => return,
+            Cmd::Abort => return Err(Stopped),
             }
         }
-        while q.front().is_some_and(|h| h.deadline(&opts) <= Instant::now()) {
+        while q.front().is_some_and(|h| h.deadline(opts) <= Instant::now()) {
             let it = q.pop_front().unwrap();
-            execute(&mut store, it, &sh, &opts);
+            execute(store, it, sh, opts);
         }
         // Snapshots, pruning, trash purge: only for pages with nothing queued, between saves.
         let pending = |p: &str| q.iter().any(|it| page_of(&it.kind) == Some(p));
-        runner.poll(&mut store, wall_ms(), q.is_empty(), &pending);
+        runner.poll(store, wall_ms(), q.is_empty(), &pending);
         let err = runner.last_error().map(str::to_string);
         let mut slot = sh.maint_error.lock().unwrap();
         if *slot != err {
             *slot = err;
         }
+        Ok(())
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run(rx: Receiver<Cmd>, mut work: Work) {
+    loop {
+        let mut cmds: Vec<Cmd> = Vec::new();
+        match work.wait() {
+            Some(t) if t.is_zero() => {}
+            Some(t) => match rx.recv_timeout(t) {
+                Ok(c) => cmds.push(c),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return work.end(),
+            },
+            None => match rx.recv() {
+                Ok(c) => cmds.push(c),
+                Err(_) => return,
+            },
+        }
+        cmds.extend(rx.try_iter());
+        if work.turn(cmds).is_err() {
+            return;
+        }
+    }
+}
+
+/// The writer of a browser: what is asked for is done before [`WriterHandle::send`] returns, so its answer is there at
+/// once, and typing waits for a timer.
+#[cfg(target_arch = "wasm32")]
+struct Turns {
+    rx: Receiver<Cmd>,
+    work: Work,
+    /// When the next timer is due.
+    alarm: Option<Instant>,
+}
+
+/// `false`: the writer is no more. Asked for from inside a job, what comes is done when that job ends.
+#[cfg(target_arch = "wasm32")]
+fn turn(turns: &Arc<Mutex<Option<Turns>>>) -> bool {
+    let Ok(mut slot) = turns.try_lock() else { return true };
+    let Some(t) = slot.as_mut() else { return false };
+    loop {
+        let cmds: Vec<Cmd> = t.rx.try_iter().collect();
+        let idle = cmds.is_empty();
+        if t.work.turn(cmds).is_err() {
+            *slot = None;
+            return true;
+        }
+        if idle {
+            break;
+        }
+    }
+    let now = Instant::now();
+    if let Some(wait) = t.work.wait().map(|w| w.max(Duration::from_millis(20)))
+        && t.alarm.is_none_or(|a| a <= now || a > now + wait)
+    {
+        t.alarm = Some(now + wait);
+        let again = Arc::downgrade(turns);
+        crate::web::after(wait, move || {
+            if let Some(turns) = again.upgrade() {
+                if let Ok(mut s) = turns.try_lock()
+                    && let Some(t) = s.as_mut()
+                {
+                    t.alarm = None;
+                }
+                turn(&turns);
+            }
+        });
+    }
+    true
 }
 
 fn force_all(q: &mut VecDeque<Item>) {
@@ -700,6 +815,8 @@ fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
             let (what, page, _) = describe(&it.kind);
             crate::diag::warn("writer: save failed, retrying", &[("op", what.into()), ("page", page.as_deref().map(folio_log::text).into()), ("attempt", attempt.into()), ("error", crate::diag::text(msg))]);
         }
+        // In a browser nothing would change meanwhile.
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::sleep(opts.retry_delay);
     };
     match &result {
@@ -1108,7 +1225,7 @@ mod tests {
         assert!(w.run_job("bad", |s| s.restore_snapshot(9999)).recv_timeout(Duration::from_secs(5)).unwrap().is_err());
         assert!(w.run_job("ok", |_| Ok(5)).recv_timeout(Duration::from_secs(5)).unwrap().is_ok());
         // the job's answer can arrive a moment before the writer marks itself saved (seen on a CI runner)
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         while w.state() != SaveState::Saved && t0.elapsed() < Duration::from_secs(2) {
             std::thread::sleep(Duration::from_millis(10));
         }

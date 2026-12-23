@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::Result;
 use folio_core::Block;
@@ -312,6 +312,7 @@ impl FolioApp {
 /// What this computer calls itself, for the other devices to say who changed something.
 fn device_name() -> Option<String> {
     #[cfg(windows)]
+    #[cfg(windows)]
     let name = std::env::var("COMPUTERNAME").ok();
     #[cfg(unix)]
     let name = {
@@ -320,6 +321,8 @@ fn device_name() -> Option<String> {
         let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) } == 0;
         ok.then(|| String::from_utf8_lossy(&buf[..buf.iter().position(|b| *b == 0).unwrap_or(0)]).into_owned())
     };
+    #[cfg(target_arch = "wasm32")]
+    let name = crate::web::browser();
     let name = name?;
     let name = name.trim().trim_end_matches(".local").trim_end_matches(".lan");
     (!name.is_empty()).then(|| name.to_string())

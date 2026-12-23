@@ -194,7 +194,7 @@ impl Updater {
 
     /// Fetch and verify the indexes of the channel followed and decide (network; blocking).
     pub fn check(&self, now_ms: i64) -> Result<Decision> {
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         folio_log::info("update: checking", &[("channel", folio_log::text(self.channel().id())), ("installed_version", folio_log::text(self.installed.to_string())), ("index_host", download::host_of(&self.base_url))]);
         let r = self.check_inner(now_ms);
         match &r {
@@ -345,7 +345,7 @@ impl Updater {
         progress: &(dyn Fn(ApplyStep) + Sync),
         cancel: &AtomicBool,
     ) -> Result<Applied> {
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         folio_log::info("update: applying", &[("notebooks_to_back_up", notebooks.len().into())]);
         let r = self.apply_inner(busy, notebooks, backups_root, now_ms, stamp, progress, cancel);
         match &r {

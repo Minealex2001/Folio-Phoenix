@@ -233,7 +233,7 @@ impl Onboarding {
 
     fn pick_old(&mut self, cx: &mut Context<Self>) {
         let forced = first_run::test_pick("FOLIO_TEST_PICK_OLD");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-old-search-here").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-old-search-here").into()) }));
         self.task = Some(cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {
                 (Some(p), _) => Some(p),
@@ -243,7 +243,7 @@ impl Onboarding {
             let Some(dir) = picked else { return };
             // The old app's folder, its `folio_vaults`, one notebook's folder or its `repo` folder: the
             // dialog lists what it finds there (or says it found nothing).
-            let dir = if dir.file_name().is_some_and(|n| n == "repo") && dir.join("tree.json").is_file() { dir.parent().map(|p| p.to_path_buf()).unwrap_or(dir) } else { dir };
+            let dir = if dir.file_name().is_some_and(|n| n == "repo") && folio_store::fs::is_file(&dir.join("tree.json")) { dir.parent().map(|p| p.to_path_buf()).unwrap_or(dir) } else { dir };
             this.update(cx, |this, cx| {
                 let one = folio_store::oldvault::probe_old_vault(&dir).is_ok().then(|| dir.clone());
                 this.import_old(Some(vec![dir]), one, cx);
@@ -310,5 +310,5 @@ impl Onboarding {
 /// The settings steps from the one that was open when Folio closed.
 fn steps_left(s: &Settings, account: bool) -> String {
     let from = s.first_run.as_ref().and_then(|m| Step::from_key(&m.step)).map(Step::number).unwrap_or(0);
-    [(Step::Look, folio_i18n::tr_static!("onb-title-look")), (Step::Device, folio_i18n::tr_static!("onb-title-device")), (Step::Cloud, folio_i18n::tr_static!("onb-title-cloud")), (Step::Meet, folio_i18n::tr_static!("onb-title-meet")), (Step::Quill, folio_i18n::tr_static!("onb-title-quill"))].into_iter().filter(|(s, _)| s.number() >= from && !(account && *s == Step::Cloud)).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
+    [(Step::Look, folio_i18n::tr_static!("onb-title-look")), (Step::Device, folio_i18n::tr_static!("onb-title-device")), (Step::Cloud, folio_i18n::tr_static!("onb-title-cloud")), (Step::Meet, folio_i18n::tr_static!("onb-title-meet")), (Step::Quill, folio_i18n::tr_static!("onb-title-quill"))].into_iter().filter(|(s, _)| s.number() >= from && !(cfg!(target_arch = "wasm32") && matches!(s, Step::Device | Step::Meet | Step::Quill)) && !(account && *s == Step::Cloud)).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
 }

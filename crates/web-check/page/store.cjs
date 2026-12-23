@@ -4,7 +4,7 @@ const http = require('http'), fs = require('fs'), path = require('path'), crypto
 const dir = process.argv[2];
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
 const server = http.createServer((q, r) => {
-  const f = path.join(dir, path.basename(q.url === '/' ? 'index.html' : q.url));
+  const f = path.join(dir, path.normalize(q.url === '/' ? 'index.html' : q.url));
   if (!fs.existsSync(f)) return r.writeHead(404).end();
   r.writeHead(200, { 'content-type': types[path.extname(f)] || 'text/plain' }).end(fs.readFileSync(f));
 });
@@ -38,7 +38,7 @@ const fail = (why) => { throw new Error(why); };
     for (let i = 0; ; i++) {
       const r = await step(page, name, kill);
       if (!r.error) { console.log(`${name}: ${r.ok}`); return r.ok; }
-      if (i === 20 || !/browser's storage/.test(r.error)) fail(`${name}: ${r.error}`);
+      if (i === 20 || !/another tab/.test(r.error)) fail(`${name}: ${r.error}`);
       await page.waitForTimeout(100);
     }
   };
@@ -64,25 +64,28 @@ const fail = (why) => { throw new Error(why); };
   if ((await busy).error) fail((await busy).error);
   const second = await open();
   const r = await step(second, 'again');
-  if (!/browser's storage/.test(r.error || '')) fail(`a second tab: ${JSON.stringify(r)}`);
+  if (!/another tab/.test(r.error || '')) fail(`a second tab: ${JSON.stringify(r)}`);
   console.log('second tab:', r.error.split('\n')[0]);
   await page.close();
   await must(second, 'after');
+  await must(second, 'plain');
+  await second.reload();
+  await must(second, 'plain again');
 
   // What is on the disk says nothing.
   const seen = await second.evaluate(async (password) => {
-    const words = ['zanahoria', 'berenjena', 'calabac', 'tick ', password];
+    const words = ['berenjena', 'calabac', 'tick ', 'cebolla', password];
+    const get = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
     let files = 0, bytes = 0;
     const found = [];
-    const walk = async (d) => {
-      for await (const h of d.values()) {
-        if (h.kind === 'directory') { await walk(h); continue; }
-        const t = await (await h.getFile()).text();
-        files++, bytes += t.length;
-        found.push(...words.filter((w) => t.includes(w)));
-      }
-    };
-    await walk(await navigator.storage.getDirectory());
+    for (const { name } of await indexedDB.databases()) {
+      const db = await get(indexedDB.open(name)), text = new TextDecoder('latin1');
+      files += (await get(db.transaction('files').objectStore('files').getAllKeys())).length;
+      const all = await get(db.transaction('parts').objectStore('parts').getAll());
+      all.push(new Uint8Array((await get(db.transaction('keys').objectStore('keys').get('secrets'))).data));
+      const t = all.map((b) => { bytes += b.length; return text.decode(b); }).join('');
+      found.push(...words.filter((w) => t.includes(w)));
+    }
     return { files, bytes, found };
   }, password);
   if (seen.bytes < 1e6 || seen.found.length) fail(`on the disk: ${JSON.stringify(seen).replaceAll(password, 'the password')}`);

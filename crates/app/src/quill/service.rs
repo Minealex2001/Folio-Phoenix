@@ -513,7 +513,7 @@ impl QuillHub {
         self.vcache = Default::default();
         if let Some(nb) = &self.nb {
             let w = nb.writer.clone();
-            std::thread::spawn(move || backend::fail_streaming(&w));
+            crate::threads::spawn(move || backend::fail_streaming(&w));
             self.load_convs(cx);
             self.start_indexer(cx);
         }
@@ -524,7 +524,7 @@ impl QuillHub {
             // Which keys are saved (Ajustes shows it); the keyring is read off the UI thread, and only
             // once Quill is in use.
             let refs = self.prefs.connections.iter().map(super::keys::KeyRef::of).collect();
-            std::thread::spawn(move || super::keys::refresh_all(refs));
+            crate::threads::spawn(move || super::keys::refresh_all(refs));
         }
         cx.notify();
     }
@@ -966,7 +966,7 @@ impl QuillHub {
         let job_cancel = cancel.clone();
         let engine = self.engine.handle();
         let vcache = self.vcache.clone();
-        std::thread::Builder::new()
+        crate::threads::Builder::new()
             .name("folio-quill-ask".into())
             .spawn(move || ask_thread(turn, task.id(), nb.db, vcache, question, past, open, attached, images, setup, embed, engine, host, job_cancel, tx))
             .is_err()
@@ -1668,7 +1668,7 @@ impl QuillHub {
         // Vectors only with Quill on: for the MCP server alone, words (no model is loaded for it).
         let embed = self.prefs.local_embeddings && self.prefs.enabled;
         let engine = self.engine.handle();
-        std::thread::Builder::new()
+        crate::threads::Builder::new()
             .name("folio-quill-index".into())
             .spawn(move || backend::index_loop(nb.db, nb.writer, embed, engine, s2, p2, tx))
             .ok();
@@ -1746,7 +1746,7 @@ impl QuillHub {
         self.setup.cancel_work();
         // A key saved for a connection that was never added does not stay in the keyring.
         if let Some(r) = self.setup.take_orphan_key() {
-            std::thread::spawn(move || super::keys::delete(&r));
+            crate::threads::spawn(move || super::keys::delete(&r));
         }
         cx.notify();
     }
@@ -1944,7 +1944,7 @@ fn ask_thread(
     cancel: CancelToken,
     tx: UnboundedSender<AskMsg>,
 ) {
-    let t_all = std::time::Instant::now();
+    let t_all = web_time::Instant::now();
     // everything this thread asks the model for this turn (summaries, tool rounds, the answer)
     let tally = super::usage::TurnTally::start();
     let send = |m: AskMsg| {
@@ -2018,7 +2018,7 @@ fn ask_thread(
     }
     send(AskMsg::Step(tr!("quillset-service-searching")));
     let embedder = if embed { engine.embedder() } else { None };
-    let t_retrieve = std::time::Instant::now();
+    let t_retrieve = web_time::Instant::now();
     let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &attached, &setup, &cancel) {
         Ok(s) => s,
         Err(e) => return fail("retrieve", e),
@@ -2078,7 +2078,7 @@ fn ask_thread(
         folio_quill::budget::Plan::Compact { fold, sources: keep } => {
             send(AskMsg::Step(super::context::compacting()));
             let fold = fold.min(titled.len());
-            let t_compact = std::time::Instant::now();
+            let t_compact = web_time::Instant::now();
             crate::diag::info("quill: compacting the chat", &[("turn", turn.into()), ("turns_to_summarize", fold.into()), ("already_summarized", covers.into()), ("has_summary", summary.is_some().into()), ("provider", provider.kind().id().into())]);
             match folio_quill::budget::summarize(provider.as_ref(), summary.as_deref(), &titled[..fold], Some(context as u32), &cancel) {
                 Ok(text) => {
@@ -2102,7 +2102,7 @@ fn ask_thread(
         None => send(AskMsg::Step(tr!("quillset-service-nothing-found"))),
     }
     // Time to the first token and to the whole answer, for the log (numbers only, never text).
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let mut first: Option<u128> = None;
     let mut on_token = |tok: &str| {
         first.get_or_insert_with(|| t0.elapsed().as_millis());

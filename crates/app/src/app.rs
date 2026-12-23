@@ -13,7 +13,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::PageTreeEntry;
 use folio_store::Store;
@@ -970,7 +970,7 @@ impl FolioApp {
             at,
             count: before.abs_diff(after),
             opening: after > before,
-            since: std::time::Instant::now(),
+            since: web_time::Instant::now(),
         });
         cx.notify();
     }

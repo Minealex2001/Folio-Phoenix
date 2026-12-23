@@ -122,7 +122,7 @@ async function send(method, path, body) {
   } catch { throw new Fail('offline'); }
   let j = null; try { j = await r.json(); } catch { /* an empty or broken body */ }
   if (r.ok) return j ?? {};
-  const e = new Fail(j?.code || BY_STATUS[r.status] || 'internal', r.status);
+  const e = new Fail(j?.code || BY_STATUS[r.status] || 'internal', r.status); e.detail = j?.message;
   if (r.status === 401 && e.code !== 'refused') { e.code = 'signed_out'; if (S.me?.signed_in) signedOut(); }
   throw e;
 }

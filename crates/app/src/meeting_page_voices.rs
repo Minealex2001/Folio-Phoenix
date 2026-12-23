@@ -3,7 +3,7 @@
 //! confirm, «Hablante N»), «Recordar esta voz» in the rename menu and the names arriving after processing. A child
 //! module of `meeting_page.rs` (it reads the page's fields); the store work is done by the app (`voices.rs`).
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_meeting::proto::is_generic_speaker;
 use folio_store::{MeetingVoice, VOICE_KNOWN, VOICE_PROPOSED, VOICE_SHORT};

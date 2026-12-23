@@ -13,7 +13,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::forms::{SettingsGroup, SettingsRow, SettingsSection};
 use folio_ui::motion::{Edge, Presence, fade_in, present};

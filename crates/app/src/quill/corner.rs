@@ -15,7 +15,7 @@
 //! panel, hide on this page, hide always, Ajustes. The chrome decides whether it is shown (`set_corner_shown`)
 //! and stacks the calendar's cards and the toasts above it, so nothing overlaps.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::motion::{Edge, anim, fade_in, present, replay_id, slide_in, tween, tween_bool};
 use folio_ui::prelude::*;
@@ -255,6 +255,7 @@ impl QuillHub {
 
     /// The chrome shows the corner or not (another screen, the panel's Quill tab, hidden by the user).
     pub fn set_corner_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        let shown = shown && cfg!(not(target_arch = "wasm32"));
         if self.look.shown.is_open() == shown {
             return;
         }

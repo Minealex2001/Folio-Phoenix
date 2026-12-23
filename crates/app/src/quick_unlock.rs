@@ -201,7 +201,7 @@ pub fn state(ss: &dyn SecureStore, db: &Path, notebook: &str) -> QuickState {
 /// Turn it on for the unlocked notebook `db`: check `password` (under the limiter), ask the system for a
 /// new entry (the user proves presence), wrap the key, store the slot. Replaces an older slot of its own.
 pub fn enable(ss: &dyn SecureStore, db: &Path, notebook: &str, password: &str, reason: &str) -> Result<Method> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let r = enable_in(ss, namespace(), db, notebook, password, reason);
     match &r {
         Ok(m) => crate::diag::info("unlock: quick unlock enabled", &[("method", crate::diag::text(format!("{m:?}"))), ("notebook", crate::diag::text(notebook)), ("ms", crate::diag::since(t0))]),
@@ -254,7 +254,7 @@ fn enable_in(ss: &dyn SecureStore, ns: &str, db: &Path, notebook: &str, password
 /// Unlock `db` (folder id `notebook`) with the system and remember its key. Runs under the limiter:
 /// refused while a wait is pending; a key that does not open the notebook counts as a failed attempt.
 pub fn unlock(ss: &dyn SecureStore, db: &Path, notebook: &str, reason: &str) -> Result<()> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let r = unlock_in(ss, namespace(), db, notebook, reason);
     // Failures are logged by the caller (`lock.rs`) with the reason; here the system side and the time.
     if let Err(e) = &r {

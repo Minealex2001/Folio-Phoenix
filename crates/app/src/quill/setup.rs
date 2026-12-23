@@ -9,7 +9,7 @@
 //! the chat): its key (one keyring entry per connection), region, address, name and, with a key, the models the
 //! chip offers for it (several can be ticked).
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_llm::{LlmError, ProviderKind, Region};
 use folio_ui::forms::{RadioCard, Segmented};
@@ -322,13 +322,13 @@ impl QuillHub {
     }
 
     pub(crate) fn setup_download(&mut self, id: String, cx: &mut Context<Self>) {
-        std::thread::spawn(move || engine_impl::download(&id));
+        crate::threads::spawn(move || engine_impl::download(&id));
         self.setup_poll_downloads(cx);
         cx.notify();
     }
 
     pub(crate) fn setup_pause(&mut self, cx: &mut Context<Self>) {
-        std::thread::spawn(engine_impl::pause);
+        crate::threads::spawn(engine_impl::pause);
         cx.notify();
     }
 
@@ -397,7 +397,7 @@ impl QuillHub {
     pub(crate) fn setup_key_kind(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         // A key saved for another provider while adding is not this one's: it goes.
         if let Some(r) = self.setup.orphan_key.take_if(|r| r.kind != kind) {
-            std::thread::spawn(move || keys::delete(&r));
+            crate::threads::spawn(move || keys::delete(&r));
         }
         let from = self.setup.editing.clone().filter(|c| c.kind == kind);
         self.setup.key_kind = Some(kind);
@@ -485,7 +485,7 @@ impl QuillHub {
         self.setup.test = None;
         let r = self.setup.key_ref(kind);
         self.setup.orphan_key = None;
-        std::thread::spawn(move || keys::delete(&r));
+        crate::threads::spawn(move || keys::delete(&r));
         cx.notify();
     }
 
@@ -614,14 +614,14 @@ impl QuillHub {
         let engine = self.engine.handle();
         let epoch = self.setup.epoch;
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Result<String, Result<String, LlmError>>>();
-        std::thread::Builder::new()
+        crate::threads::Builder::new()
             .name("folio-quill-test".into())
             .spawn(move || {
                 let tx2 = tx.clone();
                 let mut step = |s: &str| {
                     let _ = tx2.unbounded_send(Ok(s.to_string()));
                 };
-                let started = std::time::Instant::now();
+                let started = web_time::Instant::now();
                 crate::diag::info("quill: test connection", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("host", crate::diag::text(folio_llm_host(&target.base_url)))]);
                 let res = backend::test_provider(&target, &engine, &mut step);
                 match &res {

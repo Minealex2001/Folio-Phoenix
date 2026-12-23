@@ -401,10 +401,6 @@ impl Store {
         create: bool,
         key: Option<&crate::crypto::Dek>,
     ) -> Result<Self> {
-        // `fs::database_head` and `crypto::detect` count on it.
-        if cfg!(target_arch = "wasm32") && key.is_none() {
-            bail!("in a browser every notebook is encrypted");
-        }
         let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         if create {
             flags |= OpenFlags::SQLITE_OPEN_CREATE;
@@ -414,10 +410,13 @@ impl Store {
         if let Some(dek) = key {
             crate::encrypted::apply_key(&conn, dek)?;
         }
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        let mode: String = conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
-        if !mode.eq_ignore_ascii_case("wal") {
-            bail!("could not enable WAL (got {mode})");
+        // In a browser everything happens in one thread, where waiting for another part of it would be for ever, and the
+        // file is only ever saved between changes (`web.rs`): there is nothing for WAL to do.
+        let (wait, journal) = if cfg!(target_arch = "wasm32") { (0, "MEMORY") } else { (5, "WAL") };
+        conn.busy_timeout(std::time::Duration::from_secs(wait))?;
+        let mode: String = conn.pragma_update_and_check(None, "journal_mode", journal, |r| r.get(0))?;
+        if !mode.eq_ignore_ascii_case(journal) {
+            bail!("could not enable {journal} (got {mode})");
         }
         conn.pragma_update(None, "synchronous", opts.synchronous.sql())?;
         conn.pragma_update(None, "foreign_keys", "ON")?;

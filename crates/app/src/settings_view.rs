@@ -6,7 +6,7 @@
 //! Every change is applied at once (no Save button) by emitting `SettingsEvent::Changed`; the app
 //! installs the tokens and writes the preferences file.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::Appearance;
 use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection, Slider};
@@ -147,6 +147,8 @@ pub fn filter_categories(query: &str) -> Vec<usize> {
     let q = fold(query);
     CATS.iter()
         .enumerate()
+        // A browser has no tray, no folder for copies and, for now, no recording, Quill or accounts of calendars.
+        .filter(|(_, (c, _))| !(cfg!(target_arch = "wasm32") && matches!(c, Cat::Backups | Cat::Quill | Cat::Meetings | Cat::Integrations)))
         .filter(|(_, (c, _))| {
             q.is_empty()
                 || fold(&c.search_text()).contains(&q)
@@ -610,8 +612,9 @@ impl SettingsView {
         let calendar = SettingsSection::new(folio_i18n::tr_static!("shell-menu-calendar")).child(SettingsGroup::new().row(
             SettingsRow::new(folio_i18n::tr_static!("shell-settings-week-start")).description(folio_i18n::tr_static!("shell-settings-week-start-detail")).control(week),
         ));
+        let desktop = cfg!(not(target_arch = "wasm32"));
         let browser = crate::settings_browser_search::section(s.browser_search_server.clone(), cx);
-        div().flex().flex_col().gap(t.space_6).child(bg).child(calendar).child(browser).child(self.crash_section(t, cx)).child(welcome).into_any_element()
+        div().flex().flex_col().gap(t.space_6).when(desktop, |d| d.child(bg)).child(calendar).when(desktop, |d| d.child(browser).child(self.crash_section(t, cx))).child(welcome).into_any_element()
     }
 
     fn editor_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {

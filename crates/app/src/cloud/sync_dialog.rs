@@ -1,7 +1,7 @@
 //! Putting the open notebook in the cloud («Sincronizar esta libreta»), opening one that has its own
 //! password there, and the confirmations of Folio Cloud. Also what the cloud's errors say to the person.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::Result;
 use folio_cloud_proto::recovery::RecoveryKey;

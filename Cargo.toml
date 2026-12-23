@@ -42,11 +42,19 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 
-# The browser: small, because it is downloaded, and no thin LTO, which is what takes long.
+# The browser: small, because it is downloaded (Cloudflare Pages takes no file over 25 MiB), except what draws every
+# frame. No thin LTO, which is what takes long.
 [profile.web]
 inherits = "release"
+opt-level = "s"
 lto = false
 strip = "debuginfo"
+
+[profile.web.package]
+gpui = { opt-level = 3 }
+gpui_renderer_wgpu = { opt-level = 3 }
+cosmic-text = { opt-level = 3 }
+taffy = { opt-level = 3 }
 
 # Colour emoji on Linux: see vendor/cosmic-text/FOLIO.md.
 [patch.crates-io]

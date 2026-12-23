@@ -29,7 +29,7 @@ const OWN = (() => {
   const house = () => (location.hostname.includes(':') ? `[${location.hostname.replace(/[[\]]/g, '')}]` : location.hostname);
   const inWizard = () => !S.me.ready;
 
-  Object.assign(SAID, {full: 'own.full_err', need_key: 'own.need_key', wrong_key: 'own.wrong_key', home_only: 'own.home_only', copying: 'own.copying', no_network: 'own.no_network'});
+  Object.assign(SAID, {full: 'own.full_err', need_key: 'own.need_key', wrong_key: 'own.wrong_key', home_only: 'own.home_only', copying: 'own.copying', no_network: 'own.no_network'}, Object.fromEntries(['token', 'zone', 'need_zone', 'need_dns', 'need_tunnel', 'offline', 'shared', 'deep', 'no_program', 'said', 'gone', 'other', 'down'].map(k => ['cf_' + k, 'own.cf_' + k])));
 
   // ---------- routes ----------
   const nav = [['home', 'house'], ['settings', 'sliders']];
@@ -235,20 +235,68 @@ const OWN = (() => {
   const backBtn = () => lbtn(t('own.back'), 'oBack');
   const nextBtn = (dis, label = 'own.next', a = 'oNext') => lbtn(t(label), a, 'pri', {dis, busy: S.busy.has('next')});
 
-  const addrDraft = () => o.addr ??= {way: cfg().way, domain: cfg().domain || ''};
-  const addrOk = () => { const a = addrDraft(), c = o.check; if (a.way === 'home') return true; if (!inWizard() && a.way === cfg().way && a.domain === cfg().domain) return true; if (c?.wait) return true; /* the server asks again by itself */ return !!c && c !== 'run' && ![c.name, c.reach, c.cert].includes(false); };
-  function checks(c, way) {
+  // A tunnel is one more way of «from anywhere»: `how` says which, and `cf` whether Folio does it in Cloudflare.
+  const link_ = () => d().address.cloudflare || {};
+  const addrDraft = () => o.addr ??= {way: cfg().way === 'tunnel' ? 'domain' : cfg().way, domain: cfg().domain || '', how: link_().by || (cfg().way === 'domain' ? 'self' : null), token: ''};
+  const lookOf = () => o.look?.domain === addrDraft().domain.trim() ? o.look : null;
+  const mine_ = () => !!link_().by && addrDraft().domain.trim() === cfg().domain;
+  const cf = () => addrDraft().way === 'domain' && (!!lookOf()?.cloudflare || mine_());
+  const canTunnel = () => { const l = lookOf(); return !l?.cloudflare || (l.program && l.shallow); };
+  const how = () => !cf() ? 'self' : addrDraft().how === 'tunnel' && !canTunnel() ? 'direct' : addrDraft().how || (canTunnel() ? 'tunnel' : 'direct');
+  const prepared = () => mine_() && how() === link_().by && !addrDraft().token;
+  const wayOf = () => addrDraft().way === 'domain' && how() === 'tunnel' ? 'tunnel' : addrDraft().way;
+  const addrOk = () => { const a = addrDraft(), c = o.check; if (a.way === 'home') return true; if (o.cfing) return false;
+    if (cf() && how() !== 'self') { if (!prepared()) return false; if (!inWizard()) return true; if (c?.tunnel) return true; }
+    else if (!inWizard() && a.way === cfg().way && a.domain === cfg().domain) return true; if (c?.wait) return true; /* the server asks again by itself */ return !!c && c !== 'run' && ![c.tunnel, c.name, c.reach, c.cert].includes(false); };
+  function checks(c, way, how_ = '') {
     if (!c) return '';
-    if (c === 'run') return line('go', 'loader-circle', t('own.checking'), way === 'domain' ? t('own.checking_long') : '');
+    if (c === 'run') return line('go', 'loader-circle', t('own.checking'), way === 'proxy' ? '' : t('own.checking_long'));
     const one = (v, yes, no, sub) => v == null ? '' : v ? line('', 'circle-check', t(yes)) : line('bad', 'circle-alert', t(no), sub);
-    return one(c.name, 'own.name_ok', 'own.name_bad')
+    return one(c.tunnel, 'own.cf.up', 'own.cf.not_up') + (c.tunnel && c.reach == null ? line('go', 'history', t('own.cf.soon')) : '') + one(c.name, 'own.name_ok', 'own.name_bad')
       + one(c.reach, 'own.reach_ok', 'own.reach_bad', t(way === 'proxy' ? 'own.reach_proxy' : 'own.reach_router', {ip: house()}))
       + (c.wait ? line('bad', 'circle-alert', t('own.cert_wait')) : one(c.cert, way === 'domain' ? 'own.cert_ready' : 'own.cert_ok', 'own.cert_bad'))
-      + (!c.wait && c.name == null && c.reach == null && c.cert == null ? line('go', 'circle-alert', t('own.not_checked')) : '');
+      + (c.reach === false && how_ === 'direct' ? line('go', 'route', t('own.cf.or_tunnel')) : '')
+      + (!c.wait && c.tunnel == null && c.name == null && c.reach == null && c.cert == null ? line('go', 'circle-alert', t('own.not_checked')) : '');
   }
+  // The name is on Cloudflare: Folio can do it all with a token.
+  function cfPart() {
+    const l = lookOf(), h = how(), run_ = o.cfing || o.check === 'run';
+    const opt = (k, label, desc, no) => `<button type="button" class="opt ${h === k ? 'on' : ''}" data-act="oHow" data-arg="${k}" id="how-${k}" role="radio" aria-checked="${h === k}" tabindex="${h === k ? 0 : -1}"${no || o.cfing ? ' disabled' : ''}><span><b>${T(label)}</b><small>${T(no || desc)}</small></span><i class="rd"></i></button>`;
+    const no = !l?.cloudflare ? '' : !l.program ? 'own.cf_no_program' : !l.shallow ? 'own.cf_deep' : '';
+    return `<p class="note">${T('own.cf.found')}</p><div class="grp" role="radiogroup" aria-label="Cloudflare">${opt('tunnel', 'own.cf.tunnel', 'own.cf.tunnel_text', no)}${opt('direct', 'own.cf.direct', 'own.cf.direct_text')}${opt('self', 'own.cf.self', 'own.cf.self_text')}</div>`
+      + (h === 'self' ? '' : `<div class="fl"><label class="lbl" for="o-cft">${T('own.cf.token')}</label><span class="field"><input id="o-cft" data-o="token" type="password" autocomplete="off" spellcheck="false"${link_().has_token ? ` placeholder="${T('own.cf.kept')}"` : ''}></span></div>
+        ${l?.token_page ? `<a class="link" href="${esc(l.token_page)}" target="_blank" rel="noreferrer">${T('own.cf.get')}</a>` : ''}
+        ${h === 'tunnel' ? `<p class="note">${T('own.cf.add')}</p>` : `<p class="note">${T('own.reach_router', {ip: house()})}</p>`}
+        <div role="status">${o.cfing ? line('go', 'loader-circle', t('own.cf.going')) : o.cfErr ? line('bad', 'circle-alert', said(o.cfErr), o.cfErr.code === 'cf_said' ? o.cfErr.detail || '' : '') : prepared() ? checks(o.check, wayOf(), h) : ''}</div>
+        <button type="button" class="btn" data-act="${prepared() ? 'oCheck' : 'oPrepare'}" id="cf-go"${run_ || (!prepared() && !addrDraft().token.trim() && !link_().has_token) ? ' disabled' : ''}>${T(!prepared() ? 'own.cf.go' : o.check && o.check !== 'run' ? 'own.check_again' : 'own.check_go')}</button>`);
+  }
+  // Asked when the name stops being typed.
+  let looking = 0;
+  async function look() {
+    const name = addrDraft().domain.trim(), mine = o;
+    if (!/^[^\s.]+(\.[^\s.]+)+$/.test(name) || lookOf()) return;
+    let r = {}; try { r = await api('POST', '/own/cloudflare/look', {domain: name}); } catch { /* by hand, as always */ }
+    if (mine === o && addrDraft().domain.trim() === name) { o.look = {...r, domain: name}; render(); }
+  }
+  function lookSoon(ms = 700) { clearTimeout(looking); looking = setTimeout(() => { if (S.route === 'setup' && S.arg === 'address' && d() && addrDraft().way === 'domain') look(); }, ms); }
+  async function prepare(replace) {
+    const a = addrDraft(), by = how(), mine = o, on = S.arg;
+    o.cfing = true; o.cfErr = null; o.check = null; render();
+    try {
+      const r = await api('POST', '/own/cloudflare', {by, domain: a.domain.trim(), token: a.token.trim(), replace});
+      if (mine !== o) return;
+      if (r.there) { o.cfing = false; render(); return ask({icon: 'route', title: t('own.cf.there'), text: t('own.cf.there_text', {name: a.domain.trim(), to: r.there.content}), ok: t('own.cf.there_go'), run: async () => { setTimeout(() => prepare(true), 0); }}); }
+      if (r.restarting) { await restarted(); if (!S.me.signed_in) return route(); S.route = 'setup'; S.arg = on; }
+      await load(K()); a.token = ''; a.how = by; o.cfing = false; render(); ACT.oCheck();
+    } catch (e) {
+      if (mine !== o) return;
+      o.cfing = false; if (e.code === 'conflict') e.code = 'copying'; if (e.code !== 'signed_out') o.cfErr = e; render();
+    }
+  }
+  const cfWarn = () => { const k = link_().problem; return k ? callout('warn', 'triangle-alert', t('own.cf.title'), t(SAID[k] || 'err.internal'), link(t('own.change'), '#/setup/address'), 'b-cf') : ''; };
   function way(k, icon, label, desc, field) {
     const a = addrDraft(), on = a.way === k;
-    const inner = field ? `<div class="sub2"><label class="fl"><span class="lbl">${T(field)}</span><span class="field"><input id="o-domain-${k}" data-o="domain" data-v="${esc(a.domain)}" spellcheck="false" autocapitalize="off" autocomplete="off"></span></label><div role="status">${on ? checks(o.check, k) : ''}</div><button type="button" class="btn" data-act="oCheck" id="chk-${k}"${!a.domain.trim() || o.check === 'run' ? ' disabled' : ''}>${T(o.check && o.check !== 'run' && on ? 'own.check_again' : 'own.check_go')}</button></div>` : '';
+    const inner = field ? `<div class="sub2"><label class="fl"><span class="lbl">${T(field)}</span><span class="field"><input id="o-domain-${k}" data-o="domain" data-v="${esc(a.domain)}" spellcheck="false" autocapitalize="off" autocomplete="off"></span></label>${k === 'domain' && cf() ? cfPart() : ''}${k === 'domain' && how() !== 'self' ? '</div>' : `<div role="status">${on ? checks(o.check, k) : ''}</div><button type="button" class="btn" data-act="oCheck" id="chk-${k}"${!a.domain.trim() || o.check === 'run' ? ' disabled' : ''}>${T(o.check && o.check !== 'run' && on ? 'own.check_again' : 'own.check_go')}</button></div>`}` : '';
     return `<div><button type="button" class="opt ${on ? 'on' : ''}" data-act="oWay" data-arg="${k}" id="way-${k}" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}">${ic(icon, 20)}<span><b>${T(label)}</b><small>${T(desc, {ip: house()})}</small></span><i class="rd"></i></button>${field ? fold(on, inner, 'f-' + k) : ''}</div>`;
   }
   // Resend is SMTP too, with everything but the key and the sender always the same (resend.com/docs/send-with-smtp).
@@ -343,7 +391,7 @@ const OWN = (() => {
   function home() {
     const x = d(), ov = data('overview'), A = data('accounts'), I = data('invites');
     if (!x || !ov) return top_(t('nav.home')) + (S.d.own?.st === 'error' || S.d.overview?.st === 'error' ? failed() : skeleton(4) + skeleton(2));
-    const n = ov.problems.length, has = k => ov.problems.includes(k), c = x.settings, pending = (I?.invites || []).filter(i => i.state !== 'accepted');
+    const n = ov.problems.length + (link_().problem ? 1 : 0), has = k => ov.problems.includes(k), c = x.settings, pending = (I?.invites || []).filter(i => i.state !== 'accepted');
     const left = Math.max(0, x.seats - x.people);
     const people = !A ? (S.d.accounts?.st === 'error' ? failed() : skeleton(3)) : grp([
       ...A.accounts.map(a => { const of = c.per_person != null || a.own_limit;
@@ -358,7 +406,7 @@ const OWN = (() => {
       + (has('disk') ? callout('warn', 'hard-drive', t('home.disk_title'), t('home.disk_text'), link(t('home.disk_see'), '#/settings/space'), 'b-disk') : '')
       + (has('backup') ? backupCallout(ov.backup) : '')
       + (has('mail') ? callout('warn', 'mail', t('home.mail_title'), t('inv.mail_text'), link(t('inv.mail_see'), '#/settings/mail'), 'b-mail') : '')
-      + keyWarn() + connectCard() + sec(t('home.people'), people) + invites + byHand()
+      + cfWarn() + keyWarn() + connectCard() + sec(t('home.people'), people) + invites + byHand()
       + sec(t('nav.server'), grp([
         row(t('own.space.title'), '', val(t('size.of', {a: size(x.disk.folio), b: size(c.space_max)})), {href: '#/settings/space', belowH: bar(x.disk.folio / c.space_max, x.disk.folio / c.space_max >= c.warn_at / 100 ? 'warn' : '')}),
         row(t('home.backup'), '', val(last), {href: '#/settings/backup'})]));
@@ -404,10 +452,12 @@ const OWN = (() => {
       const x = d().address, c = cfg(), left = x.cert_until ? Math.max(0, Math.ceil((x.cert_until - Date.now()) / DAY)) : null;
       const rows = [srow(t('own.set.net'), x.url, btn(t('own.change'), 'oGo', {arg: 'setup/address', al: t('own.change_address')}))];
       if (c.way !== 'home') rows.push(srow(t('own.connection'), '', btn(t('own.check_go'), 'oConn', {busy: o.conn === 'run', id: 'o-conn'}), {belowH: o.conn ? `<div class="lines" role="status">${checks(o.conn, c.way)}</div>` : ''}));
+      if (x.cloudflare?.by) rows.push(srow('Cloudflare', t('own.cf.' + x.cloudflare.by) + (x.cloudflare.ip ? ' · ' + x.cloudflare.ip : ''), ''));
       if (c.way === 'home') rows.push(srow(t('own.code'), x.fingerprint, btn(t('own.copy'), 'oCopy', {arg: x.fingerprint, al: t('own.copy_code_of')})));
       if (c.way === 'domain') rows.push(srow(t('own.cert'), left == null ? t('own.cert_auto') : t('own.cert_left', {n: left}), ''));
       rows.push(srow(t('own.connect_whole'), x.connect, btn(t('own.copy'), 'oCopy', {arg: x.connect, al: t('own.copy_connect')})));
-      return block('', rows) + `<p class="note">${T('own.ports')}</p>`;
+      const rest = x.cloudflare?.left || [];
+      return cfWarn() + (rest.length ? callout('warn', 'triangle-alert', t('own.cf.left', {names: rest.join(', ')}), t('own.cf.left_text'), btn(t('own.cf.left_go'), 'oCfLeft', {busy: S.busy.has('cfLeft')}), 'b-left') : '') + block('', rows) + `<p class="note">${T('own.ports')}</p>`;
     },
     mail() {
       const m = cfg().mail;
@@ -458,6 +508,8 @@ const OWN = (() => {
       if (last && on.length > stepShown) { last.classList.remove('on'); void last.offsetWidth; last.classList.add('on'); }
       stepShown = on.length;
     }
+    if (how === 'enter' && S.route === 'setup' && S.arg === 'address') lookSoon(0);
+    const token = $('#o-cft', v); if (token && o.addr && token.value !== o.addr.token) token.value = o.addr.token;
     if (own() && d()) { name = cfg().name; url = d().address.url; }
     if (name && S.me.signed_in) { $('#brand b').textContent = name; $('#host').textContent = url; who($('#me')); }
   }
@@ -519,12 +571,17 @@ const OWN = (() => {
         setTimeout(wake, 0);
       }});
     },
-    oWay(k) { const a = addrDraft(); if (a.way === k) return; a.way = k; o.check = null; render(); $('#way-' + k)?.focus(); },
+    oWay(k) { const a = addrDraft(); if (a.way === k) return; a.way = k; o.check = null; render(); $('#way-' + k)?.focus(); if (k === 'domain') lookSoon(0); },
+    oHow(k) { const a = addrDraft(); if (how() === k) return; a.how = k; o.check = null; o.cfErr = null; render(); $('#how-' + k)?.focus(); },
+    oPrepare: () => prepare(false),
+    oCfLeft: () => run('cfLeft', async () => { await api('DELETE', '/own/cloudflare/left'); await load(K()); }),
     oCheck: async () => {
-      const a = addrDraft(), ask_ = {way: a.way, domain: a.domain.trim()}, mine = o;
+      const a = addrDraft(), mine = o;
       o.check = 'run'; render();
+      if (a.way === 'domain' && !lookOf()) { await look(); if (mine !== o) return; if (how() !== 'self' && !prepared()) { o.check = null; return render(); } }
+      const ask_ = {way: wayOf(), domain: a.domain.trim()};
       let r = null; try { r = await api('POST', '/own/check-address', ask_); } catch (e) { if (e.code !== 'signed_out') toast(said(e), {bad: 1}); }
-      if (mine !== o || a.way !== ask_.way || a.domain.trim() !== ask_.domain) return;
+      if (mine !== o || wayOf() !== ask_.way || a.domain.trim() !== ask_.domain) return;
       o.check = r; render();
     },
     oConn: async () => {
@@ -533,7 +590,10 @@ const OWN = (() => {
       if (mine === o) { o.conn = r; render(); }
     },
     oNext: () => run('next', async () => {
-      if (S.arg === 'address') { const a = addrDraft(); return leave(a.way === 'home' ? {way: a.way} : {way: a.way, domain: a.domain.trim()}); }
+      if (S.arg === 'address') { const a = addrDraft(); if (cf() && how() !== 'self') return leave({});
+        // Folio led the name here until now; from now on, by hand.
+        if (a.way === 'domain' && mine_() && link_().by === 'direct') { await api('DELETE', '/own/cloudflare'); saved(); return after_(); }
+        return leave(a.way === 'home' ? {way: a.way} : {way: a.way, domain: a.domain.trim()}); }
       if (S.arg === 'mail') {
         // A password is never read back, so a typed one always goes.
         return leave({mail: mailDraft().on ? mailData() : {on: false}});
@@ -603,7 +663,8 @@ const OWN = (() => {
     const v = e.target.value;
     if (k === 'code') { o.code = v.trim(); S.gateErr = ''; render(); }
     else if (k === 'pw') { o.pw = v; S.gateErr = ''; render(); }
-    else if (k === 'domain') { addrDraft().domain = v; o.check = null; e.target.dataset.v = v; render(); }
+    else if (k === 'domain') { addrDraft().domain = v; o.check = null; o.cfErr = null; e.target.dataset.v = v; render(); if (addrDraft().way === 'domain') lookSoon(); }
+    else if (k === 'token') { addrDraft().token = v; o.cfErr = null; render(); }
     else if (k.startsWith('mail.')) { mailDraft()[k.slice(5)] = v; if (e.target.dataset.v !== undefined) e.target.dataset.v = v; o.test = null; render(); }
     else if (k === 'space') {
       const x = d().disk, n = v * GB; o.slide = n;
@@ -626,12 +687,12 @@ const OWN = (() => {
     if (!here()) return;
     if (e.key === 'Enter' && e.target.dataset?.o) {
       if (e.target.dataset.o === 'name' || e.target.dataset.o === 'url') return e.target.blur();
-      const b = e.target.dataset.o === 'domain' ? e.target.closest('.sub2').querySelector('[data-act="oCheck"]') : $('#view .btn.pri');
+      const b = e.target.dataset.o === 'token' ? $('#cf-go') : e.target.dataset.o === 'domain' ? e.target.closest('.sub2').querySelector('#cf-go,[data-act="oCheck"]') : $('#view .btn.pri');
       if (b && !b.disabled) b.click();
     }
     const r = e.target.closest?.('[role="radio"]');
     const step = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[e.key];
-    if (r && step) { e.preventDefault(); const all = $$('[role="radio"]', $('#view')); ACT.oWay(all[(all.indexOf(r) + step + all.length) % all.length].dataset.arg); }
+    if (r && step) { e.preventDefault(); const g = r.closest('[role="radiogroup"]'), all = $$('[role="radio"]:not(:disabled)', g).filter(x => x.closest('[role="radiogroup"]') === g); ACT[r.dataset.act](all[(all.indexOf(r) + step + all.length) % all.length].dataset.arg); }
   });
 
   // What Folio's own server shows of all this, inside Server.

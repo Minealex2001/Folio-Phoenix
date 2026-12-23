@@ -96,8 +96,13 @@ impl Onboarding {
                 );
             return col.child(fade_in(row, "onb-cloud-ready", t)).into_any_element();
         }
+        let (here, here_text) = if cfg!(target_arch = "wasm32") {
+            (folio_i18n::tr_static!("onb-cloud-browser"), folio_i18n::tr_static!("onb-cloud-browser-text"))
+        } else {
+            (folio_i18n::tr_static!("onb-cloud-here"), folio_i18n::tr_static!("onb-cloud-here-text"))
+        };
         let options = [
-            (CloudPick::Here, "onb-cl-here", IconName::Monitor, folio_i18n::tr_static!("onb-cloud-here"), folio_i18n::tr_static!("onb-cloud-here-text")),
+            (CloudPick::Here, "onb-cl-here", IconName::Monitor, here, here_text),
             (CloudPick::Create, "onb-cl-new", IconName::CloudCheck, folio_i18n::tr_static!("onb-cloud-new"), folio_i18n::tr_static!("onb-cloud-new-text")),
             (CloudPick::SignIn, "onb-cl-in", IconName::KeyRound, folio_i18n::tr_static!("onb-cloud-in"), folio_i18n::tr_static!("onb-cloud-in-text")),
         ];

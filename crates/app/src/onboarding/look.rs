@@ -197,7 +197,7 @@ impl Onboarding {
     fn pick_picture(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         let forced = test_pick("FOLIO_TEST_PICK_HOME_IMAGE");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-photo-prompt").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-photo-prompt").into()) }));
         let Some(data) = meeting_prefs::dir(cx) else { return };
         self.task = Some(cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {

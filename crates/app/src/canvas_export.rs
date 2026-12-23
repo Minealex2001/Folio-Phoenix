@@ -28,7 +28,7 @@ impl CanvasView {
         let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(PathBuf::from) } else { None };
         let ask = forced.is_none().then(|| {
             let dir = dirs::picture_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."));
-            cx.prompt_for_new_path(&dir, Some(&name))
+            crate::picker::new_path(cx, &dir, Some(&name))
         });
         cx.spawn(async move |this, cx| {
             let dest = match (forced, ask) {
@@ -42,7 +42,7 @@ impl CanvasView {
                     let mut find = |u: &str| images.iter().find(|(k, _)| k == u).map(|(_, b)| b.clone());
                     let drawing = folio_interop::canvas::svg(&text, &Default::default(), &mut find).ok_or_else(|| folio_i18n::tr!("views-canvas-export-unreadable"))?;
                     let bytes = if svg { drawing.into_bytes() } else { folio_interop::canvas::png(&drawing, 4096).map_err(|e| format!("{e:#}"))? };
-                    std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+                    folio_store::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
                     Ok::<_, String>(dest)
                 })
                 .await;

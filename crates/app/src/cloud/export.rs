@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use folio_cloud_proto::Uuid;
@@ -61,9 +61,9 @@ impl Drop for Unfinished {
     fn drop(&mut self) {
         if let Some(dir) = self.0.take() {
             // The thread writing in it ends in a moment.
-            std::thread::spawn(move || {
+            crate::threads::spawn(move || {
                 for _ in 0..50 {
-                    match std::fs::remove_dir_all(&dir) {
+                    match folio_store::fs::remove_dir_all(&dir) {
                         Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(200)),
                         _ => return,
                     }
@@ -79,7 +79,7 @@ pub async fn run(account: Arc<Account>, engine: Arc<Engine>, data: PathBuf, into
     crate::paths::guard_not_old_app_data(&into).map_err(|e| anyhow!(e))?;
     let stamp = crate::backups::file_stamp(crate::keys::now_ms(), offset_ms);
     let folder = into.join(tr!("cloud-yours-export-folder", date = stamp.as_str()));
-    std::fs::create_dir(&folder).with_context(|| format!("creating {}", folder.display()))?;
+    folio_store::fs::create_dir(&folder).with_context(|| format!("creating {}", folder.display()))?;
     let mut half = Unfinished(Some(folder.clone()));
     let stop = Arc::new(AtomicBool::new(false));
     let _stop = Stop(stop.clone());
@@ -87,7 +87,7 @@ pub async fn run(account: Arc<Account>, engine: Arc<Engine>, data: PathBuf, into
     // The account first: if the server does not answer there is no use in going on.
     tell(None, 0.);
     let file = with_names(&account.export().await?, &account.notebooks().await?)?;
-    std::fs::write(folder.join(tr!("cloud-yours-export-file")), file)?;
+    folio_store::fs::write(folder.join(tr!("cloud-yours-export-file")), file)?;
 
     let mut done = Done { folder: folder.clone(), ..Default::default() };
     let n = picks.len().max(1) as f32;
@@ -135,7 +135,7 @@ async fn one(account: &Account, engine: &Arc<Engine>, data: &Path, folder: &Path
             let current = if locked {
                 false
             } else {
-                let store = tokio::task::spawn_blocking(move || crate::keys::open_store(&db, store_opts())).await??;
+                let store = folio_sync::rt::spawn_blocking(move || crate::keys::open_store(&db, store_opts())).await??;
                 settle(account, engine, id, Arc::new(Mutex::new(store)), &tell).await
             };
             (n.db.clone(), None, current)
@@ -153,7 +153,7 @@ async fn one(account: &Account, engine: &Arc<Engine>, data: &Path, folder: &Path
     };
     tell(0.6);
     let (folder, stamp, name) = (folder.to_path_buf(), stamp.to_string(), p.name);
-    tokio::task::spawn_blocking(move || {
+    folio_sync::rt::spawn_blocking(move || {
         let dek = crate::keys::key_of(&db);
         let src = backup::BackupSource { db: &db, dek: dek.as_ref(), notebook_id: &id.to_string(), notebook_name: &name, app_version: env!("CARGO_PKG_VERSION") };
         let step = |ph, d: u64, all: u64| {
@@ -182,7 +182,7 @@ async fn settle(account: &Account, engine: &Arc<Engine>, id: Uuid, store: Arc<Mu
         let _ = engine.detach_as(id, t).await;
         // What was reading it on another thread ends by itself.
         while Arc::strong_count(&store) > 1 {
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            folio_sync::rt::sleep(Duration::from_millis(2)).await;
         }
     }
     r.inspect_err(|e| crate::diag::warn("cloud: a notebook is copied as it is here", &[("error", crate::diag::err(e))])).is_ok()
@@ -190,14 +190,14 @@ async fn settle(account: &Account, engine: &Arc<Engine>, id: Uuid, store: Arc<Mu
 
 async fn wait(engine: &Engine, id: Uuid, store: &Arc<Mutex<Store>>, tell: &Arc<dyn Fn(f32) + Send + Sync>) -> Result<()> {
     let status = engine.status();
-    let (mut last, mut since, mut most) = (None, std::time::Instant::now(), 0);
+    let (mut last, mut since, mut most) = (None, web_time::Instant::now(), 0);
     loop {
         let n = status.borrow().notebooks.get(&id).cloned().context("the engine let go of it")?;
         if let Some(e) = &n.error {
             bail!("{e}");
         }
         let s = store.clone();
-        let missing = tokio::task::spawn_blocking(move || missing(&s.lock().unwrap_or_else(|e| e.into_inner()))).await??;
+        let missing = folio_sync::rt::spawn_blocking(move || missing(&s.lock().unwrap_or_else(|e| e.into_inner()))).await??;
         if n.caught_up && n.pending_changes == 0 && missing == 0 {
             return Ok(());
         }
@@ -207,11 +207,11 @@ async fn wait(engine: &Engine, id: Uuid, store: &Arc<Mutex<Store>>, tell: &Arc<d
         }
         let now = Some((n.cursor, n.pending_changes, missing));
         if now != last {
-            (last, since) = (now, std::time::Instant::now());
+            (last, since) = (now, web_time::Instant::now());
         } else if since.elapsed() > STALL {
             bail!("no news for {} s ({} changes to send, {missing} attachments missing)", STALL.as_secs(), n.pending_changes);
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        folio_sync::rt::sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -245,19 +245,19 @@ mod tests {
         let d = tempfile::TempDir::new().unwrap();
         let (gone, kept) = (d.path().join("a"), d.path().join("b"));
         for p in [&gone, &kept] {
-            std::fs::create_dir(p).unwrap();
-            std::fs::write(p.join("x"), b"x").unwrap();
+            folio_store::fs::create_dir(p).unwrap();
+            folio_store::fs::write(p.join("x"), b"x").unwrap();
         }
         drop(Unfinished(Some(gone.clone())));
         let mut k = Unfinished(Some(kept.clone()));
         k.0 = None;
         drop(k);
         for _ in 0..100 {
-            if !gone.exists() {
+            if !folio_store::fs::exists(&gone) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(!gone.exists() && kept.join("x").exists());
+        assert!(!folio_store::fs::exists(&gone) && folio_store::fs::exists(&kept.join("x")));
     }
 }

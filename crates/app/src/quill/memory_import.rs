@@ -239,16 +239,16 @@ impl QuillHub {
 
     fn import_paste(&mut self, cx: &mut Context<Self>) {
         let raw = if no_clipboard() {
-            std::env::var_os("FOLIO_TEST_PASTE_TEXT").and_then(|p| std::fs::read_to_string(p).ok())
+            std::env::var_os("FOLIO_TEST_PASTE_TEXT").and_then(|p| folio_store::fs::read_to_string(p).ok())
         } else {
-            cx.read_from_clipboard().and_then(|c| c.text())
+            crate::picker::clipboard(cx).and_then(|c| c.text())
         };
         self.import_set_text(&raw.unwrap_or_default(), tr!("quillset-memimp-pasted"), cx);
     }
 
     fn import_pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_DEBUG_PICK_FILE").map(PathBuf::from) } else { None };
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr!("quillset-memimp-import").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr!("quillset-memimp-import").into()) }));
         cx.spawn_in(window, async move |this, cx| {
             let path = match (forced, ask) {
                 (Some(p), _) => Some(p),
@@ -257,7 +257,7 @@ impl QuillHub {
             };
             let Some(path) = path else { return };
             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let read = super::view::run_blocking(move || std::fs::read(&path)).await;
+            let read = super::view::run_blocking(move || folio_store::fs::read(&path)).await;
             this.update(cx, |this, cx| match read.map(|b| String::from_utf8_lossy(&b).to_string()) {
                 Ok(text) => this.import_set_text(&text, name, cx),
                 Err(e) => {
@@ -290,7 +290,7 @@ impl QuillHub {
         let pieces = memory::pieces(&text);
         self.mem.import.step = Step::Working { n: 0, of: pieces.len().max(1) };
         self.mem.import.error = None;
-        std::thread::Builder::new()
+        crate::threads::Builder::new()
             .name("folio-quill-import".into())
             .spawn(move || {
                 let tx2 = tx.clone();

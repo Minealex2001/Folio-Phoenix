@@ -11,7 +11,7 @@ use folio_i18n::tr;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_store::TaskPriority;
 use folio_ui::primitives::{Avatar, Checkbox, ControlSize};
@@ -1527,7 +1527,7 @@ impl BoardView {
 impl Render for BoardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_sheet(window, cx);
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         self.ensure_lanes();
         let t = tokens(cx).clone();
         let theme = cx.global::<Theme>();

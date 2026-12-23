@@ -54,7 +54,7 @@ impl Render for QuillView {
 /// Run blocking work on a thread of its own and await it (keyring, HTTP, the hardware probe).
 pub async fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = futures::channel::oneshot::channel();
-    std::thread::Builder::new()
+    crate::threads::Builder::new()
         .name("folio-quill-io".into())
         .spawn(move || {
             let _ = tx.send(f());

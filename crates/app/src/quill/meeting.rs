@@ -10,7 +10,7 @@
 //! - the questions «sobre esta reunión» are ordinary questions of the panel's conversation with the meeting's
 //!   page as context, shown in «Quill en la esquina» ([`FolioApp::quill_ask_meeting`]).
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::Block;
 use folio_i18n::tr;
@@ -197,10 +197,10 @@ impl QuillHub {
         let url = setup.base_url.clone();
         let (model_log, task_id) = (setup.model.clone(), task.id());
         let model_start = model_log.clone();
-        std::thread::Builder::new()
+        crate::threads::Builder::new()
             .name("folio-quill-meeting".into())
             .spawn(move || {
-                let t0 = std::time::Instant::now();
+                let t0 = web_time::Instant::now();
                 let r = run(&nb.writer, &p2, &b2, &t2, &setup, &engine, &c2, &tx);
                 match &r {
                     Ok((out, egress)) => crate::diag::info(

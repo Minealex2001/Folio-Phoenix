@@ -5,10 +5,10 @@
 mod web;
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web::*;
+pub use web::*;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use tokio::{
+pub use tokio::{
     spawn,
     task::spawn_blocking,
     time::{MissedTickBehavior, interval, sleep, timeout},
@@ -16,7 +16,7 @@ pub(crate) use tokio::{
 
 /// [`spawn`], or nothing where there is no runtime (Folio is closing).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn try_spawn(f: impl Future<Output = ()> + Send + 'static) {
+pub fn try_spawn(f: impl Future<Output = ()> + Send + 'static) {
     if let Ok(rt) = tokio::runtime::Handle::try_current() {
         rt.spawn(f);
     }

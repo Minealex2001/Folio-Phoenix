@@ -13,7 +13,7 @@
 //! The log never gets a name: counts and ids only.
 
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_meeting::proto::VoicePrint;
 use folio_meeting::voices::{Ask, Assignment, KnownVoice, Verdict, recognise};
@@ -78,7 +78,7 @@ pub fn outcome_line(a: &[Assignment]) -> String {
 
 /// Compare a meeting's prints with the notebook's saved voices and keep the outcome per speaker. Runs on the writer.
 pub fn recognise_in(store: &mut Store, meeting: &str, page: &str, prints: &[VoicePrint], attendees: &[String], attendees_first: bool) -> anyhow::Result<Vec<Assignment>> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let known: Vec<KnownVoice> = store.voices_list()?.into_iter().map(|v| KnownVoice { id: v.id, name: v.name, model: v.model, vector: v.vector }).collect();
     let a = recognise(prints, &known, &Ask { attendees, attendees_first, rejected: &[] });
     let rows: Vec<NewMeetingVoice> = prints

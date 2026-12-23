@@ -5,6 +5,8 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+# The clock: std's on a computer, the browser's on the web.
+web-time.workspace = true
 folio-i18n.workspace = true
 gpui = "0.3.0"
 anyhow.workspace = true

@@ -2,7 +2,7 @@
 //! its own. It shows only while the chat is still empty; once the first question is sent the
 //! conversation stays temporary (a quiet «Temporal» mark) until a new one is started.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::motion::tween_bool;
 use folio_ui::prelude::*;

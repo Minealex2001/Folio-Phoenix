@@ -13,7 +13,7 @@
 
 use folio_i18n::tr;
 use std::ops::Range;
-use std::time::Instant;
+use web_time::Instant;
 
 use folio_core::Block;
 use folio_interop::composite::{self, Columns, Template};
@@ -918,7 +918,7 @@ impl CompositeView {
                     cx.stop_propagation();
                 })
                 .child(preview);
-            let ms = if still { std::time::Duration::from_millis(90) } else { motion };
+            let ms = if still { web_time::Duration::from_millis(90) } else { motion };
             return div()
                 .id(("inner-eq-edit", uid as usize))
                 .w_full()

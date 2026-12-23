@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use crate::{Appearance, tokens};
 use gpui::prelude::*;
@@ -75,7 +75,7 @@ pub struct Mascot {
 
 impl Mascot {
     pub fn new(size: f32) -> Self {
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7) ^ (size.to_bits() as u64) << 17;
+        let seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7) ^ (size.to_bits() as u64) << 17;
         Self {
             engine: Engine::new(0., seed),
             size,

@@ -185,7 +185,7 @@ pub fn day_at_loc(day: i64, min: u32) -> String {
 
 /// Today (UTC) as days since 1970-01-01.
 pub fn today_utc() -> i64 {
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let ms = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     ms.div_euclid(86_400_000)
 }
 

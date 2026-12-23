@@ -46,7 +46,7 @@ type Job<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 fn opener(tx: UnboundedSender<String>) -> impl Fn(&str) -> Result<()> + Send + Sync {
     move |url: &str| {
         if let Some(f) = test_file() {
-            std::fs::write(f, url)?;
+            folio_store::fs::write(f, url)?;
         }
         tx.unbounded_send(url.to_string()).map_err(|_| anyhow!("the dialog was closed"))
     }

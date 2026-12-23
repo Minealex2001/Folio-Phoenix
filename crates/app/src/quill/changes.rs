@@ -523,7 +523,7 @@ impl QuillHub {
             c.busy = true;
         }
         let appearance = super::host::appearance_now(cx);
-        let t_undo = std::time::Instant::now();
+        let t_undo = web_time::Instant::now();
         let asked = ids.len();
         crate::diag::info(if redo { "quill: redoing changes" } else { "quill: undoing changes" }, &[("turn", turn.into()), ("changes", asked.into()), ("ids", crate::diag::text(ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")))]);
         let rx = nb.writer.run_job("quill-undo", move |s| {
@@ -566,7 +566,7 @@ impl QuillHub {
             Ok(out)
         });
         cx.spawn(async move |this, cx| {
-            let r = cx.background_spawn(async move { rx.recv_timeout(std::time::Duration::from_secs(60)) }).await;
+            let r = cx.background_spawn(async move { rx.recv_timeout(web_time::Duration::from_secs(60)) }).await;
             this.update(cx, |this, cx| {
                 let results = match r {
                     Ok(Ok(v)) => v,

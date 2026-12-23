@@ -665,7 +665,7 @@ impl ConnectDialog {
                             }
                             put
                         })
-                        .recv_timeout(std::time::Duration::from_secs(30))
+                        .recv_timeout(web_time::Duration::from_secs(30))
                         .map_err(|_| tr!("cal-connect-timeout"))?
                 })
                 .await;
@@ -1226,7 +1226,7 @@ impl ConnectDialog {
                     p => this.connect_account(p, window, cx),
                 }));
         }
-        folio_ui::motion::stagger(row, replay_id(format!("cx-choice-{provider}"), self.mode_epoch), t, index, std::time::Duration::from_millis(35), t.motion_base)
+        folio_ui::motion::stagger(row, replay_id(format!("cx-choice-{provider}"), self.mode_epoch), t, index, web_time::Duration::from_millis(35), t.motion_base)
             .into_any_element()
     }
 

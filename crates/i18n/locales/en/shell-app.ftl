@@ -1,3 +1,4 @@
+shell-app-desktop-only = For now, only in Folio for desktop.
 shell-app-page-locked = Page locked
 shell-app-unlock = Unlock
 shell-app-errors-notice = { $count ->

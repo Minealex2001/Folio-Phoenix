@@ -57,7 +57,7 @@ pub struct WhenPop {
 }
 
 /// How long typing in the description may go unsaved.
-const DESC_SAVE: std::time::Duration = std::time::Duration::from_millis(700);
+const DESC_SAVE: web_time::Duration = web_time::Duration::from_millis(700);
 
 /// What a field shows for the stored data.
 fn field_text(kind: FieldKind, d: &TaskData, sub: Option<&Subtask>) -> String {
@@ -691,7 +691,7 @@ impl BoardView {
 
     fn add_subtask(&mut self, title: String, cx: &mut Context<Self>) {
         let Some(key) = self.sheet.as_ref().map(|s| s.key.clone()) else { return };
-        let micros = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
+        let micros = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
         self.edit_card(&key, vec![Edit::SubAdd { id: format!("st_{micros:x}"), title }], cx);
     }
 
@@ -706,7 +706,7 @@ impl BoardView {
         let key = key.to_string();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(hold + std::time::Duration::from_millis(20)).await;
+            cx.background_executor().timer(hold + web_time::Duration::from_millis(20)).await;
             this.update(cx, |b, cx| {
                 let ix = b.sub_index(&key);
                 let sheet_key = b.sheet.as_mut().map(|s| {
@@ -872,7 +872,7 @@ impl BoardView {
         let t = folio_ui::tokens(cx);
         let palette = [t.info, t.success, t.warning, t.violet, t.danger, t.text_faint];
         let color = to_argb(palette[n % palette.len()]);
-        let micros = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
+        let micros = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
         self.config_edit(ConfigEdit::AddColumn { id: kanban::new_column_id(micros), title: folio_i18n::tr!("views-kanban-new-column").into(), color }, cx);
     }
 

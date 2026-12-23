@@ -1,7 +1,7 @@
 //! Random editor operations applied to the in-memory document and, through
 //! the writer, to a temp store; the reloaded store must equal the document.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::Block;
 use folio_store::{Store, StoreOptions};

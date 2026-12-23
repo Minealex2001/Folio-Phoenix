@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use folio_core::{PageTreeEntry, Vault};
@@ -121,7 +121,7 @@ fn create_notebook_impl(
     want_recovery: bool,
 ) -> Result<CreatedNotebook> {
     paths::guard_not_old_app_data(data).map_err(|e| anyhow!(e))?;
-    std::fs::create_dir_all(data)?;
+    folio_store::fs::create_dir_all(data)?;
     let info = notebooks::create(data, name.trim())?;
     let result = (|| -> Result<Option<folio_store::RecoveryKey>> {
         let opts = StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024, ..Default::default() };
@@ -147,7 +147,7 @@ fn create_notebook_impl(
             // Only ever remove the folder this call just created inside our own data dir.
             crate::keys::forget(&info.db);
             crate::diag::error("notebook: could not create notebook; removing what was made", &[("encrypted", password.is_some().into()), ("error", crate::diag::err(&e))]);
-            if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+            if let Err(r) = folio_store::fs::remove_dir_all(&info.dir) {
                 crate::diag::warn("notebook: could not delete the half-made notebook folder", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
             }
             Err(e)
@@ -189,7 +189,7 @@ fn import_into_new_notebook(data: &Path, repo: &Path, name_hint: Option<String>)
     if let Err(e) = result {
         crate::diag::error("import: import failed; removing the half-made notebook", &[("source", repo.into()), ("error", crate::diag::err(&e))]);
         // Only ever remove the folder this call just created inside our own data dir.
-        if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+        if let Err(r) = folio_store::fs::remove_dir_all(&info.dir) {
             crate::diag::warn("import: could not delete the half-made notebook", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
         }
         return Err(e);
@@ -221,7 +221,7 @@ pub fn import_old_notebook_with(
     progress: folio_store::oldvault::OldProgress,
 ) -> Result<(NotebookInfo, folio_store::ImportReport)> {
     paths::guard_not_old_app_data(data).map_err(|e| anyhow!(e))?;
-    std::fs::create_dir_all(data)?;
+    folio_store::fs::create_dir_all(data)?;
     let info = notebooks::create(data, &old.label())?;
     let encrypting = new_password.is_some();
     let result = (|| -> Result<folio_store::ImportReport> {
@@ -248,7 +248,7 @@ pub fn import_old_notebook_with(
             } else {
                 crate::diag::error("import: old-app notebook migration failed; removing the half-made notebook", &[("new_encrypted", encrypting.into()), ("error", crate::diag::err(&e))]);
             }
-            if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+            if let Err(r) = folio_store::fs::remove_dir_all(&info.dir) {
                 crate::diag::warn("import: could not delete the half-made notebook", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
             }
             Err(e)
@@ -281,9 +281,9 @@ fn synthetic_notebook(data: &Path, pages: usize, blocks_per_page: usize, huge: O
         crate::diag::info("notebook: synthetic notebook created", &[("pages", rep.pages.into()), ("blocks", rep.blocks.into()), ("ms", crate::diag::since(t0))]);
         Ok(())
     })();
-    let _ = std::fs::remove_dir_all(&tmp);
+    let _ = folio_store::fs::remove_dir_all(&tmp);
     if let Err(e) = result {
-        let _ = std::fs::remove_dir_all(&info.dir);
+        let _ = folio_store::fs::remove_dir_all(&info.dir);
         return Err(e);
     }
     Ok(info)
@@ -305,7 +305,7 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
         None => paths::data_dir().map_err(|e| anyhow!(e))?,
     };
     paths::guard_not_old_app_data(&data).map_err(|e| anyhow!(e))?;
-    std::fs::create_dir_all(&data).with_context(|| format!("creating {}", data.display()))?;
+    folio_store::fs::create_dir_all(&data).with_context(|| format!("creating {}", data.display()))?;
     // Deleted notebooks older than 30 days go for good (the app starts, or switches notebook).
     for id in notebooks::purge_expired(&data, notebooks::now_ms()) {
         crate::diag::info("notebook: expired notebook deleted from the trash", &[("id", crate::diag::text(&id)), ("days", notebooks::TRASH_DAYS.into())]);
@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(count, 300);
         assert_eq!(n.largest_page.as_deref(), Some(id.as_str()));
         // the temp repo is gone; only the notebook remains
-        let left: Vec<_> = std::fs::read_dir(d.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+        let left: Vec<_> = folio_store::fs::read_dir(d.path()).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left.len(), 1, "{left:?}");
         // most recent is the new one
         let again = open_notebook(&startup(d.path(), Source::MostRecent)).unwrap();
@@ -433,12 +433,12 @@ mod tests {
         let snapshot = |p: &Path| {
             let mut v: Vec<(String, u64)> = Vec::new();
             fn walk(p: &Path, v: &mut Vec<(String, u64)>) {
-                for e in std::fs::read_dir(p).unwrap().flatten() {
+                for e in folio_store::fs::read_dir(p).unwrap().flatten() {
                     let path = e.path();
                     if path.is_dir() {
                         walk(&path, v);
                     } else {
-                        v.push((path.display().to_string(), std::fs::metadata(&path).unwrap().len()));
+                        v.push((path.display().to_string(), folio_store::fs::metadata(&path).unwrap().len()));
                     }
                 }
             }

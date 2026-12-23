@@ -1,0 +1,7 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #111311; color: #c9cdc6; font: 15px/1.5 system-ui, sans-serif; }
+#wait { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 24px; }
+#wait b { font: 600 30px Georgia, serif; color: #eceee9; }
+#wait p { margin: 0; max-width: 34em; }
+#bar { width: 160px; height: 3px; border-radius: 2px; background: linear-gradient(#8fa676 0 0) no-repeat 0 / var(--done, 0%) 100% #2a2d29; transition: background-size .2s; }
+.stopped #bar { display: none; }
+@media (prefers-reduced-motion: reduce) { #bar { transition: none; } }

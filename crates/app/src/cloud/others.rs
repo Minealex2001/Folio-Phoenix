@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_cloud_proto::Uuid;
 use folio_sync::{AccountError, SyncEvent};
@@ -48,7 +48,7 @@ fn wanted(copies: Vec<(Uuid, NotebookInfo)>, open: Option<&Path>, readable: impl
 
 /// Folio can open it with no one there.
 pub(super) fn readable(db: &Path) -> bool {
-    db.is_file() && (!crate::keys::is_encrypted(db) || crate::keys::is_unlocked(db))
+    folio_store::fs::is_file(&db) && (!crate::keys::is_encrypted(db) || crate::keys::is_unlocked(db))
 }
 
 impl Cloud {

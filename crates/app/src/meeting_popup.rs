@@ -220,7 +220,7 @@ impl Render for PopupView {
                         .tooltip(Tooltip::text(if talking { folio_i18n::tr!("meet-pop-talking-muted") } else { folio_i18n::tr!("meet-pop-mic-muted") }))
                         .when(talking, |d| d.on_click(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Mute { mic: true, on: false }, cx))));
                     if talking && !still {
-                        d.child(icon.with_animation("pill-talk", gpui::Animation::new(std::time::Duration::from_millis(900)).repeat().with_easing(gpui::pulsating_between(0.45, 1.)), |d, v| d.opacity(v)).into_any_element())
+                        d.child(icon.with_animation("pill-talk", gpui::Animation::new(web_time::Duration::from_millis(900)).repeat().with_easing(gpui::pulsating_between(0.45, 1.)), |d, v| d.opacity(v)).into_any_element())
                     } else {
                         d.child(icon.into_any_element())
                     }

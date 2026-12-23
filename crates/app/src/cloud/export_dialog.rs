@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_cloud_proto::Uuid;
 use folio_i18n::tr;
@@ -160,7 +160,7 @@ impl ExportDialog {
 
     fn choose(&mut self, cx: &mut Context<Self>) {
         let forced = crate::first_run::test_pick("FOLIO_TEST_PICK_FOLDER");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("cloud-yours-export-here").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr!("cloud-yours-export-here").into()) }));
         self.task = Some(cx.spawn(async move |this, cx| {
             let into = match (forced, ask) {
                 (Some(p), _) => Some(p),

@@ -1,7 +1,7 @@
 //! «Espacio»: what takes the account's space, notebook by notebook, and how to make room.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::api::{CleanWhat, NotebookSpace, SpaceReport};

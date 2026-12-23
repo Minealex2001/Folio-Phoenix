@@ -12,8 +12,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::Duration;
+use std::sync::mpsc::{RecvTimeoutError, Sender};
+
+use crate::threads::{Receiver, channel};
+use web_time::Duration;
 
 use folio_llm::{CancelToken, Embedder, ToolCall};
 use folio_quill::actions::{self, Plan, PlanCtx};
@@ -372,7 +374,7 @@ impl ChatHost {
                 let from = TaintFrom::of(taint);
                 crate::diag::info("quill: permission requested", &[("action", action.id().into()), ("rule", match rule { Rule::Always => "always", Rule::Never => "never", _ => "ask" }.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("after_web", taint.web.into()), ("can_always", can_always.into())]);
                 self.send(HostMsg::Ask(PermAsk { call_id: call.id.clone(), plan: plan.clone(), tainted, from, can_always, reply }));
-                let asked = std::time::Instant::now();
+                let asked = web_time::Instant::now();
                 let d = self.wait(&rx);
                 let (keep, res) = after_decision(action, d, tainted);
                 crate::diag::info(
@@ -395,7 +397,7 @@ impl ChatHost {
         let dest = destination(&plan.preview);
         let undoable = plan.undoable;
         let (conv, tool) = (self.conversation_id.clone(), call.name.clone());
-        let applying = std::time::Instant::now();
+        let applying = web_time::Instant::now();
         let rx = self.writer.run_job("quill-change", move |s| {
             let applied = actions::apply(s, &plan).map_err(anyhow::Error::msg)?;
             let id = s.quill_change_insert(&QuillNewChange {
@@ -606,7 +608,7 @@ impl ChatHost {
             return ToolOutcome::error(external_refused(&tool, &server, true));
         }
         self.send(HostMsg::ExternalUsed { server: server.clone(), remote: target.server.is_remote() });
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let res = super::ext_mcp::call(&target.server, &target.tool.name, call.arguments.clone(), &self.cancel);
         match &res {
             Ok(r) => crate::diag::info(
@@ -634,7 +636,7 @@ impl ToolHost for ChatHost {
     }
 
     fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let kind = if folio_quill::external::is_external(&call.name) {
             "external"
         } else if folio_quill::web::is_web(&call.name) {

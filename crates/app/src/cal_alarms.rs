@@ -13,7 +13,7 @@
 use folio_i18n::tr;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::Result;
 use folio_core::calendar::{ItemData, Wall, model::DAY_MIN};

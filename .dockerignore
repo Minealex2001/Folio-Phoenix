@@ -5,6 +5,7 @@
 !crates
 !tools
 !vendor
+!assets/icon
 crates/ui/mockup
 crates/*/target
 tools/*/target

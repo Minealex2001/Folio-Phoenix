@@ -27,7 +27,7 @@ const lines = (exe, args, env = {}) => {
   let cut = false;
   const sockets = new Set();
   const front = http.createServer((q, r) => {
-    const f = path.join(dir, path.basename(q.url === '/' ? 'index.html' : q.url));
+    const f = path.join(dir, path.normalize(q.url === '/' ? 'index.html' : q.url));
     if (q.method === 'GET' && types[path.extname(f)] && fs.existsSync(f)) return r.writeHead(200, { 'content-type': types[path.extname(f)] }).end(fs.readFileSync(f));
     if (cut) return q.socket.destroy();
     q.pipe(http.request({ port, host: '127.0.0.1', path: q.url, method: q.method, headers: q.headers }, (a) => { r.writeHead(a.statusCode, a.headers); a.pipe(r); }).on('error', () => r.destroy()));
@@ -110,7 +110,7 @@ const lines = (exe, args, env = {}) => {
   await computer({ add: ['c2', 'while it was closed'] });
   for (let i = 0; ; i++) {
     try { await order({ enter: [base, email, password] }); break; } catch (e) {
-      if (i === 20 || !/browser's storage/.test(e.message)) throw e;
+      if (i === 20 || !/another tab/.test(e.message)) throw e;
       await sleep(100);
     }
   }

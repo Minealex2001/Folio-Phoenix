@@ -8,10 +8,7 @@
 //! `Runner` drives a `Sim` on its own thread and publishes the latest positions, so the window never
 //! waits for the layout and the graph can be seen settling.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// The layout is done when its temperature falls below this.
 pub const MIN_ALPHA: f32 = 0.012;
@@ -562,11 +559,74 @@ pub struct Frame {
     pub compute: Duration,
 }
 
+/// Runs a [`Sim`] in a browser, where there is no other thread: a few steps each time a frame asks for it.
+#[cfg(target_arch = "wasm32")]
+pub struct Runner(std::cell::RefCell<(Sim, Frame, bool)>);
+
+#[cfg(target_arch = "wasm32")]
+impl Runner {
+    pub fn spawn(input: Input, params: Params, paced: bool) -> Self {
+        let mut me = (Sim::new(&input, params), Frame::default(), paced);
+        // So that the first frame already has a shape. Without motion only the end is shown, up to what a page can wait.
+        Self::steps(&mut me, Duration::from_millis(if paced { 30 } else { 1500 }));
+        Self(std::cell::RefCell::new(me))
+    }
+
+    fn steps((sim, frame, _): &mut (Sim, Frame, bool), most: Duration) {
+        let t = Instant::now();
+        while !sim.settled() && t.elapsed() < most {
+            sim.step();
+            frame.steps += 1;
+        }
+        frame.compute += t.elapsed();
+        frame.version += 1;
+        frame.settled = sim.settled();
+        frame.pos.clone_from(&sim.pos);
+    }
+
+    pub fn send(&self, cmd: Cmd) {
+        let sim = &mut self.0.borrow_mut().0;
+        match cmd {
+            Cmd::Pin(i, at) => sim.pin(i, at),
+            Cmd::Unpin(i) => sim.unpin(i),
+            Cmd::Reheat(a) => sim.reheat(a),
+            Cmd::Active { on, hier } => sim.set_active(on, hier),
+        }
+    }
+
+    pub fn take(&self, seen: &mut u64, out: &mut Vec<[f32; 2]>) -> Option<(bool, u32, Duration)> {
+        let mut me = self.0.borrow_mut();
+        if !me.0.settled() {
+            let most = Duration::from_millis(if me.2 { 6 } else { 200 });
+            Self::steps(&mut me, most);
+        }
+        let f = &me.1;
+        if f.version == *seen {
+            return None;
+        }
+        *seen = f.version;
+        out.clone_from(&f.pos);
+        Some((f.settled, f.steps, f.compute))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use thread::Runner;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod thread {
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+
+use super::*;
+
 struct Slot {
     cmds: VecDeque<Cmd>,
     frame: Frame,
     stop: bool,
 }
+
 
 struct Shared {
     m: Mutex<Slot>,
@@ -705,6 +765,7 @@ fn run(sh: Arc<Shared>, input: Input, params: Params, paced: bool) {
             }
         }
     }
+}
 }
 
 // ===================================================================== tests

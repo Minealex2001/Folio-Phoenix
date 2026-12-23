@@ -30,7 +30,7 @@
 //! calendar to read, and the user is told so.
 
 use std::collections::{BTreeSet, HashMap};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::calendar::ItemKind;
 use folio_core::calendar::date::civil_from_days;

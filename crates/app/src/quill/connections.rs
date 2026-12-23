@@ -256,7 +256,7 @@ impl QuillHub {
         );
         if c.kind.needs_key() {
             let r = super::keys::KeyRef::of(&c);
-            std::thread::spawn(move || super::keys::delete(&r));
+            crate::threads::spawn(move || super::keys::delete(&r));
         }
         self.conns.servers.remove(&c.id);
         crate::diag::info("quill: connection removed", &[("provider", c.kind.id().into())]);

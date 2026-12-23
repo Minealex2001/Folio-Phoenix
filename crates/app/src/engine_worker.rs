@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_meeting::journal;
 use folio_meeting::models::ModelSpec;
@@ -665,7 +665,7 @@ impl MeetingEngine for WorkerEngine {
         if self.session.as_ref().is_some_and(|s| s.id == session_id) || session_id.is_empty() || session_id.contains(['/', '\\', '.']) {
             return;
         }
-        match std::fs::remove_dir_all(self.sessions.join(session_id)) {
+        match folio_store::fs::remove_dir_all(self.sessions.join(session_id)) {
             Ok(()) => diag::info("meetings: interrupted recording discarded", &[("session", diag::text(session_id))]),
             Err(e) => diag::warn("meetings: could not delete the discarded recording", &[("session", diag::text(session_id)), ("error", diag::err(&e))]),
         }
@@ -692,7 +692,7 @@ impl MeetingEngine for WorkerEngine {
         if let Some((dir, _)) = self.finished.take()
             && dir.starts_with(&self.sessions)
         {
-            if let Err(e) = std::fs::remove_dir_all(&dir) {
+            if let Err(e) = folio_store::fs::remove_dir_all(&dir) {
                 diag::warn("meetings: could not delete the session dir", &[("path", dir.as_path().into()), ("error", diag::err(&e))]);
             }
         }
@@ -937,7 +937,7 @@ fn files_source() -> Option<Source> {
 
 /// `20261210-143005` (UTC) for session folder names: sortable and readable.
 fn chrono_stamp() -> String {
-    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let s = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let (y, m, d) = folio_store::queries::civil_from_days(s.div_euclid(86_400));
     let t = s.rem_euclid(86_400);
     format!("{y:04}{m:02}{d:02}-{:02}{:02}{:02}", t / 3600, t / 60 % 60, t % 60)
@@ -968,8 +968,8 @@ mod tests {
     fn engine_with(exe: PathBuf, model: &Path, data: &Path) -> WorkerEngine {
         // the model is copied into the engine's models folder under its catalogue name
         let models = data.join("models");
-        std::fs::create_dir_all(&models).unwrap();
-        std::fs::copy(model, models.join("ggml-base-q8_0.bin")).unwrap();
+        folio_store::fs::create_dir_all(&models).unwrap();
+        folio_store::fs::copy(model, models.join("ggml-base-q8_0.bin")).unwrap();
         let mut e = WorkerEngine::new(exe, data);
         e.set_choice(EngineChoice { auto_model: false, model: "base-q8_0".into(), ..Default::default() });
         e

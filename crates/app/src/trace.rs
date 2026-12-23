@@ -2,7 +2,7 @@
 //! (used to check behaviour through the real window without screenshots).
 
 use std::sync::OnceLock;
-use std::time::Instant;
+use web_time::Instant;
 
 static START: OnceLock<Instant> = OnceLock::new();
 static ON: OnceLock<bool> = OnceLock::new();

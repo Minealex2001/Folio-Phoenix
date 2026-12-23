@@ -8,7 +8,7 @@
 //! - [`Tap`] gives [`alive`]'s motion to a hand-made `div` of the app.
 
 use std::rc::Rc;
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, Entity, Hsla, InteractiveElement, Interactivity, IntoElement,
@@ -535,7 +535,7 @@ pub(crate) fn glide(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use web_time::Duration;
 
     fn run(track: &mut Track, target: f32, config: gpui::SpringConfig, ms: u64) -> bool {
         let mut moving = true;

@@ -10,7 +10,7 @@ use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::overlays::floating;
 use folio_ui::primitives::SectionLabel;
@@ -541,7 +541,7 @@ impl DriveView {
             self.add_paths(paths, folder, cx);
             return;
         }
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(folio_i18n::tr!("views-drive-add-files").into()) });
+        let rx = crate::picker::paths(cx, PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(folio_i18n::tr!("views-drive-add-files").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(paths) = rx.await.ok().and_then(|r| r.ok()).flatten() else { return };
             this.update(cx, |t, cx| t.add_paths(paths, folder, cx)).ok();
@@ -563,7 +563,7 @@ impl DriveView {
             return;
         };
         let delete_originals = cx.try_global::<crate::prefs::PrefsGlobal>().is_some_and(|g| g.0.drive_delete_originals);
-        let dropped_dirs: Vec<PathBuf> = paths.iter().filter(|p| p.is_dir()).cloned().collect();
+        let dropped_dirs: Vec<PathBuf> = paths.iter().filter(|p| folio_store::fs::is_dir(&p)).cloned().collect();
         let (page, block) = (self.host.page_id.clone(), self.host.block_id.clone());
         let n = plan.iter().filter(|(_, p)| p.is_some()).count();
         self.busy += n;
@@ -775,7 +775,7 @@ impl DriveView {
         let jobs: Vec<(PathBuf, Source)> = plan.iter().filter_map(|(rel, id)| d.entry(id).map(|e| (rel.clone(), image::classify(&e.url)))).collect();
         let Some(writer) = self.host.writer.clone() else { return };
         let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(PathBuf::from) } else { None };
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("views-drive-save-here").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("views-drive-save-here").into()) }));
         cx.spawn_in(window, async move |this, cx| {
             let dir = match (forced, ask) {
                 (Some(d), _) => Some(d),
@@ -792,17 +792,17 @@ impl DriveView {
                         let mut dest = dir.join(&rel);
                         // Never overwrite what is already there.
                         let mut k = 2;
-                        while dest.exists() {
+                        while folio_store::fs::exists(&dest) {
                             let stem = rel.file_stem().and_then(|s| s.to_str()).unwrap_or("archivo");
                             let ext = rel.extension().and_then(|s| s.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
                             dest = dir.join(&rel).with_file_name(format!("{stem} ({k}){ext}"));
                             k += 1;
                         }
                         if let Some(parent) = dest.parent() {
-                            let _ = std::fs::create_dir_all(parent);
+                            let _ = folio_store::fs::create_dir_all(parent);
                         }
                         let r = match src {
-                            Source::File(p) => std::fs::copy(&p, &dest).map(|_| ()).map_err(|e| e.to_string()),
+                            Source::File(p) => folio_store::fs::copy(&p, &dest).map(|_| ()).map_err(|e| e.to_string()),
                             Source::Attachment(_) | Source::V1Path(_) => attach::on_writer(&writer, move |s| attach::export_to(s, &src, &dest).map(|_| ())).map_err(|e| format!("{e:#}")),
                             _ => Err(folio_i18n::tr!("views-drive-err-not-in-notebook").to_string()),
                         };
@@ -951,7 +951,7 @@ impl DriveView {
         let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(PathBuf::from);
         let ask = forced.is_none().then(|| {
             let home = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."));
-            cx.prompt_for_new_path(&home, Some(&suggested))
+            crate::picker::new_path(cx, &home, Some(&suggested))
         });
         cx.spawn(async move |this, cx| {
             let dest = match (forced, ask) {
@@ -963,7 +963,7 @@ impl DriveView {
             let result = cx
                 .background_spawn(async move {
                     match src {
-                        Source::File(p) => std::fs::copy(&p, &dest).map(|_| dest).map_err(|e| e.to_string()),
+                        Source::File(p) => folio_store::fs::copy(&p, &dest).map(|_| dest).map_err(|e| e.to_string()),
                         Source::Attachment(_) | Source::V1Path(_) => attach::on_writer(&writer, move |s| attach::export_to(s, &src, &dest).map(|_| dest)).map_err(|e| format!("{e:#}")),
                         _ => Err(folio_i18n::tr!("views-drive-err-nothing-save").to_string()),
                     }
@@ -1109,7 +1109,7 @@ impl DriveView {
 /// Hidden files are skipped; at most 2000 items and 12 levels.
 pub fn plan_import(paths: &[PathBuf]) -> Vec<(Vec<String>, Option<PathBuf>)> {
     fn walk(dir: &Path, names: &mut Vec<String>, out: &mut Vec<(Vec<String>, Option<PathBuf>)>, depth: usize) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let Ok(rd) = folio_store::fs::read_dir(dir) else { return };
         let mut items: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         items.sort();
         let before = out.len();
@@ -1121,13 +1121,13 @@ pub fn plan_import(paths: &[PathBuf]) -> Vec<(Vec<String>, Option<PathBuf>)> {
             if n.is_empty() || n.starts_with('.') {
                 continue;
             }
-            if p.is_dir() {
+            if folio_store::fs::is_dir(&p) {
                 if depth < 12 {
                     names.push(n);
                     walk(&p, names, out, depth + 1);
                     names.pop();
                 }
-            } else if p.is_file() {
+            } else if folio_store::fs::is_file(&p) {
                 out.push((names.clone(), Some(p)));
             }
         }
@@ -1138,9 +1138,9 @@ pub fn plan_import(paths: &[PathBuf]) -> Vec<(Vec<String>, Option<PathBuf>)> {
     }
     let mut out = Vec::new();
     for p in paths {
-        if p.is_file() {
+        if folio_store::fs::is_file(&p) {
             out.push((Vec::new(), Some(p.clone())));
-        } else if p.is_dir() {
+        } else if folio_store::fs::is_dir(&p) {
             let n = p.file_name().and_then(|n| n.to_str()).unwrap_or(folio_i18n::tr_static!("views-drive-kind-folder")).to_string();
             let mut names = vec![n];
             walk(p, &mut names, &mut out, 0);
@@ -2226,7 +2226,7 @@ mod tests {
         if let Ok(files) = std::env::var("FOLIO_SEED_DRIVE_FILES") {
             let mut d = DriveData::default();
             let folder = d.add_folder(None, "Carpeta de prueba");
-            let mut names: Vec<_> = std::fs::read_dir(&files).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+            let mut names: Vec<_> = folio_store::fs::read_dir(&files).unwrap().flatten().map(|e| e.path()).filter(|p| folio_store::fs::is_file(&p)).collect();
             names.sort();
             for (i, p) in names.iter().enumerate() {
                 let (stored, info) = attach::add_any_file(&mut st, p).unwrap();
@@ -2246,14 +2246,14 @@ mod tests {
     fn a_dropped_folder_keeps_its_structure_and_skips_hidden_files() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("Fotos");
-        std::fs::create_dir_all(root.join("viaje/dia1")).unwrap();
-        std::fs::write(root.join("a.txt"), "a").unwrap();
-        std::fs::write(root.join(".oculto"), "x").unwrap();
-        std::fs::write(root.join("viaje/b.txt"), "b").unwrap();
-        std::fs::write(root.join("viaje/dia1/c.txt"), "c").unwrap();
+        folio_store::fs::create_dir_all(root.join("viaje/dia1")).unwrap();
+        folio_store::fs::write(root.join("a.txt"), "a").unwrap();
+        folio_store::fs::write(root.join(".oculto"), "x").unwrap();
+        folio_store::fs::write(root.join("viaje/b.txt"), "b").unwrap();
+        folio_store::fs::write(root.join("viaje/dia1/c.txt"), "c").unwrap();
         let single = d.path().join("suelto.md");
-        std::fs::write(&single, "s").unwrap();
-        std::fs::create_dir_all(root.join("vacía")).unwrap();
+        folio_store::fs::write(&single, "s").unwrap();
+        folio_store::fs::create_dir_all(root.join("vacía")).unwrap();
         let plan = plan_import(&[single.clone(), root.clone(), d.path().join("no-existe")]);
         let shown: Vec<(String, String)> =
             plan.iter().map(|(dirs, p)| (dirs.join("/"), p.as_ref().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).unwrap_or_default())).collect();

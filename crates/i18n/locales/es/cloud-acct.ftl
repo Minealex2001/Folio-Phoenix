@@ -9,6 +9,7 @@ cloud-acct-start-over = Empezar de nuevo
 cloud-acct-create-title = Crear cuenta
 cloud-acct-create-sub = Tu correo identifica la cuenta. No da acceso a tus notas.
 cloud-acct-signin-title = Entrar en Folio Cloud
+cloud-acct-signin-sub-email = Con tu correo.
 cloud-acct-signin-sub = Con tu passkey o con tu correo.
 cloud-acct-email = Correo
 cloud-acct-email-hint = tu@correo.com

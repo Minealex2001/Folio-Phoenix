@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::Dek;
 use folio_update::download::VerifiedFile;
@@ -482,6 +482,10 @@ impl FolioApp {
 
     /// From `tick` (every 120 ms): progress while something runs; now and then the automatic check.
     pub(crate) fn update_tick(&mut self, cx: &mut Context<Self>) {
+        // The page is always the server's last one.
+        if cfg!(target_arch = "wasm32") {
+            return;
+        }
         if self.upd.download.is_some() || self.upd.apply.is_some() {
             self.push_update_pane(cx);
             cx.notify();

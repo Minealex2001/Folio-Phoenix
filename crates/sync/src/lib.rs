@@ -33,17 +33,17 @@ pub mod bootstrap;
 pub mod dev;
 pub mod device;
 pub mod engine;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod find;
 pub mod link;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", path = "mailbox_web.rs")]
 pub mod mailbox;
 pub mod manage;
 pub mod passkey;
 #[cfg(not(target_arch = "wasm32"))]
 mod pinned;
 mod removals;
-mod rt;
+#[doc(hidden)] // the app's own tasks go with it
+pub mod rt;
 pub mod secrets;
 pub mod space;
 pub mod transport;
@@ -54,7 +54,6 @@ pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookS
 pub use link::{LinkGuest, LinkHost};
 pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
 pub use space::CloudBackup;
-#[cfg(not(target_arch = "wasm32"))]
 pub use passkey::page::Browser;
 pub use passkey::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};
 pub use transport::{HttpError, MemoryHub, MemoryTransport, Rejected, Transport, Unreachable, WsTransport, http_status};

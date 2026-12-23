@@ -95,6 +95,7 @@ async fn run(name: &str, password: &str, tick: &dyn Fn(u32)) -> Result<String> {
             // Killed from outside, in the middle of whatever it is doing.
             for i in 1.. {
                 s.update_block_text(&page, "b0", &format!("tick {i}"))?;
+                folio_store::web::saved().await?;
                 tick(i);
             }
         }
@@ -106,8 +107,27 @@ async fn run(name: &str, password: &str, tick: &dyn Fn(u32)) -> Result<String> {
             check(&s, &page)?;
             return Ok(got.trim_start_matches("tick ").to_owned());
         }
+        "plain" => {
+            // Two connections to one notebook without a password, as in the app: one writes, the other reads.
+            folio_store::fs::create_dir_all("p/a")?;
+            let mut w = Store::create("p/a/n.folio", StoreOptions::default())?;
+            let r = Store::open("p/a/n.folio", StoreOptions::default())?;
+            let page = w.create_page(None, "zanahoria")?.id;
+            ensure!(r.largest_page()?.is_some_and(|p| p.0 == page), "the other connection does not see the page");
+            drop((r, w));
+            folio_store::fs::rename("p/a", "p/b")?;
+            ensure!(!folio_store::fs::exists("p/a/n.folio".as_ref()) && Store::open("p/b/n.folio", StoreOptions::default())?.largest_page()?.is_some(), "the folder did not move whole");
+            folio_store::web::set_secret("k", Some(b"cebolla"));
+            lap("two connections and a folder renamed");
+        }
+        "plain again" => {
+            ensure!(Store::open("p/b/n.folio", StoreOptions::default())?.largest_page()?.is_some(), "the page is not there");
+            ensure!(folio_store::web::secret("k").as_deref() == Some(b"cebolla"), "the key is not there");
+            lap("read them again");
+        }
         _ => anyhow::bail!("no step called {name}"),
     }
+    folio_store::web::saved().await?;
     Ok(times.join(", "))
 }
 

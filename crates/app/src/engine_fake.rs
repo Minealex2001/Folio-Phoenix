@@ -14,7 +14,7 @@
 //! `FOLIO_FAKE_MEETING_AUDIO=1` hands back a synthetic recording (a hum where each line is said, exact
 //! silence between them) so playback, «Saltar silencios», trimming and export can be tried.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use crate::engine::{EngineError, EngineEvent, EngineStatus, MeetingEngine, ModelInfo, Recoverable, StartConfig, Step};
 use crate::meeting::{BookmarkType, Segment};
@@ -153,7 +153,7 @@ pub fn fake_voices(mut segs: Vec<Segment>, spec: Option<&str>) -> (Vec<Segment>,
         s.speaker = "Hablante 3".into();
     }
     // every meeting sounds a little different
-    let salt = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+    let salt = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let prints = people
         .iter()
         .enumerate()

@@ -19,7 +19,7 @@ use folio_i18n::tr;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_llm::{CancelToken, ToolCall};
 use folio_mcp::{ClientInfo, McpConfig, McpHost, McpServer, RequestEvent, StartError, ToolDescriptor, ToolResult};

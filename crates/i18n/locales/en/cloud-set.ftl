@@ -102,6 +102,7 @@ cloud-set-password-waits = The cloud gets the new password once there is a conne
 cloud-set-password-waits-unlock = The cloud needs your new password: unlock the notebook with it
 cloud-set-password-remove-waits = It still has a password in the cloud
 
+cloud-set-st-browser = Only in this browser
 cloud-set-st-synced = Synced
 cloud-set-st-working = Syncing…
 cloud-set-st-offline = Offline

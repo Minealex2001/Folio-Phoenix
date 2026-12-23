@@ -172,7 +172,7 @@ impl CanvasView {
         if nodes.is_empty() && strokes.is_empty() {
             return;
         }
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         for id in &nodes {
             self.born.insert(id.clone(), now);
         }
@@ -208,7 +208,7 @@ impl CanvasView {
         n.text = text.to_string();
         n.color = Some(NOTE_COLOR.into());
         let id = self.doc.add_node(n);
-        self.born.insert(id.clone(), std::time::Instant::now());
+        self.born.insert(id.clone(), web_time::Instant::now());
         self.select(vec![id], cx);
         self.changed(cx);
         self.flash(folio_i18n::tr_static!("views-canvas-flash-text-pasted"), cx);

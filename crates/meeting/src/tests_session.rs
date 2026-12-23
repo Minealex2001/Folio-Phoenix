@@ -4,7 +4,7 @@
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use crate::journal::{self, Rec};
 use crate::proto::{Command, Event, Lane, Line, ProblemKind, RecoverArgs, Source, StartArgs};

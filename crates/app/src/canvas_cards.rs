@@ -11,7 +11,7 @@
 
 use folio_i18n::tr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::canvas::{self as cv, Node, NodeType, md};
 use gpui::{AppContext, Context, Entity, Subscription, Window};

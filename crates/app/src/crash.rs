@@ -362,7 +362,7 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
     // What the notebook writer still has queued is written now, before the process goes away. Not from
     // the writer's own thread: it would wait for itself.
     if thread_name != "folio-writer" {
-        let ok = crate::writer::emergency_flush(std::time::Duration::from_secs(5));
+        let ok = crate::writer::emergency_flush(web_time::Duration::from_secs(5));
         diag::log_now(Level::Info, "crash: pending changes written", &[("ok", ok.into())]);
     }
     let Some(s) = state().get() else { return };
@@ -588,20 +588,20 @@ fn os_version() -> Option<String> {
 
 /// A debug build only: `FOLIO_DEBUG_ERROR=<ms>` makes a background thread panic that long after the window
 /// opened: an error Folio survives, offered while it runs (`tools/ci/smoke.sh`).
-pub fn debug_error_after() -> Option<std::time::Duration> {
+pub fn debug_error_after() -> Option<web_time::Duration> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    std::env::var("FOLIO_DEBUG_ERROR").ok()?.trim().parse::<u64>().ok().map(std::time::Duration::from_millis)
+    std::env::var("FOLIO_DEBUG_ERROR").ok()?.trim().parse::<u64>().ok().map(web_time::Duration::from_millis)
 }
 
 /// A debug build only: `FOLIO_DEBUG_PANIC=<ms>` makes the UI thread panic that long after the window
 /// opened, so the whole path (hook, report, writer, next start) is tested in CI (`tools/ci/smoke.sh`).
-pub fn debug_panic_after() -> Option<std::time::Duration> {
+pub fn debug_panic_after() -> Option<web_time::Duration> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    std::env::var("FOLIO_DEBUG_PANIC").ok()?.trim().parse::<u64>().ok().map(std::time::Duration::from_millis)
+    std::env::var("FOLIO_DEBUG_PANIC").ok()?.trim().parse::<u64>().ok().map(web_time::Duration::from_millis)
 }
 
 #[cfg(test)]
@@ -661,7 +661,7 @@ mod tests {
         let d = tempfile::TempDir::new().unwrap();
         let a = write_live(d.path(), Kind::Error, "guardar|disco lleno", "uno").unwrap();
         assert!(write_live(d.path(), Kind::Error, "guardar|disco lleno", "otra vez").is_none(), "the same error twice");
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        std::thread::sleep(web_time::Duration::from_millis(2));
         let b = write_live(d.path(), Kind::Panic, "otro|x.rs:1:1", "dos").unwrap();
         let taken = take_live();
         let mine: Vec<_> = taken.iter().filter(|r| r.path == a || r.path == b).collect();

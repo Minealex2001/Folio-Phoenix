@@ -364,7 +364,7 @@ mod tests {
     fn search_is_fast_on_a_big_notebook() {
         let entries = (0..50_000).map(|i| Entry::new(format!("id{i}"), format!("Página número {i} de prueba"), None)).collect();
         let d = Directory::new(entries);
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         let h = d.search("numero 4999", 40);
         assert!(!h.is_empty());
         assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());

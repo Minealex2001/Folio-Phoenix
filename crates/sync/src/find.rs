@@ -3,11 +3,15 @@
 //! asked who it is with nothing of ours in the request, and its fingerprint is shown for the person to compare with
 //! the one in its panel. From then on it is that fingerprint or nothing (`pinned.rs`).
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::IpAddr;
+#[cfg(not(target_arch = "wasm32"))]
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 use anyhow::{Result, bail};
 use folio_cloud_proto::pin::parse_fingerprint;
+#[cfg(not(target_arch = "wasm32"))]
 use folio_cloud_proto::wire::{self, Status};
 
 use crate::account::AccountError;
@@ -16,8 +20,10 @@ use crate::manage::{ServerInfo, probe_server};
 /// Where Folio answers, and where its panel is: whoever copies the panel's address from the browser means the first.
 const PORT: u16 = 23650;
 const PANEL: u16 = 23651;
+#[cfg(not(target_arch = "wasm32"))]
 /// A machine of the same house answers in much less, also over Wi-Fi.
 const KNOCK: Duration = Duration::from_millis(700);
+#[cfg(not(target_arch = "wasm32"))]
 const AT_ONCE: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +131,21 @@ pub async fn look(text: &str) -> Result<Found> {
     Ok(f)
 }
 
+/// The browser is the one that vouches here: with a certificate it does not know it says nothing, neither to us.
+#[cfg(target_arch = "wasm32")]
+async fn peek(at: &str) -> Result<Found> {
+    let base = if ["localhost:", "127.0.0.1:"].iter().any(|h| at.starts_with(h)) { format!("http://{at}") } else { format!("https://{at}") };
+    let info = probe_server(&base).await?;
+    Ok(Found { address: shown(&base).to_string(), base, confirm: None, name: None, info })
+}
+
+/// A page cannot look around in the network.
+#[cfg(target_arch = "wasm32")]
+pub async fn search() -> Vec<Found> {
+    Vec::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 /// Ask `host:port` who it is, whoever it is.
 async fn peek(at: &str) -> Result<Found> {
     let (at2, got) = (at.to_string(), crate::transport::peek(at).await?);
@@ -152,6 +173,7 @@ async fn peek(at: &str) -> Result<Found> {
     Ok(Found { address: shown(&base).to_string(), base, confirm: Some(print), name: s.name, info: ServerInfo { version: s.version, passkeys: s.passkeys } })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The addresses this computer has in networks of a house. Nothing is sent: it is only asked which way a packet
 /// would leave.
 fn ours() -> Vec<Ipv4Addr> {
@@ -167,6 +189,7 @@ fn ours() -> Vec<Ipv4Addr> {
     v
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The servers of the house: whoever answers as Folio in its port, among the 254 neighbours of this computer.
 pub async fn search() -> Vec<Found> {
     let all = ours().into_iter().flat_map(|me| {
@@ -176,6 +199,7 @@ pub async fn search() -> Vec<Found> {
     search_in(all.collect(), PORT).await
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn search_in(mut all: Vec<Ipv4Addr>, port: u16) -> Vec<Found> {
     all.sort();
     all.dedup();

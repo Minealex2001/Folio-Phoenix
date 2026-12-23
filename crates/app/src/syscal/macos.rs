@@ -39,7 +39,7 @@
 //! Privacy: nothing read here is logged or put in an error.
 
 use std::sync::mpsc;
-use std::time::Duration;
+use web_time::Duration;
 
 use block2::RcBlock;
 use folio_core::calendar::date::days_from_civil;

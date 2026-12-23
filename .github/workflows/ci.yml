@@ -356,7 +356,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.linux == 'true' && needs.scope.outputs.all == 'true' && needs.scope.outputs.cloud == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75 # Folio in the browser goes inside
     steps:
       - uses: actions/checkout@v7
       - run: docker build -f deploy/docker/Dockerfile -t folio-cloud .
@@ -389,6 +389,8 @@ jobs:
         env:
           WASM_BINDGEN: ${{ runner.temp }}/wb/bin/wasm-bindgen
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
+      - name: Folio itself for the browser
+        run: cargo check --locked --target wasm32-unknown-unknown -p folio-app
 
   worker-macos:
     needs: scope

@@ -6,7 +6,7 @@
 //! writer. The log gets counts and ids only, never a name.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_meeting::player::Player;
 use folio_store::{Voice, VoicesUndo};
@@ -117,7 +117,7 @@ pub fn stats_label(v: &Voice) -> String {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 impl VoicePane {

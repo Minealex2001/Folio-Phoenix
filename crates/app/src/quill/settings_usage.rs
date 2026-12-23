@@ -11,7 +11,7 @@
 //! The meter's card (`context.rs`) adds its own line with the conversation's tokens.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_i18n::tr;
 use folio_llm::ProviderKind;

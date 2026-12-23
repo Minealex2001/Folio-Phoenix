@@ -316,7 +316,7 @@ impl DatabaseView {
     fn add_file(&mut self, row: &str, prop: &str, entry: String, cx: &mut Context<Self>) {
         // A file of this computer is stored in the notebook; anything else (a web address) is kept as typed.
         let path = std::path::PathBuf::from(entry.strip_prefix("file://").unwrap_or(&entry));
-        if path.is_absolute() && path.is_file() {
+        if path.is_absolute() && folio_store::fs::is_file(&path) {
             self.attach_paths(row, prop, vec![path], cx);
             return;
         }

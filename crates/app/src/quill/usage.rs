@@ -162,7 +162,7 @@ pub fn init(dir: &Path) {
 type Days = BTreeMap<String, BTreeMap<i64, Tally>>;
 
 fn read(dir: &Path) -> (Days, BTreeMap<String, i64>) {
-    let Ok(bytes) = std::fs::read(dir.join(FILE)) else { return Default::default() };
+    let Ok(bytes) = folio_store::fs::read(dir.join(FILE)) else { return Default::default() };
     let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
         crate::diag::warn("quill: usage file unreadable", &[("bytes", bytes.len().into())]);
         return Default::default();
@@ -187,7 +187,7 @@ fn write(s: &Store) {
         s.days.iter().map(|(c, days)| (c.clone(), Value::Object(days.iter().map(|(d, t)| (d.to_string(), t.to_json())).collect()))).collect();
     let v = json!({ "version": 1, "connections": conns, "warned": s.warned });
     let tmp = dir.join(format!("{FILE}.tmp"));
-    let res = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&tmp, serde_json::to_vec(&v).unwrap_or_default())).and_then(|_| std::fs::rename(&tmp, dir.join(FILE)));
+    let res = folio_store::fs::create_dir_all(dir).and_then(|_| folio_store::fs::write(&tmp, serde_json::to_vec(&v).unwrap_or_default())).and_then(|_| folio_store::fs::rename(&tmp, dir.join(FILE)));
     if let Err(e) = res {
         crate::diag::warn("quill: usage file not written", &[("why", crate::diag::err(&e))]);
     }
@@ -406,7 +406,7 @@ mod tests {
     #[test]
     fn days_are_kept_per_connection_and_month() {
         let dir = std::env::temp_dir().join(format!("folio-usage-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = folio_store::fs::remove_dir_all(&dir);
         init(&dir);
         let d = 20_437; // 2025-12-15
         assert_eq!(month_start(d), 20_423);
@@ -425,7 +425,7 @@ mod tests {
         assert_eq!(limit_passed("c", 200), None);
         assert_eq!(limit_passed("c", 100), Some(150));
         assert_eq!(limit_passed("c", 100), None, "once a month");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = folio_store::fs::remove_dir_all(&dir);
     }
 }
 

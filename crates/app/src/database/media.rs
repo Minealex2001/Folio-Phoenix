@@ -7,7 +7,7 @@
 use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::database::{PropType, Property, Row, value};
 use gpui::{AppContext, Context};
@@ -221,7 +221,7 @@ impl DatabaseView {
             self.attach_paths(&row, &prop, paths, cx);
             return;
         }
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("editor-db-ui-add").into()) });
+        let rx = crate::picker::paths(cx, gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("editor-db-ui-add").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(paths) = rx.await.ok().and_then(|r| r.ok()).flatten() else { return };
             this.update(cx, |v, cx| v.attach_paths(&row, &prop, paths, cx)).ok();
@@ -231,7 +231,7 @@ impl DatabaseView {
 
     /// Store `paths` as attachments of the notebook and add them to the cell (one change).
     pub(super) fn attach_paths(&mut self, row: &str, prop: &str, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| folio_store::fs::is_file(&p)).collect();
         if paths.is_empty() {
             return;
         }

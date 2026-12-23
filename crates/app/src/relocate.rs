@@ -178,7 +178,7 @@ pub fn declined(settings_value: Option<&str>) -> bool {
 fn simulate(c: &Candidate, progress: &(dyn Fn(f32) + Sync)) -> Result<Relaunch> {
     for i in 0..=20 {
         progress(i as f32 / 20.0);
-        std::thread::sleep(std::time::Duration::from_millis(90));
+        std::thread::sleep(web_time::Duration::from_millis(90));
     }
     Ok(Relaunch { target: c.dest.clone(), spawned: false })
 }

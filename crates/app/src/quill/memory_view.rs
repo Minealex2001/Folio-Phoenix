@@ -10,7 +10,7 @@
 use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_llm::{CancelToken, Embedder, ProviderKind};
 use folio_quill::Source;

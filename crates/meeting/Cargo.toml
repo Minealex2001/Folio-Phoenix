@@ -10,6 +10,8 @@ description = "Meetings engine without Whisper: worker protocol, capture, sessio
 # workspace) uses this crate by path too.
 
 [dependencies]
+# The clock: std's on a computer, the browser's on the web.
+web-time.workspace = true
 folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
@@ -20,7 +22,6 @@ cpal = "0.18"
 # Model checksums. MIT OR Apache-2.0.
 sha2 = "0.11"
 # Model download (rustls, no system TLS). MIT OR Apache-2.0. Already used by folio-app.
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 # Speaker diarization spike and bench (docs/INVESTIGACION_DIARIZACION.md): `--features diar-spike
 # --example diar|diarbench`. Off by default: the normal build neither downloads nor links sherpa-onnx.
@@ -78,3 +79,10 @@ tempfile = "3"
 [[example]]
 name = "diareval"
 required-features = ["diar-eval"]
+
+# In a browser there is no TLS of one's own nor these system pieces: what needs them says that it cannot.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ureq = { version = "3", default-features = false, features = [] }

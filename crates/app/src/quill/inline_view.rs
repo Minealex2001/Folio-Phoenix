@@ -123,7 +123,7 @@ pub fn start(req: Request, cx: &mut App) -> Result<Started, Blocked> {
     let (tx, rx) = unbounded::<Msg>();
     let job = cancel.clone();
     let db = nb.db.clone();
-    std::thread::Builder::new()
+    crate::threads::Builder::new()
         .name("folio-quill-inline".into())
         .spawn(move || super::inline::run(db, setup, engine, req, job, tx))
         .ok();

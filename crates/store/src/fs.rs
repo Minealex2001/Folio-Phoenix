@@ -36,9 +36,7 @@ pub(crate) fn database_head(db: &Path) -> Option<Vec<u8>> {
     Some(head)
 }
 
-/// On the web every notebook is encrypted and SQLite holds its file: these bytes only say that it is
-/// there and is not a plain database.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn database_head(db: &Path) -> Option<Vec<u8>> {
-    is_file(db).then(|| vec![0; 16])
+    web::base_head(db)
 }

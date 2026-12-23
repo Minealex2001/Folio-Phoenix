@@ -6,6 +6,8 @@ publish = false
 description = "Folio's updater without UI: signed release index, channel rules, verified download, applying."
 
 [dependencies]
+# The clock: std's on a computer, the browser's on the web.
+web-time.workspace = true
 folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
@@ -23,7 +25,6 @@ sha2 = "0.11"
 # Version order with pre-releases (0.2.0-beta.1 < 0.2.0; already in the tree). MIT OR Apache-2.0.
 semver = "1"
 # HTTPS client with rustls (the same ureq folio-app uses); redirects are followed by hand.
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 # Random bytes for new key pairs (the same getrandom folio-store uses).
 getrandom = "0.4"
 zeroize = "1"
@@ -35,3 +36,10 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+
+# In a browser there is no TLS of one's own nor these system pieces: what needs them says that it cannot.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ureq = { version = "3", default-features = false, features = [] }

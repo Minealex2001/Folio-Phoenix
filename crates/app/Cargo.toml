@@ -9,6 +9,8 @@ name = "folio"
 path = "src/main.rs"
 
 [dependencies]
+# The clock: std's on a computer, the browser's on the web.
+web-time.workspace = true
 folio-i18n.workspace = true
 folio-core.workspace = true
 # The log (re-exported as `crate::diag`).
@@ -35,7 +37,6 @@ folio-web = { path = "../web" }
 folio-sync = { path = "../sync" }
 folio-cloud-proto = { path = "../cloud-proto" }
 # The runtime folio-sync runs on (src/cloud/ makes one, only with an account). Already in the tree. MIT.
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -50,11 +51,9 @@ folio-formula = { path = "../formula" }
 # Frames of the drawings handed to GPUI as bitmaps (the image crate GPUI already uses), and Quill's pictures
 # (decoded, made smaller and encoded before they are sent: quill/attachments.rs). MIT OR Apache-2.0.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
-gpui_platform = "0.3.0"
 # The native handle of the floating meeting window, to ask Windows for rounded corners (already used by gpui).
 raw-window-handle = "0.6"
 # Remote pictures: a small blocking HTTP client (run on the background executor). rustls, so no system TLS dependency.
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 # Tray commands from the tray window's procedure to the app (already in the tree through gpui).
 futures = "0.3"
 # The Documents folder on Windows, macOS and Linux (default place for backups). MIT/Apache-2.0.
@@ -149,7 +148,7 @@ libc = "0.2"
 
 # The tray on macOS (menu-bar status item) and Linux (StatusNotifierItem over D-Bus: the `ksni` backend,
 # no GTK). MIT OR Apache-2.0.
-[target.'cfg(not(windows))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 # Desktop notifications: Notification Center on macOS, org.freedesktop.Notifications on Linux. MIT OR Apache-2.0.
 notify-rust = "4"
@@ -165,3 +164,20 @@ proptest = "1"
 [build-dependencies]
 embed-resource = "3"
 folio-icons = { path = "../../tools/folio-icons" }
+
+# In a browser there is no TLS of one's own nor these system pieces: what needs them says that it cannot.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+gpui_platform = "0.3.0"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# One thread: several need a Rust that is not the stable one.
+gpui_platform = { version = "0.3.0", default-features = false }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Location", "Navigator", "Document", "Element", "HtmlElement", "Storage"] }
+ureq = { version = "3", default-features = false, features = [] }
+tokio = { version = "1", features = ["rt", "sync"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }

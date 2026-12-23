@@ -379,7 +379,7 @@ impl Settings {
 
     /// Read the file (defaults if it is missing or damaged).
     pub fn load(dir: &Path) -> Self {
-        std::fs::read(Self::path(dir))
+        folio_store::fs::read(Self::path(dir))
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .map(|v| Self::from_json(&v))
@@ -388,11 +388,11 @@ impl Settings {
 
     /// Write the file (temporary file + rename, so a crash never leaves half of it).
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
+        folio_store::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!("{FILE_NAME}.tmp"));
         // the notebook's own fields go to the notebook (notebook_prefs.rs)
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&crate::notebook_prefs::for_file(self).to_json())?)?;
-        std::fs::rename(&tmp, Self::path(dir))
+        folio_store::fs::write(&tmp, serde_json::to_vec_pretty(&crate::notebook_prefs::for_file(self).to_json())?)?;
+        folio_store::fs::rename(&tmp, Self::path(dir))
     }
 
     /// The look to use given what the system currently shows.
@@ -481,9 +481,9 @@ mod tests {
         s.save(d.path()).unwrap();
         assert_eq!(Settings::load(d.path()), s);
         assert!(!d.path().join("settings.json.tmp").exists());
-        std::fs::write(Settings::path(d.path()), b"{ not json").unwrap();
+        folio_store::fs::write(Settings::path(d.path()), b"{ not json").unwrap();
         assert_eq!(Settings::load(d.path()), Settings::default());
-        std::fs::write(Settings::path(d.path()), br#"{"appearance":"dark","accent":"nope","extra":1}"#).unwrap();
+        folio_store::fs::write(Settings::path(d.path()), br#"{"appearance":"dark","accent":"nope","extra":1}"#).unwrap();
         let l = Settings::load(d.path());
         assert_eq!(l.appearance, AppearancePref::Dark);
         assert_eq!(l.accent, Accent::Green);
@@ -498,7 +498,7 @@ mod tests {
         let s = Settings { remote_images: true, reduce_motion: true, lock_on_minimize: true, auto_lock_minutes: None, ..def.clone() };
         s.save(d.path()).unwrap();
         assert_eq!(Settings::load(d.path()), s);
-        let raw: Value = serde_json::from_slice(&std::fs::read(Settings::path(d.path())).unwrap()).unwrap();
+        let raw: Value = serde_json::from_slice(&folio_store::fs::read(Settings::path(d.path())).unwrap()).unwrap();
         assert_eq!(raw["remoteImages"], true);
         assert_eq!(raw["reduceMotion"], true);
         // out-of-range minutes are clamped, junk keeps the default
@@ -577,12 +577,12 @@ mod tests {
 
         // An installation from before (settings.json without the field): Spanish, on any system.
         let old = TempDir::new().unwrap();
-        std::fs::write(Settings::path(old.path()), br#"{"appearance":"dark"}"#).unwrap();
+        folio_store::fs::write(Settings::path(old.path()), br#"{"appearance":"dark"}"#).unwrap();
         assert_eq!(names_language_at_start(old.path(), Lang::En), Lang::Es);
         assert_eq!(Settings::load(old.path()).names_language.as_deref(), Some("es"));
         // Only a log folder (settings never saved): also from before.
         let logs_only = TempDir::new().unwrap();
-        std::fs::create_dir_all(logs_only.path().join(crate::crash::LOGS_DIR)).unwrap();
+        folio_store::fs::create_dir_all(logs_only.path().join(crate::crash::LOGS_DIR)).unwrap();
         assert_eq!(names_language_at_start(logs_only.path(), Lang::En), Lang::Es);
     }
 

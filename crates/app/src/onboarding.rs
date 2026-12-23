@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::Appearance;
 use folio_ui::motion::{Edge, Presence, fade_in, leave, replay_id};
@@ -171,7 +171,9 @@ fn path(mode: Mode, encrypted: bool, imported: bool, account: bool) -> Vec<Step>
         (Mode::FirstRun, false, false) => &[Name, Protection, Look, Device, Cloud, Meet, Quill],
         (Mode::Replay, ..) => &[Look, Device, Cloud, Meet, Quill],
     };
-    all.iter().copied().filter(|s| !account || *s != Cloud).collect()
+    // In a browser there is no tray, no backups folder and, for now, no recording and no Quill.
+    let web = cfg!(target_arch = "wasm32");
+    all.iter().copied().filter(|s| (!account || *s != Cloud) && !(web && matches!(s, Device | Meet | Quill))).collect()
 }
 
 /// (2, 4) for the second of four steps of a path (None on «Lista» and off it).

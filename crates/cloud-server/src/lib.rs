@@ -46,6 +46,7 @@ mod passkey;
 pub mod plans;
 pub mod proxy;
 pub mod setup_key;
+mod site;
 mod space;
 mod versions;
 mod ws;
@@ -127,6 +128,11 @@ pub struct Config {
     pub folio: bool,
     /// Where its certificate is asked for (`None`: Let's Encrypt).
     pub acme_directory: Option<String>,
+    /// Folio in the browser, served at this server's own address (`tools/web/build.sh`).
+    pub web_dir: Option<PathBuf>,
+    /// Cloudflare's program for its tunnels (`None`: it is looked for), and where Cloudflare is asked.
+    pub cloudflared: Option<PathBuf>,
+    pub cloudflare: home::CloudflareAt,
 }
 
 impl Config {
@@ -166,6 +172,9 @@ impl Config {
             home: false,
             folio: false,
             acme_directory: None,
+            web_dir: None,
+            cloudflared: None,
+            cloudflare: Default::default(),
         }
     }
 
@@ -253,7 +262,7 @@ impl App {
                 }
                 let tag = home::key_tag(&setup);
                 db.set_setting("home_key", &tag)?;
-                Ok(Arc::new(home::Home::new(s, certs, codes, tag)))
+                Ok(Arc::new(home::Home::new(s, certs, codes, tag, home::cloudflare::Kept::read(&db)?)))
             })
             .transpose()?;
         Ok(Arc::new(App {
@@ -663,8 +672,14 @@ pub async fn serve(kept: &mut Config) -> Result<End> {
     let own = app.home.clone();
     if own.is_some() {
         tokio::spawn(home::renew(app.clone()));
+        tokio::spawn(home::cloudflare::watch(app.clone()));
     }
-    let router = http::router(app).layer(axum::middleware::from_fn_with_state(trusted, proxy::caller));
+    let tunnel = home::cloudflare::tunnel(&app);
+    let mut router = http::router(app).layer(axum::middleware::from_fn(site::website));
+    if let Some(dir) = &kept.web_dir {
+        router = router.layer(axum::middleware::from_fn_with_state(Arc::new(site::Site::read(dir)?), site::page));
+    }
+    let router = router.layer(axum::middleware::from_fn_with_state(trusted, proxy::caller));
     if let Some(h) = own {
         let certs = (h.settings().way != home::settings::Way::Proxy).then(|| h.certs.clone());
         // The caller as the rest expects it.
@@ -674,11 +689,15 @@ pub async fn serve(kept: &mut Config) -> Result<End> {
             }
             r
         }));
-        let s = axum::serve(home::tls::Ready::new(listener, certs, panel_port)?, router.into_make_service_with_connect_info::<home::tls::Peer>()).with_graceful_shutdown(asked_to_stop());
-        return tokio::select! {
-            r = std::future::IntoFuture::into_future(s) => { r?; folio_log::info("cloud: stopped", &[]); Ok(End::Asked) }
+        let s = axum::serve(home::tls::Ready::new(listener, certs, panel_port.filter(|_| kept.web_dir.is_none()))?, router.into_make_service_with_connect_info::<home::tls::Peer>()).with_graceful_shutdown(asked_to_stop());
+        let end = tokio::select! {
+            r = std::future::IntoFuture::into_future(s) => { folio_log::info("cloud: stopped", &[]); r.map(|()| End::Asked) }
             () = h.again.notified() => { folio_log::info("home: starting again with other settings", &[]); Ok(End::Again) }
         };
+        if let Some(t) = tunnel {
+            t.stop().await;
+        }
+        return Ok(end?);
     }
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(asked_to_stop())

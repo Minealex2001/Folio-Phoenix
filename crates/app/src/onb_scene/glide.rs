@@ -2,7 +2,7 @@
 //! moves many things at once (Quill, the card, the notebook) and asks them all in each frame, so they are
 //! plain values here and not an animation per element.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::motion::cubic_bezier;
 

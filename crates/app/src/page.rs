@@ -10,7 +10,7 @@ use folio_i18n::tr;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 #[cfg(test)]
 use folio_core::Block;

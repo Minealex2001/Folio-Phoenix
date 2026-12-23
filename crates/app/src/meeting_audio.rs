@@ -49,7 +49,7 @@ pub fn export(mut src: impl Read + Seek, dest: &Path) -> io::Result<u64> {
     src.seek(SeekFrom::Start(0))?;
     let tmp = dest.with_extension("wav.part");
     let r = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = folio_store::fs::File::create(&tmp)?;
         let n = io::copy(&mut src, &mut f)?;
         f.flush()?;
         f.sync_all()?;
@@ -57,11 +57,11 @@ pub fn export(mut src: impl Read + Seek, dest: &Path) -> io::Result<u64> {
     })();
     match r {
         Ok(n) => {
-            std::fs::rename(&tmp, dest)?;
+            folio_store::fs::rename(&tmp, dest)?;
             Ok(n)
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = folio_store::fs::remove_file(&tmp);
             Err(e)
         }
     }
@@ -102,7 +102,7 @@ mod tests {
         let dest = dir.path().join("x.wav");
         let data = ramp();
         export(io::Cursor::new(data.clone()), &dest).unwrap();
-        assert_eq!(std::fs::read(&dest).unwrap(), data);
+        assert_eq!(folio_store::fs::read(&dest).unwrap(), data);
         assert!(!dir.path().join("x.wav.part").exists());
         assert_eq!(file_name("Revisión: Q4 / ventas"), "Revisión Q4 ventas.wav");
         assert_eq!(file_name("  "), "Reunión.wav");

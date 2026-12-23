@@ -4,7 +4,7 @@
 //! Tema…) as groups under a heading. The menu never takes the focus: an editor keeps its selection, so
 //! Edición › Copiar copies it. Its keys come from the interceptor of `app_menu::install`.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::overlays::{Menu, MenuEntry, MenuItem, MenuLabel, MenuSeparator, floating_presence_passive};
 use folio_ui::primitives::IconButton;

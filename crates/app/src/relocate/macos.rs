@@ -190,7 +190,7 @@ fn ditto(src: &Path, dst: &Path, progress: &(dyn Fn(f32) + Sync)) -> Result<()> 
             }
             Ok(None) => {
                 progress((dir_size(dst) as f32 / total as f32).clamp(0.0, 0.98));
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                std::thread::sleep(web_time::Duration::from_millis(100));
             }
             Err(e) => return Err(format!("ditto: {e}")),
         }
@@ -253,7 +253,7 @@ pub fn after_arrival(a: &super::Arrival) {
                     crate::diag::info("relocate: the disk image was ejected", &[("attempt", attempt.into())]);
                     return;
                 }
-                std::thread::sleep(std::time::Duration::from_secs(2));
+                std::thread::sleep(web_time::Duration::from_secs(2));
             }
             crate::diag::warn("relocate: could not eject the disk image, it stays mounted", &[]);
         })

@@ -2,7 +2,7 @@
 //! notebook, auto-lock and lock-on-minimise, and showing the settings, dialogs and create flow.
 //! The views themselves live in `lock.rs`, `settings_view.rs`, `sec_dialogs.rs` and `onboarding.rs`.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, IntoElement, Subscription, Window};

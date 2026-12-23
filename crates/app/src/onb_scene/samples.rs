@@ -1,6 +1,6 @@
 //! What a meeting and a conversation with Quill look like with what is being chosen. Sample text only.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use folio_ui::motion::{fade_in, replay_id};
 use folio_ui::prelude::*;

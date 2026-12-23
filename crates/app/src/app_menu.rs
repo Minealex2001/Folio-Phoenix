@@ -12,7 +12,7 @@
 //! of [`install`] shows the main window and does the same ([`perform`]). The shortcuts are never written
 //! here: macOS reads them from the keymap, and the «≡» menu shows the keymap's too ([`shortcut_of`]).
 
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui::{
     Action, App, Context, Div, InteractiveElement, KeyBinding, Keymap, Keystroke, OsAction,
@@ -531,7 +531,7 @@ impl FolioApp {
         self.app_menu.sub = None;
         self.app_menu.hi = None;
         if self.app_menu.presence.is_open() {
-            self.app_menu.presence.set(false, std::time::Duration::ZERO, cx);
+            self.app_menu.presence.set(false, web_time::Duration::ZERO, cx);
         }
         self.app_menu.presence.set(true, t.motion_base, cx);
         crate::diag::debug("menu: opened", &[]);
@@ -689,7 +689,7 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         match crate::crash::data_dir() {
             Some(data) => {
                 let logs = crate::crash::logs_dir(&data);
-                let _ = std::fs::create_dir_all(&logs);
+                let _ = folio_store::fs::create_dir_all(&logs);
                 crate::kinds::open_path(cx, &logs);
             }
             None => app.toast_info(folio_i18n::tr!("shell-menu-no-data-folder"), cx),

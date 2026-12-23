@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_llm::engine::{Engine, Slot};
 use folio_llm::{CancelToken, ChatProvider, Embedder, ErrorKind, LlmError};
@@ -129,7 +129,7 @@ impl EngineHandle {
             let first = !super::engine_impl::warmed(model);
             step(&if first { folio_i18n::tr!("quillui-misc-step-first") } else if reload { folio_i18n::tr!("quillui-misc-step-reload") } else { folio_i18n::tr!("quillui-misc-step-load") });
             self.lock().status = EngineStatus::Loading { model: model.to_string(), first };
-            let t0 = std::time::Instant::now();
+            let t0 = web_time::Instant::now();
             match chat.warm_up(cancel) {
                 Ok(_) => {
                     super::engine_impl::mark_warmed(model);
@@ -167,7 +167,7 @@ impl EngineHandle {
         }
         let h = self.clone();
         let model = model.to_string();
-        std::thread::Builder::new()
+        crate::threads::Builder::new()
             .name("folio-quill-ctx".into())
             .spawn(move || {
                 let _ = h.chat_provider(&model, ctx, &CancelToken::new(), &mut |_| {});
@@ -233,12 +233,12 @@ impl EngineGlue {
     pub fn unload(&self) {
         let h = self.handle.clone();
         // Telling the worker waits for it: off the UI thread.
-        std::thread::spawn(move || h.unload());
+        crate::threads::spawn(move || h.unload());
     }
 
     pub fn touch(&self) {
         let h = self.handle.clone();
-        std::thread::spawn(move || h.touch());
+        crate::threads::spawn(move || h.touch());
     }
 
     /// A meeting started (`true`) or stopped recording: let go of the GPU while it records.
@@ -246,7 +246,7 @@ impl EngineGlue {
         let h = self.handle.clone();
         h.lock().held = recording;
         if recording {
-            std::thread::spawn(move || {
+            crate::threads::spawn(move || {
                 let had = h.lock().engine.as_ref().is_some_and(|e| e.endpoint(Slot::Chat).is_some() || e.endpoint(Slot::Embed).is_some());
                 h.unload();
                 if had {
@@ -272,7 +272,7 @@ impl EngineGlue {
         }
         let h = self.handle.clone();
         let ctx = engine_ctx(prefs, &model);
-        std::thread::Builder::new()
+        crate::threads::Builder::new()
             .name("folio-quill-warm".into())
             .spawn(move || {
                 let _ = h.chat_provider(&model, ctx, &CancelToken::new(), &mut |_| {});

@@ -2,7 +2,7 @@
 //! that has an account, or has none yet) without starting again.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::Result;
 use folio_cloud_proto::recovery::RecoveryKey;
@@ -32,7 +32,7 @@ use crate::recovery_ui;
 
 /// Another code can be asked for after this long.
 const RESEND: Duration = Duration::from_secs(30);
-const STEPS: i64 = 5;
+const STEPS: i64 = if parts::PASSKEYS { 5 } else { 4 };
 
 pub enum AccountEvent {
     /// Sync the open notebook.
@@ -518,7 +518,7 @@ impl AccountDialog {
                 this.fresh = None;
                 this.cloud.update(cx, |c, cx| c.signed_in(a, cx));
                 this.page = false;
-                this.go(Step::Passkey, true, cx);
+                this.go(if parts::PASSKEYS { Step::Passkey } else { Step::Created }, true, cx);
             }
             // It was made (from another computer, or the answer was lost): it opens with its password.
             Err(e) if e.downcast_ref() == Some(&AccountError::AccountExists) => {
@@ -812,7 +812,7 @@ impl AccountDialog {
         let s = |t: String| Some(SharedString::from(t));
         match self.step {
             Step::Email if self.flow == AccountFlow::Create => (IconName::Cloud, false, tr!("cloud-acct-create-title"), s(tr!("cloud-acct-create-sub"))),
-            Step::Email => (IconName::LogIn, false, tr!("cloud-acct-signin-title"), s(tr!("cloud-acct-signin-sub"))),
+            Step::Email => (IconName::LogIn, false, tr!("cloud-acct-signin-title"), s(if parts::PASSKEYS { tr!("cloud-acct-signin-sub") } else { tr!("cloud-acct-signin-sub-email") })),
             Step::Code => (IconName::Mail, false, tr!("cloud-acct-code-title"), s(tr!("cloud-acct-code-sub", email = self.address.as_str()))),
             Step::Password => (IconName::Lock, false, tr!("cloud-acct-pw-title"), self.why.clone().or_else(|| s(tr!("cloud-acct-pw-sub")))),
             Step::Key => (IconName::KeyRound, false, tr!("cloud-acct-key-title"), s(tr!("cloud-acct-key-sub"))),
@@ -887,7 +887,7 @@ impl AccountDialog {
                 dlg = dlg.child(parts::label(tr!("cloud-acct-email"), cx)).child(self.email.clone()).children(error);
                 if creating {
                     dlg = dlg.action(parts::step_note(1, STEPS, cx));
-                } else {
+                } else if parts::PASSKEYS {
                     dlg = dlg
                         .action(
                             Button::new("acct-passkey", tr!("cloud-acct-use-passkey"))

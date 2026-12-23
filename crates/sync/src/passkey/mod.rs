@@ -13,7 +13,7 @@
 //! The PRF output never leaves this process in clear: it is taken out of the credential before that goes
 //! to the server.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", path = "page_web.rs")]
 pub mod page;
 #[cfg(windows)]
 mod windows;

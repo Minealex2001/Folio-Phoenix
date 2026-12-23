@@ -453,9 +453,9 @@ mod tests {
             base_url: String::new(),
             model: "fake".into(),
             api_key: None,
-            timeout: std::time::Duration::from_secs(5),
+            timeout: web_time::Duration::from_secs(5),
         })
-        .with_delay(std::time::Duration::ZERO);
+        .with_delay(web_time::Duration::ZERO);
         let turn = |q: &str| Turn { question: q.into(), answer: "Vale [1].".into() };
         let cancel = CancelToken::new();
         let first = summarize(&fake, None, &[turn("¿Qué riesgos tiene el plan?"), turn("¿Y el presupuesto?")], None, &cancel).unwrap();

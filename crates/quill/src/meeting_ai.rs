@@ -430,7 +430,7 @@ fn ask(provider: &dyn ChatProvider, system: &str, user: String, cancel: &CancelT
     let user_chars = user.chars().count();
     let req = ChatRequest { messages: vec![Message::system(system), Message::user(user)], max_tokens: 2048, temperature: 0.2, ..Default::default() };
     let mut raw = String::new();
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     let done = provider.chat(&req, cancel, &mut |e| {
         if let ChatEvent::Token(t) = e {
             raw.push_str(&t);
@@ -529,7 +529,7 @@ pub fn summarize(
     let body_len: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
     let fits = head.chars().count() + body_len + PROMPT_RESERVE <= context_chars;
 
-    let t_all = std::time::Instant::now();
+    let t_all = web_time::Instant::now();
     folio_log::info(
         "quill: meeting: summarizing",
         &[("provider", provider.kind().id().into()), ("model", folio_log::text(provider.model())), ("lines", input.lines.len().into()), ("transcript_chars", body_len.into()), ("context_chars", context_chars.into()), ("fits_one_request", fits.into()), ("attendees", input.attendees.len().into()), ("bookmarks", input.bookmarks.len().into())],

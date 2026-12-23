@@ -28,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::anyhow;
 use folio_llm::{CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, Egress, ErrorKind, LlmError, ProviderKind, Role};
@@ -554,7 +554,7 @@ impl QuillHub {
             let (tx, mut rx) = unbounded::<LearnMsg>();
             let engine = self.engine.handle();
             let (s2, db, writer) = (shared.clone(), nb.db.clone(), nb.writer.clone());
-            std::thread::Builder::new().name("folio-quill-learn".into()).spawn(move || learn_loop(db, writer, engine, s2, tx)).ok();
+            crate::threads::Builder::new().name("folio-quill-learn".into()).spawn(move || learn_loop(db, writer, engine, s2, tx)).ok();
             let task = cx.spawn(async move |this, cx| {
                 while let Some(msg) = rx.next().await {
                     if this.update(cx, |this, cx| this.on_learn_msg(msg, cx)).is_err() {
@@ -718,7 +718,7 @@ impl QuillHub {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: Arc<Shared>, tx: UnboundedSender<LearnMsg>) {
@@ -767,7 +767,7 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
         if open_reader(&db).and_then(|s| memory::unclassified(&s)).is_ok_and(|v| !v.is_empty()) {
             let cancel = CancelToken::new();
             shared.lock().cancel = Some(cancel.clone());
-            let t_class = std::time::Instant::now();
+            let t_class = web_time::Instant::now();
             match make_provider(&cfg.setup, &engine, &cancel) {
                 Ok(p) => {
                     match memory::classify_pending(&WriterAccess(writer.clone()), p.as_ref(), &cancel) {
@@ -858,7 +858,7 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             }
             let Some(p) = provider.as_deref() else { break };
             let embedder = if cfg.embed { engine.embedder() } else { None };
-            let t_pass = std::time::Instant::now();
+            let t_pass = web_time::Instant::now();
             let res = memory::learn(&WriterAccess(writer.clone()), p, embedder.as_deref(), &src, &cancel);
             shared.lock().cancel = None;
             send(LearnMsg::Busy(false));

@@ -200,7 +200,7 @@ pub fn warmed(model: &str) -> bool {
 
 pub fn mark_warmed(model: &str) {
     if let Some(d) = llm_dir() {
-        if let Err(e) = std::fs::write(d.join(format!(".cargado-{model}")), b"") {
+        if let Err(e) = folio_store::fs::write(d.join(format!(".cargado-{model}")), b"") {
             crate::diag::debug("quill: could not mark model as loaded", &[("error", crate::diag::err(&e))]);
         }
     }

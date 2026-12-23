@@ -189,6 +189,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   C5 (web, `docs/INFORME_WEB.md`): C5a y C5b hechas (2026-12-23), sin nada visible: `folio-store` y `folio-sync` funcionan en Chromium, en un worker
   (`crates/web-check`, `tools/ci/web-check.sh`). En esos dos crates: ficheros con `folio_store::fs`, reloj con `web_time` y tareas con `crate::rt`,
   nunca `std::fs`, `std::time::Instant` ni `tokio::spawn`; si no, la web deja de compilar o de funcionar.
+  C5c hecha (2026-12-23): `crates/app` entera en el navegador (`web.rs`, `web/`, `docs/FOLIO_WEB.md`); probada en Chromium. En `crates/app`:
+  `crate::threads`, `crate::picker` (ficheros y portapapeles) y `clock::ago`, nunca `std::thread`, `cx.prompt_for_paths` ni restar a un `Instant`.
+  `app.folio.com.es` va en Cloudflare Pages (`web.yml`; a mano desde una rama, Release con «Sistemas» `web`); cada Folio Cloud lleva la suya
+  (`site.rs`). Cloudflare automático en el panel (`home/cloudflare.rs`), sin probar con una cuenta real.
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:

@@ -280,7 +280,7 @@ pub struct Compose {
     pub viewer_focus: Option<gpui::FocusHandle>,
     /// When a click outside closed the «+» menu or the «@» list (the click on their own button then
     /// does not open them again).
-    closed_at: Option<std::time::Instant>,
+    closed_at: Option<web_time::Instant>,
 }
 
 impl Default for Compose {
@@ -343,7 +343,7 @@ impl QuillHub {
                 return;
             }
         }
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("quillui-ctx-pick-attach").into()) });
+        let rx = crate::picker::paths(cx, gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("quillui-ctx-pick-attach").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(paths) = rx.await.ok().and_then(|r| r.ok()).flatten() else { return };
             this.update(cx, |t, cx| t.add_image_paths(paths, cx)).ok();
@@ -390,7 +390,7 @@ impl QuillHub {
         }
         for p in images.into_iter().take(room) {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tr!("quillui-ctx-image-default-name"));
-            self.add_image_job(name, false, move || std::fs::read(&p).map_err(|_| tr!("quillui-ctx-img-open")), cx);
+            self.add_image_job(name, false, move || folio_store::fs::read(&p).map_err(|_| tr!("quillui-ctx-img-open")), cx);
         }
     }
 
@@ -525,7 +525,7 @@ impl QuillHub {
             // repaint while it downloads
             cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                    cx.background_executor().timer(web_time::Duration::from_millis(400)).await;
                     let go = this.update(cx, |this, cx| {
                         cx.notify();
                         matches!(this.vision(), Vision::NeedsPart { .. }) && super::engine_impl::any_downloading()
@@ -553,13 +553,13 @@ impl QuillHub {
 
     pub(crate) fn close_attach_menu(&mut self, cx: &mut Context<Self>) {
         if self.compose.menu.take().is_some() {
-            self.compose.closed_at = Some(std::time::Instant::now());
+            self.compose.closed_at = Some(web_time::Instant::now());
             cx.notify();
         }
     }
 
     fn just_closed(&mut self) -> bool {
-        self.compose.closed_at.take().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250))
+        self.compose.closed_at.take().is_some_and(|t| t.elapsed() < web_time::Duration::from_millis(250))
     }
 
     /// The «@» button: open the list (or close it when open).
@@ -577,7 +577,7 @@ impl QuillHub {
     /// A click outside the «@» list closes it (the «@» stays in the text as typed).
     pub(crate) fn picker_click_out(&mut self, surface: Surface, cx: &mut Context<Self>) {
         if self.compose.picker.as_ref().is_some_and(|p| p.surface == surface) {
-            self.compose.closed_at = Some(std::time::Instant::now());
+            self.compose.closed_at = Some(web_time::Instant::now());
             self.close_picker(surface, cx);
         }
     }

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::motion::{Edge, anim, fade_in, leave};
 use folio_ui::overlays::{CommandPalette, PaletteItem};

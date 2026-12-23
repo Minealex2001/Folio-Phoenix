@@ -1,7 +1,7 @@
 //! Ajustes › Folio Cloud: the account, its devices and passkeys, its keys and the server; and
 //! «Sincronizar esta libreta», which Ajustes › Libreta y seguridad shows too.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_cloud_proto::api::PasskeyInfo;
 use folio_i18n::tr;
@@ -666,10 +666,13 @@ impl CloudSettings {
                     let what = Some(Gone::Passkey(p.credential.to_string()));
                     keys = keys.row(self.thing_row(format!("pk{i}"), IconName::KeyRound, p.label.clone(), sub, false, what, tr!("cloud-set-remove-passkey-sub"), t, cx));
                 }
-                keys = keys.row(
-                    SettingsRow::new(if l.is_empty() { tr!("cloud-set-no-passkeys") } else { tr!("cloud-set-another-passkey") })
-                        .control(Button::new("cset-pk-add", tr!("cloud-set-add-passkey")).outline().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.cloud_add_passkey(cx))))),
-                );
+                let mut add = SettingsRow::new(if l.is_empty() { tr!("cloud-set-no-passkeys") } else { tr!("cloud-set-another-passkey") });
+                if super::account_dialog::parts::PASSKEYS {
+                    add = add.control(Button::new("cset-pk-add", tr!("cloud-set-add-passkey")).outline().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.cloud_add_passkey(cx)))));
+                }
+                if l.is_empty() || super::account_dialog::parts::PASSKEYS {
+                    keys = keys.row(add);
+                }
             }
             l => keys = keys.row(self.unread(l, "cset-pk-retry", cx)),
         }

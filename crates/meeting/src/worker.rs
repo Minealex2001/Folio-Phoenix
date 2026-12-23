@@ -72,7 +72,7 @@ impl Monitor {
                         let (mic, system) = src.names();
                         emit(Event::Monitoring { mic, system });
                         while !st.load(Ordering::SeqCst) {
-                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            std::thread::sleep(web_time::Duration::from_millis(100));
                             // problems (privacy switch, lost device) are the recording's business
                             let p = src.pull();
                             emit(Event::MonitorLevel { mic: crate::dsp::meter(crate::dsp::rms(&p.mic)), system: crate::dsp::meter(crate::dsp::rms(&p.system)) });

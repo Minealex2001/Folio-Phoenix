@@ -28,6 +28,8 @@ pub enum Way {
     Domain,
     /// Something in front has the certificate.
     Proxy,
+    /// A tunnel of Cloudflare that this server made and runs ([`super::cloudflare`]).
+    Tunnel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

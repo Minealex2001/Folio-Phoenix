@@ -392,7 +392,7 @@ mod tests {
     use super::*;
 
     fn lock(path: &str) -> Vec<String> {
-        let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap();
+        let text = folio_store::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap();
         let mut out = std::collections::BTreeSet::new();
         for block in text.split("[[package]]").skip(1) {
             let field = |k: &str| block.lines().find_map(|l| l.strip_prefix(k).and_then(|r| r.trim().strip_prefix('=')).map(|v| v.trim().trim_matches('"').to_string()));

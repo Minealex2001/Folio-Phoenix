@@ -1,3 +1,4 @@
+shell-app-desktop-only = Por ahora, solo en Folio de escritorio.
 shell-app-page-locked = Página bloqueada
 shell-app-unlock = Desbloquear
 shell-app-errors-notice = { $count ->

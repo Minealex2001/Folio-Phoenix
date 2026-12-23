@@ -2,7 +2,7 @@
 //! one that grows until it is the window. GPUI cannot scale an element, so everything here is laid out
 //! with its sizes multiplied.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use folio_ui::prelude::*;
 use folio_ui::{TitleFont, mix};

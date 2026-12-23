@@ -508,9 +508,9 @@ mod tests {
         let Some(dir) = std::env::var_os("FOLIO_TABLE_SAMPLES") else { return };
         let (mut json, mut pipe, mut stable, mut shape_ok, mut one_cell) = (0, 0, 0, 0, 0);
         let mut bad = Vec::new();
-        for e in std::fs::read_dir(dir).unwrap() {
+        for e in folio_store::fs::read_dir(dir).unwrap() {
             let path = e.unwrap().path();
-            let text = std::fs::read_to_string(&path).unwrap();
+            let text = folio_store::fs::read_to_string(&path).unwrap();
             let t = Table::parse(&text);
             let is_json = text.trim_start().starts_with('{');
             if is_json { json += 1 } else { pipe += 1 }

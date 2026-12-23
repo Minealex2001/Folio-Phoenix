@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use gpui::{
     AnimationExt, AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, MouseButton, ParentElement, Pixels,
@@ -213,7 +213,7 @@ struct Cache {
     width: f32,
     /// The block whose drawing was just copied as an image, until when its button says so, and
     /// whether the copy worked.
-    copied: Option<(u64, std::time::Instant, bool)>,
+    copied: Option<(u64, web_time::Instant, bool)>,
 }
 
 thread_local! {
@@ -397,7 +397,7 @@ fn start(job: Job, notify: impl Fn(&mut App) + 'static, cx: &mut App) {
         }
         let (key, uid) = (job.key, job.uid);
         let lang = job.key.lang;
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let result = bg
             .spawn(async move {
                 let dark = job.pal.dark;
@@ -554,7 +554,7 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
 mod stats {
     use std::cell::RefCell;
     use std::sync::OnceLock;
-    use std::time::{Duration, Instant};
+    use web_time::{Duration, Instant};
 
     fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
@@ -977,7 +977,7 @@ impl PageView {
                     false
                 }
             };
-            let until = std::time::Instant::now() + COPIED_FOR;
+            let until = web_time::Instant::now() + COPIED_FOR;
             CACHE.with(|c| c.borrow_mut().copied = Some((uid, until, ok)));
             this.update(cx, |_, cx| cx.notify()).ok();
             cx.background_executor().timer(COPIED_FOR + Duration::from_millis(50)).await;
@@ -1030,7 +1030,7 @@ const COPIED_FOR: Duration = Duration::from_secs(2);
 
 fn copy_state(uid: u64) -> Option<bool> {
     CACHE.with(|c| match c.borrow().copied {
-        Some((u, until, ok)) if u == uid && std::time::Instant::now() < until => Some(ok),
+        Some((u, until, ok)) if u == uid && web_time::Instant::now() < until => Some(ok),
         _ => None,
     })
 }

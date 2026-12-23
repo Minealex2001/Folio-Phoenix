@@ -4,7 +4,7 @@
 //! The list is read on the background executor; every change goes through the writer thread.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_store::{TrashRestore, TrashedPage};
 use folio_ui::motion::{Edge, Presence, fade_in, leave, replay_id};
@@ -117,7 +117,7 @@ fn off(t: i64) -> i64 {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 impl TrashView {

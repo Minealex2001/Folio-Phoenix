@@ -77,7 +77,7 @@ impl FolioApp {
                 let copies = copies.into_iter().filter(|c| c.0 == id).map(|c| c.1.db).collect();
                 let Ok(false) = this.update(cx, |this, cx| this.unlink_deleted(copies, cx)) else { return };
                 while this.read_with(cx, |this, _| this.notebook_in_use()).unwrap_or(false) {
-                    cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                    cx.background_executor().timer(web_time::Duration::from_secs(1)).await;
                 }
             }
         })
@@ -222,9 +222,9 @@ fn write_link(dir: &Path, id: Option<Uuid>, due: Option<Due>) {
             if let Some(d) = due {
                 v["password"] = d.text().into();
             }
-            std::fs::write(&f, v.to_string())
+            folio_store::fs::write(&f, v.to_string())
         }
-        None => std::fs::remove_file(&f),
+        None => folio_store::fs::remove_file(&f),
     };
     if let Err(e) = r.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
         crate::diag::warn("cloud: could not note which notebook this is", &[("error", crate::diag::err(&e))]);
@@ -233,7 +233,7 @@ fn write_link(dir: &Path, id: Option<Uuid>, due: Option<Due>) {
 
 /// What the cloud still has to do with the password of the notebook in `dir` (`password.rs`).
 pub(super) fn password_due(dir: &Path) -> Option<Due> {
-    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(link_file(dir)).ok()?).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&folio_store::fs::read(link_file(dir)).ok()?).ok()?;
     Due::parse(v.get("password")?.as_str()?)
 }
 
@@ -247,7 +247,7 @@ pub(super) fn note_password_due(dir: &Path, due: Option<Due>) {
 }
 
 fn read_link(dir: &Path) -> Option<Uuid> {
-    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(link_file(dir)).ok()?).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&folio_store::fs::read(link_file(dir)).ok()?).ok()?;
     v.get("notebook")?.as_str()?.parse().ok()
 }
 
@@ -268,8 +268,8 @@ pub(super) fn joining_dir(data: &Path) -> PathBuf {
 /// What a download, or a backup on its way, left behind when Folio closed.
 pub(super) fn clear_unfinished(data: &Path) {
     for dir in [joining_dir(data), super::copies::scratch_dir(data)] {
-        if dir.is_dir()
-            && let Err(e) = std::fs::remove_dir_all(&dir)
+        if folio_store::fs::is_dir(&dir)
+            && let Err(e) = folio_store::fs::remove_dir_all(&dir)
         {
             crate::diag::warn("cloud: could not clear unfinished downloads", &[("error", crate::diag::err(&e))]);
         }
@@ -280,7 +280,7 @@ async fn join(account: &Account, data: &Path, nb: CloudNotebook, unlock: Option<
     let id = nb.id;
     let here = {
         let data = data.to_path_buf();
-        tokio::task::spawn_blocking(move || {
+        folio_sync::rt::spawn_blocking(move || {
             if let Some((_, n)) = copies_in(&data).into_iter().find(|(i, _)| *i == id) {
                 return Ok(Some(n));
             }
@@ -312,7 +312,7 @@ async fn join(account: &Account, data: &Path, nb: CloudNotebook, unlock: Option<
     };
     let data = data.to_path_buf();
     // Not cancelled from here on: it takes a moment and leaves the notebook whole.
-    let info = tokio::task::spawn_blocking(move || finish_join(&data, &made, id, unlock)).await??;
+    let info = folio_sync::rt::spawn_blocking(move || finish_join(&data, &made, id, unlock)).await??;
     if let Some(e) = forgotten {
         crate::diag::warn("cloud: the notebook keeps the forgotten password in the cloud", &[("error", crate::diag::err(&e))]);
         super::password::want(&info.db, Due::Change);
@@ -335,15 +335,15 @@ fn finish_join(data: &Path, made: &NotebookInfo, id: Uuid, unlock: Option<Notebo
     // It must not become the one Folio opens at start.
     notebooks::mark_unopened(made)?;
     let dir = crate::paths::notebooks_dir(data).join(&made.id);
-    std::fs::create_dir_all(crate::paths::notebooks_dir(data))?;
+    folio_store::fs::create_dir_all(crate::paths::notebooks_dir(data))?;
     // Windows may hold a file a moment longer (an antivirus, the search index).
     let mut tries = 0;
-    while let Err(e) = std::fs::rename(&made.dir, &dir) {
+    while let Err(e) = folio_store::fs::rename(&made.dir, &dir) {
         tries += 1;
         if tries == 20 {
             return Err(e).context("putting the notebook among the others");
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(web_time::Duration::from_millis(100));
     }
     let info = NotebookInfo { db: dir.join("notebook.db"), dir, last_opened_ms: 0, ..made.clone() };
     if let Some(p) = &password {
@@ -362,14 +362,14 @@ pub(super) struct Half(pub(super) NotebookInfo);
 impl Drop for Half {
     fn drop(&mut self) {
         let dir = self.0.dir.clone();
-        if !dir.exists() {
+        if !folio_store::fs::exists(&dir) {
             return;
         }
         // A cancelled download may still be writing: its last call ends in a moment.
-        std::thread::spawn(move || {
+        crate::threads::spawn(move || {
             for _ in 0..50 {
-                match std::fs::remove_dir_all(&dir) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(200)),
+                match folio_store::fs::remove_dir_all(&dir) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(web_time::Duration::from_millis(200)),
                     _ => return,
                 }
             }
@@ -398,7 +398,7 @@ mod tests {
     fn the_link_goes_with_the_folder() {
         let d = tempfile::TempDir::new().unwrap();
         let n = notebooks::create(d.path(), "x").unwrap();
-        std::fs::write(&n.db, b"").unwrap();
+        folio_store::fs::write(&n.db, b"").unwrap();
         assert!(copies_in(d.path()).is_empty());
         let id = Uuid::new_v4();
         note_link(&n.db, Some(id));
@@ -417,20 +417,20 @@ mod tests {
     fn unfinished_downloads_are_not_notebooks() {
         let d = tempfile::TempDir::new().unwrap();
         let n = notebooks::create(&joining_dir(d.path()), "x").unwrap();
-        std::fs::write(&n.db, b"").unwrap();
+        folio_store::fs::write(&n.db, b"").unwrap();
         assert!(notebooks::list(d.path()).is_empty());
         clear_unfinished(d.path());
-        assert!(!n.dir.exists());
+        assert!(!folio_store::fs::exists(&n.dir));
     }
 
     #[test]
     fn a_finished_download_is_listed_and_not_the_last_opened() {
         let d = tempfile::TempDir::new().unwrap();
         let made = notebooks::create(&joining_dir(d.path()), "x").unwrap();
-        std::fs::write(&made.db, b"").unwrap();
+        folio_store::fs::write(&made.db, b"").unwrap();
         let id = Uuid::new_v4();
         let info = finish_join(d.path(), &made, id, None).unwrap();
-        assert!(info.db.is_file() && !made.dir.exists());
+        assert!(folio_store::fs::is_file(&info.db) && !folio_store::fs::exists(&made.dir));
         let l = copies_in(d.path());
         assert_eq!((l[0].0, l[0].1.id.as_str(), l[0].1.last_opened_ms), (id, info.id.as_str(), 0));
     }

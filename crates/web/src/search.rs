@@ -22,7 +22,7 @@
 //!   Open WebUI's Staan provider makes: GET `api.staan.ai/v2/search/web`, Bearer, `q`/`market` (`fr-fr`, `de-de`,
 //!   `en-us`…); `web.results[]` `title`/`url`/`snippet`. Not yet tried with a real key.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use serde_json::{Value, json};
 

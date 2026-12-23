@@ -19,7 +19,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::calendar::date::{civil_from_days, days_from_civil, days_in_month, weekday};
 use folio_core::calendar::recur::Freq;

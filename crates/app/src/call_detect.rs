@@ -14,7 +14,7 @@
 //! prepared note (`cal_meet.rs`); otherwise it is «Llamada de Teams».
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::calendar::JoinKind;
 use folio_meeting::calls::MicUser;

@@ -716,13 +716,30 @@ pub mod window {
 
 /// Whether this system has a tray icon (Windows' notification area; on macOS a menu-bar item, on Linux a
 /// StatusNotifierItem), so «close to tray» leaves a way back to the window.
-pub const SUPPORTED: bool = true;
+pub const SUPPORTED: bool = cfg!(not(target_arch = "wasm32"));
 
 /// macOS and Linux: `tray-icon` (menu-bar status item on macOS; StatusNotifierItem over D-Bus on Linux,
 /// its `ksni` backend, so no GTK). Same menu, icon and tooltip as on Windows. Its event handlers may run
 /// on any thread, so commands go through a `Mutex`ed sender. Showing and hiding the main window is done
 /// by `shell.rs` with gpui (there is no window handle to pass here: `hwnd` is 0).
-#[cfg(not(windows))]
+#[cfg(target_arch = "wasm32")]
+mod browser {
+    //! A page has no tray. Notices stay inside Folio (`tray::notify` is only for when nobody looks at it).
+    use super::*;
+
+    pub fn post(_: Cmd) {}
+    pub fn create(_: &str) -> Option<UnboundedReceiver<Cmd>> {
+        None
+    }
+    pub fn set_state(_: State) {}
+    pub fn notify(_: &str, _: &str) {}
+    pub fn notify_open(_: &str, _: &str) {}
+    pub fn remove() {}
+}
+#[cfg(target_arch = "wasm32")]
+pub use browser::{create, notify, notify_open, post, remove, set_state};
+
+#[cfg(unix)]
 mod other {
     use super::*;
     use std::sync::Mutex;
@@ -864,7 +881,7 @@ mod other {
         ICON.with(|c| c.borrow_mut().take());
     }
 }
-#[cfg(not(windows))]
+#[cfg(unix)]
 pub use other::{create, notify, notify_open, post, remove, set_state};
 
 #[cfg(test)]

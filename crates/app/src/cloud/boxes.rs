@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_cloud_proto::Uuid;
 use folio_sync::mailbox::{self, BoxState};
@@ -47,7 +47,7 @@ fn locked(db: &Path) -> bool {
 
 impl Cloud {
     pub fn locked_sync(&self) -> bool {
-        self.notes.locked_sync
+        self.notes.locked_sync && cfg!(not(target_arch = "wasm32"))
     }
 
     pub fn set_locked_sync(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -80,7 +80,7 @@ impl Cloud {
             return;
         }
         let (Some(account), Some(engine), Some(rt), Some(dir)) = (self.account(), self.engine.clone(), self.rt.clone(), db.parent()) else { return };
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let store = match keys::open_store(db, live::store_opts()) {
             Ok(s) => s,
             Err(e) => return crate::diag::warn("cloud: could not open a notebook to leave its mailbox", &[("error", crate::diag::err(&e))]),
@@ -89,15 +89,21 @@ impl Cloud {
             return;
         }
         let store = Arc::new(Mutex::new(store));
+        #[cfg(target_arch = "wasm32")] // never: there are no mailboxes there
+        let r: Result<anyhow::Result<()>, ()> = {
+            let _ = (account, engine, rt, dir, store);
+            Err(())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let r = rt.block_on(async {
-            let r = tokio::time::timeout(WAIT, account.box_up(&engine, store.clone(), dir)).await;
+            let r = folio_sync::rt::timeout(WAIT, account.box_up(&engine, store.clone(), dir)).await;
             // What was reading it on another thread when the time was up ends by itself.
             let closed = async {
                 while Arc::strong_count(&store) > 1 {
-                    tokio::time::sleep(Duration::from_millis(2)).await;
+                    folio_sync::rt::sleep(Duration::from_millis(2)).await;
                 }
             };
-            let _ = tokio::time::timeout(WAIT, closed).await;
+            let _ = folio_sync::rt::timeout(WAIT, closed).await;
             r
         });
         self.boxes.states.remove(db);

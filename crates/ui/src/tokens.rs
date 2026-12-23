@@ -2,7 +2,7 @@
 //! Derived from the validated mockup (2026-12-10). Components read these and
 //! nothing else; there are no literal colours or pixel sizes elsewhere.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use crate::motion::Ease;
 use gpui::{App, BoxShadow, Global, Hsla, Pixels, Rgba, SharedString, point, px};

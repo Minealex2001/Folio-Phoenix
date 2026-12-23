@@ -270,7 +270,7 @@ pub fn retrieve_pages(
     cancel: &CancelToken,
 ) -> Result<Vec<Source>> {
     cancelled(cancel)?;
-    let t_search = std::time::Instant::now();
+    let t_search = web_time::Instant::now();
     let lexical = store.quill_search(question, opts.candidates)?;
     cancelled(cancel)?;
     let cached = cache.is_some();

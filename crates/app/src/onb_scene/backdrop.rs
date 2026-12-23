@@ -6,7 +6,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::hero::{Ambient, Landscape, Look, Scene, Tint};
 use folio_ui::tokens;

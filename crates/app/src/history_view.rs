@@ -8,7 +8,7 @@ use folio_i18n::tr;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::{SnapshotInfo, SnapshotReason, diff_blocks};
 use folio_ui::motion::{Edge, Presence, fade_in, leave, replay_id, slide_in};
@@ -30,7 +30,7 @@ use crate::theme::Theme;
 use crate::writer::WriterHandle;
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn off(t: i64) -> i64 {

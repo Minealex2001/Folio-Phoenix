@@ -5,7 +5,7 @@
 
 use folio_i18n::tr;
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::{TaskFilter, TaskItem, TaskPriority};
 use folio_ui::motion::{Edge, leave};

@@ -352,7 +352,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         if crate::meeting_models::downloading() {
             // repaint the progress while a download runs
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                cx.background_executor().timer(web_time::Duration::from_millis(400)).await;
                 this.update(cx, |_, cx| cx.notify()).ok();
             })
             .detach();

@@ -16,7 +16,7 @@
 
 use folio_i18n::tr;
 use std::ops::Range;
-use std::time::Duration;
+use web_time::Duration;
 
 pub mod guard;
 mod mermaid;

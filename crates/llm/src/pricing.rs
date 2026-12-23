@@ -14,7 +14,7 @@
 //! These are documentation pages, not contracts: a page that changes shape gives `Ok(None)`, never a wrong number.
 //! The log says whether a price was found, never the page text.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use crate::sse::{self, Who};
 use crate::types::*;

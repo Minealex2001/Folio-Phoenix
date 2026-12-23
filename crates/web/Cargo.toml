@@ -7,11 +7,12 @@ publish = false
 description = "The web for Quill: safe page download (no local network), article extraction to Markdown, search"
 
 [dependencies]
+# The clock: std's on a computer, the browser's on the web.
+web-time.workspace = true
 folio-i18n.workspace = true
 folio-log.workspace = true
 serde_json.workspace = true
 # HTTPS client with rustls, the same ureq the rest of Folio uses. Blocking: callers run it on a background thread.
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 # URL parsing for the SSRF guard. MIT OR Apache-2.0.
 url = "2"
 # Charset decoding of downloaded pages (already in the lockfile). (Apache-2.0 OR MIT) AND BSD-3-Clause.
@@ -20,3 +21,10 @@ encoding_rs = "0.8"
 dom_smoothie = "0.20"
 # HTML to Markdown. Apache-2.0.
 htmd = "0.8"
+
+# In a browser there is no TLS of one's own nor these system pieces: what needs them says that it cannot.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ureq = { version = "3.5", default-features = false, features = [] }
