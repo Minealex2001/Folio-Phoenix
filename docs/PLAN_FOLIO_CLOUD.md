@@ -1289,6 +1289,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - Ver qué ocupa el espacio y liberarlo **(nuevo)**.
 
 **C5, web**
+- Prueba de concepto hecha (2026-12-23, `docs/INFORME_WEB.md`): la interfaz y el almacén de Folio funcionan en el navegador. Partida
+  en C5a (almacén) y C5b (sincronización), sin nada visible, y C5c (entrar, páginas y editor) y C5d (el resto).
 - Modo «ordenador ajeno», integridad de los ficheros y versión firmada (8.2).
 
 **C6, móvil**

@@ -108,6 +108,9 @@ compilar tal cual (sin comprobar).
 
 ### 4.2 Interfaz web: GPUI en el navegador (recomendado probarlo antes de decidir)
 
+**Probado el 2026-12-23: funciona** (`docs/INFORME_WEB.md`). GPUI 0.3.0 ya trae la web, con WebGL2 si no hay WebGPU, y `folio-store`
+guarda una libreta cifrada en OPFS. El plan B no hace falta. Firefox, Safari y un IME de verdad, sin probar.
+
 - **Novedad:** el 9 de diciembre de 2026 Zed sacó GPUI a su propio repositorio. Según su anuncio, el mismo código Rust que
   dibuja su app en escritorio «compila a WebAssembly y la dibuja en una pestaña del navegador»
   ([zed.dev/blog/gpui-own-repository](https://zed.dev/blog/gpui-own-repository)).
