@@ -12,61 +12,182 @@ use zeroize::Zeroizing;
 
 use crate::App;
 
+/// The language of a mail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    Es,
+    En,
+}
+
+impl Lang {
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::Es => "es",
+            Lang::En => "en",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Lang> {
+        match s.trim().get(..2)?.to_ascii_lowercase().as_str() {
+            "es" => Some(Lang::Es),
+            "en" => Some(Lang::En),
+            _ => None,
+        }
+    }
+
+    /// What the app says it speaks.
+    pub(crate) fn of(headers: &axum::http::HeaderMap) -> Option<Lang> {
+        headers.get(axum::http::header::ACCEPT_LANGUAGE)?.to_str().ok().and_then(Lang::parse)
+    }
+}
+
 pub enum Mail {
     /// A sign-in code.
     Code { code: Zeroizing<String> },
+    /// The code that moves an account to this address.
+    ChangeCode { code: Zeroizing<String> },
+    /// To the address an account no longer uses.
+    AddressChanged,
     /// Someone asked for a code for an address that has no account and no invitation.
     NotInvited,
     Invite { server: String },
+    /// A device came in for the first time (its name is looked up when it is written).
+    NewDevice { device: folio_cloud_proto::Uuid },
+    NewPasskey { label: String },
+    NewPassword,
+    NewRecoveryKey,
+    /// The account's owner asked for it to be deleted on that day.
+    Deleting { at_ms: i64 },
     /// For an administrator: does the mail work?
     Test,
     /// For the administrators: problems (`disk`, `backup`) that have just begun.
     Alert { problems: Vec<String>, panel: String },
 }
 
+/// A day as `2027-01-21`, the same in both languages.
+fn day(ms: i64) -> String {
+    let z = ms.div_euclid(86_400_000) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    format!("{:04}-{m:02}-{d:02}", yoe + era * 400 + i64::from(m <= 2))
+}
+
 impl Mail {
-    fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> &'static str {
         match self {
             Mail::Code { .. } => "code",
+            Mail::ChangeCode { .. } => "change_code",
+            Mail::AddressChanged => "address_changed",
             Mail::NotInvited => "not_invited",
             Mail::Invite { .. } => "invite",
+            Mail::NewDevice { .. } => "new_device",
+            Mail::NewPasskey { .. } => "new_passkey",
+            Mail::NewPassword => "new_password",
+            Mail::NewRecoveryKey => "new_recovery_key",
+            Mail::Deleting { .. } => "deleting",
             Mail::Test => "test",
             Mail::Alert { .. } => "alert",
         }
     }
 
-    /// Subject and plain text, in both languages: the server does not know the reader's.
-    fn text(&self) -> (String, String) {
+    /// Subject and plain text, in the reader's language, or in both if it is not known. `name`: the device's.
+    pub(crate) fn text(&self, lang: Option<Lang>, name: &str) -> (String, String) {
+        match lang {
+            Some(l) => self.text_in(l, name),
+            None => {
+                let ((s1, b1), (s2, b2)) = (self.text_in(Lang::Es, name), self.text_in(Lang::En, name));
+                (if s1 == s2 { s1 } else { format!("{s1} / {s2}") }, format!("{b1}\n{b2}"))
+            }
+        }
+    }
+
+    fn text_in(&self, lang: Lang, name: &str) -> (String, String) {
+        let es = lang == Lang::Es;
+        let t = |a: &str, b: &str| if es { a.to_string() } else { b.to_string() };
+        // Every notice ends with what to do if it was somebody else.
+        let not_you = t(
+            "Si no has sido tú, abre Folio, entra en Ajustes › Folio Cloud, quita los equipos y las passkeys que no conozcas y cambia tu contraseña.",
+            "If it was not you, open Folio, go to Settings › Folio Cloud, remove the devices and passkeys you do not know and change your password.",
+        );
         match self {
             Mail::Code { code } => (
                 format!("Folio: {}", **code),
-                format!("Tu código de Folio: {0}\nYour Folio code: {0}\n\nCaduca en 10 minutos. / It expires in 10 minutes.\n", **code),
+                if es {
+                    format!("Tu código de Folio: {}\n\nCaduca en 10 minutos.\n", **code)
+                } else {
+                    format!("Your Folio code: {}\n\nIt expires in 10 minutes.\n", **code)
+                },
+            ),
+            Mail::ChangeCode { code } => (
+                format!("Folio: {}", **code),
+                if es {
+                    format!("Tu código para usar este correo en Folio Cloud: {}\n\nCaduca en 10 minutos. Si no lo has pedido tú, no hagas nada.\n", **code)
+                } else {
+                    format!("Your code to use this address in Folio Cloud: {}\n\nIt expires in 10 minutes. If you did not ask for it, do nothing.\n", **code)
+                },
+            ),
+            Mail::AddressChanged => (
+                t("Tu cuenta de Folio usa ahora otro correo", "Your Folio account now uses another address"),
+                t(
+                    "Desde ahora se entra en ella con la dirección nueva. A esta ya no llegarán más avisos.\n\nSi no has sido tú, escribe a quien lleva el servidor.\n",
+                    "From now on you sign in with the new one. No more notices will come to this address.\n\nIf it was not you, write to whoever runs the server.\n",
+                ),
             ),
             Mail::NotInvited => (
                 "Folio".into(),
-                "Alguien ha pedido entrar en Folio Cloud con este correo. Por ahora solo se entra con invitación: pídesela a quien lleva el servidor. Si no has sido tú, no hagas nada.\n\n\
-                 Someone asked to join Folio Cloud with this address. For now it is by invitation only: ask whoever runs the server. If it was not you, do nothing.\n"
-                    .into(),
-            ),
-            Mail::Invite { server } => (
-                "Te han invitado a Folio Cloud / You're invited to Folio Cloud".into(),
-                format!(
-                    "Ya puedes sincronizar tus libretas. En Folio, abre Ajustes › Folio Cloud y entra con este correo.\nServidor: {server}\nLa invitación caduca en 14 días.\n\n\
-                     You can now sync your notebooks. In Folio, open Settings › Folio Cloud and sign in with this address.\nServer: {server}\nThe invitation expires in 14 days.\n"
+                t(
+                    "Alguien ha pedido entrar en Folio Cloud con este correo. Por ahora solo se entra con invitación: pídesela a quien lleva el servidor. Si no has sido tú, no hagas nada.\n",
+                    "Someone asked to join Folio Cloud with this address. For now it is by invitation only: ask whoever runs the server. If it was not you, do nothing.\n",
                 ),
             ),
-            Mail::Test => ("Folio Cloud: prueba / test".into(), "El correo del servidor funciona.\nThe server's mail works.\n".into()),
+            Mail::Invite { server } => (
+                t("Te han invitado a Folio Cloud", "You're invited to Folio Cloud"),
+                if es {
+                    format!("Ya puedes sincronizar tus libretas. En Folio, abre Ajustes › Folio Cloud y entra con este correo.\nServidor: {server}\nLa invitación caduca en 14 días.\n")
+                } else {
+                    format!("You can now sync your notebooks. In Folio, open Settings › Folio Cloud and sign in with this address.\nServer: {server}\nThe invitation expires in 14 days.\n")
+                },
+            ),
+            Mail::NewDevice { .. } => (
+                t("Un equipo nuevo ha entrado en tu cuenta de Folio", "A new device signed in to your Folio account"),
+                if es { format!("Equipo: {name}\n\n{not_you}\n") } else { format!("Device: {name}\n\n{not_you}\n") },
+            ),
+            Mail::NewPasskey { label } => (
+                t("Tu cuenta de Folio tiene una passkey nueva", "Your Folio account has a new passkey"),
+                format!("Passkey: {label}\n\n{not_you}\n"),
+            ),
+            Mail::NewPassword => (
+                t("Has cambiado la contraseña de Folio Cloud", "Your Folio Cloud password changed"),
+                if es { format!("La contraseña de cifrado de tu cuenta es otra.\n\n{not_you}\n") } else { format!("The encryption password of your account is a new one.\n\n{not_you}\n") },
+            ),
+            Mail::NewRecoveryKey => (
+                t("Tu cuenta de Folio tiene otra clave de recuperación", "Your Folio account has another recovery key"),
+                if es { format!("La anterior ya no sirve.\n\n{not_you}\n") } else { format!("The earlier one no longer works.\n\n{not_you}\n") },
+            ),
+            Mail::Deleting { at_ms } => {
+                let d = day(*at_ms);
+                (
+                    t("Tu cuenta de Folio se va a borrar", "Your Folio account will be deleted"),
+                    if es {
+                        format!("Se borrará el {d}, con todo lo que tienes en Folio Cloud. Las libretas de tus equipos se quedan.\n\nSi cambias de idea, o si no has sido tú, entra otra vez en Folio antes de ese día y consérvala.\n")
+                    } else {
+                        format!("It goes on {d}, with everything you have in Folio Cloud. The notebooks on your devices stay.\n\nIf you change your mind, or if it was not you, sign in to Folio again before that day and keep it.\n")
+                    },
+                )
+            }
+            Mail::Test => (t("Folio Cloud: prueba", "Folio Cloud: test"), t("El correo del servidor funciona.\n", "The server's mail works.\n")),
             Mail::Alert { problems, panel } => {
-                let line = |p: &str, es: bool| match (p, es) {
-                    ("disk", true) => "El disco está casi lleno.",
-                    ("disk", false) => "The disk is almost full.",
-                    ("backup", true) => "La copia del servidor ha fallado o lleva días sin hacerse.",
-                    ("backup", false) => "The server's backup failed, or has not run for days.",
-                    (_, true) => "Hay algo que mirar.",
-                    (_, false) => "Something needs a look.",
+                let line = |p: &String| match p.as_str() {
+                    "disk" => t("El disco está casi lleno.", "The disk is almost full."),
+                    "backup" => t("La copia del servidor ha fallado o lleva días sin hacerse.", "The server's backup failed, or has not run for days."),
+                    _ => t("Hay algo que mirar.", "Something needs a look."),
                 };
-                let all = |es: bool| problems.iter().map(|p| line(p, es)).collect::<Vec<_>>().join("\n");
-                ("Folio Cloud: hay algo que mirar / something needs a look".into(), format!("{}\n\n{}\n\nPanel: {panel}\n", all(true), all(false)))
+                let all = problems.iter().map(line).collect::<Vec<_>>().join("\n");
+                (t("Folio Cloud: hay algo que mirar", "Folio Cloud: something needs a look"), format!("{all}\n\nPanel: {panel}\n"))
             }
         }
     }
@@ -80,8 +201,13 @@ pub struct MailError {
 }
 
 pub trait Mailer: Send + Sync {
-    /// Send `mail` to `to`. Called on a blocking thread.
-    fn send(&self, to: &str, mail: &Mail) -> Result<(), MailError>;
+    /// Send `mail`, written as `subject` and `body`, to `to`. Called on a blocking thread.
+    fn send(&self, to: &str, mail: &Mail, subject: &str, body: &str) -> Result<(), MailError>;
+
+    /// What was sent to `email`, oldest first (development mailer only).
+    fn sent(&self, _email: &str) -> Vec<DevMail> {
+        Vec::new()
+    }
 
     /// The last code sent to `email` (development mailer only).
     fn last_code(&self, _email: &str) -> Option<String> {
@@ -89,21 +215,40 @@ pub trait Mailer: Send + Sync {
     }
 }
 
+/// A mail as `GET /dev/mails` shows it.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct DevMail {
+    pub kind: &'static str,
+    pub subject: String,
+    pub body: String,
+}
+
 #[derive(Default)]
 pub struct DevMailer {
     codes: Mutex<HashMap<String, String>>,
+    sent: Mutex<HashMap<String, Vec<DevMail>>>,
 }
 
 impl Mailer for DevMailer {
-    fn send(&self, to: &str, mail: &Mail) -> Result<(), MailError> {
+    fn send(&self, to: &str, mail: &Mail, subject: &str, body: &str) -> Result<(), MailError> {
         // Tests of a server whose mail is broken.
         if to.ends_with("@mail-fails.test") {
             return Err(MailError { detail: "SMTP 535".into(), cause: anyhow::anyhow!("a test address") });
         }
-        if let Mail::Code { code } = mail {
+        if let Mail::Code { code } | Mail::ChangeCode { code } = mail {
             self.codes.lock().unwrap_or_else(|e| e.into_inner()).insert(to.to_string(), code.to_string());
         }
+        let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
+        let v = sent.entry(to.to_string()).or_default();
+        v.push(DevMail { kind: mail.kind(), subject: subject.into(), body: body.into() });
+        if v.len() > 50 {
+            v.remove(0);
+        }
         Ok(())
+    }
+
+    fn sent(&self, email: &str) -> Vec<DevMail> {
+        self.sent.lock().unwrap_or_else(|e| e.into_inner()).get(email).cloned().unwrap_or_default()
     }
 
     fn last_code(&self, email: &str) -> Option<String> {
@@ -138,21 +283,20 @@ impl SmtpMailer {
         Ok(SmtpMailer { transport: b.build(), from: cfg.from.parse().context("--mail-from is not an address")? })
     }
 
-    fn message(&self, to: &str, mail: &Mail) -> Result<lettre::Message> {
-        let (subject, body) = mail.text();
+    fn message(&self, to: &str, subject: &str, body: &str) -> Result<lettre::Message> {
         Ok(lettre::Message::builder()
             .from(self.from.clone())
             .to(to.parse().context("recipient address")?)
             .subject(subject)
             .header(lettre::message::header::ContentType::TEXT_PLAIN)
-            .body(body)?)
+            .body(body.to_string())?)
     }
 }
 
 impl Mailer for SmtpMailer {
-    fn send(&self, to: &str, mail: &Mail) -> Result<(), MailError> {
+    fn send(&self, to: &str, _mail: &Mail, subject: &str, body: &str) -> Result<(), MailError> {
         use lettre::Transport as _;
-        let msg = self.message(to, mail).map_err(|cause| MailError { detail: "message".into(), cause })?;
+        let msg = self.message(to, subject, body).map_err(|cause| MailError { detail: "message".into(), cause })?;
         self.transport.send(&msg).map(drop).map_err(|e| {
             let detail = match e.status() {
                 Some(code) => format!("SMTP {code}"),
@@ -166,15 +310,30 @@ impl Mailer for SmtpMailer {
 }
 
 impl App {
-    /// Send a mail and note how it went. The error is already logged.
-    pub(crate) async fn mail(self: &Arc<Self>, to: &str, mail: Mail) -> Result<(), MailError> {
+    /// Send a mail and note how it went. The error is already logged. `lang`: what the reader speaks, if this
+    /// request says it; otherwise what the account last said, or both languages.
+    pub(crate) async fn mail(self: &Arc<Self>, to: &str, mail: Mail, lang: Option<Lang>) -> Result<(), MailError> {
         let (app, to) = (self.clone(), to.to_string());
-        tokio::task::spawn_blocking(move || app.mail_now(&to, &mail)).await.unwrap_or_else(|e| Err(MailError { detail: "task".into(), cause: e.into() }))
+        tokio::task::spawn_blocking(move || app.mail_in(&to, &mail, lang)).await.unwrap_or_else(|e| Err(MailError { detail: "task".into(), cause: e.into() }))
     }
 
     /// [`App::mail`] on this (blocking) thread.
     pub(crate) fn mail_now(&self, to: &str, mail: &Mail) -> Result<(), MailError> {
-        let r = self.mailer.send(to, mail);
+        self.mail_in(to, mail, None)
+    }
+
+    fn mail_in(&self, to: &str, mail: &Mail, lang: Option<Lang>) -> Result<(), MailError> {
+        let (lang, name) = {
+            let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+            let name = match mail {
+                Mail::NewDevice { device } => db.device_label(*device).unwrap_or_default(),
+                _ => String::new(),
+            };
+            (lang.or_else(|| db.lang_of(to).ok().flatten()), name)
+        };
+        // A device names itself: nothing in it may look like another line of the mail.
+        let (subject, body) = mail.text(lang, &crate::passkey::label(&name));
+        let r = self.mailer.send(to, mail, &subject, &body);
         let tag = crate::account::email_tag(to);
         let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
         let noted = match &r {
@@ -201,17 +360,39 @@ mod tests {
     #[test]
     fn every_mail_builds_a_message() {
         let m = SmtpMailer::new(&SmtpConfig { host: "smtp.example.test".into(), port: 587, from: "Folio <folio@example.test>".into(), ..Default::default() }).unwrap();
+        let code = || Zeroizing::new("12345678".to_string());
         let all = [
-            Mail::Code { code: Zeroizing::new("12345678".into()) },
+            Mail::Code { code: code() },
+            Mail::ChangeCode { code: code() },
+            Mail::AddressChanged,
             Mail::NotInvited,
             Mail::Invite { server: "https://api.example.test".into() },
+            Mail::NewDevice { device: folio_cloud_proto::Uuid::nil() },
+            Mail::NewPasskey { label: "Portátil".into() },
+            Mail::NewPassword,
+            Mail::NewRecoveryKey,
+            Mail::Deleting { at_ms: 1_800_489_600_000 },
             Mail::Test,
             Mail::Alert { problems: vec!["disk".into(), "backup".into()], panel: "http://localhost:8788".into() },
         ];
         for mail in &all {
-            let (subject, body) = mail.text();
-            assert!(!subject.is_empty() && body.ends_with('\n') && !body.contains("  "), "{}", mail.kind());
-            m.message("someone@example.test", mail).unwrap();
+            let [es, en, both] = [Some(Lang::Es), Some(Lang::En), None].map(|l| mail.text(l, "PC"));
+            assert_ne!(es.1, en.1, "{}", mail.kind());
+            assert!(both.1.contains(&es.1) && both.1.contains(&en.1), "{}", mail.kind());
+            for (subject, body) in [&es, &en, &both] {
+                assert!(!subject.is_empty() && body.ends_with('\n') && !body.contains("  "), "{}", mail.kind());
+                m.message("someone@example.test", subject, body).unwrap();
+            }
         }
+    }
+
+    #[test]
+    fn days_are_written_the_same_way_everywhere() {
+        assert_eq!([0, 951_782_400_000, 1_800_489_600_000, 1_798_761_599_999].map(day), ["1970-01-01", "2000-02-29", "2027-01-21", "2026-12-31"]);
+    }
+
+    #[test]
+    fn a_language_is_read_from_the_header() {
+        assert_eq!(["es", "es-ES,es;q=0.9", "EN-us", "fr", "", "e"].map(Lang::parse), [Some(Lang::Es), Some(Lang::Es), Some(Lang::En), None, None, None]);
     }
 }

@@ -305,7 +305,7 @@ pub async fn bare_session(srv: &Server, email: &str, device: &Device) -> String 
 /// Mark a session as proven in the server's database, for tests that need many cheap ones.
 pub fn prove(srv: &Server, session: &str) {
     let who = srv.db().session(session).unwrap().expect("a session");
-    assert!(srv.db().prove_session(&who.token_hash).unwrap());
+    assert_ne!(srv.db().prove_session(&who.token_hash).unwrap(), folio_cloud::db::Proved::Gone);
 }
 
 type Fails = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;

@@ -98,7 +98,7 @@ async fn every_route_is_closed_to_a_code_alone() {
                 let (status, r) = call(&srv, method, &fill(path), &s, vec![]).await;
                 assert_eq!((status, r), (403, Some(Reject::Unproven)), "{method} {path}");
             }
-            Access::Any | Access::Unproven => open.push(format!("{method} {path}")),
+            Access::Any | Access::Returning | Access::Unproven => open.push(format!("{method} {path}")),
             Access::Public => {}
         }
     }
@@ -113,6 +113,7 @@ async fn every_route_is_closed_to_a_code_alone() {
             "POST /opaque/login/finish",
             "PUT /account/setup",
             "POST /account/recover",
+            "POST /account/keep",
             "POST /link",
             "GET /link/{id}",
             "POST /link/{id}/claim",
@@ -127,6 +128,7 @@ async fn every_route_is_closed_to_a_code_alone() {
     assert_eq!(call(&srv, "POST", "/opaque/register/start", &s, start(OpaqueScope::Account)).await, (403, Some(Reject::Unproven)));
     assert_eq!(call(&srv, "POST", "/opaque/register/start", &s, start(OpaqueScope::Notebook(nb))).await, (403, Some(Reject::Unproven)));
     assert_eq!(call(&srv, "POST", "/opaque/login/start", &s, start(OpaqueScope::Notebook(nb))).await, (403, Some(Reject::Unproven)));
+    assert_eq!(call(&srv, "POST", "/account/keep", &s, vec![]).await, (403, Some(Reject::Unproven)));
     // The page that adds a passkey, and the WebSocket.
     let page = DesktopStart { purpose: DesktopPurpose::Register { label: "x".into() }, code_challenge: *random::<32>(), state: "A".repeat(43), port: 50_000, recipient: *random::<32>(), lang: "en".into() };
     assert_eq!(call(&srv, "POST", "/auth/desktop/start", &s, wire::encode(&page)).await, (403, Some(Reject::Unproven)));
@@ -135,6 +137,33 @@ async fn every_route_is_closed_to_a_code_alone() {
     // Leaving always works.
     assert_eq!(call(&srv, "POST", "/auth/logout", &s, vec![]).await.0, 200);
     assert_eq!(call(&srv, "GET", "/account/keys", &s, vec![]).await.0, 401);
+}
+
+/// An account its owner is deleting: a session that proved itself may only keep it, prove itself again or leave.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_being_deleted_only_lets_its_owner_keep_it() {
+    let srv = Server::start(&[]);
+    let a = Client::signup(&srv, "going@example.test", "a").await;
+    let device = a.device.id();
+    a.acct.delete().await.unwrap();
+    let s = srv.db().new_session(device).unwrap();
+    prove(&srv, &s);
+    let mut open = Vec::new();
+    for (method, path, access) in ROUTES {
+        let path_ = path.replace("{id}", &Uuid::nil().to_string()).replace("{notebook}", &Uuid::nil().to_string()).replace("{doc_key}", "x").replace("{blob}", "x").replace("{cred}", "AAAA");
+        match access {
+            Access::Proven | Access::Unproven => {
+                let r = call(&srv, method, &path_, &s, vec![]).await;
+                assert!(matches!(r, (403, Some(Reject::Deleting { .. }))), "{method} {path}: {r:?}");
+            }
+            Access::Any | Access::Returning => open.push(format!("{method} {path}")),
+            Access::Public => {}
+        }
+    }
+    assert_eq!(open, ["POST /auth/logout", "POST /opaque/login/start", "POST /opaque/login/finish", "POST /account/recover", "POST /account/keep"]);
+    assert!(matches!(hello(&srv, &s, device, Uuid::nil()).await, ServerMsg::Error { code: ErrorCode::Suspended, .. }));
+    assert_eq!(call(&srv, "POST", "/account/keep", &s, vec![]).await.0, 200);
+    assert_eq!(call(&srv, "GET", "/account/keys", &s, vec![]).await.0, 200);
 }
 
 /// The stolen computer: its whole folder and its keychain, plus the owner's email. The owner removed it.
@@ -275,7 +304,7 @@ async fn a_forgotten_password_is_replaced_from_each_way_in() {
             }
             "passkey" => match account::sign_in_with_passkey(&srv.base, &soft.provider(), 0, &p, way).await.unwrap() {
                 SignIn::Open(b) => b,
-                SignIn::Locked(_) => panic!("closed"),
+                s => panic!("closed: {s:?}"),
             },
             _ => {
                 let c = code(&srv, &a.email).await;

@@ -16,6 +16,11 @@
 //! | `PUT /account/slots` | [`PutAccountSlots`] | – |
 //! | `PUT /account/devices` | [`PutDeviceList`] | – |
 //! | `GET /account/info` | – | [`AccountSpace`] |
+//! | `POST /account/email/start` | [`ChangeEmail`] | – (409: the address has an account) |
+//! | `POST /account/email/finish` | [`ChangeEmailFinish`] | – |
+//! | `GET /account/export` | – | what the server knows of the account (JSON, to be saved as it comes) |
+//! | `POST /account/delete` | – | [`Deleting`] (409: it owns notebooks others use) |
+//! | `POST /account/keep` | – | – (an account being deleted) |
 //! | `GET /devices` | – | [`Devices`] |
 //! | `DELETE /devices/{id}` | – | [`DeviceRevoked`] |
 //! | `GET /accounts/lookup?email=` | – | [`AccountCard`] |
@@ -54,6 +59,8 @@
 //! log out; everything else is refused with [`Reject::Unproven`](crate::wire::Reject::Unproven). The table of
 //! routes and what each needs is `ROUTES` in `folio-cloud` (`http.rs`).
 //!
+//! **Language.** The server writes to an account in the language of its last `Accept-Language` (`es` or `en`).
+//!
 //! The browser page's own calls (`/auth/desktop/options`, `finish`, `cancel`) are JSON between the page
 //! and the server that served it (`folio-cloud`, `desktop.rs`).
 
@@ -79,6 +86,24 @@ pub struct EmailVerify {
     pub label: String,
     #[serde(with = "serde_bytes")]
     pub device_key: [u8; 32],
+}
+
+/// Move the account to another address: the code goes to that one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeEmail {
+    pub email: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeEmailFinish {
+    pub email: String,
+    pub code: String,
+}
+
+/// When the account goes for good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deleting {
+    pub at_ms: i64,
 }
 
 /// Whether the account has its keys yet.

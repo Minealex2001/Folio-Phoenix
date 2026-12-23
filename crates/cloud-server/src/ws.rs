@@ -79,7 +79,7 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
         };
         let s2 = session.clone();
         let who = match app.db(move |db| db.session(&s2)).await? {
-            Some(w) if w.device == device && w.suspended => {
+            Some(w) if w.device == device && (w.suspended || w.leaving.is_some()) => {
                 send(&mut sink, &suspended()).await?;
                 return Ok(());
             }
@@ -93,7 +93,7 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
         app.hub.join_device(who.device, c.id, c.tx.clone());
         let (d2, acc) = (app.cfg.quota_bytes, who.account);
         // Checked again now that a removal would reach this connection.
-        let (still, quota) = app.db(move |db| Ok((db.session(&session)?.is_some_and(|w| w.proven && !w.suspended), db.quota_of(acc, d2)?))).await?;
+        let (still, quota) = app.db(move |db| Ok((db.session(&session)?.is_some_and(|w| w.proven && !w.suspended && w.leaving.is_none()), db.quota_of(acc, d2)?))).await?;
         if !still {
             send(&mut sink, &unauthorized()).await?;
             return Ok(());

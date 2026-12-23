@@ -73,7 +73,7 @@ claves, ranuras, equipos ni libretas, ni conectarse a `/ws`; el servidor contest
 **Tener la AK no la demuestra**: un equipo robado la tiene en su llavero.
 
 - La tabla `ROUTES` de `cloud-server/src/http.rs` dice qué pide cada ruta (`Public`, `Unproven`, `Proven`) y se aplica antes de la
-  ruta. Una ruta que no esté en la tabla se rechaza, y una prueba recorre todas con una sesión sin demostrar. Sin demostrar solo se
+  ruta (`Returning`: también con la cuenta borrándose). Una ruta que no esté en la tabla se rechaza, y una prueba recorre todas con una sesión sin demostrar. Sin demostrar solo se
   puede salir, registrar la primera contraseña y crear la cuenta si aún no tiene claves, probar la contraseña o la clave de
   recuperación y pedir ayuda a otro equipo.
 - **Reautenticación:** aparte, y solo en memoria, 10 minutos por sesión tras un login OPAQUE o la prueba de recuperación. La exigen
@@ -85,6 +85,23 @@ claves, ranuras, equipos ni libretas, ni conectarse a `/ws`; el servidor contest
   sal es otra que la de la ranura, así que no ayuda a abrirla. El servidor guarda su SHA-256, que llega con la ranura al crear la
   cuenta o cambiar la clave. Intentos limitados como los de la contraseña, con su propia cuenta.
 - Quitar un equipo borra sus sesiones. Si vuelve a entrar, sigue quitado hasta que su sesión se demuestre.
+
+## Tu cuenta (C3d)
+
+`cloud-server/src/own.rs`; en `folio-sync`, `Account::{change_email_start, change_email_finish, export, delete}` y `SignedIn::keep`.
+
+- **Cambiar el correo** (`POST /account/email/start|finish`): pide reautenticación y un código al correo nuevo, guardado para esa
+  cuenta y esa dirección: no sirve para entrar ni en otra cuenta. Un correo con cuenta da 409. Las claves no cambian, los demás
+  equipos siguen dentro y la dirección anterior recibe un aviso y queda libre.
+- **Descargar mis datos** (`GET /account/export`): JSON con lo que el servidor sabe (cuenta, equipos, passkeys, libretas por su id). Sin
+  claves ni registros OPAQUE. Las libretas las descarga la app.
+- **Borrar** (`POST /account/delete`): pide reautenticación; 409 si alguna libreta propia la usan otros. Cierra todas las sesiones y
+  marca la cuenta para dentro de 30 días. Hasta entonces, quien entre y se demuestre solo puede conservarla (`POST /account/keep`),
+  volver a demostrarse o salir: lo demás da 403 `Deleting {at_ms}`, también una sesión con solo el código. Lo que borra o suspende un
+  administrador no lo deshace la persona (403 `Suspended`).
+- **Avisos por correo:** equipo nuevo (al demostrarse su sesión; ni el primero ni uno conocido), passkey nueva, contraseña o clave de
+  recuperación nuevas, correo cambiado y cuenta que se borra. Van en el idioma de la app (`Accept-Language`, que se guarda en la
+  cuenta), o en los dos si no se sabe. Si un aviso no sale, la acción sigue adelante y queda en Errores del panel.
 
 ## OPAQUE
 
@@ -355,9 +372,10 @@ que no abre (movido de otra libreta, o cambiado) se da por desconocido.
 
 Ve: correos, ids de cuentas, dispositivos, libretas y miembros; claves públicas (identidades, dispositivos, MK); los
 rosters y listas de dispositivos (firmados, en claro: quién es miembro de qué, con qué rol y desde qué época); tamaños
-(rellenados por tramos), horas y número de lotes; IP de las conexiones; si una libreta tiene contraseña propia; los
-tamaño en tres tramos del nombre de cada libreta y si tiene; espacio usado; etiqueta y último uso de cada equipo; los
-registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al ritmo de Argon2id).
+(rellenados por tramos), horas y número de lotes; IP de las conexiones; si una libreta tiene contraseña propia; el
+tamaño en tres tramos del nombre de cada libreta y si tiene; espacio usado; etiqueta y último uso de cada equipo; el
+idioma de la cuenta; los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
+ritmo de Argon2id).
 
 También ve las credenciales de las passkeys (clave pública, id, nombre, último uso y si tienen ranura) y, al usar un equipo con
 sesión, qué equipos hablan, el localizador, los mensajes de SPAKE2 y la AK envuelta.
@@ -381,8 +399,7 @@ Lo que un servidor malicioso **sí** podría hacer y queda pendiente:
 
 - Probar el envío real de correos por SMTP.
 - Rotar la AK y la identidad al quitar un dispositivo («Un equipo robado, después de quitarlo»).
-- Passkeys: probarlas con Windows Hello (lo hace el dueño), la vía nativa de macOS (con la app firmada y el dominio asociado), aviso
-  por correo al añadir una, y rotar la AK al quitar una. Detrás de un proxy, los límites por IP necesitan `--trusted-proxy`.
+- Passkeys: probarlas con Windows Hello (lo hace el dueño), la vía nativa de macOS (con la app firmada y el dominio asociado), y rotar la AK al quitar una. Detrás de un proxy, los límites por IP necesitan `--trusted-proxy`.
 - Añadir miembros a una libreta con contraseña propia (necesita que el invitado cree su MK: invitaciones, C7). Un equipo que
   abrió una libreta con su clave de recuperación ya puede ponerle otra contraseña.
 - Traspaso de propiedad: hecho en `folio-sync` y en el servidor; la pantalla, con «Compartir».

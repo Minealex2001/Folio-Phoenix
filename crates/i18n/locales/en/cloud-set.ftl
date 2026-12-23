@@ -17,6 +17,9 @@ cloud-set-out-sub = The keys leave this computer. Your notebooks stay here.
 
 cloud-set-space = Storage
 cloud-set-space-of = { $used } of { $total }
+cloud-set-what-takes = See what takes it
+cloud-set-full = There is no room left. Nothing is lost: changes stay on this computer until there is.
+cloud-set-full-stay = Changes stay on this computer.
 cloud-set-this-notebook = This notebook
 cloud-set-notebooks = Notebooks
 cloud-set-notebooks-count = { $count ->
@@ -83,6 +86,7 @@ cloud-set-st-offline = Offline
 cloud-set-st-error = Sync error
 cloud-set-st-password = Password needed
 cloud-set-st-ended = Session ended
+cloud-set-st-full = No room in the cloud
 cloud-set-st-conflicts = { $count ->
     [one] 1 conflict
    *[other] { $count } conflicts
@@ -97,6 +101,8 @@ cloud-set-nb-uploading = { $count ->
    *[other] Uploading { $count } changes
 }
 cloud-set-nb-on-open = When opened
+cloud-set-nb-full = No room. Changes stay on this computer.
+cloud-set-nb-not-up = Not uploaded
 
 cloud-set-list-menu = In Folio Cloud…
 cloud-set-list-title = In Folio Cloud

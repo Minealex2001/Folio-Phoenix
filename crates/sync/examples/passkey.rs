@@ -82,6 +82,7 @@ async fn main() -> Result<()> {
         SignIn::Open(b) if b.identity_public() == a.identity_public() => println!("   Signed in, and the account is open."),
         SignIn::Open(_) => bail!("another account opened"),
         SignIn::Locked(_) => println!("   Signed in, but the keys stay closed (no PRF): the password would be asked."),
+        SignIn::Deleting(_) => bail!("the account is being deleted"),
     }
     a.remove_passkey(&cred).await?;
     println!("\nDone. The passkey is off the test account; delete it from your system's passkeys too (localhost).");

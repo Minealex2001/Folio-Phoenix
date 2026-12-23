@@ -37,6 +37,7 @@ pub(super) fn error_text(e: &anyhow::Error) -> String {
             AccountError::NeedsNotebookPassword => tr!("cloud-set-err-needs-password"),
             AccountError::NoSpace { .. } => tr!("cloud-set-err-quota"),
             AccountError::NotFolioCloud => tr!("cloud-set-server-other"),
+            AccountError::Deleting { at_ms } => tr!("cloud-acct-err-deleting", date = super::account_dialog::day(*at_ms).as_str()),
             _ => tr!("cloud-set-err-other"),
         };
     }

@@ -19,6 +19,10 @@ use crate::account::{Account, AccountError, SignedIn};
 use crate::transport::{WsTransport, http_status, rejected_locked};
 
 fn link_error(e: anyhow::Error) -> anyhow::Error {
+    let e = crate::account::deleting(e);
+    if e.is::<AccountError>() {
+        return e;
+    }
     if let Some(ms) = rejected_locked(&e) {
         return AccountError::Locked { retry_after_ms: ms }.into();
     }

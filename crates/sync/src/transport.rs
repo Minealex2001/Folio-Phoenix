@@ -209,6 +209,7 @@ impl WsTransport {
         let url = format!("{}{}", self.base, path);
         let agent = self.agent.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let slow_answer = self.stall * 2;
+        let lang = folio_i18n::lang().code();
         let token = auth.then(|| format!("Bearer {}", self.session));
         let abandoned = Arc::new(AtomicBool::new(false));
         let _guard = Abandon(abandoned.clone());
@@ -217,21 +218,21 @@ impl WsTransport {
             let unreachable = |e: ureq::Error| Unreachable(format!("{method} {path_only}: {e}"));
             let resp = match (method, body) {
                 ("GET", _) => {
-                    let mut r = agent.get(&url);
+                    let mut r = agent.get(&url).header("Accept-Language", lang);
                     if let Some(t) = &token {
                         r = r.header("Authorization", t);
                     }
                     r.call()
                 }
                 ("DELETE", _) => {
-                    let mut r = agent.delete(&url);
+                    let mut r = agent.delete(&url).header("Accept-Language", lang);
                     if let Some(t) = &token {
                         r = r.header("Authorization", t);
                     }
                     r.call()
                 }
                 (m, b) => {
-                    let mut r = if m == "PUT" { agent.put(&url) } else { agent.post(&url) };
+                    let mut r = if m == "PUT" { agent.put(&url) } else { agent.post(&url) }.header("Accept-Language", lang);
                     if let Some(t) = &token {
                         r = r.header("Authorization", t);
                     }

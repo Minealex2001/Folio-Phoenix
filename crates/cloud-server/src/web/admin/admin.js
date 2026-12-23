@@ -372,7 +372,7 @@ const V = {
 };
 const ACC_FILTERS = [() => true, a => a.state === 'active', a => a.state === 'suspended', near];
 
-const LOG_ICONS = {invite: 'mail', invite_resend: 'send', invite_remove: 'x', registration: 'users', limit: 'hard-drive', default_limit: 'hard-drive', suspend: 'ban', resume: 'check', delete: 'trash-2', undelete: 'undo-2', deleted: 'trash-2',
+const LOG_ICONS = {invite: 'mail', invite_resend: 'send', invite_remove: 'x', registration: 'users', limit: 'hard-drive', default_limit: 'hard-drive', suspend: 'ban', resume: 'check', delete: 'trash-2', undelete: 'undo-2', deleted: 'trash-2', delete_own: 'trash-2', keep_own: 'undo-2', email_own: 'mail',
   sign_out: 'log-out', backup: 'download', backup_check: 'check', keep: 'layers', mail_test: 'send', passkey_add: 'key-round', passkey_remove: 'key-round', admin_new: 'user-plus', sign_in: 'shield-check'};
 function phrase(l) { // icon and sentence of one entry of the log
   const a = l.args || {}, no = a.ok === false ? '_bad' : '';

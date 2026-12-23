@@ -8,6 +8,7 @@
 //! | `PUT/GET /notebooks/{id}/snapshots/{doc_key}` | the latest sealed snapshot of a document |
 //! | `PUT/GET /blobs/{notebook}/{blob}` | sealed attachments |
 //! | account, OPAQUE, roster and key routes | `account.rs` (table in `folio_cloud_proto::api`) |
+//! | changing the address, the export, deleting the account | `own.rs` |
 //! | passkeys, the browser page, a new device's request | `passkey.rs`, `desktop.rs`, `link.rs` |
 //! | `GET /dev/last-code?email=` | only with `--dev` (JSON) |
 //!
@@ -32,7 +33,8 @@ use serde::Deserialize;
 
 use crate::App;
 use crate::account as acct;
-use crate::{desktop, link, passkey};
+use crate::mail::Lang;
+use crate::{desktop, link, own, passkey};
 use crate::db::Authed;
 
 pub struct HttpErr(pub StatusCode, pub ApiError);
@@ -49,7 +51,7 @@ impl From<Reject> for HttpErr {
             Reject::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
             Reject::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Reject::QuotaExceeded { .. } => StatusCode::INSUFFICIENT_STORAGE,
-            Reject::NotMember | Reject::ReadOnly | Reject::WrongDevice | Reject::BadSignature | Reject::Unproven | Reject::ConfirmPassword | Reject::Suspended => StatusCode::FORBIDDEN,
+            Reject::NotMember | Reject::ReadOnly | Reject::WrongDevice | Reject::BadSignature | Reject::Unproven | Reject::ConfirmPassword | Reject::Suspended | Reject::Deleting { .. } => StatusCode::FORBIDDEN,
             Reject::UnknownNotebook => StatusCode::NOT_FOUND,
             Reject::BadHeader { .. } | Reject::WrongEpoch { .. } => StatusCode::BAD_REQUEST,
             Reject::CounterReplay { .. } | Reject::StaleSnapshot { .. } => StatusCode::CONFLICT,
@@ -121,6 +123,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/link/{id}/done", post(link::done))
         .route("/link/{id}/cancel", post(link::cancel))
         .route("/account/info", get(acct::account_info))
+        .route("/account/email/start", post(own::email_start))
+        .route("/account/email/finish", post(own::email_finish))
+        .route("/account/export", get(own::export))
+        .route("/account/delete", post(own::delete))
+        .route("/account/keep", post(own::keep))
         .route("/devices", get(acct::list_devices))
         .route("/devices/{id}", delete(acct::revoke_device))
         .route("/accounts/lookup", get(acct::lookup))
@@ -138,6 +145,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/blobs/{notebook}/{blob}", put(put_blob).get(get_blob));
     if app.cfg.dev {
         r = r.route("/dev/last-code", get(acct::dev_last_code));
+        r = r.route("/dev/mails", get(own::dev_mails));
     }
     r.layer(middleware::from_fn_with_state(app.clone(), guard)).layer(DefaultBodyLimit::max(limit)).with_state(app)
 }
@@ -150,6 +158,8 @@ pub enum Access {
     Public,
     /// Any session at all, a suspended account's too: to log out.
     Any,
+    /// Like [`Access::Unproven`], and also of an account its owner is deleting: to prove itself, and then keep it.
+    Returning,
     /// Any session, also one with only an email code behind it: what it needs to prove itself, to create the
     /// account. What the route does with a session that is not proven is in its handler.
     Unproven,
@@ -168,16 +178,21 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/auth/logout", Any),
         ("POST", "/opaque/register/start", Unproven),
         ("POST", "/opaque/register/finish", Unproven),
-        ("POST", "/opaque/login/start", Unproven),
-        ("POST", "/opaque/login/finish", Unproven),
+        ("POST", "/opaque/login/start", Returning),
+        ("POST", "/opaque/login/finish", Returning),
         ("PUT", "/account/setup", Unproven),
-        ("POST", "/account/recover", Unproven),
+        ("POST", "/account/recover", Returning),
         ("GET", "/account/keys", Proven),
         ("PUT", "/account/slots", Proven),
         ("PUT", "/account/devices", Proven),
         ("GET", "/account/passkeys", Proven),
         ("DELETE", "/account/passkeys/{cred}", Proven),
         ("GET", "/account/info", Proven),
+        ("POST", "/account/email/start", Proven),
+        ("POST", "/account/email/finish", Proven),
+        ("GET", "/account/export", Proven),
+        ("POST", "/account/delete", Proven),
+        ("POST", "/account/keep", Returning),
         ("POST", "/auth/passkey/login/start", Public),
         ("POST", "/auth/passkey/login/finish", Public),
         ("POST", "/auth/passkey/register/start", Proven),
@@ -220,6 +235,7 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("PUT", "/blobs/{notebook}/{blob}", Proven),
         ("GET", "/blobs/{notebook}/{blob}", Proven),
         ("GET", "/dev/last-code", Public),
+        ("GET", "/dev/mails", Public),
     ]
 };
 
@@ -232,17 +248,26 @@ fn access(method: &str, path: &str) -> Option<Access> {
 async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
     // Without a matched path there is no such route: the 404 says it.
     let route = req.extensions().get::<MatchedPath>().map(|p| format!("{} {}", req.method(), p.as_str()));
-    let mut account = None;
+    let mut caller = None;
     if let Some(path) = req.extensions().get::<MatchedPath>() {
         let checked = match access(req.method().as_str(), path.as_str()) {
             Some(Access::Public) => Ok(()),
             Some(Access::Any) => auth_any(&app, req.headers()).await.map(drop),
-            Some(Access::Unproven) => auth_unproven(&app, req.headers()).await.map(|w| account = Some(w.account)),
-            Some(Access::Proven) => auth(&app, req.headers()).await.map(|w| account = Some(w.account)),
+            Some(Access::Returning) => auth_returning(&app, req.headers()).await.map(|w| caller = Some(w)),
+            Some(Access::Unproven) => auth_unproven(&app, req.headers()).await.map(|w| caller = Some(w)),
+            Some(Access::Proven) => auth(&app, req.headers()).await.map(|w| caller = Some(w)),
             None => Err(plain(StatusCode::METHOD_NOT_ALLOWED, "no such route")),
         };
         if let Err(e) = checked {
             return e.into_response();
+        }
+    }
+    let account = caller.as_ref().map(|w| w.account);
+    if let (Some(w), Some(lang)) = (caller, Lang::of(req.headers())) {
+        if w.lang != Some(lang) {
+            if let Err(e) = app.db(move |db| db.set_lang(w.account, lang)).await {
+                folio_log::error("cloud: an account's language could not be kept", &[("error", folio_log::err(&e))]);
+            }
         }
     }
     let r = next.run(req).await;
@@ -268,6 +293,15 @@ pub(crate) async fn auth(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, 
 /// The caller, even if only an email code is behind its session: for the routes marked
 /// [`Access::Unproven`], which must decide what such a session may do.
 pub(crate) async fn auth_unproven(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
+    let who = auth_returning(app, headers).await?;
+    if let Some(at_ms) = who.leaving {
+        return Err(Reject::Deleting { at_ms }.into());
+    }
+    Ok(who)
+}
+
+/// Like [`auth_unproven`], also of an account its owner is deleting ([`Access::Returning`]).
+pub(crate) async fn auth_returning(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed, HttpErr> {
     let who = auth_any(app, headers).await?;
     if who.suspended {
         return Err(Reject::Suspended.into());

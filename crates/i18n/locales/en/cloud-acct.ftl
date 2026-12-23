@@ -157,6 +157,17 @@ cloud-acct-err-link-cancelled = It was cancelled on one of the two computers.
 cloud-acct-err-link-taken = Another computer is already showing its code.
 cloud-acct-err-link-tampered = Someone altered the messages between the two computers. It was stopped.
 
+## An account being deleted
+cloud-acct-going-title = Your account is going to be deleted
+cloud-acct-going-sub = On { $date }, { $email } goes with what is in the cloud.
+cloud-acct-going-note = If you keep it, nothing is lost. You will have to sign in again on your other devices.
+cloud-acct-going-let = Let it go
+cloud-acct-going-keep = Keep the account
+cloud-acct-going-kept = Your account is still here
+cloud-acct-err-taken = That email already has another account.
+cloud-acct-err-shares = First, hand over the notebooks you share.
+cloud-acct-err-deleting = Your account goes on { $date }. Sign in with your password to keep it.
+
 ## The key's PDF sheet (the account's; a notebook's is in data-security.ftl)
 cloud-acct-pdf-file = Folio Cloud
 cloud-acct-pdf-heading = FOLIO CLOUD ACCOUNT

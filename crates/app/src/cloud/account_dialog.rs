@@ -2,18 +2,20 @@
 //!
 //! - `dialog.rs`: «Crear cuenta» and «Entrar en Folio Cloud».
 //! - `small.rs`: what Ajustes opens (confirm or change the password, a new recovery key, a passkey).
+//! - `yours.rs`: «Tus datos»: another address, and deleting the account.
 //! - `help.rs`: the code shown to a new computer, also over the lock and with no notebook open.
 //! - `errors.rs`, `parts.rs`, `passkey.rs`: messages, shared pieces, and which way a passkey goes.
 //!
-//! Debug builds: `FOLIO_START_CLOUD=create|signin|confirm|password|key|passkey` opens that dialog once the window is up
-//! (the last four as soon as the account is open; with commas, one after the other: `signin,password`), and `FOLIO_TEST_PASSKEY_PAGE` (see `passkey.rs`).
+//! Debug builds: `FOLIO_START_CLOUD=create|signin|confirm|password|key|passkey|email|delete|export` opens that dialog once the window is up
+//! (all but the first two as soon as the account is open; with commas, one after the other: `signin,password`), and `FOLIO_TEST_PASSKEY_PAGE` (see `passkey.rs`).
 
 mod dialog;
 mod errors;
 mod help;
-mod parts;
+pub(super) mod parts;
 mod passkey;
 mod small;
+pub(super) mod yours;
 
 use std::time::Duration;
 
@@ -29,6 +31,13 @@ use crate::app::FolioApp;
 use dialog::{AccountDialog, AccountEvent};
 use help::{HelpClosed, HelpDialog};
 use small::{Kind, SmallDialog, SmallEvent};
+use yours::{YoursDialog, YoursEvent};
+pub(crate) use yours::Kind as Yours;
+
+/// A day as the dialogs say it, in local time.
+pub(super) fn day(ms: i64) -> String {
+    crate::recovery_pdf::spanish_date(ms + crate::clock::Clock::now().offset_ms)
+}
 
 type Then = Box<dyn FnOnce(&mut FolioApp, &mut Context<FolioApp>)>;
 
@@ -38,6 +47,7 @@ pub struct AccountUi {
     small: Option<(Entity<SmallDialog>, Subscription)>,
     /// What waits for the password in `small`.
     then: Option<Then>,
+    yours: Option<(Entity<YoursDialog>, Subscription)>,
     help: Option<(Entity<HelpDialog>, Subscription)>,
     /// Devices asking for a code, with their notice.
     asking: Vec<(LinkRequest, u64)>,
@@ -72,6 +82,24 @@ impl FolioApp {
             }
         });
         self.cloud_ui.account.main = Some((d, sub));
+        cx.notify();
+    }
+
+    /// «Cambiar el correo» and «Borrar la cuenta».
+    pub(crate) fn open_cloud_yours(&mut self, kind: Yours, cx: &mut Context<Self>) {
+        if self.cloud.read(cx).account().is_none() || self.cloud_ui.account.yours.is_some() {
+            return;
+        }
+        let cloud = self.cloud.clone();
+        let d = cx.new(|cx| YoursDialog::new(kind, cloud, cx));
+        let sub = cx.subscribe(&d, |this, _, ev: &YoursEvent, cx| match ev {
+            YoursEvent::Download => this.open_cloud_export(cx),
+            YoursEvent::Closed => {
+                this.cloud_ui.account.yours = None;
+                cx.notify();
+            }
+        });
+        self.cloud_ui.account.yours = Some((d, sub));
         cx.notify();
     }
 
@@ -164,6 +192,8 @@ impl FolioApp {
                 }
             } else if let Some((d, _)) = &this.cloud_ui.account.small {
                 d.update(cx, |d, cx| d.refocus(cx));
+            } else if let Some((d, _)) = &this.cloud_ui.account.yours {
+                d.update(cx, |d, cx| d.refocus(cx));
             } else if let Some((d, _)) = &this.cloud_ui.account.main {
                 d.update(cx, |d, cx| d.refocus(cx));
             }
@@ -191,6 +221,12 @@ impl FolioApp {
         }
         let mut out = Vec::new();
         if let Some((d, _)) = &self.cloud_ui.account.main {
+            if back {
+                d.update(cx, |d, cx| d.refocus(cx));
+            }
+            out.push(d.clone().into_any_element());
+        }
+        if let Some((d, _)) = &self.cloud_ui.account.yours {
             if back {
                 d.update(cx, |d, cx| d.refocus(cx));
             }
@@ -229,6 +265,9 @@ impl FolioApp {
                         "signin" => this.open_cloud_account(AccountFlow::SignIn, cx),
                         "password" if signed => this.cloud_change_password(cx),
                         "key" if signed => this.cloud_new_recovery_key(cx),
+                        "email" if signed => this.open_cloud_yours(Yours::Email, cx),
+                        "delete" if signed => this.open_cloud_yours(Yours::Delete, cx),
+                        "export" if signed => this.open_cloud_export(cx),
                         "passkey" if signed => this.cloud_add_passkey(cx),
                         "confirm" if signed => this.cloud_confirm_password(Box::new(|_, _| ()), cx),
                         _ => return false,

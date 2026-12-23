@@ -172,7 +172,7 @@ Cambia respecto a la maqueta, por cómo funciona por dentro:
 El resto queda como en la maqueta: icono `cloud-check`, «Cerrar sesión» en Cuenta y «Sincronizar esta libreta» en Libreta
 y seguridad. Compartir se decide en C7.
 
-## Tu cuenta y tus datos (2026-12-22, propuesta sin aprobar)
+## Tu cuenta y tus datos (2026-12-22, aprobada por el dueño)
 
 Pantallas 9 a 13, para lo que falta de la C3d. Todo sale de Ajustes › Folio Cloud › Cuenta, sección nueva «Tus datos».
 

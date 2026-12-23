@@ -35,6 +35,7 @@ mod http;
 pub use http::{Access, ROUTES};
 mod hub;
 mod link;
+mod own;
 pub mod mail;
 mod passkey;
 pub mod proxy;

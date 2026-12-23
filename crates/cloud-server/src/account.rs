@@ -40,10 +40,11 @@ use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
 use crate::App;
-use crate::db::{Authed, CodeCheck, LoginGate};
-use crate::http::{HttpErr, Res, auth, auth_any, auth_unproven, cbor, plain};
+use crate::db::{Authed, CodeCheck, LoginGate, Proved};
+use crate::http::{HttpErr, Res, auth, auth_any, auth_returning, auth_unproven, cbor, plain};
 use crate::hub::Fwd;
-use crate::mail::Mail;
+use crate::mail::{Lang, Mail};
+use crate::own::tell;
 
 /// How long a started OPAQUE login waits for its finish.
 const LOGIN_WAIT: Duration = Duration::from_secs(120);
@@ -83,7 +84,7 @@ pub(crate) fn email_tag(email: &str) -> String {
     hex(&Sha256::digest(email.as_bytes())[..6])
 }
 
-fn code_hash(app: &App, email: &str, code: &str) -> Vec<u8> {
+pub(crate) fn code_hash(app: &App, email: &str, code: &str) -> Vec<u8> {
     let mut m = <hmac::Hmac<Sha256>>::new_from_slice(&app.setup.code_key[..]).expect("HMAC takes any key length");
     m.update(email.as_bytes());
     m.update(&[0]);
@@ -91,7 +92,7 @@ fn code_hash(app: &App, email: &str, code: &str) -> Vec<u8> {
     m.finalize().into_bytes().to_vec()
 }
 
-fn new_code() -> String {
+pub(crate) fn new_code() -> String {
     // Uniform over 10^8 (rejection sampling of a u32).
     loop {
         let r = u32::from_be_bytes(*folio_cloud_proto::crypto::random::<4>());
@@ -112,6 +113,15 @@ pub(crate) fn under_limit(app: &App, key: String, per_hour: u32) -> bool {
     }
     v.push(now);
     true
+}
+
+/// One more code to `email`, asked from `peer`: within the hour's limits?
+pub(crate) fn may_send_code(app: &App, peer: SocketAddr, email: &str) -> Result<(), HttpErr> {
+    if under_limit(app, format!("ip:{}", crate::proxy::limit_key(peer.ip())), app.cfg.codes_per_ip_hour) && under_limit(app, format!("email:{email}"), app.cfg.codes_per_email_hour) {
+        return Ok(());
+    }
+    folio_log::warn("auth: code send rate-limited", &[("email", folio_log::text(email_tag(email)))]);
+    Err(Reject::RateLimited { retry_after_ms: 3_600_000 }.into())
 }
 
 /// What needs the password proved again, and it was not in the last minutes.
@@ -165,6 +175,13 @@ pub(crate) async fn ready(app: &Arc<App>, headers: &HeaderMap) -> Result<Authed,
     Ok(who)
 }
 
+/// Tell the account by mail of a device it did not know, once its session proved itself.
+pub(crate) fn welcome(app: &Arc<App>, who: &Authed, proved: Proved) {
+    if proved == Proved::NewDevice {
+        tell(app, who.account, Mail::NewDevice { device: who.device });
+    }
+}
+
 /// The hash of the recovery key's proof to store with these slots: there is one exactly when a recovery slot is
 /// put, so the key that proves is always the key that opens.
 fn recovery_hash(slots: &[Slot], proof: Option<&[u8; 32]>) -> Result<Option<Vec<u8>>, HttpErr> {
@@ -184,13 +201,10 @@ fn check_slots(slots: &[Slot], passkeys: bool) -> Result<(), HttpErr> {
 
 // ------------------------------------------------------------------ email codes
 
-pub async fn email_start(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, b: Bytes) -> Res {
+pub async fn email_start(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, b: Bytes) -> Res {
     let req: EmailStart = body(&b)?;
     let email = normalize_email(&req.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;
-    if !under_limit(&app, format!("ip:{}", crate::proxy::limit_key(peer.ip())), app.cfg.codes_per_ip_hour) || !under_limit(&app, format!("email:{email}"), app.cfg.codes_per_email_hour) {
-        folio_log::warn("auth: code send rate-limited", &[("email", folio_log::text(email_tag(&email)))]);
-        return Err(HttpErr::from(Reject::RateLimited { retry_after_ms: 3_600_000 }));
-    }
+    may_send_code(&app, peer, &email)?;
     let (e2, open) = (email.clone(), app.cfg.dev);
     // The answer is the same for everybody; only the owner of the address learns whether there is a code.
     let mail = if app.db(move |db| db.may_register(&e2, open)).await? {
@@ -202,7 +216,7 @@ pub async fn email_start(State(app): State<Arc<App>>, ConnectInfo(peer): Connect
         Mail::NotInvited
     };
     let invited = matches!(mail, Mail::Code { .. });
-    if app.mail(&email, mail).await.is_err() {
+    if app.mail(&email, mail, Lang::of(&headers)).await.is_err() {
         return Err(plain(StatusCode::BAD_GATEWAY, "the code could not be sent"));
     }
     folio_log::info("auth: code asked", &[("email", folio_log::text(email_tag(&email))), ("invited", invited.into())]);
@@ -278,7 +292,7 @@ pub async fn dev_last_code(State(app): State<Arc<App>>, Query(q): Query<EmailQue
 
 #[derive(Deserialize)]
 pub struct EmailQuery {
-    email: String,
+    pub(crate) email: String,
 }
 
 // ------------------------------------------------------------------ OPAQUE
@@ -288,6 +302,14 @@ pub struct EmailQuery {
 async fn opaque_caller(app: &Arc<App>, headers: &HeaderMap, scope: OpaqueScope) -> Result<Authed, HttpErr> {
     match scope {
         OpaqueScope::Account => auth_unproven(app, headers).await,
+        OpaqueScope::Notebook(_) => ready(app, headers).await,
+    }
+}
+
+/// [`opaque_caller`] of a login: the owner of an account being deleted proves itself with it, to keep it.
+async fn login_caller(app: &Arc<App>, headers: &HeaderMap, scope: OpaqueScope) -> Result<Authed, HttpErr> {
+    match scope {
+        OpaqueScope::Account => auth_returning(app, headers).await,
         OpaqueScope::Notebook(_) => ready(app, headers).await,
     }
 }
@@ -338,7 +360,7 @@ pub async fn register_finish(State(app): State<Arc<App>>, headers: HeaderMap, b:
             return Err(plain(StatusCode::BAD_REQUEST, "bad slot"));
         }
     }
-    let a = app.clone();
+    let (a, replaced) = (app.clone(), req.slot.is_some());
     app.db(move |db| {
         // Checked with the database held: nobody sets the account up in between.
         if let Err(e) = may_replace(&a, db, &who, req.scope, &owner)? {
@@ -366,6 +388,9 @@ pub async fn register_finish(State(app): State<Arc<App>>, headers: HeaderMap, b:
         Ok(Ok(()))
     })
     .await??;
+    if replaced && nb.is_none() {
+        tell(&app, acc, Mail::NewPassword);
+    }
     folio_log::info("auth: password registered", &[("account", folio_log::text(acc.to_string())), ("scope", folio_log::text(scope))]);
     Ok(StatusCode::OK.into_response())
 }
@@ -379,7 +404,7 @@ fn scope_tag(s: OpaqueScope) -> String {
 
 pub async fn login_start(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
     let req: OpaqueStart = body(&b)?;
-    let who = opaque_caller(&app, &headers, req.scope).await?;
+    let who = login_caller(&app, &headers, req.scope).await?;
     let owner = owner_of_scope(&who, req.scope);
     let o = owner.clone();
     let (gate, record) = app.db(move |db| Ok((db.login_attempt(&o)?, db.opaque_record(&o)?))).await?;
@@ -405,7 +430,7 @@ pub async fn login_start(State(app): State<Arc<App>>, headers: HeaderMap, b: Byt
 
 pub async fn login_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
     let req: OpaqueFinish = body(&b)?;
-    let who = opaque_caller(&app, &headers, req.scope).await?;
+    let who = login_caller(&app, &headers, req.scope).await?;
     let owner = owner_of_scope(&who, req.scope);
     let pending = req.login.and_then(|id| app.logins.lock().unwrap_or_else(|e| e.into_inner()).remove(&id));
     let Some(p) = pending.filter(|p| p.owner == owner && p.token_hash == who.token_hash && p.until > Instant::now()) else {
@@ -419,13 +444,14 @@ pub async fn login_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: By
     let live = app
         .db(move |db| {
             db.login_succeeded(&o)?;
-            if req.scope == OpaqueScope::Account { db.prove_session(&h) } else { Ok(true) }
+            if req.scope == OpaqueScope::Account { db.prove_session(&h) } else { Ok(Proved::Known) }
         })
         .await?;
-    if !live {
+    if live == Proved::Gone {
         return Err(plain(StatusCode::UNAUTHORIZED, "unknown or expired session"));
     }
     grant_reauth(&app, &who.token_hash, &owner);
+    welcome(&app, &who, live);
     folio_log::info("auth: password login", &[("account", folio_log::text(who.account.to_string())), ("scope", folio_log::text(scope_tag(req.scope)))]);
     Ok(StatusCode::OK.into_response())
 }
@@ -482,23 +508,24 @@ pub async fn account_keys(State(app): State<Arc<App>>, headers: HeaderMap) -> Re
 
 /// The session proves the account's recovery key. Tries are counted like a password's, apart from it.
 pub async fn recover(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
-    let who = auth_unproven(&app, &headers).await?;
+    let who = auth_returning(&app, &headers).await?;
     let req: RecoveryProof = body(&b)?;
     let (acc, h) = (who.account, who.token_hash.clone());
     let given = Sha256::digest(req.proof);
-    let ok = app
+    let proved = app
         .db(move |db| {
             Ok(match db.check_recovery(acc, &given)? {
-                Ok(right) => Ok(right && db.prove_session(&h)?),
+                Ok(right) => Ok(if right { db.prove_session(&h)? } else { Proved::Gone }),
                 Err(ms) => Err(HttpErr::from(Reject::RateLimited { retry_after_ms: ms as u64 })),
             })
         })
         .await??;
-    if !ok {
+    if proved == Proved::Gone {
         folio_log::warn("auth: recovery key refused", &[("account", folio_log::text(acc.to_string()))]);
         return Err(plain(StatusCode::UNAUTHORIZED, "wrong recovery key"));
     }
     grant_reauth(&app, &who.token_hash, &opaque::owner_account(acc));
+    welcome(&app, &who, proved);
     folio_log::info("auth: recovery key proved", &[("account", folio_log::text(acc.to_string()))]);
     Ok(StatusCode::OK.into_response())
 }
@@ -511,7 +538,7 @@ pub async fn put_account_slots(State(app): State<Arc<App>>, headers: HeaderMap, 
     if !has_reauth(&app, &who.token_hash, &opaque::owner_account(who.account)) {
         return Err(needs_reauth());
     }
-    let acc = who.account;
+    let (acc, new_key) = (who.account, recovery.is_some());
     app.db(move |db| {
         for s in &req.slots {
             if let SlotKind::Prf(c) = &s.kind {
@@ -524,6 +551,9 @@ pub async fn put_account_slots(State(app): State<Arc<App>>, headers: HeaderMap, 
         Ok(Ok(()))
     })
     .await??;
+    if new_key {
+        tell(&app, acc, Mail::NewRecoveryKey);
+    }
     folio_log::info("auth: account slots replaced", &[("account", folio_log::text(acc.to_string()))]);
     Ok(StatusCode::OK.into_response())
 }

@@ -10,6 +10,8 @@ folio-cloud-proto = { path = "../cloud-proto" }
 folio-store = { path = "../store" }
 # The system keychain (account key, session, device key, member keys).
 folio-secrets = { path = "../secrets" }
+# The language the server writes to the person in.
+folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 serde.workspace = true

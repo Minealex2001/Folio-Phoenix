@@ -26,7 +26,7 @@ fn why(e: anyhow::Error) -> AccountError {
 fn open(s: SignIn) -> Account {
     match s {
         SignIn::Open(a) => a,
-        SignIn::Locked(_) => panic!("the passkey did not open the keys"),
+        s => panic!("the passkey did not open the keys: {s:?}"),
     }
 }
 

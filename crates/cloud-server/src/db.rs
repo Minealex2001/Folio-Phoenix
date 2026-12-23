@@ -10,6 +10,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use crate::mail::Lang;
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::account::{CredId, IdentityPublic, SlotKind};
 use folio_cloud_proto::api::{AccountSpace, DeviceRow, EnvelopeOut, JoinSize, NotebookRow, PasskeyInfo, Slot};
@@ -21,8 +22,19 @@ use sha2::{Digest, Sha256};
 /// holds only development accounts without keys: it is refused, not migrated. 3: C3b (passkeys; a new
 /// table, so 2 is migrated). 4: C3c (space per account, notebook names, when a notebook last changed).
 /// 5: sessions that must prove themselves, and the recovery key's proof. 6: C3d (the admin panel,
-/// `admin/db.rs`; suspended and deleted accounts).
-const SCHEMA_VERSION: i64 = 6;
+/// `admin/db.rs`; suspended and deleted accounts). 7: deletion by the account's owner, the language to write to
+/// each account in, and which devices it was told about.
+const SCHEMA_VERSION: i64 = 7;
+
+/// Added in 7. `delete_own`: its owner asked for the deletion (`delete_after`) and may take it back; an
+/// administrator's is not theirs to undo. `lang`: `es` or `en`, NULL until a client says. `known`: the device has
+/// proved itself before, so its return is no news.
+const SCHEMA_7: &str = "
+ALTER TABLE accounts ADD COLUMN delete_own INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN lang TEXT;
+ALTER TABLE devices ADD COLUMN known INTEGER NOT NULL DEFAULT 0;
+UPDATE devices SET known = 1;
+";
 
 /// Added in 6. `suspended_at`: nothing of the account works until an administrator resumes it. `deleted_at`: the
 /// account is gone ([`Db::purge_account`]); its row stays without its address, with the public keys the other
@@ -177,9 +189,22 @@ pub struct Authed {
     pub ready: bool,
     /// The session proved itself: an email code alone does not ([`Db::prove_session`]).
     pub proven: bool,
-    /// Suspended, or waiting to be deleted: it may only log out.
+    /// Suspended, or being deleted by an administrator: it may only log out.
     pub suspended: bool,
+    /// When it goes, if its owner is deleting it: it may prove itself and keep the account, nothing else.
+    pub leaving: Option<i64>,
+    /// The language the server writes to it in.
+    pub lang: Option<Lang>,
     pub token_hash: Vec<u8>,
+}
+
+/// What [`Db::prove_session`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Proved {
+    /// The session is gone.
+    Gone,
+    Known,
+    NewDevice,
 }
 
 /// A notebook's sequence state.
@@ -227,11 +252,12 @@ impl Db {
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // What each older schema still needs.
         let steps: Option<&[&str]> = match v {
-            0 => Some(&[SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6]),
-            2 => Some(&[SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6]),
-            3 => Some(&[SCHEMA_4, SCHEMA_5, SCHEMA_6]),
-            4 => Some(&[SCHEMA_5, SCHEMA_6]),
-            5 => Some(&[SCHEMA_6]),
+            0 => Some(&[SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7]),
+            2 => Some(&[SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7]),
+            3 => Some(&[SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7]),
+            4 => Some(&[SCHEMA_5, SCHEMA_6, SCHEMA_7]),
+            5 => Some(&[SCHEMA_6, SCHEMA_7]),
+            6 => Some(&[SCHEMA_7]),
             _ => None,
         };
         if let Some(steps) = steps {
@@ -267,6 +293,16 @@ impl Db {
         let id = Uuid::new_v4();
         self.conn.execute("INSERT INTO accounts(id, created_at, email, email_verified) VALUES (?1, ?2, ?3, 0)", params![id.to_string(), now_ms(), email])?;
         Ok((id, true))
+    }
+
+    pub fn set_lang(&self, account: Uuid, lang: Lang) -> Result<()> {
+        self.conn.execute("UPDATE accounts SET lang = ?2 WHERE id = ?1", params![account.to_string(), lang.code()])?;
+        Ok(())
+    }
+
+    /// The language to write to `email` in, if it has an account that said one.
+    pub fn lang_of(&self, email: &str) -> Result<Option<Lang>> {
+        Ok(self.conn.query_row("SELECT lang FROM accounts WHERE email = ?1", [email], |r| r.get::<_, Option<String>>(0)).optional()?.flatten().as_deref().and_then(Lang::parse))
     }
 
     pub fn account_ready(&self, account: Uuid) -> Result<bool> {
@@ -326,29 +362,29 @@ impl Db {
 
     /// More than an email code is behind this session now: the password, the recovery key, a passkey, another
     /// device, or it created the account. A device removed before is back. Returns false if the session is
-    /// gone.
-    pub fn prove_session(&mut self, token_hash: &[u8]) -> Result<bool> {
+    /// gone. The first time of a device, or its return after a removal, is news to the account.
+    pub fn prove_session(&mut self, token_hash: &[u8]) -> Result<Proved> {
         let tx = self.conn.transaction()?;
         let n = tx.execute("UPDATE sessions SET proven = 1 WHERE token_hash = ?1", [token_hash])?;
-        tx.execute("UPDATE devices SET revoked_at = NULL WHERE id = (SELECT device_id FROM sessions WHERE token_hash = ?1)", [token_hash])?;
+        let news = tx.execute("UPDATE devices SET revoked_at = NULL, known = 1 WHERE id = (SELECT device_id FROM sessions WHERE token_hash = ?1) AND (known = 0 OR revoked_at IS NOT NULL)", [token_hash])?;
         tx.commit()?;
-        Ok(n > 0)
+        Ok(if n == 0 { Proved::Gone } else if news > 0 { Proved::NewDevice } else { Proved::Known })
     }
 
     /// The device and account of a live session (renewed), or `None`. Removing a device ends its sessions;
     /// one it opens later can only try to prove itself.
     pub fn session(&self, token: &str) -> Result<Option<Authed>> {
         let h = token_hash(token);
-        let row: Option<(String, String, Vec<u8>, i64, bool, Option<i64>, bool, bool)> = self
+        let row: Option<(String, String, Vec<u8>, i64, bool, Option<i64>, bool, bool, Option<i64>, Option<String>)> = self
             .conn
             .query_row(
-                "SELECT d.id, d.account_id, d.ed25519, s.expires_at, a.sealed_identity IS NOT NULL, d.last_seen, s.proven, a.suspended_at IS NOT NULL OR a.delete_after IS NOT NULL FROM sessions s JOIN devices d ON d.id = s.device_id
+                "SELECT d.id, d.account_id, d.ed25519, s.expires_at, a.sealed_identity IS NOT NULL, d.last_seen, s.proven, a.suspended_at IS NOT NULL OR (a.delete_after IS NOT NULL AND a.delete_own = 0), a.delete_after, a.lang FROM sessions s JOIN devices d ON d.id = s.device_id
                  JOIN accounts a ON a.id = d.account_id WHERE s.token_hash = ?1 AND (d.revoked_at IS NULL OR s.proven = 0)",
                 [&h],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)),
             )
             .optional()?;
-        let Some((dev, acc, key, exp, ready, seen, proven, suspended)) = row else { return Ok(None) };
+        let Some((dev, acc, key, exp, ready, seen, proven, suspended, leaving, lang)) = row else { return Ok(None) };
         let now = now_ms();
         if exp < now {
             return Ok(None);
@@ -361,7 +397,7 @@ impl Db {
             self.conn.execute("UPDATE devices SET last_seen = ?2 WHERE id = ?1", params![dev, now])?;
         }
         let Ok(key) = <[u8; 32]>::try_from(key.as_slice()) else { return Ok(None) };
-        Ok(Some(Authed { account: acc.parse()?, device: dev.parse()?, device_key: key, ready, proven, suspended, token_hash: h }))
+        Ok(Some(Authed { account: acc.parse()?, device: dev.parse()?, device_key: key, ready, proven, suspended, leaving, lang: lang.as_deref().and_then(Lang::parse), token_hash: h }))
     }
 
     pub fn delete_session(&self, token_hash: &[u8]) -> Result<()> {
@@ -644,6 +680,7 @@ impl Db {
         }
         Self::account_slots_in(&tx, account, slots, recovery_proof_hash)?;
         tx.execute("UPDATE sessions SET proven = 1 WHERE token_hash = ?1", [token_hash])?;
+        tx.execute("UPDATE devices SET known = 1 WHERE id = (SELECT device_id FROM sessions WHERE token_hash = ?1)", [token_hash])?;
         tx.commit()?;
         Ok(true)
     }
@@ -1052,13 +1089,14 @@ impl Db {
 mod tests {
     use super::*;
 
-    /// A database of an earlier version (schema 2 to 5) opens, keeps what it had and gets what is new.
+    /// A database of an earlier version (schema 2 to 6) opens, keeps what it had and gets what is new.
     #[test]
-    fn schemas_2_to_5_are_migrated() {
+    fn schemas_2_to_6_are_migrated() {
         migrated(2, SCHEMA);
         migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
         migrated(4, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4}"));
         migrated(5, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5}"));
+        migrated(6, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6}"));
     }
 
     fn migrated(from: i64, schema: &str) {

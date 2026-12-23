@@ -27,7 +27,8 @@ pub const PROTO_MAJOR: u8 = 1;
 /// 3: a session proves itself before it may do anything ([`Reject::Unproven`], [`Reject::ConfirmPassword`],
 /// `POST /account/recover` in place of `POST /account/reauth`).
 /// 4: suspended accounts ([`Reject::Suspended`], [`ErrorCode::Suspended`]).
-pub const PROTO_MINOR: u16 = 4;
+/// 5: an account its owner is deleting ([`Reject::Deleting`]), the change of address and the export.
+pub const PROTO_MINOR: u16 = 5;
 pub const MINOR_ACCOUNT: u16 = 1;
 pub const MINOR_UNSUBSCRIBE: u16 = 2;
 
@@ -144,6 +145,9 @@ pub enum Reject {
     ConfirmPassword,
     /// The server's administrator suspended the account. Nothing is lost; it works again when resumed.
     Suspended,
+    /// Its owner asked for the account to be deleted: until then `POST /account/keep` (with a session that
+    /// proved itself) keeps it.
+    Deleting { at_ms: i64 },
     Internal,
 }
 
@@ -165,6 +169,7 @@ impl std::fmt::Display for Reject {
             Reject::Unproven => f.write_str("this session has not proved itself yet"),
             Reject::ConfirmPassword => f.write_str("the password must be confirmed first"),
             Reject::Suspended => f.write_str("the account is suspended"),
+            Reject::Deleting { .. } => f.write_str("the account is being deleted"),
             Reject::Internal => f.write_str("server error"),
         }
     }

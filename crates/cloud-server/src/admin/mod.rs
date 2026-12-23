@@ -9,7 +9,7 @@
 mod auth;
 pub mod backup;
 pub mod cli;
-mod db;
+pub(crate) mod db;
 mod disk;
 pub(crate) mod health;
 pub(crate) mod people;

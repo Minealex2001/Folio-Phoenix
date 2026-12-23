@@ -157,6 +157,17 @@ cloud-acct-err-link-cancelled = Se ha cancelado en uno de los dos equipos.
 cloud-acct-err-link-taken = Otro equipo ya está mostrando su código.
 cloud-acct-err-link-tampered = Alguien ha alterado los mensajes entre los dos equipos. Se ha parado.
 
+## Una cuenta que se está borrando
+cloud-acct-going-title = Tu cuenta se va a borrar
+cloud-acct-going-sub = El { $date } se borra { $email } con lo que hay en la nube.
+cloud-acct-going-note = Si la conservas, no se pierde nada. En tus otros equipos tendrás que entrar otra vez.
+cloud-acct-going-let = Dejar que se borre
+cloud-acct-going-keep = Conservar la cuenta
+cloud-acct-going-kept = Tu cuenta sigue aquí
+cloud-acct-err-taken = Ese correo ya tiene otra cuenta.
+cloud-acct-err-shares = Antes hay que pasar a otra persona las libretas que compartes.
+cloud-acct-err-deleting = Tu cuenta se borra el { $date }. Entra con tu contraseña para conservarla.
+
 ## Hoja de la clave en PDF (la de la cuenta; la de una libreta está en data-security.ftl)
 cloud-acct-pdf-file = Folio Cloud
 cloud-acct-pdf-heading = CUENTA DE FOLIO CLOUD

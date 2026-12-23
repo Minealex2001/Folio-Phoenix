@@ -3344,6 +3344,7 @@ dependencies = [
  "anyhow",
  "folio-cloud-proto",
  "folio-core",
+ "folio-i18n",
  "folio-log",
  "folio-secrets",
  "folio-store",

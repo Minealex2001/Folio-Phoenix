@@ -233,6 +233,9 @@ fn snapshot_db(db: &Path, dek: Option<&Dek>, dst: &Path) -> Result<i64> {
     // One read transaction: every table is read from the same snapshot while the writer goes on.
     let r = (|| -> Result<()> {
         src.execute_batch("BEGIN")?;
+        // It starts with the first read. An ordinary one, which SQLite repeats if another connection changed
+        // the schema since this one read it: the export would fail instead ("database schema has changed").
+        src.query_row("SELECT COUNT(*) FROM main.sqlite_schema", [], |r| r.get::<_, i64>(0))?;
         let r = src.query_row("SELECT sqlcipher_export('copy')", [], |_| Ok(())).map_err(|e| anyhow!("copying the database failed: {e}"));
         let c = src.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" });
         r?;
@@ -694,6 +697,32 @@ mod tests {
             Some(k) => Store::open_with_dek(db, opts(), k).unwrap(),
             None => Store::open(db, opts()).unwrap(),
         }
+    }
+
+    /// Another connection may add tables (a migration, an index) while the copy starts.
+    #[test]
+    fn a_schema_that_changes_meanwhile_does_not_spoil_the_copy() {
+        let d = TempDir::new().unwrap();
+        let (db, _) = make(d.path(), false);
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer = std::thread::spawn({
+            let (db, stop) = (db.clone(), stop.clone());
+            move || {
+                let c = open_db(&db, None, false).unwrap();
+                let mut n = 0;
+                while !stop.load(Ordering::Relaxed) {
+                    c.execute_batch(&format!("CREATE TABLE extra{n}(x)")).unwrap();
+                    n = (n + 1) % 1000;
+                    if n == 0 {
+                        c.execute_batch(&(0..1000).map(|i| format!("DROP TABLE extra{i};")).collect::<String>()).unwrap();
+                    }
+                }
+            }
+        });
+        let bad: Vec<String> = (0..60).filter_map(|i| snapshot_db(&db, None, &d.path().join(format!("copy{i}.db"))).err()).map(|e| format!("{e:#}")).collect();
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+        assert!(bad.is_empty(), "{bad:?}");
     }
 
     /// Size check, run by hand: `--ignored measure_one_gigabyte --nocapture`. About 1 GiB of attachments

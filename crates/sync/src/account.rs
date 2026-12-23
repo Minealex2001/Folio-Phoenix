@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::account::{self as acct, AccountKey, CredId, DeviceList, Identity, IdentityPublic, Purpose, SlotKind};
 use folio_cloud_proto::api::{
-    AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, DesktopPurpose, EmailStart, EmailVerify, EnvelopePut, MemberKeys, OpaqueFinish, OpaqueReply, OpaqueScope,
+    AccountCard, AccountKeys, AccountSetup, AccountState, ChangeEmail, ChangeEmailFinish, CreateNotebook, Deleting, DesktopPurpose, EmailStart, EmailVerify, EnvelopePut, MemberKeys, OpaqueFinish, OpaqueReply, OpaqueScope,
     OpaqueStart, PasskeyAdded, PasskeyInfo, PasskeyList, PasskeyLoginFinish, PasskeyOptions, PasskeyRegisterFinish, PasskeySession, PutAccountSlots, PutDeviceList, PutRoster, RecoveryProof, SessionInfo, Slot,
 };
 use folio_cloud_proto::crypto::{X25519Pair, hex, unhex};
@@ -101,6 +101,12 @@ pub enum AccountError {
     /// Not twelve letters and digits of the code's alphabet: no try used.
     BadLinkCode,
     WrongLinkCode,
+    /// The address someone wants to move to has an account.
+    AddressTaken,
+    /// The account owns notebooks others use: they need another owner before it is deleted.
+    SharesNotebooks,
+    /// The account's owner is deleting it: [`SignedIn::keep`], or it goes then.
+    Deleting { at_ms: i64 },
     /// Too many wrong codes: start again.
     LinkExhausted,
     LinkExpired,
@@ -127,6 +133,9 @@ impl std::fmt::Display for AccountError {
             AccountError::NotFolioCloud => "that is not a Folio Cloud server",
             AccountError::ConfirmPassword => "confirm the encryption password first",
             AccountError::CannotTakeNotebook => "that account cannot take the notebook",
+            AccountError::AddressTaken => "that address has an account already",
+            AccountError::SharesNotebooks => "the account owns notebooks others use",
+            AccountError::Deleting { .. } => "the account is being deleted",
             AccountError::PasskeyCancelled => "no passkey was used",
             AccountError::PasskeyAlreadyThere => "this device already has a passkey of the account",
             AccountError::PasskeyRefused => "the passkey was not accepted",
@@ -169,6 +178,14 @@ pub(crate) fn passkey_error(e: anyhow::Error) -> anyhow::Error {
     }
 }
 
+/// The refusal of whatever an account being deleted asks for.
+pub(crate) fn deleting(e: anyhow::Error) -> anyhow::Error {
+    match e.downcast_ref() {
+        Some(Rejected(Reject::Deleting { at_ms })) => AccountError::Deleting { at_ms: *at_ms }.into(),
+        _ => e,
+    }
+}
+
 /// The refusal of a change that needs the password proven first.
 pub(crate) fn needs_password(e: anyhow::Error) -> anyhow::Error {
     if must_confirm(&e) { AccountError::ConfirmPassword.into() } else { e }
@@ -203,6 +220,14 @@ struct Saved {
 
 fn saved_path(data_dir: &Path) -> PathBuf {
     data_dir.join("cloud").join("account.json")
+}
+
+/// Written aside first: a file cut short would sign the device out.
+fn write_saved(data_dir: &Path, s: &Saved) -> Result<()> {
+    let p = saved_path(data_dir);
+    std::fs::create_dir_all(p.parent().expect("a folder"))?;
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?).and_then(|()| std::fs::rename(&tmp, &p)).with_context(|| format!("writing {}", p.display()))
 }
 
 /// Where the account lives on this device: its data folder and its secret store.
@@ -431,6 +456,39 @@ pub enum SignIn {
     Open(Account),
     /// The passkey signed in but does not open the keys: [`SignedIn::unlock`] or [`SignedIn::start_link`].
     Locked(SignedIn),
+    /// The account's owner is deleting it: [`Leaving::keep`], or it goes.
+    Deleting(Leaving),
+}
+
+/// A passkey of an account being deleted.
+pub struct Leaving {
+    /// When it goes.
+    pub at_ms: i64,
+    signed: SignedIn,
+    credential: CredId,
+    prf: PrfOutput,
+}
+
+impl std::fmt::Debug for Leaving {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Leaving").field("at_ms", &self.at_ms).finish_non_exhaustive()
+    }
+}
+
+impl Leaving {
+    pub fn email(&self) -> &str {
+        &self.signed.email
+    }
+
+    /// Let it go: give the session up.
+    pub async fn sign_out(self) {
+        self.signed.sign_out().await;
+    }
+
+    pub async fn keep(self) -> Result<SignIn> {
+        self.signed.keep().await?;
+        open_with_passkey(self.signed, self.credential, self.prf).await
+    }
 }
 
 impl SignedIn {
@@ -450,6 +508,12 @@ impl SignedIn {
     /// Open the account with its key at hand.
     pub(crate) async fn open(&self, ak: AccountKey) -> Result<Account> {
         Account::open(&self.base, &self.email, self.info.account, self.info.session.clone(), self.device.clone(), ak, &self.place, self.t.clone()).await
+    }
+
+    /// Keep the account after all ([`AccountError::Deleting`]): this session must have proved itself, as the
+    /// failed [`SignedIn::unlock`] did.
+    pub async fn keep(&self) -> Result<()> {
+        self.t.cbor::<(), ()>("POST", "/account/keep", None, true).await
     }
 
     /// Give the session up.
@@ -497,10 +561,22 @@ pub async fn sign_in_in_browser(base: &str, browser: &Browser<'_>, place: &Place
 
 async fn after_passkey(base: &str, s: PasskeySession, prf: Option<PrfOutput>, device: Arc<Device>, place: &Place) -> Result<SignIn> {
     let signed = SignedIn::new(base, &s.email, s.session, device, place)?;
-    let Some(prf) = prf else { return Ok(SignIn::Locked(signed)) };
-    let keys: AccountKeys = signed.t.cbor::<(), _>("GET", "/account/keys", None, true).await?;
+    match prf {
+        Some(prf) => open_with_passkey(signed, s.credential, prf).await,
+        None => Ok(SignIn::Locked(signed)),
+    }
+}
+
+async fn open_with_passkey(signed: SignedIn, credential: CredId, prf: PrfOutput) -> Result<SignIn> {
+    let keys: AccountKeys = match signed.t.cbor::<(), _>("GET", "/account/keys", None, true).await.map_err(deleting) {
+        Ok(k) => k,
+        Err(e) => match e.downcast_ref() {
+            Some(AccountError::Deleting { at_ms }) => return Ok(SignIn::Deleting(Leaving { at_ms: *at_ms, signed, credential, prf })),
+            _ => return Err(e),
+        },
+    };
     let owner = opaque::owner_account(signed.info.account);
-    let opened = slot(&keys.slots, SlotKind::Prf(s.credential.clone())).and_then(|w| prf::open_prf_slot(&prf, &s.credential, Purpose::AccountKey, &owner, w).ok());
+    let opened = slot(&keys.slots, SlotKind::Prf(credential.clone())).and_then(|w| prf::open_prf_slot(&prf, &credential, Purpose::AccountKey, &owner, w).ok());
     let Some(ak) = opened else {
         folio_log::info("sync: signed in with a passkey that does not open the keys", &[]);
         return Ok(SignIn::Locked(signed));
@@ -557,7 +633,7 @@ async fn sign_in_with(base: &str, email: &str, info: SessionInfo, device: Arc<De
     let ak = match unlock {
         Unlock::Password(pw) => {
             let ek = opaque_login(&t, OpaqueScope::Account, &owner, pw).await?;
-            let keys: AccountKeys = t.cbor::<(), _>("GET", "/account/keys", None, true).await?;
+            let keys: AccountKeys = t.cbor::<(), _>("GET", "/account/keys", None, true).await.map_err(deleting)?;
             let s = slot(&keys.slots, SlotKind::Opaque).context("the account has no password slot")?;
             AccountKey::from_bytes(&*acct::open_opaque_slot(&ek, Purpose::AccountKey, &owner, s).map_err(|_| AccountError::WrongPassword { left: None })?)
         }
@@ -566,7 +642,7 @@ async fn sign_in_with(base: &str, email: &str, info: SessionInfo, device: Arc<De
             let proof = rk.proof(info.account);
             prove_recovery(&t, &proof).await?;
             recovered = Some(proof);
-            let keys: AccountKeys = t.cbor::<(), _>("GET", "/account/keys", None, true).await?;
+            let keys: AccountKeys = t.cbor::<(), _>("GET", "/account/keys", None, true).await.map_err(deleting)?;
             let s = slot(&keys.slots, SlotKind::Recovery).ok_or(AccountError::WrongRecoveryKey)?;
             AccountKey::from_bytes(&*acct::open_recovery_slot(rk, Purpose::AccountKey, &owner, s).map_err(|_| AccountError::WrongRecoveryKey)?)
         }
@@ -580,7 +656,7 @@ async fn sign_in_with(base: &str, email: &str, info: SessionInfo, device: Arc<De
 impl Account {
     #[allow(clippy::too_many_arguments)]
     async fn open(base: &str, email: &str, account: Uuid, session: String, device: Arc<Device>, ak: AccountKey, place: &Place, t: WsTransport) -> Result<Account> {
-        let keys: AccountKeys = t.cbor::<(), _>("GET", "/account/keys", None, true).await?;
+        let keys: AccountKeys = t.cbor::<(), _>("GET", "/account/keys", None, true).await.map_err(deleting)?;
         if keys.account != account {
             bail!("the server answered for another account");
         }
@@ -610,12 +686,7 @@ impl Account {
             identity_ed25519: hex(&self.identity.ed25519.public()),
             sealed_identity: Some(hex(&self.identity.seal(&self.ak, self.account))),
         };
-        // Written aside first: a file cut short would sign the device out.
-        let p = saved_path(&self.place.data_dir);
-        std::fs::create_dir_all(p.parent().expect("a folder"))?;
-        let tmp = p.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&s)?).and_then(|()| std::fs::rename(&tmp, &p)).with_context(|| format!("writing {}", p.display()))?;
-        Ok(())
+        write_saved(&self.place.data_dir, &s)
     }
 
     pub(crate) fn keeper(&self) -> Keeper {
@@ -709,6 +780,63 @@ impl Account {
         *self.shared.recovery.lock().unwrap_or_else(|e| e.into_inner()) = None;
         folio_log::info("sync: encryption password replaced", &[("account", folio_log::text(self.account.to_string()))]);
         Ok(())
+    }
+
+    // -------------------------------------------------------------- the account itself
+
+    /// Move the account to `email`, first step: the code goes there. It needs the password proven
+    /// ([`Account::confirm_password`]).
+    pub async fn change_email_start(&self, email: &str) -> Result<()> {
+        self.t.cbor::<_, ()>("POST", "/account/email/start", Some(&ChangeEmail { email: normalize(email) }), true).await.map_err(|e| match (rejected_locked(&e), http_status(&e)) {
+            (Some(ms), _) => AccountError::Locked { retry_after_ms: ms }.into(),
+            (_, Some(409)) => AccountError::AddressTaken.into(),
+            _ => needs_password(e),
+        })
+    }
+
+    /// Second step. The account as this device remembers it now has that address; [`Account::email`] is the one of when it was opened.
+    pub async fn change_email_finish(&self, email: &str, code: &str) -> Result<()> {
+        let req = ChangeEmailFinish { email: normalize(email), code: code.to_string() };
+        self.t.cbor::<_, ()>("POST", "/account/email/finish", Some(&req), true).await.map_err(|e| match http_status(&e) {
+            Some(401) => AccountError::WrongCode.into(),
+            Some(409) => AccountError::AddressTaken.into(),
+            Some(410) => AccountError::CodeGone.into(),
+            _ => e,
+        })?;
+        self.remember_email(&req.email)
+    }
+
+    /// Keep the account's address of now (another device may have changed it).
+    pub fn remember_email(&self, email: &str) -> Result<()> {
+        let Some(mut s) = read_saved(&self.place.data_dir)?.filter(|s| s.account == self.account && s.email != email) else { return Ok(()) };
+        s.email = email.to_string();
+        write_saved(&self.place.data_dir, &s)
+    }
+
+    /// What the server knows of the account (JSON, to be saved as it is).
+    pub async fn export(&self) -> Result<Vec<u8>> {
+        let (s, b) = self.t.call("GET", "/account/export", None, true).await?;
+        WsTransport::check(s, &b)?;
+        Ok(b)
+    }
+
+    /// The notebooks this account owns and others use: they need another owner before [`Account::delete`].
+    pub async fn shared_notebooks(&self) -> Result<Vec<Uuid>> {
+        let v: serde_json::Value = serde_json::from_slice(&self.export().await?)?;
+        let shared = |n: &&serde_json::Value| n["owner"] == true && n["other_members"].as_i64().is_some_and(|c| c > 0);
+        let of = v["notebooks"].as_array().context("the export has no notebooks")?;
+        Ok(of.iter().filter(shared).filter_map(|n| n["id"].as_str()?.parse().ok()).collect())
+    }
+
+    /// Delete the account; when it goes for good. Every device is signed out, this one too ([`forget`] it
+    /// next). It needs the password proven ([`Account::confirm_password`]).
+    pub async fn delete(&self) -> Result<i64> {
+        let d: Deleting = self.t.cbor::<(), _>("POST", "/account/delete", None, true).await.map_err(|e| match http_status(&e) {
+            Some(409) => AccountError::SharesNotebooks.into(),
+            _ => needs_password(e),
+        })?;
+        folio_log::info("sync: the account will be deleted", &[("account", folio_log::text(self.account.to_string()))]);
+        Ok(d.at_ms)
     }
 
     // -------------------------------------------------------------- passkeys

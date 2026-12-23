@@ -6,6 +6,7 @@
 //! - `live.rs`: the open notebook in the engine, and other devices' changes shown in the window.
 //! - `settings_ui.rs`, `status_ui.rs`, `notebooks_dialog.rs`, `sync_dialog.rs`: Ajustes › Folio Cloud, the status
 //!   bar, «En Folio Cloud» and the dialogs of one notebook.
+//! - `export.rs`, `export_dialog.rs`: «Descargar mis datos».
 //! - `notebooks.rs`: put the open notebook in the cloud, stop syncing it, bring one from the cloud.
 //!
 //! Every handle of a notebook file uses the file's own device id (kv `local.device_id`), the engine's
@@ -19,6 +20,8 @@
 pub mod account_dialog;
 pub mod conflict_ui;
 pub mod conflicts;
+mod export;
+mod export_dialog;
 pub mod live;
 pub mod notebooks;
 pub mod notebooks_dialog;
@@ -105,6 +108,42 @@ fn url_parts(u: &str) -> Option<(String, String)> {
     (!host.is_empty()).then(|| (scheme.to_ascii_lowercase(), host.to_ascii_lowercase()))
 }
 
+/// An account its owner deleted from this computer: until then it can be kept by signing in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Going {
+    pub email: String,
+    pub at_ms: i64,
+}
+
+/// Small things remembered of the account on this computer (`cloud/notes.json`).
+#[derive(Default, Serialize, Deserialize)]
+struct Notes {
+    #[serde(default)]
+    going: Option<Going>,
+    /// The last «Descargar mis datos».
+    #[serde(default)]
+    exported_ms: Option<i64>,
+}
+
+impl Notes {
+    fn file(data: &Path) -> PathBuf {
+        data.join("cloud").join("notes.json")
+    }
+
+    fn load(data: &Path) -> Notes {
+        std::fs::read(Self::file(data)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// Best effort: only what is shown depends on it.
+    fn save(&self, data: &Path) {
+        let f = Self::file(data);
+        let r = std::fs::create_dir_all(f.parent().expect("a folder")).and_then(|()| std::fs::write(&f, serde_json::to_vec(self).unwrap_or_default()));
+        if let Err(e) = r {
+            crate::diag::warn("cloud: could not note something of the account", &[("error", crate::diag::err(&e))]);
+        }
+    }
+}
+
 /// The account of this data folder.
 #[derive(Clone)]
 pub enum Session {
@@ -142,6 +181,10 @@ pub enum CloudEvent {
 
 pub struct Cloud {
     data: PathBuf,
+    notes: Notes,
+    /// The account is being deleted from here; true once the server ended the session, which it does before it
+    /// answers.
+    deleting: Option<bool>,
     rt: Option<Arc<tokio::runtime::Runtime>>,
     server: Server,
     session: Session,
@@ -254,7 +297,8 @@ impl Cloud {
     pub fn new(data: PathBuf, cx: &mut Context<Self>) -> Self {
         let server = Server::load(&data);
         notebooks::clear_unfinished(&data);
-        let mut me = Self { data, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, generation: 0, _watch: None, _task: None };
+        let notes = Notes::load(&data);
+        let mut me = Self { data, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, generation: 0, _watch: None, _task: None };
         match folio_sync::account::saved_account(&me.data) {
             Ok(Some((base, email))) => {
                 // The account says which server it is on.
@@ -372,6 +416,9 @@ impl Cloud {
                 return;
             }
         };
+        if self.notes.going.take().is_some() {
+            self.notes.save(&self.data);
+        }
         self.session = Session::In(a);
         self.status = engine.status().borrow().clone();
         self.watch(&engine, cx);
@@ -385,10 +432,13 @@ impl Cloud {
 
     fn session_ended(&mut self, cx: &mut Context<Self>) {
         let email = match &self.session {
-            Session::In(a) => a.email.clone(),
-            Session::Opening { email } | Session::Ended { email } => email.clone(),
             Session::None => return,
+            _ => self.email().unwrap_or_default(),
         };
+        if let Some(ended) = &mut self.deleting {
+            *ended = true;
+            return;
+        }
         crate::diag::warn("cloud: this device's session is over", &[]);
         self.stop_engine();
         self.session = Session::Ended { email };
@@ -401,6 +451,9 @@ impl Cloud {
         self.stop_engine();
         let was = std::mem::replace(&mut self.session, Session::None);
         self.info = None;
+        if self.notes.exported_ms.take().is_some() {
+            self.notes.save(&self.data);
+        }
         cx.emit(CloudEvent::Account);
         cx.notify();
         match was {
@@ -412,10 +465,100 @@ impl Cloud {
         }
     }
 
+    /// Delete the account, once its password is right. The answer is dealt with here even if the dialog that
+    /// asked is closed meanwhile.
+    pub fn delete_account(&mut self, password: zeroize::Zeroizing<String>, cx: &mut Context<Self>) -> Task<Result<()>> {
+        self.deleting = Some(false);
+        let t = self.with_account(
+            |a| async move {
+                a.confirm_password(password.as_bytes()).await?;
+                a.delete().await
+            },
+            cx,
+        );
+        let (tx, rx) = futures::channel::oneshot::channel();
+        cx.spawn(async move |this, cx| {
+            let r = t.await;
+            this.update(cx, |this, cx| {
+                let ended = this.deleting.take() == Some(true);
+                match &r {
+                    Ok(at_ms) => this.account_deleted(*at_ms, cx),
+                    Err(_) if ended => this.session_ended(cx),
+                    Err(_) => {}
+                }
+            })
+            .ok();
+            let _ = tx.send(r.map(|_| ()));
+        })
+        .detach();
+        cx.background_spawn(async move { rx.await.unwrap_or_else(|_| Err(anyhow!("Folio is closing"))) })
+    }
+
+    /// It goes at `at_ms`: this computer forgets it, as when signing out, and remembers until then that it can
+    /// be kept.
+    fn account_deleted(&mut self, at_ms: i64, cx: &mut Context<Self>) {
+        self.notes.going = self.email().map(|email| Going { email, at_ms });
+        let t = self.sign_out(cx);
+        cx.background_spawn(async move {
+            if let Err(e) = t.await {
+                crate::diag::warn("cloud: could not forget a deleted account", &[("error", crate::diag::err(&e))]);
+            }
+        })
+        .detach();
+        self.notes.save(&self.data);
+        cx.emit(CloudEvent::Account);
+    }
+
+    /// The account deleted from here that can still be kept.
+    pub fn going(&self) -> Option<&Going> {
+        self.notes.going.as_ref().filter(|g| g.at_ms > crate::keys::now_ms())
+    }
+
+    /// The address of the account now (another device may have changed it since it was opened).
+    pub fn email(&self) -> Option<String> {
+        match &self.session {
+            Session::In(a) => Some(self.info.as_ref().map_or_else(|| a.email.clone(), |i| i.email.clone())),
+            Session::Opening { email } | Session::Ended { email } => Some(email.clone()),
+            Session::None => None,
+        }
+    }
+
+    /// The account moved to another address from this computer.
+    pub(super) fn address_changed(&mut self, email: String, cx: &mut Context<Self>) {
+        if let Some(i) = &mut self.info {
+            i.email = email;
+        }
+        self.refresh_info(cx);
+        cx.emit(CloudEvent::Account);
+        cx.notify();
+    }
+
+    pub fn exported_ms(&self) -> Option<i64> {
+        self.notes.exported_ms
+    }
+
+    pub(super) fn exported_now(&mut self, cx: &mut Context<Self>) {
+        self.notes.exported_ms = Some(crate::keys::now_ms());
+        self.notes.save(&self.data);
+        cx.notify();
+    }
+
+    pub(super) fn engine(&self) -> Option<Arc<Engine>> {
+        self.engine.clone()
+    }
+
     /// Ask the server for the account's space and dates again.
     pub fn refresh_info(&mut self, cx: &mut Context<Self>) {
         let Some(a) = self.account() else { return };
-        let t = self.run(async move { a.info().await }, cx);
+        let read = async move {
+            let i = a.info().await?;
+            // Another device may have moved the account to another address.
+            if let Err(e) = a.remember_email(&i.email) {
+                crate::diag::warn("cloud: could not keep the account's address", &[("error", crate::diag::err(&e))]);
+            }
+            Ok(i)
+        };
+        let t = self.run(read, cx);
         cx.spawn(async move |this, cx| match t.await {
             Ok(i) => {
                 this.update(cx, |this, cx| {

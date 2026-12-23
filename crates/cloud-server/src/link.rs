@@ -27,7 +27,7 @@ use tokio::sync::watch;
 
 use crate::App;
 use crate::account::{body, grant_reset, ready, under_limit};
-use crate::db::Authed;
+use crate::db::{Authed, Proved};
 use crate::http::{HttpErr, Res, auth_unproven, cbor, plain};
 
 const MAX_LOCATORS: u32 = 5;
@@ -294,10 +294,12 @@ pub async fn grant(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Pa
         Ok(())
     };
     // Proven before it is told: with the key in hand it goes straight on to the account.
-    let session = app.links.act(id, &who, |l| may(l).map(|()| l.guest_session.clone()))?;
+    let (session, guest) = app.links.act(id, &who, |l| may(l).map(|()| (l.guest_session.clone(), l.guest.0)))?;
     let s2 = session.clone();
-    if !app.db(move |db| db.prove_session(&s2)).await? {
-        return Err(gone());
+    match app.db(move |db| db.prove_session(&s2)).await? {
+        Proved::Gone => return Err(gone()),
+        Proved::NewDevice => crate::own::tell(&app, who.account, crate::mail::Mail::NewDevice { device: guest }),
+        Proved::Known => {}
     }
     grant_reset(&app, &session, who.account);
     app.links.act(id, &who, |l| {

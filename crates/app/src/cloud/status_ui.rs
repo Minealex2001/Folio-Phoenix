@@ -15,7 +15,7 @@ use folio_ui::prelude::*;
 use folio_ui::primitives::{Button, Divider};
 use folio_ui::{Tokens, tap, tokens};
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas, div, px};
+use gpui::{AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas, div, px};
 
 use super::conflicts::CloudConflict;
 use super::notebooks_dialog::Load;
@@ -37,6 +37,8 @@ pub(super) enum OpenState {
     NeedsPassword,
     /// The sentence for the person.
     Failed(String),
+    /// There is no room left in the cloud: what changes stays on this computer.
+    Full,
     /// The server ended this device's session.
     Ended,
 }
@@ -62,7 +64,10 @@ pub(super) fn open_state(c: &Cloud) -> Option<OpenState> {
         return Some(OpenState::Offline);
     }
     let Some(n) = s.notebooks.get(&id) else { return Some(OpenState::Working(0)) };
-    Some(if n.error.is_some() {
+    let full = |p: Option<&SyncProblem>| matches!(p, Some(SyncProblem::NoSpace { .. }));
+    Some(if n.error.is_some() && full(n.problem.as_ref()) {
+        OpenState::Full
+    } else if n.error.is_some() {
         OpenState::Failed(problem_text(n.problem.as_ref()))
     } else if n.conflicts > 0 {
         OpenState::Conflicts(n.conflicts as usize)
@@ -85,7 +90,7 @@ impl OpenState {
         match self {
             OpenState::UpToDate => IconName::CloudCheck,
             OpenState::Working(_) => IconName::RefreshCw,
-            OpenState::Offline => IconName::CloudOff,
+            OpenState::Offline | OpenState::Full => IconName::CloudOff,
             OpenState::Conflicts(_) => IconName::TriangleAlert,
             OpenState::NeedsPassword => IconName::Lock,
             OpenState::Failed(_) | OpenState::Ended => IconName::CircleAlert,
@@ -95,7 +100,7 @@ impl OpenState {
     fn color(&self, t: &Tokens) -> Option<Hsla> {
         match self {
             OpenState::Conflicts(_) | OpenState::NeedsPassword => Some(t.warning),
-            OpenState::Failed(_) | OpenState::Ended => Some(t.danger),
+            OpenState::Failed(_) | OpenState::Full | OpenState::Ended => Some(t.danger),
             _ => None,
         }
     }
@@ -109,6 +114,7 @@ impl OpenState {
             OpenState::Conflicts(n) => tr!("cloud-set-st-conflicts", count = *n as i64),
             OpenState::NeedsPassword => tr!("cloud-set-st-password"),
             OpenState::Failed(_) => tr!("cloud-set-st-error"),
+            OpenState::Full => tr!("cloud-set-st-full"),
             OpenState::Ended => tr!("cloud-set-st-ended"),
         }
     }
@@ -129,6 +135,7 @@ impl OpenState {
             OpenState::UpToDate => tr!("cloud-set-nb-synced"),
             OpenState::Working(n) if *n > 0 => tr!("cloud-set-nb-uploading", count = *n as i64),
             OpenState::Failed(e) => e.clone(),
+            OpenState::Full => tr!("cloud-set-nb-full"),
             _ => self.short(),
         }
     }
@@ -313,6 +320,10 @@ impl StatusPopover {
             OpenState::Failed(e) => {
                 p = p.child(div().text_color(t.danger_text).child(e.clone()));
                 tr!("common-error")
+            }
+            OpenState::Full => {
+                p = p.child(div().text_color(t.danger_text).child(tr!("cloud-set-full-stay")));
+                tr!("cloud-set-nb-not-up")
             }
             s => s.line(),
         };

@@ -238,10 +238,11 @@ pub(crate) async fn register_ceremony(app: &Arc<App>, pk: &Passkeys, account: Uu
 }
 
 pub(crate) async fn store_new(app: &Arc<App>, account: Uuid, cred: &CredId, passkey: String, label: String) -> Result<(), HttpErr> {
-    let c = cred.clone();
+    let (c, name) = (cred.clone(), label.clone());
     if !app.db(move |db| db.add_passkey(account, &c, &passkey, &label, MAX_PASSKEYS)).await? {
         return Err(plain(StatusCode::CONFLICT, "that passkey is registered already, or the account has too many"));
     }
+    crate::own::tell(app, account, crate::mail::Mail::NewPasskey { label: name });
     folio_log::info("auth: passkey added", &[("account", folio_log::text(account.to_string()))]);
     app.hub.notify(account, ServerMsg::PasskeysChanged);
     Ok(())
@@ -263,11 +264,15 @@ pub(crate) async fn open_session(app: &Arc<App>, account: Uuid, credential: Cred
                 return Ok(Err(crate::account::device_taken()));
             }
             let session = db.new_session(device)?;
-            db.prove_session(&token_hash(&session))?;
+            let proved = db.prove_session(&token_hash(&session))?;
             let state = if db.account_ready(account)? { AccountState::Ready } else { AccountState::New };
-            Ok(Ok(PasskeySession { session: SessionInfo { account, device, session, state }, email, credential }))
+            Ok(Ok((PasskeySession { session: SessionInfo { account, device, session, state }, email, credential }, proved)))
         })
         .await??;
+    let (out, proved) = out;
+    if proved == crate::db::Proved::NewDevice {
+        crate::own::tell(app, account, crate::mail::Mail::NewDevice { device });
+    }
     grant_reset(app, &token_hash(&out.session.session), account);
     folio_log::info("auth: device signed in with a passkey", &[("account", folio_log::text(account.to_string())), ("device", folio_log::text(device.to_string()))]);
     Ok(out)

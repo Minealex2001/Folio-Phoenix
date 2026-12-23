@@ -17,6 +17,9 @@ cloud-set-out-sub = Se quitan las claves de este equipo. Tus libretas siguen aqu
 
 cloud-set-space = Espacio
 cloud-set-space-of = { $used } de { $total }
+cloud-set-what-takes = Ver qué ocupa
+cloud-set-full = No queda espacio. Nada se pierde: los cambios se quedan en este equipo hasta que haya sitio.
+cloud-set-full-stay = Los cambios se quedan en este equipo.
 cloud-set-this-notebook = Esta libreta
 cloud-set-notebooks = Libretas
 cloud-set-notebooks-count = { $count ->
@@ -83,6 +86,7 @@ cloud-set-st-offline = Sin conexión
 cloud-set-st-error = Error al sincronizar
 cloud-set-st-password = Falta la contraseña
 cloud-set-st-ended = Sesión terminada
+cloud-set-st-full = Sin espacio en la nube
 cloud-set-st-conflicts = { $count ->
     [one] 1 conflicto
    *[other] { $count } conflictos
@@ -97,6 +101,8 @@ cloud-set-nb-uploading = { $count ->
    *[other] Subiendo { $count } cambios
 }
 cloud-set-nb-on-open = Al abrirla
+cloud-set-nb-full = Sin espacio. Los cambios se quedan en este equipo.
+cloud-set-nb-not-up = Sin subir
 
 cloud-set-list-menu = En Folio Cloud…
 cloud-set-list-title = En Folio Cloud

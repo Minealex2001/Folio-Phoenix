@@ -253,7 +253,7 @@ pub async fn mail_test(State(a): State<Arc<Admin>>, Extension(who): Extension<Ad
     if !crate::account::under_limit(&a.app, "admin-mail-test".into(), 20) {
         return Err(AdminErr::new(StatusCode::TOO_MANY_REQUESTS, "wait", "too many tests"));
     }
-    let ok = a.app.mail(&who.email, Mail::Test).await.is_ok();
+    let ok = a.app.mail(&who.email, Mail::Test, None).await.is_ok();
     a.app.db(move |db| db.log_admin(&who.email, "srv", "mail_test", json!({ "ok": ok }))).await?;
     Ok(Json(json!({ "ok": ok })).into_response())
 }

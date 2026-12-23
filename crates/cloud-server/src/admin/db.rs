@@ -422,8 +422,9 @@ impl Db {
         Ok(v)
     }
 
+    /// Its owner cannot undo it: suspended, or being deleted by an administrator.
     pub fn is_suspended(&self, account: Uuid) -> Result<bool> {
-        Ok(self.conn.query_row("SELECT suspended_at IS NOT NULL OR delete_after IS NOT NULL FROM accounts WHERE id = ?1", [account.to_string()], |r| r.get(0)).optional()?.unwrap_or(false))
+        Ok(self.conn.query_row("SELECT suspended_at IS NOT NULL OR (delete_after IS NOT NULL AND delete_own = 0) FROM accounts WHERE id = ?1", [account.to_string()], |r| r.get(0)).optional()?.unwrap_or(false))
     }
 
     pub fn set_suspended(&self, account: Uuid, on: bool) -> Result<()> {
@@ -431,8 +432,9 @@ impl Db {
         Ok(())
     }
 
+    /// An administrator's deletion, or its end.
     pub fn set_delete_after(&self, account: Uuid, at: Option<i64>) -> Result<()> {
-        self.conn.execute("UPDATE accounts SET delete_after = ?2 WHERE id = ?1", params![account.to_string(), at])?;
+        self.conn.execute("UPDATE accounts SET delete_after = ?2, delete_own = 0 WHERE id = ?1", params![account.to_string(), at])?;
         Ok(())
     }
 
@@ -464,7 +466,7 @@ impl Db {
             tx.execute(&format!("DELETE FROM {t} WHERE email = (SELECT email FROM accounts WHERE id = ?1)"), [&id])?;
         }
         tx.execute(
-            "UPDATE accounts SET email = 'deleted:' || id, display_name = NULL, sealed_identity = NULL, recovery_proof_hash = NULL, suspended_at = NULL, delete_after = NULL, deleted_at = ?2 WHERE id = ?1",
+            "UPDATE accounts SET email = 'deleted:' || id, display_name = NULL, sealed_identity = NULL, recovery_proof_hash = NULL, suspended_at = NULL, delete_after = NULL, delete_own = 0, lang = NULL, deleted_at = ?2 WHERE id = ?1",
             params![id, now_ms()],
         )?;
         tx.commit()?;

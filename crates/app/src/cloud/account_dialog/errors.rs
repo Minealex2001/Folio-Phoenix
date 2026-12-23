@@ -99,9 +99,10 @@ fn account(e: &AccountError) -> Shown {
         AccountError::LinkExpired => tr!("cloud-acct-err-link-expired"),
         AccountError::LinkCancelled => tr!("cloud-acct-err-link-cancelled"),
         AccountError::LinkTaken => tr!("cloud-acct-err-link-taken"),
-        AccountError::NoSpace { .. } => tr!("cloud-set-err-quota"),
-        AccountError::NotFolioCloud => tr!("cloud-set-server-other"),
         AccountError::LinkTampered => tr!("cloud-acct-err-link-tampered"),
+        AccountError::AddressTaken => tr!("cloud-acct-err-taken"),
+        AccountError::SharesNotebooks => tr!("cloud-acct-err-shares"),
+        AccountError::Deleting { at_ms } => tr!("cloud-acct-err-deleting", date = super::day(*at_ms).as_str()),
     })
 }
 
@@ -119,7 +120,8 @@ mod tests {
         let all = [
             WrongCode, CodeGone, WrongPassword { left: None }, WrongPassword { left: Some(0) }, WrongPassword { left: Some(3) }, WrongRecoveryKey, Locked { retry_after_ms: 90_000 }, AccountExists, NoAccount, NeedsNotebookPassword,
             ConfirmPassword, CannotTakeNotebook, PasskeyCancelled, PasskeyAlreadyThere, PasskeyRefused, PasskeyExpired, PasskeyFailed, TooManyPasskeys, PasskeysOff,
-            NoSpace { used: 2, quota: 1 }, NotFolioCloud, BrowserFailed, BadLinkCode, LinkExhausted, LinkExpired, LinkCancelled, LinkTaken, LinkTampered,
+            NoSpace { used: 2, quota: 1 }, NotFolioCloud, BrowserFailed, BadLinkCode, LinkExhausted, LinkExpired, LinkCancelled, LinkTaken, LinkTampered, AddressTaken, SharesNotebooks,
+            Deleting { at_ms: 1_800_000_000_000 },
         ];
         let texts: std::collections::BTreeSet<String> = all.iter().map(|e| account(e).now().unwrap().to_string()).collect();
         // (a wrong link code reads like a wrong mailed code: that one is left out)

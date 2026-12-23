@@ -265,7 +265,7 @@ pub(super) fn in_trash(data: &Path, id: Uuid) -> Option<String> {
 }
 
 /// Where notebooks are built while they come down: out of the list until they are whole.
-fn joining_dir(data: &Path) -> PathBuf {
+pub(super) fn joining_dir(data: &Path) -> PathBuf {
     data.join("cloud").join("joining")
 }
 
@@ -351,7 +351,7 @@ fn finish_join(data: &Path, made: &NotebookInfo, id: Uuid, unlock: Option<Notebo
 
 /// The folder a notebook is built in: goes away unless it was moved to its place. Only ever the folder
 /// `join` just made under [`joining_dir`].
-struct Half(NotebookInfo);
+pub(super) struct Half(pub(super) NotebookInfo);
 
 impl Drop for Half {
     fn drop(&mut self) {

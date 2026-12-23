@@ -81,7 +81,7 @@ list: [{id, at, bytes, checked}]}, mail: {ok, last, dev}, errors: [{kind, count,
 Registro: `kind` es `acc`, `inv` o `srv`. `action` y `args` (la página escribe la frase en su idioma): `invite {email}`,
 `invite_resend {email}`, `invite_remove {email}`, `registration {open}`, `limit {email, bytes}` (nulo: el de todos),
 `default_limit {bytes}`, `suspend {email}`, `resume {email}`, `delete {email}`, `undelete {email}`, `deleted {email}` (pasados los 30
-días), `sign_out {email, device}` (`device` nulo: todos), `backup {ok}`, `backup_check {ok}`, `keep {n}`, `mail_test {ok}`,
+días), `delete_own {email}`, `keep_own {email}` y `email_own {email, from}` (los hace la propia persona, que sale en `who`), `sign_out {email, device}` (`device` nulo: todos), `backup {ok}`, `backup_check {ok}`, `keep {n}`, `mail_test {ok}`,
 `passkey_add {label}`, `passkey_remove {label}`, `admin_new {email}` (`who`: `terminal`), `sign_in {}`. `who` es un correo,
 `terminal` o `server`.
 

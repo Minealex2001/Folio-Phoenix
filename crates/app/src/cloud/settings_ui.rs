@@ -16,6 +16,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, Render, SharedString, Subscription, Task, WeakEntity, Window, div};
 
 use super::notebooks_dialog::{Load, fold_away, tile};
+use super::account_dialog::Yours;
 use super::status_ui::{OpenState, open_state};
 use super::sync_dialog::{Ask, error_line, error_text, is_offline};
 use super::ui::AccountFlow;
@@ -23,6 +24,9 @@ use super::{Cloud, CloudEvent, FOLIO_SERVER, Server, Session, tidy_server};
 use crate::app::FolioApp;
 use crate::field::{FieldEvent, TextField};
 use crate::recovery_pdf::spanish_date;
+
+/// From here the space is said in another colour.
+const NEARLY_FULL: f32 = 0.8;
 
 /// The sub-pages, under the category in the sidebar while signed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,6 +293,9 @@ impl CloudSettings {
     // ---------------------------------------------------------------- pages
 
     fn signed_out(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(g) = self.cloud.read(cx).going().cloned() {
+            return self.going(g, t, cx);
+        }
         let wait = self.server_pending(cx);
         let buttons = div()
             .flex()
@@ -303,6 +310,24 @@ impl CloudSettings {
                 SettingsSection::new(tr!("shell-settings-cat-cloud"))
                     .child(div().px(t.space_1).text_color(t.text_muted).child(tr!("cloud-set-intro")))
                     .child(SettingsGroup::new().row(SettingsRow::new(tr!("cloud-set-page-account")).description(tr!("cloud-set-no-session")).control(buttons))),
+            )
+            .child(self.server_section(t, cx))
+            .into_any_element()
+    }
+
+    /// The person deleted the account, and there is still time.
+    fn going(&self, g: super::Going, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let day = super::account_dialog::day(g.at_ms);
+        let buttons = Button::new("cset-keep", tr!("cloud-set-sign-in")).primary().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_account(AccountFlow::SignIn, cx))));
+        let new = Button::new("cset-new", tr!("cloud-set-create")).outline().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_account(AccountFlow::Create, cx))));
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_6)
+            .child(Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).text(tr!("cloud-yours-going", email = g.email.as_str(), date = day.as_str())))
+            .child(
+                SettingsSection::new(tr!("cloud-set-page-account"))
+                    .child(SettingsGroup::new().row(SettingsRow::new(g.email).description(tr!("cloud-yours-going-sub")).control(buttons)).row(SettingsRow::new(tr!("cloud-yours-going-other")).control(new))),
             )
             .child(self.server_section(t, cx))
             .into_any_element()
@@ -346,6 +371,30 @@ impl CloudSettings {
         });
     }
 
+    /// Another address, a copy of everything, and deleting the account.
+    fn yours(&self, email: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let last = self.cloud.read(cx).exported_ms();
+        let what = last.map_or_else(|| tr!("cloud-yours-export-row-sub"), |ms| tr!("cloud-yours-export-last", date = super::account_dialog::day(ms).as_str()));
+        SettingsSection::new(tr!("cloud-yours-section")).child(
+            SettingsGroup::new()
+                .row(
+                    SettingsRow::new(tr!("cloud-acct-email"))
+                        .description(email)
+                        .control(Button::new("cset-mail", tr!("cloud-set-change")).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_yours(Yours::Email, cx))))),
+                )
+                .row(
+                    SettingsRow::new(tr!("cloud-yours-export-title"))
+                        .description(what)
+                        .control(Button::new("cset-export", tr!("cloud-yours-export-open")).icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_export(cx))))),
+                )
+                .row(
+                    SettingsRow::new(tr!("cloud-yours-delete-go"))
+                        .description(tr!("cloud-yours-delete-row-sub"))
+                        .control(Button::new("cset-delete", tr!("cloud-yours-delete-open")).danger().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_yours(Yours::Delete, cx))))),
+                ),
+        )
+    }
+
     fn account_page(&self, email: String, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let info = self.cloud.read(cx).info.clone();
         let head = div()
@@ -355,15 +404,20 @@ impl CloudSettings {
             .px(t.space_4)
             .py(t.space_3_5)
             .child(Avatar::new(email.clone()).soft())
-            .child(div().flex_1().min_w_0().truncate().text_size(t.text_md).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(email))
+            .child(div().flex_1().min_w_0().truncate().text_size(t.text_md).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(email.clone()))
             .child(Button::new("cset-out", tr!("cloud-set-sign-out")).on_click(cx.listener(|this, _, _, cx| this.ask_sign_out(cx))));
         let mut g = SettingsGroup::new().row(head);
+        let mut full = matches!(open_state(self.cloud.read(cx)), Some(OpenState::Full));
         if let Some(i) = info {
             let size = super::sync_dialog::space_label;
             let mut space = SettingsRow::new(tr!("cloud-set-space"));
             space = if i.quota_bytes > 0 {
                 let f = (i.used_bytes as f64 / i.quota_bytes as f64).min(1.) as f32;
-                let tone = if f >= 0.9 { Tone::Danger } else { Tone::Accent };
+                full |= f >= 1.;
+                let tone = if full { Tone::Danger } else if f >= NEARLY_FULL { Tone::Warning } else { Tone::Accent };
+                if full || f >= NEARLY_FULL {
+                    space = space.control(Button::new("cset-what", tr!("cloud-set-what-takes")).outline().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_notebooks(cx)))));
+                }
                 space
                     .description(tr!("cloud-set-space-of", used = size(i.used_bytes).as_str(), total = size(i.quota_bytes).as_str()))
                     .below(ProgressBar::new(f).tone(tone).animated("cset-space"))
@@ -378,11 +432,13 @@ impl CloudSettings {
             Load::Failed(e) => e.clone(),
         };
         let see = Button::new("cset-list", tr!("cloud-set-see")).outline().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_notebooks(cx))));
-        let mut col = div().flex().flex_col().gap(t.space_6).child(SettingsSection::new(tr!("cloud-set-page-account")).child(g));
+        let warn = full.then(|| Callout::new().tone(CalloutTone::Danger).icon(IconName::CloudOff).text(tr!("cloud-set-full")));
+        let mut col = div().flex().flex_col().gap(t.space_6).children(warn).child(SettingsSection::new(tr!("cloud-set-page-account")).child(g));
         if let Some(row) = self.sync_row(false, cx) {
             col = col.child(SettingsSection::new(tr!("cloud-set-this-notebook")).child(SettingsGroup::new().row(row)));
         }
         col.child(SettingsSection::new(tr!("cloud-set-notebooks")).child(SettingsGroup::new().row(SettingsRow::new(tr!("cloud-set-list-title")).description(count).control(see))))
+            .child(self.yours(email, cx))
             .into_any_element()
     }
 
@@ -628,9 +684,10 @@ impl Render for CloudSettings {
             Session::Opening { email } => {
                 (2, SettingsSection::new(tr!("cloud-set-page-account")).child(SettingsGroup::new().row(SettingsRow::new(email).description(tr!("common-loading")))).into_any_element())
             }
-            Session::In(a) => {
+            Session::In(_) => {
+                let email = self.cloud.read(cx).email().unwrap_or_default();
                 let body = match self.page {
-                    CloudPage::Account => self.account_page(a.email.clone(), &t, cx),
+                    CloudPage::Account => self.account_page(email, &t, cx),
                     CloudPage::Devices => self.devices_page(&t, cx),
                     CloudPage::Security => self.security_page(&t, cx),
                     CloudPage::Server => self.server_fixed(&t, cx),

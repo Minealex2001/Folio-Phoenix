@@ -171,7 +171,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   hasta demostrar la contraseña, la clave de recuperación o una passkey; ninguna ruta nueva del servidor puede saltárselo.
   Al publicar, unir, cifrar o desvincular, el motor suelta antes la libreta y se vuelven a abrir todos sus accesos.
   C3d en marcha (2026-12-22): panel de administración hecho (`crates/cloud-server/src/admin/`, página en `src/web/admin/`, contrato en
-  `docs/FOLIO_CLOUD_PANEL.md`), copias del servidor y `https` en la app. Una ruta nueva del panel va en la tabla `ROUTES`; lo que borra, `Confirmed`.
+  `docs/FOLIO_CLOUD_PANEL.md`), copias del servidor, `https` en la app y «Tus datos» (correo, descarga y borrado de la cuenta; `account_dialog/yours.rs`, `export.rs`). Una ruta nueva del panel va en la tabla `ROUTES`; lo que borra, `Confirmed`.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:
   los edita el dueño en su panel de administración.

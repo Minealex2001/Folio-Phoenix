@@ -100,6 +100,8 @@ pwsh -NoProfile -File ./x.ps1 test -p folio-store --lib -- crdt::sync roles
   límite; una lista de dispositivos falsificada por el servidor (editando su base de datos), rechazada al entrar y al unirse.
 - `folio-cloud/tests/proof.rs`: un equipo robado y quitado, con el correo de su dueño, no abre nada; todas las rutas con una sesión
   solo de código; intentos de la clave de recuperación; contraseña nueva desde cada forma de entrar.
+- `folio-cloud/tests/own.rs` (C3d): cambiar el correo, descargar los datos, borrar la cuenta y conservarla, y los avisos por correo. Con
+  `--dev`, `GET /dev/mails?email=` da los correos de imitación desde que arrancó el servidor.
 - `folio-cloud/tests/keys.rs`: quitar a un miembro abre una época nueva, el servidor rechaza sus lotes y, si guarda uno
   igualmente, los clientes lo rechazan mientras sus cambios de antes siguen valiendo para quien se une después; una libreta
   con contraseña propia abierta en otro dispositivo (con la contraseña y con su clave de recuperación); un roster
@@ -260,6 +262,23 @@ Todo en `folio-sync`, sin textos: los errores son `AccountError`.
 - Avisos del motor: `SyncEvent::{LinkRequested, LinkEnded, PasskeysChanged}`; llegan también sin ninguna libreta sincronizada.
 
 ## Por dónde va (2026-12-22)
+
+### C3d: «Tus datos» y el espacio
+
+En `crates/app/src/cloud/`: `account_dialog/yours.rs` (cambiar el correo y borrar la cuenta), `export.rs` y `export_dialog.rs`
+(descargar los datos), `Step::Going` en `account_dialog/dialog.rs` (volver a entrar en una cuenta que se borra) y `OpenState::Full`
+(sin espacio). Lo que se recuerda en el equipo está en `<datos>/cloud/notes.json`.
+
+- Al borrar la cuenta el servidor cierra la sesión **antes** de contestar: por eso lo hace `Cloud::delete_account`, que no lo toma
+  por «Sesión terminada», y no el diálogo.
+- La descarga pone al día cada libreta antes de copiarla; las que no están en el equipo se bajan aparte y se borran al acabar. Una
+  con contraseña propia que no esté aquí no se puede descargar.
+- Visto en la app (Linux, dos ventanas): los dos diálogos con sus errores, descargar una libreta que no está en el equipo con un
+  adjunto, borrar, conservar y volver a borrar, y el espacio casi lleno y lleno. Sin ver: cancelar a medias, una libreta cifrada,
+  passkey en una cuenta que se borra, el aviso de libretas compartidas, tema oscuro, inglés y «Reducir movimiento».
+- `FOLIO_START_CLOUD` admite además `email`, `delete` y `export`; la carpeta de la descarga, con `FOLIO_TEST_PICK_FOLDER`.
+
+### C3c
 
 La C3c está cerrada (2026-12-22): probada en Linux (Xvfb, dos ventanas) y con la CI en verde en Windows, macOS y Linux.
 

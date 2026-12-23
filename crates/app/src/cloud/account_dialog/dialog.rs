@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use folio_cloud_proto::recovery::RecoveryKey;
 use folio_i18n::tr;
-use folio_sync::account::{self, Account, AccountError, CodeChecked, NewAccount, SignIn, SignedIn, Unlock};
+use folio_sync::account::{self, Account, AccountError, CodeChecked, Leaving, NewAccount, SignIn, SignedIn, Unlock};
 use folio_sync::{LinkGuest, http_status};
 use folio_ui::forms::{CheckRow, RadioCard};
 use folio_ui::motion::{Edge, Presence, pulse, slide_in};
@@ -26,7 +26,7 @@ use super::errors::{Shown, clock, shown};
 use super::parts;
 use super::passkey::{self, Pages, Way};
 use crate::cloud::ui::AccountFlow;
-use crate::cloud::{Cloud, Session};
+use crate::cloud::Cloud;
 use crate::field::{FieldEvent, TextField};
 use crate::recovery_ui;
 
@@ -60,6 +60,8 @@ enum Step {
     Open,
     Device,
     NewPassword,
+    /// The account is being deleted: keep it, or let it go.
+    Going,
     Ready,
 }
 
@@ -111,6 +113,9 @@ pub struct AccountDialog {
     bad_code: usize,
     fresh: Option<Arc<NewAccount>>,
     signed: Option<SignedIn>,
+    /// When the account goes, and the passkey that found out (if it was one).
+    going: Option<(i64, Option<Leaving>)>,
+    kept: bool,
     key: Option<(Arc<RecoveryKey>, Zeroizing<String>)>,
     key_epoch: usize,
     saved: bool,
@@ -141,8 +146,8 @@ impl EventEmitter<AccountEvent> for AccountDialog {}
 impl AccountDialog {
     pub fn new(flow: AccountFlow, cloud: Entity<Cloud>, cx: &mut Context<Self>) -> Self {
         let email = cx.new(|cx| TextField::plain("acct-email", &tr!("cloud-acct-email-hint"), cx).max_chars(254));
-        if let Session::Ended { email: e } | Session::Opening { email: e } = cloud.read(cx).session() {
-            let e = e.clone();
+        let known = |c: &Cloud| c.email().or_else(|| c.going().map(|g| g.email.clone()));
+        if let Some(e) = known(cloud.read(cx)).filter(|_| flow == AccountFlow::SignIn) {
             email.update(cx, |f, cx| f.set_value(&e, cx));
         }
         let code = cx.new(|cx| TextField::plain("acct-code", "", cx));
@@ -204,6 +209,8 @@ impl AccountDialog {
             bad_code: 0,
             fresh: None,
             signed: None,
+            going: None,
+            kept: false,
             key: None,
             key_epoch: 0,
             saved: false,
@@ -333,7 +340,7 @@ impl AccountDialog {
             Step::Open if self.by_key => full(&self.rec, parts::KEY_CHARS),
             Step::Open => !self.pw.read(cx).is_empty(),
             Step::Device => self.guest.over || (self.guest.shown && full(&self.dev, parts::LINK_CHARS)),
-            Step::NoKey | Step::Passkey | Step::Created | Step::UsePasskey | Step::Ready => true,
+            Step::NoKey | Step::Passkey | Step::Created | Step::UsePasskey | Step::Going | Step::Ready => true,
         }
     }
 
@@ -367,6 +374,7 @@ impl AccountDialog {
             Step::Device if self.guest.over => self.start_guest(cx),
             Step::Device => self.enter_code(cx),
             Step::NewPassword => self.save_password(cx),
+            Step::Going => self.keep(cx),
             Step::Ready => {
                 cx.emit(AccountEvent::Notebooks);
                 self.close(cx);
@@ -395,11 +403,18 @@ impl AccountDialog {
         self.stop();
         self.drop_guest(cx);
         // A session that never opened its keys is of no use to anyone.
-        if let Some(s) = self.signed.take() {
+        let leaving = self.going.take().and_then(|g| g.1);
+        let signed = self.signed.take();
+        if signed.is_some() || leaving.is_some() {
             self.cloud.update(cx, |c, cx| {
                 c.run(
                     async move {
-                        s.sign_out().await;
+                        if let Some(s) = signed {
+                            s.sign_out().await;
+                        }
+                        if let Some(l) = leaving {
+                            l.sign_out().await;
+                        }
                         Ok(())
                     },
                     cx,
@@ -575,15 +590,54 @@ impl AccountDialog {
         self.run("sign in with a passkey", job, cx, |this, r, cx| {
             this.url = None;
             match r {
-                Ok(SignIn::Open(a)) => this.opened(a, Step::Ready, cx),
-                Ok(SignIn::Locked(s)) => {
-                    this.address = s.email.clone();
-                    this.signed = Some(s);
-                    this.why = Some(tr!("cloud-acct-open-sub-passkey").into());
-                    this.go(Step::Open, true, cx);
-                }
+                Ok(s) => this.passkey_opened(s, cx),
                 Err(e) => this.passkey_failed(&e, cx),
             }
+        });
+    }
+
+    fn passkey_opened(&mut self, s: SignIn, cx: &mut Context<Self>) {
+        match s {
+            SignIn::Open(a) => self.opened(a, Step::Ready, cx),
+            SignIn::Locked(s) => {
+                self.address = s.email.clone();
+                self.signed = Some(s);
+                self.why = Some(tr!("cloud-acct-open-sub-passkey").into());
+                self.go(Step::Open, true, cx);
+            }
+            SignIn::Deleting(l) => {
+                self.address = l.email().to_string();
+                self.going = Some((l.at_ms, Some(l)));
+                self.go(Step::Going, true, cx);
+            }
+        }
+    }
+
+    /// «Conservar la cuenta», then on with what was being done.
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        let Some((at_ms, leaving)) = &mut self.going else { return };
+        let at_ms = *at_ms;
+        if let Some(l) = leaving.take() {
+            // If it fails its session is of no more use: the passkey can be used again.
+            return self.run("keep the account", async move { l.keep().await }, cx, move |this, r, cx| match r {
+                Ok(s) => {
+                    this.kept = true;
+                    this.passkey_opened(s, cx);
+                }
+                Err(e) => {
+                    this.go(Step::Email, false, cx);
+                    this.fail(&e, cx);
+                }
+            });
+        }
+        let Some(s) = self.signed.clone() else { return };
+        self.run("keep the account", async move { s.keep().await }, cx, move |this, r, cx| match r {
+            Ok(()) => {
+                this.kept = true;
+                crate::diag::info("cloud: account kept", &[("days_left", ((at_ms - crate::keys::now_ms()) / 86_400_000).into())]);
+                this.open_keys(cx);
+            }
+            Err(e) => this.fail(&e, cx),
         });
     }
 
@@ -620,6 +674,15 @@ impl AccountDialog {
 
     fn keys_failed(&mut self, by_key: bool, e: &anyhow::Error, cx: &mut Context<Self>) {
         match e.downcast_ref() {
+            Some(AccountError::Deleting { at_ms }) => {
+                self.going = Some((*at_ms, None));
+                self.go(Step::Going, true, cx);
+            }
+            // Kept, but the keys did not open: back where they are asked for.
+            _ if self.step == Step::Going => {
+                self.go(Step::Open, false, cx);
+                self.fail(e, cx);
+            }
             Some(AccountError::WrongPassword { .. } | AccountError::WrongRecoveryKey) => {
                 let f = if by_key { self.rec.clone() } else { self.pw.clone() };
                 self.fail_in(&f, e, cx);
@@ -756,6 +819,10 @@ impl AccountDialog {
             Step::Open => (IconName::Lock, false, tr!("cloud-acct-open-title"), self.by_key.then(|| tr!("cloud-acct-open-sub-key").into()).or_else(|| self.why.clone()).or_else(|| s(tr!("cloud-acct-open-sub")))),
             Step::Device => (IconName::Laptop, false, tr!("cloud-acct-device"), s(tr!("cloud-acct-device-sub"))),
             Step::NewPassword => (IconName::Lock, false, tr!("cloud-acct-newpw-title"), s(tr!("cloud-acct-newpw-sub"))),
+            Step::Going => {
+                let day = super::day(self.going.as_ref().map_or(0, |g| g.0));
+                (IconName::Cloud, false, tr!("cloud-acct-going-title"), s(tr!("cloud-acct-going-sub", date = day.as_str(), email = self.address.as_str())))
+            }
             Step::Created | Step::Ready => (IconName::Check, false, String::new(), None),
         }
     }
@@ -1016,8 +1083,13 @@ impl AccountDialog {
                 }
                 dlg.action(self.main_button(tr!("cloud-acct-save-pw"), cx))
             }
+            Step::Going => dlg
+                .child(parts::note(tr!("cloud-acct-going-note"), cx))
+                .children(error)
+                .action(Button::new("acct-let-go", tr!("cloud-acct-going-let")).ghost().disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                .action(self.main_button(tr!("cloud-acct-going-keep"), cx)),
             Step::Ready => dlg
-                .child(parts::done(tr!("cloud-acct-ready"), Some(tr!("cloud-acct-ready-sub").into()), self.turn, cx))
+                .child(parts::done(if self.kept { tr!("cloud-acct-going-kept") } else { tr!("cloud-acct-ready") }, Some(tr!("cloud-acct-ready-sub").into()), self.turn, cx))
                 .action(self.main_button(tr!("cloud-acct-see-notebooks"), cx)),
         }
     }
