@@ -102,6 +102,7 @@ cloud-set-nb-uploading = { $count ->
    *[other] Uploading { $count } changes
 }
 cloud-set-nb-on-open = When opened
+cloud-set-nb-locked = Locked
 cloud-set-nb-full = No room. Changes stay on this computer.
 cloud-set-nb-not-up = Not uploaded
 

@@ -1264,7 +1264,10 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   en otro equipo la reunión dice que su audio está donde se grabó. Encendido, sube también lo ya grabado y los demás equipos de
   la persona lo bajan solos. Apagarlo no borra lo que ya subió: eso se va al borrar el audio o la reunión. Un fichero de más de
   32 MB viaja en trozos y sigue donde iba tras un corte, así que el tope de 64 MB por objeto del servidor ya no limita ninguno.
-- «Sincronizar con la libreta bloqueada» y las libretas que no están abiertas **(nuevo)**: hoy solo la abierta.
+- **Hecho (2026-12-23):** las libretas que no están abiertas se sincronizan mientras Folio está en marcha, si no tienen
+  contraseña o ya se desbloquearon. El panel de la barra de estado dice cómo está cada una.
+- «Sincronizar con la libreta bloqueada» **(nuevo)**: por decidir cómo. El fichero de una libreta bloqueada no se puede leer ni
+  escribir sin su clave local, que Folio olvida al bloquear y que nunca se guarda; la clave de miembro sola no basta.
 - Libretas con contraseña **(nuevo)**: ponerla o quitarla después de publicar, volver a cifrar lo que hay en la nube, reintentar un
   cambio de contraseña hecho sin conexión y recuperarla con su clave.
 

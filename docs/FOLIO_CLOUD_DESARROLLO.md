@@ -227,7 +227,16 @@ otra carpeta, entra como segundo dispositivo.
   «Añadir» la recupera en vez de bajar otra.
 - `settings_ui.rs`, `status_ui.rs`, `notebooks_dialog.rs`, `sync_dialog.rs`: Ajustes, barra de estado, «En Folio Cloud» y los
   diálogos de una libreta. `account_dialog.rs`: crear la cuenta y entrar.
-- Solo sincroniza la libreta abierta.
+- `others.rs`: las que están aquí y no están abiertas. Cada minuto se repasa la lista (y a los 5 s de abrir la cuenta) y el motor
+  recibe las que Folio puede leer solo: sin contraseña o desbloqueadas; una por libreta de la nube.
+  - Quien necesite el fichero para él solo llama antes a `Cloud::reserve`; la que estaba abierta queda reservada desde
+    `Cloud::release` hasta que se abre otra. En Windows, mover la carpeta con el fichero abierto falla.
+  - Lo que llega para ellas no pasa a la ventana (`Cloud::of_another`). Si llegó mientras se abría, la ventana lo lee otra vez.
+  - `Engine::set_open` dice cuál está abierta. En las demás, lo que hay que enviar se mira cada 2 s y no 10 veces por segundo;
+    lo que llega entra al momento. Con seis libretas en reposo, el motor pasó del 2 % al 0,6 % de un núcleo.
+  - Visto en la app (Linux, seis libretas y un servidor local): una página creada en otro equipo está al abrir la libreta con el
+    servidor ya parado, y borrar una libreta mueve su carpeta sin que nadie la vuelva a abrir.
+  - Prueba: `the_notebooks_that_are_not_open_are_synced_too` (`crates/sync/tests/reliability.rs`).
 
 ### Límites conocidos
 

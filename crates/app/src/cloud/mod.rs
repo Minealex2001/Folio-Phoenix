@@ -25,6 +25,7 @@ mod export_dialog;
 pub mod live;
 pub mod notebooks;
 pub mod notebooks_dialog;
+mod others;
 pub mod settings_ui;
 pub mod status_ui;
 pub mod sync_dialog;
@@ -217,6 +218,8 @@ pub struct Cloud {
     open: Option<OpenNotebook>,
     /// Whoever has the open notebook's file for the engine.
     held: Option<Held>,
+    /// The notebooks that are here and not open.
+    others: others::Others,
     /// Bumped whenever the open notebook changes: what an earlier one says later is ignored.
     generation: u64,
     _watch: Option<Task<()>>,
@@ -245,11 +248,16 @@ struct Held {
 }
 
 impl Held {
+    /// Ask it to let go, without waiting.
+    fn tell(&mut self) {
+        self.given_up.store(true, Ordering::SeqCst);
+        self.stop = None;
+    }
+
     /// Wait until the file is closed. Nothing here waits for the network; the limit is for a disk that does
     /// not answer.
-    fn let_go(self) -> bool {
-        self.given_up.store(true, Ordering::SeqCst);
-        drop(self.stop);
+    fn let_go(mut self) -> bool {
+        self.tell();
         !matches!(self.done.recv_timeout(Duration::from_secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Timeout))
     }
 }
@@ -308,6 +316,46 @@ async fn hold<F>(
     }
 }
 
+/// Opens a notebook's file for the engine, unless it was given up. `None`: that, or it is not synced.
+fn opener(db: PathBuf, given_up: Arc<AtomicBool>) -> impl FnOnce() -> Result<Option<(Uuid, Store)>> + Send + 'static {
+    move || {
+        if given_up.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let s = crate::keys::open_store(&db, live::store_opts())?;
+        let id = folio_sync::account::linked_notebook(&s)?;
+        notebooks::note_link(&db, id);
+        Ok(id.map(|id| (id, s)))
+    }
+}
+
+/// [`hold`] a notebook in the background.
+fn start_hold(rt: &tokio::runtime::Runtime, account: Arc<Account>, engine: Arc<Engine>, db: PathBuf, tell: tokio::sync::mpsc::UnboundedSender<Told>) -> Held {
+    let (closed, done) = std::sync::mpsc::channel::<()>();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let given_up = Arc::new(AtomicBool::new(false));
+    let open = opener(db, given_up.clone());
+    let ticket = engine.ticket();
+    rt.spawn(async move {
+        let e = engine.clone();
+        let attach = |store| async move { account.attach_as(&e, ticket, store, None).await.map(|_| ()) };
+        hold(engine, ticket, open, attach, tell, stopped).await;
+        drop(closed);
+    });
+    Held { given_up, stop: Some(stop), done }
+}
+
+/// Nobody has these files when it returns. All are told first.
+fn let_go_all(mut held: Vec<Held>) {
+    if held.is_empty() {
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    held.iter_mut().for_each(Held::tell);
+    let ok = held.into_iter().fold(true, |ok, h| h.let_go() && ok);
+    crate::diag::info("cloud: notebook released", &[("in_time", ok.into()), ("ms", crate::diag::since(t0))]);
+}
+
 fn no_status() -> SyncStatus {
     SyncStatus { state: SyncState::Connecting, conflicts: 0, notebooks: Default::default() }
 }
@@ -318,7 +366,7 @@ impl Cloud {
         let server = Server::load(&data);
         notebooks::clear_unfinished(&data);
         let notes = Notes::load(&data);
-        let mut me = Self { data, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, generation: 0, _watch: None, _task: None };
+        let mut me = Self { data, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), generation: 0, _watch: None, _task: None };
         match folio_sync::account::saved_account(&me.data) {
             Ok(Some((base, email))) => {
                 // The account says which server it is on.
@@ -442,9 +490,11 @@ impl Cloud {
         self.session = Session::In(a);
         self.status = engine.status().borrow().clone();
         self.watch(&engine, cx);
+        engine.set_open(None);
         self.engine = Some(engine);
         crate::diag::info("cloud: account open, engine started", &[]);
         self.attach_open(cx);
+        self.follow_others(cx);
         self.refresh_info(cx);
         cx.emit(CloudEvent::Account);
         cx.notify();
@@ -656,6 +706,7 @@ impl Cloud {
     fn stop_engine(&mut self) {
         self._watch = None;
         self.generation += 1;
+        self.stop_others();
         self.let_go();
         if let (Some(e), Some(rt)) = (self.engine.take(), &self.rt) {
             let ok = rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), e.shutdown()).await.is_ok() });
@@ -669,10 +720,7 @@ impl Cloud {
 
     /// Nobody has the open notebook's file for the engine when this returns.
     fn let_go(&mut self) {
-        let Some(h) = self.held.take() else { return };
-        let t0 = std::time::Instant::now();
-        let ok = h.let_go();
-        crate::diag::info("cloud: notebook released", &[("in_time", ok.into()), ("ms", crate::diag::since(t0))]);
+        let_go_all(self.held.take().into_iter().collect());
     }
 
     /// Follow the engine's status and events until it stops.
@@ -718,15 +766,25 @@ impl Cloud {
     /// The window has this notebook (opened or unlocked).
     pub fn opened(&mut self, db: PathBuf, cx: &mut Context<Self>) {
         self.release();
+        let changed = self.opened_among_others(&db);
         self.open = Some(OpenNotebook { db, cloud: None, problem: None });
         self.attach_open(cx);
+        if changed {
+            cx.emit(CloudEvent::Applied(live::Pending { all: true, ..Default::default() }));
+        }
     }
 
     /// Let go of the open notebook's file (closing, switching, locking, converting). When this returns the
     /// engine has no connection to it. It does not wait for the network.
     pub fn release(&mut self) {
         self.generation += 1;
-        self.open = None;
+        if let Some(o) = self.open.take() {
+            // Whoever asked has it for itself until a notebook opens.
+            self.reserve(&o.db);
+            if let Some(e) = &self.engine {
+                e.set_open(None);
+            }
+        }
         self.let_go();
     }
 
@@ -749,34 +807,15 @@ impl Cloud {
     fn attach_open(&mut self, cx: &mut Context<Self>) {
         self.let_go();
         let Some(db) = self.open.as_ref().map(|o| o.db.clone()) else { return };
-        let given_up = Arc::new(AtomicBool::new(false));
-        let gone = given_up.clone();
-        let open = move || {
-            if gone.load(Ordering::SeqCst) {
-                return Ok(None);
-            }
-            let s = crate::keys::open_store(&db, live::store_opts())?;
-            let id = folio_sync::account::linked_notebook(&s)?;
-            notebooks::note_link(&db, id);
-            anyhow::Ok(id.map(|id| (id, s)))
-        };
         let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
-        let (closed, done) = std::sync::mpsc::channel::<()>();
         let with = self.account().zip(self.engine.clone());
-        let stop = match (with, self.rt.clone()) {
-            (Some((account, engine)), Some(rt)) => {
-                let (stop, stopped) = tokio::sync::oneshot::channel();
-                let ticket = engine.ticket();
-                rt.spawn(async move {
-                    let e = engine.clone();
-                    let attach = |store| async move { account.attach_as(&e, ticket, store, None).await.map(|_| ()) };
-                    hold(engine, ticket, open, attach, tell, stopped).await;
-                    drop(closed);
-                });
-                Some(stop)
-            }
+        self.held = Some(match (with, self.rt.clone()) {
+            (Some((account, engine)), Some(rt)) => start_hold(&rt, account, engine, db, tell),
             // Signed out: only whether it is one of the cloud's. The runtime is not started for that.
             _ => {
+                let (closed, done) = std::sync::mpsc::channel::<()>();
+                let given_up = Arc::new(AtomicBool::new(false));
+                let open = opener(db, given_up.clone());
                 cx.background_spawn(async move {
                     match open() {
                         Ok(Some((id, s))) => {
@@ -789,10 +828,9 @@ impl Cloud {
                     drop(closed);
                 })
                 .detach();
-                None
+                Held { given_up, stop: None, done }
             }
-        };
-        self.held = Some(Held { given_up, stop, done });
+        });
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             while let Some(t) = told.recv().await {
@@ -816,6 +854,9 @@ impl Cloud {
             Told::Linked(id) => {
                 o.cloud = Some(id);
                 o.problem = None;
+                if let Some(e) = &self.engine {
+                    e.set_open(Some(id));
+                }
             }
             Told::Attached => {}
             Told::Failed(e) => {

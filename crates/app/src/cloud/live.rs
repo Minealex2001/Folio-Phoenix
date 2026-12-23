@@ -201,8 +201,16 @@ pub(super) async fn pump(this: WeakEntity<Cloud>, mut rx: tokio::sync::broadcast
     loop {
         let mut p = Pending::default();
         let mut other = Vec::new();
+        let mut take = |p: &mut Pending, ev: SyncEvent, cx: &mut AsyncApp| {
+            // The window only cares for its own notebook.
+            let ev = match this.update(cx, |this, cx| this.of_another(ev, cx)) {
+                Ok(Some(ev)) => ev,
+                Ok(None) | Err(_) => return,
+            };
+            other.extend(p.add(ev));
+        };
         match rx.recv().await {
-            Ok(ev) => other.extend(p.add(ev)),
+            Ok(ev) => take(&mut p, ev, cx),
             Err(RecvError::Lagged(_)) => p.all = true,
             Err(RecvError::Closed) => break,
         }
@@ -212,7 +220,7 @@ pub(super) async fn pump(this: WeakEntity<Cloud>, mut rx: tokio::sync::broadcast
         let mut closed = false;
         loop {
             match rx.try_recv() {
-                Ok(ev) => other.extend(p.add(ev)),
+                Ok(ev) => take(&mut p, ev, cx),
                 Err(TryRecvError::Lagged(_)) => p.all = true,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Closed) => {

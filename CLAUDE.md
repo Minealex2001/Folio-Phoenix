@@ -167,7 +167,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Sin contraseñas escritas en el código ni en las pruebas (GitGuardian): se generan al ejecutar.
   C3b hecho (2026-12-21): `passkey`, `desktop` y `link` en `cloud-server`, `sync` y `cloud-proto`; Windows Hello sin probar.
   C3c hecho (2026-12-22): interfaz en `crates/app/src/cloud/` (entidad `Cloud`, `account_dialog/`, `settings_ui.rs`, `status_ui.rs`,
-  `conflicts.rs`), solo se sincroniza la libreta abierta. Una sesión abierta solo con el código del correo no da acceso a nada
+  `conflicts.rs`), las no abiertas, desde la C3e. Una sesión abierta solo con el código del correo no da acceso a nada
   hasta demostrar la contraseña, la clave de recuperación o una passkey; ninguna ruta nueva del servidor puede saltárselo.
   Al publicar, unir, cifrar o desvincular, el motor suelta antes la libreta y se vuelven a abrir todos sus accesos.
   C3d en marcha (2026-12-22): panel de administración hecho (`crates/cloud-server/src/admin/`, página en `src/web/admin/`, contrato en
@@ -177,7 +177,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   (`crdt/own.rs`, migración 15), cifrados para su dueño: `uid`, nunca `id`, en lo que viaje. Igual las suscripciones, las cuentas de
   calendario (nunca su clave) y las voces (`crdt/own/things.rs`, migración 16). Los vectores de
   Quill, un fichero cifrado por página (`quill_share.rs`, migración 17). El audio de reuniones, solo si se activa (`meetingAudio`),
-  y los ficheros de más de 32 MB, en trozos. Quedan libretas no abiertas y contraseñas.
+  y los ficheros de más de 32 MB, en trozos. Las libretas no abiertas también se sincronizan (`cloud/others.rs`):
+  quien quiera el fichero para él solo, `Cloud::reserve` antes. Quedan las bloqueadas y las contraseñas.
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:

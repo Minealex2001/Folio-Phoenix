@@ -280,6 +280,43 @@ fn add_image(s: &Arc<Mutex<Store>>, page: &str, id: &str, bytes: &[u8]) -> Strin
     })
 }
 
+/// With one open, the others still take what comes at once and send what is written in them, a moment later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_notebooks_that_are_not_open_are_synced_too() {
+    let mut w = World::new();
+    let (a, b) = (w.device("a"), w.device("b"));
+    let (mut nbs, ea, eb) = (Vec::new(), w.start(&a), w.start(&b));
+    for f in ["open", "closed"] {
+        let s = w.local(&a, f);
+        let page = with(&s, |s| s.create_page(None, "P").unwrap().id);
+        let nb = w.publish(&a, &s).await;
+        let t = w.join(&b, nb).await;
+        ea.attach(w.sync(nb, &s)).await.unwrap();
+        eb.attach(w.sync(nb, &t)).await.unwrap();
+        nbs.push((nb, page, s, t));
+    }
+    eb.set_open(Some(nbs[0].0));
+    until("both are up to date", || up_to_date(&ea) && up_to_date(&eb)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    for (i, (_, page, s, t)) in nbs.iter().enumerate() {
+        with(s, |s| s.insert_block(page, None, None, &block("from-a", "paragraph", "a", serde_json::json!({}))).unwrap());
+        let at = Instant::now();
+        until("it came", || text(t, page).contains('a')).await;
+        assert!(at.elapsed() < Duration::from_millis(1500), "notebook {i}: {:?}", at.elapsed());
+        with(t, |s| s.insert_block(page, None, None, &block("from-b", "paragraph", "b", serde_json::json!({}))).unwrap());
+        until("it went", || text(s, page).contains('b')).await;
+        assert!(same(s, t));
+    }
+    // Asked to look now, it does not wait.
+    let (_, page, s, t) = &nbs[1];
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    with(t, |s| s.insert_block(page, None, None, &block("from-b2", "paragraph", "c", serde_json::json!({}))).unwrap());
+    let at = Instant::now();
+    eb.nudge();
+    until("it went at once", || text(s, page).contains('c')).await;
+    assert!(at.elapsed() < Duration::from_millis(1500), "{:?}", at.elapsed());
+}
+
 // ---------------------------------------------------------------- 1: attachments
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

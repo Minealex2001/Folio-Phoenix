@@ -131,6 +131,16 @@ pub fn store_for(place: Place, db: &std::path::Path, writer: &WriterHandle) -> A
     }
 }
 
+/// Delete a secret of a notebook that is not open (it has no writer).
+pub fn delete_closed(place: Place, db: &std::path::Path, key: &str) -> Result<(), SecretError> {
+    let s = shared();
+    match place {
+        Place::Keyring => s.keyring.delete(key),
+        Place::Notebook => crate::opener::open_reader(db).and_then(|mut s| s.secret_delete(key)).map(|_| ()).map_err(store_err),
+        Place::Session => s.session.delete(key),
+    }
+}
+
 /// How a place is named in the account's config (`"secret": "keyring"`).
 pub fn place_key(p: Place) -> &'static str {
     match p {

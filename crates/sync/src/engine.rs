@@ -92,6 +92,8 @@ const MAX_BLOB_PLAIN: usize = 512 * 1024 * 1024;
 const BLOB_TURN: Duration = Duration::from_millis(500);
 /// How many times in a row a notebook asks for a batch the server jumps over before it says so.
 const HOLE_TRIES: u32 = 3;
+/// How often a notebook nobody is writing in ([`Engine::set_open`]) is looked at for changes to send.
+const CLOSED_EVERY: Duration = Duration::from_secs(2);
 
 /// What opens this account's envelopes of a notebook: the account identity's X25519 key (notebook
 /// without its own password) or the member key of that notebook (own password).
@@ -428,6 +430,7 @@ enum Cmd {
     Detach { notebook: Uuid, ticket: Ticket, only: bool, done: oneshot::Sender<()> },
     Nudge,
     SetOnline(bool),
+    SetOpen(Option<Uuid>),
     Stop,
 }
 
@@ -464,6 +467,7 @@ impl Engine {
             released: HashMap::new(),
             limits: None,
             online: true,
+            open: None,
             connected: false,
             welcomed: false,
             offline_since: None,
@@ -538,6 +542,12 @@ impl Engine {
     /// Local changes were just written: look at the outbox now instead of at the next tick.
     pub fn nudge(&self) {
         let _ = self.send(Cmd::Nudge);
+    }
+
+    /// Which notebook someone has open, if any. The others keep getting changes at once, but what there is to send of
+    /// them is looked at less often. Until this is called all are taken as open.
+    pub fn set_open(&self, notebook: Option<Uuid>) {
+        let _ = self.send(Cmd::SetOpen(notebook));
     }
 
     /// Go offline (drop the connection, do not reconnect) or back online.
@@ -878,6 +888,7 @@ pub(crate) struct Nb {
     /// What there is to send was looked at since the notebook was attached: before that it is not said to be up
     /// to date.
     looked: bool,
+    looked_at: Option<Instant>,
     /// Times in a row the server jumped over the batch after the cursor.
     holes: u32,
     last_maint: Option<Instant>,
@@ -936,6 +947,7 @@ impl Nb {
             sweep: None,
             swept: false,
             looked: false,
+            looked_at: None,
             holes: 0,
             last_maint: None,
             used_check: None,
@@ -1921,6 +1933,11 @@ impl Nb {
         }
     }
 
+    /// Nothing of it is under way.
+    fn at_rest(&self) -> bool {
+        self.looked && !self.dirty && self.pending == 0 && self.in_flight.is_none() && self.sweep.is_none() && self.fetch.is_none() && self.index_hold.is_none()
+    }
+
     fn push_failed<T>(&mut self, ctx: &Ctx<'_, T>, e: anyhow::Error) {
         folio_log::warn("sync: could not send", &[("notebook", folio_log::text(self.id.to_string())), ("error", folio_log::err(&e))]);
         self.fail(Step::Push, SyncProblem::of(&e), format!("{e:#}"));
@@ -1951,6 +1968,8 @@ struct Core<T: Transport> {
     released: HashMap<Uuid, Ticket>,
     limits: Option<Limits>,
     online: bool,
+    /// [`Engine::set_open`], once it was called.
+    open: Option<Option<Uuid>>,
     connected: bool,
     /// The last connection got as far as the server's welcome.
     welcomed: bool,
@@ -2095,7 +2114,8 @@ impl<T: Transport> Core<T> {
                 }
                 let _ = done.send(());
             }
-            Cmd::Nudge => {}
+            Cmd::Nudge => self.nbs.iter_mut().for_each(|n| n.looked_at = None),
+            Cmd::SetOpen(id) => self.open = Some(id),
             Cmd::SetOnline(o) => self.online = o,
             Cmd::Stop => self.stopping = true,
         }
@@ -2284,6 +2304,11 @@ impl<T: Transport> Core<T> {
                 // Attached when the server could not be asked, refused, or held off.
                 nb.subscribe(&ctx, tx).await?;
             }
+            let closed = self.open.is_some_and(|o| o != Some(nb.id));
+            if closed && nb.at_rest() && nb.looked_at.is_some_and(|t| t.elapsed() < CLOSED_EVERY) {
+                continue;
+            }
+            nb.looked_at = Some(Instant::now());
             nb.push_or_wait(&ctx, tx, &limits).await?;
         }
         Ok(())

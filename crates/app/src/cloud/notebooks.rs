@@ -94,15 +94,22 @@ impl FolioApp {
         let (closed, open) = split_copies(copies, self.db.as_deref(), self.notebook_in_use());
         if let Some(account) = self.cloud.read(cx).account().filter(|_| !closed.is_empty()) {
             let t = self.cloud.update(cx, |c, cx| {
-                c.run(
+                closed.iter().for_each(|db| c.reserve(db));
+                let dbs = closed.clone();
+                let t = c.run(
                     async move {
-                        for db in closed {
+                        for db in dbs {
                             unlink(&account, &db).await?;
                         }
                         Ok(())
                     },
                     cx,
-                )
+                );
+                cx.spawn(async move |this, cx| {
+                    let r = t.await;
+                    this.update(cx, |c, _| closed.iter().for_each(|db| c.unreserve(db))).ok();
+                    r
+                })
             });
             log_unlink(t, cx);
         }

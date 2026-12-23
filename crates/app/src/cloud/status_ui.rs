@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use folio_cloud_proto::Uuid;
 use folio_i18n::tr;
-use folio_sync::{AccountError, SyncProblem, SyncState};
+use folio_sync::{AccountError, SyncProblem, SyncState, SyncStatus};
 use folio_ui::motion::{Edge, Presence, leave, pop_in, replay_id};
 use folio_ui::navigation::StatusItem;
 use folio_ui::overlays::Popover;
@@ -63,7 +63,12 @@ pub(super) fn open_state(c: &Cloud) -> Option<OpenState> {
     if matches!(s.state, SyncState::Offline { .. }) {
         return Some(OpenState::Offline);
     }
-    let Some(n) = s.notebooks.get(&id) else { return Some(OpenState::Working(0)) };
+    Some(notebook_state(s, id).unwrap_or(OpenState::Working(0)))
+}
+
+/// How a notebook the engine has is. `None`: it does not have it.
+fn notebook_state(s: &SyncStatus, id: Uuid) -> Option<OpenState> {
+    let n = s.notebooks.get(&id)?;
     let full = |p: Option<&SyncProblem>| matches!(p, Some(SyncProblem::NoSpace { .. }));
     Some(if n.error.is_some() && full(n.problem.as_ref()) {
         OpenState::Full
@@ -329,8 +334,17 @@ impl StatusPopover {
         };
         let mut rows = div().id("cst-rows").flex().flex_col().gap(t.space_2).max_h(px(180.)).overflow_y_scroll();
         rows = rows.child(div().flex_none().child(self.notebook_row(name, open_line, color, t)));
-        for (_, n) in self.others.ready().into_iter().flatten().filter(|(i, _)| Some(*i) != id) {
-            rows = rows.child(div().flex_none().child(self.notebook_row(n.name.clone().into(), tr!("cloud-set-nb-on-open"), None, t)));
+        for (i, n) in self.others.ready().into_iter().flatten().filter(|(i, _)| Some(*i) != id) {
+            let st = notebook_state(self.cloud.read(cx).status(), *i).map(|o| if matches!(s, OpenState::Offline) { OpenState::Offline } else { o });
+            // Said short here: opening it says why.
+            let line = match &st {
+                Some(OpenState::Failed(_)) => tr!("common-error"),
+                Some(OpenState::Full) => tr!("cloud-set-nb-not-up"),
+                Some(o) => o.line(),
+                None if !super::others::readable(&n.db) => tr!("cloud-set-nb-locked"),
+                None => tr!("cloud-set-nb-on-open"),
+            };
+            rows = rows.child(div().flex_none().child(self.notebook_row(n.name.clone().into(), line, st.and_then(|o| o.color(t)), t)));
         }
         p = p.child(rows);
         if !conflicts.is_empty() {

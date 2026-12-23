@@ -469,6 +469,15 @@ pub fn forget_secret(writer: &WriterHandle, db: &Path, account: &str, place: &st
     }
 }
 
+/// [`forget_secret`] for a notebook that is not open.
+pub fn forget_secret_closed(db: &Path, account: &str, place: &str) {
+    let key = folio_secrets::account_key(&notebook_id(db), account);
+    crate::ms_oauth::forget_access(account);
+    if let Err(e) = acct_secrets::delete_closed(acct_secrets::place_of(place), db, &key) {
+        crate::diag::warn("accounts: could not delete the saved access", &[("account", crate::diag::text(account)), ("error", crate::diag::err(&e))]);
+    }
+}
+
 /// Forget an account in this notebook: its calendars, events, pending changes and secret. Nothing is
 /// deleted on the server.
 pub fn delete_account(writer: &WriterHandle, db: &Path, account: &Account) -> Result<()> {
