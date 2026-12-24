@@ -704,7 +704,9 @@ impl RenderOnce for Segmented {
         };
         let total: f32 = places.iter().map(|p| p.1).sum();
         // On a phone it gives up room around its words before it goes out of the screen.
-        let room = t.phone.map_or(total, |w| f32::from(w) - 48.);
+        // (A width that was asked for and fits is what it gets.)
+        let asked = self.width.is_some_and(|own| t.phone.is_some_and(|w| own <= w - t.space_4 * 2.));
+        let room = if asked { total } else { t.phone.map_or(total, |w| f32::from(w) - 48.) };
         let k = (room / total.max(1.)).min(1.);
         places.iter_mut().for_each(|p| *p = (p.0 * k, p.1 * k));
         let total = total * k;
