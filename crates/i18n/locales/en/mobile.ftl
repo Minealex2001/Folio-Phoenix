@@ -3,7 +3,9 @@ mobile-sync-local = Only on this phone
 mobile-sync-offline = Offline
 mobile-sync-done = Synced
 mobile-sync-working = Syncing…
-mobile-err-deleting = This account is being deleted. Sign in from a computer to keep it.
+mobile-err-deleting = This account is being deleted.
+mobile-keep-account = Keep the account
+mobile-delete-account = Delete the account
 mobile-kind-image = Picture
 mobile-kind-file = File
 mobile-kind-audio = Audio
@@ -507,3 +509,21 @@ mobile-yes = Yes
 mobile-name = Name
 mobile-pick-day = Pick a day
 mobile-remove-date = Remove date
+mobile-delete-away = Only in the cloud: { $names }.
+mobile-account-goes = The account goes on { $date }. Sign in before then to keep it.
+mobile-canvas-turn = Rotate
+mobile-canvas-tip-from = Arrowhead at the start
+mobile-canvas-tip-to = Arrowhead at the end
+mobile-task-about = Description
+mobile-task-rich = It has formatting: change it on the desktop.
+mobile-task-tag = Add tag
+mobile-kanban-count = { $n ->
+    [one] 1 task
+   *[other] { $n } tasks
+}
+mobile-kanban-look = Board view
+mobile-kanban-to = Move to { $name }
+mobile-kanban-less = Fewer
+mobile-kanban-more = More
+mobile-kanban-no-limit = No limit
+mobile-kanban-stay = Its cards go to another column

@@ -126,6 +126,7 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             "canvas" -> if (still) Told(r) else BoardCard(phone, page, l.id)
             "meeting_note" -> if (still) Told(r) else MeetingCard(phone, page, l.id)
             "table" -> if (still) Told(r) else GridCard(phone, page, l)
+            "kanban" -> if (still) Told(r) else KanbanBlock(phone, page, l)
             "database" -> if (still) Told(r) else DataCard(phone, page, l)
             "equation", "mermaid" -> Drawn(phone, page, l, still)
             "column_list" -> if (still) Told(r) else Columns(phone, page, l)

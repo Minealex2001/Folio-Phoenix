@@ -17,7 +17,7 @@ pub mod svg;
 pub mod md;
 mod templates;
 
-pub use edit::{CanvasDoc, Handle, MAX_UNDO};
+pub use edit::{CanvasDoc, Handle, MAX_UNDO, resized};
 pub use geom::{Camera, EdgePath, Rect, MAX_SCALE, MIN_SCALE};
 pub use svg::{SvgStyle, to_svg};
 pub use templates::{Template, template};

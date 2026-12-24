@@ -41,6 +41,8 @@ pub struct BoardNode {
     pub height: f32,
     /// Degrees, clockwise.
     pub turned: f32,
+    /// Those of a group are chosen together.
+    pub group: Option<String>,
     pub text: String,
     /// `#RRGGBB`, on dark and on light.
     pub dark: Option<String>,
@@ -60,6 +62,8 @@ pub struct BoardLine {
     pub from_arrow: bool,
     pub to_arrow: bool,
     pub label: String,
+    /// `straight`, `curve`, `arrow` or `bezier`.
+    pub style: String,
     pub color: Option<String>,
 }
 
@@ -96,6 +100,7 @@ fn node(n: &cv::Node) -> BoardNode {
         width: n.width as f32,
         height: n.height as f32,
         turned: n.rotation.to_degrees() as f32,
+        group: n.group_id.clone(),
         text: n.card_text(),
         dark: n.preset().map(|p| p.dark.to_string()).or_else(|| n.color.clone()),
         light: n.preset().map(|p| p.light.to_string()).or_else(|| n.color.clone()),
@@ -128,7 +133,7 @@ pub(crate) fn look(d: &CanvasData) -> Board {
             .map(|(i, p)| {
                 let e = &d.edges[i];
                 let (from_arrow, to_arrow) = e.arrows();
-                BoardLine { id: e.id.clone(), from: e.from_node_id.clone(), to: e.to_node_id.clone(), points: flat(p.sample(if matches!(e.style, EdgeStyle::Straight) { 2 } else { 24 }).into_iter()), from_arrow, to_arrow, label: e.label.trim().into(), color: e.preset().map(|p| p.dark.to_string()).or_else(|| e.color.clone()) }
+                BoardLine { id: e.id.clone(), from: e.from_node_id.clone(), to: e.to_node_id.clone(), points: flat(p.sample(if matches!(e.style, EdgeStyle::Straight) { 2 } else { 24 }).into_iter()), from_arrow, to_arrow, label: e.label.trim().into(), style: e.style.name().into(), color: e.preset().map(|p| p.dark.to_string()).or_else(|| e.color.clone()) }
             })
             .collect(),
         nodes: seen(false),
@@ -152,13 +157,33 @@ pub enum CanvasAct {
     AddPage { id: String, page: String, title: String, x: f32, y: f32 },
     Join { from: String, to: String },
     Move { ids: Vec<String>, dx: f32, dy: f32 },
+    /// The other corner stays where it is.
     Size { id: String, width: f32, height: f32 },
+    /// Degrees, clockwise.
+    Turn { ids: Vec<String>, by: f32 },
+    /// Of a card, or the name of an arrow.
     Write { id: String, text: String },
+    /// What an arrow is like.
+    Line { id: String, style: String, from_arrow: bool, to_arrow: bool },
+    Group { ids: Vec<String>, on: bool },
+    /// Neither moved, turned nor made larger.
+    Lock { ids: Vec<String>, on: bool },
+    /// `kind`: one of [`canvas_templates`].
+    Template { kind: String, x: f32, y: f32 },
     /// `None`: the colour of the theme.
     Paint { ids: Vec<String>, color: Option<String> },
     Copy { ids: Vec<String> },
     Layer { ids: Vec<String>, front: bool },
     Remove { ids: Vec<String> },
+}
+
+const TEMPLATES: [(&str, cv::Template); 4] =
+    [("mindmap", cv::Template::MindMap), ("flowchart", cv::Template::Flowchart), ("journey", cv::Template::UserJourney), ("swot", cv::Template::Swot)];
+
+/// The templates of a canvas; `views-canvas-tpl-` and each one is its name.
+#[uniffi::export]
+pub fn canvas_templates() -> Vec<String> {
+    TEMPLATES.iter().map(|t| t.0.to_string()).collect()
 }
 
 /// Beside what it copies.
@@ -200,15 +225,49 @@ fn act(d: &mut CanvasDoc, a: CanvasAct) -> Vec<String> {
         }
         CanvasAct::Size { id, width, height } => {
             d.edit_nodes(std::slice::from_ref(&id), |n| {
-                n.width = short(width.max(40.) as f64);
-                n.height = short(height.max(30.) as f64);
+                let (w, h) = (short(width.max(40.) as f64) - n.width, short(height.max(30.) as f64) - n.height);
+                let (s, c) = n.rotation.sin_cos();
+                let new = cv::resized(n, cv::Handle::SE, (w * c - h * s, w * s + h * c), false);
+                (n.x, n.y, n.width, n.height) = (short(new.x), short(new.y), short(new.width), short(new.height));
             });
             vec![id]
         }
+        CanvasAct::Turn { ids, by } => {
+            d.rotate_by(&ids, (by as f64).to_radians());
+            ids
+        }
         CanvasAct::Write { id, text } => {
-            d.set_text(&id, &text);
+            if d.data.edges.iter().any(|e| e.id == id) {
+                d.edit_edges(std::slice::from_ref(&id), |e| e.label = text.trim().to_string());
+            } else {
+                d.set_text(&id, &text);
+            }
             vec![id]
         }
+        CanvasAct::Line { id, style, from_arrow, to_arrow } => {
+            d.edit_edges(std::slice::from_ref(&id), |e| {
+                e.style = match style.as_str() {
+                    "straight" => EdgeStyle::Straight,
+                    "curve" => EdgeStyle::Curve,
+                    "bezier" => EdgeStyle::Bezier,
+                    _ => EdgeStyle::Arrow,
+                };
+                e.set_arrows(from_arrow, to_arrow);
+            });
+            vec![id]
+        }
+        CanvasAct::Group { ids, on } => {
+            if on { d.group(&ids).is_some() } else { d.ungroup(&ids) };
+            ids
+        }
+        CanvasAct::Lock { ids, on } => {
+            d.set_locked(&ids, on);
+            ids
+        }
+        CanvasAct::Template { kind, x, y } => match TEMPLATES.iter().find(|t| t.0 == kind) {
+            Some(t) => d.insert(cv::template(t.1), (x as f64, y as f64)),
+            None => Vec::new(),
+        },
         CanvasAct::Paint { ids, color } => {
             let c = color.map_or(ColorChoice::None, |c| match cv::PRESETS.iter().find(|p| p.dark.eq_ignore_ascii_case(&c)) {
                 Some(p) => ColorChoice::Preset(p.id),

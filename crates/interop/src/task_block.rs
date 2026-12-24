@@ -5,14 +5,13 @@
 //! not know are left alone), so a block that was not touched is never rewritten and one that was
 //! keeps everything the old app, the Tasks screen and the v1 export read. Pure logic, no GPUI.
 
-use folio_i18n::tr;
 use folio_core::Block;
-use folio_interop::composite;
+use crate::composite;
 use folio_store::TaskPriority;
 use folio_store::queries::{days_from_civil, iso_date, normalize_due};
 use serde_json::{Map, Value};
 
-use crate::clock::{days_in_month, parse_iso, weekday};
+use folio_core::calendar::date::{days_in_month, parse_iso, weekday};
 
 /// `status` of a task (the three values the old app accepts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -510,7 +509,7 @@ pub fn same_blocks(a: &[Block], b: &[Block]) -> bool {
 
 /// Blocks of a description as text: one Markdown line per block.
 pub fn blocks_text(blocks: &[Block]) -> String {
-    crate::composite_view::inner_lines(blocks).join("\n").trim_end().to_string()
+    composite::inner_lines(blocks).join("\n").trim_end().to_string()
 }
 
 /// A stored description as blocks. Plain text: one paragraph per line, exactly as written; text with Markdown
@@ -520,7 +519,7 @@ pub fn text_blocks(text: &str) -> Vec<Block> {
     if text.trim().is_empty() {
         return vec![composite::inner_block(id(), "paragraph", "")];
     }
-    let read = folio_interop::markdown_to_blocks(text);
+    let read = crate::markdown_to_blocks(text);
     let markdown = read.iter().any(|b| b.kind != "paragraph") && read.iter().all(|b| composite::column_kind_ok(&b.kind));
     if !markdown {
         return text.lines().map(|l| composite::inner_block(id(), "paragraph", l)).collect();
@@ -577,7 +576,7 @@ pub fn next_week(today: i64) -> String {
 /// A date typed by the user: `YYYY-MM-DD`, `d/m`, `d/m/yyyy`, `d-m-yyyy`, `hoy`, `mañana`,
 /// `pasado mañana`, `+n` (days). `None` when it is not a real date.
 pub fn parse_date_input(input: &str, today: i64) -> Option<String> {
-    let s = crate::slash::fold(input.trim());
+    let s = folio_core::fold(input.trim());
     match s.as_str() {
         "hoy" | "today" => return Some(iso_in(today, 0)),
         "manana" | "tomorrow" => return Some(iso_in(today, 1)),
@@ -605,7 +604,7 @@ pub fn parse_date_input(input: &str, today: i64) -> Option<String> {
             }
             _ => return None,
         };
-        if !(1900..=2200).contains(&y) || !(1..=12).contains(&m) || d < 1 || d > days_in_month(y as i32, m as u32) as i64 {
+        if !(1900..=2200).contains(&y) || !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m as u32) as i64 {
             return None;
         }
         let day = days_from_civil(y, m, d);
@@ -768,12 +767,6 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&plain).unwrap()["columnId"], "in_progress");
         let custom = apply(r#"{"title":"x","status":"todo","columnId":"mine"}"#, &Edit::Status(Status::Done)).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&custom).unwrap()["columnId"], "mine");
-        // Same result as the Tasks screen's own rewrite for the two plain states.
-        for done in [true, false] {
-            let a = crate::screens::task_json_with_status(RAW, done).unwrap();
-            let b = apply(RAW, &Edit::Status(if done { Status::Done } else { Status::Todo })).unwrap();
-            assert_eq!(a, b);
-        }
         assert_eq!(toggled(RAW).map(|t| parse(&t).unwrap().status), Some(Status::Done));
         assert_eq!(toggled(&toggled(RAW).unwrap()).map(|t| parse(&t).unwrap().status), Some(Status::Todo));
     }

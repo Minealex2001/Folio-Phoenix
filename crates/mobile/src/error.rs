@@ -15,6 +15,9 @@ pub enum Problem {
     NeedsPassword { text: String },
     #[error("{text}")]
     WrongSecret { text: String },
+    /// The account is being deleted: it can still be kept ([`crate::Folio::keep_account`]).
+    #[error("{text}")]
+    Deleting { text: String },
     #[error("{text}")]
     Other { text: String },
 }
@@ -73,7 +76,8 @@ impl From<anyhow::Error> for Problem {
                 Unproven => other(tr!("cloud-set-server-unproven")),
                 AppTooOld => other(tr!("cloud-set-err-app-old")),
                 ServerTooOld => other(tr!("cloud-set-err-server-old")),
-                Deleting { .. } => other(tr!("mobile-err-deleting")),
+                Deleting { .. } => Problem::Deleting { text: tr!("mobile-err-deleting") },
+                SharesNotebooks => other(tr!("cloud-yours-shared-sub")),
                 _ => other(tr!("cloud-acct-err-other")),
             };
         }

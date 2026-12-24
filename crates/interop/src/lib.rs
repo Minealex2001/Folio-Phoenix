@@ -21,6 +21,7 @@ mod html;
 pub mod import;
 pub mod jsoncanvas;
 mod inline;
+pub mod kanban;
 mod mdin;
 mod mdout;
 mod notion_props;
@@ -28,6 +29,7 @@ mod notion_spaces;
 mod obsidian;
 #[cfg_attr(target_arch = "wasm32", path = "onenote_web.rs")]
 pub mod onenote;
+pub mod task_block;
 pub mod names;
 mod pdf;
 mod table;

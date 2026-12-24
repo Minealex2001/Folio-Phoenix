@@ -91,6 +91,7 @@ private val MORE = listOf(
     Triple("image", "image", "mobile-kind-image"),
     Triple("file", "paperclip", "mobile-kind-file"),
     Triple("table", "table", "mobile-kind-table"),
+    Triple("kanban", "square-kanban", "mobile-kind-kanban"),
     Triple("database", "layout-grid", "mobile-kind-database"),
     Triple("equation", "sigma", "mobile-kind-equation"),
     Triple("mermaid", "git-branch", "mobile-kind-mermaid"),
@@ -216,6 +217,7 @@ fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
         page.add(kind) {
             when (kind) {
                 "canvas" -> phone.go(Place.Canvas(page.id, it, true))
+                "kanban" -> phone.go(Place.Kanban(page.id, it, true))
                 "database" -> phone.go(Place.Data(page.id, it, true))
                 "equation", "mermaid" -> page.asked = it
             }

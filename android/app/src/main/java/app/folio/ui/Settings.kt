@@ -49,14 +49,19 @@ import app.folio.BuildConfig
 import app.folio.Phone
 import app.folio.Place
 import app.folio.Tool
+import app.folio.core.Leaving
 import app.folio.core.Trashed
 import app.folio.core.tr
+import app.folio.core.trOf
 import app.folio.core.trWith
+import app.folio.said
 
 @Composable
 fun SettingsScreen(phone: Phone) {
     var proving by remember { mutableStateOf(false) }
     if (proving) Prove(phone) { proving = false }
+    var leaving by remember { mutableStateOf(false) }
+    if (leaving) Leave(phone) { leaving = false }
     val likes = phone.likes
     val more: @Composable () -> Unit = { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
     Screen(tr("mobile-settings"), phone::goBack) {
@@ -68,6 +73,8 @@ fun SettingsScreen(phone: Phone) {
                 Item(who, phone.sync.text.ifEmpty { null }, lead = { Lead("user") })
                 Divide()
                 Item(tr("mobile-sign-out"), tr("mobile-sign-out-sub"), { phone.signOut() }, lead = { Lead("log-out") })
+                Divide()
+                Item(tr("mobile-delete-account"), tr("cloud-yours-delete-row-sub"), { leaving = true }, true, { Lead("trash-2") })
             }
         }
         Heading(tr("mobile-look"))
@@ -114,6 +121,43 @@ fun SettingsScreen(phone: Phone) {
             if (phone.notebook != null) { Divide(); Item(tr("mobile-trash"), onClick = { phone.go(Place.Trash) }, lead = { Lead("trash-2") }) { more() } }
         }
         Text(trWith("mobile-version", "version", BuildConfig.VERSION_NAME), Modifier.fillMaxWidth().padding(top = 26.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Deleting the account: what is lost, what stays, and the password. */
+@Composable
+private fun Leave(phone: Phone, onClose: () -> Unit) {
+    var what by remember { mutableStateOf<Leaving?>(null) }
+    var secret by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { phone.call({ failed = it.said }, { leaving() }) { what = it } }
+    fun go() {
+        if (busy || secret.isEmpty()) return
+        busy = true
+        failed = null
+        phone.deleteAccount(secret, { failed = it; busy = false }, onClose)
+    }
+    Sheet(onClose) {
+        val w = what
+        Text(tr(if (w?.shared.isNullOrEmpty()) "cloud-yours-delete-title" else "cloud-yours-shared-title"), Modifier.padding(bottom = 12.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
+        if (w == null) { if (failed == null) Text(tr("cloud-yours-looking"), color = colors.faint) }
+        else if (w.shared.isNotEmpty()) {
+            Text(tr("cloud-yours-shared-sub"), Modifier.padding(bottom = 12.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
+            Card { w.shared.forEachIndexed { i, n -> if (i > 0) Divide(14.dp); Item(n) } }
+        } else {
+            @Composable fun point(text: String, lost: Boolean) = Row(Modifier.padding(bottom = 10.dp)) {
+                Glyph(if (lost) "x" else "check", null, Modifier.padding(top = 2.dp), 17.dp, if (lost) colors.danger else colors.accent)
+                Text(text, Modifier.padding(start = 10.dp), colors.text, style = MaterialTheme.typography.bodyMedium)
+            }
+            point(trOf("cloud-yours-delete-lost", "count" to w.own.toInt()), true)
+            point(tr("cloud-yours-delete-out"), true)
+            point(tr("cloud-yours-delete-stay"), false)
+            if (w.away.isNotEmpty()) point(trOf("mobile-delete-away", "names" to w.away.joinToString(", ") { "«$it»" }), true)
+            Field(secret, tr("mobile-password"), Modifier.padding(top = 6.dp), secret = true, error = failed != null, onDone = ::go) { secret = it; failed = null }
+        }
+        Failed(failed)
+        if (w != null && w.shared.isEmpty()) Btn(tr("mobile-delete-account"), Modifier.fillMaxWidth().padding(top = 16.dp), "trash-2", busy = busy, enabled = secret.isNotEmpty(), onClick = ::go)
     }
 }
 

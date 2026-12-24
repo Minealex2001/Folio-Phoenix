@@ -1,5 +1,11 @@
 package app.folio.ui
 
+import androidx.compose.foundation.layout.Spacer
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import app.folio.core.canvasTemplates
+import app.folio.core.BoardLine
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
@@ -136,7 +142,7 @@ fun BoardCard(phone: Phone, page: PageState, block: String) {
 }
 
 /** What is open over the canvas. */
-private enum class On { Add, Page, Words, Color, Thick, More }
+private enum class On { Add, Page, Words, Color, Thick, Line, Templates, More }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -220,8 +226,11 @@ fun BoardScreen(phone: Phone, at: Place.Canvas) {
             if (chosen.isEmpty()) null else {
                 {
                     val one = card(chosen.singleOrNull())
+                    val cards = board?.let { b -> (b.nodes + b.frames).filter { it.id in chosen } }.orEmpty()
+                    val ids = { chosen.toList() }
                     Chosen(
-                        one, { chosen = emptySet(); joining = null }, { writing = one; on = On.Words }, { make(CanvasAct.Copy(chosen.toList())) },
+                        one, cards, board?.lines?.firstOrNull { setOf(it.id) == chosen }?.let { { on = On.Line } },
+                        { by -> make(CanvasAct.Turn(ids(), by)) }, { v -> make(CanvasAct.Group(ids(), v)) }, { v -> make(CanvasAct.Lock(ids(), v)) }, { chosen = emptySet(); joining = null }, { writing = one; on = On.Words }, { make(CanvasAct.Copy(chosen.toList())) },
                         { joining = one?.id; phone.notice = say0 }, { f -> make(CanvasAct.Layer(chosen.toList(), f)) },
                         { val ids = chosen.toList(); chosen = emptySet(); make(CanvasAct.Remove(ids)) }, { on = On.Color }, { c -> make(CanvasAct.Paint(chosen.toList(), c)) },
                     )
@@ -267,6 +276,7 @@ fun BoardScreen(phone: Phone, at: Place.Canvas) {
                 }
                 v.onMove = { ids, x, y -> make(CanvasAct.Move(ids.toList(), x, y)) }
                 v.onSize = { id, w, h -> make(CanvasAct.Size(id, w, h)) }
+                v.onTurn = { id, by -> make(CanvasAct.Turn(listOf(id), by)) }
                 v.onOpen = { n ->
                     val page = n.page
                     val url = n.url
@@ -313,7 +323,22 @@ fun BoardScreen(phone: Phone, at: Place.Canvas) {
                 one("triangle", "mobile-canvas-triangle") { put("triangle") }
                 one("frame", "mobile-canvas-frame") { put("frame") }
             }
+            Spacer(Modifier.height(8.dp))
+            Item(tr("views-canvas-templates"), onClick = { on = On.Templates }, lead = { Lead("square-stack") })
         }
+        On.Templates -> Sheet(close) {
+            Heading(tr("views-canvas-templates"))
+            for (k in canvasTemplates()) Item(tr("views-canvas-tpl-$k"), onClick = {
+                on = null
+                val (x, y) = middle()
+                hold = Hold.Pick
+                val was = board
+                make(CanvasAct.Template(k, x, y))
+                // Read, and given to the view in the next frame.
+                scope.launch { snapshotFlow { board }.first { it !== was }; repeat(2) { withFrameNanos {} }; view?.fit() }
+            }, lead = { Lead("square-stack") })
+        }
+        On.Line -> board?.lines?.firstOrNull { it.id in chosen }?.let { l -> LineSheet(l, close, { t -> make(CanvasAct.Write(l.id, t)) }) { style, a, b -> make(CanvasAct.Line(l.id, style, a, b)) } }
         On.Page -> PagePick(phone, tr("mobile-new-page"), at.page, close) { p ->
             val (x, y) = middle()
             hold = Hold.Pick
@@ -406,12 +431,20 @@ private fun Tray(
 
 /** What can be done to what is chosen. [one]: the only card, if it is one. */
 @Composable
-private fun RowScope.Chosen(one: BoardNode?, onDone: () -> Unit, onWrite: () -> Unit, onCopy: () -> Unit, onJoin: () -> Unit, onLayer: (Boolean) -> Unit, onRemove: () -> Unit, onMore: () -> Unit, onColor: (String?) -> Unit) {
+private fun RowScope.Chosen(
+    one: BoardNode?, cards: List<BoardNode>, onLine: (() -> Unit)?, onTurn: (Float) -> Unit, onGroup: (Boolean) -> Unit, onLock: (Boolean) -> Unit,
+     onDone: () -> Unit, onWrite: () -> Unit, onCopy: () -> Unit, onJoin: () -> Unit, onLayer: (Boolean) -> Unit, onRemove: () -> Unit, onMore: () -> Unit, onColor: (String?) -> Unit,
+) {
     IconBtn("x", tr("mobile-done"), onClick = onDone)
     if (one?.words != null) IconBtn("type", tr("mobile-canvas-write"), onClick = onWrite)
     IconBtn("copy", tr("mobile-duplicate"), onClick = onCopy)
     if (one != null) IconBtn("spline", tr("mobile-canvas-join"), onClick = onJoin)
+    onLine?.let { IconBtn("spline", tr("views-canvas-edge-arrow"), onClick = it) }
     IconBtn("trash-2", tr("mobile-canvas-remove"), onClick = onRemove)
+    if (cards.any { !it.locked && it.kind != "frame" }) IconBtn("rotate-cw", tr("mobile-canvas-turn")) { onTurn(45f) }
+    val held = cards.size > 1 && cards.all { it.group != null && it.group == cards[0].group }
+    if (cards.size > 1) IconBtn(if (held) "ungroup" else "group", tr(if (held) "views-canvas-ungroup" else "views-canvas-group")) { onGroup(!held) }
+    if (cards.isNotEmpty()) cards.all { it.locked }.let { l -> IconBtn(if (l) "lock" else "lock-open", tr(if (l) "views-canvas-unlock" else "views-canvas-lock"), on = l) { onLock(!l) } }
     IconBtn("arrow-up", tr("mobile-canvas-front")) { onLayer(true) }
     IconBtn("arrow-down", tr("mobile-canvas-back")) { onLayer(false) }
     Line0()
@@ -419,6 +452,22 @@ private fun RowScope.Chosen(one: BoardNode?, onDone: () -> Unit, onWrite: () -> 
     val auto = tr("mobile-canvas-auto")
     Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.RadioButton) { onColor(null) }.semantics { contentDescription = auto }, Alignment.Center) { Glyph("circle", null, size = 21.dp, tint = colors.muted) }
     for ((i, c) in (theme() + FILLS).withIndex()) Swatch(c, tr("mobile-canvas-color") + " ${i + 1}", false) { onColor(c) }
+}
+
+/** What an arrow is like. */
+@Composable
+private fun LineSheet(l: BoardLine, onClose: () -> Unit, onName: (String) -> Unit, onChange: (String, Boolean, Boolean) -> Unit) {
+    val styles = listOf("straight", "curve", "arrow", "bezier")
+    var name by remember(l.id) { mutableStateOf(l.label) }
+    fun shut() { if (name.trim() != l.label) onName(name); onClose() }
+    Sheet(::shut) {
+        Heading(tr("views-canvas-edge-arrow"))
+        Choose(styles.map { tr("views-canvas-edge-$it") }, styles.indexOf(l.style)) { onChange(styles[it], l.fromArrow, l.toArrow) }
+        Item(tr("mobile-canvas-tip-from"), lead = { Lead("arrow-left") }) { Toggle(l.fromArrow, tr("mobile-canvas-tip-from")) { onChange(l.style, it, l.toArrow) } }
+        Item(tr("mobile-canvas-tip-to"), lead = { Lead("arrow-right") }) { Toggle(l.toArrow, tr("mobile-canvas-tip-to")) { onChange(l.style, l.fromArrow, it) } }
+        Field(name, tr("views-canvas-edge-label"), Modifier.padding(top = 8.dp), onDone = ::shut) { name = it }
+        Btn(tr("mobile-done"), Modifier.fillMaxWidth().padding(top = 14.dp), onClick = ::shut)
+    }
 }
 
 /** Words of a card. */

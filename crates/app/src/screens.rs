@@ -772,5 +772,10 @@ mod tests {
         let custom = task_json_with_status(r#"{"columnId":"mine","status":"todo","title":"x"}"#, true).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&custom).unwrap()["columnId"], "mine");
         assert!(task_json_with_status("not json", true).is_none());
+        // Same result as the task sheet's own edit.
+        use crate::task_block::{Edit, Status, apply};
+        for done in [true, false] {
+            assert_eq!(task_json_with_status(raw, done), apply(raw, &Edit::Status(if done { Status::Done } else { Status::Todo })));
+        }
     }
 }

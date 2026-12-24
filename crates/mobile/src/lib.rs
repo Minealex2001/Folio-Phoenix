@@ -14,6 +14,7 @@ mod notebook;
 mod page;
 mod quick;
 mod quill;
+mod kanban;
 mod rich;
 mod undo;
 
@@ -33,10 +34,11 @@ use zeroize::Zeroizing;
 
 pub use error::Problem;
 pub use calendar::{CalEvent, CalendarRow, EventDraft, Moment, Reach, RepeatChoice, calendar_colors, repeat_choices};
-pub use draw::CanvasAct;
+pub use draw::{BoardNode, CanvasAct, canvas_templates};
 pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetingAction, MeetingAudio, MeetingItem, MeetingLook, MeetingMark, MeetingPoint, MeetingSeen, RecordLook, RecordNow, Recording, Summing, Turn};
 pub use notebook::Notebook;
 pub use quill::{Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
+pub use kanban::{Kanban, KanbanAct, KanbanCard, KanbanLane, TaskAct, TaskMore, TaskStep};
 pub use rich::{Data, DataAct, DataCell, DataGroup, DataProp, DataRow, DataView, Drawing, FileLook, Grid, GridAct, Inks, draw_source};
 pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};
 
@@ -141,6 +143,17 @@ pub struct NotebookRow {
 pub struct Locked {
     pub notebook: Arc<Notebook>,
     pub key: String,
+}
+
+/// What goes with the account.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Leaving {
+    /// How many notebooks of its own it has in the cloud.
+    pub own: u32,
+    /// Those others use: they need another owner first.
+    pub shared: Vec<String>,
+    /// Those that are not on this phone, and would be lost.
+    pub away: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -318,6 +331,40 @@ impl Folio {
         };
         me.start(a);
         Ok(())
+    }
+
+    /// Change one's mind about deleting it, once [`Folio::unlock`] said [`Problem::Deleting`]. Then it is opened again.
+    pub fn keep_account(&self) -> Result<()> {
+        let me = &self.0;
+        let s = match &*lock(&me.going) {
+            Going::Ready(s) => s.clone(),
+            _ => return Err(Problem::again()),
+        };
+        Ok(me.rt.block_on(s.keep())?)
+    }
+
+    /// What there is to know before deleting the account.
+    pub fn leaving(&self) -> Result<Leaving> {
+        let me = &self.0;
+        let a = me.account().ok_or_else(Problem::again)?;
+        let (all, shared) = me.rt.block_on(async { tokio::try_join!(a.notebooks(), a.shared_notebooks()) })?;
+        let here = me.here();
+        let own: Vec<_> = all.into_iter().filter(|n| n.owned).collect();
+        let names = |f: &dyn Fn(Uuid) -> bool| own.iter().filter(|n| f(n.id)).map(|n| n.name.clone().unwrap_or_else(|| folio_i18n::tr!("data-notebooks-synced-name"))).collect();
+        Ok(Leaving { own: own.len() as u32, shared: names(&|id| shared.contains(&id)), away: names(&|id| !here.iter().any(|(l, _)| *l == Some(id))) })
+    }
+
+    /// Delete the account and forget it here; the notebooks stay on the phone. When it goes for good.
+    pub fn delete_account(&self, password: String) -> Result<i64> {
+        let me = &self.0;
+        let password = Zeroizing::new(password);
+        let a = me.account().ok_or_else(Problem::again)?;
+        let at = me.rt.block_on(async {
+            a.confirm_password(password.as_bytes()).await?;
+            a.delete().await
+        })?;
+        self.sign_out()?;
+        Ok(at)
     }
 
     /// A recovery key to show before [`Folio::create_account`].

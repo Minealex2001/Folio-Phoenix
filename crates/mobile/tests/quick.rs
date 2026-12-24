@@ -120,3 +120,79 @@ fn files_tables_and_databases_are_written() {
     nb.write_text(page.clone(), "e".into(), String::new(), "a^2".into()).unwrap();
     assert_eq!(row("e").text, "a^2");
 }
+
+/// A board of a page: its cards are the tasks, which are not seen one after another too.
+#[test]
+fn a_board_and_all_a_task_has() {
+    use folio_mobile::{KanbanAct as Do, TaskAct};
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Obra".into()).unwrap();
+    let id = || folio_cloud_proto::Uuid::new_v4().to_string();
+    let b = id();
+    nb.add(page.clone(), None, "kanban".into(), String::new(), None, b.clone()).unwrap();
+    let today = "2026-12-24".to_string();
+    let look = || nb.kanban(page.clone(), b.clone(), today.clone()).unwrap();
+    let act = |a: Do| nb.kanban_act(page.clone(), b.clone(), today.clone(), a).unwrap();
+    let titles = |lane: &str| look().lanes.into_iter().find(|l| l.key == lane).unwrap().cards.into_iter().map(|c| c.title).collect::<Vec<_>>();
+    assert_eq!(look().lanes.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), ["todo", "in_progress", "done"]);
+    for t in ["Pintar", "**Medir**", "Lijar"] {
+        act(Do::Add { lane: "todo".into(), title: t.into() });
+    }
+    act(Do::Add { lane: "done".into(), title: "Comprar".into() });
+    assert_eq!((titles("todo"), titles("done")), (vec!["Pintar".into(), "Medir".into(), "Lijar".into()], vec!["Comprar".to_string()]));
+    assert!(nb.page(page.clone()).unwrap().rows.iter().all(|r| r.kind != "task"));
+
+    // Above, below, and to another lane; one step to undo.
+    let card = |t: &str| look().lanes.into_iter().flat_map(|l| l.cards).find(|c| c.title == t).unwrap();
+    let mv = |t: &str, from: &str, to: &str, index: u32| act(Do::Drop { card: card(t).block, from: from.into(), to: to.into(), index });
+    mv("Lijar", "todo", "todo", 0);
+    assert_eq!(titles("todo"), ["Lijar", "Pintar", "Medir"]);
+    mv("Lijar", "todo", "todo", 2);
+    assert_eq!(titles("todo"), ["Pintar", "Medir", "Lijar"]);
+    mv("Pintar", "todo", "done", 1);
+    assert_eq!((titles("done"), card("Pintar").done), (vec!["Comprar".to_string(), "Pintar".into()], true));
+    assert!(nb.undo(page.clone()).unwrap());
+    assert_eq!((titles("todo"), card("Pintar").done), (vec!["Pintar".to_string(), "Medir".into(), "Lijar".into()], false));
+
+    // Columns.
+    act(Do::AddColumn { name: "Espera".into() });
+    let new = look().lanes.pop().unwrap();
+    assert_eq!((new.name.as_str(), new.column, new.takes), ("Espera", true, true));
+    mv("Medir", "todo", &new.key, 0);
+    act(Do::ShiftColumn { id: new.key.clone(), right: false });
+    act(Do::LimitColumn { id: new.key.clone(), limit: Some(1) });
+    act(Do::PaintColumn { id: new.key.clone(), color: "#8fbf6a".into() });
+    act(Do::RenameColumn { id: new.key.clone(), name: "Parado".into() });
+    let l = look().lanes.remove(2);
+    assert_eq!((l.name.as_str(), l.limit, l.color.as_deref(), l.cards.len()), ("Parado", Some(1), Some("#8FBF6A"), 1));
+    act(Do::HideColumn { id: new.key.clone(), on: true });
+    assert_eq!((look().lanes.len(), look().hidden.len()), (3, 1));
+    act(Do::HideColumn { id: new.key.clone(), on: false });
+    act(Do::DropColumn { id: new.key });
+    assert_eq!(look().lanes.iter().map(|l| l.cards.len()).sum::<usize>(), 4);
+    act(Do::ShowDone { on: false });
+    assert_eq!((titles("done").len(), look().show_done), (0, false));
+
+    // What a task has.
+    let t = card("Pintar").block;
+    let set = |a: TaskAct| nb.task_act(page.clone(), t.clone(), a).unwrap();
+    set(TaskAct::Describe { text: "Dos manos\nde blanco".into() });
+    set(TaskAct::AddTag { tag: "#casa".into() });
+    set(TaskAct::Assign { who: Some(" Ana ".into()) });
+    set(TaskAct::AddStep { title: "Tapar".into() });
+    set(TaskAct::AddStep { title: "Primera".into() });
+    // Counted wrong, it is found by what it says.
+    set(TaskAct::TickStep { n: 0, title: "Primera".into() });
+    set(TaskAct::RenameStep { n: 0, title: "Tapar".into(), to: "Tapar todo".into() });
+    let m = nb.task_more(page.clone(), t.clone()).unwrap();
+    assert_eq!((m.description.as_str(), m.rich, m.tags.clone(), m.assignee.as_deref()), ("Dos manos\nde blanco", false, vec!["casa".to_string()], Some("Ana")));
+    assert_eq!(m.steps.iter().map(|s| (s.title.as_str(), s.done)).collect::<Vec<_>>(), [("Tapar todo", false), ("Primera", true)]);
+    let c = card("Pintar");
+    assert_eq!((c.steps, c.steps_done, c.tags.len()), (2, 1, 1));
+    act(Do::Group { by: "tag".into() });
+    assert!(look().lanes.iter().any(|l| l.name == "#casa" && l.cards.len() == 1));
+    set(TaskAct::DropStep { n: 1, title: "Primera".into() });
+    assert!(nb.task_act(page.clone(), t.clone(), TaskAct::TickStep { n: 1, title: "Primera".into() }).is_err());
+}

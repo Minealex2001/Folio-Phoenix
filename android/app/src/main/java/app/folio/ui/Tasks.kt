@@ -1,5 +1,21 @@
 package app.folio.ui
 
+import kotlinx.coroutines.withContext
+import app.folio.core.trOf
+import app.folio.core.TaskMore
+import app.folio.core.TaskAct
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -292,10 +308,22 @@ fun TaskSheet(phone: Phone, seen: Task, onClose: () -> Unit) {
     var picking by remember { mutableStateOf(false) }
     var timing by remember { mutableStateOf(false) }
     val clock = t.minute?.let { "T%02d:%02d".format(it.toInt() / 60, it.toInt() % 60) }.orEmpty()
+    var read by remember { mutableIntStateOf(0) }
+    val more by produceState<TaskMore?>(null, t.block, read, phone.edits) { value = withContext(phone.calls) { runCatching { phone.notebook?.taskMore(t.page, t.block) }.getOrNull() } ?: value }
+    fun act(what: TaskAct) = phone.notebook?.let { n -> phone.call(f = { n.taskAct(t.page, t.block, what) }, then = { read++; phone.look(); phone.page?.reload() }) }
     Sheet(onClose) {
+        Column(Modifier.heightIn(max = 640.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Tick(t.done, t.text) { phone.tick(t) }
-            Text(rich(t.text), Modifier.weight(1f).padding(start = 4.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
+            val m = more
+            if (m == null) Text(rich(t.text), Modifier.weight(1f).padding(start = 4.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
+            else Kept(m.title, { act(TaskAct.Title(it)) }) { text, done, change ->
+                val say = tr("views-kanban-sort-title")
+                BasicTextField(
+                    text, change, Modifier.weight(1f).padding(start = 4.dp).semantics { contentDescription = say }, textStyle = MaterialTheme.typography.titleMedium.copy(color = colors.strong),
+                    cursorBrush = SolidColor(colors.accent), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { done() },
+                )
+            }
         }
         Spacer(Modifier.height(16.dp))
         val now = LocalDate.now()
@@ -323,9 +351,11 @@ fun TaskSheet(phone: Phone, seen: Task, onClose: () -> Unit) {
         Choose(levels.map { priorityName(it) ?: tr("mobile-priority-none") }, levels.indexOf(when (t.priority) { "highest" -> "high"; "lowest" -> "low"; else -> t.priority })) { i -> phone.change { setPriority(t.page, t.block, levels[i]) } }
         Label(tr("mobile-status"))
         Choose(COLUMNS.map { tr(it.second) }, COLUMNS.indexOfFirst { it.first == t.status }) { phone.status(t, COLUMNS[it].first) }
+        more?.let { TaskAll(it) { a -> act(a) } }
         Spacer(Modifier.height(14.dp))
         Item(tr("mobile-open-page"), t.pageTitle.ifBlank { tr("mobile-untitled") }, { onClose(); phone.go(Place.Page(t.page)) }, lead = { Lead("file-text") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
         Item(tr("mobile-task-delete"), onClick = { onClose(); phone.change { deleteBlocks(t.page, listOf(t.block)) } }, danger = true, lead = { Lead("trash-2") })
+        }
     }
     if (picking) DayPicker(dateOf(t.due) ?: LocalDate.now(), { picking = false }) { picking = false; phone.plan(t, "$it$clock") }
 }
@@ -336,4 +366,62 @@ fun DayPicker(day: LocalDate, onClose: () -> Unit, onPick: (LocalDate) -> Unit) 
     val at = rememberDatePickerState(initialSelectedDateMillis = day.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
     val look = DatePickerDefaults.colors(containerColor = colors.raised)
     DatePickerDialog(onClose, { TextBtn(tr("mobile-set")) { at.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) } ?: onClose() } }, dismissButton = { TextBtn(tr("mobile-cancel"), onClick = onClose) }, colors = look) { DatePicker(at, colors = look) }
+}
+
+/** What is written in a field, saved a moment later and at once when it goes. */
+@Composable
+fun Kept(now: String, save: (String) -> Unit, field: @Composable (String, () -> Unit, (String) -> Unit) -> Unit) {
+    var text by remember { mutableStateOf(now) }
+    var base by remember { mutableStateOf(now) }
+    LaunchedEffect(now) { if (text == base) { text = now; base = now } }
+    val send by rememberUpdatedState(save)
+    fun keep() { if (text != base) { base = text; send(text) } }
+    LaunchedEffect(text) { delay(700); keep() }
+    DisposableEffect(Unit) { onDispose { keep() } }
+    field(text, ::keep) { text = it }
+}
+
+/** What a task has besides its day and how it goes. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TaskAll(m: TaskMore, act: (TaskAct) -> Unit) {
+    Spacer(Modifier.height(14.dp))
+    if (m.rich) {
+        Text(m.description, color = colors.text, style = MaterialTheme.typography.bodyMedium)
+        Text(tr("mobile-task-rich"), Modifier.padding(top = 4.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+    } else Kept(m.description, { act(TaskAct.Describe(it)) }) { text, _, change -> Field(text, tr("mobile-task-about"), lines = 3, onChange = change) }
+
+    Label(if (m.steps.isEmpty()) tr("views-kanban-subtasks") else trOf("views-kanban-subtasks-n", "n" to m.steps.count { it.done }, "total" to m.steps.size))
+    m.steps.forEachIndexed { i, s ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Tick(s.done, s.title) { act(TaskAct.TickStep(i.toUInt(), s.title)) }
+            Text(s.title, Modifier.weight(1f).padding(start = 3.dp), if (s.done) colors.faint else colors.text, style = MaterialTheme.typography.bodyMedium.copy(textDecoration = if (s.done) TextDecoration.LineThrough else null))
+            IconBtn("x", tr("mobile-remove") + " " + s.title, size = 40.dp) { act(TaskAct.DropStep(i.toUInt(), s.title)) }
+        }
+    }
+    New(tr("views-kanban-subtask-ph")) { act(TaskAct.AddStep(it)) }
+
+    Label(tr("views-kanban-sheet-tags"))
+    if (m.tags.isNotEmpty()) FlowRow(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) { for (g in m.tags) Chip("#$g", "x", true) { act(TaskAct.DropTag(g)) } }
+    New(tr("mobile-task-tag")) { act(TaskAct.AddTag(it)) }
+
+    Spacer(Modifier.height(14.dp))
+    Kept(m.assignee.orEmpty(), { act(TaskAct.Assign(it.ifBlank { null })) }) { text, done, change -> Field(text, tr("views-kanban-sheet-assignee"), onDone = done, onChange = change) }
+
+    Row(Modifier.padding(top = 14.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("views-kanban-sheet-blocked"), Modifier.weight(1f), colors.text, style = MaterialTheme.typography.bodyLarge)
+        Toggle(m.blocked, tr("views-kanban-sheet-blocked")) { act(TaskAct.Blocked(it)) }
+    }
+    AnimatedVisibility(m.blocked) { Kept(m.blockedReason, { act(TaskAct.BlockedWhy(it)) }) { text, done, change -> Field(text, tr("views-kanban-reason-ph"), onDone = done, onChange = change) } }
+}
+
+/** A field that empties when what it says is added. */
+@Composable
+private fun New(label: String, onAdd: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    fun add() { if (text.isNotBlank()) { onAdd(text.trim()); text = "" } }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Field(text, label, Modifier.weight(1f), last = false, onDone = ::add) { text = it }
+        AnimatedVisibility(text.isNotBlank()) { IconBtn("check", tr("mobile-done"), onClick = ::add) }
+    }
 }

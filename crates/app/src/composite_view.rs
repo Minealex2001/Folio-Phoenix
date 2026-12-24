@@ -1625,34 +1625,7 @@ pub fn shape(b: &DocBlock, m: &crate::heights::Metrics, gap2: f32) -> crate::hei
     crate::heights::Shape::Fixed(gap2 + 8. + h)
 }
 
-/// One inner block as a Markdown line (copying, history).
-fn inner_line(b: &Block, num: u32) -> String {
-    let t = &b.text;
-    match composite::canonical(&b.kind) {
-        "h1" => format!("# {t}"),
-        "h2" => format!("## {t}"),
-        "h3" => format!("### {t}"),
-        "bullet" => format!("- {t}"),
-        "numbered" => format!("{num}. {t}"),
-        "todo" => format!("- [{}] {t}", if b.checked == Some(true) { 'x' } else { ' ' }),
-        "quote" | "callout" => format!("> {t}"),
-        "divider" => "---".into(),
-        "code" => format!("```{}\n{t}\n```", b.extra.get("codeLanguage").and_then(Value::as_str).unwrap_or("")),
-        "equation" => format!("$$\n{t}\n$$"),
-        _ => t.clone(),
-    }
-}
-
-pub(crate) fn inner_lines(blocks: &[Block]) -> Vec<String> {
-    let mut num = 0;
-    blocks
-        .iter()
-        .map(|b| {
-            num = if composite::canonical(&b.kind) == "numbered" { num + 1 } else { 0 };
-            inner_line(b, num)
-        })
-        .collect()
-}
+pub(crate) use folio_interop::composite::inner_lines;
 
 /// What copying the block puts on the clipboard as text: the inner blocks as Markdown, column
 /// after column; a template's label and the blocks it inserts. `pad` indents every line.

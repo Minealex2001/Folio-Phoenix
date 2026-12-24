@@ -51,6 +51,9 @@ object PenButton {
 /** The colours it is drawn with. */
 class Inks(val back: Int, val dots: Int, val card: Int, val line: Int, val edge: Int, val text: Int, val pick: Int, val dark: Boolean)
 
+/** From a card to what turns it. */
+private const val STEM = 30
+
 /** A canvas: drawn whole, moved with the fingers and drawn on with the pen (or with a finger, if there is none). */
 @SuppressLint("ViewConstructor")
 class BoardView(c: Context, private val still: Boolean) : View(c) {
@@ -83,6 +86,7 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
     var onChoose: (Set<String>) -> Unit = {}
     var onMove: (Set<String>, Float, Float) -> Unit = { _, _, _ -> }
     var onSize: (String, Float, Float) -> Unit = { _, _, _ -> }
+    var onTurn: (String, Float) -> Unit = { _, _ -> }
     /** Touched twice, or once if nothing is done with it here. */
     var onOpen: (BoardNode) -> Unit = {}
 
@@ -208,7 +212,20 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
     }
 
     /** A card where the finger has it. */
-    private fun now(n: BoardNode) = if (n.id !in carried) n else if (take == Take.Size || sized) n.copy(width = max(40f, n.width + byX), height = max(30f, n.height + byY)) else n.copy(x = n.x + byX, y = n.y + byY)
+    private fun now(n: BoardNode) = when {
+        n.id !in carried -> n
+        turn != 0f || take == Take.Turn -> n.copy(turned = n.turned + turn)
+        take == Take.Size || sized -> larger(n)
+        else -> n.copy(x = n.x + byX, y = n.y + byY)
+    }
+
+    /** Its first corner stays where it is, turned or not. */
+    private fun larger(n: BoardNode): BoardNode {
+        val (dx, dy) = spun(byX, byY, -n.turned)
+        val (w, h) = max(40f, n.width + dx) to max(30f, n.height + dy)
+        val (mx, my) = spun((w - n.width) / 2, (h - n.height) / 2, n.turned)
+        return n.copy(x = n.x + n.width / 2 + mx - w / 2, y = n.y + n.height / 2 + my - h / 2, width = w, height = h)
+    }
 
     /** What is chosen, and the rectangle that chooses. */
     private fun picked(c: Canvas) {
@@ -219,8 +236,16 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
             c.save()
             if (m.turned != 0f) c.rotate(m.turned, m.x + m.width / 2, m.y + m.height / 2)
             c.drawRoundRect(m.x - out, m.y - out, m.x + m.width + out, m.y + m.height + out, 2 * out, 2 * out, pen)
+            if (corner() == n) {
+                fill.color = paints.pick
+                c.drawCircle(m.x + m.width + out, m.y + m.height + out, 7 * dp / scale, fill)
+                if (turns(n)) {
+                    val x = m.x + m.width / 2
+                    c.drawLine(x, m.y - out, x, m.y - STEM * dp / scale, pen)
+                    c.drawCircle(x, m.y - STEM * dp / scale, 7 * dp / scale, fill)
+                }
+            }
             c.restore()
-            if (corner() == n) { fill.color = paints.pick; c.drawCircle(m.x + m.width + out, m.y + m.height + out, 7 * dp / scale, fill) }
         }
         for (i in inks) if (i.ink.id in chosen) {
             val by = i.ink.id in carried
@@ -237,7 +262,7 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
     }
 
     private fun line(c: Canvas, l: BoardLine) {
-        val p = if (sized || take == Take.Size || (l.from !in carried && l.to !in carried)) l.points else {
+        val p = if (sized || take == Take.Size || take == Take.Turn || turn != 0f || (l.from !in carried && l.to !in carried)) l.points else {
             // Its ends go with their cards, and what is between them, as far as it is near.
             val last = max(1, l.points.size / 2 - 1).toFloat()
             l.points.mapIndexed { i, v -> val t = i / 2 / last; v + (if (i % 2 == 0) byX else byY) * ((if (l.from in carried) 1 - t else 0f) + if (l.to in carried) t else 0f) }
@@ -258,7 +283,9 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
         if (l.label.isNotEmpty()) {
             words.textSize = 12f
             words.color = paints.text
-            val (x, y) = p[e / 4 * 2] to p[e / 4 * 2 + 1]
+            // Halfway: a straight one has only its two ends.
+            val (a, b) = (e / 2 - 1) / 2 * 2 to e / 4 * 2
+            val (x, y) = (p[a] + p[b]) / 2 to (p[a + 1] + p[b + 1]) / 2
             val w = words.measureText(l.label)
             fill.color = paints.back
             c.drawRoundRect(x - w / 2 - 5, y - 9, x + w / 2 + 5, y + 9, 4f, 4f, fill)
@@ -309,7 +336,7 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
 
     // -- choosing and moving
 
-    private enum class Take { None, Wait, Move, Size, Lasso }
+    private enum class Take { None, Wait, Move, Size, Turn, Lasso }
     private var take = Take.None
     private var hit: String? = null
     private val from = FloatArray(4)
@@ -318,14 +345,30 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
     private var carried = emptySet<String>()
     /** What is carried was made larger, not moved, and the notebook does not have it yet. */
     private var sized = false
+    /** Degrees, while it is turned. */
+    private var turn = 0f
     private var tapped: String? = null
     private var tappedAt = 0L
 
-    private fun settle() { carried = emptySet(); byX = 0f; byY = 0f; sized = false }
+    /** A card, with those of its group. */
+    private fun kin(id: String): Set<String> = (nodes + frames).firstOrNull { it.id == id }?.group?.let { g -> (nodes + frames).filter { it.group == g }.map { it.id }.toSet() } ?: setOf(id)
+
+    private fun settle() { carried = emptySet(); byX = 0f; byY = 0f; sized = false; turn = 0f }
     private fun lasso() = RectF(min(from[0], from[2]), min(from[1], from[3]), max(from[0], from[2]), max(from[1], from[3]))
 
     /** The card whose corner can be pulled: the only one chosen. */
-    private fun corner() = chosen.singleOrNull()?.let { id -> (nodes + frames).firstOrNull { it.id == id && !it.locked && it.turned == 0f } }
+    private fun corner() = chosen.singleOrNull()?.let { id -> (nodes + frames).firstOrNull { it.id == id && !it.locked } }
+
+    private fun turns(n: BoardNode) = n.kind != "frame"
+
+    /** Turned by [by] degrees around nothing. */
+    private fun spun(x: Float, y: Float, by: Float): Pair<Float, Float> {
+        val a = Math.toRadians(by.toDouble())
+        return (x * cos(a) - y * sin(a)).toFloat() to (x * sin(a) + y * cos(a)).toFloat()
+    }
+
+    /** Where a point of the card is, [x] and [y] from its middle. */
+    private fun spot(n: BoardNode, x: Float, y: Float) = spun(x, y, n.turned).let { (a, b) -> n.x + n.width / 2 + a to n.y + n.height / 2 + b }
 
     private fun inside(n: BoardNode, x: Float, y: Float): Boolean {
         val a = Math.toRadians(-n.turned.toDouble())
@@ -349,8 +392,16 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
         settle()
         from[0] = x; from[1] = y; from[2] = x; from[3] = y
         val c = corner()
-        take = if (c != null && hypot(x - c.x - c.width, y - c.y - c.height) < 26 * dp / scale) { carried = setOf(c.id); Take.Size } else Take.Wait
-        hit = if (take == Take.Size) null else under(x, y)
+        val near = 26 * dp / scale
+        fun at(p: Pair<Float, Float>) = hypot(x - p.first, y - p.second) < near
+        take = when {
+            c == null -> Take.Wait
+            at(spot(c, c.width / 2, c.height / 2)) -> Take.Size
+            turns(c) && at(spot(c, 0f, -c.height / 2 - STEM * dp / scale)) -> Take.Turn
+            else -> Take.Wait
+        }
+        if (take != Take.Wait) carried = setOfNotNull(c?.id)
+        hit = if (take != Take.Wait) null else under(x, y)
     }
 
     private fun drag(sx: Float, sy: Float) {
@@ -361,13 +412,20 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
             val h = hit
             take = if (h == null) Take.Lasso else Take.Move
             if (h != null) {
-                if (h !in chosen) { chosen = setOf(h); onChoose(chosen) }
+                if (h !in chosen) { chosen = kin(h); onChoose(chosen) }
                 val boxes = frames.filter { it.id in chosen && !it.locked }.map { RectF(it.x, it.y, it.x + it.width, it.y + it.height) }
                 val within = (nodes + frames).filter { n -> n.id in chosen || boxes.any { it.contains(n.x, n.y, n.x + n.width, n.y + n.height) } }
                 carried = within.filter { !it.locked }.map { it.id }.toSet() + inks.map { it.ink.id }.filter { it in chosen }
             }
         }
         if (take == Take.Move || take == Take.Size) { byX = bx; byY = by }
+        if (take == Take.Turn) corner()?.let { n ->
+            val (cx, cy) = n.x + n.width / 2 to n.y + n.height / 2
+            val to = Math.toDegrees(atan2(from[3] - cy, from[2] - cx).toDouble()).toFloat() + 90
+            // It stops at every 15 degrees.
+            val step = Math.round(to / 15) * 15f
+            turn = (if (Math.abs(to - step) < 4) step else to) - n.turned
+        }
         invalidate()
     }
 
@@ -380,10 +438,11 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
                 val twice = h != null && h == tapped && now - tappedAt < 350
                 tapped = h
                 tappedAt = now
-                if (twice) (nodes + frames).firstOrNull { it.id == h }?.let(onOpen) else onChoose(setOfNotNull(h))
+                if (twice) (nodes + frames).firstOrNull { it.id == h }?.let(onOpen) else onChoose(h?.let(::kin).orEmpty())
             }
             Take.Move -> if (carried.isNotEmpty()) onMove(chosen, byX, byY)
             Take.Size -> corner()?.let { n -> sized = true; val m = now(n); if (byX != 0f || byY != 0f) onSize(n.id, m.width, m.height) else settle() }
+            Take.Turn -> corner()?.let { n -> if (Math.abs(turn) > .5f) onTurn(n.id, turn) else settle() }
             Take.Lasso -> {
                 val r = lasso()
                 onChoose(

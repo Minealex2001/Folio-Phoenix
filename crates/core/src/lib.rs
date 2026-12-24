@@ -325,3 +325,19 @@ pub fn canonicalize_json_line(line: &str) -> anyhow::Result<String> {
     let v: serde_json::Value = serde_json::from_str(line)?;
     Ok(serde_json::to_string(&sort_value(v))?)
 }
+
+/// Lowercase and drop the common Spanish accents, so "titulo" finds "Título".
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            c => c,
+        })
+        .collect()
+}

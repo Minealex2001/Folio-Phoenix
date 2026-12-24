@@ -28,6 +28,7 @@ import app.folio.core.SyncLook
 import app.folio.core.SyncNow
 import app.folio.core.Task
 import app.folio.core.tr
+import app.folio.core.trOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -52,6 +53,7 @@ sealed interface Place {
     data object Recording : Place
     data class Meeting(val page: String, val block: String) : Place
     data object Ears : Place
+    data class Kanban(val page: String, val block: String, val writable: Boolean) : Place
     data class Data(val page: String, val block: String, val writable: Boolean) : Place
 
     /** With the bar at the bottom, the tree at the side and the palette above. */
@@ -64,6 +66,7 @@ val Problem.said: String
         is Problem.Offline -> text
         is Problem.NeedsPassword -> text
         is Problem.WrongSecret -> text
+        is Problem.Deleting -> text
         is Problem.Other -> text
     }
 
@@ -362,7 +365,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     private fun enter(p: Place) {
         // Back from a canvas of the page, the page is what is wanted.
-        val from = (place as? Place.Canvas)?.page ?: (place as? Place.Data)?.page
+        val from = (place as? Place.Canvas)?.page ?: (place as? Place.Data)?.page ?: (place as? Place.Kanban)?.page
         if (p is Place.Page) page = notebook?.let { PageState(this, it, p.id, viewModelScope).apply { entered = from == p.id } }
         place = p
     }
@@ -521,6 +524,13 @@ class Phone(app: Application) : AndroidViewModel(app) {
             listNotebooks()
             show(Place.Notebooks)
         }
+    }
+
+    /** The notebooks stay on the phone. */
+    fun deleteAccount(password: String, failed: (String) -> Unit, then: () -> Unit) = call({ failed(it.said) }, { deleteAccount(password) }) { at ->
+        email = null
+        notice = trOf("mobile-account-goes", mapOf("date" to java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate().let { app.folio.ui.longDay(it) }))
+        then()
     }
 
     fun signOut() = call(f = { signOut() }, then = { email = null })

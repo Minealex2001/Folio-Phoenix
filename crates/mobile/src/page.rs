@@ -146,8 +146,10 @@ fn label(b: &Block) -> String {
 pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
     // The number of the next numbered item at each depth.
     let mut next: Vec<u32> = Vec::new();
+    let board = crate::kanban::has_board(blocks);
     blocks
         .iter()
+        .filter(|b| !(board && b.kind == "task"))
         .map(|b| {
             next.truncate(b.depth as usize + 1);
             next.resize(b.depth as usize + 1, 0);
@@ -395,6 +397,8 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
         "divider" => {}
         "canvas" => b.text = folio_core::canvas::CanvasData::default().encode(),
         "table" => b.text = folio_core::table::Table::empty(3, 2).encode(),
+        // Its columns are the usual ones.
+        "kanban" => {}
         "database" => b.text = folio_core::database::Database::empty().encode(),
         "equation" | "mermaid" => {}
         k => ensure!(TEXTS.contains(&k), "not a kind of text"),

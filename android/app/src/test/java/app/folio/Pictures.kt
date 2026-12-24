@@ -32,7 +32,10 @@ import androidx.lifecycle.ViewModelProvider
 import app.folio.ui.BoardView
 import app.folio.core.EventDraft
 import app.folio.core.MeetingLook
+import app.folio.core.CanvasAct
 import app.folio.core.DataAct
+import app.folio.core.KanbanAct
+import app.folio.core.TaskAct
 import app.folio.core.Notebook
 import app.folio.core.RecordLook
 import app.folio.core.tr
@@ -537,6 +540,61 @@ class Pictures {
         snap("drawing-again")
     }
 
+    /** The cards of a canvas: turned with the finger, together, locked, with an arrow and from a template. */
+    @Test
+    fun cards() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val block = UUID.randomUUID().toString()
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { nb -> nb to nb.createPage(null, "Bocetos").also { nb.add(it, null, "canvas", "", null, block) } } } }
+        fun look() = runBlocking { withContext(app.calls) { nb.canvas(page, block) } }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Canvas(page, block, true)) }
+        rest(1500)
+        fun board(v: android.view.View): BoardView? = v as? BoardView ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { board(g.getChildAt(it)) } }
+        val v = board(screen.activity.window.decorView)!!
+        val at = IntArray(2).also { v.getLocationInWindow(it) }
+        fun finger(way: (Float) -> Pair<Float, Float>) {
+            val t0 = android.os.SystemClock.uptimeMillis()
+            for (i in 0..21) {
+                val (x, y) = way(minOf(i / 20f, 1f))
+                screen.runOnUiThread { screen.activity.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + i * 16, if (i == 0) 0 else if (i == 21) 1 else 2, at[0] + x, at[1] + y, 0)) }
+            }
+            rest(900)
+        }
+        press("mobile-canvas-add"); rest(900)
+        screen.onNodeWithText(tr("mobile-canvas-ellipse")).performClick()
+        rest(1200)
+        // Its scale, from how far it goes with the finger.
+        val (cx, cy) = v.width / 2f to v.height / 2f
+        val was = look().nodes.single()
+        finger { cx + 100 * it to cy }
+        val n = look().nodes.single()
+        val k = 100 / (n.x - was.x)
+        val dp = v.resources.displayMetrics.density
+        val up = n.height * k / 2 + 30 * dp
+        snap("cards-one")
+        finger { t -> (t * 1.5708f).let { cx + 100 + up * kotlin.math.sin(it) to cy - up * kotlin.math.cos(it) } }
+        assertEquals(90f, look().nodes.single().turned, 3f)
+        press("mobile-canvas-turn"); rest(900)
+        assertEquals(135f, look().nodes.single().turned, 3f)
+        snap("cards-turned")
+        press("views-canvas-lock"); rest(900)
+        assertEquals(true, look().nodes.single().locked)
+        press("views-canvas-unlock"); rest(900)
+        press("mobile-canvas-remove"); rest(900)
+        press("mobile-canvas-add"); rest(900)
+        screen.onNodeWithText(tr("views-canvas-templates")).performClick(); rest(900)
+        snap("cards-templates")
+        screen.onNodeWithText(tr("views-canvas-tpl-flowchart")).performClick(); rest(1500)
+        assertEquals(true, look().nodes.size > 2 && look().lines.isNotEmpty())
+        press("views-canvas-group"); rest(900)
+        assertEquals(1, look().nodes.map { it.group }.distinct().size)
+        snap("cards-group")
+        press("views-canvas-ungroup"); rest(900)
+        assertEquals(true, look().nodes.all { it.group == null })
+    }
+
     /** A link and a photograph from other apps, and where they go. */
     @Test
     fun sharing() {
@@ -612,6 +670,59 @@ class Pictures {
         screen.runOnUiThread { phone.goBack(); phone.page!!.asked = "sum" }
         rest(2500)
         snap("things-source")
+    }
+
+    /** The board of a page: a card held down goes to another column, a column is changed, and all a task has. */
+    @Test
+    fun kanban() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        val nb = with { app.folio.createNotebook("Casa").also { fill(it) } }
+        val page = with { nb.createPage(null, "Riego") }
+        val day = LocalDate.now().toString()
+        fun act(a: KanbanAct) = nb.kanbanAct(page, "board", day, a)
+        fun look() = with { nb.kanban(page, "board", day) }
+        with {
+            nb.add(page, null, "kanban", "", null, "board")
+            for (t in listOf("Comprar goteros", "Medir el bancal", "Pintar la caseta")) act(KanbanAct.Add("todo", t))
+            act(KanbanAct.Add("in_progress", "Montar la bomba"))
+            val c = nb.kanban(page, "board", day).lanes[0].cards[0].block
+            nb.planTask(page, c, day)
+            nb.setPriority(page, c, "high")
+            for (a in listOf(TaskAct.AddTag("huerto"), TaskAct.AddStep("Mirar precios"), TaskAct.AddStep("Pedirlos"), TaskAct.TickStep(0u, "Mirar precios"), TaskAct.Assign("Ana"))) nb.taskAct(page, c, a)
+        }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(3500)
+        snap("kanban-page")
+        screen.runOnUiThread { phone.go(Place.Kanban(page, "board", true)) }
+        rest(2000)
+        snap("kanban-board")
+        // Held down and taken to the next column, below its only card.
+        val from = screen.onNodeWithText("Pintar la caseta")
+        val to = screen.onNodeWithText("Montar la bomba")
+        val by = to.fetchSemanticsNode().boundsInRoot.let { t -> from.fetchSemanticsNode().boundsInRoot.let { f -> androidx.compose.ui.geometry.Offset(t.center.x - f.center.x, t.bottom + 40 - f.center.y) } }
+        from.performTouchInput { down(center); advanceEventTime(800); repeat(10) { moveBy(by / 10f) } }
+        rest(700)
+        snap("kanban-held")
+        from.performTouchInput { up() }
+        rest(1500)
+        assertEquals(listOf("Montar la bomba", "Pintar la caseta"), look().lanes[1].cards.map { it.title })
+        screen.onNodeWithText(look().lanes[0].name).performClick()
+        rest(1500)
+        snap("kanban-column")
+        press("mobile-kanban-more")
+        rest(1500)
+        assertEquals(1u, look().lanes[0].limit)
+        screen.runOnUiThread { phone.goBack(); phone.go(Place.Kanban(page, "board", true)) }
+        rest(2000)
+        screen.onNodeWithText("Comprar goteros").performClick()
+        rest(2500)
+        snap("kanban-tapped")
+        // Its steps are there: it is the sheet of the task.
+        screen.onNodeWithText("Pedirlos").assertExists()
+        snap("kanban-task")
     }
 
     /** The widget: the tasks of today, one ticked there, and nothing of a notebook with a password. */

@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -61,8 +62,20 @@ class WholeTest {
         failed("no field on the screen: $label")
     }
 
-    private fun tap(text: String) = find(By.text(text)).click()
-    private fun press(label: String) = find(By.desc(label)).click()
+    private fun tap(text: String) = touch(By.text(text))
+    private fun press(label: String) = touch(By.desc(label))
+
+    /** Found and drawn again before the finger comes: looked for once more. */
+    private fun touch(by: BySelector) {
+        repeat(5) {
+            try {
+                return find(by).click()
+            } catch (e: StaleObjectException) {
+                Thread.sleep(300)
+            }
+        }
+        failed("never still: $by")
+    }
 
     /** The bar comes up with the keyboard: touched on its way, the finger lands where it no longer is. */
     private fun still(label: String): UiObject2 {

@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use folio_mobile::{Certificates, Folio, Listener, Next, Notebook, Problem, SyncLook, SyncNow, Vault};
+use folio_mobile::{Certificates, Folio, Leaving, Listener, Next, Notebook, Problem, SyncLook, SyncNow, Vault};
 
 #[derive(Default)]
 struct Memory(Mutex<HashMap<String, Vec<u8>>>);
@@ -224,6 +224,20 @@ fn an_account_a_notebook_and_another_phone() {
     assert_eq!(texts(&there, &page), ["2 leche entera", "Pan"]);
     let two = two.again();
     assert_eq!(two.folio.resume().unwrap(), None);
+
+    // The account is deleted from the phone; the notebook stays, and whoever comes back in time keeps the account.
+    assert_eq!(one.folio.leaving().unwrap(), Leaving { own: 1, shared: vec![], away: vec![] });
+    assert!(matches!(one.folio.delete_account("otra distinta".into()), Err(Problem::WrongSecret { .. })));
+    assert!(one.folio.email().is_some());
+    assert!(one.folio.delete_account(password.clone()).unwrap() > 0);
+    assert_eq!(one.folio.email(), None);
+    assert!(nb.tree().unwrap().iter().any(|p| p.id == page));
+    one.folio.send_code(base.clone(), mail.clone()).unwrap();
+    assert_eq!(one.folio.check_code(base.clone(), mail.clone(), code(&base, &mail)).unwrap(), Next::Unlock);
+    assert!(matches!(one.folio.unlock(password.clone(), false), Err(Problem::Deleting { .. })));
+    one.folio.keep_account().unwrap();
+    one.folio.unlock(password.clone(), false).unwrap();
+    assert_eq!(one.folio.email().as_deref(), Some(mail.as_str()));
 }
 
 #[test]
@@ -386,6 +400,40 @@ fn a_canvas() {
     // Its arrow goes with it.
     act(Do::Remove { ids: vec![b] });
     assert_eq!((look().nodes.len(), look().lines.len()), (1, 0));
+
+    // Turned, in a group, locked, and an arrow of another kind. Made larger, its first corner stays.
+    let d = id();
+    act(Do::Add { id: d.clone(), kind: "diamond".into(), text: String::new(), x: 500., y: 500., color: None });
+    act(Do::Turn { ids: vec![d.clone()], by: 90. });
+    let card = |i: &str| look().nodes.into_iter().find(|n| n.id == i).unwrap();
+    let was = card(&d);
+    act(Do::Size { id: d.clone(), width: was.width + 20., height: was.height });
+    let now = card(&d);
+    // At 90 degrees the first corner is above on the right: the centre goes down by half of what it grew.
+    let mid = |n: &folio_mobile::BoardNode| (n.x + n.width / 2., n.y + n.height / 2.);
+    assert_eq!((now.turned.round(), now.width), (90., was.width + 20.));
+    assert!((mid(&now).0 - mid(&was).0).abs() < 0.1 && (mid(&now).1 - mid(&was).1 - 10.).abs() < 0.1, "{was:?} {now:?}");
+    act(Do::Group { ids: vec![a.clone(), d.clone()], on: true });
+    assert!(card(&a).group.is_some() && card(&a).group == card(&d).group);
+    act(Do::Lock { ids: vec![d.clone()], on: true });
+    act(Do::Turn { ids: vec![d.clone()], by: 45. });
+    assert!(card(&d).locked && card(&d).turned.round() == 90.);
+    act(Do::Lock { ids: vec![d.clone()], on: false });
+    act(Do::Group { ids: vec![a.clone()], on: false });
+    assert_eq!(card(&d).group, None);
+    let arrow = act(Do::Join { from: a.clone(), to: d.clone() }).remove(0);
+    act(Do::Line { id: arrow.clone(), style: "curve".into(), from_arrow: true, to_arrow: false });
+    act(Do::Write { id: arrow.clone(), text: " va a ".into() });
+    let l = look().lines.remove(0);
+    assert_eq!((l.id, l.style.as_str(), l.from_arrow, l.to_arrow, l.label.as_str()), (arrow, "curve", true, false, "va a"));
+    let before = look().nodes.len();
+    for kind in folio_mobile::canvas_templates() {
+        let new = act(Do::Template { kind: kind.clone(), x: 0., y: 900. });
+        assert!(new.len() > 2, "{kind}");
+        act(Do::Remove { ids: new });
+    }
+    assert_eq!(look().nodes.len(), before);
+
     nb.canvas_picture(page.clone(), c.clone(), id(), vec![1, 2, 3], "a.jpg".into(), 0., 0., 100., 50.).unwrap();
     assert!(look().nodes.iter().any(|n| n.picture.is_some()));
 

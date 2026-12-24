@@ -239,7 +239,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Reuniones en Android (2026-12-24, `crates/mobile/src/meeting.rs`, `Meetings.kt`, `ui/Meetings.kt`): solo el micrófono, con el motor de `crates/meeting` y Whisper en el
   teléfono (`whisper.rs`), sin separar hablantes. El modelo de la reunión vive en `folio-core::meeting`. Sin probar en un teléfono.
   Archivos, tablas, bases de datos, ecuaciones y Mermaid en Android (2026-12-24, `crates/mobile/src/rich.rs`, `ui/Things.kt`, `ui/Data.kt`); las tablas viven ahora en
-  `folio_core::table`. Lo que sale de la libreta hacia otra aplicación, siempre con `Lent` (copia que se borra).
+  `folio_core::table` y las tareas y tableros en `folio_interop::{task_block, kanban}` (tablero de página: `crates/mobile/src/kanban.rs`, `ui/Kanban.kt`). Lo que sale de la libreta hacia otra aplicación, siempre con `Lent` (copia que se borra).
   **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
   desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Faltan los equipos (Teams).

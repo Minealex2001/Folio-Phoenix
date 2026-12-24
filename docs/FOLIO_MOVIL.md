@@ -26,7 +26,7 @@ El marco es el de la maqueta: secciones arriba que se deslizan (Inicio, Tareas, 
 configurable, «+» que se abre en Tarea y Página, paleta al tirar hacia abajo y pestañas.
 
 - **Inicio y Tareas:** paisaje, tareas de hoy, recientes; Hoy, Próximas, Todas y Tablero. Una tarea se desliza (Mañana, Hecha), se arrastra en el
-  tablero y se toca para cambiar día, hora, prioridad y estado. La captura entiende la línea («Llamar mañana a las 10») con el mismo código que el
+  tablero y se toca para verla entera: día, hora, prioridad, estado, descripción, subtareas, etiquetas, asignado y si está bloqueada. La captura entiende la línea («Llamar mañana a las 10») con el mismo código que el
   escritorio (`folio_store::dateparse`).
 - **Páginas:** icono, portada, etiquetas, ruta, esquema, historial con restaurar, enlaces, favoritas (viajan con la libreta) y papelera. Se escriben
   texto, títulos, listas, casillas, tareas, citas, avisos, desplegables, código, separadores e imágenes del teléfono, con deshacer y rehacer.
@@ -36,13 +36,14 @@ configurable, «+» que se abre en Tarea y Página, paleta al tirar hacia abajo 
   Tras un Intro, el campo que se escribe es el mismo y baja con el cursor (`PageState.split`, `Line.key`): si se cambia por otro, el teclado
   pierde las letras que llegan antes de enterarse.
 - **Gestos sobre un bloque:** deslizar a la izquierda lo selecciona (con el cursor dentro, a los dos lados, lo sangra); mantener pulsado abre su menú y, si se mueve, lo arrastra.
+- **Borrar la cuenta** (`Settings.kt`, `Leave`): dice qué se pierde y pide la contraseña; las libretas del teléfono se quedan. Quien entra antes de la
+  fecha puede conservarla. Con libretas que usan otros, antes hay que pasarlas.
 - **Ajustes** (de este teléfono): tema, acento, títulos, idioma, barra y gestos. Se guardan en `Likes.kt`.
 
 Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo que aún no tiene
-pantalla (la vista de un tablero dentro de su página, el botón de plantilla) se enseña con su nombre y no se puede cambiar.
+pantalla (el botón de plantilla, por ejemplo) se enseña con su nombre y no se puede cambiar.
 
-**Sin hacer:** passkeys,
-grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
+**Sin hacer:** passkeys y grafo del panel. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
 
 ## Libretas con contraseña
@@ -78,14 +79,16 @@ cambie el formato en un sitio lo cambia en el otro**.
 ## Dibujar con el lápiz
 
 El lienzo se ve entero en su página (`BoardCard`) y se abre al tocarlo (`BoardScreen`, `BoardView`): bolígrafo, marcador, goma, seleccionar, mover
-y «+» (texto, página, imagen, foto, formas y grupo). Lo seleccionado se arrastra, se estira por su esquina, se duplica, se une con una flecha,
-cambia de color o de orden y se borra; con el dedo en vacío, un rectángulo elige varios. Cada acción es un `CanvasAct` (`draw.rs`) y un paso de
+y «+» (texto, página, imagen, foto, formas y grupo). Lo seleccionado se arrastra, se estira por su esquina, se gira por el punto de arriba (se
+para cada 15 grados), se duplica, se une con una flecha, se agrupa, se bloquea,
+cambia de color o de orden y se borra; con el dedo en vacío, un rectángulo elige varios. Una flecha se elige para cambiar
+su estilo, sus puntas y su nombre. En «+», las plantillas del escritorio. Cada acción es un `CanvasAct` (`draw.rs`) y un paso de
 deshacer. Colores: los del tema, como en el escritorio, los últimos usados, cuatro paletas y uno a medida (`ColorSheet.kt`). «Pantalla completa»
 esconde también las barras del teléfono; «Ocupar toda la página» es la misma opción del escritorio (`fullPage`). El
 lápiz guarda la presión en `pressures` del trazo, y el grosor sale de `Stroke::widths` en `folio-core`, igual en todos los equipos. Con el
 botón del lápiz apretado, o con su goma, se borra; los móviles de Samsung lo dicen con acciones propias (211, 212 y 213), que
 `PenButton` traduce antes de que lleguen a nadie. La primera vez que se usa un lápiz, los dedos pasan a mover el lienzo («Dibujar con
-el dedo» lo cambia). Falta: girar, estilos de flecha, plantillas, agrupar, bloquear y tarjetas de enlace o archivo nuevas. Probado con un lápiz simulado
+el dedo» lo cambia). Falta: curvar una flecha a mano y tarjetas de enlace o archivo nuevas. Probado con un lápiz simulado
 (`Pictures.drawing`), no con uno de verdad.
 
 ## Archivos, tablas, bases de datos, ecuaciones y diagramas
@@ -95,6 +98,8 @@ El núcleo está en `crates/mobile/src/rich.rs`; la interfaz, en `ui/Things.kt` 
 - **Archivos**: se añaden desde «Insertar» o compartiéndolos desde otra aplicación (cualquier tipo). Al tocarlos se abren en la aplicación que haya; un audio
   suena en la página. Fuera de la libreta solo hay una copia mientras hace falta (`Lent.kt`, en la caché): se borra al cerrar la libreta y al arrancar.
 - **Tablas**: se escribe en la propia celda; debajo salen añadir y quitar fila y columna. El formato es el de `folio-core::table`, el mismo del escritorio.
+- **Tableros** (`kanban.rs`, `ui/Kanban.kt`): el núcleo es el del escritorio, que ahora vive en `folio_interop::{kanban, task_block}`. Una tarjeta se mantiene
+  pulsada y se suelta en su sitio; una columna se toca para cambiar nombre, color, lugar y límite; agrupar, ordenar y columnas ocultas, en el botón de arriba.
 - **Bases de datos**: en la página, sus primeras fichas; al tocarla, entera (`Place.Data`), con sus vistas, buscar, fichas nuevas y propiedades. Tabla y tablero se
   ven como tales; calendario, galería y cronología, como lista. Filtros y orden se respetan, pero se cambian en el escritorio.
 - **Ecuaciones y diagramas** (`folio-formula`): dibujados con los colores del tema; al tocarlos, su código con el dibujo al lado.

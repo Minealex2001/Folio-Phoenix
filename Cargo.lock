@@ -3420,6 +3420,7 @@ dependencies = [
  "folio-core",
  "folio-formula",
  "folio-i18n",
+ "folio-interop",
  "folio-llm",
  "folio-log",
  "folio-meeting",

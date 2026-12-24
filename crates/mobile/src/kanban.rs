@@ -1,0 +1,354 @@
+//! The boards of a page, as on the desktop: the lanes, the filters and what a drop changes come from
+//! `folio_interop::kanban`. The cards are the `task` blocks of the page. Also everything a task has.
+
+use anyhow::{Context as _, Result as Res, ensure};
+use folio_core::Block;
+use folio_core::calendar::date::{iso, parse_iso, weekday};
+use folio_interop::kanban::{self as kb, Card, Config, ConfigEdit, DropPlan, Group, Lane, Place, Preset, Sort, Tint};
+use folio_interop::task_block::{self as tb, Edit, TaskData};
+use folio_store::Store;
+
+use crate::Result;
+use crate::notebook::Notebook;
+use crate::page::plain;
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Kanban {
+    pub lanes: Vec<KanbanLane>,
+    /// `status`, `priority`, `assignee` or `tag`.
+    pub group: String,
+    /// `manual`, `due`, `priority` or `title`.
+    pub sort: String,
+    pub show_done: bool,
+    /// Columns that are not shown.
+    pub hidden: Vec<KanbanLane>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct KanbanLane {
+    pub key: String,
+    pub name: String,
+    /// `#RRGGBB`.
+    pub color: Option<String>,
+    pub cards: Vec<KanbanCard>,
+    /// How many there are, those that are not shown too.
+    pub total: u32,
+    /// From here on there are too many: it is only said.
+    pub limit: Option<u32>,
+    /// A card can be dropped in it.
+    pub takes: bool,
+    /// It can be renamed, moved, painted and deleted.
+    pub column: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct KanbanCard {
+    pub block: String,
+    pub title: String,
+    pub done: bool,
+    /// `todo`, `in_progress` or `done`.
+    pub status: String,
+    pub priority: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub due: Option<String>,
+    pub minute: Option<u32>,
+    pub tags: Vec<String>,
+    pub assignee: Option<String>,
+    pub blocked: bool,
+    pub steps: u32,
+    pub steps_done: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum KanbanAct {
+    /// `index`: among the cards of `to`, without this one.
+    Drop { card: String, from: String, to: String, index: u32 },
+    Add { lane: String, title: String },
+    AddColumn { name: String },
+    RenameColumn { id: String, name: String },
+    /// `#RRGGBB`.
+    PaintColumn { id: String, color: String },
+    /// One place to the left or to the right.
+    ShiftColumn { id: String, right: bool },
+    LimitColumn { id: String, limit: Option<u32> },
+    HideColumn { id: String, on: bool },
+    /// Its cards go to another one.
+    DropColumn { id: String },
+    Group { by: String },
+    Sort { by: String },
+    ShowDone { on: bool },
+}
+
+/// Everything of a task.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TaskMore {
+    /// As it is written, with its marks.
+    pub title: String,
+    pub description: String,
+    /// The description has blocks a field of text would lose: it is only shown.
+    pub rich: bool,
+    pub tags: Vec<String>,
+    pub assignee: Option<String>,
+    pub blocked: bool,
+    pub blocked_reason: String,
+    pub steps: Vec<TaskStep>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TaskStep {
+    pub title: String,
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum TaskAct {
+    Title { text: String },
+    Describe { text: String },
+    AddTag { tag: String },
+    DropTag { tag: String },
+    Assign { who: Option<String> },
+    Blocked { on: bool },
+    BlockedWhy { text: String },
+    AddStep { title: String },
+    /// `n`: which one, from 0. `title`: what it said, so that another is not taken for it.
+    TickStep { n: u32, title: String },
+    RenameStep { n: u32, title: String, to: String },
+    DropStep { n: u32, title: String },
+}
+
+fn cards(all: &[Block]) -> Vec<Card> {
+    all.iter().filter(|b| b.kind == "task").filter_map(|b| Some(Card { key: b.id.clone(), data: tb::parse(&b.text)?, page: None })).collect()
+}
+
+fn board(s: &Store, page: &str, block: &str) -> Res<(Vec<Block>, Block)> {
+    let all = s.load_blocks(page)?;
+    let b = all.iter().find(|b| b.id == block).context("the board is gone")?.clone();
+    ensure!(b.kind == "kanban", "not a board");
+    Ok((all, b))
+}
+
+struct Day {
+    today: String,
+    week_end: String,
+    day: i64,
+}
+
+impl Day {
+    fn of(today: &str) -> Res<Day> {
+        let day = parse_iso(today).context("not a day")?;
+        Ok(Day { today: iso(day), week_end: iso(day + 6 - i64::from(weekday(day))), day })
+    }
+
+    fn view<'a>(&'a self, cfg: &'a Config) -> kb::View<'a> {
+        kb::View { cfg, group: cfg.group, sort: cfg.sort, preset: Preset::All, show_done: cfg.show_done, today: &self.today, week_end: &self.week_end, today_day: self.day }
+    }
+}
+
+fn minute(d: &TaskData) -> Option<u32> {
+    let (h, m) = d.due_time()?.split_once(':')?;
+    Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?).filter(|m| *m < 1440)
+}
+
+fn seen(c: &Card) -> KanbanCard {
+    let d = &c.data;
+    KanbanCard {
+        block: c.key.clone(),
+        title: plain(&d.title),
+        done: d.done(),
+        status: d.status.stored().into(),
+        priority: d.priority.map(|p| kb::priority_key(p).to_string()),
+        due: d.due_date(),
+        minute: minute(d),
+        tags: d.tags.clone(),
+        assignee: d.assignee.clone(),
+        blocked: d.blocked,
+        steps: d.subtasks.len() as u32,
+        steps_done: d.subtasks.iter().filter(|s| s.done).count() as u32,
+    }
+}
+
+fn hex(argb: u32) -> String {
+    format!("#{:06X}", argb & 0xFF_FFFF)
+}
+
+fn look(raw: &str, cards: &[Card], day: &Day) -> Kanban {
+    let cfg = kb::parse_config(raw);
+    let lane = |l: Lane| KanbanLane {
+        name: l.label,
+        color: match l.tint {
+            Tint::Argb(c) => Some(hex(c)),
+            Tint::Warning => Some("#D9A441".into()),
+            Tint::Info => Some("#6A9BD1".into()),
+            Tint::Danger => Some("#E5735F".into()),
+            Tint::Success => Some("#8FBF6A".into()),
+            Tint::Neutral => None,
+        },
+        cards: l.cards.iter().map(|&i| seen(&cards[i])).collect(),
+        total: l.total as u32,
+        limit: l.limit,
+        takes: l.droppable,
+        column: l.column,
+        key: l.key,
+    };
+    Kanban {
+        lanes: kb::build_lanes(cards, &day.view(&cfg)).into_iter().map(lane).collect(),
+        group: cfg.group.stored().into(),
+        sort: cfg.sort.stored().into(),
+        show_done: cfg.show_done,
+        hidden: cfg.columns.iter().filter(|c| c.hidden).map(|c| KanbanLane { key: c.id.clone(), name: c.label(), color: c.color.map(hex), cards: vec![], total: 0, limit: c.limit, takes: false, column: true }).collect(),
+    }
+}
+
+/// Where what hangs from the block at `at` ends.
+fn end_of(all: &[Block], at: usize) -> usize {
+    all[at + 1..].iter().position(|b| b.depth <= all[at].depth).map_or(all.len(), |n| at + 1 + n)
+}
+
+fn put(s: &mut Store, page: &str, all: &[Block], plan: &DropPlan) -> Res<()> {
+    let of = |k: &str| all.iter().position(|b| b.id == k && b.kind == "task");
+    let from = of(&plan.key).context("the card is gone")?;
+    edit(s, page, &all[from], &plan.edits)?;
+    let Some(place) = &plan.place else { return Ok(()) };
+    let (near, before) = match place {
+        Place::Before(k) => (k, true),
+        Place::After(k) => (k, false),
+    };
+    let near = of(near).context("the card beside it is gone")?;
+    let end = end_of(all, from);
+    let Some(to) = kb::insertion_index(from, end, near, end_of(all, near), before) else { return Ok(()) };
+    // One after another, behind what is before that place.
+    let mut last = to.checked_sub(1).map(|i| all[i].id.clone());
+    let mut next = last.is_none().then(|| all[0].id.clone());
+    for b in &all[from..end] {
+        s.move_block(page, &b.id, last.as_deref(), next.as_deref())?;
+        (last, next) = (Some(b.id.clone()), None);
+    }
+    Ok(())
+}
+
+fn edit(s: &mut Store, page: &str, b: &Block, edits: &[Edit]) -> Res<()> {
+    let mut text = b.text.clone();
+    for e in edits {
+        text = tb::apply(&text, e).context("the task cannot be read")?;
+    }
+    if text != b.text {
+        s.edit_block_text(page, &b.id, &b.text, &text)?;
+    }
+    Ok(())
+}
+
+fn argb(color: &str) -> Res<u32> {
+    let n = color.strip_prefix('#').filter(|c| c.len() == 6).and_then(|c| u32::from_str_radix(c, 16).ok()).context("not a colour")?;
+    Ok(0xFF00_0000 | n)
+}
+
+/// A new column takes the next of these.
+const COLORS: [u32; 6] = [0xFF90_A4AE, 0xFF42_A5F5, 0xFF66_BB6A, 0xFFFF_A726, 0xFFAB_47BC, 0xFFEF_5350];
+
+fn act(s: &mut Store, page: &str, block: &str, day: &Day, what: KanbanAct) -> Res<()> {
+    let (all, b) = board(s, page, block)?;
+    let cfg = kb::parse_config(&b.text);
+    let change = match what {
+        KanbanAct::Drop { card, from, to, index } => {
+            let cards = cards(&all);
+            let view = day.view(&cfg);
+            let lanes = kb::build_lanes(&cards, &view);
+            return match kb::plan_drop(&cards, &lanes, &view, &card, &from, &to, index as usize) {
+                Some(p) => put(s, page, &all, &p),
+                None => Ok(()),
+            };
+        }
+        KanbanAct::Add { lane, title } => {
+            ensure!(!title.trim().is_empty(), "a card with no title");
+            let text = kb::new_task_text(title.trim(), &kb::edits_for_new_card(cfg.group, &lane, day.day)).context("a card that cannot be written")?;
+            let at = all.iter().rposition(|b| b.kind == "task").or_else(|| all.iter().position(|b| b.id == block)).unwrap_or(0);
+            return crate::page::put(s, page, Some(&all[end_of(&all, at) - 1].id), "task", &text, &folio_cloud_proto::Uuid::new_v4().to_string());
+        }
+        KanbanAct::AddColumn { name } => {
+            ensure!(!name.trim().is_empty(), "a column with no name");
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
+            ConfigEdit::AddColumn { id: kb::new_column_id(now), title: name.trim().into(), color: COLORS[cfg.columns.len() % COLORS.len()] }
+        }
+        KanbanAct::RenameColumn { id, name } => ConfigEdit::Rename(id, name),
+        KanbanAct::PaintColumn { id, color } => ConfigEdit::Recolor(id, argb(&color)?),
+        KanbanAct::ShiftColumn { id, right } => ConfigEdit::Shift(id, if right { 1 } else { -1 }),
+        KanbanAct::LimitColumn { id, limit } => ConfigEdit::Limit(id, limit),
+        KanbanAct::HideColumn { id, on } => ConfigEdit::Hide(id, on),
+        KanbanAct::DropColumn { id } => ConfigEdit::RemoveColumn(id),
+        KanbanAct::Group { by } => ConfigEdit::Group(Group::parse(&by)),
+        KanbanAct::Sort { by } => ConfigEdit::Sort(Sort::parse(&by)),
+        KanbanAct::ShowDone { on } => ConfigEdit::ShowDone(on),
+    };
+    // Nothing to change: the last column that is left, or the first one to the left.
+    if let Some(new) = kb::edit_config(&b.text, &change) {
+        s.edit_block_text(page, block, &b.text, &new)?;
+    }
+    Ok(())
+}
+
+/// A page with a board shows its tasks there, and not one after another too.
+pub(crate) fn has_board(all: &[Block]) -> bool {
+    all.iter().any(|b| b.kind == "kanban")
+}
+
+fn task(s: &Store, page: &str, block: &str) -> Res<(Block, TaskData)> {
+    let b = s.load_blocks(page)?.into_iter().find(|b| b.id == block).context("the task is gone")?;
+    ensure!(b.kind == "task", "not a task");
+    let d = tb::parse(&b.text).context("the task cannot be read")?;
+    Ok((b, d))
+}
+
+#[uniffi::export]
+impl Notebook {
+    /// `today`: `YYYY-MM-DD`.
+    pub fn kanban(&self, page: String, block: String, today: String) -> Result<Kanban> {
+        self.read(|s| {
+            let (all, b) = board(s, &page, &block)?;
+            Ok(look(&b.text, &cards(&all), &Day::of(&today)?))
+        })
+    }
+
+    pub fn kanban_act(&self, page: String, block: String, today: String, what: KanbanAct) -> Result<()> {
+        self.change(&page, None, |s| act(s, &page, &block, &Day::of(&today)?, what))
+    }
+
+    pub fn task_more(&self, page: String, block: String) -> Result<TaskMore> {
+        self.read(|s| {
+            let (_, d) = task(s, &page, &block)?;
+            Ok(TaskMore {
+                rich: d.description_doc().iter().any(|b| b.kind != "paragraph"),
+                title: d.title,
+                description: d.description,
+                tags: d.tags,
+                assignee: d.assignee,
+                blocked: d.blocked,
+                blocked_reason: d.blocked_reason,
+                steps: d.subtasks.into_iter().map(|s| TaskStep { title: s.title, done: s.done }).collect(),
+            })
+        })
+    }
+
+    pub fn task_act(&self, page: String, block: String, what: TaskAct) -> Result<()> {
+        self.change(&page, None, |s| {
+            let (b, d) = task(s, &page, &block)?;
+            let step = |n: u32, title: &str| -> Res<usize> {
+                let same = |i: &usize| d.subtasks.get(*i).is_some_and(|s| s.title == title);
+                Some(n as usize).filter(same).or_else(|| (0..d.subtasks.len()).find(same)).context("the step is gone")
+            };
+            let e = match what {
+                TaskAct::Title { text } => Edit::Title(text),
+                TaskAct::Describe { text } => Edit::Description(text),
+                TaskAct::AddTag { tag } => Edit::TagAdd(tag.trim().trim_start_matches('#').to_string()),
+                TaskAct::DropTag { tag } => Edit::TagRemove(tag),
+                TaskAct::Assign { who } => Edit::Assignee(who.map(|w| w.trim().to_string()).filter(|w| !w.is_empty())),
+                TaskAct::Blocked { on } => Edit::Blocked(on),
+                TaskAct::BlockedWhy { text } => Edit::BlockedReason(text),
+                TaskAct::AddStep { title } => Edit::SubAdd { id: folio_cloud_proto::Uuid::new_v4().to_string(), title: title.trim().into() },
+                TaskAct::TickStep { n, title } => Edit::Subtask(step(n, &title)?),
+                TaskAct::RenameStep { n, title, to } => Edit::SubTitle(step(n, &title)?, to.trim().into()),
+                TaskAct::DropStep { n, title } => Edit::SubDelete(step(n, &title)?),
+            };
+            edit(s, &page, &b, &[e])
+        })
+    }
+}

@@ -142,7 +142,13 @@ fun SignIn(phone: Phone) {
         }
     }
     fun check() = run({ checkCode(server, email.trim(), code.trim()) }) { step = if (it == Next.CREATE) Step.PASSWORD else Step.UNLOCK }
-    fun unlock() = run({ unlock(secret, byKey) }) { secret = ""; phone.signedIn() }
+    var going by remember { mutableStateOf(false) }
+    fun unlock(keep: Boolean = false) {
+        if (busy) return
+        busy = true
+        failed = null
+        phone.call({ failed = it.said; going = it is Problem.Deleting; busy = false }, { if (keep) keepAccount(); unlock(secret, byKey) }) { busy = false; secret = ""; phone.signedIn() }
+    }
 
     Screen(null, ::back) {
         AnimatedContent(step, label = "step") { s ->
@@ -184,10 +190,10 @@ fun SignIn(phone: Phone) {
                     }
                     Step.UNLOCK -> {
                         Title(tr(if (byKey) "mobile-key" else "mobile-password"))
-                        Field(secret, tr(if (byKey) "mobile-key" else "mobile-password"), secret = !byKey, focus = true, error = failed != null, onDone = ::unlock) { secret = it; failed = null }
+                        Field(secret, tr(if (byKey) "mobile-key" else "mobile-password"), secret = !byKey, focus = true, error = failed != null, onDone = { unlock() }) { secret = it; failed = null; going = false }
                         Failed(failed)
                         Spacer(Modifier.height(22.dp))
-                        Btn(tr("mobile-continue"), Modifier.fillMaxWidth(), busy = busy, enabled = secret.isNotBlank()) { unlock() }
+                        Btn(tr(if (going) "mobile-keep-account" else "mobile-continue"), Modifier.fillMaxWidth(), busy = busy, enabled = secret.isNotBlank()) { unlock(going) }
                         TextBtn(tr(if (byKey) "mobile-use-password" else "mobile-use-key"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { byKey = !byKey; secret = ""; failed = null }
                     }
                     Step.PASSWORD -> {

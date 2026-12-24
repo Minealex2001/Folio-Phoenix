@@ -3,7 +3,9 @@ mobile-sync-local = Solo en este teléfono
 mobile-sync-offline = Sin conexión
 mobile-sync-done = Sincronizada
 mobile-sync-working = Sincronizando…
-mobile-err-deleting = Esta cuenta se está borrando. Entra desde un ordenador para conservarla.
+mobile-err-deleting = Esta cuenta se está borrando.
+mobile-keep-account = Conservar la cuenta
+mobile-delete-account = Borrar la cuenta
 mobile-kind-image = Imagen
 mobile-kind-file = Archivo
 mobile-kind-audio = Audio
@@ -507,3 +509,21 @@ mobile-yes = Sí
 mobile-name = Nombre
 mobile-pick-day = Elegir día
 mobile-remove-date = Quitar fecha
+mobile-delete-away = Solo en la nube: { $names }.
+mobile-account-goes = La cuenta se borra el { $date }. Si entras antes, la conservas.
+mobile-canvas-turn = Girar
+mobile-canvas-tip-from = Punta al principio
+mobile-canvas-tip-to = Punta al final
+mobile-task-about = Descripción
+mobile-task-rich = Tiene formato: se cambia en el escritorio.
+mobile-task-tag = Añadir etiqueta
+mobile-kanban-count = { $n ->
+    [one] 1 tarea
+   *[other] { $n } tareas
+}
+mobile-kanban-look = Vista del tablero
+mobile-kanban-to = Mover a { $name }
+mobile-kanban-less = Menos
+mobile-kanban-more = Más
+mobile-kanban-no-limit = Sin límite
+mobile-kanban-stay = Sus tarjetas pasan a otra columna

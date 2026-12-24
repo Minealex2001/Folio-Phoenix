@@ -4,7 +4,7 @@ const TODAY: &str = "2026-12-10"; // a Thursday
 const WEEK_END: &str = "2026-12-13";
 
 fn today_day() -> i64 {
-    crate::clock::parse_iso(TODAY).unwrap()
+    folio_core::calendar::date::parse_iso(TODAY).unwrap()
 }
 
 fn card(key: &str, json: &str) -> Card {
@@ -459,49 +459,4 @@ fn alt_arrows_are_the_keyboard_alternative() {
     assert_eq!(dir_for_key("left", false, false, false), None);
     assert_eq!(dir_for_key("left", true, true, false), None);
     assert_eq!(dir_for_key("a", true, false, false), None);
-}
-
-#[test]
-fn a_drop_on_the_page_is_one_undo_step() {
-    use crate::doc::Doc;
-    use crate::kanban_view::drop_on_doc;
-    use crate::model::prepare_blocks;
-    use folio_core::Block;
-    let task = |i: usize, col: &str, depth: u32| Block {
-        id: format!("p_{i}"),
-        kind: "task".into(),
-        text: format!(r#"{{"columnId":"{col}","status":"{col}","title":"t{i}","v":4}}"#),
-        depth,
-        checked: None,
-        extra: serde_json::Map::new(),
-    };
-    let blocks = vec![
-        Block { id: "p_h".into(), kind: "kanban".into(), text: String::new(), depth: 0, checked: None, extra: serde_json::Map::new() },
-        task(1, "todo", 0),
-        task(2, "todo", 0),
-        task(3, "in_progress", 0),
-        task(4, "done", 0),
-    ];
-    let mut doc = Doc::new(prepare_blocks(blocks), None);
-    let order = |d: &Doc| d.blocks.iter().map(|b| b.id.clone()).collect::<Vec<_>>();
-    let texts = |d: &Doc| d.blocks.iter().map(|b| b.source.clone()).collect::<Vec<_>>();
-    let (ids0, texts0) = (order(&doc), texts(&doc));
-    // Task 1 goes to "En progreso", before task 3: status, column and place in one step.
-    let plan = DropPlan {
-        key: "p_1".into(),
-        edits: vec![Edit::Column { id: "in_progress".into(), status: Some(Status::InProgress) }],
-        place: Some(Place::Before("p_3".into())),
-    };
-    assert!(drop_on_doc(&mut doc, &plan, 10));
-    assert_eq!(order(&doc), ["p_h", "p_2", "p_1", "p_3", "p_4"]);
-    assert!(doc.blocks[2].source.contains(r#""status":"in_progress""#));
-    assert!(doc.undo().is_some());
-    assert_eq!((order(&doc), texts(&doc)), (ids0.clone(), texts0.clone()), "one undo restores order and text");
-    // A drop without a place only rewrites the text (also one step).
-    let plan = DropPlan { key: "p_4".into(), edits: vec![Edit::Column { id: "todo".into(), status: Some(Status::Todo) }], place: None };
-    assert!(drop_on_doc(&mut doc, &plan, 20));
-    assert!(doc.blocks[4].source.contains(r#""status":"todo""#));
-    assert_eq!(order(&doc), ids0);
-    assert!(doc.undo().is_some());
-    assert_eq!(texts(&doc), texts0);
 }

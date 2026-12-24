@@ -15,7 +15,6 @@
 //!
 //! No GPUI types: everything here is unit-tested.
 
-use folio_i18n::tr;
 use std::cmp::Ordering;
 
 use folio_store::TaskPriority;
@@ -547,7 +546,7 @@ fn due_key(c: &Card, v: &View) -> &'static str {
         "overdue"
     } else if d == v.today {
         "today"
-    } else if crate::clock::parse_iso(d) == Some(v.today_day + 1) {
+    } else if folio_core::calendar::date::parse_iso(d) == Some(v.today_day + 1) {
         "tomorrow"
     } else if d <= v.week_end {
         "week"
@@ -567,7 +566,7 @@ const DUE_LANES: [(&str, &str); 7] = [
 ];
 
 fn cmp_cards(a: &Card, b: &Card, sort: Sort, ia: usize, ib: usize) -> Ordering {
-    let by_title = || crate::slash::fold(&a.data.title).cmp(&crate::slash::fold(&b.data.title));
+    let by_title = || folio_core::fold(&a.data.title).cmp(&folio_core::fold(&b.data.title));
     match sort {
         Sort::Manual => ia.cmp(&ib),
         Sort::Due => match (a.data.due_date(), b.data.due_date()) {
@@ -618,7 +617,7 @@ pub fn build_lanes(cards: &[Card], v: &View) -> Vec<Lane> {
         }
         Group::Assignee => {
             let mut names: Vec<&str> = cards.iter().filter_map(|c| c.data.assignee.as_deref()).collect();
-            names.sort_by_key(|n| crate::slash::fold(n));
+            names.sort_by_key(|n| folio_core::fold(n));
             names.dedup();
             for n in names {
                 push_lane(&mut lanes, n, n.to_string(), Tint::Info, true);
@@ -627,7 +626,7 @@ pub fn build_lanes(cards: &[Card], v: &View) -> Vec<Lane> {
         }
         Group::Tag => {
             let mut tags: Vec<&str> = cards.iter().flat_map(|c| c.data.tags.iter().map(String::as_str)).collect();
-            tags.sort_by_key(|t| crate::slash::fold(t));
+            tags.sort_by_key(|t| folio_core::fold(t));
             tags.dedup();
             for t in tags {
                 push_lane(&mut lanes, t, format!("#{t}"), Tint::Info, true);

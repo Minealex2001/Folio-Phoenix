@@ -143,21 +143,7 @@ impl<'a> SlashItem<'a> {
     }
 }
 
-/// Lowercase and drop the common Spanish accents, so "titulo" finds "Título".
-pub fn fold(s: &str) -> String {
-    s.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'á' | 'à' | 'ä' | 'â' => 'a',
-            'é' | 'è' | 'ë' | 'ê' => 'e',
-            'í' | 'ì' | 'ï' | 'î' => 'i',
-            'ó' | 'ò' | 'ö' | 'ô' => 'o',
-            'ú' | 'ù' | 'ü' | 'û' => 'u',
-            'ñ' => 'n',
-            c => c,
-        })
-        .collect()
-}
+pub use folio_core::fold;
 
 /// Does a command match `q` (already [`fold`]ed): its label contains it or one of its words
 /// starts with it.
