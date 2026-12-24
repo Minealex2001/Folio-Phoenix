@@ -32,8 +32,6 @@ pub struct BlockRow {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct TaskLook {
     pub due: Option<String>,
-    /// Minutes since midnight, if it is due at a time.
-    pub minute: Option<u32>,
     pub priority: Option<String>,
 }
 
@@ -342,6 +340,8 @@ pub struct Task {
     pub text: String,
     pub done: bool,
     pub due: Option<String>,
+    /// Minutes since midnight, if it is due at a time.
+    pub minute: Option<u32>,
     pub priority: Option<String>,
 }
 

@@ -438,9 +438,10 @@ jobs:
       - name: Folio Cloud
         run: cargo build --locked -p folio-cloud
       - name: The whole way, on the emulator
+        timeout-minutes: 20
         run: |
           "$ANDROID_HOME/emulator/emulator" -avd folio -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.txt" 2>&1 &
-          PATH="$ANDROID_HOME/platform-tools:$PATH" tools/ci/android.sh "$RUNNER_TEMP/android"
+          PATH="$ANDROID_HOME/platform-tools:$PATH" tools/ci/android.sh "$RUNNER_TEMP/android" || { tail -20 "$RUNNER_TEMP/emulator.txt"; exit 1; }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
