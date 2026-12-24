@@ -114,7 +114,8 @@ class WholeTest {
         tap(tr("mobile-notebook-new"))
         type(tr("mobile-notebook-name"), "Casa")
         tap(tr("mobile-welcome-new"))
-        find(By.text(tr("mobile-recent-none")))
+        // It comes with a page that welcomes.
+        find(By.text(tr("mobile-recent")))
         snap("3-home")
 
         press(tr("mobile-new"))
@@ -125,8 +126,10 @@ class WholeTest {
         // The keyboard itself: Enter makes another line, Backspace joins them again.
         phone.pressEnter()
         field(tr("mobile-write-hint"))
+        phone.waitForIdle(1500)
         inst.sendStringSync("- manzanas")
         phone.pressEnter()
+        phone.waitForIdle(1500)
         inst.sendStringSync("peras")
         snap("4-page")
         find(By.text("peras"))
