@@ -87,11 +87,11 @@ class Phone(app: Application) : AndroidViewModel(app) {
         private set
 
     var email: String? by mutableStateOf(null)
-        private set
+        internal set
     var notebook: Notebook? by mutableStateOf(null)
         private set
     var notebooks: List<NotebookRow> by mutableStateOf(emptyList())
-        private set
+        internal set
     var tree: List<PageRow> by mutableStateOf(emptyList())
         private set
     var recent: List<Recent> by mutableStateOf(emptyList())
@@ -168,6 +168,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
     private var wanted: Wanted? = null
 
     val people = People(this)
+    /** The server of the account lets this app use its passkeys. */
+    var passkeys by mutableStateOf(false)
     /** The open notebook is only of this phone because this person left it. */
     var out by mutableStateOf(false)
 
@@ -212,6 +214,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
                 show(if (notebooks.isEmpty() && email == null) Place.Welcome else Place.Notebooks)
                 arrive()
             }
+            people.follow()
         }
     }
 
@@ -435,6 +438,19 @@ class Phone(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Take [n] away from this phone, as [how] does it. */
+    fun takeAway(n: NotebookRow, failed: (String) -> Unit, how: Folio.() -> Unit, then: () -> Unit) {
+        val open = notebook?.id() == n.id
+        if (open) page?.flush()
+        call({ failed(it.said); viewModelScope.launch { listNotebooks() } }, {
+            how()
+            if (n.here) runCatching { phone.reminders.forget(n.id); phone.today.forget(n.id) }
+        }) {
+            if (open) shut() else viewModelScope.launch { listNotebooks() }
+            then()
+        }
+    }
+
     // -- meetings
 
     /** With the microphone allowed already. */
@@ -532,7 +548,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     }
 
     fun signedIn() {
-        call(f = { email() }, then = { email = it })
+        call(f = { email() }, then = { email = it; people.follow() })
         if (notebook != null) goBack() else viewModelScope.launch {
             listNotebooks()
             show(Place.Notebooks)

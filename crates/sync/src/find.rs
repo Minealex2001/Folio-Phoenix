@@ -170,7 +170,7 @@ async fn peek(at: &str) -> Result<Found> {
         bail!(AccountError::version(s.proto_major));
     }
     let base = format!("https://{at2}#{print}");
-    Ok(Found { address: shown(&base).to_string(), base, confirm: Some(print), name: s.name, info: ServerInfo { version: s.version, passkeys: s.passkeys } })
+    Ok(Found { address: shown(&base).to_string(), base, confirm: Some(print), name: s.name, info: ServerInfo { version: s.version, passkeys: s.passkeys, android: s.android, passkeys_at: s.passkeys_at } })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

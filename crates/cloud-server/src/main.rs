@@ -57,6 +57,7 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
   --max-blob-bytes <n>       largest sealed attachment (default 67108864)
   --rate <n>                 batches per second per account (default 50)
   --burst <n>                batches allowed above the rate in a burst (default 200)
+  --android-cert <sha256>    another certificate whose Android app may use the passkeys (Folio's may already)
   --quota-bytes <n>          storage per account without a limit of its own (default 1000000000, 1 GB)
   --snapshot-every <n>       ask for a snapshot after this many batches (default 500)
   --retention-secs <n>       keep batches covered by a snapshot this long (default 2592000, 30 days)
@@ -132,6 +133,7 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             "--codes-per-ip" => cfg.codes_per_ip_hour = num(val(a)?, a)? as u32,
             "--public-url" => cfg.public_url = Some(val(a)?),
             "--rp-id" => cfg.rp_id = Some(val(a)?),
+            "--android-cert" => cfg.android_certs.push(folio_cloud::android::parse(&val(a)?).context("--android-cert")?),
             "--passkeys-per-ip" => cfg.passkeys_per_ip_hour = num(val(a)?, a)? as u32,
             "--passkey-ttl-secs" => cfg.passkey_ttl = Duration::from_secs(num(val(a)?, a)?.max(1)),
             "--link-ttl-secs" => cfg.link_ttl = Duration::from_secs(num(val(a)?, a)?.max(1)),

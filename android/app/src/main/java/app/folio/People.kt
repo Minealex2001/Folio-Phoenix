@@ -101,6 +101,25 @@ class People(private val phone: Phone) {
         phone.relist()
     }
 
+    /** The link of one that was touched in another app, until there is an account to answer with. */
+    private var touched: String? = null
+
+    fun link(link: String) {
+        touched = link
+        follow()
+    }
+
+    /** The account is known, or somebody signed in. */
+    fun follow() {
+        val l = touched ?: return
+        if (phone.place == Place.Opening) return
+        if (phone.email == null) return run { if (phone.place != Place.SignIn) phone.go(Place.SignIn) }
+        touched = null
+        wrong = null
+        pasting = true
+        paste(l)
+    }
+
     fun answer(i: Invited) {
         wrong = null
         pasting = false

@@ -45,7 +45,7 @@ pub(crate) struct Admin {
 impl Admin {
     /// `url`: the address the panel is opened at.
     pub(crate) fn new(app: Arc<App>, url: &str) -> Result<Admin> {
-        let pk = Passkeys::new(url, None).context("--admin-url")?;
+        let pk = Passkeys::new(url, None, &[]).context("--admin-url")?;
         let u = Url::parse(&pk.origin)?;
         let host = match (u.host_str(), u.port()) {
             (Some(h), Some(p)) => format!("{h}:{p}"),

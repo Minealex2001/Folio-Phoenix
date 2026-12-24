@@ -28,6 +28,9 @@ pub struct ServerInfo {
     pub version: String,
     /// Passkeys work there (it has a public address).
     pub passkeys: bool,
+    /// Which Android apps may use them ([`folio_cloud_proto::wire::Status::android`]).
+    pub android: Vec<String>,
+    pub passkeys_at: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,7 +73,7 @@ pub async fn probe_server(base: &str) -> Result<ServerInfo> {
     }
     let (status, body) = crate::transport::probe(base).await?;
     match serde_json::from_slice::<Status>(&body) {
-        Ok(s) if status == 200 && s.service == "folio-cloud" && s.proto_major == wire::PROTO_MAJOR => Ok(ServerInfo { version: s.version, passkeys: s.passkeys }),
+        Ok(s) if status == 200 && s.service == "folio-cloud" && s.proto_major == wire::PROTO_MAJOR => Ok(ServerInfo { version: s.version, passkeys: s.passkeys, android: s.android, passkeys_at: s.passkeys_at }),
         Ok(s) if status == 200 && s.service == "folio-cloud" => bail!(AccountError::version(s.proto_major)),
         _ => bail!(AccountError::NotFolioCloud),
     }

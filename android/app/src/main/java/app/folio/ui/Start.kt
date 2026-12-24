@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -47,11 +48,15 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.folio.BuildConfig
+import app.folio.Passkeys
+import app.folio.certificate
+import app.folio.core.PasskeyIn
 import app.folio.Phone
 import app.folio.Place
 import app.folio.core.Locked
 import app.folio.core.Next
 import app.folio.core.NotebookRow
+import app.folio.core.Shelved
 import app.folio.core.Problem
 import app.folio.core.defaultServer
 import app.folio.core.tr
@@ -142,6 +147,23 @@ fun SignIn(phone: Phone) {
         }
     }
     fun check() = run({ checkCode(server, email.trim(), code.trim()) }) { step = if (it == Next.CREATE) Step.PASSWORD else Step.UNLOCK }
+    val screen = LocalActivity.current
+    val mark = remember { screen?.let(::certificate) }
+    /** With the passkey, where the server lets this app use them. A server at home has none. */
+    var can by remember { mutableStateOf(false) }
+    LaunchedEffect(own) { can = false; if (!own && mark != null) phone.call({}, { passkeysWork(home, BuildConfig.APPLICATION_ID, mark) }) { can = it && !own } }
+    var leaving by remember { mutableStateOf(false) }
+    fun passkey() {
+        if (busy || screen == null) return
+        busy = true
+        failed = null
+        val keep = leaving
+        phone.call({ failed = it.said; leaving = it is Problem.Deleting; busy = false }, { if (keep) passkeyKeep() else passkeySignIn(home, Passkeys(screen)) }) {
+            busy = false
+            leaving = false
+            if (it == PasskeyIn.OPEN) phone.signedIn() else { server = home; step = Step.UNLOCK }
+        }
+    }
     var going by remember { mutableStateOf(false) }
     fun unlock(keep: Boolean = false) {
         if (busy) return
@@ -167,6 +189,7 @@ fun SignIn(phone: Phone) {
                         Failed(failed)
                         Spacer(Modifier.height(22.dp))
                         Btn(tr("mobile-continue"), Modifier.fillMaxWidth(), busy = busy, enabled = '@' in email && (!own || address.isNotBlank())) { ask() }
+                        AnimatedVisibility(can) { Btn(tr(if (leaving) "mobile-keep-account" else "cloud-acct-use-passkey"), Modifier.fillMaxWidth().padding(top = 10.dp), "fingerprint", primary = false, enabled = !busy) { passkey() } }
                     }
                     Step.SERVER -> {
                         Title(tr("cloud-set-server-confirm"), tr("cloud-set-server-confirm-sub"))
@@ -264,7 +287,11 @@ fun Notebooks(phone: Phone) {
     var asking by remember { mutableStateOf<NotebookRow?>(null) }
     var bringing by remember { mutableStateOf<String?>(null) }
     val failed = remember { mutableStateOf<String?>(null) }
+    var more by remember { mutableStateOf<NotebookRow?>(null) }
+    var trash by remember { mutableStateOf(false) }
+    var shelved by remember { mutableStateOf(emptyList<Shelved>()) }
     LaunchedEffect(Unit) { phone.listNotebooks() }
+    LaunchedEffect(phone.notebooks) { phone.call({}, { shelved() }) { shelved = it; if (it.isEmpty()) trash = false } }
 
     val screen = LocalActivity.current
     fun open(n: NotebookRow, password: String?, finger: Boolean = false) {
@@ -311,19 +338,25 @@ fun Notebooks(phone: Phone) {
                     if (i > 0) Divide()
                     Item(n.name, if (bringing == n.id && !n.here) tr("mobile-notebook-bringing") else null, { choose(n) }, lead = { Lead(if (n.here) "book-open" else "cloud") }) {
                         if (bringing == n.id) CircularProgressIndicator(Modifier.size(18.dp), colors.accent, 2.dp)
-                        else if (n.locked) Glyph("lock", null, size = 16.dp, tint = colors.faint)
+                        else {
+                            if (n.locked) Glyph("lock", null, size = 16.dp, tint = colors.faint)
+                            IconBtn("ellipsis", trWith("mobile-nb-more", "name", n.name)) { more = n }
+                        }
                     }
                 }
             }
         }
         Spacer(Modifier.height(20.dp))
         Btn(tr("mobile-notebook-new"), Modifier.fillMaxWidth(), "plus", primary = phone.notebooks.isEmpty()) { naming = true }
+        AnimatedVisibility(shelved.isNotEmpty(), Modifier.align(Alignment.CenterHorizontally)) { TextBtn(trOf("mobile-nb-trash", "count" to shelved.size)) { trash = true } }
         if (phone.email == null) {
             Spacer(Modifier.height(10.dp))
             Btn(tr("mobile-welcome-in"), Modifier.fillMaxWidth(), "cloud", primary = false) { phone.go(Place.SignIn) }
         } else TextBtn(tr("cloud-share-paste"), Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)) { phone.people.wrong = null; phone.people.pasting = true }
     }
     if (naming) NewNotebook(phone) { naming = false }
+    more?.let { NotebookMenu(phone, it) { more = null } }
+    if (trash) NotebooksTrash(phone, shelved) { trash = false }
     asking?.let { n ->
         var password by remember { mutableStateOf("") }
         val offer = remember { screen != null && phone.finger.can && !(n.quick?.let(phone.finger::has) ?: false) }
@@ -347,6 +380,87 @@ fun Notebooks(phone: Phone) {
             Btn(tr("mobile-open"), Modifier.fillMaxWidth(), busy = bringing != null, enabled = password.isNotEmpty(), onClick = ::go)
             if (n.quick?.let(phone.finger::has) == true) TextBtn(tr("mobile-finger-use"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { asking = null; choose(n) }
             if (n.here) TextBtn(tr(if (byKey) "mobile-use-password" else "mobile-use-key"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { byKey = !byKey; password = ""; failed.value = null }
+        }
+    }
+}
+
+/** What can be done with a notebook of the list, besides opening it. */
+private enum class Take { PHONE, CLOUD, LEAVE }
+
+@Composable
+private fun NotebookMenu(phone: Phone, n: NotebookRow, onClose: () -> Unit) {
+    var take by remember { mutableStateOf<Take?>(null) }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    fun go(t: Take) {
+        if (busy || (t == Take.CLOUD && password.isEmpty())) return
+        busy = true
+        failed = null
+        phone.takeAway(n, { failed = it; busy = false }, {
+            when (t) {
+                Take.PHONE -> removeNotebook(n.id)
+                Take.CLOUD -> deleteNotebook(n.id, password)
+                Take.LEAVE -> quitNotebook(n.id)
+            }
+        }, onClose)
+    }
+    Sheet(onClose) {
+        AnimatedContent(take, label = "take") { t ->
+            Column(Modifier.fillMaxWidth()) {
+                if (t == null) {
+                    Text(n.name, Modifier.padding(bottom = 8.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
+                    if (n.here) Item(tr(if (n.synced) "mobile-nb-off" else "mobile-nb-delete"), tr(if (n.synced) "mobile-nb-off-sub" else "mobile-nb-delete-sub"), { take = Take.PHONE }, !n.synced, { Lead(if (n.synced) "smartphone" else "trash-2") })
+                    if (n.synced && phone.email != null) {
+                        if (n.guest) Item(tr("mobile-nb-leave"), onClick = { take = Take.LEAVE }, danger = true, lead = { Lead("log-out") })
+                        else Item(tr("mobile-nb-cloud"), tr("mobile-nb-cloud-sub"), { take = Take.CLOUD }, true, { Lead("trash-2") })
+                    }
+                    return@Column
+                }
+                Text(trWith(when (t) { Take.PHONE -> if (n.synced) "mobile-nb-off-ask" else "mobile-nb-delete-ask"; Take.CLOUD -> "mobile-nb-cloud-ask"; Take.LEAVE -> "mobile-nb-leave-ask" }, "name", n.name), Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
+                Text(tr(when (t) { Take.PHONE -> if (n.synced) "mobile-nb-off-sub" else "mobile-nb-delete-sub"; Take.CLOUD -> "mobile-nb-cloud-lost"; Take.LEAVE -> "mobile-nb-leave-sub" }), Modifier.padding(bottom = 14.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
+                if (t == Take.CLOUD) Field(password, tr("mobile-password"), secret = true, focus = true, error = failed != null, onDone = { go(t) }) { password = it; failed = null }
+                Failed(failed)
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Btn(tr("mobile-cancel"), Modifier.weight(1f), primary = false, enabled = !busy) { take = null; failed = null; password = "" }
+                    Btn(tr(when (t) { Take.PHONE -> if (n.synced) "mobile-nb-off-go" else "mobile-nb-delete"; Take.CLOUD -> "mobile-nb-delete"; Take.LEAVE -> "mobile-nb-leave-go" }), Modifier.weight(1f), busy = busy, enabled = t != Take.CLOUD || password.isNotEmpty()) { go(t) }
+                }
+            }
+        }
+    }
+}
+
+/** The notebooks taken off this phone in the last thirty days. */
+@Composable
+private fun NotebooksTrash(phone: Phone, all: List<Shelved>, onClose: () -> Unit) {
+    var asked by remember { mutableStateOf<Shelved?>(null) }
+    val scope = rememberCoroutineScope()
+    fun act(f: app.folio.core.Folio.() -> Unit) { asked = null; phone.call(f = f, then = { scope.launch { phone.listNotebooks() } }) }
+    Sheet(onClose) {
+        AnimatedContent(asked, label = "asked") { s ->
+            Column(Modifier.fillMaxWidth()) {
+                if (s == null) {
+                    Text(tr("data-backup-trash"), Modifier.padding(bottom = 10.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
+                    Card {
+                        all.forEachIndexed { i, n ->
+                            if (i > 0) Divide()
+                            val left = ((n.goesMs - System.currentTimeMillis()) / 86_400_000).coerceAtLeast(0) + 1
+                            Item(n.name, trOf("mobile-nb-goes", "count" to left.toInt()), lead = { Lead("book-open") }) {
+                                IconBtn("undo-2", tr("mobile-trash-back")) { act { restoreNotebook(n.id) } }
+                                IconBtn("trash-2", tr("mobile-trash-purge")) { asked = n }
+                            }
+                        }
+                    }
+                    return@Column
+                }
+                Text(trWith("data-backup-purge-title", "name", s.name), Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
+                Text(tr("mobile-trash-purge-sub"), Modifier.padding(bottom = 18.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Btn(tr("mobile-cancel"), Modifier.weight(1f), primary = false) { asked = null }
+                    Btn(tr("mobile-nb-delete"), Modifier.weight(1f)) { act { purgeNotebook(s.id) } }
+                }
+            }
         }
     }
 }

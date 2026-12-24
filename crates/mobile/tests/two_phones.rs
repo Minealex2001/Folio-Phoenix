@@ -52,22 +52,24 @@ struct Phone {
     vault: Arc<Memory>,
     ears: Arc<Ears>,
     folio: Arc<Folio>,
+    /// Of the account, if [`with_account`] made it.
+    password: String,
 }
 
 impl Phone {
     fn new(name: &str) -> Phone {
         let (dir, vault, ears) = (tempfile::tempdir().unwrap(), Arc::new(Memory::default()), Arc::new(Ears::default()));
         let folio = Folio::new(dir.path().to_str().unwrap().into(), "es-ES".into(), name.into(), vault.clone(), Arc::new(Nobody), ears.clone()).unwrap();
-        Phone { dir, vault, ears, folio }
+        Phone { dir, vault, ears, folio, password: String::new() }
     }
 
     /// The app closed by the system and opened again.
     fn again(self) -> Phone {
-        let Phone { dir, vault, ears, folio } = self;
+        let Phone { dir, vault, ears, folio, .. } = self;
         folio.close_notebook();
         drop(folio);
         let folio = Folio::new(dir.path().to_str().unwrap().into(), "es-ES".into(), "x".into(), vault.clone(), Arc::new(Nobody), ears.clone()).unwrap();
-        Phone { dir, vault, ears, folio }
+        Phone { dir, vault, ears, folio, password: String::new() }
     }
 }
 
@@ -551,12 +553,13 @@ fn it_says_when_everything_is_up() {
 }
 
 fn with_account(base: &str, name: &str) -> Phone {
-    let (p, mail) = (Phone::new(name), format!("{}@example.com", name.to_lowercase()));
+    let (mut p, mail) = (Phone::new(name), format!("{}@example.com", name.to_lowercase()));
     p.folio.find_server(base.into()).unwrap();
     p.folio.send_code(base.into(), mail.clone()).unwrap();
     p.folio.check_code(base.into(), mail.clone(), code(base, &mail)).unwrap();
     let key = p.folio.new_recovery_key();
-    p.folio.create_account(id(), key).unwrap();
+    p.password = id();
+    p.folio.create_account(p.password.clone(), key).unwrap();
     p
 }
 
@@ -637,4 +640,47 @@ fn sharing_a_notebook() {
     assert!(leo.folio.sharing().unwrap().owned);
     there.create_page(None, "Otra mía".into()).unwrap();
     assert!(!nb.tree().unwrap().iter().any(|p| p.title == "Solo mía"));
+}
+
+#[test]
+fn taking_notebooks_away() {
+    let data = tempfile::tempdir().unwrap();
+    let srv = Server::start(data.path(), "127.0.0.1:0");
+    let ana = with_account(&srv.1, "Ana");
+    let f = &ana.folio;
+    let row = |name: &str| f.notebooks().into_iter().find(|n| n.name == name);
+
+    // Only off the phone: the cloud keeps it, and the copy here is what comes back.
+    let nb = f.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Compra".into()).unwrap();
+    wait("it goes up", || f.state().look == SyncLook::Done);
+    drop(nb);
+    let id = row("Casa").unwrap().id;
+    f.remove_notebook(id.clone()).unwrap();
+    let r = row("Casa").unwrap();
+    assert!(!r.here && r.synced && !r.guest);
+    assert_eq!(f.shelved().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Casa"]);
+    let nb = f.join(r.id, None).unwrap();
+    assert!(f.shelved().is_empty() && nb.id() == id && nb.tree().unwrap().iter().any(|p| p.id == page));
+    wait("it syncs again", || f.state().look == SyncLook::Done);
+    drop(nb);
+
+    // Out of the cloud: the password of the account first.
+    assert!(matches!(f.delete_notebook(id.clone(), "not it".into()), Err(folio_mobile::Problem::WrongSecret { .. })));
+    assert!(row("Casa").unwrap().here);
+    f.delete_notebook(id.clone(), ana.password.clone()).unwrap();
+    assert!(row("Casa").is_none());
+    // Taken out of the trash, it is of this phone alone and can be written.
+    f.restore_notebook(id.clone()).unwrap();
+    let r = row("Casa").unwrap();
+    assert!(r.here && !r.synced);
+    let nb = f.open(id.clone(), None).unwrap();
+    assert!(f.stays_out() && nb.writable());
+    nb.create_page(None, "Otra".into()).unwrap();
+    drop(nb);
+
+    // For good.
+    f.remove_notebook(id.clone()).unwrap();
+    f.purge_notebook(id).unwrap();
+    assert!(f.shelved().is_empty() && f.notebooks().is_empty());
 }

@@ -45,18 +45,29 @@ configurable, «+» que se abre en Tarea y Página, paleta al tirar hacia abajo 
 Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo que aún no tiene
 pantalla se enseña con su nombre y no se puede cambiar.
 
-**Sin hacer:** passkeys. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
+**Sin hacer:** iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
 
 ## Compartir
 
 - Como en el escritorio (maqueta `crates/ui/mockup/compartir/`): `crates/mobile/src/share.rs`, `People.kt`, `ui/People.kt`. Invitar por correo o con enlace,
   permisos, comprobar el código, pasar la propiedad, quitar, abandonar, aceptar (con contraseña propia si la libreta la tiene) y rechazar. Un enlace se
-  pega en Libretas › «Tengo un enlace»: abrirlo directamente en la app necesita `assetlinks.json`, como las passkeys.
+  pega en Libretas › «Tengo un enlace», o se toca en cualquier app cuando el servidor conoce la firma de Folio (ver «Passkeys y enlaces»).
 - El teléfono del propietario también deja entrar a quien ha aceptado (`Inner::settle`), con la app abierta o en su sincronización de fondo.
 - Una libreta aceptada aparece en la lista y se baja al tocarla. Una abandonada se queda en el teléfono y no vuelve a subir sola (fichero `alone` en
   su carpeta; Ajustes › «Sincronizar esta libreta»).
 - De los demás se ven las caras, no los cursores; el teléfono sí dice dónde escribe. Pruebas: `--test two_phones sharing` y `Pictures.people`.
+
+## Quitar y eliminar libretas
+
+Libretas › «…» de cada una (`crates/mobile/src/shelf.rs`, `NotebookMenu` en `ui/Start.kt`):
+
+- **Eliminar** una que solo está en el teléfono, o **quitar de este teléfono** una que está en la nube: va a la misma papelera de libretas del
+  escritorio (30 días; «Papelera de libretas» sale abajo si hay alguna). Traer otra vez de la nube una que está en la papelera la saca de ahí.
+- **Eliminar de Folio Cloud**: pide la contraseña de la cuenta; la copia del teléfono va a la papelera y, si se restaura, es solo de este teléfono
+  (ficheros `gone` y `alone` de su carpeta). Los demás equipos conservan la suya.
+- **Salir** de una compartida por otra persona. Con una reunión grabándose no se quita ninguna.
+- Al quitarla se van también sus avisos y lo que enseñaba el widget. Pruebas: `--test two_phones taking` y `Pictures.notebooks`.
 
 ## Libretas con contraseña
 
@@ -196,6 +207,22 @@ La de depuración es **Folio Nightly** (`app.folio.nightly`): otra app, con sus 
 
 - Pruebas del núcleo: `cargo build -p folio-cloud` y `cargo test -p folio-mobile` (dos teléfonos contra un servidor de verdad).
 - CI: Actions › CI con «Sistemas» `android`. Deja el APK (`folio-android`) y las capturas (`android-pictures`).
+
+## Passkeys y enlaces
+
+`crates/mobile/src/passkey.rs` y `Passkeys.kt` (Credential Manager, https://developer.android.com/identity/passkeys): entrar, añadir y quitar. Lo que da
+la PRF se saca de la respuesta en Rust y no llega al servidor. Android solo deja usar las passkeys de un dominio, y abrir sus enlaces, a la app cuya
+firma dice ese dominio en `/.well-known/assetlinks.json`; el servidor, además, solo acepta el origen `android:apk-key-hash:…` de esa firma. Si falta
+algo de eso, la app no enseña las passkeys (`folio_sync::passkey::for_android`), y el enlace de una invitación abre el navegador.
+
+Lo que hace falta, una vez creada la clave (abajo):
+
+1. La huella, que es pública: `keytool -list -keystore folio.p12`, la línea SHA-256. Va en `crates/cloud-server/android-cert.txt`.
+2. Una imagen nueva del servidor. Uno propio de pruebas puede añadir otra con `--android-cert <huella>`.
+3. En producción las passkeys son de `folio.com.es`, no de `api.folio.com.es`: ese dominio tiene que contestar el mismo fichero con un 200, sin
+   redirigir. La web de Cloudflare Pages ya lo lleva (`tools/web/build.sh`); basta con que `folio.com.es` sirva ese fichero.
+
+Sin probar en un teléfono: que Google dé la PRF (si no la da, tras la passkey se pide la contraseña) y qué contesta cuando ya había una.
 
 ## Firma
 

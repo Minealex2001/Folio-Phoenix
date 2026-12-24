@@ -101,12 +101,34 @@ pub struct Notebook {
     pub(crate) steps: Mutex<crate::undo::Steps>,
 }
 
+/// In the folder of a notebook that is not in the cloud any more, until it is opened.
+const GONE: &str = "gone";
+/// In the folder of one that stays on this phone alone.
+const OUT: &str = "alone";
+
+/// The notebook of `dir`, which is shut, is of nobody's cloud any more, and does not go up by itself.
+pub(crate) fn gone(dir: &std::path::Path) {
+    for f in [GONE, OUT] {
+        if let Err(e) = std::fs::write(dir.join(f), "") {
+            folio_log::warn("phone: could not note that a notebook left the cloud", &[("error", folio_log::err(&e))]);
+        }
+    }
+    let _ = std::fs::remove_file(dir.join("cloud.json"));
+}
+
 impl Notebook {
-    pub(crate) fn open(folio: &Arc<Inner>, info: NotebookInfo, store: Store, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
+    pub(crate) fn open(folio: &Arc<Inner>, info: NotebookInfo, mut store: Store, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
         let key = store.is_encrypted().then(|| store.data_key()).transpose()?;
+        // It was deleted from the cloud, or left, while it was shut: from now on it is only of this phone.
+        let gone = info.dir.join(GONE);
+        let left = gone.exists();
+        if left {
+            store.sync_unlink()?;
+            let _ = std::fs::remove_file(gone);
+        }
         let cloud = account::linked_notebook(&store)?;
         folio_store::notebooks::touch(&info);
-        Ok(Arc::new(Notebook {
+        let n = Arc::new(Notebook {
             folio: Arc::downgrade(folio),
             info,
             store: Mutex::new(store),
@@ -116,7 +138,11 @@ impl Notebook {
             trouble: Mutex::new(None),
             going: Mutex::new(None),
             steps: Mutex::default(),
-        }))
+        });
+        if left {
+            n.see_role();
+        }
+        Ok(n)
     }
 
     pub(crate) fn info(&self) -> &NotebookInfo {
@@ -151,7 +177,7 @@ impl Notebook {
     }
 
     fn out_file(&self) -> std::path::PathBuf {
-        self.info.dir.join("alone")
+        self.info.dir.join(OUT)
     }
 
     /// Its person left the notebook it was of: it does not go up again by itself.

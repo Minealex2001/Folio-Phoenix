@@ -104,11 +104,13 @@ android {
         debug {
             applicationIdSuffix = ".nightly"
             versionNameSuffix = "-nightly"
+            manifestPlaceholders["server"] = "cloud-dev.folio.com.es"
             resValue("string", "app_name", "Folio Nightly")
             if (key != null) signingConfig = signingConfigs.getByName("folio")
         }
         release {
             isMinifyEnabled = true
+            manifestPlaceholders["server"] = "api.folio.com.es"
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             resValue("string", "app_name", "Folio")
@@ -159,6 +161,8 @@ dependencies {
     implementation(libs.coroutines)
     implementation(libs.work)
     // Gemini Nano, on the phones that have it.
+    implementation(libs.credentials)
+    implementation(libs.credentials.play)
     implementation(libs.nano)
     // How UniFFI calls the core.
     implementation(variantOf(libs.jna) { artifactType("aar") })

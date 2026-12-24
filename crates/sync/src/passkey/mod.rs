@@ -148,6 +148,24 @@ fn check_server(base: &str, origin: &str, rp_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether the Android app `package`, signed with the certificate `cert` (its SHA-256), may use the passkeys of the server
+/// at `base`: the server takes them from it, and the domain they are of says so to Android.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn for_android(base: &str, package: &str, cert: &[u8]) -> bool {
+    let Ok(s) = crate::manage::probe_server(base).await else { return false };
+    let (Some(at), Some((_, host, _))) = (s.passkeys_at.filter(|_| s.passkeys && s.android.contains(&b64url(cert))), origin_of(base)) else { return false };
+    // A development server is at `localhost`, however it is reached.
+    if at == host || at == "localhost" {
+        return true;
+    }
+    if !(at.contains('.') && host.ends_with(&format!(".{at}"))) {
+        return false;
+    }
+    let print: Vec<String> = cert.iter().map(|b| format!("{b:02X}")).collect();
+    let links = crate::transport::public(&format!("https://{at}"), "/.well-known/assetlinks.json", 64 * 1024, std::time::Duration::from_secs(10)).await;
+    matches!(links, Ok((200, Some(l))) if String::from_utf8_lossy(&l).contains(&print.join(":")) && String::from_utf8_lossy(&l).contains(&format!("\"{package}\"")))
+}
+
 pub(crate) fn request(base: &str, o: &PasskeyOptions, window: isize) -> Result<PasskeyRequest> {
     let p = Parsed::new(&o.options)?;
     check_server(base, &o.origin, &p.rp_id)?;

@@ -425,3 +425,51 @@ async fn another_account_can_sign_in_on_the_same_computer() {
     let kept = std::fs::read_to_string(p.data_dir.join("cloud").join("secrets.json")).unwrap();
     assert_eq!(seen.iter().filter(|d| kept.contains(&d.to_string())).count(), 1, "the keys of the others are gone");
 }
+
+/// Folio for Android: the system says it was the app who asked, by its certificate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_app_signed_by_folio_uses_the_passkeys() {
+    struct App(Arc<Soft>, String);
+    impl App {
+        /// Android writes who asked: what a page would say, with another origin, signed again.
+        fn as_app(&self, req: &folio_sync::PasskeyRequest) -> folio_sync::PasskeyRequest {
+            folio_sync::PasskeyRequest { origin: self.1.clone(), ..req.clone() }
+        }
+    }
+    impl folio_sync::PasskeyProvider for App {
+        fn create(&self, req: &folio_sync::PasskeyRequest) -> Result<folio_sync::PasskeyAnswer, folio_sync::PasskeyError> {
+            self.0.provider().create(&self.as_app(req))
+        }
+        fn get(&self, req: &folio_sync::PasskeyRequest) -> Result<folio_sync::PasskeyAnswer, folio_sync::PasskeyError> {
+            self.0.provider().get(&self.as_app(req))
+        }
+    }
+    let (ours, other) = ([0xAB; 32], [0xCD; 32]);
+    let srv = Server::start(&["--android-cert", &["AB"; 32].join(":")]);
+    let origin = |c: &[u8]| format!("android:apk-key-hash:{}", b64url(c));
+
+    // What Android and the app ask before.
+    let base = srv.base.clone();
+    let (links, status) = tokio::task::spawn_blocking(move || {
+        let get = |p: &str| agent().get(&format!("{base}{p}")).call().unwrap().into_body().read_to_string().unwrap();
+        (get("/.well-known/assetlinks.json"), get("/status"))
+    })
+    .await
+    .unwrap();
+    let links: serde_json::Value = serde_json::from_str(&links).unwrap();
+    assert_eq!(links[1]["target"]["package_name"], "app.folio.nightly");
+    assert!(links[0]["target"]["sha256_cert_fingerprints"].as_array().unwrap().contains(&json!(["AB"; 32].join(":"))));
+    assert!(status.contains(&b64url(&ours)));
+    assert!(folio_sync::passkey::for_android(&srv.base, "app.folio", &ours).await);
+    assert!(!folio_sync::passkey::for_android(&srv.base, "app.folio", &other).await);
+
+    let a = ready(&srv, "android@example.test").await;
+    let soft = Soft::new(Prf::OnCreate);
+    let app = |c: &[u8]| Arc::new(App(soft.clone(), origin(c))) as Arc<dyn folio_sync::PasskeyProvider>;
+    // Another app, even one a person installed, does not.
+    assert!(a.acct.add_passkey(&app(&other), 0, "x").await.is_err());
+    assert!(a.acct.add_passkey(&app(&ours), 0, "Phone").await.unwrap().1);
+    let (_d, p) = place();
+    assert!(account::sign_in_with_passkey(&srv.base, &app(&other), 0, &p, "b").await.is_err());
+    assert_eq!(open(account::sign_in_with_passkey(&srv.base, &app(&ours), 0, &p, "b").await.unwrap()).account, a.account);
+}

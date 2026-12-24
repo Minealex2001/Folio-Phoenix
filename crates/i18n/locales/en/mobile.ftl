@@ -542,3 +542,28 @@ mobile-share-up-sub = It is only on this phone now
 mobile-share-here = With the notebook open: { $names }
 mobile-share-by = { $who } invites you
 mobile-share-leave-sub = You stop getting changes. The copy on this phone stays.
+mobile-passkey-there = This phone already has a passkey of your account.
+mobile-passkeys = Passkeys
+mobile-passkeys-sub = To sign in without typing anything
+mobile-passkey-remove = Remove “{ $name }”
+mobile-nb-more = Options for “{ $name }”
+mobile-nb-off = Remove from this phone
+mobile-nb-off-sub = It stays in Folio Cloud.
+mobile-nb-off-ask = Remove “{ $name }” from this phone?
+mobile-nb-off-go = Remove
+mobile-nb-delete = Delete
+mobile-nb-delete-sub = You can get it back for 30 days.
+mobile-nb-delete-ask = Delete “{ $name }”?
+mobile-nb-cloud = Delete from Folio Cloud
+mobile-nb-cloud-sub = From this phone too
+mobile-nb-cloud-ask = Delete “{ $name }” from Folio Cloud?
+mobile-nb-cloud-lost = In the cloud it can't be undone. Your other devices keep their copy, without syncing.
+mobile-nb-leave = Leave the notebook
+mobile-nb-leave-ask = Leave “{ $name }”?
+mobile-nb-leave-sub = To come back, you'll have to be invited again.
+mobile-nb-leave-go = Leave
+mobile-nb-trash = Deleted notebooks ({ $count })
+mobile-nb-goes = { $count ->
+    [one] Gone in { $count } day
+   *[other] Gone in { $count } days
+}

@@ -36,6 +36,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The link of an invitation, once the server says this app is Folio (crates/cloud-server/src/android.rs). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="${server}"
+                    android:path="/i"
+                    android:scheme="https" />
+            </intent-filter>
         </activity>
         <activity
             android:name=".SharedActivity"

@@ -79,6 +79,13 @@ pub(crate) struct Hearing {
     live: Mutex<Option<Arc<Recording>>>,
 }
 
+impl Hearing {
+    /// A recording is going on.
+    pub(crate) fn busy(&self) -> bool {
+        !free(&lock(&self.live))
+    }
+}
+
 impl Inner {
     fn models(&self) -> PathBuf {
         self.data.join("models")

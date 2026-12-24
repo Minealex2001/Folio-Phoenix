@@ -28,6 +28,7 @@
 //! Without `--dev` that route does not exist and `--smtp-host` is required.
 
 mod account;
+pub mod android;
 mod copies;
 pub mod admin;
 pub mod blob;
@@ -95,6 +96,8 @@ pub struct Config {
     /// The passkeys' relying party id (default: the host of `public_url`). Passkeys are tied to it for
     /// good: changing it orphans them all.
     pub rp_id: Option<String>,
+    /// The certificates of the Android apps that may use its passkeys: Folio's, and those given.
+    pub android_certs: Vec<android::Cert>,
     /// How long a passkey ceremony or a browser page waits.
     pub passkey_ttl: Duration,
     /// Passkey ceremonies and pages started per client IP address, per hour.
@@ -157,6 +160,7 @@ impl Config {
             smtp: None,
             public_url: None,
             rp_id: None,
+            android_certs: android::folios(),
             passkey_ttl: Duration::from_secs(300),
             passkeys_per_ip_hour: 120,
             link_ttl: Duration::from_secs(300),
@@ -257,7 +261,7 @@ impl App {
         let setup = setup_key::SetupKey::load_or_create(&cfg.setup_key.clone().unwrap_or_else(|| cfg.data_dir.join("server-setup.key")))?;
         let codes: Arc<home::PanelMailer> = Default::default();
         let mailer: Arc<dyn mail::Mailer> = if own.is_some() && cfg.smtp.is_none() { codes.clone() } else { mailer_of(&cfg, &rules)? };
-        let passkeys = cfg.public_url.as_deref().map(|u| passkey::Passkeys::new(u, cfg.rp_id.as_deref())).transpose()?;
+        let passkeys = cfg.public_url.as_deref().map(|u| passkey::Passkeys::new(u, cfg.rp_id.as_deref(), &cfg.android_certs)).transpose()?;
         if passkeys.is_none() && own.is_none() {
             folio_log::warn("cloud: no --public-url: passkeys are off", &[]);
         }

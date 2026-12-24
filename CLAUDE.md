@@ -244,6 +244,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
   desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Faltan los equipos (Teams).
   En Android (2026-12-24): `crates/mobile/src/share.rs`, `ui/People.kt`; solo caras, sin cursores ajenos.
+  Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
+  invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, vacío hasta
+  que el dueño cree la clave; pasos en `docs/FOLIO_MOVIL.md`). Sin probar en un teléfono.
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:

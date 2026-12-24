@@ -15,6 +15,14 @@ cp crates/app/web/* "$out/"
 cargo run --locked -q -p folio-icons -- web "$out"
 if [ "${2:-}" = site ]; then sed -i 's/ data-server="here"//' "$out/index.html"; else rm "$out/_headers"; fi
 
+# Android asks the domain of the passkeys which apps are Folio (crates/cloud-server/src/android.rs): this page can say it too.
+cert=$(grep -v '^#' crates/cloud-server/android-cert.txt | head -1 || true)
+if [ "${2:-}" = site ] && [ -n "$cert" ]; then
+  mkdir -p "$out/.well-known"
+  one='{"relation":["delegate_permission/common.handle_all_urls","delegate_permission/common.get_login_creds"],"target":{"namespace":"android_app","package_name":"%s","sha256_cert_fingerprints":["%s"]}}'
+  printf "[$one,$one]\n" app.folio "$cert" app.folio.nightly "$cert" > "$out/.well-known/assetlinks.json"
+fi
+
 # In parts: Cloudflare Pages takes no file over 25 MiB, and Folio will grow past that. The page joins them again. Their name
 # changes with what is inside, so that parts of two versions are never mixed.
 whole="$out/folio_bg.wasm.gz"

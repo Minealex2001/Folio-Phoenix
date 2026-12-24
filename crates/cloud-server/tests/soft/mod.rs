@@ -12,7 +12,7 @@ use folio_cloud_proto::Uuid;
 use folio_sync::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};
 use passkey_authenticator::extensions::HmacSecretConfig;
 use passkey_authenticator::{Authenticator, UiHint, UserCheck, UserValidationMethod};
-use passkey_client::{Client, DefaultClientData, WebauthnError};
+use passkey_client::{Client, DefaultClientData, Origin, UnverifiedAssetLink, WebauthnError};
 use passkey_crypto::AvailableBackend;
 use passkey_types::Passkey;
 use passkey_types::ctap2::{Aaguid, Ctap2Error};
@@ -25,6 +25,15 @@ pub enum Prf {
     /// Only when the passkey is used, like many authenticators.
     OnUse,
     OnCreate,
+}
+
+/// The tests are at `localhost`, which no list of domains has.
+struct AnyDomain;
+
+impl public_suffix::EffectiveTLDProvider for AnyDomain {
+    fn effective_tld_plus_one<'a>(&self, domain: &'a str) -> Result<&'a str, public_suffix::Error> {
+        Ok(domain)
+    }
 }
 
 /// Someone who always says yes.
@@ -78,14 +87,26 @@ impl Soft {
     /// The whole answer, as a browser gives it (PRF output included).
     fn run(&self, req: &PasskeyRequest, create: bool) -> Result<Value, PasskeyError> {
         *self.uses.lock().unwrap() += 1;
-        let origin = Url::parse(&req.origin).unwrap();
+        let web;
+        // What Android itself writes when an app asks: the certificate of the app.
+        let origin = match req.origin.strip_prefix("android:apk-key-hash:") {
+            Some(h) => {
+                let cert: Vec<String> = unb64url(h).unwrap().iter().map(|b| format!("{b:02X}")).collect();
+                let links = Url::parse("https://localhost/.well-known/assetlinks.json").unwrap();
+                Origin::Android(UnverifiedAssetLink::new("app.folio", &cert.join(":"), "localhost", links).unwrap())
+            }
+            None => {
+                web = Url::parse(&req.origin).unwrap();
+                Origin::Web(std::borrow::Cow::Borrowed(&web))
+            }
+        };
         let mut a = Authenticator::new(Aaguid::new_empty(), self.key.lock().unwrap().clone(), Person, AvailableBackend);
         a = match self.prf {
             Prf::No => a,
             Prf::OnUse => a.hmac_secret(HmacSecretConfig::new_with_uv_only()),
             Prf::OnCreate => a.hmac_secret(HmacSecretConfig::new_with_uv_only().enable_on_make_credential()),
         };
-        let mut c = Client::new(a).allows_insecure_localhost(true);
+        let mut c = Client::new_with_custom_tld_provider(a, AnyDomain, None::<()>).allows_insecure_localhost(true);
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let fail = |e: WebauthnError| match e {
             WebauthnError::CredentialNotFound => PasskeyError::Cancelled,
@@ -94,10 +115,10 @@ impl Soft {
         };
         let v = if create {
             let o = serde_json::from_str(&req.options).unwrap();
-            serde_json::to_value(rt.block_on(c.register(&origin, o, DefaultClientData)).map_err(fail)?).unwrap()
+            serde_json::to_value(rt.block_on(c.register(origin, o, DefaultClientData)).map_err(fail)?).unwrap()
         } else {
             let o = serde_json::from_str(&req.options).unwrap();
-            serde_json::to_value(rt.block_on(c.authenticate(&origin, o, DefaultClientData)).map_err(fail)?).unwrap()
+            serde_json::to_value(rt.block_on(c.authenticate(origin, o, DefaultClientData)).map_err(fail)?).unwrap()
         };
         *self.key.lock().unwrap() = c.authenticator().store().clone();
         if let Some(o) = output(&v) {

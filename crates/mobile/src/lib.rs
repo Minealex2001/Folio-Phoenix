@@ -14,13 +14,17 @@ mod meeting;
 mod more;
 mod notebook;
 mod page;
+mod passkey;
 mod quick;
 mod quill;
 mod kanban;
 mod rich;
 mod share;
+mod shelf;
 mod undo;
 
+pub use passkey::{PasskeyDialog, PasskeyIn, PasskeyRow, PasskeySaid};
+pub use shelf::Shelved;
 pub use share::{Face, Invited, Part, Person, Sent, Shared};
 
 use std::path::PathBuf;
@@ -147,6 +151,8 @@ pub struct NotebookRow {
     /// The name of the key that opens it with the finger, in this phone.
     pub quick: Option<String>,
     pub synced: bool,
+    /// Somebody else's, shared with this person.
+    pub guest: bool,
 }
 
 /// A notebook just made with a password.
@@ -179,6 +185,8 @@ enum Going {
     None,
     New(account::NewAccount),
     Ready(account::SignedIn),
+    /// By passkey, into one that is being deleted.
+    Leaving(account::Leaving),
 }
 
 struct Signed {
@@ -426,6 +434,7 @@ impl Folio {
                 locked: is_encrypted(&n.db),
                 quick: quick::reference(&n.db, &n.id),
                 synced: link.is_some(),
+                guest: link.and_then(|l| cloud.iter().find(|c| c.id == l)).is_some_and(|c| !c.owned),
             })
             .collect();
         out.extend(cloud.into_iter().filter(|c| !here.iter().any(|(l, _)| *l == Some(c.id))).map(|c| NotebookRow {
@@ -435,6 +444,7 @@ impl Folio {
             locked: c.own_password,
             quick: None,
             synced: true,
+            guest: !c.owned,
         }));
         out
     }
@@ -632,6 +642,10 @@ impl Inner {
 
     fn bring(&self, account: &Account, id: Uuid, password: Option<&Zeroizing<String>>) -> Result<notebooks::NotebookInfo> {
         if let Some((_, n)) = self.here().into_iter().find(|(l, _)| *l == Some(id)) {
+            return Ok(n);
+        }
+        // It was taken off this phone not long ago: less to bring.
+        if let Some(n) = self.unshelve(id) {
             return Ok(n);
         }
         let row = self.rt.block_on(account.notebooks())?.into_iter().find(|c| c.id == id).context("the notebook is gone")?;

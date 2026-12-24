@@ -50,6 +50,14 @@ class Reminders(private val app: Context) {
 
     fun asked() = prefs.edit().putBoolean("ask", false).apply()
 
+    /** The notebook is not on this phone any more. */
+    @Synchronized
+    fun forget(id: String) {
+        write(read().filter { it.notebook != id })
+        for (n in notices.activeNotifications) if (n.notification.extras.getString(NOTEBOOK) == id) notices.cancel(n.tag, 0)
+        next()
+    }
+
     /** Reads again those of [notebook]; the other notebooks keep theirs. Away from the interface's thread. */
     @Synchronized
     fun plan(notebook: Notebook) {

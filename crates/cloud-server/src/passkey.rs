@@ -60,11 +60,12 @@ pub(crate) struct Passkeys {
     wa: Webauthn,
     /// The page's origin, without a final slash.
     pub(crate) origin: String,
+    pub(crate) rp_id: String,
     waiting: Mutex<HashMap<Uuid, Waiting>>,
 }
 
 impl Passkeys {
-    pub(crate) fn new(public_url: &str, rp_id: Option<&str>) -> Result<Passkeys> {
+    pub(crate) fn new(public_url: &str, rp_id: Option<&str>, android: &[crate::android::Cert]) -> Result<Passkeys> {
         let url = Url::parse(public_url.trim()).context("--public-url: not an address")?;
         if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
             bail!("--public-url: give only the scheme, the host and the port");
@@ -75,11 +76,11 @@ impl Passkeys {
         }
         let rp_id = rp_id.unwrap_or(&host);
         // Folio's website uses the passkeys of Folio's server: a browser lets it when both are of the same domain.
-        let ours: Vec<Url> = crate::site::WEBSITES.iter().filter_map(|w| Url::parse(w).ok()).filter(|w| w.domain().is_some_and(|d| d.ends_with(&format!(".{rp_id}")))).collect();
+        let ours: Vec<Url> = crate::site::WEBSITES.iter().filter_map(|w| Url::parse(w).ok()).filter(|w| w.domain().is_some_and(|d| d.ends_with(&format!(".{rp_id}")))).chain(android.iter().filter_map(|c| Url::parse(&crate::android::origin(c)).ok())).collect();
         let wa = WebauthnBuilder::new(rp_id, &url).and_then(|b| ours.iter().fold(b.rp_name("Folio"), |b, w| b.append_allowed_origin(w)).build()).with_context(|| format!("--rp-id {rp_id} does not fit --public-url (it must be its host or a parent domain)"))?;
         let origin = url.origin().ascii_serialization();
         folio_log::info("auth: passkeys on", &[("rp_id", folio_log::text(rp_id)), ("origin", folio_log::text(&origin))]);
-        Ok(Passkeys { wa, origin, waiting: Mutex::default() })
+        Ok(Passkeys { wa, origin, rp_id: rp_id.into(), waiting: Mutex::default() })
     }
 
     pub(crate) fn forget_expired(&self) {
@@ -354,16 +355,16 @@ mod tests {
     #[test]
     fn public_address_and_rp_id() {
         for (url, rp) in [("https://api.example.org", None), ("https://api.example.org/", Some("example.org")), ("http://localhost:23650", None)] {
-            assert!(Passkeys::new(url, rp).is_ok(), "{url}");
+            assert!(Passkeys::new(url, rp, &[]).is_ok(), "{url}");
         }
         for (url, rp) in [("http://api.example.org", None), ("http://127.0.0.1:23650", None), ("https://api.example.org", Some("other.org")), ("https://api.example.org/x", None), ("nothing", None)] {
-            assert!(Passkeys::new(url, rp).is_err(), "{url}");
+            assert!(Passkeys::new(url, rp, &[]).is_err(), "{url}");
         }
     }
 
     #[test]
     fn only_folios_server_takes_folios_website() {
-        let takes = |url: &str, rp| Passkeys::new(url, rp).unwrap().wa.get_allowed_origins().iter().map(|o| o.origin().ascii_serialization()).collect::<Vec<_>>();
+        let takes = |url: &str, rp| Passkeys::new(url, rp, &[]).unwrap().wa.get_allowed_origins().iter().map(|o| o.origin().ascii_serialization()).collect::<Vec<_>>();
         assert_eq!(takes("https://api.folio.com.es", Some("folio.com.es")), ["https://api.folio.com.es", "https://app.folio.com.es"]);
         assert_eq!(takes("https://cloud-dev.folio.com.es", None), ["https://cloud-dev.folio.com.es"]);
         assert_eq!(takes("https://folio.example.org", None), ["https://folio.example.org"]);
@@ -371,7 +372,7 @@ mod tests {
 
     #[test]
     fn options_ask_for_a_discoverable_passkey_with_prf() {
-        let p = Passkeys::new("http://localhost:1", None).unwrap();
+        let p = Passkeys::new("http://localhost:1", None, &[]).unwrap();
         let first = b64url(prf::PRF_INPUT);
         let (v, _) = p.register_options(Uuid::new_v4(), "a@example.test", vec![CredId::from_bytes(&[1; 16]).unwrap()]).unwrap();
         assert_eq!(v.pointer("/publicKey/authenticatorSelection/residentKey").unwrap(), "required");

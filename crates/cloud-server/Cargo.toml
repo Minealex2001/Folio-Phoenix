@@ -71,7 +71,8 @@ folio-core.workspace = true
 tempfile = "3"
 # A passkey authenticator in software, to run the whole WebAuthn exchange without the system's dialogs
 # (1Password; MIT OR Apache-2.0). Only for tests.
-passkey-client = "0.6.1"
+passkey-client = { version = "0.6.1", features = ["android-asset-validation"] }
+public-suffix = "0.2"
 passkey-authenticator = "0.6.1"
 passkey-types = { version = "0.6.1", features = ["serialize_bytes_as_base64_string"] }
 passkey-crypto = "0.1"

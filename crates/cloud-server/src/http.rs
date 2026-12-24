@@ -108,6 +108,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/auth/passkey/register/finish", post(passkey::register_finish))
         .route("/account/passkeys", get(passkey::list))
         .route("/account/passkeys/{cred}", delete(passkey::remove))
+        .route("/.well-known/assetlinks.json", get(crate::android::links))
         .route("/i", get(crate::invited::page))
         .route("/i/invited.js", get(crate::invited::script))
         .route("/auth/desktop", get(desktop::page))
@@ -244,6 +245,7 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/auth/passkey/register/start", Proven),
         ("POST", "/auth/passkey/register/finish", Proven),
         ("GET", "/auth/desktop", Public),
+        ("GET", "/.well-known/assetlinks.json", Public),
         ("GET", "/i", Public),
         ("GET", "/i/invited.js", Public),
         ("GET", "/auth/desktop/done", Public),
@@ -417,6 +419,8 @@ async fn status(State(app): State<Arc<App>>) -> Response {
         proto_minor: wire::PROTO_MINOR,
         dev: app.cfg.dev,
         passkeys: app.passkeys.is_some(),
+        android: if app.passkeys.is_some() { app.cfg.android_certs.iter().map(|c| folio_cloud_proto::crypto::b64url(c)).collect() } else { Vec::new() },
+        passkeys_at: app.passkeys.as_ref().map(|p| p.rp_id.clone()),
         name: app.home.as_ref().filter(|_| app.is_own()).map(|h| h.settings().name),
         connections: app.connections(),
         rss_bytes: memory_stats::memory_stats().map(|m| m.physical_mem as u64),

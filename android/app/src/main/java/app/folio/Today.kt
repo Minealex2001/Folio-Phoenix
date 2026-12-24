@@ -52,6 +52,14 @@ class Today(private val app: FolioPhone) {
         draw()
     }
 
+    /** The notebook is not on this phone any more. */
+    @Synchronized
+    fun forget(id: String) {
+        if (read()?.optString("notebook") != id) return
+        file.delete()
+        draw()
+    }
+
     @Synchronized
     fun forget() {
         file.delete()

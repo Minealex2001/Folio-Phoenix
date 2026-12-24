@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.folio.BuildConfig
 import app.folio.Phone
+import app.folio.certificate
 import app.folio.Place
 import app.folio.Tool
 import app.folio.core.Leaving
@@ -76,6 +77,11 @@ fun SettingsScreen(phone: Phone) {
                 Divide()
                 Item(tr("cloud-share-code"), tr("cloud-share-code-sub"), { phone.call(f = { myCode() }, then = { code = it }) }, lead = { Lead("shield-check") }) { more() }
                 Divide()
+                var keys by remember { mutableStateOf(false) }
+                if (keys) PasskeysSheet(phone) { keys = false }
+                val c = LocalContext.current
+                LaunchedEffect(who) { certificate(c)?.let { mark -> phone.call({}, { passkeysWork(null, c.packageName, mark) }) { phone.passkeys = it } } }
+                if (phone.passkeys) { Item(tr("mobile-passkeys"), tr("mobile-passkeys-sub"), { keys = true }, lead = { Lead("fingerprint") }) { more() }; Divide() }
                 Item(tr("mobile-sign-out"), tr("mobile-sign-out-sub"), { phone.signOut() }, lead = { Lead("log-out") })
                 Divide()
                 Item(tr("mobile-delete-account"), tr("cloud-yours-delete-row-sub"), { leaving = true }, true, { Lead("trash-2") })

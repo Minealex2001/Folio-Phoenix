@@ -282,6 +282,12 @@ pub struct Status {
     /// Passkeys work here (the server has a public address).
     #[serde(default)]
     pub passkeys: bool,
+    /// SHA-256 (base64url) of the certificates of the Android apps that may use its passkeys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub android: Vec<String>,
+    /// The domain its passkeys are of (their relying party).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passkeys_at: Option<String>,
     /// What whoever runs it called it, on a server of one's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,

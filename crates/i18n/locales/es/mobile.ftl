@@ -542,3 +542,28 @@ mobile-share-up-sub = Ahora solo está en este teléfono
 mobile-share-here = Con la libreta abierta: { $names }
 mobile-share-by = Te invita { $who }
 mobile-share-leave-sub = Dejas de recibir cambios. La copia de este teléfono se queda.
+mobile-passkey-there = Este teléfono ya tiene una passkey de tu cuenta.
+mobile-passkeys = Passkeys
+mobile-passkeys-sub = Para entrar sin escribir nada
+mobile-passkey-remove = Quitar «{ $name }»
+mobile-nb-more = Opciones de «{ $name }»
+mobile-nb-off = Quitar de este teléfono
+mobile-nb-off-sub = Sigue en Folio Cloud.
+mobile-nb-off-ask = ¿Quitar «{ $name }» de este teléfono?
+mobile-nb-off-go = Quitar
+mobile-nb-delete = Eliminar
+mobile-nb-delete-sub = Se puede recuperar durante 30 días.
+mobile-nb-delete-ask = ¿Eliminar «{ $name }»?
+mobile-nb-cloud = Eliminar de Folio Cloud
+mobile-nb-cloud-sub = También de este teléfono
+mobile-nb-cloud-ask = ¿Eliminar «{ $name }» de Folio Cloud?
+mobile-nb-cloud-lost = En la nube no se puede deshacer. Tus otros equipos conservan su copia, sin sincronizar.
+mobile-nb-leave = Salir de la libreta
+mobile-nb-leave-ask = ¿Salir de «{ $name }»?
+mobile-nb-leave-sub = Para volver, tendrán que invitarte otra vez.
+mobile-nb-leave-go = Salir
+mobile-nb-trash = Papelera de libretas ({ $count })
+mobile-nb-goes = { $count ->
+    [one] Se borra en { $count } día
+   *[other] Se borra en { $count } días
+}

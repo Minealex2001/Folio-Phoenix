@@ -41,12 +41,14 @@ import app.folio.core.Notebook
 import app.folio.core.RecordLook
 import app.folio.core.Face
 import app.folio.core.Invited
+import app.folio.core.NotebookRow
 import app.folio.core.Part
 import app.folio.core.Person
 import app.folio.core.Sent as Pending
 import app.folio.core.Shared
 import app.folio.core.trWith
 import app.folio.core.tr
+import app.folio.core.trOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.getOrNull
@@ -324,6 +326,63 @@ class Pictures {
             snap("people-page")
             ui { phone.home() }
         }
+    }
+
+    /** Taking notebooks away, and the passkeys: the cloud is put by hand. */
+    @Test
+    fun notebooks() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking {
+            withContext(app.calls) {
+                app.folio.createNotebook("Vieja").id().let { app.folio.removeNotebook(it) }
+                app.folio.createNotebook("Casa").also { fill(it) }
+            }
+        }
+        screen.runOnUiThread { phone.opened(nb) }
+        rest(1500)
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        fun more(name: String) { screen.onNodeWithContentDescription(trWith("mobile-nb-more", "name", name)).performClick(); rest(1200) }
+        fun tap(t: String) { screen.onAllNodesWithText(t).onLast().performClick(); rest(1200) }
+        val away = NotebookRow("2", "Trabajo", false, true, null, true, false)
+        val guest = NotebookRow("3", "Viaje a Lisboa", false, false, null, true, true)
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            fun list() {
+                ui { phone.home() }
+                ui { phone.go(Place.Notebooks) }
+                ui { phone.email = "ana@example.com"; phone.notebooks = phone.notebooks.filter { it.here }.map { it.copy(synced = true) } + away + guest }
+            }
+            ui { phone.likes.theme(t) }
+            list()
+            snap("notebooks-list")
+            more("Casa")
+            snap("notebooks-menu")
+            tap(tr("mobile-nb-off"))
+            snap("notebooks-off")
+            tap(tr("mobile-cancel"))
+            tap(tr("mobile-nb-cloud"))
+            snap("notebooks-cloud")
+            list()
+            more("Viaje a Lisboa")
+            snap("notebooks-guest")
+            list()
+            tap(trOf("mobile-nb-trash", mapOf("count" to "1")))
+            snap("notebooks-trash")
+            ui { phone.passkeys = true; phone.go(Place.Settings) }
+            tap(tr("mobile-passkeys"))
+            snap("notebooks-passkeys")
+            ui { phone.email = null; phone.home() }
+        }
+        // For real: the open one goes to the trash too.
+        ui { phone.go(Place.Notebooks) }
+        more("Casa")
+        tap(tr("mobile-nb-delete"))
+        tap(tr("mobile-nb-delete"))
+        rest(1500)
+        assertEquals(null to 0, phone.notebook to phone.notebooks.size)
+        snap("notebooks-none")
     }
 
     @Test
