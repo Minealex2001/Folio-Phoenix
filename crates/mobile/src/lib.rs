@@ -530,8 +530,9 @@ impl Inner {
     }
 
     fn open(self: &Arc<Self>, n: notebooks::NotebookInfo, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
-        self.close();
+        // The one that is open stays when this one does not open.
         let n = Notebook::open(self, n, password)?;
+        self.close();
         *lock(&self.open) = Some(n.clone());
         n.sync();
         self.listener.sync(self.look());

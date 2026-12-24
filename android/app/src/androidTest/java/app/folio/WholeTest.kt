@@ -13,7 +13,6 @@ import androidx.test.uiautomator.Until
 import app.folio.core.tr
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,18 +33,39 @@ class WholeTest {
     private val phone = UiDevice.getInstance(inst)
     private val server = "127.0.0.1:8787"
 
+    private companion object {
+        var fails = 0
+    }
+
     private fun find(s: BySelector, ms: Long = 20_000): UiObject2 {
         val o = phone.wait(Until.findObject(s), ms)
-        if (o == null) snap("fail")
-        assertNotNull("not on the screen: $s", o)
+        if (o == null) failed("not on the screen: $s")
         return o
+    }
+
+    /** What there was instead: a picture, and what Android knows of the screen. */
+    private fun failed(what: String): Nothing {
+        snap("fail-${++fails}")
+        phone.dumpWindowHierarchy(File(app.getExternalFilesDir(null), "fail-$fails.xml"))
+        throw AssertionError(what)
+    }
+
+    /** A field by its label, which Compose gives to a child of it when it has something inside. */
+    private fun field(label: String): UiObject2 {
+        val until = System.currentTimeMillis() + 20_000
+        val it = By.clazz("android.widget.EditText")
+        while (System.currentTimeMillis() < until) {
+            (phone.findObject(By.copy(it).desc(label)) ?: phone.findObject(By.copy(it).hasDescendant(By.desc(label))))?.let { f -> return f }
+            Thread.sleep(200)
+        }
+        failed("no field on the screen: $label")
     }
 
     private fun tap(text: String) = find(By.text(text)).click()
     private fun press(label: String) = find(By.desc(label)).click()
 
     private fun type(label: String, text: String) {
-        val f = find(By.clazz("android.widget.EditText").desc(label))
+        val f = field(label)
         f.click()
         f.text = text
     }
@@ -104,7 +124,7 @@ class WholeTest {
         type(tr("mobile-write-hint"), "# Fruta")
         // The keyboard itself: Enter makes another line, Backspace joins them again.
         phone.pressEnter()
-        find(By.clazz("android.widget.EditText").desc(tr("mobile-write-hint")))
+        field(tr("mobile-write-hint"))
         inst.sendStringSync("- manzanas")
         phone.pressEnter()
         inst.sendStringSync("peras")

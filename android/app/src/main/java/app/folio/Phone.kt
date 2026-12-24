@@ -121,6 +121,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
             else {
                 listNotebooks()
                 show(if (notebooks.isEmpty() && email == null) Place.Welcome else Place.Notebooks)
+                arrive()
             }
         }
     }
@@ -144,10 +145,22 @@ class Phone(app: Application) : AndroidViewModel(app) {
     }
 
     private fun arrive() {
-        val (nb, page) = wanted ?: return
-        if (notebook?.id() != nb) return
-        wanted = null
-        go(Place.Page(page))
+        val (nb, at) = wanted ?: return
+        if (notebook?.id() == nb) {
+            wanted = null
+            return go(Place.Page(at))
+        }
+        // Not before the notebook of last time is there.
+        if (place == Place.Opening) return
+        page?.flush()
+        call(failed = {
+            // With a password: it is asked for there, and then its page opens.
+            if (it !is Problem.NeedsPassword) wanted = null
+            viewModelScope.launch {
+                listNotebooks()
+                show(Place.Notebooks)
+            }
+        }, f = { open(nb, null) }, then = ::opened)
     }
 
     // -- moving about
@@ -223,6 +236,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
     }
 
     fun opened(n: Notebook) {
+        // The person chose another one.
+        if (place != Place.Opening && wanted?.first != n.id()) wanted = null
         notebook = n
         tree = emptyList()
         show(Place.Home)
