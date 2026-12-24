@@ -64,6 +64,18 @@ class WholeTest {
     private fun tap(text: String) = find(By.text(text)).click()
     private fun press(label: String) = find(By.desc(label)).click()
 
+    /** The bar comes up with the keyboard: touched on its way, the finger lands where it no longer is. */
+    private fun still(label: String): UiObject2 {
+        var was = find(By.desc(label)).visibleBounds
+        repeat(20) {
+            Thread.sleep(400)
+            val o = find(By.desc(label))
+            if (o.visibleBounds == was) return o
+            was = o.visibleBounds
+        }
+        failed("never still: $label")
+    }
+
     private fun type(label: String, text: String) {
         val f = field(label)
         f.click()
@@ -203,7 +215,7 @@ class WholeTest {
 
         // A canvas drawn on with a finger.
         press(tr("mobile-block-add"))
-        press(tr("mobile-insert"))
+        still(tr("mobile-insert")).click()
         type(tr("mobile-insert"), tr("mobile-kind-canvas"))
         find(By.text(tr("mobile-kind-canvas")).clazz("android.widget.TextView")).click()
         val canvas = find(By.desc(tr("mobile-canvas-full"))).let { phone.displayWidth to phone.displayHeight }
