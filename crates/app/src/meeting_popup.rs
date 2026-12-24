@@ -175,7 +175,7 @@ impl Render for PopupView {
         let level = if paused || processing { 0. } else { l.mic.max(l.system) };
         // The window itself is the card: Windows rounds its corners and draws its edge and shadow
         // (`round_corners`), so the content fills it to the last pixel and nothing shows through.
-        let shell = div().size_full().flex().bg(t.surface_raised).text_color(t.text).font_family(t.sans.clone()).overflow_hidden();
+        let shell = div().size_full().flex().bg(t.surface_raised).text_color(t.text).font_family(t.sans.clone()).overflow_hidden().child(folio_ui::touch::layer(|_, _, _| ()));
         let pause = |id: &'static str, cx: &mut Context<Self>| {
             IconButton::new(id, if paused { IconName::Play } else { IconName::Pause })
                 .sm()
@@ -541,6 +541,7 @@ pub fn open(
     };
     cx.open_window(opts, move |window, cx| -> Entity<PopupView> {
         round_corners(window);
+        crate::fingers::watch(window, cx);
         cx.new(|_| PopupView { app, live, collapsed, main, ask: None, fold_after_ask: false, ask_epoch: 0, note: None })
     })
 }

@@ -181,3 +181,4 @@ cloud-acct-pdf-step1-3 = «¿No puedes entrar?».
 cloud-acct-pdf-step3-1 = Folio abre la cuenta y te pide
 cloud-acct-pdf-step3-2 = elegir una contraseña nueva.
 cloud-acct-pdf-warn-1 = Quien tenga esta hoja y tu correo puede abrir tu cuenta. Guárdala como guardarías la llave
+cloud-acct-paste-code = Pegar código

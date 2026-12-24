@@ -1036,9 +1036,10 @@ impl QuillHub {
         let kinds = super::service::cloud_kinds();
         let sel = kinds.iter().position(|k| Some(*k) == self.setup.key_kind).unwrap_or(0);
         let kind = kinds[sel];
-        // Two cards per row: the provider, its «Recomendada» badge, and the European note.
+        // Two cards per row (one on a phone): the provider, its «Recomendada» badge, and the European note.
         let mut grid = div().flex().flex_col().gap(t.space_1_5);
-        for (r, pair) in kinds.chunks(2).enumerate() {
+        let across = if t.phone.is_some() { 1 } else { 2 };
+        for (r, pair) in kinds.chunks(across).enumerate() {
             let mut row = div().flex().gap(t.space_1_5);
             for (c, k) in pair.iter().copied().enumerate() {
                 let desc = match k {
@@ -1050,14 +1051,14 @@ impl QuillHub {
                     ProviderKind::DeepSeek => folio_i18n::tr_static!("quillui-setup-n-deepseek"),
                     _ => "",
                 };
-                let mut card = RadioCard::new(("quill-setup-keykind", r * 2 + c), IconName::Cloud, super::service::short_label(k), desc, k == kind)
+                let mut card = RadioCard::new(("quill-setup-keykind", r * across + c), IconName::Cloud, super::service::short_label(k), desc, k == kind)
                     .on_select(cx.listener(move |this, _, _, cx| this.setup_key_kind(k, cx)));
                 if super::service::recommended(k) {
                     card = card.chip(folio_i18n::tr_static!("quillui-setup-recommended-f"));
                 }
                 row = row.child(div().flex_1().min_w_0().child(card));
             }
-            if pair.len() == 1 {
+            if pair.len() < across {
                 row = row.child(div().flex_1());
             }
             grid = grid.child(row);

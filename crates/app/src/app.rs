@@ -312,6 +312,8 @@ pub struct FolioApp {
     nav_block: Option<(String, String)>,
     /// Modo zen: only the page, full screen (never kept across restarts).
     pub(crate) zen: Option<Zen>,
+    /// Cut, copy and paste with the right button or a finger (`text_menu.rs`).
+    pub(crate) text_menu: Entity<crate::text_menu::TextMenu>,
     /// Last time the mouse moved in zen: the exit button shows for a moment after it.
     pub(crate) zen_moved: Option<Instant>,
     /// The pointer is over the exit button (it does not fade then).
@@ -562,6 +564,7 @@ impl FolioApp {
             nav_pending: false,
             nav_block: None,
             zen: None,
+            text_menu: crate::text_menu::TextMenu::new(cx),
             zen_moved: None,
             zen_hover: false,
             zen_fade: None,
@@ -789,9 +792,9 @@ impl FolioApp {
                         }
                         None => self.page.update(cx, |p, cx| p.set_empty(folio_i18n::tr!("shell-app-no-blocks"), cx)),
                     }
-                } else if let Some(first) = self.rows.iter().find(|r| !r.folder) {
-                    let id = first.id.clone();
-                    self.go_to(&id, Dest::Current, None, false, cx);
+                } else {
+                    // A notebook opens at its Home, whether Folio starts, it is unlocked or another one was open.
+                    self.show_main(crate::screens::MainView::Home, cx);
                 }
             }
         }

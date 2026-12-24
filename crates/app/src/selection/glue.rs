@@ -827,6 +827,9 @@ impl PageView {
             self.shift_click(uid, window, cx);
         } else {
             self.begin_block_drag(uid, cx);
+            if folio_ui::touch::lifted() {
+                self.hold_block_at(window.mouse_position().x, cx);
+            }
         }
     }
 }

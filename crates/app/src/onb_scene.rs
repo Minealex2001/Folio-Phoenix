@@ -232,6 +232,8 @@ struct Layout {
     card_x: f32,
     card_w: f32,
     card_max: f32,
+    /// On a phone the card is a sheet on the bottom edge, and Quill sits on it.
+    sheet: bool,
     /// The object at the right: left and width.
     obj_x: f32,
     obj_w: f32,
@@ -239,12 +241,14 @@ struct Layout {
 
 /// Narrower than this the scene is a phone's.
 const PHONE: f32 = 600.;
+/// The round corners of its sheet.
+const SHEET: f32 = 26.;
 
 impl Layout {
     fn new(w: f32, h: f32) -> Self {
-        // On a phone the card takes the width, and there is no room for the object: `beside` is false.
+        // There is no room for the object: `beside` is false.
         if w < PHONE {
-            return Self { w, h, x0: 0., bw: w, card_x: 12., card_w: w - 24., card_max: (h - GUIDE - 30.).max(120.), obj_x: w, obj_w: 200. };
+            return Self { w, h, x0: 0., bw: w, card_x: 0., card_w: w, card_max: (h - GUIDE - 30.).max(120.), sheet: true, obj_x: w, obj_w: 200. };
         }
         let small = w < 1100.;
         let card_w = if small { 396. } else { 430. };
@@ -253,7 +257,7 @@ impl Layout {
         let card_x = x0 + if small { 28. } else { (bw * 0.055).max(44.) };
         let gap = if small { 24. } else { 48. };
         let obj_x = card_x + card_w + gap;
-        Self { w, h, x0, bw, card_x, card_w, card_max: (h - GUIDE - 30.).max(120.), obj_x, obj_w: (x0 + bw - obj_x - gap).max(200.) }
+        Self { w, h, x0, bw, card_x, card_w, card_max: (h - GUIDE - 30.).max(120.), sheet: false, obj_x, obj_w: (x0 + bw - obj_x - gap).max(200.) }
     }
 
     /// There is room for the object beside the card.
@@ -262,6 +266,9 @@ impl Layout {
     }
 
     fn card_y(&self, card_h: f32) -> f32 {
+        if self.sheet {
+            return self.h - card_h;
+        }
         ((self.h - card_h + GUIDE) / 2.).max(GUIDE + 14.)
     }
 
@@ -273,9 +280,12 @@ impl Layout {
 
     fn guide(&self, part: Part, scene: hero::Scene, card_h: f32) -> [f32; 3] {
         match part {
-            // (under the buttons, beside the last line)
-            Part::Welcome if !self.beside() => self.on_the_hill(scene, 0.8, (self.h * 0.13).min(110.)),
-            Part::Hello if !self.beside() => self.on_the_hill(scene, 0.5, (self.h * 0.2).min(170.)),
+            _ if self.sheet => {
+                // Sitting on its edge: in the middle and as big as the sky lets it while it introduces itself.
+                let y = self.card_y(card_h);
+                let size = if part.has_card() { GUIDE } else { (y * 0.62).clamp(GUIDE, 190.) };
+                [if part.has_card() { 14. } else { (self.w - size) / 2. }, y - size * 0.87, size]
+            }
             Part::Welcome => self.on_the_hill(scene, 0.8, if self.h < 660. { 112. } else { (self.h * 0.2).min(170.) }),
             Part::Hello => self.on_the_hill(scene, 0.2, 330f32.min(self.h * 0.42).min(self.bw * 0.28)),
             _ => [self.card_x + 10., self.card_y(card_h) - GUIDE * 0.9, GUIDE],
@@ -334,6 +344,8 @@ pub struct Scene {
     leaf: Glide<1>,
     tray: Glide<1>,
     window: (f32, f32),
+    /// What the keyboard on the screen covers.
+    under: f32,
     /// The small Folio is growing since then.
     leaving: Option<Instant>,
     app_at: Glide<5>,
@@ -381,6 +393,7 @@ impl Scene {
             leaf: z,
             tray: z,
             window: (0., 0.),
+            under: 0.,
             leaving: None,
             app_at: Glide::new([0.; 5]),
         }
@@ -538,9 +551,10 @@ impl Scene {
         let card_h = if known { natural.min(at.card_max) } else { self.card_h.at(now)[0] };
         let hidden = self.card_shown.at(now)[0] < 0.01;
         go(&mut self.card_h, [card_h], out(460), jump || hidden, now);
-        let card = part.has_card() && known && !leaving;
+        let has_card = part.has_card() || at.sheet;
+        let card = has_card && known && !leaving;
         go(&mut self.card_shown, on(card), fade, false, now);
-        go(&mut self.say_shown, on(card && !self.line.is_empty()), fade, false, now);
+        go(&mut self.say_shown, on(card && part.has_card() && !self.line.is_empty()), fade, false, now);
 
         let guide = if leaving { [at.w - 61., at.h - 62., 38.] } else { at.guide(part, self.state.settings.home.scene, card_h) };
         go(&mut self.guide_at, guide, hop(760), jump, now);
@@ -584,8 +598,10 @@ impl Scene {
         let t = &t;
         let now = Instant::now();
         let v = window.viewport_size();
-        let at = Layout::new(f32::from(v.width), f32::from(v.height));
+        // (over the keyboard of a phone or a tablet)
         let part = self.state.part;
+        self.under = if part.has_card() || f32::from(v.width) < PHONE { f32::from(folio_ui::touch::keyboard_height(window)) } else { 0. };
+        let at = Layout::new(f32::from(v.width), f32::from(v.height) - self.under);
 
         let rail = crate::quill::prefs::get(cx).corner.in_rail;
         if rail != self.in_rail {
@@ -607,10 +623,17 @@ impl Scene {
         let grown = self.leaving.map_or(0., |l| since(l, 0, GROW_MS, Curve::Out, now));
         let mut root = div().id("onb-scene").size_full().relative().overflow_hidden().bg(t.bg_window);
         if grown < 1. {
-            root = root.child(self.land.clone().cached(StyleRefinement::default().absolute().top_0().left_0().size_full()));
+            // Under a sheet it would not be seen: its land ends where the sheet begins.
+            let high = if at.sheet && self.leaving.is_none() { at.card_y(self.card_h.at(now)[0]) + SHEET } else { f32::from(v.height) };
+            #[cfg(target_arch = "wasm32")]
+            {
+                let c = self.land.read(cx).colors(t);
+                crate::web::bars(c.sky.0, if at.sheet { t.surface } else { c.land[3] });
+            }
+            root = root.child(self.land.clone().cached(StyleRefinement::default().absolute().top_0().left_0().w_full().h(px(high.round()))));
         }
         let mut content = Some(content);
-        if !part.has_card() {
+        if !part.has_card() && !at.sheet {
             root = root.children(content.take().map(|c| self.free(&at, part, c, t)));
         }
         if at.beside() {
@@ -648,13 +671,6 @@ impl Scene {
     /// Text without a card: in the middle for the welcome, at the right for Quill's introduction.
     fn free(&self, at: &Layout, part: Part, content: AnyElement, t: &Tokens) -> AnyElement {
         let id = replay_id("onb-free", self.free_epoch);
-        if !at.beside() {
-            // From the top (under the language, on the welcome), and it scrolls if it does not fit.
-            let top = if part == Part::Welcome { 72. } else { 40. };
-            let col = div().flex_none().w_full().flex().flex_col().items_center().pt(px(top)).pb(px(24.)).px(px(20.)).child(content);
-            let col = div().id("onb-free-scroll").size_full().flex().flex_col().overflow_y_scroll().child(col);
-            return div().absolute().top_0().left_0().size_full().child(fade_in(col, id, t)).into_any_element();
-        }
         if part == Part::Welcome {
             let top = if at.h < 660. { 40. } else if at.h < 860. { at.w * 0.055 } else { at.w * 0.11 };
             let col = div().w_full().flex().flex_col().items_center().child(content);
@@ -711,8 +727,9 @@ impl Scene {
             .left(px(at.card_x.round()))
             .top(px(y.round()))
             .w(px(at.card_w))
-            .h(px(h))
-            .rounded(px(18.))
+            // (no landscape shows under it while it comes up)
+            .h(px(if at.sheet { h + 18. } else { h }))
+            .map(|d| if at.sheet { d.rounded_t(px(SHEET)) } else { d.rounded(px(18.)) })
             .bg(t.surface)
             .border_1()
             .border_color(t.border)
@@ -752,7 +769,8 @@ impl Scene {
             div()
                 .absolute()
                 .left(px((at.card_x + GUIDE + 22.).round()))
-                .bottom(px((at.h - bottom).round()))
+                .when(at.sheet, |d| d.max_w(px(at.w - GUIDE - 34.)))
+                .bottom(px((at.h + self.under - bottom).round()))
                 .w(px(at.card_w - GUIDE - 22.))
                 .px(px(15.))
                 .py(px(10.))
@@ -945,6 +963,21 @@ mod tests {
             assert!(k > 0.85 && (notebook::H / 2. + 76.) * k < h / 2., "{w}x{h}: {k}");
             let [ax, ay, aw, ah, ak] = p.app();
             assert!(ay >= 39. && ax + aw * ak <= w && ay + ah * ak <= h - 39., "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn on_a_phone_everything_is_over_the_sheet() {
+        // (the last one, with the keyboard up)
+        for (w, h) in [(360., 640.), (390., 664.), (412., 839.), (412., 500.)] {
+            let p = Layout::new(w, h);
+            for card in [200., p.card_max] {
+                assert_eq!(p.card_y(card) + card, h);
+                for part in PARTS {
+                    let [x, y, size] = p.guide(part, hero::Scene::default(), card);
+                    assert!(x >= 0. && x + size <= w && y >= 0. && y + size > p.card_y(card), "{part:?} {w}x{h}: {x} {y} {size}");
+                }
+            }
         }
     }
 

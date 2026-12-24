@@ -486,7 +486,7 @@ impl Onboarding {
             password_ok: false,
             covered: false,
             narrow: false,
-            phone: None,
+            phone: tokens(cx).phone.map(f32::from),
             short: false,
             grown: false,
             skill_over: None,
@@ -497,7 +497,7 @@ impl Onboarding {
         }
         match mode {
             Mode::Replay => me.entered(cx),
-            Mode::NewNotebook => me.say(lines::step(Step::Name), Some(Gesture::Hello), cx),
+            Mode::NewNotebook => me.say(me.entry_line(Step::Name), Some(Gesture::Hello), cx),
             Mode::FirstRun => {}
         }
         me

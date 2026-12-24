@@ -787,7 +787,7 @@ Plan acordado con el dueño, por fases:
   esté cerrado); recarga cuando la escritura de tareas es firme (sin temporizadores); transición al cambiar
   de vista o periodo y asentado del elemento movido; franja «Tareas» en la semana y tareas con hora con
   borde discontinuo; agenda con «Reprogramar a hoy», todas las vencidas y el día elegido en cuadrícula al
-  lado (desde 1180 px); el mes se pliega en agenda por debajo de 900 px; esqueleto de carga y barra de
+  lado (desde 1180 px); por debajo de 900 px el mes enseña menos en cada día (antes se plegaba en agenda; cambiado el 2026-12-24); esqueleto de carga y barra de
   primera sincronización; ↑/↓ por días y Esc por capas; la línea de ahora y las suscripciones se
   actualizan con la pantalla abierta; la semana abre a las 07:00 o un poco antes de ahora (arregla la
   apertura a la 01:00); exportar usa `dirs` (antes `USERPROFILE`, solo Windows); diálogo «Calendarios»

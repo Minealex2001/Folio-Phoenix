@@ -24,6 +24,7 @@ use gpui::{
 
 use crate::canvas_paint::{self as paint, Pal, Scene};
 use crate::editor::{EditorEvent, TextEditor};
+use folio_ui::touch;
 
 actions!(folio_canvas, [CanvasUndo, CanvasRedo, CanvasCopy, CanvasCut, CanvasPaste]);
 pub(crate) const CONTEXT: &str = "FolioCanvas";
@@ -115,6 +116,8 @@ pub enum CanvasEvent {
 
 pub(crate) enum Gesture {
     Pan { last: (f64, f64) },
+    /// A finger that has just touched something not selected: a tap on it, or the canvas is moved.
+    Finger { down: MouseDownEvent, last: (f64, f64) },
     Move { ids: Vec<String>, strokes: Vec<String>, start: (f64, f64), last: (f64, f64), moved: bool, clicked: Option<String> },
     Resize { orig: Node, handle: Handle, start: (f64, f64) },
     Rotate { id: String, center: (f64, f64), start_angle: f64, orig: f64 },
@@ -976,6 +979,19 @@ impl CanvasView {
             return;
         }
         let slop = 5. / self.cam.scale;
+        // A finger moves the canvas (with two, or with a pen at hand, whatever the tool); what is already selected
+        // is dragged by it, and so is what it holds for a moment.
+        if touch::finger() && !touch::lifted() {
+            let draws = matches!(self.tool, Tool::Pen | Tool::Marker | Tool::Eraser);
+            if draws && touch::pen_seen() {
+                self.gesture = Some(Gesture::Pan { last: s });
+                return;
+            }
+            if self.tool == Tool::Select && !self.finger_holds(s, p, slop) {
+                self.gesture = Some(Gesture::Finger { down: ev.clone(), last: s });
+                return;
+            }
+        }
         match self.tool {
             Tool::Select => self.press_select(ev, s, p, shift, window, cx),
             Tool::Text => {
@@ -1009,6 +1025,21 @@ impl CanvasView {
             Tool::Hand | Tool::Page | Tool::Link => {}
         }
         cx.notify();
+    }
+
+    /// Something selected, or one of its handles, is under the finger.
+    fn finger_holds(&self, s: (f64, f64), p: (f64, f64), slop: f64) -> bool {
+        let near = |q: (f64, f64)| ((q.0 - s.0).powi(2) + (q.1 - s.1).powi(2)).sqrt() <= 14.;
+        if let [one] = &self.sel[..]
+            && let Some(n) = self.doc.data.node(one).filter(|n| !n.locked)
+            && (near(paint::rotate_handle(n, &self.cam).1) || paint::handle_points(n, &self.cam).into_iter().any(|(_, q)| near(q)))
+        {
+            return true;
+        }
+        self.side_handle_at(s).is_some()
+            || self.sel_edge.is_some()
+            || self.doc.node_at(p, slop).is_some_and(|id| self.sel.contains(&id))
+            || self.doc.stroke_at(p, slop).is_some_and(|id| self.sel_strokes.contains(&id))
     }
 
     /// The right-click menu at view point `s` (canvas point `p`): a click on something not
@@ -1326,6 +1357,16 @@ impl CanvasView {
                 *last = s;
                 self.cam_anim = None;
             }
+            Gesture::Finger { down, last } => {
+                let o = self.bounds.get().origin;
+                let from = (f32::from(down.position.x - o.x) as f64, f32::from(down.position.y - o.y) as f64);
+                if ((s.0 - from.0).powi(2) + (s.1 - from.1).powi(2)).sqrt() < 2. * SLOP {
+                    return;
+                }
+                self.cam.pan(s.0 - last.0, s.1 - last.1);
+                self.cam_anim = None;
+                self.gesture = Some(Gesture::Pan { last: s });
+            }
             Gesture::Move { ids, strokes, start, last, moved, .. } => {
                 let dist = ((p.0 - start.0).powi(2) + (p.1 - start.1).powi(2)).sqrt() * self.cam.scale;
                 if !*moved && dist < SLOP {
@@ -1410,7 +1451,21 @@ impl CanvasView {
 
     fn mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(g) = self.gesture.take() else { return };
+        if touch::cancelled() {
+            self.doc.cancel();
+            self.fading.clear();
+            cx.notify();
+            return;
+        }
         match g {
+            Gesture::Finger { down, .. } => {
+                // Its tap: what a click there does.
+                let s = self.rel(down.position);
+                let p = self.cam.to_canvas(s);
+                self.press_select(&down, s, p, false, window, cx);
+                self.mouse_up(window, cx);
+                return;
+            }
             Gesture::Pan { .. } => {}
             Gesture::Move { ids, moved, clicked, .. } => {
                 if moved {
@@ -1523,6 +1578,13 @@ impl CanvasView {
                 }
             }
         }
+        cx.notify();
+    }
+
+    /// Two fingers: closer or farther, around the point between them.
+    fn pinch(&mut self, ev: &gpui::PinchEvent, cx: &mut Context<Self>) {
+        (self.cam_auto, self.cam_anim) = (None, None);
+        self.cam.zoom_at(1. + ev.delta as f64, self.rel(ev.position));
         cx.notify();
     }
 
@@ -2007,6 +2069,13 @@ impl CanvasView {
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble {
                         m.update(cx, |this, cx| this.mouse_up(window, cx));
+                    }
+                });
+                let (m, hb) = (me.clone(), hitbox.clone());
+                window.on_mouse_event(move |ev: &gpui::PinchEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && hb.is_hovered(window) && m.read(cx).full {
+                        m.update(cx, |this, cx| this.pinch(ev, cx));
+                        cx.stop_propagation();
                     }
                 });
                 let (m, hb) = (me.clone(), hitbox.clone());

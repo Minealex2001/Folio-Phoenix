@@ -20,7 +20,7 @@ use folio_ui::primitives::{IconButton, InputShell};
 use folio_ui::{IconName, tokens};
 use gpui::prelude::*;
 use gpui::{
-    Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    Bounds, ClipboardItem, Context, Edges, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString, TextRun, UTF16Selection,
     UnderlineStyle, Window, canvas, div, fill, point, px, size,
 };
@@ -301,6 +301,13 @@ impl TextField {
     }
 
     /// Put the keyboard focus here.
+    /// Focus it with all of it chosen: what comes next replaces it.
+    pub fn take_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus(window, cx);
+        self.caret = Caret { anchor: 0, head: self.value.len() };
+        cx.notify();
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
         window.focus(&self.focus, cx);
     }
@@ -461,6 +468,7 @@ impl TextField {
     }
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        crate::fingers::keyboard(window);
         self.focus.focus(window, cx);
         if self.disabled {
             return;
@@ -479,6 +487,25 @@ impl TextField {
             _ => self.caret = Caret { anchor: 0, head: self.value.len() },
         }
         self.moved(cx);
+    }
+
+    /// The right button, or a finger held: the menu, over the word there if nothing was selected.
+    fn on_right_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if self.disabled {
+            return;
+        }
+        self.focus.focus(window, cx);
+        let i = self.offset_at(ev.position);
+        let (from, to) = (self.caret.anchor.min(self.caret.head), self.caret.anchor.max(self.caret.head));
+        if !(from..=to).contains(&i) || from == to {
+            let hidden = self.secret && !self.revealed;
+            let r = if hidden { i..i } else { text::word_range(&self.value, i) };
+            self.caret = Caret { anchor: r.start, head: r.end };
+            self.moved(cx);
+        }
+        let can = crate::text_menu::Can { selected: self.selected_text().is_some(), write: true, all: !self.value.is_empty() };
+        crate::text_menu::open(ev.position, can, cx);
     }
 
     fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -617,7 +644,9 @@ impl Render for TextField {
         let line = canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
-                window.handle_input(&focus, ElementInputHandler::new(bounds, me.clone()), cx);
+                // All the box, not only its line: a touch anywhere in it brings the keyboard back (a browser asks here).
+                let whole = bounds.extend(Edges { top: px(12.), bottom: px(12.), left: px(14.), right: px(14.) });
+                window.handle_input(&focus, ElementInputHandler::new(whole, me.clone()), cx);
                 let style = window.text_style();
                 let font_size = style.font_size.to_pixels(window.rem_size());
                 let run = TextRun { len: shown.len(), font: style.font(), color: text_color, background_color: None, underline: None, strikethrough: None };
@@ -717,6 +746,7 @@ impl Render for TextField {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))

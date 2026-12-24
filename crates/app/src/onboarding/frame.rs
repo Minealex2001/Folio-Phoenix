@@ -47,15 +47,29 @@ impl Onboarding {
     /// The free text of the welcome and the introduction, or the card of the step.
     pub(super) fn content(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.step {
+            // On a phone they are on the sheet the steps have.
+            Step::Welcome if self.phone.is_some() => {
+                let body = self.welcome_body(t, cx);
+                self.sheet(body, t, window)
+            }
+            Step::Hello if self.phone.is_some() => {
+                let body = self.hello_body(t, window, cx);
+                let body = slide_in(div().w_full().child(body), replay_id("onb-hello", self.entry), t, self.edges().1, px(24.), Duration::from_millis(240)).into_any_element();
+                self.sheet(body, t, window)
+            }
             Step::Welcome => self.welcome_body(t, cx),
             Step::Hello => slide_in(div().child(self.hello_body(t, window, cx)), replay_id("onb-hello", self.entry), t, self.edges().1, px(24.), Duration::from_millis(240)).into_any_element(),
             _ => self.card(t, window, cx),
         }
     }
 
+    fn sheet(&self, body: AnyElement, t: &Tokens, window: &Window) -> AnyElement {
+        div().w_full().px(px(PAD_X)).pt(t.space_6).pb(px(PAD_BOTTOM) + folio_ui::touch::home_bar(window)).child(body).into_any_element()
+    }
+
     /// The room inside the card.
     pub(super) fn inner_w(&self) -> Pixels {
-        px(if let Some(w) = self.phone { w - 24. } else if self.narrow { 396. } else { 430. } - 2. * PAD_X - 2.)
+        px(if let Some(w) = self.phone { w } else if self.narrow { 396. } else { 430. } - 2. * PAD_X - 2.)
     }
 
     /// Where the old content leaves to and the new one comes from.
@@ -85,7 +99,7 @@ impl Onboarding {
         };
         // The scene draws the card itself and follows its height; here only what it holds. When it does not fit
         // in the window the body scrolls, so that the buttons stay in sight.
-        let max = (f32::from(window.viewport_size().height) - ABOVE - 2.).max(258.);
+        let max = (f32::from(window.viewport_size().height - folio_ui::touch::keyboard_height(window)) - ABOVE - 2.).max(258.);
         let trail = self.trail(t, window, cx);
         div()
             .w_full()
@@ -93,7 +107,7 @@ impl Onboarding {
             .flex()
             .flex_col()
             .pt(px(PAD_TOP))
-            .pb(px(PAD_BOTTOM))
+            .pb(px(PAD_BOTTOM) + if self.phone.is_some() { folio_ui::touch::home_bar(window) } else { px(0.) })
             .children(trail.map(|tr| div().flex_none().px(px(PAD_X)).pb(px(GAP)).child(tr)))
             .child(
                 div()
@@ -219,12 +233,17 @@ impl Onboarding {
         let next = (!in_import).then(|| {
             Button::new("onb-next", self.next_label(cx))
                 .primary()
-                .size(ControlSize::Lg)
+                .size(if self.phone.is_some() { ControlSize::Xl } else { ControlSize::Lg })
                 .trailing_icon(IconName::ArrowRight)
                 .busy(busy && !self.grown)
                 .disabled(no_password || (!busy && !self.can_go_on(cx)))
                 .on_click(cx.listener(|this, _, _, cx| this.next(cx)))
         });
+        if self.phone.is_some() {
+            // The big one takes the width, where the thumb is; the way back is only its arrow.
+            let arrow = back.then(|| IconButton::new("onb-back", IconName::ArrowLeft).size(ControlSize::Xl).tooltip(folio_i18n::tr_static!("common-back")).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.back(cx))));
+            return div().flex().items_center().gap(t.space_1).children(arrow).children(skip.map(|s| s.size(ControlSize::Xl))).children(next.map(|n| n.wide())).into_any_element();
+        }
         div()
             .flex()
             .items_center()

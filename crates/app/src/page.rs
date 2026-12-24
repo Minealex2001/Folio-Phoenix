@@ -2078,11 +2078,27 @@ impl PageView {
                 .when(last, |d| d.rounded_b(r));
             folio_ui::motion::fade_in(bar, ("selfill", uid as usize), tk)
         });
+        let (w, menu) = (weak.clone(), weak.clone());
+        let lifts = self.doc.blocks.get(block_ix).is_some_and(|b| b.kind.is_text() || matches!(b.kind, Kind::Divider | Kind::Code { .. } | Kind::Image)) && self.editing != Some(uid);
         let base = div()
             .relative()
             .w_full()
             .px(theme.content_pad_x)
             .group(group)
+            // A finger held on a block that is not being edited moves it: it has no grip to take it by.
+            .when(lifts, |d| {
+                d.capture_any_mouse_down(move |ev, window, cx| {
+                    if folio_ui::touch::lifted() && ev.button == MouseButton::Left {
+                        cx.stop_propagation();
+                        w.update(cx, |p, cx| p.grip_down(uid, false, false, window, cx)).ok();
+                    }
+                })
+            })
+            .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                cx.stop_propagation();
+                let at = ev.position;
+                menu.update(cx, |p, cx| p.open_block_menu(uid, MenuKind::Block, at, cx)).ok();
+            })
             .children(fill)
             .child(grip)
             .child(div().w_full().child(el))
@@ -2139,6 +2155,7 @@ impl PageView {
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::trace!("page render (state ready: {})", matches!(self.state, PageState::Ready));
+        self.keep_over_keyboard(window, cx);
         // "First frame": from the page arriving to the end of the paint of the
         // frame that shows it (CPU only: render + layout + prepaint + paint).
         // A canvas painted last reports it.

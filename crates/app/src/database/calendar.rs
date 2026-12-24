@@ -138,7 +138,7 @@ impl DatabaseView {
                         n.child(
                             div()
                                 .id(SharedString::from(format!("db-day-add-{day}")))
-                                .invisible()
+                                .map(folio_ui::touch::hidden)
                                 .group_hover("db-day", |s| s.visible())
                                 .size(px(18.))
                                 .flex()

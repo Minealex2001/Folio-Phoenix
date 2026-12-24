@@ -947,7 +947,7 @@ impl RenderOnce for Tab {
                     .justify_center()
                     .size(t.icon_lg)
                     .rounded(t.radius_xs)
-                    .when(!active, |d| d.invisible().group_hover("tab", |s| s.visible()))
+                    .when(!active, |d| d.map(crate::touch::hidden).group_hover("tab", |s| s.visible()))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
                 let (close, live) = alive(close, t, false, Some(stop(h)), Feel::bg(t.surface_raised_hover, t.chip), window, cx);
                 let ink = blend(t.text_faint, t.text_strong, live.hover);

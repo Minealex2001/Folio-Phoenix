@@ -1284,6 +1284,7 @@ impl TextEditor {
     }
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        crate::fingers::keyboard(window);
         cx.stop_propagation();
         // GPUI focuses a `track_focus` element from a bubble listener registered before this one,
         // and bubble listeners run last-registered first: stopping propagation here skips it.
@@ -1310,6 +1311,11 @@ impl TextEditor {
             ix = m.start + 2;
         }
         match ev.click_count {
+            // A finger that was held and moves: the word it was on, and from there.
+            0 | 1 if folio_ui::touch::lifted() => {
+                self.is_selecting = true;
+                self.select_range(text::word_range(&self.content, ix), window, cx);
+            }
             0 | 1 => {
                 self.is_selecting = true;
                 if ev.modifiers.shift {
@@ -1339,8 +1345,26 @@ impl TextEditor {
         self.reveal = false;
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.is_selecting = false;
+    fn on_mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.is_selecting) && folio_ui::touch::lifted() && !self.selected_range.is_empty() {
+            self.open_menu(ev.position, cx);
+        }
+    }
+
+    /// The right button, or a finger held: the menu, over the word there if nothing was selected.
+    fn on_right_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        window.focus(&self.focus_handle, cx);
+        let ix = self.index_for_mouse(ev.position);
+        if self.selected_range.is_empty() || !(self.selected_range.start..=self.selected_range.end).contains(&ix) {
+            self.select_range(text::word_range(&self.content, ix), window, cx);
+        }
+        self.open_menu(ev.position, cx);
+    }
+
+    fn open_menu(&self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let can = crate::text_menu::Can { selected: !self.selected_range.is_empty(), write: !self.read_only, all: !self.content.is_empty() };
+        crate::text_menu::open(at, can, cx);
     }
 
     /// Text changed: refresh the preview and tell the page.
@@ -1597,6 +1621,7 @@ impl Render for TextEditor {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::duplicate_block))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .map(|d| match &self.code {

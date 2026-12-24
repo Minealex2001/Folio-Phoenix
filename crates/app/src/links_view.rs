@@ -405,7 +405,7 @@ impl LinksPanel {
             .child(
                 div()
                     .flex_none()
-                    .opacity(0.)
+                    .opacity(folio_ui::touch::faint())
                     .group_hover(group, |s| s.opacity(1.))
                     .child(Icon::new(IconName::ArrowUpRight).size(t.icon_sm).color(t.text_faint)),
             )

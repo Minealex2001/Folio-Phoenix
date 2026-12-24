@@ -1550,7 +1550,7 @@ impl DriveView {
                         .bg(t.surface_raised)
                         .border_1()
                         .border_color(t.border)
-                        .opacity(0.)
+                        .opacity(folio_ui::touch::faint())
                         .group_hover("dv-tile", |s| s.opacity(1.))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {

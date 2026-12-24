@@ -96,6 +96,9 @@ pub(crate) const KV_RESEAL: &str = "local.sync.reseal";
 /// Largest content opened from a batch, a snapshot or an attachment.
 const MAX_BATCH_PLAIN: usize = 256 * 1024 * 1024;
 const MAX_SNAPSHOT_PLAIN: usize = 2 * 1024 * 1024 * 1024 - 1;
+/// Bytes of documents that go in at a time in a notebook being made.
+// (in the browser it shares the thread with the screen, and a phone is slow)
+const JOIN_PART: usize = if cfg!(target_arch = "wasm32") { 32 * 1024 } else { 128 * 1024 };
 const MAX_BLOB_PLAIN: usize = 512 * 1024 * 1024;
 
 /// How long attachments go up before changes and the other notebooks have their turn.
@@ -1429,8 +1432,34 @@ impl Nb {
         match self.check_and_open(ctx, &sealed, Kind::Snapshot, None, MAX_SNAPSHOT_PLAIN).await? {
             Ok(Opened::Plain { plain, epoch, .. }) => {
                 let writers = member_ids(self.verified.as_ref().map(|v| v.roster.writers_up_to(epoch)).unwrap_or_default());
+                let mut parts = vec![plain];
+                if self.joining {
+                    // A browser has one thread for this and for what is on the screen. What is made here is thrown
+                    // away if it does not get to the end, so it need not come in at once.
+                    let whole = parts.remove(0);
+                    parts = rt::spawn_blocking(move || folio_store::crdt_envelope_parts(&whole, JOIN_PART)).await.context("snapshot task")??;
+                }
+                let last = parts.pop().unwrap_or_default();
+                let mut docs = 0;
+                // What goes in is told as what came down, of the same size.
+                let (whole, size) = (parts.iter().map(Vec::len).sum::<usize>() + last.len(), sealed.len());
+                let got = ctx.got.clone().filter(|_| self.joining);
+                let (mut gone, mut told) = (0, 0);
+                let mut tell = |n: usize| {
+                    gone += n;
+                    let now = (size as u128 * gone as u128 / whole.max(1) as u128) as u64;
+                    if let Some(g) = &got {
+                        g(now - std::mem::replace(&mut told, now));
+                    }
+                };
+                for part in parts {
+                    tell(part.len());
+                    let w = writers.clone();
+                    docs += blocking(&self.store, move |s| s.crdt_import_with(&part, ImportAuth::Writers(&w))).await?.docs;
+                }
+                tell(last.len());
                 let (rep, mut pages) = blocking(&self.store, move |s| {
-                    let rep = s.crdt_import_with(&plain, ImportAuth::Writers(&writers))?;
+                    let rep = s.crdt_import_with(&last, ImportAuth::Writers(&writers))?;
                     let all: BTreeSet<String> = s.page_tree()?.into_iter().map(|e| e.meta.id).collect();
                     Ok((rep, all))
                 })
@@ -1448,7 +1477,7 @@ impl Nb {
                     }
                 }
                 self.dirty = true;
-                folio_log::info("sync: snapshot applied", &[("notebook", folio_log::text(self.id.to_string())), ("upto", (upto as i64).into()), ("docs", rep.docs.into())]);
+                folio_log::info("sync: snapshot applied", &[("notebook", folio_log::text(self.id.to_string())), ("upto", (upto as i64).into()), ("docs", (docs + rep.docs).into())]);
                 Ok(true)
             }
             Ok(Opened::Own) => Ok(false),

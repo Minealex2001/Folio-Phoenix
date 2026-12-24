@@ -173,6 +173,11 @@ fn title_or_untitled(t: &str) -> SharedString {
 }
 
 impl HomeView {
+    /// Nothing is scrolled.
+    pub(crate) fn at_top(&self) -> bool {
+        self.scroll.offset().y > gpui::px(-1.)
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let clock = Clock::now();
         let (y, m, _) = folio_store::queries::civil_from_days(clock.today());
@@ -804,6 +809,10 @@ impl HomeView {
             .child(self.heading(folio_i18n::tr!("shell-home-quick-capture"), t))
             .child(div().flex().flex_wrap().gap(t.space_1_5).child(note).child(task).child(event))
             .children(self.quick_line(Slot::Capture, t));
+        if t.phone.is_some() {
+            // (what is asked for the most, nearer the top)
+            return div().w_full().flex().flex_col().gap(t.space_6).child(capture).child(div().w_full().child(calendar).child(legend)).into_any_element();
+        }
         let width = t.sidebar_width + t.space_5;
         let cal = div().w(width).flex_none().child(calendar).child(legend);
         // Beside the day it is a column; under it, calendar and capture share the line.
@@ -877,8 +886,8 @@ impl Render for HomeView {
                 .flex_none()
                 .w_full()
                 .max_w(t.content_max_width * 1.42)
-                .px(t.space_8)
-                .pt(t.space_6)
+                .px(if t.phone.is_some() { t.space_4 } else { t.space_8 })
+                .pt(if t.phone.is_some() { t.space_4 } else { t.space_6 })
                 // Room for the round button of Quill in the corner.
                 .pb(t.space_10 * 2. + t.space_2_5)
                 .child(

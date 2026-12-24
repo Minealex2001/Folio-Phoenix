@@ -528,6 +528,7 @@ impl RenderOnce for Slider {
             .when(grip > 0.02, |d| d.child(centred(halo).bg(t.accent.opacity(0.22 * grip.clamp(0., 1.)))))
             .child(centred(side).bg(t.accent).border_2().border_color(t.bg_content).shadow_sm())
             .children(bubble)
+            .children((!disabled).then(crate::touch::direct))
             .child({
                 let (cell, on_change, state) = (cell.clone(), self.on_change.clone(), state.clone());
                 canvas(

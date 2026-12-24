@@ -1871,7 +1871,7 @@ impl MeetingPage {
             .tooltip(Tooltip::text(folio_i18n::tr_static!("meet-page-rename-meeting")))
             .on_click(cx.listener(|this, _, window, cx| this.start_title_edit(window, cx)))
             .child(div().font_family(t.serif.clone()).text_size(t.text_title).line_height(t.text_title * t.line_tight).text_color(t.text_strong).child(SharedString::from(self.title())))
-            .child(div().flex_none().opacity(0.).group_hover("meeting-title", |s| s.opacity(1.)).child(Icon::new(IconName::Pencil).size(t.icon_sm).color(faint)))
+            .child(div().flex_none().opacity(folio_ui::touch::faint()).group_hover("meeting-title", |s| s.opacity(1.)).child(Icon::new(IconName::Pencil).size(t.icon_sm).color(faint)))
             .into_any_element()
     }
 
@@ -2083,7 +2083,7 @@ impl MeetingPage {
                     return self.seg_editor(t, i, &s.speaker.clone(), s.start_ms, color, cx);
                 }
                 let pencil = editable.then(|| {
-                    div().absolute().top(t.space_1).right(t.space_2).invisible().group_hover("seg-row", |s| s.visible()).child(
+                    div().absolute().top(t.space_1).right(t.space_2).map(folio_ui::touch::hidden).group_hover("seg-row", |s| s.visible()).child(
                         IconButton::new(SharedString::from(format!("seg-edit-{i}")), IconName::Pencil).sm().tooltip(folio_i18n::tr_static!("meet-page-seg-edit")).on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.start_seg_edit(i, window, cx);
@@ -2802,7 +2802,7 @@ impl MeetingPage {
             .flex()
             .items_center()
             .gap(t.space_3)
-            .child(div().w(px(420.)).flex_none().child(self.note_field.clone()))
+            .child(div().w(px(420.)).map(|d| if t.phone.is_some() { d.max_w_full() } else { d.flex_none() }).child(self.note_field.clone()))
             .children(last.map(|b| {
                 div()
                     .min_w_0()

@@ -988,7 +988,7 @@ impl CanvasView {
     fn render_full(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let pal = Pal::of(t);
         let _ = window;
-        let mut body = div().relative().flex_1().min_h_0().overflow_hidden().child(self.surface(cx));
+        let mut body = div().relative().flex_1().min_h_0().overflow_hidden().child(self.surface(cx)).child(folio_ui::touch::direct());
         if self.read_only() {
             body = body.child(
                 div().absolute().top(px(14.)).left_0().right_0().flex().justify_center().child(

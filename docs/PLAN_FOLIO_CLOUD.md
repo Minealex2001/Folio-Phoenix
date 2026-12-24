@@ -1328,15 +1328,28 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   libreta, escribir a la vez en los dos, copiar y pegar, recargar, y escribir sin conexión y que se junte al volver. En un Mac las
   teclas son las suyas (⌘ y ⌥; `keys::mac()` lo pregunta al navegador). El Safari de verdad, sin probar.
 - **Tablet (2026-12-24):** con un iPad emulado en Chromium: tocar, escribir, desplazar, doble toque para seleccionar una palabra y pulsación
-  larga como botón derecho (`held` en `crates/app/web/page.js`). En vertical el panel derecho se recoge solo. Sin una tablet de verdad.
-  Falta, sin teclado físico: copiar, cortar, pegar y deshacer con el dedo, y arrastrar bloques y páginas.
+  larga como botón derecho. En vertical el panel derecho se recoge solo. Sin una tablet de verdad.
 - **Teléfono (2026-12-24):** la web en una ventana de menos de 600 px usa el marco de la maqueta móvil elegida (`crates/app/src/phone.rs`):
   las cuatro secciones arriba, árbol y panel de la página como cajones (con botón o deslizando desde el borde), barra inferior
   (Árbol, Buscar, «+», Pestañas, Quill), barra del editor al escribir, Ajustes a pantalla completa y el «atrás» del navegador.
   Las pantallas son las de siempre. Probado en Chromium con un iPhone 14 y un Pixel 7 emulados, también el primer uso; sin un
-  teléfono de verdad. Falta de la maqueta: tirar hacia abajo para la paleta, elegir los botones de las barras, mantener «+» y
-  deslizar sobre un bloque; el mes del calendario se ve como agenda.
-- C5d, pendiente: eso y lo que falta con el dedo.
+  teléfono de verdad.
+- **Tras probarlo el dueño en su Android (2026-12-24):** primer uso propio del teléfono (hoja abajo con Quill en su borde), diálogos como
+  hojas, código del correo que se pega con un botón, barra del editor y línea por encima del teclado, añadir una libreta grande sin congelar
+  la web y con progreso real, Inicio siempre al abrir o cambiar de libreta, y una sola columna en la memoria y en los proveedores de Quill.
+  Visto en un Pixel 7 emulado.
+- **Con el dedo y con lápiz, en la web y en el PC (2026-12-24):** una sola capa para todo Folio (`crates/ui/src/touch.rs`).
+  - Mantener pulsado: menú del bloque; sobre el texto que se escribe, elige la palabra y saca cortar, copiar, pegar y seleccionar todo
+    (`text_menu.rs`). Mantener y mover: arrastra bloques, páginas del árbol, tarjetas y eventos.
+  - Deslizar de lado sobre un bloque lo selecciona, con sus acciones en la barra de abajo (teléfono) o encima (ventana ancha).
+  - Lienzo y grafo: un dedo mueve o dibuja, dos acercan. Con un lápiz a la vista, el dedo solo mueve y el lápiz dibuja (sin presión).
+  - Teléfono: tirar hacia abajo (buscar, página, tarea o nada) y botones de la barra, a elegir en Ajustes › Apariencia › Barra y gestos;
+    mantener «+» crea una página; el calendario tiene vista de mes.
+  - Escritorio: GPUI 0.3.0 no lee los dedos en Windows ni en Linux; los lee `crates/app/src/fingers/`. **Linux, X11 y Wayland:** probado
+    en la app con una pantalla táctil simulada (Xorg con el controlador `inputtest`; Wayland, en cage). **Windows:** solo compila, también
+    el teclado en pantalla (Windows solo lo saca si no hay teclado físico). Ningún Mac tiene pantalla táctil.
+  - Sin probar: aparatos y lápices de verdad.
+- C5d, pendiente: probarlo en aparatos de verdad.
 - **Cloudflare solo (2026-12-23):** al escribir el nombre del servidor, el panel mira si está en Cloudflare y lo prepara con un token, con
   túnel o directo a casa (`cloud-server/src/home/{cloudflare,tunnel}.rs`, `docs/FOLIO_CLOUD_PROPIO.md`). Probado contra un Cloudflare de
   imitación, no con una cuenta de verdad.

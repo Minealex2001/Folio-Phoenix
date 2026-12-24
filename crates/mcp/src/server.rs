@@ -2,7 +2,7 @@
 //! size). The JSON-RPC part is in `protocol.rs`.
 
 use std::collections::HashMap;
-use std::io::{BufReader, ErrorKind};
+use std::io::{BufReader, ErrorKind, Read as _};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -182,11 +182,13 @@ fn serve_connection(stream: TcpStream, shared: &Shared) {
             Err(HeadError::TooLarge) => {
                 folio_log::warn("mcp: request rejected", &[("status", 431u16.into()), ("reason", "header too large".into())]);
                 let _ = http::write_response(&mut writer, &Response::empty(431).closing());
+                linger(&mut reader);
                 return;
             }
             Err(HeadError::Malformed) => {
                 folio_log::warn("mcp: request rejected", &[("status", 400u16.into()), ("reason", "malformed header".into())]);
                 let _ = http::write_response(&mut writer, &Response::empty(400).closing());
+                linger(&mut reader);
                 return;
             }
         };
@@ -219,8 +221,27 @@ fn serve_connection(stream: TcpStream, shared: &Shared) {
             );
         }
         shared.host.on_request(&RequestEvent { method, tool, status: resp.status, elapsed: started.elapsed() });
-        if http::write_response(&mut writer, &resp).is_err() || resp.close {
+        if http::write_response(&mut writer, &resp).is_err() {
             return;
+        }
+        if resp.close {
+            linger(&mut reader);
+            return;
+        }
+    }
+}
+
+/// Before closing: a request refused by its header still has its body on the way, and closing with something
+/// unread resets the connection (on Windows the client then loses the answer). What is left is read and
+/// thrown away, for a moment and up to a limit.
+fn linger(reader: &mut BufReader<TcpStream>) {
+    let _ = reader.get_ref().shutdown(Shutdown::Write);
+    let _ = reader.get_ref().set_read_timeout(Some(Duration::from_millis(250)));
+    let (until, mut left, mut buf) = (Instant::now() + Duration::from_secs(1), 1usize << 20, [0u8; 8192]);
+    while left > 0 && Instant::now() < until {
+        match reader.read(&mut buf) {
+            Ok(n) if n > 0 => left = left.saturating_sub(n),
+            _ => return,
         }
     }
 }

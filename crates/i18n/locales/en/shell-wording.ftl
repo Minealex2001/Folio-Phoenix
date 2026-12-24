@@ -69,6 +69,7 @@ shell-wording-general-words-linux = tray background close minimize startup login
 
 shell-wording-system-theme-note-windows = “System” follows Windows' light or dark mode.
 shell-wording-system-theme-note-macos = “System” follows macOS's light or dark mode.
+shell-wording-system-theme-note-web = “System” follows your device's light or dark mode.
 shell-wording-system-theme-note-linux = “System” follows the desktop's light or dark mode.
 shell-wording-theme-note-windows = System follows Windows' light or dark mode.
 shell-wording-theme-note-macos = System follows macOS's light or dark mode.

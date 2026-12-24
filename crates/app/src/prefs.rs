@@ -64,6 +64,89 @@ impl FormatBar {
     }
 }
 
+/// What can go in the bar at the bottom of a phone, in the order it is offered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhoneTool {
+    Tree,
+    Search,
+    New,
+    Tabs,
+    Quill,
+    Task,
+    Home,
+}
+
+impl PhoneTool {
+    pub const ALL: [(PhoneTool, &str); 7] = [
+        (PhoneTool::Tree, "tree"),
+        (PhoneTool::Search, "search"),
+        (PhoneTool::New, "new"),
+        (PhoneTool::Tabs, "tabs"),
+        (PhoneTool::Quill, "quill"),
+        (PhoneTool::Task, "task"),
+        (PhoneTool::Home, "home"),
+    ];
+    /// The bar as it comes.
+    pub const BAR: [PhoneTool; 5] = [PhoneTool::Tree, PhoneTool::Search, PhoneTool::New, PhoneTool::Tabs, PhoneTool::Quill];
+    /// More do not fit under a finger.
+    pub const MOST: usize = 6;
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PhoneTool::Tree => folio_i18n::tr_static!("shell-phone-tree"),
+            PhoneTool::Search => folio_i18n::tr_static!("shell-phone-search"),
+            PhoneTool::New => folio_i18n::tr_static!("shell-phone-new"),
+            PhoneTool::Tabs => folio_i18n::tr_static!("shell-phone-tabs"),
+            PhoneTool::Quill => "Quill",
+            PhoneTool::Task => folio_i18n::tr_static!("shell-phone-new-task"),
+            PhoneTool::Home => folio_i18n::tr_static!("shell-phone-home"),
+        }
+    }
+
+    fn key(self) -> &'static str {
+        Self::ALL.iter().find(|(t, _)| *t == self).map_or("", |(_, k)| k)
+    }
+
+    /// Put it in the bar (last) or take it out. «+» always stays: it is how anything is made.
+    pub fn toggle(self, bar: &mut Vec<PhoneTool>) {
+        match bar.iter().position(|t| *t == self) {
+            Some(_) if self == PhoneTool::New => {}
+            Some(i) => {
+                bar.remove(i);
+            }
+            None if bar.len() < Self::MOST => bar.push(self),
+            None => {}
+        }
+    }
+}
+
+/// What pulling a phone's screen down does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhonePull {
+    Search,
+    Page,
+    Task,
+    Nothing,
+}
+
+impl PhonePull {
+    pub const ALL: [(PhonePull, &str); 4] = [(PhonePull::Search, "search"), (PhonePull::Page, "page"), (PhonePull::Task, "task"), (PhonePull::Nothing, "nothing")];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PhonePull::Search => folio_i18n::tr_static!("shell-phone-search"),
+            PhonePull::Page => folio_i18n::tr_static!("shell-phone-page"),
+            PhonePull::Task => folio_i18n::tr_static!("shell-phone-task"),
+            PhonePull::Nothing => folio_i18n::tr_static!("shell-phone-pull-nothing"),
+        }
+    }
+}
+
+/// The bar and the pull in force.
+pub fn phone(cx: &App) -> (Vec<PhoneTool>, PhonePull) {
+    cx.try_global::<PrefsGlobal>().map(|g| (g.0.phone_bar.clone(), g.0.phone_pull)).unwrap_or((PhoneTool::BAR.to_vec(), PhonePull::Search))
+}
+
 /// The two layouts of the sidebar's navigation, as offered in Ajustes and in the first use.
 pub const NAV_LAYOUTS: [(NavLayout, &str, &str); 2] = [(NavLayout::Row, "row", "Iconos"), (NavLayout::List, "list", "Lista")];
 
@@ -168,6 +251,9 @@ pub struct Settings {
     pub page_embeds_as_link: bool,
     /// The sidebar's navigation: a row of icons (default) or a short list.
     pub nav: NavLayout,
+    /// The bar at the bottom of a phone, and what pulling its screen down does.
+    pub phone_bar: Vec<PhoneTool>,
+    pub phone_pull: PhonePull,
     /// The head of Home: landscape, colours, motion or the user's picture.
     pub home: crate::home_header::HomeHeaderPrefs,
     /// «Abrir búsquedas en el navegador con» (Ajustes › General): `folio_web::engines::BrowserEngine::id`; `None`:
@@ -264,6 +350,8 @@ impl Default for Settings {
             format_bar: FormatBar::Float,
             page_embeds_as_link: false,
             nav: NavLayout::Row,
+            phone_bar: PhoneTool::BAR.to_vec(),
+            phone_pull: PhonePull::Search,
             home: Default::default(),
             browser_search: None,
             browser_search_server: None,
@@ -300,6 +388,8 @@ impl Settings {
             // (a new name: every file from before has the old default «both» in `formatBar`, chosen or not)
             "textBar": self.format_bar.key(),
             "pageEmbeds": if self.page_embeds_as_link { "link" } else { "inside" },
+            "phoneBar": self.phone_bar.iter().map(|t| t.key()).collect::<Vec<_>>(),
+            "phonePull": PhonePull::ALL.iter().find(|(p, _)| *p == self.phone_pull).map(|(_, k)| *k),
             "sidebarNav": NAV_LAYOUTS.iter().find(|(l, ..)| *l == self.nav).map(|(_, k, _)| *k),
             "homeHeader": self.home.to_json(),
             "browserSearch": self.browser_search,
@@ -348,6 +438,23 @@ impl Settings {
         s.page_embeds_as_link = v.get("pageEmbeds").and_then(Value::as_str) == Some("link");
         if let Some((l, ..)) = v.get("sidebarNav").and_then(Value::as_str).and_then(|k| NAV_LAYOUTS.into_iter().find(|(_, key, _)| *key == k)) {
             s.nav = l;
+        }
+        if let Some(bar) = v.get("phoneBar").and_then(Value::as_array) {
+            // Whatever the file says: «+» is there, nothing twice and no more than what fits.
+            let mut tools: Vec<PhoneTool> = Vec::new();
+            for t in bar.iter().filter_map(|k| PhoneTool::ALL.iter().find(|(_, key)| k.as_str() == Some(key)).map(|(t, _)| *t)) {
+                if !tools.contains(&t) && tools.len() < PhoneTool::MOST {
+                    tools.push(t);
+                }
+            }
+            if !tools.contains(&PhoneTool::New) {
+                tools.truncate(PhoneTool::MOST - 1);
+                tools.insert(tools.len() / 2, PhoneTool::New);
+            }
+            s.phone_bar = tools;
+        }
+        if let Some((p, _)) = v.get("phonePull").and_then(Value::as_str).and_then(|k| PhonePull::ALL.into_iter().find(|(_, key)| *key == k)) {
+            s.phone_pull = p;
         }
         s.home = v.get("homeHeader").map(crate::home_header::HomeHeaderPrefs::from_json).unwrap_or_default();
         s.browser_search_server = v.get("browserSearchServer").and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
@@ -530,6 +637,27 @@ mod tests {
         assert_eq!(Settings::from_json(&json!({"formatBar": "top"})).format_bar, FormatBar::Top);
         assert!(FormatBar::Top.top() && !FormatBar::Top.floating());
         assert!(!FormatBar::Float.top() && FormatBar::Float.floating());
+    }
+
+    #[test]
+    fn the_bar_of_a_phone() {
+        let bar = |v: Value| Settings::from_json(&json!({ "phoneBar": v })).phone_bar;
+        assert_eq!(Settings::from_json(&json!({})).phone_bar, PhoneTool::BAR);
+        assert_eq!(bar(json!(["quill", "new", "quill", "other", "tree"])), [PhoneTool::Quill, PhoneTool::New, PhoneTool::Tree]);
+        // «+» cannot be missing, from the file or from Ajustes.
+        assert_eq!(bar(json!(["tree", "tabs"])), [PhoneTool::Tree, PhoneTool::New, PhoneTool::Tabs]);
+        let full = bar(json!(["tree", "search", "tabs", "quill", "task", "home"]));
+        assert!(full.contains(&PhoneTool::New) && full.len() == PhoneTool::MOST);
+        let mut b = PhoneTool::BAR.to_vec();
+        PhoneTool::New.toggle(&mut b);
+        assert_eq!(b, PhoneTool::BAR);
+        PhoneTool::Tabs.toggle(&mut b);
+        PhoneTool::Task.toggle(&mut b);
+        PhoneTool::Home.toggle(&mut b);
+        PhoneTool::Tabs.toggle(&mut b); // there is no room left
+        assert_eq!(b.len(), PhoneTool::MOST);
+        let s = Settings { phone_bar: b, phone_pull: PhonePull::Task, ..Settings::default() };
+        assert_eq!(Settings::from_json(&s.to_json()), s);
     }
 
     #[test]

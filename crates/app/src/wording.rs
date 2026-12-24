@@ -342,6 +342,9 @@ pub fn general_search_words_in(lang: folio_i18n::Lang) -> String {
 }
 
 pub fn system_theme_note() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        return tr_static!("shell-wording-system-theme-note-web");
+    }
     system_theme_note_for(OS)
 }
 

@@ -226,6 +226,28 @@ pub fn crdt_envelope_sender(bytes: &[u8]) -> Result<(String, String)> {
     Ok((e.member, e.device))
 }
 
+/// `bytes` in several envelopes, one after another, of about `max` bytes of documents each (a bigger document goes alone).
+/// Only for an empty notebook: there, importing them in order leaves the same as importing it whole.
+pub fn crdt_envelope_parts(bytes: &[u8], max: usize) -> Result<Vec<Vec<u8>>> {
+    let mut e = Envelope::decode(bytes)?;
+    let mut docs = std::mem::take(&mut e.docs);
+    // As they are imported: the notebook's document names the pages the others are of.
+    docs.sort_by(|(a, _), (b, _)| (a != nb::DOC, a).cmp(&(b != nb::DOC, b)));
+    let mut parts = Vec::new();
+    let mut size = 0;
+    for d in docs {
+        if !e.docs.is_empty() && size + d.1.len() > max {
+            parts.push(e.encode());
+            e.docs.clear();
+            size = 0;
+        }
+        size += d.1.len();
+        e.docs.push(d);
+    }
+    parts.push(e.encode());
+    Ok(parts)
+}
+
 /// Peers with changes in a Loro update.
 fn authors(bytes: &[u8]) -> Result<Vec<u64>> {
     let meta = LoroDoc::decode_import_blob_meta(bytes, true).map_err(|e| anyhow!("unreadable update: {e}"))?;

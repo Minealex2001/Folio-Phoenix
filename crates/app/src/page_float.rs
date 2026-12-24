@@ -7,22 +7,74 @@ use folio_i18n::tr;
 use folio_ui::motion::{pop_in, replay_id};
 use folio_ui::navigation::{ToolbarButton, ToolbarSeparator};
 use folio_ui::{Icon, IconName, tokens};
-use gpui::{Anchor, AnyElement, Context, Edges, anchored, deferred, div, point, prelude::*, px};
+use gpui::{Anchor, AnyElement, ClickEvent, Context, Edges, Pixels, Point, Window, anchored, deferred, div, point, prelude::*, px};
 
 use crate::page::{Format, PageView};
 
+type BlockTool = (&'static str, IconName, fn() -> &'static str, fn(&mut PageView, &ClickEvent, &mut Window, &mut Context<PageView>));
+
+/// What a finger can do with the blocks selected (with a keyboard there are keys, and the menu of the grip).
+pub(crate) const BLOCK_TOOLS: [BlockTool; 7] = [
+    ("bt-copy", IconName::Copy, || folio_i18n::tr_static!("common-copy"), |p, _, _, cx| {
+        p.copy_selection(cx);
+    }),
+    ("bt-cut", IconName::Scissors, || folio_i18n::tr_static!("common-cut"), |p, _, window, cx| {
+        if p.copy_selection(cx) {
+            p.delete_selection(window, cx);
+        }
+    }),
+    ("bt-duplicate", IconName::Layers, || folio_i18n::tr_static!("common-duplicate"), |p, _, window, cx| p.duplicate_selection(window, cx)),
+    ("bt-out", IconName::IndentDecrease, || folio_i18n::tr_static!("shell-phone-outdent"), |p, _, window, cx| p.indent_selection(-1, window, cx)),
+    ("bt-in", IconName::IndentIncrease, || folio_i18n::tr_static!("shell-phone-indent"), |p, _, window, cx| p.indent_selection(1, window, cx)),
+    ("bt-delete", IconName::Trash2, || folio_i18n::tr_static!("common-delete"), |p, _, window, cx| p.delete_selection(window, cx)),
+    ("bt-more", IconName::Ellipsis, || folio_i18n::tr_static!("shell-chrome-more-options"), |p, ev, _, cx| {
+        if let Some(uid) = p.first_selected() {
+            p.open_block_menu(uid, crate::page_ext::MenuKind::Block, ev.position(), cx);
+        }
+    }),
+];
+
 impl PageView {
+    /// A finger went sideways over the block at `at`: it is selected, or no longer. `false`: there is none
+    /// there, or what is there goes sideways itself.
+    pub(crate) fn swiped(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.list_state.viewport_bounds().contains(&at) || self.ext.menu_presence.is_open() {
+            return false;
+        }
+        let first = self.list_state.logical_scroll_top().item_ix;
+        let row = (first..self.visible.len() + 2).map_while(|r| self.list_state.bounds_for_item(r).map(|b| (r, b))).find(|(_, b)| b.contains(&at));
+        let Some(ix) = row.and_then(|(r, _)| r.checked_sub(1)).and_then(|r| self.visible.get(r).copied()) else { return false };
+        let kind = &self.doc.blocks[ix].kind;
+        if !(kind.is_text() || matches!(kind, crate::model::Kind::Divider | crate::model::Kind::Image)) {
+            return false;
+        }
+        // The one being edited is not part of what is chosen.
+        if self.selecting() { self.toggle_block(ix, window, cx) } else { self.select_block(ix, window, cx) }
+        true
+    }
+
+    fn first_selected(&self) -> Option<u64> {
+        self.sel.ranges.first().and_then(|r| self.doc.blocks.get(r.start)).map(|b| b.uid)
+    }
+
     /// Over a selection of whole blocks (once the drag is let go): only Quill, as the formats are of text.
     fn render_blocks_float(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.sel.drag.is_some() || self.quill.busy() || self.ext.menu.is_some() || !crate::quill::inline_view::status(cx).on() {
+        // (a phone has them in its bar)
+        let tools = folio_ui::touch::active() && tokens(cx).phone.is_none();
+        let ask = crate::quill::inline_view::status(cx).on();
+        if self.sel.drag.is_some() || self.quill.busy() || self.ext.menu_presence.is_open() || !(ask || tools) {
             return None;
         }
-        let blocks = self.quill_sel_blocks()?;
-        let first = *blocks.first()?;
+        let asked = self.quill_sel_blocks().filter(|_| ask);
+        let first = match &asked {
+            Some(b) => *b.first()?,
+            None if tools => self.sel.ranges.first()?.start,
+            None => return None,
+        };
         let top = self.list_state.bounds_for_item(self.row_for_block(first)?)?;
         let t = tokens(cx).clone();
-        let n = blocks.len();
-        let button = folio_ui::tap("bf-quill")
+        let n = asked.as_ref().map_or(0, Vec::len);
+        let button = asked.map(|_| folio_ui::tap("bf-quill")
             .flex()
             .items_center()
             .gap(t.space_1_5)
@@ -36,7 +88,7 @@ impl PageView {
             .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::wording::shortcut("Mod+J"))))
             .child(Icon::new(IconName::Quill).size(t.icon_md).color(t.accent_text))
             .child(if n == 1 { "Quill".to_string() } else { tr!("editor-blocks-quill-blocks", n = n as i64) })
-            .on_click(cx.listener(|this, _, window, cx| this.quill_invoke(window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.quill_invoke(window, cx))));
         let bar = div()
             .flex()
             .items_center()
@@ -48,7 +100,8 @@ impl PageView {
             .shadow(t.shadow_raised())
             .occlude()
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
-            .child(button);
+            .children(button)
+            .children(tools.then(|| BLOCK_TOOLS.map(|(id, icon, tip, run)| ToolbarButton::new(id, icon).tooltip(tip()).on_click(cx.listener(move |this, ev, window, cx| run(this, ev, window, cx))))).into_iter().flatten());
         let key = self.doc.blocks[first].uid as usize ^ (n << 24);
         let body = pop_in(bar, replay_id("blocks-float", key), &t);
         let at = point(top.left() + px(48.), top.top() - px(4.));

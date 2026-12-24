@@ -163,7 +163,8 @@ impl Account {
         // Asked first so a wrong password fails before anything moves.
         self.access(notebook, unlock).await?;
         let size: JoinSize = self.t.cbor::<(), _>("GET", &format!("/notebooks/{notebook}/size"), None, true).await?;
-        let total = (size.snapshot_bytes + size.batch_bytes).max(1);
+        // The snapshot comes down and then goes in, which takes as long.
+        let total = (size.snapshot_bytes * 2 + size.batch_bytes).max(1);
         progress(0, total);
         let done = Arc::new(Mutex::new(0u64));
         let (p, d) = (progress.clone(), done.clone());

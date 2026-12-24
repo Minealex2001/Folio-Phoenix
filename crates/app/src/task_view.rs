@@ -176,7 +176,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
         .child(Icon::new(IconName::Calendar).size(theme.icon_size * 0.8).color(if due.is_some() { due_color } else { theme.text_faint }));
     due_chip = match due {
         Some(d) => due_chip.text_color(due_color).child(SharedString::from(d)),
-        None => due_chip.invisible().group_hover(group.clone(), |s| s.visible()).child(folio_i18n::tr_static!("views-kanban-group-due")),
+        None => due_chip.map(folio_ui::touch::hidden).group_hover(group.clone(), |s| s.visible()).child(folio_i18n::tr_static!("views-kanban-group-due")),
     };
     meta = meta.child(due_chip);
     match t.priority {
@@ -192,7 +192,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
             meta = meta.child(
                 chip(("task-prio", ix), theme)
                     .on_click(open(rc))
-                    .invisible()
+                    .map(folio_ui::touch::hidden)
                     .group_hover(group.clone(), |s| s.visible())
                     .child(div().size(px(7.)).rounded_full().bg(theme.text_faint))
                     .child(folio_i18n::tr_static!("views-kanban-group-priority")),

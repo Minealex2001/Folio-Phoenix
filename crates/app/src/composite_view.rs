@@ -1097,7 +1097,7 @@ impl CompositeView {
             .justify_center()
             .rounded(theme.radius_small)
             .cursor_pointer()
-            .invisible()
+            .map(folio_ui::touch::hidden)
             .group_hover(group.clone(), |s| s.visible())
             .hover(|s| s.bg(theme.divider))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1144,7 +1144,7 @@ impl CompositeView {
             .cursor_pointer()
             .text_size(theme.small_size)
             .text_color(theme.text_faint)
-            .invisible()
+            .map(folio_ui::touch::hidden)
             .group_hover(group, |s| s.visible())
             .hover(|s| s.bg(theme.divider).text_color(theme.text))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1187,7 +1187,7 @@ impl CompositeView {
                     .absolute()
                     .top(px(2.))
                     .right(px(2.))
-                    .invisible()
+                    .map(folio_ui::touch::hidden)
                     .group_hover(group.clone(), |s| s.visible())
                     .id(("col-remove-wrap", l))
                     .rounded(theme.radius_small)
@@ -1242,7 +1242,7 @@ impl CompositeView {
                 .absolute()
                 .top(px(4.))
                 .right(px(-30.))
-                .invisible()
+                .map(folio_ui::touch::hidden)
                 .group_hover("composite", |s| s.visible())
                 .child(
                     div()
@@ -1336,7 +1336,7 @@ impl CompositeView {
             .child(button)
             .child(hint)
             .child(div().flex_1())
-            .child(if self.tpl_open { edit_btn.into_any_element() } else { div().invisible().group_hover("composite", |s| s.visible()).child(edit_btn).into_any_element() });
+            .child(if self.tpl_open { edit_btn.into_any_element() } else { div().map(folio_ui::touch::hidden).group_hover("composite", |s| s.visible()).child(edit_btn).into_any_element() });
         let mut root = div().w_full().flex().flex_col().gap(px(8.)).child(top);
         if self.tpl_open {
             let _ = window;

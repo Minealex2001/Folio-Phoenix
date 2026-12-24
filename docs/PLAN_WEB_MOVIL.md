@@ -203,7 +203,7 @@ Anytype en móvil; la primera, descartada, queda en `crates/ui/mockup/movil/v1.h
 - **El árbol es la barra lateral, como cajón izquierdo.** Se abre desde el borde o con el botón de la libreta.
 - **El panel derecho de la página es el cajón derecho:** Esquema, Historial, Enlaces y Grafo.
 - **Barra inferior de herramientas:** Árbol · Buscar · Nuevo · Pestañas · Quill.
-  - Se elige y se ordena en Ajustes › Barras y gestos.
+  - Se elige y se ordena en Ajustes › Barras y gestos (en la web: Ajustes › Apariencia › Barra y gestos, hecho el 2026-12-24).
   - Deslizar por ella cambia de pestaña.
 - **Pestañas como en escritorio:** el número de abiertas en la barra y un selector en tarjetas.
 - **Tirar hacia abajo abre la paleta** (lo de Ctrl+K). La acción se puede cambiar.

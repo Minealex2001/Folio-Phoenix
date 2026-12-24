@@ -692,6 +692,45 @@ mod tests {
         r
     }
 
+    #[test]
+    fn a_whole_notebook_in_parts_is_the_same() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let key = [9; 32];
+        let mut a = device(&dir, "a", "ana", key);
+        let block = |id: String, kind: &str, text: String| folio_core::Block { id, kind: kind.into(), text, depth: 0, checked: None, extra: Default::default() };
+        let mut parent = None;
+        for i in 0..30 {
+            let p = a.create_page(parent.as_deref().filter(|_| i % 3 > 0), &format!("P{i}")).unwrap().id;
+            let mut db = folio_core::database::Database::empty();
+            db.rows = vec![folio_core::database::Row::new("r1")];
+            a.insert_block(&p, None, None, &block(format!("t{i}"), "paragraph", format!("text {i} ").repeat(40))).unwrap();
+            a.insert_block(&p, None, None, &block(format!("d{i}"), "database", db.encode())).unwrap();
+            parent = Some(p);
+        }
+        let c = a.quill_create_conversation("one", "chat", None, &Default::default()).unwrap();
+        ask(&mut a, &c.id, "hello");
+        a.trash_page(parent.as_deref().unwrap()).unwrap();
+        let whole = a.crdt_export_all().unwrap();
+        let parts = crate::crdt_envelope_parts(&whole, 2_000).unwrap();
+        assert!(parts.len() > 10, "{}", parts.len());
+        let mut b = device(&dir, "b", "ana", key);
+        let mut c = device(&dir, "c", "ana", key);
+        let docs = b.crdt_import(&whole).unwrap().docs;
+        let mut in_parts = 0;
+        for p in &parts {
+            let r = c.crdt_import(p).unwrap();
+            assert!(r.rejected.is_empty() && !r.pending);
+            in_parts += r.docs;
+        }
+        assert_eq!(in_parts, docs);
+        assert_eq!(b.crdt_digest().unwrap(), c.crdt_digest().unwrap());
+        assert!(c.check_crdt_consistency().unwrap().is_empty());
+        for e in b.page_tree().unwrap() {
+            assert_eq!(b.load_blocks(&e.meta.id).unwrap(), c.load_blocks(&e.meta.id).unwrap());
+        }
+        assert_eq!(b.page_tree().unwrap().len(), c.page_tree().unwrap().len());
+    }
+
     fn msg(role: &str, text: &str, status: &str) -> QuillNewMessage {
         QuillNewMessage { role: role.into(), text: text.into(), status: status.into(), ..Default::default() }
     }

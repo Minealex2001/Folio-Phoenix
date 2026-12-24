@@ -174,6 +174,8 @@ pub struct MemState {
     pub shown: bool,
     /// Replays the screen's entrance.
     pub epoch: usize,
+    /// On a phone: the cards of the side («Opciones») instead of the memories.
+    pub options: bool,
     pub query: Entity<TextField>,
     pub add_field: Entity<TextField>,
     pub edit_field: Entity<TextField>,
@@ -240,6 +242,7 @@ impl MemState {
         Self {
             shown: false,
             epoch: 0,
+            options: false,
             query,
             add_field,
             edit_field,
@@ -387,6 +390,7 @@ impl QuillHub {
         }
         self.mem.shown = true;
         self.mem.epoch += 1;
+        self.mem.options = false;
         self.mem.focus = focus;
         self.mem.editing = None;
         self.panel_history = false;
@@ -720,12 +724,34 @@ impl QuillHub {
             .flex()
             .flex_col()
             .gap(t.space_1_5)
-            .child(crumb)
+            .children(t.phone.is_none().then_some(crumb))
             .child(div().font_family(t.title_family()).text_size(t.text_title).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(tr!("quillui-memory-title")))
             .child(div().max_w(px(620.)).text_size(t.text_md).line_height(relative(t.line_relaxed)).text_color(t.text_muted).child(tr!("quillui-memory-intro", name = name.as_str())));
         kids.push(fade_in(head, replay_id("quill-mem-head", self.mem.epoch), &t).into_any_element());
 
-        if empty {
+        let phone = t.phone.is_some();
+        if phone {
+            let tabs = folio_ui::forms::Segmented::new(
+                "quill-mem-tabs",
+                vec![(folio_i18n::tr_static!("quillui-memory-tab-list").into(), None), (folio_i18n::tr_static!("quillui-memory-tab-options").into(), None)],
+                usize::from(self.mem.options),
+            )
+            .width(t.phone.unwrap_or_default() - t.space_4 * 2.)
+            .on_select({
+                let hub = cx.entity();
+                move |i, _, cx| {
+                    hub.update(cx, |this, cx| {
+                        this.mem.options = i == 1;
+                        cx.notify();
+                    })
+                }
+            });
+            kids.push(div().mt(t.space_4).child(tabs).into_any_element());
+        }
+        if phone && self.mem.options {
+            let cards = div().mt(t.space_4).child(self.render_mem_cards(&t, cx));
+            kids.push(fade_in(cards, replay_id("quill-mem-options", self.mem.epoch), &t).into_any_element());
+        } else if empty {
             kids.push(self.render_mem_empty(&t, cx));
         } else {
             kids.push(self.render_mem_tools(&t, cx));
@@ -810,11 +836,11 @@ impl QuillHub {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .px(t.space_8)
-            .pt(t.space_6)
+            .px(if phone { t.space_4 } else { t.space_8 })
+            .pt(if phone { t.space_4 } else { t.space_6 })
             .pb(t.space_10)
             .children(kids.into_iter().map(|k| div().flex_none().w_full().child(k)));
-        let aside = self.render_mem_aside(&t, cx);
+        let aside = (!phone).then(|| self.render_mem_aside(&t, cx));
         let status = {
             let total = self.mem.counts.total;
             let mut s = div()
@@ -838,7 +864,7 @@ impl QuillHub {
         // The undo bar sits over the list column, so it never covers the aside.
         let undo = self.render_mem_undo(&t, cx);
         let col = div().relative().flex_1().min_w_0().h_full().child(col).children(undo);
-        let body = div().flex_1().min_h_0().flex().justify_center().child(div().w_full().max_w(px(1124.)).h_full().flex().gap(t.space_6).child(col).child(aside));
+        let body = div().flex_1().min_h_0().flex().justify_center().child(div().w_full().max_w(px(1124.)).h_full().flex().gap(t.space_6).child(col).children(aside));
         div()
             .size_full()
             .relative()
@@ -846,7 +872,7 @@ impl QuillHub {
             .flex_col()
             .bg(t.bg_content)
             .child(body)
-            .child(status)
+            .children((!phone || self.learner.busy).then_some(status))
             .into_any_element()
     }
 
@@ -1007,7 +1033,7 @@ impl QuillHub {
             .gap(t.space_0_5)
             .when(!editing, |d| {
                 d.child(
-                    div().when(!m.pinned, |d| d.invisible().group_hover(group.clone(), |s| s.visible())).child(
+                    div().when(!m.pinned, |d| d.map(folio_ui::touch::hidden).group_hover(group.clone(), |s| s.visible())).child(
                         IconButton::new(("quill-mem-pin", id as u64), IconName::Pin)
                             .sm()
                             .selected(m.pinned)
@@ -1019,7 +1045,7 @@ impl QuillHub {
                     div()
                         .flex()
                         .gap(t.space_0_5)
-                        .invisible()
+                        .map(folio_ui::touch::hidden)
                         .group_hover(group.clone(), |s| s.visible())
                         .child(IconButton::new(("quill-mem-ed", id as u64), IconName::Pencil).sm().tooltip(folio_i18n::tr_static!("quillui-memory-correct")).on_click(cx.listener(move |this, _, window, cx| this.memory_start_edit(id, window, cx))))
                         .child(IconButton::new(("quill-mem-del", id as u64), IconName::Trash2).sm().tooltip(folio_i18n::tr_static!("common-delete")).on_click(cx.listener(move |this, _, _, cx| this.memory_delete(id, cx)))),
@@ -1075,7 +1101,8 @@ impl QuillHub {
         fade_in(el, replay_id("quill-mem-empty", self.mem.epoch), t).into_any_element()
     }
 
-    fn render_mem_aside(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    /// What it learns from, importing, where it is kept and what it is used for.
+    fn render_mem_cards(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let card = |title: &str| {
             div()
                 .flex()
@@ -1104,6 +1131,10 @@ impl QuillHub {
         let uses = card(folio_i18n::tr_static!("quillui-memory-card-uses"))
             .child(p(tr!("quillui-memory-card-uses-desc")))
             .child(div().child(Button::new("quill-mem-settings", folio_i18n::tr_static!("quillui-memory-settings-btn")).sm().ghost().icon(IconName::SlidersHorizontal).on_click(cx.listener(|_, _, _, cx| cx.emit(QuillEvent::OpenSettings)))));
+        div().flex_none().flex().flex_col().gap(t.space_3_5).child(sources).child(import).child(stored).child(uses).into_any_element()
+    }
+
+    fn render_mem_aside(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("quill-mem-aside")
             .w(px(284.))
@@ -1113,7 +1144,7 @@ impl QuillHub {
             .pt(t.space_6)
             .pb(t.space_6)
             .pr(t.space_4)
-            .child(div().flex_none().flex().flex_col().gap(t.space_3_5).child(sources).child(import).child(stored).child(uses))
+            .child(self.render_mem_cards(t, cx))
             .into_any_element()
     }
 

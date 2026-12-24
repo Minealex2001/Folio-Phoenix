@@ -24,6 +24,7 @@ pub mod sidebar_nav;
 pub mod overlays;
 pub mod primitives;
 pub mod surfaces;
+pub mod touch;
 
 pub use assets::{Assets, register_fonts};
 pub use icon::{Icon, IconName};

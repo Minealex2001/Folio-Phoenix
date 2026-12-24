@@ -567,7 +567,7 @@ impl SettingsView {
         }));
         // (a phone has its own frame: where the sidebar's sections go is not its business)
         let nav = tokens(cx).phone.is_none().then(|| SettingsRow::new(folio_i18n::tr_static!("shell-settings-nav")).description(folio_i18n::tr_static!("shell-settings-nav-detail")).control(nav));
-        SettingsSection::new(folio_i18n::tr_static!("shell-settings-appearance"))
+        let look = SettingsSection::new(folio_i18n::tr_static!("shell-settings-appearance"))
             .child(
                 SettingsGroup::new()
                     .row(SettingsRow::new(folio_i18n::tr!("language-title")).description(folio_i18n::tr!("language-detail")).control(language))
@@ -582,6 +582,32 @@ impl SettingsView {
                             .control(motion),
                     ),
             )
+            .into_any_element();
+        let bar = tokens(cx).phone.is_some().then(|| self.phone_bar_group(cx));
+        div().flex().flex_col().gap(tokens(cx).space_6).child(look).children(bar).into_any_element()
+    }
+
+    /// On a phone: what goes in its bar, in which order, and what pulling the screen down does.
+    fn phone_bar_group(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::prefs::{PhonePull, PhoneTool};
+        let bar = &self.settings.phone_bar;
+        let order = bar.iter().copied().chain(PhoneTool::ALL.iter().map(|(t, _)| *t).filter(|t| !bar.contains(t)));
+        let mut group = SettingsGroup::new();
+        for (i, what) in order.enumerate() {
+            let on = i < bar.len();
+            let up = IconButton::new(("phone-tool-up", i), IconName::ArrowUp).sm().tooltip(folio_i18n::tr_static!("shell-phone-bar-up")).disabled(!on || i == 0).on_click(cx.listener(move |this, _, _, cx| {
+                this.change(|s| s.phone_bar.swap(i - 1, i), cx);
+            }));
+            let shown = Switch::new(("phone-tool", i), on)
+                .disabled(what == PhoneTool::New || (!on && bar.len() >= PhoneTool::MOST))
+                .on_change(Self::bind(cx, move |this: &mut Self, _: bool, cx| this.change(|s| what.toggle(&mut s.phone_bar), cx)));
+            group = group.row(SettingsRow::new(what.label()).control(div().flex().items_center().gap(tokens(cx).space_2).child(up).child(shown)));
+        }
+        let pull = Segmented::new("phone-pull", PhonePull::ALL.iter().map(|(p, _)| (p.label().into(), None)).collect(), PhonePull::ALL.iter().position(|(p, _)| *p == self.settings.phone_pull).unwrap_or(0))
+            .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.phone_pull = PhonePull::ALL[i.min(3)].0, cx)));
+        SettingsSection::new(folio_i18n::tr_static!("shell-phone-bar"))
+            .child(group)
+            .child(SettingsGroup::new().row(SettingsRow::new(folio_i18n::tr_static!("shell-phone-pull")).control(pull)))
             .into_any_element()
     }
 
@@ -987,7 +1013,7 @@ impl Render for SettingsView {
             .map(|d| {
                 if phone {
                     // The whole screen, without what the system covers.
-                    let covered = window.insets().effective();
+                    let covered = folio_ui::touch::covered(window);
                     return d.size_full().pt(covered.top).pb(covered.bottom);
                 }
                 d.w(px(980.)).max_w(gpui::relative(0.94)).h(px(700.)).max_h(gpui::relative(0.9)).rounded(t.radius_lg).border_1().border_color(t.border)

@@ -211,6 +211,7 @@ pub struct Button {
     size: ControlSize,
     icon: Option<IconName>,
     trailing_icon: Option<IconName>,
+    wide: bool,
     brand: Option<Hsla>,
     disabled: bool,
     busy: bool,
@@ -228,6 +229,7 @@ impl Button {
             size: ControlSize::Md,
             icon: None,
             trailing_icon: None,
+            wide: false,
             brand: None,
             disabled: false,
             busy: false,
@@ -262,6 +264,11 @@ impl Button {
         self
     }
     /// Small (`control_sm`).
+    pub fn wide(mut self) -> Self {
+        self.wide = true;
+        self
+    }
+    /// Small.
     pub fn sm(self) -> Self {
         self.size(ControlSize::Sm)
     }
@@ -346,7 +353,8 @@ impl RenderOnce for Button {
             .text_color(look.fg)
             .font_family(t.sans.clone())
             .text_size(self.size.text(t))
-            .whitespace_nowrap();
+            .whitespace_nowrap()
+            .when(self.wide, |d| d.w_full().flex_shrink(1.).min_w_0());
         let (el, live) = if self.busy && !self.disabled {
             (crate::interact::resting(el, t, window, cx), Live::default())
         } else {

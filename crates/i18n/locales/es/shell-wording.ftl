@@ -69,6 +69,7 @@ shell-wording-general-words-linux = bandeja segundo plano cerrar minimizar inici
 
 shell-wording-system-theme-note-windows = «Sistema» sigue el modo claro u oscuro de Windows.
 shell-wording-system-theme-note-macos = «Sistema» sigue el modo claro u oscuro de macOS.
+shell-wording-system-theme-note-web = «Sistema» sigue el modo claro u oscuro de tu dispositivo.
 shell-wording-system-theme-note-linux = «Sistema» sigue el modo claro u oscuro del escritorio.
 shell-wording-theme-note-windows = Sistema sigue el modo claro u oscuro de Windows.
 shell-wording-theme-note-macos = Sistema sigue el modo claro u oscuro de macOS.

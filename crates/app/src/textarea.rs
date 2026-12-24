@@ -788,6 +788,7 @@ impl TextArea {
     }
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        crate::fingers::keyboard(window);
         self.focus.focus(window, cx);
         if self.disabled {
             return;
@@ -807,6 +808,25 @@ impl TextArea {
         }
         self.history.seal();
         cx.notify();
+    }
+
+    /// The right button, or a finger held: the menu, over the word there if nothing was selected.
+    fn on_right_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if self.disabled {
+            return;
+        }
+        self.focus.focus(window, cx);
+        let (i, _) = self.offset_at(ev.position);
+        let (from, to) = (self.cur.caret.anchor.min(self.cur.caret.head), self.cur.caret.anchor.max(self.cur.caret.head));
+        if !(from..=to).contains(&i) || from == to {
+            let r = text::word_range(&self.value, i);
+            self.cur.caret = Caret { anchor: r.start, head: r.end };
+        }
+        self.history.seal();
+        cx.notify();
+        let can = crate::text_menu::Can { selected: self.cur.caret.anchor != self.cur.caret.head, write: true, all: !self.value.is_empty() };
+        crate::text_menu::open(ev.position, can, cx);
     }
 
     fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1109,6 +1129,7 @@ impl Render for TextArea {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.selecting = false))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.selecting = false))

@@ -197,7 +197,7 @@ pub struct CalendarScreen {
     scrolled: bool,
     focus: FocusHandle,
     first_load: bool,
-    /// The window is narrow: the month folds into the agenda.
+    /// The window is narrow: no side column, and a month with little in each day.
     narrow: bool,
     /// The day the agenda shows in a grid beside the list.
     agenda_sel: i64,
@@ -317,11 +317,6 @@ impl CalendarScreen {
         s
     }
 
-    /// The view actually drawn: a narrow window shows the month as the agenda.
-    fn eff_view(&self) -> View {
-        if self.narrow && self.view == View::Month { View::Agenda } else { self.view }
-    }
-
     /// Start the entrance of a new view or period (`dir`: -1 back, 1 forward, 0 another view).
     fn bump(&mut self, dir: i64) {
         self.epoch += 1;
@@ -364,7 +359,7 @@ impl CalendarScreen {
     // ---------------------------------------------------------------- loading
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
+        let (from, to) = range_of(self.view, self.anchor, self.week_start);
         if let Some(snap) = &self.snapshot {
             // Locked: the slots come from memory, at once.
             let clock = Clock::now();
@@ -556,7 +551,7 @@ impl CalendarScreen {
     // ---------------------------------------------------------------- navigation
 
     fn go(&mut self, dir: i64, cx: &mut Context<Self>) {
-        self.anchor = step_anchor(self.eff_view(), self.anchor, dir);
+        self.anchor = step_anchor(self.view, self.anchor, dir);
         self.agenda_sel = self.anchor;
         self.bump(dir.signum());
         self.close_detail(cx);
@@ -565,7 +560,7 @@ impl CalendarScreen {
 
     fn today_clicked(&mut self, cx: &mut Context<Self>) {
         let today = Clock::now().today();
-        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
+        let (from, to) = range_of(self.view, self.anchor, self.week_start);
         let dir = if today < from { -1 } else if today >= to { 1 } else { 0 };
         self.anchor = today;
         self.agenda_sel = today;
@@ -590,7 +585,7 @@ impl CalendarScreen {
     fn set_view_force(&mut self, v: View, cx: &mut Context<Self>) {
         // The agenda is "what comes next": it starts today when today was on screen.
         let today = Clock::now().today();
-        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
+        let (from, to) = range_of(self.view, self.anchor, self.week_start);
         if v == View::Agenda && (from..to).contains(&today) {
             self.anchor = today;
             self.agenda_sel = today;
@@ -603,10 +598,10 @@ impl CalendarScreen {
 
     /// Show `day` (the mini calendar): the period changes only if the day is outside it.
     fn jump_to(&mut self, day: i64, cx: &mut Context<Self>) {
-        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
+        let (from, to) = range_of(self.view, self.anchor, self.week_start);
         self.agenda_sel = day;
         // The agenda's period starts at its anchor: inside it, only the chosen day changes.
-        if self.eff_view() != View::Agenda || day < from || day >= to {
+        if self.view != View::Agenda || day < from || day >= to {
             self.anchor = day;
         }
         if day < from || day >= to {
@@ -619,7 +614,7 @@ impl CalendarScreen {
 
     /// One day earlier or later (↑ ↓): the period follows when the day leaves it.
     fn step_day(&mut self, delta: i64, cx: &mut Context<Self>) {
-        let v = self.eff_view();
+        let v = self.view;
         let cur = if v == View::Agenda { self.agenda_sel } else { self.anchor };
         let day = cur + delta;
         let (from, to) = range_of(v, self.anchor, self.week_start);
@@ -996,7 +991,7 @@ impl CalendarScreen {
 
     fn press(&mut self, item: CalItem, kind: DragKind, ev: &MouseDownEvent, cx: &mut Context<Self>) {
         let b = self.grid.get();
-        let grab_min = if self.eff_view() != View::Month && b.size.height > px(1.) {
+        let grab_min = if self.view != View::Month && b.size.height > px(1.) {
             let y = f32::from(ev.position.y - b.origin.y);
             (y / HOUR_PX * 60.) as i64 - if kind == DragKind::Resize { i64::from(item.end.min) } else { i64::from(item.start.min) }
         } else {
@@ -1032,7 +1027,7 @@ impl CalendarScreen {
         }
         let x = f32::from(p.x - b.origin.x).clamp(0., f32::from(b.size.width) - 1.);
         let y = f32::from(p.y - b.origin.y);
-        match self.eff_view() {
+        match self.view {
             View::Month => {
                 let (from, to) = range_of(View::Month, self.anchor, self.week_start);
                 let rows = ((to - from) / 7).max(1) as f32;
@@ -1201,14 +1196,14 @@ impl CalendarScreen {
         let col = self.item_color(t, it);
         let dragging = self.drag.as_ref().is_some_and(|d| d.moved && d.item.key == it.key);
         let item = it.clone();
-        let time = (!it.all_day).then(|| hm(it.start.min));
+        let time = (!it.all_day && !self.narrow).then(|| hm(it.start.min));
         let el = div()
             .id(SharedString::from(format!("cc-{}-{day}", it.key)))
             .flex()
             .items_center()
             .gap(t.space_1)
             .h(t.control_snug)
-            .px(t.space_1_5)
+            .px(if self.narrow { px(3.) } else { t.space_1_5 })
             .rounded(t.radius_xs)
             .overflow_hidden()
             .whitespace_nowrap()
@@ -1399,15 +1394,12 @@ impl CalendarScreen {
     }
 
     fn render_header(&self, t: &Tokens, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (main, small) = title(self.eff_view(), self.anchor, self.week_start);
-        // Narrow, the folded month says what it is in one short word.
-        let main = if self.narrow && self.eff_view() == View::Agenda { tr!("cal-view-agenda") } else { main };
+        let (main, small) = title(self.view, self.anchor, self.week_start);
+        // Narrow, the agenda says what it is in one short word.
+        let main = if self.narrow && self.view == View::Agenda { tr!("cal-view-agenda") } else { main };
         let phone = t.phone.is_some();
-        let mut views = vec![(View::Month, tr!("cal-view-month")), (View::Week, tr!("cal-view-week")), (View::Day, tr!("cal-view-day")), (View::Agenda, tr!("cal-view-agenda"))];
-        if phone {
-            views.remove(0); // there the month is the agenda
-        }
-        let shown = if phone { self.eff_view() } else { self.view };
+        let views = vec![(View::Month, tr!("cal-view-month")), (View::Week, tr!("cal-view-week")), (View::Day, tr!("cal-view-day")), (View::Agenda, tr!("cal-view-agenda"))];
+        let shown = if phone { self.view } else { self.view };
         let sel = views.iter().position(|(v, _)| *v == shown).unwrap_or(0);
         let kinds: Vec<View> = views.iter().map(|(v, _)| *v).collect();
         let seg = Segmented::new("cal-view", views.into_iter().map(|(_, l)| (l.into(), None)).collect::<Vec<_>>(), sel)
@@ -1453,7 +1445,7 @@ impl CalendarScreen {
                             .gap(t.space_2)
                             .child(div().font_family(t.serif.clone()).text_size(if compact { t.text_xl } else { t.text_h2 }).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(main))
                             // The year after a week's long title does not fit beside the controls in a smaller window.
-                            .when(!self.narrow && !(compact && self.side_open && self.eff_view() != View::Month), |d| {
+                            .when(!self.narrow && !(compact && self.side_open && self.view != View::Month), |d| {
                                 d.child(div().font_family(t.serif.clone()).text_size(t.text_md).text_color(t.text_faint).child(small))
                             }),
                     )
@@ -1696,7 +1688,7 @@ impl CalendarScreen {
                 .flex_1()
                 .flex()
                 .items_center()
-                .px(t.space_2)
+                .px(if self.narrow { px(3.) } else { t.space_2 })
                 .text_size(t.text_xs)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_faint)
@@ -1749,7 +1741,7 @@ impl CalendarScreen {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .p(t.space_1)
+                    .p(if self.narrow { px(1.) } else { t.space_1 })
                     .border_r_1()
                     .border_b_1()
                     .border_color(t.border_subtle)
@@ -1765,7 +1757,7 @@ impl CalendarScreen {
                     cell = cell.child(
                         div()
                             .id(("cal-more", day as usize))
-                            .px(t.space_1_5)
+                            .px(if self.narrow { px(3.) } else { t.space_1_5 })
                             .h(t.control_snug)
                             .flex()
                             .items_center()
@@ -1774,12 +1766,14 @@ impl CalendarScreen {
                             .text_color(t.text_muted)
                             .cursor_pointer()
                             .hover(|s| s.bg(t.surface_hover))
-                            .child(tr!("cal-view-more", n = more))
+                            .child(if self.narrow { format!("+{more}") } else { tr!("cal-view-more", n = more) })
                             .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx))),
                     );
                 }
                 let cell = cell.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                    if this.drag.is_none() {
+                    if this.narrow {
+                        this.open_day(day, cx); // a day of a phone's month has little room: it opens
+                    } else if this.drag.is_none() {
                         this.open_composer(day, None, ev.position() - point(px(40.), px(0.)), Mode::Event, cx);
                     }
                 }));
@@ -1795,7 +1789,7 @@ impl CalendarScreen {
         body = body.child(
             canvas(move |b, _, _| cellref.set(b), |_, _, _, _| {}).absolute().size_full(),
         );
-        div().flex_1().min_h_0().flex().flex_col().px(t.space_5).child(heads).child(div().flex_1().min_h_0().flex().flex_col().border_t_1().border_l_1().border_color(t.border_subtle).child(body)).into_any_element()
+        div().flex_1().min_h_0().flex().flex_col().px(if self.narrow { px(4.) } else { t.space_5 }).child(heads).child(div().flex_1().min_h_0().flex().flex_col().border_t_1().border_l_1().border_color(t.border_subtle).child(body)).into_any_element()
     }
 
     // ------------------------------------------------------------ week / day
@@ -2469,7 +2463,7 @@ impl CalendarScreen {
         }
         let items = self.visible_items();
         let wide = f32::from(window.viewport_size().width) >= SPLIT_W;
-        let v = self.eff_view();
+        let v = self.view;
         let body = match v {
             View::Month => self.render_month(&items, t, cx),
             View::Week | View::Day => {
@@ -2618,21 +2612,12 @@ impl Render for CalendarScreen {
         if matches!(self.view, View::Week | View::Day) && !self.scrolled && self.grid.get().size.height > px(1.) {
             self.scrolled = true;
         }
-        let narrow = f32::from(window.viewport_size().width) < NARROW;
-        if narrow != self.narrow {
-            // The month folds into the agenda (and back): another range to read.
-            let before = self.eff_view();
-            self.narrow = narrow;
-            if self.eff_view() != before {
-                self.bump(0);
-                self.reload(cx);
-            }
-        }
+        self.narrow = f32::from(window.viewport_size().width) < NARROW;
         if !self.focus.contains_focused(window, cx) && !self.composer_presence.is_open() && !self.connect_presence.is_open() && !self.edit.busy() && window.focused(cx).is_none() {
             // Nothing has the keyboard: the calendar takes it, so its shortcuts work from the first moment.
             window.focus(&self.focus, cx);
         }
-        let side = (self.side_open && !narrow).then(|| self.render_side(&t, cx));
+        let side = (self.side_open && !self.narrow).then(|| self.render_side(&t, cx));
         let compact = f32::from(window.viewport_size().width) < 1400.;
         let header = self.render_header(&t, compact, cx);
         let body = self.render_body(&t, window, cx);

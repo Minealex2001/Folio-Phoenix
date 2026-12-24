@@ -162,7 +162,7 @@ impl QuillHub {
                         div()
                             .flex()
                             .flex_none()
-                            .invisible()
+                            .map(folio_ui::touch::hidden)
                             .group_hover(group, |s| s.visible())
                             .child(IconButton::new(("quill-conv-ren", i), IconName::Pencil).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-rename")).on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();

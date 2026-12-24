@@ -1068,7 +1068,7 @@ impl RenderOnce for Menu {
             .id(key("menu"))
             // Its taller rows may not fit in a phone: then it scrolls.
             .when(t.phone.is_some(), |d| {
-                let covered = window.insets().effective();
+                let covered = crate::touch::covered(window);
                 d.max_h(window.viewport_size().height - covered.top - covered.bottom - t.space_4).overflow_y_scroll()
             });
         match self.animate {
@@ -1322,9 +1322,14 @@ impl RenderOnce for Dialog {
             .size_full()
             .occlude()
             .flex()
-            .items_center()
+            .map(|d| if t.phone.is_some() { d.items_end() } else { d.items_center() })
             .justify_center()
-            .bg(t.backdrop);
+            .bg(t.backdrop)
+            // In what the keyboard on the screen (and, on a phone, the system) leaves.
+            .map(|d| {
+                let covered = crate::touch::covered(window);
+                if t.phone.is_some() { d.pt(covered.top).pb(crate::touch::keyboard_height(window)) } else { d.pb(crate::touch::keyboard_height(window)) }
+            });
         if let (Some(h), false) = (self.on_backdrop, self.leaving) {
             backdrop = backdrop.on_click(move |e, w, cx| h(e, w, cx));
         }
@@ -1424,7 +1429,7 @@ impl RenderOnce for Dialog {
                             })),
                     ),
             )
-            .child(div().flex().flex_none().justify_end().gap(t.space_2).pt(t.space_2).children(self.actions));
+            .child(div().flex().flex_none().when(t.phone.is_some(), |d| d.flex_wrap()).justify_end().gap(t.space_2).pt(t.space_2).children(self.actions));
         let contents = match step.and_then(|s| s.0) {
             Some((n, forward)) => {
                 let edge = if forward { Edge::Right } else { Edge::Left };
@@ -1435,11 +1440,13 @@ impl RenderOnce for Dialog {
         let card = raised(&t)
             .id("dialog-card")
             .occlude()
-            .w(self.width.unwrap_or(t.dialog_width))
-            .max_w(relative(0.94))
             .max_h(relative(0.9))
-            .rounded(t.radius_lg)
             .p(t.space_5)
+            .map(|d| match t.phone {
+                // On the bottom edge (or the keyboard), where the thumb is.
+                Some(_) => d.w_full().rounded_t(px(22.)).pb(t.space_5 + crate::touch::home_bar(window)),
+                None => d.w(self.width.unwrap_or(t.dialog_width)).max_w(relative(0.94)).rounded(t.radius_lg),
+            })
             .flex()
             .flex_col()
             .when(stepped, |d| d.overflow_hidden())

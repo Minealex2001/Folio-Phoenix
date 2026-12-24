@@ -3018,6 +3018,8 @@ dependencies = [
  "ureq 3.6.0",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wayland-backend",
+ "wayland-client",
  "web-sys",
  "web-time",
  "windows 0.62.2",

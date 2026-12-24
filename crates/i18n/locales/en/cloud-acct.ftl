@@ -181,3 +181,4 @@ cloud-acct-pdf-step1-3 = “Can't sign in?”.
 cloud-acct-pdf-step3-1 = Folio opens the account and asks
 cloud-acct-pdf-step3-2 = you to choose a new password.
 cloud-acct-pdf-warn-1 = Anyone with this sheet and your email can open your account. Keep it the way you would keep
+cloud-acct-paste-code = Paste code

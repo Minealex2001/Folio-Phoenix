@@ -49,4 +49,13 @@ Sin los secretos no se sube nada; la página queda como artefacto de la ejecuci�
 - **Teléfono** (`phone.rs`): `tokens(cx).phone` es `Some(ancho)` por debajo de 600 px. Un ancho fijo de más de 340 px necesita ahí su
   límite. Lo que solo tiene sentido en una ventana ancha (atajos, dónde va la barra lateral) no se enseña. En escritorio se ve con
   `FOLIO_TEST_WINDOW=390x760` (debug).
+- **Primer uso y diálogos en el teléfono** (dueño, 2026-12-24): la tarjeta del primer uso y todos los `Dialog` son hojas pegadas abajo;
+  Quill se sienta en el borde de la suya. El código del correo tiene «Pegar código» y se queda con lo que haga falta de la frase copiada.
+- **Teclado del teléfono:** en la web no llega en `insets().ime`; se pregunta con `folio_ui::touch::keyboard_height` / `covered`. La línea que
+  se escribe se pone por encima (`PageView::keep_over_keyboard`).
+- **Un solo hilo:** `folio_sync::rt::spawn_blocking` cede el paso a la pantalla cada 8 ms, y al añadir una libreta la instantánea entra en
+  trozos (`JOIN_PART`). Lo que tarde y no espere en ningún sitio congela la web: partirlo.
+- **Dedo** (`folio_ui::touch`): mantener pulsado llega como botón derecho, y mantener y mover, como un arrastre; no hace falta nada más. Lo que
+  se arrastra sin esperar (un deslizador, un lienzo) lleva `touch::direct()`, y lo que solo sale al pasar el ratón, `touch::hidden` en vez
+  de `.invisible()`. Un menú sobre un texto no le quita el foco.
 - Comprobarlo: `cargo check --target wasm32-unknown-unknown -p folio-app`.

@@ -1,5 +1,5 @@
 // Folio's page: it downloads Folio, says how it goes and starts it. Everything else is Folio itself (crates/app).
-import init, { back, pasted, start, swiped } from './folio.js';
+import init, { back, pasted, pen, pinched, start } from './folio.js';
 
 const es = (navigator.language || '').toLowerCase().startsWith('es');
 const wait = document.getElementById('wait'), say = document.getElementById('say');
@@ -51,39 +51,61 @@ function clipboard() {
   }, true);
 }
 
-// A finger has no right button, and what opens with it would be out of reach: held still for a while, it is one.
-function held() {
-  let from, timer;
-  const over = () => clearTimeout(timer);
+// One finger is Folio's (crates/ui/src/touch.rs). Two are for the page to put together: it takes the first one away from
+// Folio and says how far they open and where they go. And a pen is only told apart from a mouse here.
+function two() {
+  const at = new Map();
+  let was;
+  const now = () => {
+    const [a, b] = [...at.values()];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, far: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+  };
+  // The system can take a finger away without a word (another app comes forward, the gesture that goes to the home screen).
+  // To Folio it would still be down, and it would take no other.
+  const forget = () => {
+    const [first] = at.keys();
+    if (first !== undefined && !was) document.querySelector('canvas')?.dispatchEvent(new PointerEvent('pointercancel', { pointerId: first, pointerType: 'touch', bubbles: true, cancelable: true }));
+    at.clear();
+    was = undefined;
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) forget(); });
+  addEventListener('blur', forget);
   addEventListener('pointerdown', (e) => {
-    if (!e.isTrusted) return;
-    over();
-    if (e.pointerType !== 'touch' || !e.isPrimary) return;
-    from = e;
-    timer = setTimeout(() => {
-      const say = (type, more) => e.target.dispatchEvent(new PointerEvent(type, { clientX: e.clientX, clientY: e.clientY, bubbles: true, cancelable: true, ...more }));
-      say('pointercancel', { pointerId: e.pointerId, pointerType: 'touch' });
-      const right = { pointerId: 1, pointerType: 'mouse', button: 2 };
-      say('pointerdown', { ...right, buttons: 2 });
-      say('pointerup', right);
-    }, 500);
+    if (e.pointerType === 'pen') pen();
+    if (e.pointerType !== 'touch' || !e.isTrusted) return;
+    if (e.isPrimary && at.size) forget();
+    at.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (at.size === 1) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (at.size > 2) return;
+    const [first] = at.keys();
+    e.target.dispatchEvent(new PointerEvent('pointercancel', { pointerId: first, pointerType: 'touch', clientX: e.clientX, clientY: e.clientY, bubbles: true, cancelable: true }));
+    was = now();
   }, true);
-  addEventListener('pointermove', (e) => { if (from && e.pointerId === from.pointerId && Math.hypot(e.clientX - from.clientX, e.clientY - from.clientY) > 10) over(); }, true);
-  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => { if (e.isTrusted) over(); }, true);
+  addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'touch' || !at.has(e.pointerId)) return;
+    at.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!was) return;
+    e.stopImmediatePropagation();
+    if (at.size !== 2) return;
+    const is = now();
+    pinched(is.x, is.y, is.far / was.far - 1, is.x - was.x, is.y - was.y);
+    was = is;
+  }, true);
+  for (const t of ['pointerup', 'pointercancel']) {
+    addEventListener(t, (e) => {
+      if (e.pointerType !== 'touch' || !e.isTrusted || !at.delete(e.pointerId) || !was) return;
+      // Until the last one leaves, none of them is a touch.
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      if (!at.size) was = undefined;
+    }, true);
+  }
 }
 
-// What a phone has and a computer does not: the finger that goes sideways (Folio knows what that means where it started) and
-// the system's own «back», which must not leave Folio while there is somewhere to go back to in it.
+// The system's own «back» on a phone must not leave Folio while there is somewhere to go back to in it.
 function phone() {
-  let from;
-  addEventListener('pointerdown', (e) => { from = e.pointerType === 'touch' && e.isPrimary && e.isTrusted ? e : undefined; }, true);
-  addEventListener('pointercancel', (e) => { if (e.isTrusted) from = undefined; }, true);
-  addEventListener('pointerup', (e) => {
-    if (!from || e.pointerId !== from.pointerId) return;
-    const { clientX: x, clientY: y, timeStamp } = from, dx = e.clientX - x, dy = e.clientY - y;
-    from = undefined;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy) && e.timeStamp - timeStamp < 600) setTimeout(() => swiped(x, y, dx));
-  }, true);
   if (innerWidth >= 600) return;
   const stay = () => history.pushState('folio', '');
   stay();
@@ -111,7 +133,7 @@ try {
   await init({ module_or_path: download() });
   clipboard();
   await start();
-  held();
+  two();
   phone();
   // The browser's own Tab leaves Folio, and what is typed next is lost. Folio is what has the keys, from the start.
   addEventListener('keydown', (e) => { if (e.key === 'Tab') e.preventDefault(); });

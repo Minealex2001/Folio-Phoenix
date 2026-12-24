@@ -8,7 +8,7 @@ use folio_ui::motion::{Edge, anim, replay_id, shake, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::tokens;
 use gpui::prelude::*;
-use gpui::{AnimationExt as _, AnyElement, App, Bounds, ClickEvent, Entity, FontWeight, Hsla, MouseButton, PathBuilder, Pixels, SharedString, Window, canvas, div, point, px, relative};
+use gpui::{AnimationExt as _, AnyElement, App, Bounds, ClickEvent, ElementInputHandler, Entity, Focusable as _, FontWeight, Hsla, MouseButton, PathBuilder, Pixels, SharedString, Window, canvas, div, point, px, relative};
 use zeroize::Zeroizing;
 
 use crate::field::TextField;
@@ -149,10 +149,11 @@ pub fn code_cells(field: &Entity<TextField>, bad: usize, off: bool, window: &mut
     let f = field.read(cx);
     let digits: Vec<char> = f.value().chars().collect();
     let (focused, wrong) = (f.has_focus(window), f.is_invalid());
-    let mut row = div().relative().flex().items_center().justify_center().gap(t.space_1_5).py(t.space_1).cursor_text().when(off, |d| d.opacity(0.6));
+    let gap = if t.phone.is_some() { t.space_1 } else { t.space_1_5 };
+    let mut row = div().relative().w_full().flex().items_center().justify_center().gap(gap).py(t.space_1).cursor_text().when(off, |d| d.opacity(0.6));
     for i in 0..CODE_DIGITS {
         if i == CODE_DIGITS / 2 {
-            row = row.child(div().w(t.space_2_5).h(px(2.)).rounded(t.radius_full).bg(t.border_strong));
+            row = row.child(div().flex_none().w(t.space_2_5).h(px(2.)).rounded(t.radius_full).bg(t.border_strong));
         }
         let here = focused && !wrong && i == digits.len();
         let border = if wrong {
@@ -163,7 +164,7 @@ pub fn code_cells(field: &Entity<TextField>, bad: usize, off: bool, window: &mut
             t.border
         };
         let border = folio_ui::motion::fade_color(("acct-code-border", i), &t, border, window, cx);
-        let cell = div().w(px(44.)).h(px(48.)).flex_none().flex().items_center().justify_center().rounded(t.radius_md).bg(t.surface).border_1().border_color(border);
+        let cell = div().flex_1().min_w_0().max_w(px(44.)).h(px(48.)).flex().items_center().justify_center().rounded(t.radius_md).bg(t.surface).border_1().border_color(border);
         row = row.child(match digits.get(i) {
             Some(c) => cell.child(slide_in(
                 div().font_family(t.mono.clone()).text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(t.text_strong).child(c.to_string()),
@@ -176,15 +177,38 @@ pub fn code_cells(field: &Entity<TextField>, bad: usize, off: bool, window: &mut
             None => cell.when(here && !off, |d| d.child(div().w(px(1.)).h(px(20.)).bg(t.accent))),
         });
     }
-    let to = field.clone();
+    let (to, held, keys, focus) = (field.clone(), field.clone(), field.clone(), field.read(cx).focus_handle(cx));
     let row = row
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            to.update(cx, |f, cx| f.focus(window, cx));
-            // The dialog behind it would take the keyboard.
-            window.prevent_default();
-            cx.stop_propagation();
+        .child(div().absolute().top_0().left_0().size(px(1.)).overflow_hidden().opacity(0.).child(field.clone()))
+        .child(
+            // Over the cells, and the place of the text for the system: without it a phone does not bring its keyboard
+            // back when they are touched. (Preventing the default would say that the touch was for something else.)
+            canvas(|_, _, _| (), move |b, _, window, cx| window.handle_input(&focus, ElementInputHandler::new(b, keys.clone()), cx)).absolute().size_full(),
+        )
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    crate::fingers::keyboard(window);
+                    to.update(cx, |f, cx| f.focus(window, cx));
+                    // The dialog behind it would take the keyboard.
+                    cx.stop_propagation();
+                })
+                .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
+                    held.update(cx, |f, cx| f.focus(window, cx));
+                    cx.stop_propagation();
+                    crate::text_menu::open(ev.position, crate::text_menu::Can { selected: false, write: !off, all: false }, cx);
+                }),
+        );
+    let hand = t.phone.is_some() || folio_ui::touch::active();
+    let row = div().w_full().flex().flex_col().items_center().gap(t.space_2).child(row).children((hand && !off).then(|| {
+        let to = field.clone();
+        Button::new("acct-code-paste", folio_i18n::tr!("cloud-acct-paste-code")).outline().sm().icon(IconName::ClipboardPaste).on_click(move |_, window, cx| {
+            to.update(cx, |f, cx| f.take_all(window, cx));
+            crate::text_menu::paste(window, cx);
         })
-        .child(div().absolute().top_0().left_0().size(px(1.)).overflow_hidden().opacity(0.).child(field.clone()));
+    }));
     if bad > 0 { shake(row, replay_id("acct-code-shake", bad), &t).into_any_element() } else { row.into_any_element() }
 }
 

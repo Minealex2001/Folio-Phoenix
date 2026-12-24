@@ -135,6 +135,8 @@ pub struct DragState {
     pub roots: Vec<usize>,
     /// Where it would land: insertion index in `doc.blocks`, depth of the root, line position (window coords).
     pub target: Option<DropTarget>,
+    /// How far into the block a finger has it (see `hold_block_at`).
+    pub held_at: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,6 +166,8 @@ pub enum TableOp {
 }
 
 pub struct PageExt {
+    /// What the keyboard of the screen covered in the last frame.
+    pub keyboard: Pixels,
     pub editing_cell: Option<(usize, usize)>,
     pub table_scroll: RefCell<HashMap<u64, ScrollHandle>>,
     pub menu: Option<BlockMenu>,
@@ -214,6 +218,7 @@ pub struct PageExt {
 impl PageExt {
     pub fn new() -> Self {
         Self {
+            keyboard: px(0.),
             editing_cell: None,
             table_scroll: RefCell::new(HashMap::new()),
             menu: None,
@@ -288,6 +293,26 @@ pub fn drop_depth(x: f32, col_left: f32, indent: f32, max_depth: u32) -> u32 {
 }
 
 impl PageView {
+    /// The keyboard of the screen came up: the line being written goes over it. (In the next frame, when the page
+    /// already has the height that is left.)
+    pub(crate) fn keep_over_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = folio_ui::touch::keyboard_height(window);
+        let before = std::mem::replace(&mut self.ext.keyboard, now);
+        if now <= before || self.editing.is_none() {
+            return;
+        }
+        cx.on_next_frame(window, |this, _, cx| {
+            let (Some(row), Some(editor)) = (this.editing_ix().and_then(|ix| this.row_for_block(ix)), this.editor.as_ref().map(|(e, _)| e.clone())) else { return };
+            this.sb.cause.set(this.sb.cause.get() | crate::page::CAUSE_OURS | crate::page::CAUSE_REVEAL);
+            this.list_state.scroll_to_reveal_item(row);
+            editor.update(cx, |e, cx| {
+                e.request_reveal();
+                cx.notify();
+            });
+            cx.notify();
+        });
+    }
+
     // -- tables ---------------------------------------------------------------
 
     /// Edit cell (`row`, `col`) of table block `uid`. `display_ix`: a click at that
@@ -1543,16 +1568,26 @@ impl PageView {
     pub(crate) fn begin_block_drag(&mut self, uid: u64, cx: &mut Context<Self>) {
         let Some(from) = self.doc.index_of(uid) else { return };
         let roots = self.group_for(uid);
-        self.ext.drag = Some(DragState { uid, from, roots, target: None });
+        self.ext.drag = Some(DragState { uid, from, roots, target: None, held_at: 0. });
         cx.notify();
+    }
+
+    /// A finger has the block by any place of it, not by its grip: how deep it goes counts from there.
+    pub(crate) fn hold_block_at(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let m = self.page_metrics(cx);
+        let vp = self.list_state.viewport_bounds();
+        let (left, _) = column_geometry(&m, f32::from(vp.left()), f32::from(vp.size.width));
+        if let Some(d) = &mut self.ext.drag {
+            d.held_at = f32::from(x) - left - self.doc.blocks[d.from].depth as f32 * m.indent_per_depth;
+        }
     }
 
     /// Find where the pointer would drop the dragged block.
     fn drag_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(d) = self.ext.drag.as_ref() else { return };
-        let (uid, from, roots) = (d.uid, d.from, d.roots.clone());
-        let Some(target) = self.drop_target_at(pos, cx) else { return };
-        self.ext.drag = Some(DragState { uid, from, roots, target: Some(target) });
+        let (uid, from, roots, held_at) = (d.uid, d.from, d.roots.clone(), d.held_at);
+        let Some(target) = self.drop_target_at(point(pos.x - px(held_at), pos.y), cx) else { return };
+        self.ext.drag = Some(DragState { uid, from, roots, target: Some(target), held_at });
         self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS | CAUSE_DRAG);
         cx.notify();
     }

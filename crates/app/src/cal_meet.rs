@@ -1072,7 +1072,7 @@ impl FolioApp {
     /// under the tab strip.
     pub(crate) fn cal_meet_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = tokens(cx).clone();
-        let mut col = div().w(px(380.)).flex().flex_col().gap(t.space_2);
+        let mut col = div().w(t.phone.map_or(px(380.), |w| w - t.space_4 * 2.)).flex().flex_col().gap(t.space_2);
         let mut any = false;
         if let Some(el) = self.call_overlay(&t, cx) {
             col = col.child(el);

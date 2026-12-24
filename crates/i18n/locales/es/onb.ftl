@@ -350,3 +350,5 @@ onb-mem-sub = Puedes ver, corregir y borrar todo lo que recuerde.
 onb-mem-learn = Aprender de
 onb-rules-sub = Leer no pregunta. Para cambiar algo, tú mandas.
 onb-rules-delete = Borrar para siempre pregunta siempre.
+onb-week-search-phone = Buscar algo con la lupa
+onb-motion-text-phone = Nubes, estrellas y el sol donde toca.

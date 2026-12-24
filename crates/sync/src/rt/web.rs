@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::future::Future;
 use std::time::Duration;
 
@@ -9,6 +10,24 @@ use web_time::Instant;
 extern "C" {
     #[wasm_bindgen(js_name = setTimeout)]
     fn set_timeout(f: &JsValue, ms: i32) -> JsValue;
+
+    type MessageChannel;
+    #[wasm_bindgen(constructor)]
+    fn new() -> MessageChannel;
+    #[wasm_bindgen(method, getter)]
+    fn port1(this: &MessageChannel) -> Port;
+    #[wasm_bindgen(method, getter)]
+    fn port2(this: &MessageChannel) -> Port;
+
+    #[wasm_bindgen(js_name = MessagePort)]
+    #[derive(Clone)]
+    type Port;
+    #[wasm_bindgen(method, setter)]
+    fn set_onmessage(this: &Port, f: &JsValue);
+    #[wasm_bindgen(method, js_name = postMessage)]
+    fn post_message(this: &Port, v: &JsValue);
+    #[wasm_bindgen(method)]
+    fn close(this: &Port);
 }
 
 pub fn spawn(f: impl Future<Output = ()> + 'static) {
@@ -29,8 +48,42 @@ impl std::fmt::Display for Stopped {
 
 impl std::error::Error for Stopped {}
 
+/// First the page draws and hears whoever uses it, if it has not for a while: a notebook that comes down is thousands of
+/// these in a row.
 pub async fn spawn_blocking<R>(f: impl FnOnce() -> R) -> Result<R, Stopped> {
+    breathe().await;
     Ok(f())
+}
+
+/// Longer than this without letting go shows.
+const BREATH: Duration = Duration::from_millis(8);
+
+thread_local! {
+    static BREATHED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+async fn breathe() {
+    if BREATHED.get().is_some_and(|b| b.elapsed() < BREATH) {
+        return;
+    }
+    turn().await;
+    BREATHED.set(Some(Instant::now()));
+}
+
+/// The browser's next turn. By a message: its timers take a second each when the page is not the one looked at.
+fn turn() -> impl Future<Output = ()> + Send {
+    let (tx, rx) = oneshot::channel::<()>();
+    let ways = MessageChannel::new();
+    let near = ways.port1();
+    near.set_onmessage(&Closure::once_into_js({
+        let near = near.clone();
+        move || {
+            near.close();
+            drop(tx);
+        }
+    }));
+    ways.port2().post_message(&JsValue::NULL);
+    async move { drop(rx.await) }
 }
 
 /// What JavaScript gives stays out of the future, which has to be `Send` like tokio's.

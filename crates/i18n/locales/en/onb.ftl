@@ -350,3 +350,5 @@ onb-mem-sub = You can see, correct and delete everything I remember.
 onb-mem-learn = Learn from
 onb-rules-sub = Reading doesn't ask. To change anything, you're in charge.
 onb-rules-delete = Deleting forever always asks.
+onb-week-search-phone = Search for something with the magnifying glass
+onb-motion-text-phone = Clouds, stars and the sun where it should be.

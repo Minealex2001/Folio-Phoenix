@@ -198,6 +198,8 @@ mod page;
 mod paths;
 mod perf;
 mod phone;
+mod text_menu;
+mod fingers;
 mod search;
 mod selection;
 mod shortcuts;
@@ -589,6 +591,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                     })
                     .detach();
                 window.on_window_should_close(cx, |_, cx| shell::should_close(cx));
+                fingers::watch(window, cx);
                 window.observe_window_visibility(|vis, _, cx| shell::visibility_changed(vis, cx)).detach();
                 let app = cx.new(|cx| {
                     // Something activated the hidden window (the floating meeting window's «Abrir en

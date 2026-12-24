@@ -542,9 +542,10 @@ impl CloudNotebooks {
         }
         let control: AnyElement = if let Some(d) = self.downs.get(&id) {
             let (done, total) = (d.done.load(Ordering::Relaxed), d.total.load(Ordering::Relaxed).max(1));
-            let bar = div().w(px(120.)).child(ProgressBar::new((done as f32 / total as f32).min(1.)).animated(key("bar")));
+            let bar = div().map(|d| if t.phone.is_some() { d.flex_1() } else { d.w(px(120.)) }).child(ProgressBar::new((done as f32 / total as f32).min(1.)).animated(key("bar")));
             fade_in(
                 div()
+                    .when(t.phone.is_some(), |d| d.flex_1())
                     .flex()
                     .items_center()
                     .gap(t.space_2)
@@ -575,10 +576,13 @@ impl CloudNotebooks {
             let n = nb.clone();
             IconButton::new(key("del"), IconName::Trash2).sm().tooltip(tr!("cloud-set-list-delete")).on_click(cx.listener(move |this, _, _, cx| this.go(Step::Delete(n.clone()), cx)))
         });
+        // On a phone what can be done goes under the name.
+        let phone = t.phone.is_some();
         let row = div()
             .flex()
             .items_center()
             .gap(t.space_3)
+            .when(phone, |d| d.flex_wrap().gap_y(t.space_2))
             .px(t.space_4)
             .py(t.space_3)
             .child(tile(if nb.owned { IconName::BookOpen } else { IconName::Users }, t))
@@ -599,7 +603,7 @@ impl CloudNotebooks {
                     )
                     .child(div().text_size(t.text_sm).text_color(t.text_muted).child(facts.join(" · "))),
             )
-            .child(div().flex().flex_none().items_center().gap(t.space_1).child(control).children(bin));
+            .child(div().flex().flex_none().when(phone, |d| d.w_full().justify_end()).items_center().gap(t.space_1).child(control).children(bin));
         fold_away(row, self.folding == Some(id), key("fold"), t)
     }
 

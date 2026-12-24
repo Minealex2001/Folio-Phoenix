@@ -3,17 +3,21 @@
 //! the tree and the page's panel are drawers, and the tools are in a bar at the bottom: tree, search, «+», tabs and
 //! Quill. While a text is edited the bar has the editor's buttons instead. Only the frame changes: every screen in it
 //! is the same one. Today it is the web on a phone that gets here (a desktop window cannot be this narrow).
+//!
+//! What fingers do besides touching (`folio_ui::touch`) is here too, also for a computer with a touch screen.
 
 use std::time::Duration;
 
 use folio_ui::motion::{Edge, Presence, present, tween};
 use folio_ui::prelude::*;
 use folio_ui::tap;
+use folio_ui::touch::Gesture;
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, Edges, FontWeight, MouseButton, Pixels, SharedString, Window, div, point, px, relative};
+use gpui::{AnyElement, ClickEvent, Context, Edges, FontWeight, MouseButton, Pixels, Point, SharedString, Window, div, point, px, relative};
 
 use crate::app::{Dest, FolioApp, MenuKind};
 use crate::page::{BlockChoice, Format};
+use crate::prefs::{PhonePull, PhoneTool};
 use crate::screens::MainView;
 use crate::writer::SaveState;
 
@@ -24,8 +28,9 @@ const TOP: f32 = 52.;
 const SECTIONS: f32 = 54.;
 pub(crate) const TOOLS: f32 = 56.;
 /// How far from the side a finger can start to pull a drawer.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 const SIDE: f32 = 36.;
+/// How far to pull the screen down.
+const PULL: f32 = 90.;
 
 /// What only a phone has open.
 pub(crate) struct Phone {
@@ -34,11 +39,14 @@ pub(crate) struct Phone {
     plus: Presence,
     /// What was shown in the last frame: going somewhere else puts everything away.
     at: Option<(usize, Option<String>)>,
+    /// The finger that is pulling the screen down: where it started and how far it is (`None`: it started where
+    /// that only scrolls).
+    pull: Option<(Point<Pixels>, Option<f32>)>,
 }
 
 impl Phone {
     pub(crate) fn new() -> Self {
-        Self { tree: Presence::new(false), tabs: Presence::new(false), plus: Presence::new(false), at: None }
+        Self { tree: Presence::new(false), tabs: Presence::new(false), plus: Presence::new(false), at: None, pull: None }
     }
 }
 
@@ -79,7 +87,12 @@ fn tool(id: &'static str, icon: IconName, tip: &'static str, on: bool, t: &Token
 impl FolioApp {
     /// What the system covers: the notch, the bar at the bottom, the keyboard.
     pub(crate) fn phone_insets(window: &Window) -> Edges<Pixels> {
-        window.insets().effective()
+        folio_ui::touch::covered(window)
+    }
+
+    /// Home, with nothing open over it.
+    pub(crate) fn phone_at_home(&self) -> bool {
+        self.screens.main == MainView::Home && ![&self.phone.tree, &self.phone.tabs, &self.phone.plus].iter().any(|p| p.is_open())
     }
 
     pub(crate) fn phone_put_away(&mut self, cx: &mut Context<Self>) {
@@ -141,24 +154,118 @@ impl FolioApp {
         true
     }
 
+    /// What a finger did that a mouse does not.
+    pub(crate) fn touched(&mut self, g: Gesture, window: &mut Window, cx: &mut Context<Self>) {
+        self.sec.touch();
+        match g {
+            Gesture::Lifted => {
+                #[cfg(target_arch = "wasm32")]
+                crate::web::vibrate();
+            }
+            Gesture::Swipe { at, dx } => {
+                let (x, y) = (f32::from(at.x), f32::from(at.y));
+                let w = f32::from(window.viewport_size().width);
+                let edge = tokens(cx).phone.is_some() && (x < SIDE || x > w - SIDE);
+                let used = (!edge && self.over_page(window, cx) && self.page.update(cx, |p, cx| p.swiped(at, window, cx))) || self.phone_swipe(x, y, dx, window, cx);
+                if used {
+                    folio_ui::touch::still(window, cx);
+                }
+            }
+            Gesture::Pull { at, dy } => {
+                if tokens(cx).phone.is_none() {
+                    return;
+                }
+                if self.phone.pull.is_none_or(|(from, _)| from != at) {
+                    let top = self.pulls_from(at, window, cx) && crate::prefs::phone(cx).1 != PhonePull::Nothing;
+                    self.phone.pull = Some((at, top.then_some(0.)));
+                }
+                if let Some((_, Some(d))) = &mut self.phone.pull {
+                    let was = std::mem::replace(d, dy.max(0.));
+                    if was != *d {
+                        cx.notify();
+                    }
+                }
+            }
+            Gesture::Pulled { at, dy } => {
+                let Some((from, Some(_))) = self.phone.pull.take() else { return };
+                cx.notify();
+                if from == at && dy >= PULL {
+                    folio_ui::touch::still(window, cx);
+                    match crate::prefs::phone(cx).1 {
+                        PhonePull::Search => self.open_search(window, cx),
+                        PhonePull::Page => self.new_page(None, Dest::NewTab, cx),
+                        PhonePull::Task => self.quick_task_action(window, cx),
+                        PhonePull::Nothing => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// The page is what is on the screen, with nothing over it.
+    fn over_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let drawer = tokens(cx).phone.is_some() && (self.phone.tree.is_open() || self.phone.tabs.is_open() || self.phone.plus.is_open() || self.panel.is_open());
+        self.page_chrome() && !drawer && !self.menu.is_open() && self.search.is_none() && !self.phone_covered(window, cx)
+    }
+
+    /// A finger that goes down from here does not scroll anything: it is over the bars, or what it is on is at its top.
+    fn pulls_from(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.menu.is_open() || self.search.is_some() || self.phone.tree.is_open() || self.phone.tabs.is_open() || self.phone.plus.is_open() || self.panel.is_open() || self.phone_covered(window, cx) {
+            return false;
+        }
+        let bars = TOP + if section(self.screens.main).is_some() { SECTIONS } else { 0. } + f32::from(Self::phone_insets(window).top);
+        f32::from(at.y) < bars
+            || match self.screens.main {
+                MainView::Home => self.screens.home.read(cx).at_top(),
+                _ => self.page_chrome() && self.page.read(cx).scroll_state().is_some_and(|(ix, off)| ix == 0 && off < 1.),
+            }
+    }
+
+    /// What pulling will do, coming down with the finger.
+    fn render_phone_pull(&self, top: Pixels, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let d = self.phone.pull.and_then(|(_, d)| d).filter(|d| *d > 8.)?;
+        let icon = match crate::prefs::phone(cx).1 {
+            PhonePull::Search => IconName::Search,
+            PhonePull::Page => IconName::FileText,
+            PhonePull::Task => IconName::CircleCheck,
+            PhonePull::Nothing => return None,
+        };
+        let (v, ready) = ((d / PULL).min(1.), d >= PULL);
+        let disc = div()
+            .size(px(44.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_1()
+            .border_color(if ready { t.accent } else { t.border })
+            .bg(if ready { t.accent } else { t.surface_raised })
+            .shadow(t.shadow_raised())
+            .opacity(v)
+            .child(Icon::new(icon).size(px(20.)).color(if ready { t.on_accent } else { t.text_muted }));
+        Some(div().absolute().left_0().right_0().top(top + px(56. * v - 40.)).flex().justify_center().child(disc).into_any_element())
+    }
+
     /// A finger went sideways across the screen: a drawer, the next section or the next tab.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub(crate) fn phone_swipe(&mut self, x: f32, y: f32, dx: f32, window: &mut Window, cx: &mut Context<Self>) {
+    /// `false`: it does nothing there.
+    pub(crate) fn phone_swipe(&mut self, x: f32, y: f32, dx: f32, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let size = window.viewport_size();
         if tokens(cx).phone.is_none() || self.menu.is_open() || self.search.is_some() || self.phone.tabs.is_open() || self.phone.plus.is_open() || self.phone_covered(window, cx) {
-            return;
+            return false;
         }
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         let covered = Self::phone_insets(window);
         let right = dx > 0.;
         if self.phone.tree.is_open() {
-            if !right {
-                self.phone_tree(false, cx);
-            }
-        } else if self.panel.is_open() && self.side_panel_shown() {
             if right {
-                self.set_panel(false, cx);
+                return false;
             }
+            self.phone_tree(false, cx);
+        } else if self.panel.is_open() && self.side_panel_shown() {
+            if !right {
+                return false;
+            }
+            self.set_panel(false, cx);
         } else if x < SIDE && right {
             self.phone_tree(true, cx);
         } else if x > w - SIDE && !right && self.page_chrome() {
@@ -168,15 +275,19 @@ impl FolioApp {
         } else if let Some(at) = section(self.screens.main) {
             // The calendar and a board go sideways themselves: there, only over the sections.
             let over = y < TOP + SECTIONS + f32::from(covered.top);
-            if over || matches!(self.screens.main, MainView::Home | MainView::Meetings) {
-                match (at, right) {
-                    (0, true) => self.phone_tree(true, cx),
-                    (_, true) => self.show_main(SECTION[at - 1], cx),
-                    (_, false) if at + 1 < SECTION.len() => self.show_main(SECTION[at + 1], cx),
-                    _ => {}
-                }
+            if !over && !matches!(self.screens.main, MainView::Home | MainView::Meetings) {
+                return false;
             }
+            match (at, right) {
+                (0, true) => self.phone_tree(true, cx),
+                (_, true) => self.show_main(SECTION[at - 1], cx),
+                (_, false) if at + 1 < SECTION.len() => self.show_main(SECTION[at + 1], cx),
+                _ => return false,
+            }
+        } else {
+            return false;
         }
+        true
     }
 
     /// The window on a phone: the bars around `content`, and over them what is open.
@@ -189,12 +300,15 @@ impl FolioApp {
             self.phone.at = at;
         }
         let covered = Self::phone_insets(window);
-        let typing = f32::from(window.insets().ime.bottom) > 0.;
+        let typing = f32::from(folio_ui::touch::keyboard_height(window)) > 0.;
         let editing = self.page_chrome() && self.page.read(cx).editing_block().is_some();
         let sections = section(self.screens.main).map(|at| self.render_phone_sections(at, t, window, cx));
         // Something not saved is never out of sight.
         let failed = matches!(self.save_state, SaveState::Error(_));
-        let tools = if editing {
+        let selecting = self.page_chrome() && self.page.read(cx).selecting();
+        let tools = if selecting {
+            Some(self.render_phone_selection(t, cx))
+        } else if editing {
             Some(self.render_phone_editor(t, cx))
         } else if typing {
             None // the keyboard is for a field of the screen
@@ -242,6 +356,7 @@ impl FolioApp {
                 .child(div().flex_1().min_h_0().child(panel));
             root = root.child(div().absolute().top_0().bottom_0().right_0().child(column));
         }
+        root = root.children(self.render_phone_pull(covered.top + px(TOP), t, cx));
         if let Some(plus) = self.render_phone_plus(covered.bottom, t, cx) {
             root = root.child(plus);
         }
@@ -341,47 +456,80 @@ impl FolioApp {
         row.child(tween(mark, "phone-section-mark", t, at as f32, t.motion_slow, 0.1, |d, v: f32| d.left(relative(v * 0.25)))).into_any_element()
     }
 
-    /// Tree, search, «+», tabs and Quill.
+    /// The bar at the bottom, with what the user chose for it in Ajustes.
     fn render_phone_tools(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.phone.plus.is_open();
-        let tabs = self.tabs.len();
-        let plus = tap("phone-plus")
-            .w(px(52.))
-            .h(px(40.))
-            .rounded(t.radius_lg)
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(t.accent)
-            .text_color(t.on_accent)
-            .tooltip(Tooltip::text(folio_i18n::tr_static!("shell-phone-new")))
-            .child(Icon::new(if open { IconName::X } else { IconName::Plus }).size(px(22.)).color(t.on_accent))
-            .on_click(cx.listener(|this, _, _, cx| {
-                let hold = tokens(cx).motion_slow;
-                this.phone.plus.toggle(hold, cx)
-            }));
-        let count = div().absolute().inset_0().flex().items_center().justify_center().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).child(if tabs > 99 { "99".to_string() } else { tabs.to_string() });
-        let quill = self.quill_available(cx);
+        let mut bar = div().flex_none().w_full().h(px(TOOLS)).flex().items_center().px(t.space_2).bg(t.bg_chrome).border_t_1().border_color(t.border_subtle);
+        for what in crate::prefs::phone(cx).0 {
+            let button = |id, icon, on| tool(id, icon, what.label(), on, t).flex_1();
+            bar = match what {
+                PhoneTool::Tree => bar.child(button("phone-tree-open", IconName::PanelLeft, false).on_click(cx.listener(|this, _, _, cx| this.phone_tree(true, cx)))),
+                PhoneTool::Search => bar.child(button("phone-search", IconName::Search, false).on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)))),
+                PhoneTool::Task => bar.child(button("phone-task", IconName::CircleCheck, false).on_click(cx.listener(|this, _, window, cx| this.quick_task_action(window, cx)))),
+                PhoneTool::Home => bar.child(button("phone-home", IconName::House, self.screens.main == MainView::Home).on_click(cx.listener(|this, _, _, cx| this.show_main(MainView::Home, cx)))),
+                PhoneTool::Quill if !self.quill_available(cx) => bar,
+                PhoneTool::Quill => bar.child(button("phone-quill", IconName::Quill, self.screens.main == MainView::Quill).on_click(cx.listener(|this, _, _, cx| this.quill_toggle(cx)))),
+                PhoneTool::Tabs => {
+                    let tabs = self.tabs.len();
+                    let count = div().absolute().inset_0().flex().items_center().justify_center().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).child(if tabs > 99 { "99".to_string() } else { tabs.to_string() });
+                    bar.child(button("phone-tabs-open", IconName::Square, false).child(count).on_click(cx.listener(|this, _, _, cx| {
+                        let hold = tokens(cx).motion_slow;
+                        this.phone.tabs.set(true, hold, cx)
+                    })))
+                }
+                PhoneTool::New => {
+                    let open = self.phone.plus.is_open();
+                    let plus = tap("phone-plus")
+                        .w(px(52.))
+                        .h(px(40.))
+                        .rounded(t.radius_lg)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(t.accent)
+                        .text_color(t.on_accent)
+                        .tooltip(Tooltip::text(what.label()))
+                        .child(Icon::new(if open { IconName::X } else { IconName::Plus }).size(px(22.)).color(t.on_accent))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let hold = tokens(cx).motion_slow;
+                            this.phone.plus.toggle(hold, cx)
+                        }))
+                        // Held: a page, without asking what.
+                        .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.phone.plus.set(false, Duration::ZERO, cx);
+                            this.new_page(None, Dest::NewTab, cx)
+                        }));
+                    bar.child(div().flex_1().flex().justify_center().child(plus))
+                }
+            };
+        }
+        bar.into_any_element()
+    }
+
+    /// While whole blocks are selected: what can be done with them.
+    fn render_phone_selection(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let page = self.page.clone();
+        let mut row = div().id("phone-selection-row").flex_1().min_w_0().h_full().flex().items_center().overflow_x_scroll();
+        for (id, icon, tip, run) in crate::page_float::BLOCK_TOOLS {
+            let page = page.clone();
+            row = row.child(tool(id, icon, tip(), false, t).flex_none().w(px(44.)).on_click(move |ev, window, cx| page.update(cx, |p, cx| run(p, ev, window, cx))));
+        }
+        let n = self.page.read(cx).sel_block_count();
         div()
             .flex_none()
             .w_full()
             .h(px(TOOLS))
             .flex()
             .items_center()
-            .px(t.space_2)
+            .gap(t.space_2)
+            .pl(t.space_4)
+            .pr(t.space_2)
             .bg(t.bg_chrome)
             .border_t_1()
             .border_color(t.border_subtle)
-            .child(tool("phone-tree-open", IconName::PanelLeft, folio_i18n::tr_static!("shell-phone-tree"), false, t).flex_1().on_click(cx.listener(|this, _, _, cx| this.phone_tree(true, cx))))
-            .child(tool("phone-search", IconName::Search, folio_i18n::tr_static!("shell-phone-search"), false, t).flex_1().on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx))))
-            .child(div().flex_1().flex().justify_center().child(plus))
-            .child(tool("phone-tabs-open", IconName::Square, folio_i18n::tr_static!("shell-phone-tabs"), false, t).flex_1().child(count).on_click(cx.listener(|this, _, _, cx| {
-                let hold = tokens(cx).motion_slow;
-                this.phone.tabs.set(true, hold, cx)
-            })))
-            .when(quill, |d| {
-                d.child(tool("phone-quill", IconName::Quill, "Quill", self.screens.main == MainView::Quill, t).flex_1().on_click(cx.listener(|this, _, _, cx| this.quill_toggle(cx))))
-            })
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.accent_text).child(n.to_string()))
+            .child(row)
+            .child(tool("phone-selection-end", IconName::X, folio_i18n::tr_static!("common-close"), false, t).flex_none().w(px(44.)).on_click(cx.listener(|this, _, _, cx| this.page.update(cx, |p, cx| p.clear_selection(cx)))))
             .into_any_element()
     }
 

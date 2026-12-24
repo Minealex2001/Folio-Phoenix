@@ -25,18 +25,20 @@ impl Onboarding {
     // -- welcome -----------------------------------------------------------------------------------
 
     pub(super) fn welcome_body(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let phone = self.phone.is_some();
+        if self.phone.is_some() {
+            return self.welcome_phone(t, cx);
+        }
         let feature = |icon: IconName, name: &'static str, text: &'static str| {
             parts::plate(t)
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .map(|d| if phone { d.items_center().text_center().px(t.space_1) } else { d.px(t.space_4) })
+                .px(t.space_4)
                 .py(t.space_3)
                 .child(Icon::new(icon).size(t.icon_lg).color(t.accent_text))
                 .child(div().pt(t.space_2).text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(name))
-                .children((!phone).then(|| div().text_size(t.text_sm).line_height(relative(t.line_normal)).text_color(t.text_secondary).child(text)))
+                .child(div().text_size(t.text_sm).line_height(relative(t.line_normal)).text_color(t.text_secondary).child(text))
         };
         let ep = self.entry;
         let rise = |el: gpui::Div, id: &'static str, i: usize| stagger(el.w_full(), replay_id(id, ep), t, i, STAGGER, RISE);
@@ -65,7 +67,6 @@ impl Onboarding {
         let buttons = div()
             .flex()
             .justify_center()
-            .when(phone, |d| d.flex_col().items_center())
             .gap(t.space_2)
             .child(Button::new("onb-w-new", folio_i18n::tr_static!("onb-welcome-start")).primary().size(ControlSize::Xl).trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.start(false, cx))))
             .children(account)
@@ -81,7 +82,7 @@ impl Onboarding {
                 div()
                     .text_center()
                     .font_family(t.title_family())
-                    .text_size(px(if phone { 40. } else if self.short { 46. } else { 54. }))
+                    .text_size(px(if self.short { 46. } else { 54. }))
                     .line_height(relative(1.1))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_strong)
@@ -101,6 +102,39 @@ impl Onboarding {
             .into_any_element()
     }
 
+    /// The welcome on a phone: what it is and where to go, at the thumb.
+    fn welcome_phone(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let ep = self.entry;
+        let rise = |el: gpui::Div, id: &'static str, i: usize| stagger(el.w_full(), replay_id(id, ep), t, i, STAGGER, RISE);
+        let web = cfg!(target_arch = "wasm32");
+        let cloud = self.cloud.read(cx);
+        let signed = !matches!(cloud.session(), crate::cloud::Session::None);
+        let foot: SharedString = match cloud.email().filter(|_| signed) {
+            Some(e) => folio_i18n::tr!("onb-welcome-foot-in", email = e.as_str()).into(),
+            None if web => folio_i18n::tr_static!("onb-welcome-foot-web").into(),
+            None => folio_i18n::tr_static!("onb-welcome-foot").into(),
+        };
+        let account = if signed { folio_i18n::tr_static!("cloud-acct-see-notebooks") } else { folio_i18n::tr_static!("onb-welcome-account") };
+        let buttons = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_2)
+            .child(Button::new("onb-w-new", folio_i18n::tr_static!("onb-welcome-start")).primary().size(ControlSize::Xl).wide().trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.start(false, cx))))
+            .child(Button::new("onb-w-account", account).outline().size(ControlSize::Xl).wide().on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::CloudNotebooks))))
+            .child(Button::new("onb-w-imp", folio_i18n::tr_static!("onb-welcome-import")).ghost().size(ControlSize::Xl).wide().on_click(cx.listener(|this, _, _, cx| this.start(true, cx))));
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .text_center()
+            .child(rise(parts::title(t, folio_i18n::tr_static!("onb-welcome-title")).text_size(px(34.)).line_height(relative(1.1)), "onb-w-0", 0))
+            .child(rise(div().pt(t.space_2).text_size(t.text_body).line_height(relative(t.line_normal)).text_color(t.text_secondary).child(folio_i18n::tr_static!("onb-welcome-sub")), "onb-w-1", 1))
+            .child(rise(div().pt(t.space_6).child(buttons), "onb-w-3", 2))
+            .child(rise(div().pt(t.space_2).text_size(t.text_meta).text_color(t.text_muted).child(foot), "onb-w-4", 3))
+            .children(self.error_line(t))
+            .into_any_element()
+    }
+
     // -- the language, on the first screen -----------------------------------------------------------
 
     /// «Sistema (…) | Español | English» in the corner of the welcome screen. Choosing one applies it at once
@@ -115,7 +149,12 @@ impl Onboarding {
             None => 0,
             Some(l) => 1 + folio_i18n::Lang::ALL.iter().position(|x| *x == l).unwrap_or(0),
         };
-        let seg = Segmented::new("onb-language", options, chosen).on_select(parts::select(cx, |this, i: usize, cx| {
+        // (a phone has no room for the system's: it is the one that comes chosen)
+        let all = usize::from(self.phone.is_none());
+        let chosen = if all == 1 { chosen } else { folio_i18n::Lang::ALL.iter().position(|x| *x == folio_i18n::lang()).unwrap_or(0) };
+        let options = options.split_off(1 - all);
+        let seg = Segmented::new("onb-language", options, chosen).on_select(parts::select(cx, move |this, i: usize, cx| {
+            let i = i + 1 - all;
             let code = i.checked_sub(1).and_then(|n| folio_i18n::Lang::ALL.get(n)).map(|l| l.code());
             this.choose_language(code, cx);
         }));
@@ -125,6 +164,7 @@ impl Onboarding {
     // -- «Hola, soy Quill» -------------------------------------------------------------------------
 
     pub(super) fn hello_body(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let phone = self.phone.is_some();
         let told = skills().iter().find(|s| Some(s.0) == self.skill).map(|s| s.3).unwrap_or(folio_i18n::tr_static!("onb-skill-tap"));
         let cards = skills().map(|(skill, icon, name, _)| {
             let on = self.skill == Some(skill);
@@ -168,19 +208,28 @@ impl Onboarding {
             .w_full()
             .flex()
             .flex_col()
-            .child(parts::title(t, folio_i18n::tr_static!("onb-hello-title")).text_size(px(if self.phone.is_some() { 34. } else if self.short { 40. } else { 48. })))
-            .child(div().pt(t.space_2).max_w(px(460.)).text_size(t.text_xl).line_height(relative(1.5)).text_color(t.text).child(folio_i18n::tr_static!("onb-hello-sub")))
-            .child(div().pt(t.space_5).flex().gap(t.space_2).children(cards))
+            .child(parts::title(t, folio_i18n::tr_static!("onb-hello-title")).text_size(px(if phone { 30. } else if self.short { 40. } else { 48. })))
+            .child(div().pt(t.space_2).max_w(px(460.)).text_size(if phone { t.text_body } else { t.text_xl }).line_height(relative(1.5)).text_color(t.text).child(folio_i18n::tr_static!("onb-hello-sub")))
+            .child(div().pt(t.space_5).flex().gap(if phone { t.space_1_5 } else { t.space_2 }).children(cards))
             .child(parts::plate(t).mt(t.space_2_5).min_h(px(66.)).px(t.space_4).py(t.space_3).flex().items_center().child(text))
-            .child(
+            .child(if phone {
+                div()
+                    .pt(t.space_5)
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1)
+                    .child(IconButton::new("onb-h-back", IconName::ArrowLeft).size(ControlSize::Xl).tooltip(folio_i18n::tr_static!("common-back")).on_click(cx.listener(|this, _, _, cx| this.back(cx))))
+                    .child(Button::new("onb-h-next", folio_i18n::tr_static!("onb-hello-next")).primary().size(ControlSize::Xl).wide().trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.next(cx))))
+            } else {
+
                 div()
                     .pt(t.space_5)
                     .flex()
                     .items_center()
                     .gap(t.space_2_5)
                     .child(Button::new("onb-h-next", folio_i18n::tr_static!("onb-hello-next")).primary().size(ControlSize::Xl).trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.next(cx))))
-                    .child(Button::new("onb-h-back", folio_i18n::tr_static!("common-back")).ghost().size(ControlSize::Lg).icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.back(cx)))),
-            )
+                    .child(Button::new("onb-h-back", folio_i18n::tr_static!("common-back")).ghost().size(ControlSize::Lg).icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.back(cx))))
+            })
             .into_any_element()
     }
 

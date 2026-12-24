@@ -703,7 +703,7 @@ impl CalendarScreen {
                 .justify_center()
                 .rounded(t.radius_sm)
                 .cursor_pointer()
-                .when(!menu_open, |d| d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)))
+                .when(!menu_open, |d| d.opacity(folio_ui::touch::faint()).group_hover(group.clone(), |s| s.opacity(1.)))
                 .hover(|s| s.bg(t.surface_hover))
                 .child(Icon::new(IconName::Ellipsis).size(t.icon_sm).color(t.text_muted))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {

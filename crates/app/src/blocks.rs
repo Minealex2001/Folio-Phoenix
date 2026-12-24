@@ -583,7 +583,7 @@ fn table_strip(uid: u64, group: SharedString, theme: &Theme, page: &WeakEntity<P
         .flex()
         .items_center()
         .gap(px(4.))
-        .invisible()
+        .map(folio_ui::touch::hidden)
         .group_hover(group, |s| s.visible())
         .child(button("tbl-add-row", folio_i18n::tr_static!("editor-blocks-row"), Box::new(move |p, w, cx| p.table_op(uid, crate::page_ext::TableOp::InsertRow(rows), w, cx))))
         .child(button("tbl-add-col", folio_i18n::tr_static!("editor-blocks-column"), Box::new(move |p, w, cx| p.table_op(uid, crate::page_ext::TableOp::InsertCol(cols), w, cx))))
@@ -751,14 +751,15 @@ fn image_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .invisible()
+                .map(folio_ui::touch::hidden)
                 .group_hover(group.clone(), |s| s.visible())
                 .on_mouse_down(MouseButton::Left, move |ev, _, cx| {
                     cx.stop_propagation();
                     let x = ev.position.x;
                     page.update(cx, |p, cx| p.begin_image_resize(uid, x, cx)).ok();
                 })
-                .child(Icon::new(IconName::Maximize2).size(theme.icon_size * 0.6).color(theme.text_muted));
+                .child(Icon::new(IconName::Maximize2).size(theme.icon_size * 0.6).color(theme.text_muted))
+                .child(folio_ui::touch::direct());
             let picture = div()
                 .id(("img", uid as usize))
                 .group(group)

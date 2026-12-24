@@ -1374,6 +1374,10 @@ impl Render for FolioApp {
         crate::phone::follow(window, cx);
         let t = tokens(cx).clone();
         let phone = t.phone.is_some();
+        #[cfg(target_arch = "wasm32")]
+        if self.sec.onboarding.is_none() {
+            crate::web::bars(t.bg_chrome, t.bg_chrome);
+        }
         // Below this width the side panel folds away by itself.
         let narrow = window.viewport_size().width < t.sidebar_width + t.side_panel_width + t.content_max_width * 0.7;
         self.follow_window_width(narrow, cx);
@@ -1480,7 +1484,9 @@ impl Render for FolioApp {
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 this.sec.touch();
                 // Escape cancels a drag in the page tree.
-                if ev.keystroke.key == "escape" && this.tree_ui.dragging() {
+                if ev.keystroke.key == "escape" && this.text_menu.update(cx, |m, cx| m.escape(cx)) {
+                    cx.stop_propagation();
+                } else if ev.keystroke.key == "escape" && this.tree_ui.dragging() {
                     this.tree_drag_end(false, cx);
                     window.focus(&this.sidebar_focus, cx);
                     cx.stop_propagation();
@@ -1583,10 +1589,15 @@ impl Render for FolioApp {
         root = root.child(self.quill.overlays.clone());
         // Questions of the local MCP server (quill/mcp_glue.rs): a client, a page to read, a change.
         root = root.child(self.quill.mcp_dialogs.clone());
+        root = root.child(self.text_menu.clone());
         #[cfg(debug_assertions)]
         let root = root.children(crate::onb_scene::preview::overlay(window, cx));
         // Painted last: marks the end of the frame's CPU work.
         // (and tells Quill's mascots that a frame was drawn: one no longer painted stops its clock)
+        let me = cx.entity().downgrade();
+        let root = root.child(folio_ui::touch::layer(move |g, window, cx| {
+            me.update(cx, |this, cx| this.touched(g, window, cx)).ok();
+        }));
         let root = root.child(
             canvas(|_, _, _| (), move |_, _, window, cx| {
                 perf.borrow_mut().end_frame();

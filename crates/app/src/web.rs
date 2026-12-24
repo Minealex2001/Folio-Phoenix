@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use folio_store::fs;
 use futures::channel::oneshot::{Receiver, channel};
-use gpui::{App, ClipboardEntry, ClipboardItem, ClipboardString, Image, ImageFormat, PathPromptOptions};
+use gpui::{App, ClipboardEntry, ClipboardItem, ClipboardString, Image, ImageFormat, PathPromptOptions, point, px};
 use wasm_bindgen::prelude::*;
 use web_time::Duration;
 
@@ -68,6 +68,9 @@ extern "C" {
     #[wasm_bindgen(catch)]
     async fn choose(folder: bool, many: bool) -> Result<JsValue, JsValue>;
     fn give(name: &str, bytes: &[u8]);
+    /// So that the finger feels that it has lifted something (an iPhone does not let a page do it).
+    pub fn vibrate();
+    fn frame(top: &str, bottom: &str);
 }
 
 /// Where the chosen files are copied and the ones to download are written.
@@ -151,6 +154,25 @@ pub fn pasted(text: Option<String>, kind: Option<String>, image: Option<Vec<u8>>
     PASTED.set(Some(ClipboardItem { entries }));
 }
 
+/// The browser said what is in the clipboard when it was asked.
+pub fn fetched(item: ClipboardItem) {
+    PASTED.set(Some(item));
+}
+
+/// The colours at the top and at the bottom of what is on the screen.
+pub fn bars(top: gpui::Hsla, bottom: gpui::Hsla) {
+    let hex = |c: gpui::Hsla| format!("#{:06x}", u32::from(c.to_rgb()) >> 8);
+    frame(&hex(top), &hex(bottom));
+}
+
+/// The browser (or who uses it) said no: what was copied in Folio is still there, and if there is none, say so.
+pub fn unread() {
+    PASTED.set(None);
+    if COPIED.with_borrow(Option::is_none) {
+        tell(|app, _, cx| app.toast_info(folio_i18n::tr_static!("shell-phone-no-paste"), cx));
+    }
+}
+
 pub fn clipboard(_: &App) -> Option<ClipboardItem> {
     let text = |i: &ClipboardItem| i.text().map(|t| t.replace("\r\n", "\n"));
     let pasted = PASTED.with_borrow(Clone::clone);
@@ -184,10 +206,16 @@ fn tell<R>(f: impl FnOnce(&mut crate::app::FolioApp, &mut gpui::Window, &mut gpu
     window.update(&mut cx, f).ok()
 }
 
-/// A finger that started at `x`, `y` went `dx` sideways.
+/// Two fingers around `x`, `y`: `by` farther apart (0.1 is a tenth), and moved `dx`, `dy`.
 #[wasm_bindgen]
-pub fn swiped(x: f32, y: f32, dx: f32) {
-    tell(|app, window, cx| app.phone_swipe(x, y, dx, window, cx));
+pub fn pinched(x: f32, y: f32, by: f32, dx: f32, dy: f32) {
+    tell(|_, window, cx| window.defer(cx, move |window, cx| folio_ui::touch::pinch(point(px(x), px(y)), by, point(px(dx), px(dy)), window, cx)));
+}
+
+/// There is a pen.
+#[wasm_bindgen]
+pub fn pen() {
+    folio_ui::touch::saw_pen();
 }
 
 /// The browser's «back». `false`: there is nowhere to go back to in Folio.

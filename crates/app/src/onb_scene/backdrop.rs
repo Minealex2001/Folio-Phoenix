@@ -82,6 +82,11 @@ impl Backdrop {
         cx.notify();
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn colors(&self, t: &folio_ui::Tokens) -> folio_ui::hero::LandscapeColors {
+        folio_ui::hero::LandscapeColors::new(t, Look { scene: self.scene, tint: self.tint, hour: self.hour })
+    }
+
     /// The corners of the box it fills (the small one, which grows into the window).
     pub fn set_radius(&mut self, radius: Pixels, cx: &mut Context<Self>) {
         if radius != self.radius {

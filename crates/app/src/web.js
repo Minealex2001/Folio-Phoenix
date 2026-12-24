@@ -20,3 +20,16 @@ export function give(name, bytes) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+
+export function vibrate() {
+  navigator.vibrate?.(12);
+}
+
+// The system's bars, over and under Folio: they are its colour.
+let bars;
+export function frame(top, bottom) {
+  if (bars === top + bottom) return;
+  bars = top + bottom;
+  document.querySelector('meta[name=theme-color]').content = top;
+  document.documentElement.style.background = document.body.style.background = bottom;
+}

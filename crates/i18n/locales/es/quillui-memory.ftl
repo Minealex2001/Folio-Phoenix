@@ -104,3 +104,5 @@ quillui-memory-src-off-cloud = apagado: saldría a { $provider }
 quillui-memory-warn = Para aprender de { $what }, Quill enviará su texto a { $provider }. Sale del equipo y lo trata ese proveedor. Con un modelo en este equipo no sale nada.
 quillui-memory-warn-send = Enviar a { $provider }
 quillui-memory-deleted = Recuerdo borrado. Quill ya no lo usa.
+quillui-memory-tab-list = Recuerdos
+quillui-memory-tab-options = Opciones

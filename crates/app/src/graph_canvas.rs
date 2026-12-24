@@ -661,7 +661,7 @@ impl GraphCanvas {
     /// The button went up (or was lost): a press without a drag is a click.
     fn finish_press(&mut self, cx: &mut Context<Self>) {
         if let Some(d) = self.drag.take() {
-            if !d.moved {
+            if !d.moved && !folio_ui::touch::cancelled() {
                 self.pulse[d.node] = 1.;
                 if d.clicks >= 2 {
                     cx.emit(CanvasEvent::DoubleClick(d.node));
@@ -673,6 +673,7 @@ impl GraphCanvas {
         }
         if let Some(p) = self.pan.take()
             && !p.moved
+            && !folio_ui::touch::cancelled()
         {
             cx.emit(CanvasEvent::Background);
         }
@@ -1108,6 +1109,16 @@ impl Render for GraphCanvas {
                     }
                 });
                 let (m, hb) = (me.clone(), hitbox.clone());
+                window.on_mouse_event(move |ev: &gpui::PinchEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Bubble && hb.is_hovered(window) {
+                        m.update(cx, |this, cx| {
+                            let at = this.rel(origin, ev.position);
+                            this.zoom_at(1. + ev.delta, at, cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                });
+                let (m, hb) = (me.clone(), hitbox.clone());
                 window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
                     if phase == gpui::DispatchPhase::Bubble && hb.is_hovered(window) {
                         m.update(cx, |this, cx| this.wheel(ev, origin, cx));
@@ -1125,5 +1136,6 @@ impl Render for GraphCanvas {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key_down(ev, cx)))
             .child(surface)
+            .child(folio_ui::touch::direct())
     }
 }
