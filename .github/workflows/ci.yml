@@ -420,7 +420,13 @@ jobs:
           m="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$m/sdkmanager" --licenses > /dev/null || true
           "$m/sdkmanager" "ndk;28.2.13676358" "platforms;android-37.2" emulator platform-tools "system-images;android-35;google_apis;x86_64" > /dev/null
+          # Both tools have to look in the same place: with XDG_CONFIG_HOME set, each has its own idea of it.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           echo no | "$m/avdmanager" create avd -n folio -k "system-images;android-35;google_apis;x86_64" -d pixel_7
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x folio
+          "$ANDROID_HOME/emulator/emulator" -accel-check
       - name: Folio for a phone and for the emulator
         working-directory: android
         env:
