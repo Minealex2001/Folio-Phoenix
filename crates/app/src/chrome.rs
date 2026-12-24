@@ -743,7 +743,13 @@ impl FolioApp {
                 StatusItem::new(folio_i18n::tr!("shell-chrome-save-error", error = e.to_string())).icon(IconName::CircleAlert).color(t.danger)
             }
         };
-        let mut bar = StatusBar::new().left(save);
+        // One word for both: «Guardado» if it is only on this computer, what the cloud says if it is there too. That
+        // it could not be saved is said in any case.
+        let fine = self.writer.is_some() && !matches!(self.save_state, SaveState::Error(_));
+        let mut bar = StatusBar::new();
+        if !(fine && self.open_is_synced(cx)) {
+            bar = bar.left(save);
+        }
         if let Some(item) = self.cloud_status_item(t, cx) {
             bar = bar.left(item);
         }

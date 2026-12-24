@@ -1380,7 +1380,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   Maqueta (2026-12-24, aprobada): `crates/ui/mockup/equipos/`. Diseño: `docs/FOLIO_CLOUD_EQUIPOS.md`.
 - Repasadas en escritorio (2026-12-24) «Compartir» y «Tu código», con tema oscuro y vista de teléfono. En el teléfono, las páginas de Folio Cloud, Quill y
   Reuniones en Ajustes van arriba, una al lado de otra.
-- Suscripciones y cuentas de calendario ante los demás miembros: apagado de serie; lo decide quien administra la libreta (**dueño**, 2026-12-24).
+- Suscripciones y cuentas de calendario ante los demás miembros: apagado de serie; quien administra la libreta lo permite y cada persona elige
+  cuáles enseña, en un calendario conjunto (**dueño**, 2026-12-24).
 
 **C8, publicar**
 - Copia pública y enlace privado; lista de lo publicado en Ajustes.

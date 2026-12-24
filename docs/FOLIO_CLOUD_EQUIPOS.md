@@ -6,8 +6,8 @@ Maqueta aprobada por el dueño el 2026-12-24: `crates/ui/mockup/equipos/`. Dise�
 
 - Las libretas son del equipo. Espacio común, que suma cada persona que edita. Quitar a alguien lo saca de todas a la vez. Actividad básica.
 - El equipo tiene página propia en Ajustes › Folio Cloud, y nombre e **icono**.
-- Los calendarios de cuentas y las suscripciones no se enseñan a los demás miembros de una libreta compartida; está apagado de serie y lo
-  decide **quien administra la libreta**.
+- Calendarios de cuentas y suscripciones en una libreta compartida: apagado de serie. **Quien administra la libreta lo permite**, y entonces hay un
+  calendario conjunto en el que cada persona elige cuáles de los suyos enseña (2026-12-24).
 
 ## Qué es un equipo
 

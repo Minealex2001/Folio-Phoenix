@@ -15,7 +15,7 @@ use folio_ui::prelude::*;
 use folio_ui::primitives::{Button, Divider};
 use folio_ui::{Tokens, tap, tokens};
 use gpui::prelude::*;
-use gpui::{AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas, div, px};
+use gpui::{AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas, div, px};
 
 use super::conflicts::CloudConflict;
 use super::notebooks_dialog::Load;
@@ -178,13 +178,20 @@ impl StatusUi {
 }
 
 impl FolioApp {
-    /// What the status bar says of Folio Cloud, next to «Guardado».
+    /// The open notebook is in Folio Cloud too: the status bar says how that goes instead of «Guardado».
+    pub(crate) fn open_is_synced(&self, cx: &App) -> bool {
+        open_state(self.cloud.read(cx)).is_some()
+    }
+
+    /// What the status bar says of Folio Cloud, in place of «Guardado».
     pub(crate) fn cloud_status_item(&self, t: &Tokens, cx: &Context<Self>) -> Option<AnyElement> {
         let Some(s) = open_state(self.cloud.read(cx)) else {
             // In a browser, what is not in an account goes away with the browser's data: it is always said.
             let alone = cfg!(target_arch = "wasm32") && self.db.is_some();
             return alone.then(|| StatusItem::new(tr!("cloud-set-st-browser")).icon(IconName::TriangleAlert).color(t.warning).on_click(cx.listener(|this, _, _, cx| this.open_cloud_settings(cx))).into_any_element());
         };
+        // What is not written here yet is not in the cloud either.
+        let s = if s == OpenState::UpToDate && self.save_state != crate::writer::SaveState::Saved { OpenState::Working(0) } else { s };
         let cell = self.cloud_ui.notebooks.status.at.clone();
         let mut item = StatusItem::new(s.short()).icon(s.icon()).spin(matches!(s, OpenState::Working(_))).on_click(cx.listener(|this, _, _, cx| this.toggle_cloud_status(cx)));
         if let Some(c) = s.color(t) {

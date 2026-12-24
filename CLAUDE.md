@@ -134,6 +134,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Lo que decide si algo cabe mira `Tokens::plain_width`, no el ancho de la ventana. La barra lateral y el panel derecho se
   ensanchan por el borde (`side_resize.rs`): su ancho es `t.sidebar` / `t.side_panel`; `sidebar_width` es solo una medida.
   Menú y panel derecho con nombres, opcionales; de serie solo en la web. Un título que se corta lleva el entero en un `Tooltip`.
+- **Menos ventanas emergentes** (dueño, 2026-12-24: «como que bloquea el uso de la aplicación»): lo nuevo va en una pestaña, en el panel derecho o en su propia
+  fila; maqueta `crates/ui/mockup/sin-ventanas/`, pendiente de aprobar.
+- **Estado abajo, una sola palabra** (dueño, 2026-12-24): «Sincronizado» si la libreta está en la nube, «Guardado» si solo está en el equipo; nunca las dos.
 - La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
   en curso (tira de pestañas), presencia y compartir, cuenta, sincronización y avisos (barra de estado),
