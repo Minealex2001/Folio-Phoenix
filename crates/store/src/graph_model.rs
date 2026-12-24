@@ -1,7 +1,6 @@
 //! The data behind the graph screens: pages as nodes, links and folder membership as edges,
 //! sections (top-level folders) for the colours, neighbourhoods for the local graph. Pure.
 
-use folio_i18n::tr;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::Graph;

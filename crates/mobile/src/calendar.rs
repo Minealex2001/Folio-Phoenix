@@ -111,6 +111,7 @@ pub struct RepeatChoice {
 }
 
 /// The local offset in milliseconds at that instant, summer time included.
+#[cfg(unix)]
 pub(crate) fn offset_at(utc_ms: i64) -> i64 {
     let t = utc_ms.div_euclid(1000) as libc::time_t;
     // SAFETY: an all-zero `tm` is valid; localtime_r only writes the `tm` it is given.
@@ -119,6 +120,12 @@ pub(crate) fn offset_at(utc_ms: i64) -> i64 {
         return 0;
     }
     tm.tm_gmtoff as i64 * 1000
+}
+
+/// No phone runs Windows: there it is only built, with the rest of the workspace.
+#[cfg(not(unix))]
+pub(crate) fn offset_at(_: i64) -> i64 {
+    0
 }
 
 fn uuid() -> String {

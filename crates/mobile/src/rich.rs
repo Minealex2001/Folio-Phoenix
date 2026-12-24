@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::Result;
 use crate::notebook::Notebook;
-use crate::page::{self, BlockRow};
+use crate::page;
 
 pub fn block_of(s: &Store, page: &str, block: &str) -> Res<Block> {
     s.load_blocks(page)?.into_iter().find(|b| b.id == block).context("the block is gone")

@@ -437,6 +437,7 @@ private fun RowScope.Chosen(
 ) {
     IconBtn("x", tr("mobile-done"), onClick = onDone)
     if (one?.words != null) IconBtn("type", tr("mobile-canvas-write"), onClick = onWrite)
+    IconBtn("palette", tr("mobile-canvas-colors"), onClick = onMore)
     IconBtn("copy", tr("mobile-duplicate"), onClick = onCopy)
     if (one != null) IconBtn("spline", tr("mobile-canvas-join"), onClick = onJoin)
     onLine?.let { IconBtn("spline", tr("views-canvas-edge-arrow"), onClick = it) }
@@ -448,7 +449,6 @@ private fun RowScope.Chosen(
     IconBtn("arrow-up", tr("mobile-canvas-front")) { onLayer(true) }
     IconBtn("arrow-down", tr("mobile-canvas-back")) { onLayer(false) }
     Line0()
-    IconBtn("palette", tr("mobile-canvas-colors"), onClick = onMore)
     val auto = tr("mobile-canvas-auto")
     Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.RadioButton) { onColor(null) }.semantics { contentDescription = auto }, Alignment.Center) { Glyph("circle", null, size = 21.dp, tint = colors.muted) }
     for ((i, c) in (theme() + FILLS).withIndex()) Swatch(c, tr("mobile-canvas-color") + " ${i + 1}", false) { onColor(c) }

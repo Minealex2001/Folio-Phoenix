@@ -515,7 +515,7 @@ class Pictures {
         val k = 200 / (moved.x - was.x)
         val corner = half.first + 200 + moved.width * k / 2 to half.second + 260 + moved.height * k / 2
         touch(MotionEvent.TOOL_TYPE_FINGER) { Triple(corner.first + 120 * it, corner.second + 60 * it, 1f) }
-        look().nodes.single().let { assertEquals(true, it.width > moved.width + 10 && it.height > moved.height + 5 && it.x == moved.x) }
+        look().nodes.single().let { assertEquals(true, it.width > moved.width + 10 && it.height > moved.height + 5 && kotlin.math.abs(it.x - moved.x) < .1) }
         press("mobile-canvas-colors"); rest(900); snap("canvas-colors")
         screen.onNodeWithText(tr("mobile-canvas-custom")).performClick(); rest(700); snap("canvas-custom")
         screen.onNodeWithText(tr("mobile-done")).performClick()

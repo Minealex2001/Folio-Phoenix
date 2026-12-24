@@ -503,3 +503,46 @@ fn a_calendar() {
     let now = nb.calendars().unwrap();
     assert_eq!(now.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Trabajo", "Colegio"]);
 }
+
+/// Whatever the phone does, it ends up saying that all of it went up.
+#[test]
+fn it_says_when_everything_is_up() {
+    let data = tempfile::tempdir().unwrap();
+    let srv = Server::start(data.path(), "127.0.0.1:0");
+    let base = srv.1.clone();
+    let mail = "ana@example.com".to_string();
+    let one = Phone::new("Uno");
+    one.folio.find_server(base.clone()).unwrap();
+    one.folio.send_code(base.clone(), mail.clone()).unwrap();
+    one.folio.check_code(base.clone(), mail.clone(), code(&base, &mail)).unwrap();
+    let key = one.folio.new_recovery_key();
+    one.folio.create_account(id(), key).unwrap();
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    // After each thing the phone does, it says so again.
+    let done = |what: &str| wait(what, || one.folio.state().look == SyncLook::Done);
+    let today = || "2026-12-24".to_string();
+    let other = nb.create_page(None, "Otra".into()).unwrap();
+    done("a page");
+    let first = nb.page(other.clone()).unwrap().rows[0].id.clone();
+    nb.write_text(other.clone(), first, String::new(), "manzanas".into()).unwrap();
+    done("some text");
+    nb.catch_task("Llamar hoy a las 23:58".into(), today(), None).unwrap();
+    done("a task");
+    let t = nb.tasks(false, today()).unwrap().remove(0);
+    nb.set_done(t.page.clone(), t.block, true).unwrap();
+    done("a task ticked");
+    let calendar = nb.calendars().unwrap()[0].id.clone();
+    let day = "2027-01-07".to_string();
+    nb.add_event(folio_mobile::EventDraft {
+        calendar, title: "Dentista".into(), place: String::new(), notes: String::new(), day: day.clone(), minute: 600, last_day: day, end_minute: 660, all_day: false, rule: None, alarms: vec![],
+    }).unwrap();
+    done("an event");
+    nb.set_favorite(other.clone(), true).unwrap();
+    done("a favourite");
+    nb.links(other.clone()).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    done("the links");
+    nb.trash_page(t.page).unwrap();
+    nb.trash_page(other).unwrap();
+    done("the trash");
+}

@@ -169,6 +169,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     private var looking: Job? = null
 
+    /** How many times the core said how the sync goes. */
+    private var heard = 0
+
     init {
         phone.watched = true
         viewModelScope.launch {
@@ -180,7 +183,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
                         look()
                     }
                     Said.Files -> files++
-                    is Said.Sync -> sync = it.now
+                    is Said.Sync -> { heard++; sync = it.now }
                     is Said.Ticked -> change { if (it.real) setStatus(it.page, it.block, "done") else setDone(it.page, it.block, true) }
                     Said.SignedOut -> {
                         email = null
@@ -573,6 +576,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         looking?.cancel()
         looking = viewModelScope.launch {
             val today = LocalDate.now().toString()
+            val before = heard
             val r = withContext(calls) { runCatching { Lists(n.tree(), n.favorites(), n.recent(12u), n.tasks(false, today), n.tasks(true, today), phone.folio.state()) } }
             val met = withContext(calls) { runCatching { n.meetings() to n.meetingsLost() } }.getOrNull()
             if (met != null && notebook === n) { meetings = met.first; lost = met.second }
@@ -585,7 +589,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
                 recent = it.recent
                 open = it.open
                 done = it.done
-                sync = it.sync
+                // What was said while this was read is newer, and is not said twice.
+                if (heard == before) sync = it.sync
             }
             askNotices = withContext(calls) { runCatching { phone.reminders.plan(n); phone.today.write(n) }; phone.reminders.unasked }
         }
