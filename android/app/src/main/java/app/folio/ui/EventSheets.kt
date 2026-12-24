@@ -149,6 +149,7 @@ fun EditSheet(phone: Phone, e: Editing, onClose: () -> Unit) {
         val was = e.was
         onClose()
         phone.likes.calendar(d.calendar)
+        phone.kept = d
         phone.change { if (was == null) addEvent(d) else changeEvent(was.at(), d, r) }
         LocalDate.parse(d.day).let { if (it != phone.day) phone.see(it) }
     }

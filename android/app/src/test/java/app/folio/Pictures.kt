@@ -6,6 +6,7 @@ import app.folio.ui.FolioTheme
 import java.time.Duration
 import org.robolectric.shadows.ShadowSystemClock
 import androidx.activity.compose.setContent
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performTextClearance
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -1084,7 +1085,18 @@ class Pictures {
         snap("22-new")
         texts(tr("mobile-event-keep")).onFirst().performClick()
         rest(1500)
-        assertEquals(1, on(day).count { it == "Dentista" })
+        // (at eleven at night it is tomorrow's)
+        assertEquals(1, (on(day) + on(day.plusDays(1))).count { it == "Dentista" })
+        assertEquals(true, phone.events.first { it.title == "Dentista" }.let { LocalDate.parse(it.day).atTime(it.minute.toInt() / 60, 0) }.isAfter(java.time.LocalDateTime.now()))
+        ui { phone.see(day) }
+        rest(1200)
+        // One late at night does not stay under the edge.
+        val late = EventDraft(phone.calendars.first().id, "Tren nocturno", "", "", "$day", 1380u, "$day", 1430u, false, null, emptyList())
+        ui { phone.kept = late; phone.change { addEvent(late) } }
+        rest(1200)
+        texts("Tren nocturno").onFirst().assertIsDisplayed()
+        ui { phone.kept = late.copy(minute = 600u) }
+        rest(800)
         texts("Revisión del trimestre").onFirst().performTouchInput { click(androidx.compose.ui.geometry.Offset(60f, 25f)) }
         snap("23-event")
         texts(tr("mobile-edit")).onFirst().performClick()

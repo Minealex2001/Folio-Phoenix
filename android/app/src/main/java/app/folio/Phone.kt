@@ -125,6 +125,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** Grows when it is another notebook or a day far from the one before. */
     var calendarRead by mutableIntStateOf(0)
         private set
+    /** The event just written: its day shows it, whatever the hour. */
+    var kept: EventDraft? by mutableStateOf(null)
     private var around: LocalDate? = null
     var sync: SyncNow by mutableStateOf(SyncNow(SyncLook.LOCAL, ""))
         private set

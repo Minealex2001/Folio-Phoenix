@@ -144,9 +144,11 @@ fun Calendar(phone: Phone) {
         val into = own.firstOrNull { it.id == phone.likes.calendar && it.shown } ?: own.firstOrNull { it.shown } ?: own.firstOrNull()
         // Without one, one is made first.
         if (into == null) { list = true; return }
-        val to = from + 60
-        val day = phone.day
-        editing = Editing(EventDraft(into.id, "", "", "", "$day", from.toUInt(), if (to > DAY) "${day.plusDays(1)}" else "$day", (if (to > DAY) to - DAY else to).toUInt(), allDay, null, emptyList()))
+        // (after eleven at night the next hour is tomorrow's)
+        val day = phone.day.plusDays((from / DAY).toLong())
+        val start = from % DAY
+        val to = start + 60
+        editing = Editing(EventDraft(into.id, "", "", "", "$day", start.toUInt(), if (to > DAY) "${day.plusDays(1)}" else "$day", (if (to > DAY) to - DAY else to).toUInt(), allDay, null, emptyList()))
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -160,7 +162,7 @@ fun Calendar(phone: Phone) {
             Spacer(Modifier.weight(1f))
             AnimatedVisibility(phone.day != LocalDate.now()) { Chip(tr("mobile-today")) { phone.see(LocalDate.now()) } }
             IconBtn("sliders-horizontal", tr("mobile-calendars")) { list = true }
-            if (writes) IconBtn("plus", tr("mobile-event-new")) { make(if (phone.day == LocalDate.now()) ((LocalTime.now().hour + 1) % 24) * 60 else 10 * 60) }
+            if (writes) IconBtn("plus", tr("mobile-event-new")) { make(if (phone.day == LocalDate.now()) (LocalTime.now().hour + 1) * 60 else 10 * 60) }
         }
         val first = remember { Locale.getDefault().let { if (it.country.isEmpty()) DayOfWeek.MONDAY else WeekFields.of(it).firstDayOfWeek } }
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
@@ -289,6 +291,17 @@ private fun Day(phone: Phone, onNew: (Int) -> Unit, onEvent: (CalEvent) -> Unit,
         val m = listOfNotNull(slots.minOfOrNull { it.from }, if (today) now.hour * 60 + now.minute else null).minOrNull() ?: (8 * 60)
         val y = ((m - 40).coerceAtLeast(0) / 60f * hour).roundToInt()
         if (still) scroll.scrollTo(y) else scroll.animateScrollTo(y, tween(320))
+    }
+    // What was just written is seen: at night it would fall under the edge.
+    LaunchedEffect(day, phone.kept) {
+        val k = phone.kept?.takeIf { it.day == day } ?: return@LaunchedEffect
+        if (!k.allDay) {
+            val a = (k.minute.toInt() / 60f * hour).roundToInt()
+            val b = a + (hour / 2).roundToInt()
+            val y = (a - (40 / 60f * hour).roundToInt()).coerceIn(0, scroll.maxValue)
+            if (a < scroll.value || b > scroll.value + scroll.viewportSize) { if (still) scroll.scrollTo(y) else scroll.animateScrollTo(y, tween(320)) }
+        }
+        phone.kept = null
     }
     Column(modifier) {
         if (long.isNotEmpty() || loose.isNotEmpty()) Column(Modifier.heightIn(max = 168.dp).verticalScroll(rememberScrollState()).padding(12.dp, 8.dp), Arrangement.spacedBy(5.dp)) {
