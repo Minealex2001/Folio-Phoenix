@@ -47,6 +47,15 @@
 //! | `POST /notebooks/{id}/prove/finish` | [`MemberProof`] | – |
 //! | `GET /notebooks/{id}/roster` | – | [`RosterBundle`] |
 //! | `PUT /notebooks/{id}/roster` | [`PutRoster`] | – |
+//! | `GET /notebooks/{id}/people` | – | [`People`] |
+//! | `POST /notebooks/{id}/invites` | [`PutInvite`] | – |
+//! | `PUT /notebooks/{id}/invites/{invite}/secret` | [`PutInviteSecret`] | – |
+//! | `DELETE /notebooks/{id}/invites/{invite}` | – | – |
+//! | `POST /notebooks/{id}/leave` | – | – |
+//! | `GET /invites` | – | [`Invites`] |
+//! | `GET /invites/{id}` | – | [`InviteGot`] |
+//! | `POST /invites/{id}/accept` | [`AcceptInvite`] | – |
+//! | `POST /invites/{id}/decline` | – | – |
 //! | `GET /notebooks/{id}/keys` | – | [`MemberKeys`] |
 //! | `PUT /notebooks/{id}/slots` | [`PutSlots`] | – |
 //! | `POST /auth/passkey/login/start` | – | [`PasskeyOptions`] |
@@ -317,6 +326,101 @@ pub struct RekeyNotebook {
     pub roster: Vec<u8>,
     pub envelopes: Vec<EnvelopePut>,
     pub slots: Vec<Slot>,
+}
+
+/// `POST /notebooks/{id}/invites`, by the owner ([`crate::invite`]). The server keeps it, writes to `email` and never
+/// sees the secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutInvite {
+    /// A signed [`crate::invite::Invite`].
+    #[serde(with = "serde_bytes")]
+    pub invite: Vec<u8>,
+    #[serde(with = "serde_bytes")]
+    pub card: Vec<u8>,
+    /// The secret, for the owner's other devices.
+    #[serde(with = "serde_bytes")]
+    pub kept: Vec<u8>,
+    /// Who it is for; without one it is for whoever has the link.
+    pub email: Option<String>,
+    /// The secret sealed to the account of `email`, if it has one.
+    #[serde(default, with = "serde_bytes")]
+    pub sealed: Option<Vec<u8>>,
+}
+
+/// `PUT /notebooks/{id}/invites/{invite}/secret`: the address invited has an account now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutInviteSecret {
+    pub account: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
+}
+
+/// An invitation as its owner sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteSent {
+    pub id: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub invite: Vec<u8>,
+    #[serde(with = "serde_bytes")]
+    pub kept: Vec<u8>,
+    pub email: Option<String>,
+    /// The account of `email`, when it still needs the secret sealed to it.
+    pub unsealed: Option<AccountCard>,
+    /// A signed [`crate::invite::Acceptance`], and the address of the account it is of.
+    #[serde(default, with = "serde_bytes")]
+    pub accepted: Option<Vec<u8>>,
+    pub accepted_by: Option<String>,
+}
+
+/// An invitation as the person invited sees it (`GET /invites`, `GET /invites/{id}`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteGot {
+    pub id: Uuid,
+    pub notebook: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub invite: Vec<u8>,
+    #[serde(with = "serde_bytes")]
+    pub card: Vec<u8>,
+    /// Not there yet for an account made after the invitation, and never by link.
+    #[serde(default, with = "serde_bytes")]
+    pub sealed: Option<Vec<u8>>,
+    pub owner: AccountCard,
+    pub own_password: bool,
+    pub members: u32,
+    pub bytes: u64,
+    /// This account said yes and the owner's Folio has not answered yet.
+    pub waiting: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invites {
+    pub invites: Vec<InviteGot>,
+}
+
+/// `POST /invites/{id}/accept`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptInvite {
+    /// A signed [`crate::invite::Acceptance`].
+    #[serde(with = "serde_bytes")]
+    pub acceptance: Vec<u8>,
+    /// Those of its member key, if the notebook has a password (registered before).
+    pub slots: Vec<Slot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub account: Uuid,
+    pub email: String,
+}
+
+/// `GET /notebooks/{id}/people`: the addresses of its members (what they are is in the roster). `invites` and
+/// `leaving`, for the owner only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct People {
+    pub people: Vec<Person>,
+    pub invites: Vec<InviteSent>,
+    /// Members that left: the server serves them nothing any more, and the owner's Folio changes the keys.
+    pub leaving: Vec<Uuid>,
 }
 
 /// What was sealed with the keys of earlier epochs and is on the server again under the current one.

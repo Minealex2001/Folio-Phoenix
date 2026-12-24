@@ -464,3 +464,17 @@ pub async fn wait_until(timeout: Duration, what: &str, mut f: impl FnMut() -> bo
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+/// The next thing an engine says, past the look at the invitations it asks for on connecting.
+pub async fn next_event(events: &mut tokio::sync::broadcast::Receiver<folio_sync::SyncEvent>) -> folio_sync::SyncEvent {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match events.recv().await.unwrap() {
+                folio_sync::SyncEvent::InvitesChanged => {}
+                e => return e,
+            }
+        }
+    })
+    .await
+    .unwrap()
+}

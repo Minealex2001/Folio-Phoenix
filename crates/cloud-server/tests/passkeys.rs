@@ -99,7 +99,7 @@ async fn removing_and_whose_it_is() {
     wait_until(Duration::from_secs(10), "connected without notebooks", || engine.status().borrow().state == folio_sync::SyncState::UpToDate).await;
     let soft = Soft::new(Prf::OnUse);
     let (cred, _) = a.acct.add_passkey(&soft.provider(), 0, "PC").await.unwrap();
-    let ev = tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap().unwrap();
+    let ev = next_event(&mut events).await;
     assert_eq!(ev, SyncEvent::PasskeysChanged);
     // Nobody else's session touches it, or stores a slot for it.
     assert!(other.acct.remove_passkey(&cred).await.is_err());
@@ -117,7 +117,7 @@ async fn removing_and_whose_it_is() {
     };
     assert_eq!(why(b.remove_passkey(&cred).await.unwrap_err()), AccountError::ConfirmPassword);
     a.acct.remove_passkey(&cred).await.unwrap();
-    assert_eq!(tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap().unwrap(), SyncEvent::PasskeysChanged);
+    assert_eq!(next_event(&mut events).await, SyncEvent::PasskeysChanged);
     assert!(a.acct.passkeys().await.unwrap().is_empty());
     let kinds: Vec<_> = srv.db().account_slots(a.account).unwrap().iter().map(|s| s.kind.text()).collect();
     assert_eq!(kinds, ["opaque"], "its slot went with it");

@@ -863,6 +863,8 @@ impl Cloud {
             SyncEvent::LinkRequested(r) => cx.emit(CloudEvent::LinkRequested(r)),
             SyncEvent::LinkEnded { link } => cx.emit(CloudEvent::LinkEnded(link)),
             SyncEvent::PasskeysChanged => cx.emit(CloudEvent::PasskeysChanged),
+            // Read with the screens for sharing (C7), which are still to come.
+            SyncEvent::InvitesChanged | SyncEvent::Presence { .. } => {}
             SyncEvent::Versions { notebook } => {
                 if self.open.as_ref().is_some_and(|o| o.cloud == Some(notebook)) {
                     cx.emit(CloudEvent::Versions);

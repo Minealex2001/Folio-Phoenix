@@ -13,6 +13,7 @@
 //! index      = HKDF(secret, salt, "index"      || …)   XChaCha20-Poly1305 of Quill's vectors
 //! version    = HKDF(secret, salt, "version"    || …)   XChaCha20-Poly1305 of a page's versions
 //! about      = HKDF(secret, salt, "version-about" || …) XChaCha20-Poly1305 of what each version is (`versions.rs`)
+//! presence   = HKDF(secret, salt, "presence"   || …)   XChaCha20-Poly1305 of who is where (`presence.rs`)
 //! blob id    = HKDF(attachment, -, "attachment-id")    HMAC-SHA256 key of attachment ids
 //! ```
 //!
@@ -42,6 +43,7 @@ pub struct NotebookKeys {
     pub(crate) index: [u8; 32],
     pub(crate) version: [u8; 32],
     pub(crate) about: [u8; 32],
+    pub(crate) presence: [u8; 32],
     blob_id: [u8; 32],
 }
 
@@ -77,6 +79,7 @@ impl NotebookKeys {
             index: expand(&prk, b"index", &notebook, epoch),
             version: expand(&prk, b"version", &notebook, epoch),
             about: expand(&prk, b"version-about", &notebook, epoch),
+            presence: expand(&prk, b"presence", &notebook, epoch),
             blob_id,
         }
     }
@@ -103,6 +106,7 @@ impl NotebookKeys {
             crate::seal::Kind::Attachment => &self.attachment,
             crate::seal::Kind::Index => &self.index,
             crate::seal::Kind::Version => &self.version,
+            crate::seal::Kind::Presence => &self.presence,
         }
     }
 }

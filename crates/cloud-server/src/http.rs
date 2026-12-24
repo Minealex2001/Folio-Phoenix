@@ -36,7 +36,7 @@ use serde::Deserialize;
 use crate::App;
 use crate::account as acct;
 use crate::mail::Lang;
-use crate::{copies, desktop, link, oauth, own, passkey, space, versions};
+use crate::{copies, desktop, invites, link, oauth, own, passkey, space, versions};
 use crate::db::Authed;
 
 pub struct HttpErr(pub StatusCode, pub ApiError);
@@ -171,6 +171,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/notebooks/{id}/purge", post(acct::purge))
         .route("/notebooks/{id}/keys", get(acct::member_keys))
         .route("/notebooks/{id}/slots", put(acct::put_member_slots))
+        .route("/notebooks/{id}/people", get(invites::people))
+        .route("/notebooks/{id}/invites", post(invites::create))
+        .route("/notebooks/{id}/invites/{invite}", delete(invites::withdraw))
+        .route("/notebooks/{id}/invites/{invite}/secret", put(invites::put_secret))
+        .route("/notebooks/{id}/leave", post(invites::leave))
+        .route("/invites", get(invites::mine))
+        .route("/invites/{id}", get(invites::one))
+        .route("/invites/{id}/accept", post(invites::accept))
+        .route("/invites/{id}/decline", post(invites::decline))
         .route("/notebooks/{id}/batches", get(batches))
         .route("/notebooks/{id}/snapshots/{doc_key}", put(put_snapshot).get(get_snapshot))
         .route("/blobs/{notebook}/{blob}", put(put_blob).get(get_blob));
@@ -294,6 +303,15 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/notebooks/{id}/purge", Proven),
         ("GET", "/notebooks/{id}/keys", Proven),
         ("PUT", "/notebooks/{id}/slots", Proven),
+        ("GET", "/notebooks/{id}/people", Proven),
+        ("POST", "/notebooks/{id}/invites", Proven),
+        ("DELETE", "/notebooks/{id}/invites/{invite}", Proven),
+        ("PUT", "/notebooks/{id}/invites/{invite}/secret", Proven),
+        ("POST", "/notebooks/{id}/leave", Proven),
+        ("GET", "/invites", Proven),
+        ("GET", "/invites/{id}", Proven),
+        ("POST", "/invites/{id}/accept", Proven),
+        ("POST", "/invites/{id}/decline", Proven),
         ("GET", "/notebooks/{id}/batches", Proven),
         ("PUT", "/notebooks/{id}/snapshots/{doc_key}", Proven),
         ("GET", "/notebooks/{id}/snapshots/{doc_key}", Proven),

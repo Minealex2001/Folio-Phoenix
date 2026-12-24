@@ -12,6 +12,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use crate::mail::Lang;
 use crate::oauth::db::SCHEMA_9;
+use crate::invites::SCHEMA_12;
 use crate::plans::{FREE, SCHEMA_10};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::account::{CredId, IdentityPublic, SlotKind};
@@ -27,7 +28,8 @@ use sha2::{Digest, Sha256};
 /// `admin/db.rs`; suspended and deleted accounts). 7: deletion by the account's owner, the language to write to
 /// each account in, and which devices it was told about. 8: attachments nobody uses. 9: the website
 /// (`oauth/db.rs`). 10: plans, backups and versions (`plans.rs`). 11: sessions on somebody else's computer.
-const SCHEMA_VERSION: i64 = 11;
+/// 12: C7 (`invites.rs`: invitations to notebooks, and members that left).
+const SCHEMA_VERSION: i64 = 12;
 
 /// Added in 11. `brief`: a browser on somebody else's computer ([`Db::make_brief`]).
 const SCHEMA_11: &str = "ALTER TABLE devices ADD COLUMN brief INTEGER NOT NULL DEFAULT 0;";
@@ -264,7 +266,7 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // What each older schema still needs: all that came after it.
-        const STEPS: [&str; 10] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11];
+        const STEPS: [&str; 11] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12];
         let steps: Option<&[&str]> = match v {
             0 => Some(&STEPS),
             2..SCHEMA_VERSION => Some(&STEPS[v as usize - 1..]),
@@ -784,8 +786,13 @@ impl Db {
 
     fn sync_members(tx: &rusqlite::Transaction, id: Uuid, roster: &folio_cloud_proto::roster::Roster) -> Result<()> {
         tx.execute("DELETE FROM members WHERE notebook_id = ?1", [id.to_string()])?;
+        Self::settle_shares(tx, id, roster)?;
         for m in roster.current_members() {
             let Some(role) = m.role_now(roster) else { continue };
+            // Who left stays out, whatever a roster from before says.
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM departures WHERE notebook_id = ?1 AND account_id = ?2)", params![id.to_string(), m.account.to_string()], |r| r.get(0))? {
+                continue;
+            }
             tx.execute(
                 "INSERT INTO members(notebook_id, account_id, role, added_at, member_pub) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![id.to_string(), m.account.to_string(), role.as_str(), now_ms(), m.member_key.map(|k| k.to_vec())],
@@ -869,6 +876,12 @@ impl Db {
         }
         tx.commit()?;
         Ok(true)
+    }
+
+    pub fn members_of(&self, id: Uuid) -> Result<Vec<Uuid>> {
+        let mut st = self.conn.prepare("SELECT account_id FROM members WHERE notebook_id = ?1")?;
+        let v = st.query_map([id.to_string()], |r| uuid_of(r.get(0)?))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
     }
 
     pub fn member_count(&self, id: Uuid) -> Result<i64> {
@@ -959,7 +972,7 @@ impl Db {
     pub fn delete_notebook(&mut self, id: Uuid) -> Result<()> {
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let nb = id.to_string();
-        for t in ["batches", "device_counters", "snapshots", "blobs", "members", "member_slots", "notebook_key_envelopes", "roster_handovers", "notebook_names", "versions"] {
+        for t in ["batches", "device_counters", "snapshots", "blobs", "members", "member_slots", "notebook_key_envelopes", "roster_handovers", "notebook_names", "versions", "shares", "departures"] {
             tx.execute(&format!("DELETE FROM {t} WHERE notebook_id = ?1"), [&nb])?;
         }
         tx.execute("DELETE FROM opaque_records WHERE owner LIKE 'nb:' || ?1 || ':%'", [&nb])?;
@@ -1247,6 +1260,7 @@ mod tests {
         migrated(7, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7}"));
         migrated(9, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} INSERT INTO settings VALUES ('default_limit', '9');"));
         migrated(10, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10}"));
+        migrated(11, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11}"));
     }
 
     fn migrated(from: i64, schema: &str) {

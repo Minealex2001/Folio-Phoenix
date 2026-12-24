@@ -32,6 +32,11 @@ pub fn account_key(account: Uuid) -> String {
     format!("folio-cloud/account-key/{account}")
 }
 
+/// The owner of a notebook as its invitation said, until this device joins it.
+pub fn invited_by(account: Uuid, notebook: Uuid) -> String {
+    format!("folio-cloud/invited-by/{account}/{notebook}")
+}
+
 pub fn member_key(account: Uuid, notebook: Uuid) -> String {
     format!("folio-cloud/member-key/{account}/{notebook}")
 }

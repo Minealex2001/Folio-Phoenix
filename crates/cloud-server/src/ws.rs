@@ -6,14 +6,15 @@
 //! last seq sent and fills any gap from the database (a forward that overtook the backlog, a queue
 //! overflow), so a device never misses a batch.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt as _, StreamExt as _};
+use folio_cloud_proto::presence::MAX_SEALED;
 use folio_cloud_proto::wire::{self, ClientMsg, ErrorCode, Reject, ServerMsg, Sub, WHOLE_NOTEBOOK, WireError};
 use folio_cloud_proto::{Kind, Uuid};
 use tokio::sync::{Notify, mpsc};
@@ -48,7 +49,15 @@ struct Conn {
     tx: ConnTx,
     /// Notebook → last seq sent on this connection.
     subs: HashMap<Uuid, u64>,
+    /// What the client says it speaks.
+    minor: u16,
+    /// Notebooks this connection said where it is in, and how much it says: messages since a moment.
+    present: HashSet<Uuid>,
+    said: (Instant, u32),
 }
+
+/// Presence messages of a connection in a second; the rest are dropped.
+const PRESENCE_PER_SEC: u32 = 30;
 
 pub async fn run(app: Arc<App>, socket: WebSocket) {
     app.connections.fetch_add(1, Ordering::Relaxed);
@@ -89,7 +98,7 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
                 return Ok(());
             }
         };
-        let c = conn.insert(Conn { app: app.clone(), who: who.clone(), id: app.hub.conn_id(), tx: ConnTx { tx: tx.clone(), overflow: overflow.clone() }, subs: HashMap::new() });
+        let c = conn.insert(Conn { app: app.clone(), who: who.clone(), id: app.hub.conn_id(), tx: ConnTx { tx: tx.clone(), overflow: overflow.clone() }, subs: HashMap::new(), minor, present: HashSet::new(), said: (Instant::now(), 0) });
         app.hub.join_device(who.device, c.id, c.tx.clone());
         let (d2, acc) = (app.cfg.quota_bytes, who.account);
         // Checked again now that a removal would reach this connection.
@@ -104,9 +113,9 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
         )
         .await?;
         folio_log::debug("cloud: device connected", &[("device", folio_log::text(who.device.to_string())), ("subs", subs.len().into())]);
+        // Registered first, then the requests already open: one may come twice, none is missed.
+        app.hub.join_account(c.who.account, c.id, c.tx.clone());
         if minor >= wire::MINOR_ACCOUNT {
-            // Registered first, then the requests already open: one may come twice, none is missed.
-            app.hub.join_account(c.who.account, c.id, c.tx.clone());
             for r in app.links.requests(c.who.account) {
                 c.forward(&mut sink, Fwd::Account(Arc::new(ServerMsg::LinkRequested(r)))).await?;
             }
@@ -144,7 +153,11 @@ pub async fn run(app: Arc<App>, socket: WebSocket) {
     if let Err(e) = res {
         folio_log::debug("cloud: connection ended with an error", &[("error", folio_log::err(&e))]);
     }
-    if let Some(c) = conn {
+    if let Some(mut c) = conn {
+        for nb in std::mem::take(&mut c.present) {
+            c.present.insert(nb);
+            c.away(nb);
+        }
         app.hub.leave_account(c.who.account, c.id);
         app.hub.leave_device(c.who.device, c.id);
         app.hub.leave(c.id, c.subs.keys().copied().collect::<Vec<_>>());
@@ -235,10 +248,24 @@ impl Conn {
                     send(sink, &ServerMsg::SubscribeRefused { notebook, reason: Reject::UnknownNotebook }).await?;
                 }
             }
+            Fwd::Presence { notebook, from, sealed } => {
+                if self.minor >= wire::MINOR_SHARE && self.subs.contains_key(&notebook) {
+                    send(sink, &ServerMsg::Presence { notebook, from, sealed: sealed.as_ref().clone() }).await?;
+                }
+            }
+            Fwd::Out { notebook } => {
+                self.away(notebook);
+                self.app.hub.leave(self.id, [notebook]);
+                if self.subs.remove(&notebook).is_some() {
+                    send(sink, &ServerMsg::SubscribeRefused { notebook, reason: Reject::NotMember }).await?;
+                }
+            }
             Fwd::DeviceRevoked | Fwd::Suspended => {}
             // The device that asks is not asked to help itself.
             Fwd::Account(m) => match &*m {
+                _ if self.minor < wire::MINOR_ACCOUNT => {}
                 ServerMsg::LinkRequested(r) if r.device == self.who.device => {}
+                ServerMsg::InvitesChanged if self.minor < wire::MINOR_SHARE => {}
                 m => send(sink, m).await?,
             },
         }
@@ -264,17 +291,39 @@ impl Conn {
             ClientMsg::Unsubscribe { notebooks } => {
                 self.app.hub.leave(self.id, notebooks.iter().copied());
                 notebooks.iter().for_each(|nb| {
+                    self.away(*nb);
                     self.subs.remove(nb);
                 });
             }
             ClientMsg::Ping { nonce } => send(sink, &ServerMsg::Pong { nonce }).await?,
-            ClientMsg::Pong { .. } | ClientMsg::Presence { .. } => {}
+            ClientMsg::Pong { .. } => {}
+            ClientMsg::Presence { notebook, sealed } => self.presence(notebook, sealed),
             ClientMsg::Hello { .. } => {
                 send(sink, &ServerMsg::Error { code: ErrorCode::BadMessage, message: "hello was already sent".into() }).await?;
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// Pass on where the device is to whoever has the notebook now. It is checked by them.
+    fn presence(&mut self, notebook: Uuid, sealed: Vec<u8>) {
+        if self.said.0.elapsed() >= Duration::from_secs(1) {
+            self.said = (Instant::now(), 0);
+        }
+        self.said.1 += 1;
+        if self.said.1 > PRESENCE_PER_SEC || sealed.is_empty() || sealed.len() > MAX_SEALED || !self.subs.contains_key(&notebook) {
+            return;
+        }
+        self.present.insert(notebook);
+        self.app.hub.forward(notebook, self.id, Fwd::Presence { notebook, from: self.who.device, sealed: Arc::new(sealed) });
+    }
+
+    /// Tell the others this device is no longer in the notebook, if it had said it was.
+    fn away(&mut self, notebook: Uuid) {
+        if self.present.remove(&notebook) {
+            self.app.hub.forward(notebook, self.id, Fwd::Presence { notebook, from: self.who.device, sealed: Arc::default() });
+        }
     }
 
     async fn push(&mut self, sink: &mut Sink, notebook: Uuid, batch: Vec<u8>) -> anyhow::Result<()> {

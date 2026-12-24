@@ -481,13 +481,14 @@ impl Db {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM sessions WHERE device_id IN (SELECT id FROM devices WHERE account_id = ?1)", [&id])?;
         tx.execute("UPDATE devices SET label = NULL, revoked_at = COALESCE(revoked_at, ?2) WHERE account_id = ?1", params![id, now_ms()])?;
-        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants"] {
+        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants", "departures"] {
             tx.execute(&format!("DELETE FROM {t} WHERE account_id = ?1"), [&id])?;
         }
         tx.execute("DELETE FROM opaque_records WHERE owner = 'acct:' || ?1 OR owner LIKE 'nb:%:' || ?1", [&id])?;
         tx.execute("DELETE FROM backup_pieces WHERE backup_id IN (SELECT id FROM backups WHERE account_id = ?1)", [&id])?;
         tx.execute("DELETE FROM backups WHERE account_id = ?1", [&id])?;
-        for t in ["email_codes", "invites"] {
+        tx.execute("DELETE FROM shares WHERE accepted_by = ?1", [&id])?;
+        for t in ["email_codes", "invites", "shares"] {
             tx.execute(&format!("DELETE FROM {t} WHERE email = (SELECT email FROM accounts WHERE id = ?1)"), [&id])?;
         }
         tx.execute(

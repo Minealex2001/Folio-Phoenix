@@ -36,6 +36,7 @@ pub mod api;
 pub mod backup;
 pub mod crypto;
 pub mod invite;
+pub mod presence;
 pub mod keys;
 pub mod link;
 pub mod names;

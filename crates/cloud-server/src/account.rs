@@ -341,6 +341,8 @@ fn may_replace(app: &App, db: &crate::db::Db, who: &Authed, scope: OpaqueScope, 
     }
     // A record of a notebook that has no password is what a change that did not finish left behind.
     let unused = matches!(scope, OpaqueScope::Notebook(nb) if db.notebook(nb)?.is_some() && !db.own_password(nb)?);
+    // And that of a notebook the account is not in, an invitation it did not finish accepting.
+    let unused = unused || matches!(scope, OpaqueScope::Notebook(nb) if db.role(nb, who.account)?.is_none());
     if db.opaque_record(owner)?.is_some() && !unused && !has_reauth(app, &who.token_hash, owner) {
         return Ok(Err(needs_reauth()));
     }
@@ -508,6 +510,10 @@ pub async fn account_setup(State(app): State<Arc<App>>, headers: HeaderMap, b: B
         .await?;
     done?;
     folio_log::info("auth: account keys set up", &[("account", folio_log::text(acc.to_string()))]);
+    // Who invited this address can seal the invitation to it now.
+    for o in app.db(move |db| db.inviters_of(acc)).await? {
+        app.hub.notify(o, folio_cloud_proto::wire::ServerMsg::InvitesChanged);
+    }
     Ok(StatusCode::OK.into_response())
 }
 
@@ -869,7 +875,7 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
     let acc = who.account;
     let proven = has_reauth(&app, &who.token_hash, &opaque::owner_account(acc));
     let quota = app.cfg.quota_bytes;
-    let (epoch_changed, epoch) = app
+    let (epoch_changed, epoch, came, went) = app
         .db(move |db| {
             let Some(owner) = db.owner_of(id)? else { return Ok(Err(HttpErr::from(Reject::UnknownNotebook))) };
             if owner != acc {
@@ -909,13 +915,23 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
                 }
                 req.envelopes.iter().map(|e| (e.account, e.epoch, e.sealed.clone())).collect()
             };
+            let before = db.members_of(id)?;
             if !db.put_roster(id, &r, &req.roster, r.owner != owner, &env)? {
                 return Ok(Err(plain(StatusCode::CONFLICT, "the notebook moved on (another roster, or a batch arrived): fetch it and try again")));
             }
-            Ok(Ok((changed, r.epoch())))
+            let after = db.members_of(id)?;
+            let not_in = |a: &[Uuid], b: &[Uuid]| a.iter().filter(|m| !b.contains(m)).copied().collect::<Vec<_>>();
+            Ok(Ok((changed, r.epoch(), not_in(&after, &before), not_in(&before, &after))))
         })
         .await??;
     folio_log::info("cloud: roster updated", &[("notebook", folio_log::text(id.to_string())), ("epoch", (epoch as i64).into()), ("new_epoch", epoch_changed.into())]);
+    for m in went {
+        app.hub.drop_account(id, m);
+        app.hub.notify(m, folio_cloud_proto::wire::ServerMsg::InvitesChanged);
+    }
+    for m in came {
+        app.hub.notify(m, folio_cloud_proto::wire::ServerMsg::InvitesChanged);
+    }
     app.hub.forward(id, 0, Fwd::MemberChanged { notebook: id });
     if epoch_changed {
         app.hub.forward(id, 0, Fwd::KeysChanged { notebook: id, epoch });

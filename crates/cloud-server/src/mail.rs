@@ -52,6 +52,8 @@ pub enum Mail {
     NotInvited,
     /// `own`: a server of somebody's own, which Folio is told about; `days` it lasts.
     Invite { server: String, days: i64, own: bool },
+    /// `from` invites this address to a notebook.
+    Share { from: String, server: String },
     /// A device came in for the first time (its name is looked up when it is written).
     NewDevice { device: folio_cloud_proto::Uuid },
     NewPasskey { label: String },
@@ -85,6 +87,7 @@ impl Mail {
             Mail::AddressChanged => "address_changed",
             Mail::NotInvited => "not_invited",
             Mail::Invite { .. } => "invite",
+            Mail::Share { .. } => "share",
             Mail::NewDevice { .. } => "new_device",
             Mail::NewPasskey { .. } => "new_passkey",
             Mail::NewPassword => "new_password",
@@ -153,6 +156,14 @@ impl Mail {
                 } else {
                     let how = if *own { "choose “Your own” in Server, paste the address and sign in with this email" } else { "sign in with this email" };
                     format!("You can now sync your notebooks. In Folio, open Settings › Folio Cloud, {how}.\nServer: {server}\nThe invitation expires in {days} days.\n")
+                },
+            ),
+            Mail::Share { from, server } => (
+                if es { format!("{from} te invita a una libreta de Folio") } else { format!("{from} invites you to a Folio notebook") },
+                if es {
+                    format!("Entra en Folio Cloud con este correo y la invitación te estará esperando.\nServidor: {server}\n\nCaduca en 7 días. Si no conoces a {from}, no hagas nada.\n")
+                } else {
+                    format!("Sign in to Folio Cloud with this address and the invitation will be waiting.\nServer: {server}\n\nIt expires in 7 days. If you do not know {from}, do nothing.\n")
                 },
             ),
             Mail::NewDevice { .. } => (

@@ -37,6 +37,7 @@ pub mod home;
 mod http;
 pub use http::{Access, ROUTES};
 mod hub;
+mod invites;
 mod link;
 mod oauth;
 mod own;

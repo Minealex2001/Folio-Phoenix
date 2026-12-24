@@ -35,7 +35,9 @@ pub const PROTO_MAJOR: u8 = 1;
 /// `POST /notebooks/{id}/purge`), asked only of servers that say at least [`MINOR_REKEY`].
 /// 10: the space by kinds, plans, backups and pages' versions ([`crate::api::SpaceReport`], `/backups`,
 /// `/notebooks/{id}/history`), asked only of servers that say at least [`MINOR_PLANS`].
-pub const PROTO_MINOR: u16 = 10;
+/// 11: invitations and who is in a notebook ([`crate::api::People`], `/invites`), asked only of servers that say at least
+/// [`MINOR_SHARE`]; `InvitesChanged` and `Presence` are sent only to clients that say it.
+pub const PROTO_MINOR: u16 = 11;
 pub const MINOR_ACCOUNT: u16 = 1;
 pub const MINOR_UNSUBSCRIBE: u16 = 2;
 pub const MINOR_USED: u16 = 6;
@@ -43,6 +45,7 @@ pub const MINOR_INDEX: u16 = 7;
 pub const MINOR_PARTS: u16 = 8;
 pub const MINOR_REKEY: u16 = 9;
 pub const MINOR_PLANS: u16 = 10;
+pub const MINOR_SHARE: u16 = 11;
 
 /// The snapshot document key that covers the whole notebook. Only a snapshot under this key lets
 /// the server drop the batches it covers (see `folio-cloud`'s compaction).
@@ -69,7 +72,7 @@ pub enum ClientMsg {
         #[serde(with = "serde_bytes")]
         batch: Vec<u8>,
     },
-    /// Presence sealed with the presence key (C7). Typed now, not forwarded yet.
+    /// Where this device is ([`crate::presence`]), for whoever is subscribed now.
     Presence {
         notebook: Uuid,
         #[serde(with = "serde_bytes")]
@@ -102,7 +105,7 @@ pub enum ServerMsg {
     NeedSnapshot { notebook: Uuid, doc_key: String, upto: u64 },
     /// A subscription refused (not a member, unknown notebook).
     SubscribeRefused { notebook: Uuid, reason: Reject },
-    /// Presence of another device (C7). Typed now, not sent yet.
+    /// Where another device is; empty: it is gone.
     Presence {
         notebook: Uuid,
         from: Uuid,
@@ -120,6 +123,8 @@ pub enum ServerMsg {
     LinkEnded { link: Uuid },
     /// A passkey of the account was added or removed.
     PasskeysChanged,
+    /// An invitation this account made or received changed: ask again.
+    InvitesChanged,
     Ping { nonce: u64 },
     Pong { nonce: u64 },
     /// Fatal for the connection: the server closes after it.

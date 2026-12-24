@@ -466,6 +466,39 @@ pide contraseña. Una libreta con contraseña va además cifrada con ella: la AK
   todas las épocas hasta la suya; los adjuntos, de cualquier miembro de su época. En el almacén, `crdt_import_with` con
   `ImportAuth::Writers` comprueba además a los autores de cada cambio.
 
+## Invitaciones (C7)
+
+`cloud-proto/src/invite.rs`, `sync/src/share.rs` y `cloud-server/src/invites.rs`. El servidor las lleva y no decide nada:
+miembro es quien nombra el roster firmado, y ese solo lo escribe un equipo del dueño.
+
+1. El dueño crea un **secreto** de 32 bytes y firma la invitación (`folio-cloud/invite-body/v1\0`): id, libreta, dueño, papel
+   (editor o lector, nunca dueño) y caducidad (7 días). El nombre de la libreta y quién invita van en una **tarjeta** de tamaño
+   fijo cifrada con el secreto. El secreto va, además, envuelto con la AK para los demás equipos del dueño.
+2. Por **correo**: si la dirección tiene cuenta, el secreto se sella a su identidad (HPKE); si la crea después, lo sella
+   entonces un equipo del dueño. El correo no lleva el secreto. Por **enlace**: `<servidor>/i#<id>.<secreto>`; lo que va tras la
+   `#` no lo manda ningún navegador. Un enlace vale para una persona.
+3. Quien acepta firma con su identidad (`folio-cloud/invite-accept/v1\0`) su cuenta, su identidad, la parte pública de su MK si la
+   libreta tiene contraseña, y **quién cree que es el dueño**; todo lleva un HMAC con el secreto. Con contraseña, registra antes
+   la suya (OPAQUE) y deja su ranura, que el servidor guarda aparte hasta que entra.
+4. Un equipo cualquiera del dueño comprueba firma, HMAC, caducidad, que el dueño sea él y que nadie haya usado ya la
+   invitación (`RosterMember.invites`), y firma el roster con la persona dentro y las claves de todas las épocas selladas para ella.
+
+Así, en una invitación por enlace un servidor no puede cambiar la identidad de ninguno de los dos: no tiene el secreto. En
+una por correo la identidad de cada uno la dice el servidor, y eso lo descubre comparar la huella. Quien acepta fija al dueño
+de la invitación (`invited-by`, en el llavero) y al unirse no se fía de otro.
+
+- **De editor a lector**: empieza una época, para que valga lo que escribió antes y nada de después. Al revés, no hace falta.
+- **Abandonar**: el servidor corta el acceso al momento (`departures`; un roster anterior no lo devuelve) y el siguiente equipo
+  del dueño que se conecta cambia las claves.
+
+## Presencia (C7)
+
+`cloud-proto/src/presence.rs` y `sync/src/engine/presence.rs`. Quién está en una libreta y dónde: página, bloque y selección, nunca
+un texto. Va sellada con las claves de la época (clave propia `presence`, `Kind::Presence`), con el tamaño rellenado y un
+contador que no baja, para que el servidor no repita una antigua. No se guarda: el servidor la pasa a quien esté conectado
+y la olvida. Se repite cada 20 s y a los 50 s sin noticias se da a alguien por ido. Como los lotes, no la aceptan los demás si no
+viene de un miembro del roster.
+
 ## Qué ve el servidor y qué no
 
 Ve: correos, ids de cuentas, dispositivos, libretas y miembros; claves públicas (identidades, dispositivos, MK); los
@@ -473,7 +506,7 @@ rosters y listas de dispositivos (firmados, en claro: quién es miembro de qué,
 (rellenados por tramos), horas y número de lotes; IP de las conexiones; si una libreta tiene contraseña propia; el
 tamaño en tres tramos del nombre de cada libreta y si tiene; espacio usado; etiqueta y último uso de cada equipo; el
 idioma de la cuenta; qué adjuntos son grabaciones de reuniones (C4, para poder decir cuánto ocupan y quitarlas); de cada versión y cada copia, su
-tamaño, su hora, el equipo que la mandó y su libreta (no la página); los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
+tamaño, su hora, el equipo que la mandó y su libreta (no la página); de cada invitación, quién invita, a qué dirección, a qué libreta y con qué papel ; quién está conectado y cada cuánto se mueve por una libreta (C7); los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
 ritmo de Argon2id).
 
 También ve las credenciales de las passkeys (clave pública, id, nombre, último uso y si tienen ranura) y, al usar un equipo con
@@ -499,6 +532,4 @@ Lo que un servidor malicioso **sí** podría hacer y queda pendiente:
 - Probar el envío real de correos por SMTP.
 - Rotar la AK y la identidad al quitar un dispositivo («Un equipo robado, después de quitarlo»).
 - Passkeys: probarlas con Windows Hello (lo hace el dueño), la vía nativa de macOS (con la app firmada y el dominio asociado), y rotar la AK al quitar una. Detrás de un proxy, los límites por IP necesitan `--trusted-proxy`.
-- Añadir miembros a una libreta con contraseña propia (necesita que el invitado cree su MK: invitaciones, C7). Un equipo que
-  abrió una libreta con su clave de recuperación ya puede ponerle otra contraseña.
-- Traspaso de propiedad: hecho en `folio-sync` y en el servidor; la pantalla, con «Compartir».
+- La pantalla de «Compartir» (C7): invitar, papeles, quitar, abandonar, traspasar y comparar huellas. Por dentro está hecho.

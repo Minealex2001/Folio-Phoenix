@@ -47,6 +47,7 @@ mod removals;
 #[doc(hidden)] // the app's own tasks go with it
 pub mod rt;
 pub mod secrets;
+pub mod share;
 pub mod space;
 pub mod transport;
 
@@ -55,6 +56,7 @@ pub use device::{Device, DeviceKeyStore, FileKeyStore, SecretKeyStore};
 pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookSync, SyncEvent, SyncProblem, SyncState, SyncStatus};
 pub use link::{LinkGuest, LinkHost};
 pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
+pub use share::{Invitation, Pending, Settled, Sharing, SharedWith};
 pub use space::CloudBackup;
 pub use passkey::page::Browser;
 pub use passkey::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};

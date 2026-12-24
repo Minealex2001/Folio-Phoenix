@@ -80,7 +80,7 @@ const KV_BLOB_PARTS: &str = "local.sync.parts.";
 const OWN: &str = "own/";
 /// When this device last said which attachments the notebook uses (ms).
 const KV_USED_AT: &str = "local.sync.used_at";
-const KV_OWNER: &str = "local.sync.owner";
+pub(crate) const KV_OWNER: &str = "local.sync.owner";
 const KV_DEVICES: &str = "local.sync.devices.";
 /// The roster bundle and this account's envelopes as the server last gave them, for when it cannot be asked
 /// ([`crate::mailbox`]). They are verified again every time.
@@ -437,6 +437,11 @@ pub enum SyncEvent {
     LinkEnded { link: Uuid },
     /// A passkey was added to the account or removed: read the list again.
     PasskeysChanged,
+    /// An invitation this account made or received changed: read them again and, for the notebooks it owns,
+    /// [`crate::Account::settle_sharing`]. Also after connecting.
+    InvitesChanged,
+    /// Where another device is in a notebook (another person's, or this account's own); `None`: no longer there.
+    Presence { notebook: Uuid, account: Uuid, device: Uuid, here: Option<folio_cloud_proto::presence::Here> },
     /// The server no longer accepts this device's session (removed, or expired): sign in again. Once; the
     /// engine then stops trying (its status says [`SyncProblem::SessionEnded`]).
     SessionEnded,
@@ -458,6 +463,7 @@ enum Cmd {
     Nudge,
     SetOnline(bool),
     SetOpen(Option<Uuid>),
+    Here(Uuid, Option<folio_cloud_proto::presence::Here>),
     Refresh,
     Version { notebook: Uuid, version: Uuid, reply: oneshot::Sender<Result<Option<i64>>> },
     /// A batch sealed before, of a notebook that is not attached.
@@ -580,6 +586,12 @@ impl Engine {
         let _ = self.send(Cmd::Nudge);
     }
 
+    /// Tell whoever has the notebook open now where this device is in it; `None`: stop telling. It is not told to
+    /// anybody until this is called.
+    pub fn set_here(&self, notebook: Uuid, here: Option<folio_cloud_proto::presence::Here>) {
+        let _ = self.send(Cmd::Here(notebook, here));
+    }
+
     /// Which notebook someone has open, if any. The others keep getting changes at once, but what there is to send of
     /// them is looked at less often. Until this is called all are taken as open.
     pub fn set_open(&self, notebook: Option<Uuid>) {
@@ -641,6 +653,7 @@ impl Drop for Engine {
 /// The engine's transport: its calls end at once with [`Interrupted`] while an urgent command waits.
 /// Whatever the call was doing may still reach the server; every one can be repeated. (`connect` is not
 /// cut here: [`Core::serve`] listens to the commands meanwhile.)
+mod presence;
 mod versions;
 
 struct Gate<T> {
@@ -983,6 +996,7 @@ pub(crate) struct Nb {
     pub(crate) verified: Option<Verified>,
     in_flight: Option<InFlight>,
     subscribed: bool,
+    present: presence::Present,
     caught_up: bool,
     pending: usize,
     conflicts: usize,
@@ -1075,6 +1089,7 @@ impl Nb {
             used_check: None,
             used_now: false,
             versions: Default::default(),
+            present: Default::default(),
             want_blobs: true,
             want_again: None,
             want_wait: Duration::ZERO,
@@ -1344,6 +1359,7 @@ impl Nb {
         match kind {
             Kind::Attachment if role.is_none() => return Err("sealed by an account that was not a member in that epoch".into()),
             Kind::Attachment => {}
+            Kind::Presence if role.is_some() => {}
             _ if !role.is_some_and(Role::may_write) => return Err("sealed by an account that could not write in that epoch".into()),
             _ => {}
         }
@@ -1372,7 +1388,7 @@ impl Nb {
         let keys = self.keyring.get(&h.epoch).cloned().ok_or_else(|| format!("no key for epoch {}", h.epoch))?;
         p.verify(&device.ed25519).map_err(|e| e.to_string())?;
         let plain = p.open(&keys, max).map_err(|e| e.to_string())?;
-        if !matches!(kind, Kind::Attachment | Kind::Index | Kind::Version) {
+        if !matches!(kind, Kind::Attachment | Kind::Index | Kind::Version | Kind::Presence) {
             match folio_store::crdt_envelope_sender(&plain) {
                 Ok((member, _)) if member == account.to_string() => {}
                 Ok(_) => return Err("the changes claim another sender than the signing device's account".into()),
@@ -2413,7 +2429,9 @@ impl<T: Transport> Core<T> {
             }
             self.connected = false;
             self.posts.clear();
+            let ctx = Ctx { t: &*self.t, device: &self.device, account: self.cfg.account, cfg: &self.cfg, events: Some(&self.events), got: None, server_minor: self.server_minor };
             for nb in &mut self.nbs {
+                nb.lose_presence(&ctx);
                 nb.subscribed = false;
                 nb.caught_up = false;
                 nb.blob_retry = nb.blob_retry.map(|_| Instant::now());
@@ -2496,6 +2514,11 @@ impl<T: Transport> Core<T> {
             }
             Cmd::Nudge => self.nbs.iter_mut().for_each(|n| n.looked_at = None),
             Cmd::SetOpen(id) => self.open = Some(id),
+            Cmd::Here(id, here) => {
+                if let Some(nb) = self.nbs.iter_mut().find(|n| n.id == id) {
+                    nb.present.set(here);
+                }
+            }
             Cmd::Refresh => self.nbs.iter_mut().for_each(|n| {
                 n.versions.ask_again();
                 (n.used_check, n.used_now) = (None, true);
@@ -2644,6 +2667,10 @@ impl<T: Transport> Core<T> {
             None => bail!("connection closed before welcome"),
         }
         self.welcomed = true;
+        if self.server_minor >= wire::MINOR_SHARE {
+            // What changed while there was no connection.
+            let _ = self.events.send(SyncEvent::InvitesChanged);
+        }
         self.connected = true;
         self.offline_since = None;
         self.error = None;
@@ -2710,6 +2737,7 @@ impl<T: Transport> Core<T> {
                 // Attached when the server could not be asked, refused, or held off.
                 nb.subscribe(&ctx, tx).await?;
             }
+            nb.say_presence(&ctx, tx).await?;
             let closed = self.open.is_some_and(|o| o != Some(nb.id));
             if closed && nb.at_rest() && nb.looked_at.is_some_and(|t| t.elapsed() < CLOSED_EVERY) {
                 continue;
@@ -2902,9 +2930,15 @@ impl<T: Transport> Core<T> {
             ServerMsg::LinkRequested(r) => ctx.emit(SyncEvent::LinkRequested(r.clone())),
             ServerMsg::LinkEnded { link } => ctx.emit(SyncEvent::LinkEnded { link: *link }),
             ServerMsg::PasskeysChanged => ctx.emit(SyncEvent::PasskeysChanged),
+            ServerMsg::InvitesChanged => ctx.emit(SyncEvent::InvitesChanged),
             ServerMsg::Error { code: wire::ErrorCode::Unauthorized, .. } => return Err(SessionOver.into()),
             ServerMsg::Error { code, message } => return Err(Refused(format!("server error {code:?}: {message}"), SyncProblem::of_code(code)).into()),
-            ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } | ServerMsg::Presence { .. } => {}
+            ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
+            ServerMsg::Presence { notebook, from, sealed } => {
+                if let Some(i) = find(&self.nbs, notebook) {
+                    self.nbs[i].hear_presence(&ctx, *from, sealed).await?;
+                }
+            }
         }
         Ok(())
     }

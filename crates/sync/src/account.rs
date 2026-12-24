@@ -96,6 +96,14 @@ pub enum AccountError {
     ConfirmPassword,
     /// [`Account::transfer_ownership`]: that member's account is not in use or has no room.
     CannotTakeNotebook,
+    /// The invitation was used, withdrawn or is over, or it is for another address.
+    InvitationGone,
+    /// That is not the link of an invitation to a notebook of this server, or what it brings does not check.
+    BadInvitation,
+    /// The address has no account and this server lets no new ones in.
+    CannotInvite,
+    /// The account is in the notebook already.
+    AlreadyMember,
     /// Closed or timed out, or there was no passkey to use.
     PasskeyCancelled,
     /// This device already has a passkey of the account.
@@ -150,6 +158,10 @@ impl std::fmt::Display for AccountError {
             AccountError::ServerTooOld => "the server is too old for this version",
             AccountError::ConfirmPassword => "confirm the encryption password first",
             AccountError::CannotTakeNotebook => "that account cannot take the notebook",
+            AccountError::InvitationGone => "the invitation is over",
+            AccountError::BadInvitation => "that is not a valid invitation",
+            AccountError::CannotInvite => "that address cannot be invited",
+            AccountError::AlreadyMember => "already in the notebook",
             AccountError::AddressTaken => "that address has an account already",
             AccountError::SharesNotebooks => "the account owns notebooks others use",
             AccountError::Deleting { .. } => "the account is being deleted",
@@ -315,7 +327,7 @@ impl std::fmt::Debug for Account {
     }
 }
 
-fn normalize(email: &str) -> String {
+pub(crate) fn normalize(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
@@ -1070,7 +1082,21 @@ impl Account {
     pub async fn join_in(&self, notebook: Uuid, unlock: Option<Unlock<'_>>, make: impl FnOnce() -> Result<Store> + Send + 'static, got: Option<Arc<dyn Fn(u64) + Send + Sync>>) -> Result<Arc<Mutex<Store>>> {
         let access = self.access(notebook, unlock).await?;
         let kind = access.kind;
+        // Who invited this account is the owner it expects; otherwise, whoever the server says the first time.
+        let name = secrets::invited_by(self.account, notebook);
+        let pin = self.place.get(&name)?;
+        let expected = pin.as_ref().map(|p| p.to_vec());
+        let make = move || {
+            let mut s = make()?;
+            if let Some(p) = expected {
+                s.kv_set(crate::engine::KV_OWNER, &p)?;
+            }
+            Ok(s)
+        };
         let store = crate::bootstrap::join(&self.t, &self.device, &self.engine_config(), notebook, access, make, got).await?;
+        if pin.is_some() {
+            self.place.secrets.delete(&name)?;
+        }
         remember_kind(&store, kind).await?;
         Ok(store)
     }
@@ -1121,7 +1147,7 @@ impl Account {
 
     /// The notebook's roster, verified against the owner this device pinned for it (`store`: the
     /// local copy, where the pin is kept; `None`: trust on first sight).
-    pub(crate) async fn verified_roster(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64)> {
+    pub(crate) async fn checked_roster(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64)> {
         let b = self.t.roster(notebook).await?;
         let pin: Option<OwnerPin> = match store {
             Some(s) => blocking(s, |s| Ok(s.kv_get("local.sync.owner")?.and_then(|v| serde_json::from_slice(&v).ok()))).await?,
@@ -1129,10 +1155,16 @@ impl Account {
         };
         let handovers: Vec<Vec<u8>> = b.handovers.iter().map(|h| h.to_vec()).collect();
         let (r, _) = Roster::verify(&b.roster, notebook, pin.as_ref(), &handovers).map_err(|e| anyhow!("{e}"))?;
+        Ok((r, b.head))
+    }
+
+    /// [`Account::checked_roster`] of a notebook this account owns, to change it.
+    pub(crate) async fn verified_roster(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64)> {
+        let (r, head) = self.checked_roster(notebook, store).await?;
         if r.owner != self.account || r.member(&self.account).is_none_or(|m| m.identity != self.identity.public()) {
             bail!("only the notebook's owner changes its roster");
         }
-        Ok((r, b.head))
+        Ok((r, head))
     }
 
     /// Every epoch key this account holds for `notebook` (opened from its envelopes).
@@ -1157,7 +1189,7 @@ impl Account {
         let card: AccountCard = self.t.cbor::<(), _>("GET", &format!("/accounts/lookup?email={}", url_escape(&normalize(email))), None, true).await?;
         let (r, _) = self.verified_roster(notebook, store).await?;
         if r.own_password {
-            bail!("adding members to a notebook with its own password comes with invitations (C7)");
+            bail!("the members of a notebook with its own password come in by invitation");
         }
         let mut next = r.next();
         next.set_role(card.account, card.identity, None, Some(role));

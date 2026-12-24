@@ -53,7 +53,7 @@ async fn the_right_code_opens_the_account() {
     wait_until(Duration::from_secs(10), "connected", || engine.status().borrow().state == folio_sync::SyncState::UpToDate).await;
     let (_d, p, s) = new_device(&srv, &srv.base, &a).await;
     let mut g = s.start_link().await.unwrap();
-    let SyncEvent::LinkRequested(r) = tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap().unwrap() else { panic!("another event") };
+    let SyncEvent::LinkRequested(r) = next_event(&mut events).await else { panic!("another event") };
     assert_eq!((r.link, r.label.as_str(), r.device), (g.link(), "new", p.device().unwrap().id()));
     assert!((200_000..=300_000).contains(&r.expires_in_ms));
     // Nothing to type yet.
@@ -70,7 +70,7 @@ async fn the_right_code_opens_the_account() {
     assert_eq!(b.identity_public(), a.acct.identity_public());
     let ak = p.secrets.get(&folio_sync::secrets::account_key(a.account)).unwrap().unwrap().to_vec();
     assert_eq!(ak, a.place().secrets.get(&folio_sync::secrets::account_key(a.account)).unwrap().unwrap().to_vec());
-    assert_eq!(tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap().unwrap(), SyncEvent::LinkEnded { link: r.link });
+    assert_eq!(next_event(&mut events).await, SyncEvent::LinkEnded { link: r.link });
     // It is over: nothing pending, and the same code does nothing.
     assert!(a.acct.pending_links().await.unwrap().is_empty());
     assert_eq!(why(g.enter(&code).await.unwrap_err()), AccountError::LinkCancelled);

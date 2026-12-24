@@ -17,10 +17,14 @@ pub const QUEUE: usize = 4096;
 #[derive(Clone, Debug)]
 pub enum Fwd {
     Batch { notebook: Uuid, seq: u64, bytes: Arc<Vec<u8>> },
+    /// Where a device is, never kept; empty: it is gone.
+    Presence { notebook: Uuid, from: Uuid, sealed: Arc<Vec<u8>> },
     MemberChanged { notebook: Uuid },
     KeysChanged { notebook: Uuid, epoch: u32 },
     /// The notebook is no longer on the server.
     Deleted { notebook: Uuid },
+    /// This connection's account is no longer in the notebook.
+    Out { notebook: Uuid },
     /// This device was taken out of the account: say so and close.
     DeviceRevoked,
     /// The device's account was suspended: say so and close.
@@ -99,6 +103,11 @@ impl Hub {
         send(&self.subs, notebook, except, fwd);
     }
 
+    /// Nothing more of `notebook` goes to `account`.
+    pub fn drop_account(&self, notebook: Uuid, account: Uuid) {
+        send(&self.accounts, account, 0, Fwd::Out { notebook });
+    }
+
     pub fn notify(&self, account: Uuid, msg: ServerMsg) {
         send(&self.accounts, account, 0, Fwd::Account(Arc::new(msg)));
     }
@@ -124,7 +133,12 @@ fn send(m: &Conns, key: Uuid, except: u64, fwd: Fwd) {
             None => return,
         }
     };
+    let passing = matches!(fwd, Fwd::Presence { .. });
     for (id, t) in targets {
+        // With much to send already, where somebody is can be missed.
+        if passing && t.tx.capacity() < QUEUE / 2 {
+            continue;
+        }
         if let Err(mpsc::error::TrySendError::Full(_)) = t.tx.try_send(fwd.clone()) {
             folio_log::warn("cloud: connection queue full; closing it", &[("conn", (id as i64).into())]);
             t.overflow.notify_one();

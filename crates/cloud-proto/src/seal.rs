@@ -52,6 +52,8 @@ pub enum Kind {
     Index = 4,
     /// A page's version (`versions.rs`, [`crate::wire::MINOR_PLANS`]).
     Version = 5,
+    /// Who is where ([`crate::presence`], [`crate::wire::MINOR_SHARE`]). Never kept.
+    Presence = 6,
 }
 
 impl Kind {
@@ -62,6 +64,7 @@ impl Kind {
             3 => Some(Kind::Attachment),
             4 => Some(Kind::Index),
             5 => Some(Kind::Version),
+            6 => Some(Kind::Presence),
             _ => None,
         }
     }
@@ -223,7 +226,7 @@ impl DeviceSigner for SigningKeyPair {
 pub fn padded_len(kind: Kind, content_len: usize) -> u64 {
     let n = (content_len + BODY_PREFIX) as u64;
     match kind {
-        Kind::Batch => {
+        Kind::Batch | Kind::Presence => {
             for tier in [256u64, 1024, 4096, 16384] {
                 if n <= tier {
                     return tier;

@@ -88,6 +88,10 @@ fn account(e: &AccountError) -> Shown {
         AccountError::NeedsNotebookPassword | AccountError::OpensAnotherWay => tr!("cloud-acct-err-notebook-password"),
         AccountError::ConfirmPassword => tr!("cloud-acct-err-confirm"),
         AccountError::CannotTakeNotebook => tr!("cloud-acct-err-cannot-take"),
+        AccountError::InvitationGone => tr!("cloud-share-err-gone"),
+        AccountError::BadInvitation => tr!("cloud-share-err-bad"),
+        AccountError::CannotInvite => tr!("cloud-share-err-cannot"),
+        AccountError::AlreadyMember => tr!("cloud-share-err-member"),
         AccountError::PasskeyCancelled => tr!("cloud-acct-err-passkey-cancelled"),
         AccountError::PasskeyAlreadyThere => tr!("cloud-acct-err-passkey-there"),
         AccountError::PasskeyRefused => tr!("cloud-acct-err-passkey-refused"),
@@ -122,7 +126,7 @@ mod tests {
         use AccountError::*;
         let all = [
             WrongCode, CodeGone, WrongPassword { left: None }, WrongPassword { left: Some(0) }, WrongPassword { left: Some(3) }, WrongRecoveryKey, Locked { retry_after_ms: 90_000 }, AccountExists, NoAccount, NeedsNotebookPassword,
-            ConfirmPassword, CannotTakeNotebook, PasskeyCancelled, PasskeyAlreadyThere, PasskeyRefused, PasskeyExpired, PasskeyFailed, TooManyPasskeys, PasskeysOff,
+            ConfirmPassword, CannotTakeNotebook, InvitationGone, BadInvitation, CannotInvite, AlreadyMember, PasskeyCancelled, PasskeyAlreadyThere, PasskeyRefused, PasskeyExpired, PasskeyFailed, TooManyPasskeys, PasskeysOff,
             NoSpace { used: 2, quota: 1 }, NotFolioCloud, Unproven, AppTooOld, ServerTooOld, BrowserFailed, BadLinkCode, LinkExhausted, LinkExpired, LinkCancelled, LinkTaken, LinkTampered, AddressTaken, SharesNotebooks,
             Deleting { at_ms: 1_800_000_000_000 },
         ];

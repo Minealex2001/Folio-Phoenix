@@ -1363,7 +1363,11 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   cuenta, servidor propio, sin cuenta, traer libretas, Inicio, Tareas, árbol, búsqueda y escribir páginas, también sin conexión.
 - Avisos sin contenido, adjuntos solo con wifi o al abrirlos, elegir libretas, ver el plan sin poder pagar y borrar la cuenta.
 
+- **Avisos de tareas y sincronizar con la app cerrada (2026-12-24):** los avisos los da el teléfono solo, sin servidor.
+
 **C7, compartir y equipos**
+- **Hecho por dentro (2026-12-24), sin nada en pantalla:** invitar por correo o por enlace, aceptar, cambiar el papel, quitar, abandonar y
+  presencia cifrada (`FOLIO_CLOUD_CRIPTO.md`). La pantalla espera a que el dueño apruebe la maqueta `crates/ui/mockup/compartir/`.
 - Compartir libretas propias (Personal) y recibirlas (Gratis), con enlace o por correo; una libreta compartida **no aparece hasta que se
   acepta** (**dueño**, 2026-12-23); también las que tienen contraseña.
 - Roles, pasar la propiedad, quitar a alguien, huella para comprobar a una persona, presencia y cursores.
