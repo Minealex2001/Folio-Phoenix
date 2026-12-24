@@ -7,7 +7,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -236,7 +236,7 @@ impl Folio {
     /// It was seen to end.
     pub fn recording_seen(&self) {
         let mut l = lock(&self.0.hearing.live);
-        if l.as_ref().is_some_and(|r| matches!(r.now().look, RecordLook::Done | RecordLook::Failed)) {
+        if l.as_ref().is_some_and(|r| matches!(r.now().look, RecordLook::Done | RecordLook::Failed | RecordLook::Dropped)) {
             *l = None;
         }
     }
@@ -252,6 +252,8 @@ pub enum RecordLook {
     Working,
     Done,
     Failed,
+    /// Thrown away while it was recorded.
+    Dropped,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -297,6 +299,8 @@ pub struct Recording {
     model: String,
     /// The audio is already in the notebook: only the text is new.
     again: bool,
+    /// It was thrown away while it went on.
+    dropped: AtomicBool,
 }
 
 #[uniffi::export]
@@ -341,6 +345,48 @@ impl Recording {
             self.tell(Ctl::Stop);
         }
     }
+
+    /// The name of the meeting, while it is recorded.
+    pub fn rename(&self, title: String) -> Result<()> {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return Ok(());
+        }
+        let now = {
+            let mut n = lock(&self.now);
+            n.title = title.clone();
+            n.clone()
+        };
+        self.tell(Ctl::Meta(meta(&now, self.started_ms)));
+        self.nb.meeting_rename(now.page, now.block, title)
+    }
+
+    /// Throw it away: what was recorded, and its meeting.
+    pub fn drop_it(&self) -> Result<()> {
+        let (page, block) = {
+            let mut n = lock(&self.now);
+            if !matches!(n.look, RecordLook::Recording | RecordLook::Paused) {
+                return Ok(());
+            }
+            (n.look, n.level) = (RecordLook::Dropped, 0.0);
+            (n.page.clone(), n.block.clone())
+        };
+        self.dropped.store(true, Ordering::Relaxed);
+        // If Folio is closed before the engine ends, it is not offered again.
+        if let Err(e) = std::fs::write(self.dir.join(DROPPED), b"") {
+            folio_log::warn("phone: meetings: the mark of a dropped one was not written", &[("error", folio_log::text(e.to_string()))]);
+        }
+        self.tell(Ctl::Stop);
+        folio_log::info("phone: meetings: dropped while recording", &[]);
+        self.nb.meeting_delete(page, block)
+    }
+}
+
+/// In the folder of a recording that was thrown away.
+const DROPPED: &str = "dropped";
+
+fn meta(n: &RecordNow, started_ms: i64) -> Value {
+    json!({ "pageId": n.page, "blockId": n.block, "notebook": n.notebook, "startedMs": started_ms, "title": n.title })
 }
 
 fn turn(s: Segment) -> Turn {
@@ -355,6 +401,13 @@ impl Recording {
     }
 
     fn heard(&self, e: Event) {
+        if self.dropped.load(Ordering::Relaxed) {
+            if matches!(e, Event::Failed { .. } | Event::Finished { .. }) {
+                *lock(&self.ctl) = None;
+                let _ = std::fs::remove_dir_all(&self.dir);
+            }
+            return;
+        }
         match e {
             Event::Level { t_ms, mic, .. } => {
                 let mut n = lock(&self.now);
@@ -477,6 +530,7 @@ fn make(s: &mut Store, page: Option<String>, title: &str, started: i64) -> Res<(
     let id = format!("{page}_{}", uuid());
     let mut b = meeting::new_block(id.clone(), title, None);
     b.extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    meeting::set_recorder(&mut b.extra, &s.actor().device, true);
     s.insert_block_between(&page, all.last().map(|b| b.id.as_str()), None, &b)?;
     let notes = Block { id: format!("{page}_{}", uuid()), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Default::default() };
     s.insert_block_between(&page, Some(&id), None, &notes)?;
@@ -525,6 +579,7 @@ impl Notebook {
             nb: self.clone(),
             dir: dir.clone(),
             again: source.is_some() && feed.is_none(),
+            dropped: AtomicBool::new(false),
             feed,
             ctl: Mutex::new(Some(tx)),
             now: Mutex::new(now.clone()),
@@ -543,7 +598,7 @@ impl Notebook {
             to.heard(e)
         });
         let language = me.language();
-        let meta = json!({ "pageId": now.page, "blockId": now.block, "notebook": now.notebook, "startedMs": started_ms, "title": now.title });
+        let meta = meta(&now, started_ms);
         std::thread::Builder::new().name("folio-meeting".into()).spawn(move || match source {
             Some(s) => session::record(Config { dir, resume: false, language, live: false, model_name: model, meta, mic: true, system: false, speakers: None, patient }, s, loader, rx, emit),
             None => session::recover(&dir, loader, language, model, None, emit),
@@ -554,7 +609,7 @@ impl Notebook {
 }
 
 fn free(live: &Option<Arc<Recording>>) -> bool {
-    live.as_ref().is_none_or(|r| matches!(r.now().look, RecordLook::Done | RecordLook::Failed))
+    live.as_ref().is_none_or(|r| matches!(r.now().look, RecordLook::Done | RecordLook::Failed | RecordLook::Dropped))
 }
 
 enum How {
@@ -607,7 +662,7 @@ impl Notebook {
                 continue;
             }
             // The audio of one done again is in the notebook.
-            if id.starts_with("again-") || st.recorded_ms() == 0 {
+            if id.starts_with("again-") || st.recorded_ms() == 0 || dir.join(DROPPED).exists() {
                 let _ = std::fs::remove_dir_all(&dir);
                 continue;
             }
@@ -633,7 +688,13 @@ impl Notebook {
 
     /// Without its audio, for good.
     pub fn meeting_forget(&self, id: String) -> Result<()> {
-        Ok(std::fs::remove_dir_all(lost(&*self.inner()?, &id)?).map_err(anyhow::Error::from)?)
+        let dir = lost(&*self.inner()?, &id)?;
+        // Nobody is to wait for it any more.
+        if let Ok(st) = journal::read(&dir) {
+            let of = |k: &str| st.meta[k].as_str().unwrap_or_default().to_string();
+            let _ = self.edit_meeting(&of("pageId"), &of("blockId"), meeting::clear_recorder);
+        }
+        Ok(std::fs::remove_dir_all(dir).map_err(anyhow::Error::from)?)
     }
 }
 
@@ -647,6 +708,8 @@ fn lost(me: &Inner, id: &str) -> Res<PathBuf> {
 pub enum MeetingLook {
     /// Prepared, with nothing recorded.
     Empty,
+    /// Another device is recording it.
+    Elsewhere,
     /// Only the audio.
     Audio,
     Heard,
@@ -715,13 +778,15 @@ pub struct MeetingSeen {
     pub turns: Vec<Turn>,
 }
 
-fn look(m: &Meeting) -> MeetingLook {
+fn look(m: &Meeting, me: &str) -> MeetingLook {
     if !m.summary.is_empty() {
         MeetingLook::Summed
     } else if m.segments.iter().any(|s| !s.text.trim().is_empty()) {
         MeetingLook::Heard
     } else if m.audio.is_some() {
         MeetingLook::Audio
+    } else if m.elsewhere(me, now_ms()).is_some() {
+        MeetingLook::Elsewhere
     } else {
         MeetingLook::Empty
     }
@@ -793,6 +858,7 @@ impl Notebook {
     /// The newest first.
     pub fn meetings(&self) -> Result<Vec<MeetingItem>> {
         self.read(|s| {
+            let me = s.actor().device;
             let mut v: Vec<MeetingItem> = s
                 .meeting_blocks()?
                 .iter()
@@ -804,7 +870,7 @@ impl Notebook {
                         title: title_of(&m, &r.page_title),
                         at_ms: m.started_at_ms.or(r.page_created_ms).or(r.page_edited_ms).unwrap_or_default(),
                         duration_ms: m.duration_ms.unwrap_or_default(),
-                        look: look(&m),
+                        look: look(&m, &me),
                         line: m.summary_line(),
                     })
                 })
@@ -827,7 +893,7 @@ impl Notebook {
                 title: m.title.clone().unwrap_or_default(),
                 at_ms: m.started_at_ms.unwrap_or_default(),
                 duration_ms: m.duration_ms.unwrap_or_default(),
-                look: look(&m),
+                look: look(&m, &s.actor().device),
                 audio,
                 writable,
                 narrative: m.summary.narrative.clone(),
@@ -868,6 +934,24 @@ impl Notebook {
             if s.page_meta(&page)?.is_some_and(|p| p.title == was) {
                 s.rename_page(&page, &title)?;
             }
+            Ok(())
+        })
+    }
+
+    /// The meeting, and its page when it has nothing else: that goes to the trash. In a page with more, the page keeps a
+    /// version with it.
+    pub fn meeting_delete(&self, page: String, block: String) -> Result<()> {
+        let live = lock(&self.inner()?.hearing.live).clone();
+        if live.is_some_and(|r| { let n = r.now(); n.block == block && !matches!(n.look, RecordLook::Done | RecordLook::Failed | RecordLook::Dropped) }) {
+            return Err(anyhow::anyhow!(tr("mobile-meet-busy".into())).into());
+        }
+        let all = self.read(|s| Ok(s.load_blocks(&page)?))?;
+        if all.iter().all(|b| b.id == block || (b.kind == "paragraph" && b.text.trim().is_empty())) {
+            return self.trash_page(page).map(|_| ());
+        }
+        self.change(&page, None, |s| {
+            s.create_snapshot(&page, folio_store::SnapshotReason::Manual, None)?;
+            s.delete_block(&page, &block)?;
             Ok(())
         })
     }

@@ -280,7 +280,7 @@ pub(crate) fn make_meeting_page(
     let started = started.unwrap_or_else(now_ms);
     let b0 = format!("{}_b0", meta.id);
     let mut blk = meeting::new_block(b0.clone(), title, None);
-    blk.extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    starting(&mut blk.extra, started);
     let notes = Block { id: format!("{}_{}", meta.id, crate::ids::uuid_v4()), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Default::default() };
     writer.send_ops(
         &meta.id,
@@ -313,6 +313,25 @@ fn meetings_folder(writer: &crate::writer::WriterHandle, db: &std::path::Path) -
     })
 }
 
+static DEVICE: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+/// The id of this device in the notebook that is open.
+pub(crate) fn this_device() -> String {
+    DEVICE.read().map(|d| d.clone()).unwrap_or_default()
+}
+
+pub(crate) fn set_this_device(id: String) {
+    if let Ok(mut d) = DEVICE.write() {
+        *d = id;
+    }
+}
+
+/// It is being recorded from `started`, on this device.
+pub(crate) fn starting(extra: &mut serde_json::Map<String, serde_json::Value>, started: i64) {
+    extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    meeting::set_recorder(extra, &this_device(), false);
+}
+
 /// Start recording into a page's existing `meeting_note` block (a note prepared from the calendar):
 /// its start time is written; everything else stays. Fails when the block is gone or already recorded.
 /// Blocking.
@@ -323,7 +342,7 @@ fn record_into_block(writer: &crate::writer::WriterHandle, db: &std::path::Path,
         return Err(folio_i18n::tr!("meet-glue-err-note-recorded"));
     }
     let mut extra = b.extra.clone();
-    extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    starting(&mut extra, started);
     writer.send_ops(page_id, vec![BlockOp::Fields { id: block_id.to_string(), patch: BlockPatch { extra: Some(extra), ..Default::default() }, base: Some(b.extra) }]);
     writer.flush(Duration::from_secs(10));
     Ok((page_id.to_string(), block_id.to_string()))
@@ -345,7 +364,7 @@ fn append_meeting_to_page(
     }
     let b0 = format!("{page_id}_{}", crate::ids::uuid_v4());
     let mut blk = meeting::new_block(b0.clone(), title, external);
-    blk.extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    starting(&mut blk.extra, started);
     let notes = Block { id: format!("{page_id}_{}", crate::ids::uuid_v4()), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Default::default() };
     writer.send_ops(
         page_id,

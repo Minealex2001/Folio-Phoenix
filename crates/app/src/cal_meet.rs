@@ -153,7 +153,7 @@ pub fn note_blocks(page_id: &str, title: &str, ev: &EventRef, started: Option<i6
     let meeting_id = format!("{page_id}_{}", crate::ids::uuid_v4());
     let mut m = crate::meeting::new_block(meeting_id.clone(), title, Some(&ev.external()));
     if let Some(s) = started {
-        m.extra.insert("meetingNoteStartedAtMs".into(), s.into());
+        crate::meetings_glue::starting(&mut m.extra, s);
     }
     let mut v = vec![m, blk("h2", tr!("cal-meet-agenda"))];
     let items = agenda(&ev.notes, ev.join.as_ref());

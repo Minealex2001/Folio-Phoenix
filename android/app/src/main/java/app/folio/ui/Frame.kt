@@ -129,21 +129,21 @@ fun Frame(phone: Phone) {
                 }
                 AnimatedVisibility(!keyboard && phone.page?.busy != true, enter = expandVertically(), exit = shrinkVertically()) { Bar(phone, fan) { fan = !fan } }
             }
-            Fan(fan, { fan = false }) { task ->
+            Fan(fan, { fan = false }) { what ->
                 fan = false
-                if (task) phone.catching = true else phone.newPage(null)
+                when (what) { 0 -> phone.catching = true; 1 -> phone.newPage(null); else -> phone.newMeeting() }
             }
             Palette(phone, pull)
         }
     }
     if (phone.catching) CatchSheet(phone)
+    phone.meeting?.let { MeetingSheet(phone, it) }
 }
 
 @Composable
 fun Bar(phone: Phone, fan: Boolean, shown: Boolean = false, onNew: () -> Unit) {
     val likes = phone.likes
     val view = LocalView.current
-    val record = recorder(phone)
     var slid by remember { mutableFloatStateOf(0f) }
     Column(Modifier.background(colors.content).then(if (shown) Modifier else Modifier.navigationBarsPadding())) {
         HorizontalDivider(color = colors.line)
@@ -180,7 +180,7 @@ fun Bar(phone: Phone, fan: Boolean, shown: Boolean = false, onNew: () -> Unit) {
                         if (!shown) when (tool) {
                             Tool.Tree -> phone.treeOpen = true
                             Tool.Quill -> phone.quill.show()
-                            Tool.Record -> record()
+                            Tool.Record -> phone.newMeeting()
                             else -> phone.palette = true
                         }
                     }
@@ -192,10 +192,10 @@ fun Bar(phone: Phone, fan: Boolean, shown: Boolean = false, onNew: () -> Unit) {
 
 /** What can be made, opening upwards from the «+». */
 @Composable
-private fun Fan(open: Boolean, onClose: () -> Unit, onPick: (Boolean) -> Unit) {
+private fun Fan(open: Boolean, onClose: () -> Unit, onPick: (Int) -> Unit) {
     val dim by animateFloatAsState(if (open) .6f else 0f, tween(180), label = "dim")
     if (dim > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }.background(Color.Black).pointerInput(Unit) { detectTapGestures { onClose() } })
-    val what = listOf("circle-check" to "mobile-new-task", "file-plus" to "mobile-new-page")
+    val what = listOf("circle-check" to "mobile-new-task", "file-plus" to "mobile-new-page", "mic" to "mobile-meeting")
     Box(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 82.dp), Alignment.BottomCenter) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             what.forEachIndexed { i, (icon, name) ->
@@ -204,7 +204,7 @@ private fun Fan(open: Boolean, onClose: () -> Unit, onPick: (Boolean) -> Unit) {
                 if (p > .01f) Row(
                     Modifier.graphicsLayer { alpha = p.coerceIn(0f, 1f); translationY = (1 - p) * 60.dp.toPx() * (what.size - i) * .6f; scaleX = .8f + .2f * p; scaleY = scaleX }
                         .shadow(10.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(colors.raised).border(1.dp, colors.lineStrong, RoundedCornerShape(24.dp))
-                        .clickable(role = Role.Button) { onPick(i == 0) }.padding(horizontal = 17.dp, vertical = 12.dp),
+                        .clickable(role = Role.Button) { onPick(i) }.padding(horizontal = 17.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Glyph(icon, null, size = 18.dp, tint = colors.accent)

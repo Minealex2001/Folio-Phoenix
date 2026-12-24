@@ -507,6 +507,11 @@ class Pictures {
         snap("meet-empty")
         fun loud(ms: Int, by: Int) = ByteArray(ms * 32).also { b -> for (i in 0 until ms * 16) { val v = (kotlin.math.sin(i * .17) * by * (.4 + .6 * kotlin.math.abs(kotlin.math.sin(i / 2600.0)))).toInt(); b[i * 2] = v.toByte(); b[i * 2 + 1] = (v shr 8).toByte() } }
         screen.onAllNodesWithText(tr("mobile-record")).onFirst().performClick()
+        rest()
+        screen.onNodeWithContentDescription(tr("mobile-meet-name")).performTextReplacement("El huerto en agosto")
+        rest()
+        snap("meet-new")
+        screen.onNodeWithText(tr("mobile-meet-start")).performClick()
         until("it records") { phone.place == Place.Recording && phone.meets.going != null }
         val r = phone.meets.going!!
         for (i in 0 until 2) { r.feed(loud(1600, 12000)); r.feed(loud(900, 0)); rest(500) }
@@ -532,6 +537,8 @@ class Pictures {
         val told = org.robolectric.Shadows.shadowOf(service.get()).lastForegroundNotification
         assertEquals(tr("mobile-record-paused"), told.extras.getString(android.app.Notification.EXTRA_TITLE))
         assertEquals(2, told.actions.size)
+        screen.runOnUiThread { phone.nameRecording("El huerto") }
+        until("it has another name") { phone.meets.now?.title == "El huerto" }
         press("mobile-record-stop")
         until("its page opens") { phone.place is Place.Meeting }
         until("it is in the list") { phone.meetings.size == 1 }
@@ -560,6 +567,28 @@ class Pictures {
         screen.runOnUiThread { phone.home(); phone.section = 3 }
         rest(1200)
         snap("meet-list")
+        assertEquals("El huerto", phone.meetings[0].title)
+        // Thrown away while it is recorded: nothing is left of it.
+        screen.runOnUiThread { phone.record("", null) }
+        until("another one") { phone.meets.going != null && phone.place == Place.Recording }
+        press("mobile-more")
+        rest()
+        snap("meet-recording-more")
+        screen.onNodeWithText(tr("mobile-record-drop")).performClick()
+        rest()
+        snap("meet-drop")
+        screen.onNodeWithText(tr("mobile-meet-forget")).performClick()
+        until("it is gone") { phone.meets.now == null && phone.meetings.size == 1 && phone.lost.isEmpty() }
+        rest(1200)
+        // And one that was kept, from the list.
+        press("mobile-more")
+        rest()
+        snap("meet-more")
+        screen.onNodeWithText(tr("mobile-meet-delete")).performClick()
+        rest()
+        snap("meet-delete")
+        screen.onNodeWithText(tr("mobile-delete")).performClick()
+        until("it is deleted") { phone.meetings.isEmpty() }
         screen.runOnUiThread { phone.go(Place.Ears) }
         rest(1200)
         snap("meet-ears")

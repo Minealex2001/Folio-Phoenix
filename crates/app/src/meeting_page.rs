@@ -1132,8 +1132,12 @@ impl MeetingPage {
     /// A recording was started for this meeting and never finished: the block has its start but no length, no
     /// turns, no audio and nothing from Quill, and nothing is recording it now.
     fn interrupted(&self) -> bool {
-        self.live.is_none()
-            && self.meeting.as_ref().is_some_and(|m| m.started_at_ms.is_some() && m.duration_ms.is_none() && m.segments.is_empty() && m.audio.is_none() && m.summary.is_empty())
+        self.live.is_none() && self.elsewhere().is_none() && self.meeting.as_ref().is_some_and(|m| m.unfinished())
+    }
+
+    /// Another device is recording it (`true`: a phone).
+    fn elsewhere(&self) -> Option<bool> {
+        self.live.is_none().then(|| self.meeting.as_ref()?.elsewhere(&crate::meetings_glue::this_device(), crate::keys::now_ms()).map(|r| r.phone))?
     }
 
     fn title(&self) -> String {
@@ -2407,6 +2411,7 @@ impl MeetingPage {
         let body: AnyElement = if self.rows.is_empty() {
             let msg = match &self.meeting {
                 Some(m) if !m.transcription_enabled => folio_i18n::tr_static!("meet-page-empty-audio-only"),
+                _ if self.elsewhere().is_some() => folio_i18n::tr_static!("meet-page-elsewhere-body"),
                 _ if self.interrupted() => folio_i18n::tr_static!("meet-page-empty-interrupted"),
                 _ if live.is_some() => folio_i18n::tr_static!("meet-page-empty-waiting"),
                 _ => folio_i18n::tr_static!("meet-page-empty"),
@@ -2922,6 +2927,15 @@ impl Render for MeetingPage {
                             .pt(t.space_6)
                             .pb(t.space_10)
                             .child(self.header(&t, cx))
+                            .children(self.elsewhere().map(|phone| {
+                                div().mt(t.space_6).w_full().flex().items_start().gap(t.space_3).p(t.space_3_5).rounded(t.radius_lg).border_1().border_color(t.border_subtle).bg(t.accent_soft)
+                                    .child(Icon::new(IconName::Mic).size(t.icon_md).color(t.accent_text))
+                                    .child(
+                                        div().flex_1().min_w_0().flex().flex_col().gap(t.space_1).text_size(t.text_sm).text_color(t.text_secondary)
+                                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(if phone { folio_i18n::tr_static!("meet-page-phone") } else { folio_i18n::tr_static!("meet-page-elsewhere") }))
+                                            .child(folio_i18n::tr_static!("meet-page-elsewhere-body")),
+                                    )
+                            }))
                             .children(self.interrupted().then(|| {
                                 div().mt(t.space_6).w_full().flex().items_start().gap(t.space_3).p(t.space_3_5).rounded(t.radius_lg).border_1().border_color(t.warning_border).bg(t.warning_soft)
                                     .child(Icon::new(IconName::TriangleAlert).size(t.icon_md).color(t.warning))
@@ -2931,7 +2945,7 @@ impl Render for MeetingPage {
                                             .child(folio_i18n::tr_static!("meet-page-interrupted-body")),
                                     )
                             }))
-                            .children(if self.interrupted() { Vec::new() } else { self.summary_sections(&t, cx) })
+                            .children(if self.interrupted() || self.elsewhere().is_some() { Vec::new() } else { self.summary_sections(&t, cx) })
                             .child(self.section_title(&t, folio_i18n::tr_static!("meet-page-ask-section"), None, None))
                             .child(self.ask_card(&t, cx)),
                     );

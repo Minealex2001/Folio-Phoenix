@@ -454,6 +454,8 @@ pub struct Meeting {
     pub tags: Vec<String>,
     /// The audio was deleted (retention) at this time.
     pub audio_removed_at_ms: Option<i64>,
+    /// Where it is being recorded, until what was recorded is kept: see [`set_recorder`].
+    pub recorder: Option<Recorder>,
     /// Who wrote the summary, when Quill did.
     pub summary_by: Option<SummaryBy>,
     /// Quill's guesses for generic speakers still waiting for the user.
@@ -541,6 +543,7 @@ impl Meeting {
                 })
             }),
             started_at_ms: opt_ms(x, "meetingNoteStartedAtMs"),
+            recorder: x.get(RECORDER).and_then(Value::as_object).and_then(|o| Some(Recorder { device: s_of(o, "device")?.into(), phone: s_of(o, "kind") == Some("phone") })),
             duration_ms: opt_ms(x, "meetingNoteDurationMs"),
             model: s_of(x, "meetingNoteModel").map(str::to_string),
             tags: x
@@ -826,12 +829,48 @@ pub fn set_action_meta(block: &mut Block, index: usize, assignee: Option<&str>, 
     true
 }
 
+/// The device a meeting is being recorded on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recorder {
+    /// The id of its copy of the notebook (`Store::actor().device`).
+    pub device: String,
+    pub phone: bool,
+}
+
+const RECORDER: &str = "meetingNoteRecorder";
+
+/// How long another device is believed to be still recording, or to have it and not have sent it.
+const PATIENCE_MS: i64 = 24 * 3_600_000;
+
+/// `device` starts to record it: the others, which only get the empty block, know that it goes on.
+pub fn set_recorder(extra: &mut Map<String, Value>, device: &str, phone: bool) {
+    extra.insert(RECORDER.into(), json!({ "device": device, "kind": if phone { "phone" } else { "computer" } }));
+}
+
+/// The recording will never come.
+pub fn clear_recorder(block: &mut Block) -> bool {
+    block.extra.remove(RECORDER).is_some()
+}
+
+impl Meeting {
+    /// It was started, and nothing of it has been kept.
+    pub fn unfinished(&self) -> bool {
+        self.started_at_ms.is_some() && self.duration_ms.is_none() && self.audio.is_none() && self.segments.is_empty() && self.summary.is_empty()
+    }
+
+    /// The other device that is recording it, as far as `me` knows.
+    pub fn elsewhere(&self, me: &str, now_ms: i64) -> Option<&Recorder> {
+        self.recorder.as_ref().filter(|r| r.device != me && self.unfinished() && self.started_at_ms.is_some_and(|s| now_ms - s < PATIENCE_MS))
+    }
+}
+
 /// Write a finished recording into a block: segments (and the legacy transcript text), times, model.
 pub fn store_recording(block: &mut Block, segs: &[Segment], started_at_ms: i64, duration_ms: i64, model: &str) {
     block.text = transcript_text(segs);
     block.extra.insert("meetingNoteSegments".into(), segments_to_value(segs));
     block.extra.insert("meetingNoteStartedAtMs".into(), started_at_ms.into());
     block.extra.insert("meetingNoteDurationMs".into(), duration_ms.into());
+    block.extra.remove(RECORDER);
     if !model.is_empty() {
         block.extra.insert("meetingNoteModel".into(), model.into());
     }
@@ -1391,5 +1430,20 @@ mod tests {
         assert!(b.text.starts_with("Luis: Hola a todos."));
         set_speaker_hints(&mut b, &[]);
         assert!(!b.extra.contains_key("meetingNoteSpeakerHints"));
+    }
+
+    #[test]
+    fn a_recording_of_another_device_is_not_an_interrupted_one() {
+        let mut b = new_block("m".into(), "Junta", None);
+        b.extra.insert("meetingNoteStartedAtMs".into(), 1_000.into());
+        set_recorder(&mut b.extra, "phone-1", true);
+        let m = Meeting::from_block(&b).unwrap();
+        assert!(m.unfinished());
+        assert!(m.elsewhere("pc", 60_000).is_some_and(|r| r.phone));
+        assert!(m.elsewhere("phone-1", 60_000).is_none(), "its own is not elsewhere");
+        assert!(m.elsewhere("pc", 1_000 + PATIENCE_MS).is_none(), "it is not waited for for ever");
+        store_recording(&mut b, &[], 1_000, 5_000, "");
+        let m = Meeting::from_block(&b).unwrap();
+        assert!(m.recorder.is_none() && !m.unfinished());
     }
 }

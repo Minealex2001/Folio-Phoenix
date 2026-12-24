@@ -74,6 +74,9 @@ val Problem.said: String
 /** How many days of the calendar are read at each side of the one seen. */
 private const val FAR = 100L
 
+/** A meeting to be recorded: [on] a page that exists, or in one of its own. */
+class Starting(val on: String?)
+
 /** Everything the screens show. Calls to the core are made one after another in [calls], away from the interface. */
 class Phone(app: Application) : AndroidViewModel(app) {
     private val phone = app as FolioPhone
@@ -139,6 +142,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
     var elsewhere = false
     /** A task is being caught in a line. */
     var catching by mutableStateOf(false)
+    /** A meeting about to be recorded. */
+    var meeting: Starting? by mutableStateOf(null)
     /** Shared from another app: it is asked where it goes as soon as there is a notebook open. */
     var sent: Sent? by mutableStateOf(null)
     /** Where each page was left. */
@@ -252,6 +257,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         treeOpen = false
         palette = false
         catching = false
+        meeting = null
         if (what == MainActivity.TASKS || !place.framed) go(Place.Home)
         when (what) {
             MainActivity.TASK -> catching = true
@@ -418,6 +424,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         quill.leave()
         people.leave()
         catching = false
+        meeting = null
         treeOpen = false
         palette = false
         notebook = null
@@ -454,12 +461,32 @@ class Phone(app: Application) : AndroidViewModel(app) {
     // -- meetings
 
     /** With the microphone allowed already. */
-    fun record(on: String?) {
+    fun record(title: String, on: String?) {
         val n = notebook ?: return
         if (meets.now?.look?.over == false) return go(Place.Recording)
         page?.flush()
-        val title = app.folio.ui.trOf("mobile-meet-default", "day" to app.folio.ui.dayShort(LocalDate.now()))
-        call(f = { n.meetingRecord(title, on) }, then = ::recording)
+        call(f = { n.meetingRecord(title.ifBlank { app.folio.ui.meetingName() }, on) }, then = ::recording)
+    }
+
+    /** Its name and where it goes, before anything is recorded. */
+    fun newMeeting(on: String? = null) { if (meets.now?.look?.over == false) go(Place.Recording) else meeting = Starting(on) }
+
+    fun renameMeeting(page: String, block: String, title: String) = change { meetingRename(page, block, title) }
+
+    fun dropMeeting(page: String, block: String) {
+        if (place == Place.Meeting(page, block)) goBack()
+        change { meetingDelete(page, block) }
+    }
+
+    /** What is being recorded, thrown away. */
+    fun dropRecording() {
+        val r = meets.going ?: return
+        call(f = { r.dropIt() }, then = { meets.refresh() })
+    }
+
+    fun nameRecording(title: String) {
+        val r = meets.going ?: return
+        call(f = { r.rename(title) }, then = { meets.refresh(); look() })
     }
 
     fun hear(page: String, block: String) {
@@ -490,6 +517,10 @@ class Phone(app: Application) : AndroidViewModel(app) {
         meets.seen()
         look()
         page?.reload()
+        if (r.look == RecordLook.DROPPED) {
+            if (here) goBack()
+            return
+        }
         if (r.look == RecordLook.FAILED) {
             notice = r.trouble
             if (here) goBack()

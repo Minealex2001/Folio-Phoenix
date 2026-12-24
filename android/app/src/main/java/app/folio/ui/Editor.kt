@@ -207,11 +207,10 @@ fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
     var ask by remember { mutableStateOf("") }
     val picture = photo { b, n -> page.picture(b, n); onClose() }
     val take = camera(phone) { b, n -> page.picture(b, n); onClose() }
-    val record = recorder(phone, page.id)
     val file = file(phone) { page.file(it); onClose() }
     fun put(kind: String) {
         phone.likes.used(kind)
-        if (kind == "record") { onClose(); return record() }
+        if (kind == "record") { onClose(); return phone.newMeeting(page.id) }
         if (kind == "image") return picture()
         if (kind == "camera") return take()
         if (kind == "file") return file()

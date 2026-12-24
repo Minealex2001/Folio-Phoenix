@@ -41,7 +41,7 @@ import app.folio.core.trWith
 import kotlin.concurrent.thread
 
 val RecordLook.live get() = this == RecordLook.RECORDING || this == RecordLook.PAUSED
-val RecordLook.over get() = this == RecordLook.DONE || this == RecordLook.FAILED
+val RecordLook.over get() = this == RecordLook.DONE || this == RecordLook.FAILED || this == RecordLook.DROPPED
 
 /** «1:02:07». */
 fun clock(ms: Long): String = (ms / 1000).let { s -> if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
@@ -84,6 +84,7 @@ class Meets(private val app: FolioPhone) {
 
     fun pause(yes: Boolean) { going?.pause(yes); soon() }
     fun stop() { going?.stop(); soon() }
+    fun refresh() = soon()
     fun mark(kind: String, label: String = "") { going?.mark(kind, label); soon() }
     private fun soon() { now = going?.now() }
 

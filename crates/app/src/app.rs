@@ -768,6 +768,9 @@ impl FolioApp {
                 self.sidebar_message =
                     if self.rows.is_empty() { Some((folio_i18n::tr!("shell-app-no-pages", shortcut = crate::wording::shortcut("Mod+N")).into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
+                if let Ok(s) = n.reader.lock() {
+                    crate::meetings_glue::set_this_device(s.actor().device);
+                }
                 self.notebook_prefs_opened(&n.info.db, n.notebook_prefs.as_deref(), cx);
                 self.backup_notebook_opened(cx);
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));

@@ -139,6 +139,8 @@ pub struct LiveInfo {
 enum RecState {
     Recording,
     Interrupted,
+    /// On another device (`true`: a phone).
+    Elsewhere(bool),
     Done,
 }
 
@@ -545,7 +547,9 @@ impl MeetingsHub {
         let m = &e.meeting;
         if self.live.as_ref().is_some_and(|l| l.page_id == e.page_id) {
             RecState::Recording
-        } else if m.started_at_ms.is_some() && m.duration_ms.is_none() && m.audio.is_none() && m.segments.is_empty() {
+        } else if let Some(r) = m.elsewhere(&crate::meetings_glue::this_device(), crate::keys::now_ms()) {
+            RecState::Elsewhere(r.phone)
+        } else if m.unfinished() {
             RecState::Interrupted
         } else {
             RecState::Done
@@ -607,6 +611,7 @@ impl MeetingsHub {
         } else if m.segments.is_empty() {
             let (text, color) = match self.state_of(e) {
                 RecState::Recording => (folio_i18n::tr!("meet-hub-rec-now"), t.danger_text),
+                RecState::Elsewhere(phone) => (if phone { folio_i18n::tr!("meet-hub-rec-phone") } else { folio_i18n::tr!("meet-hub-rec-elsewhere") }, t.text_muted),
                 RecState::Interrupted => (folio_i18n::tr!("meet-hub-rec-interrupted"), t.warning),
                 RecState::Done => (folio_i18n::tr!("meet-hub-no-transcript"), t.text_faint),
             };
