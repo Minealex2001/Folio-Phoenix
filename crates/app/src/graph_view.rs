@@ -1,7 +1,7 @@
 //! The notebook graph screen: a force-directed drawing of every page and link, with search,
 //! filters, a section legend, an info card and a read-only preview of the clicked page.
 //!
-//! The data is read and laid out off the UI thread (`graph_model::load`, `graph_layout::Runner`);
+//! The data is read and laid out off the UI thread (`load`, `graph_layout::Runner`);
 //! the drawing itself lives in `graph_canvas`.
 
 use folio_i18n::tr;
@@ -67,6 +67,12 @@ impl Focusable for GraphScreen {
     fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
         self.canvas.read(cx).focus_handle(cx)
     }
+}
+
+/// Read the whole link graph (every live page, orphans included). Runs on a background thread.
+pub fn load(db: &PathBuf) -> Result<GraphModel, String> {
+    let work = || -> anyhow::Result<GraphModel> { Ok(GraphModel::build(crate::opener::open_reader(db)?.graph(true)?)) };
+    work().map_err(|e| format!("{e:#}"))
 }
 
 /// The scene of the whole notebook.
@@ -158,7 +164,7 @@ impl GraphScreen {
         self.load = Load::Loading;
         self.started = Instant::now();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let r = cx.background_spawn(async move { graph_model::load(&db) }).await;
+            let r = cx.background_spawn(async move { load(&db) }).await;
             this.update(cx, |this, cx| {
                 match r {
                     Ok(m) => {

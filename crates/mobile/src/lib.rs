@@ -8,6 +8,8 @@
 mod calendar;
 mod draw;
 mod error;
+mod graph;
+mod inner;
 mod meeting;
 mod more;
 mod notebook;
@@ -33,6 +35,8 @@ use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
 
 pub use error::Problem;
+pub use inner::{Within, InnerAct};
+pub use graph::{GraphLook, GraphSpot, GraphTie};
 pub use calendar::{CalEvent, CalendarRow, EventDraft, Moment, Reach, RepeatChoice, calendar_colors, repeat_choices};
 pub use draw::{BoardNode, CanvasAct, canvas_templates};
 pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetingAction, MeetingAudio, MeetingItem, MeetingLook, MeetingMark, MeetingPoint, MeetingSeen, RecordLook, RecordNow, Recording, Summing, Turn};

@@ -171,15 +171,6 @@ fun Way(phone: Phone, r: BlockRow) {
     }
 }
 
-/** On a phone, one column after another. */
-@Composable
-fun Columns(phone: Phone, page: PageState, l: Line) {
-    val cols by produceState<List<List<Line>>>(emptyList(), l.id, page.edited, phone.files) { value = withContext(phone.calls) { runCatching { phone.notebook?.columns(page.id, l.id) }.getOrNull() }?.map { c -> c.map { Line(it) } } ?: value }
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
-        for (c in cols) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.surface).padding(12.dp, 6.dp)) { for (b in c) Block(phone, page, b, true) }
-    }
-}
-
 // -- drawn from a source
 
 @Composable

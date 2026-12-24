@@ -34,6 +34,7 @@ import app.folio.core.EventDraft
 import app.folio.core.MeetingLook
 import app.folio.core.CanvasAct
 import app.folio.core.DataAct
+import app.folio.core.InnerAct
 import app.folio.core.KanbanAct
 import app.folio.core.TaskAct
 import app.folio.core.Notebook
@@ -670,6 +671,79 @@ class Pictures {
         screen.runOnUiThread { phone.goBack(); phone.page!!.asked = "sum" }
         rest(2500)
         snap("things-source")
+    }
+
+    /** Columns and the template button: written in their sheet, and pressed. */
+    @Test
+    fun inner() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { nb.createPage(null, "Decidir el riego") }
+        fun act(b: String, a: InnerAct) = nb.innerAct(page, b, a)
+        with {
+            nb.add(page, null, "column_list", "", null, "cols")
+            for ((i, t) in listOf("A favor" to "Ahorra agua", "En contra" to "Cuesta montarlo").withIndex()) {
+                val b = nb.inside(page, "cols").lists[i][0].id
+                act("cols", InnerAct.Write(i.toUInt(), b, "", t.first)); act("cols", InnerAct.Kind(i.toUInt(), b, "h3"))
+                act("cols", InnerAct.Add(i.toUInt(), b, "x$i", "bullet")); act("cols", InnerAct.Write(i.toUInt(), "x$i", "", t.second))
+            }
+            nb.add(page, null, "template_button", "", null, "tpl")
+            act("tpl", InnerAct.Label("Visita al huerto"))
+            nb.add(page, null, "paragraph", "Final", null, "end")
+        }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(3500)
+        screen.onNodeWithText("Visita al huerto").performClick()
+        rest(1500)
+        assertEquals(listOf("template_button", "paragraph", "paragraph"), with { nb.page(page) }.rows.map { it.kind }.takeLast(3))
+        snap("inner-page")
+        screen.onNodeWithText("Ahorra agua").performClick()
+        rest(2000)
+        // An Enter goes on with the list.
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasText("Ahorra agua")).performTextReplacement("Ahorra agua\nY tiempo")
+        rest(2500)
+        snap("inner-sheet")
+        assertEquals(listOf("A favor", "Ahorra agua", "Y tiempo"), with { nb.inside(page, "cols") }.lists[0].map { it.text })
+    }
+
+    /** What joins the pages: in the panel of one, and all of them. */
+    @Test
+    fun graph() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val ids = with {
+            fun link(a: String, b: String) = nb.add(a, null, "paragraph", "ver [@x](folio://open/$b)", null, UUID.randomUUID().toString())
+            val tops = listOf("Huerto", "Cocina", "Viajes").map { nb.createPage(null, it) }
+            val under = listOf("Riego", "Semillas", "Compost", "Calendario de siembra", "Pan de masa madre", "Conservas", "Caldos", "Lisboa", "Maletas").mapIndexed { i, t -> nb.createPage(tops[if (i < 4) 0 else if (i < 7) 1 else 2], t) }
+            for ((a, b) in listOf(0 to 1, 0 to 3, 1 to 3, 2 to 0, 2 to 1, 4 to 5, 5 to 6, 5 to 1, 7 to 8, 3 to 7)) link(under[a], under[b])
+            nb.createPage(null, "Suelta")
+            under
+        }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(ids[0])) }
+        rest(3000)
+        press("mobile-panel")
+        rest(1200)
+        press("views-graph-title")
+        rest(2500)
+        snap("graph-panel")
+        press("mobile-graph-all")
+        rest(3000)
+        snap("graph-all")
+        // Touched where it is drawn: its page, with a card.
+        val look = with { nb.graph(null, 0u, true, false, 1f) }
+        assertEquals(false, look.spots.any { it.title == "Suelta" })
+        // The one of the left edge, whose name is in the drawing: found by trying where it can be.
+        press("mobile-graph-look")
+        rest(1200)
+        press("views-graph-include-orphans")
+        rest(1500)
+        snap("graph-look")
     }
 
     /** The board of a page: a card held down goes to another column, a column is changed, and all a task has. */

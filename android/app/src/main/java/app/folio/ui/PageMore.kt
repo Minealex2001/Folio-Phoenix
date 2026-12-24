@@ -144,6 +144,7 @@ fun Panel(phone: Phone, page: PageState, open: Boolean, onClose: () -> Unit, onL
                     IconBtn("align-left", tr("mobile-outline"), on = at == 0) { at = 0 }
                     IconBtn("history", tr("mobile-history"), on = at == 1) { at = 1 }
                     IconBtn("link", tr("mobile-links"), on = at == 2) { at = 2 }
+                    IconBtn("git-branch", tr("views-graph-title"), on = at == 3) { at = 3 }
                     Spacer(Modifier.weight(1f))
                     IconBtn("x", tr("mobile-close"), onClick = onClose)
                 }
@@ -153,7 +154,8 @@ fun Panel(phone: Phone, page: PageState, open: Boolean, onClose: () -> Unit, onL
                         when (i) {
                             0 -> { Outline(page, onLine); Links(phone, page) }
                             1 -> History(phone, page, onClose)
-                            else -> Links(phone, page)
+                            2 -> Links(phone, page)
+                            else -> GraphPart(phone, page)
                         }
                     }
                 }

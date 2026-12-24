@@ -83,6 +83,7 @@ fun App(phone: Phone) {
                 is Place.Meeting -> MeetingScreen(phone, p)
                 Place.Ears -> EarsScreen(phone)
                 is Place.Data -> DataScreen(phone, p)
+                is Place.Graph -> GraphScreen(phone)
                 is Place.Kanban -> KanbanScreen(phone, p)
                 else -> Frame(phone)
             }

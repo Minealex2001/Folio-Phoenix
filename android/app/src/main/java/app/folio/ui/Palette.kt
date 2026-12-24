@@ -92,6 +92,7 @@ fun Palette(phone: Phone, pull: Pull) {
         Command("quill", tr("mobile-quill-ask")) { phone.palette = false; phone.quill.show() },
         Command("square-stack", tr("mobile-tabs")) { phone.go(Place.Tabs); phone.palette = false },
         Command(if (dark) "sun" else "moon", tr(if (dark) "mobile-cmd-light" else "mobile-cmd-dark")) { phone.likes.theme(if (dark) "light" else "dark") },
+        Command("git-branch", tr("views-graph-title")) { phone.palette = false; phone.go(Place.Graph) },
         Command("trash-2", tr("mobile-trash")) { phone.go(Place.Trash) },
         Command("settings", tr("mobile-settings")) { phone.go(Place.Settings) },
     )

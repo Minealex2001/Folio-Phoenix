@@ -196,3 +196,78 @@ fn a_board_and_all_a_task_has() {
     set(TaskAct::DropStep { n: 1, title: "Primera".into() });
     assert!(nb.task_act(page.clone(), t.clone(), TaskAct::TickStep { n: 1, title: "Primera".into() }).is_err());
 }
+
+/// What joins the pages: around one of them, and all of them.
+#[test]
+fn the_graph() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let [a, b, c, alone] = ["Riego", "Goteros", "Bomba", "Suelta"].map(|t| nb.create_page(None, t.into()).unwrap());
+    let link = |from: &str, to: &str| nb.add(from.into(), None, "paragraph".into(), format!("ver [@x](folio://open/{to})"), None, folio_cloud_proto::Uuid::new_v4().to_string()).unwrap();
+    link(&a, &b);
+    link(&b, &c);
+    let near = |depth| nb.graph(Some(a.clone()), depth, false, false, 0.8).unwrap();
+    let one = near(1);
+    assert_eq!(one.spots.iter().map(|s| (s.title.as_str(), s.hop)).collect::<Vec<_>>(), [("Riego", 0), ("Goteros", 1)]);
+    assert!((one.spots[0].x, one.spots[0].y) == (0., 0.) && one.spots[0].main);
+    let two = near(2);
+    assert_eq!((two.spots.len(), two.ties.len()), (3, 2));
+    assert_eq!(nb.graph(Some(alone.clone()), 2, false, false, 1.).unwrap().spots.len(), 1);
+    let all = |alone| nb.graph(None, 0, true, alone, 1.).unwrap();
+    assert!(all(false).spots.iter().all(|s| s.page != alone && s.x.is_finite()));
+    assert!(all(true).spots.iter().any(|s| s.page == alone));
+    // The same places each time.
+    assert_eq!(all(true), all(true));
+    assert_eq!(nb.links(c).unwrap().len(), 1);
+}
+
+/// Columns and the button that puts what it has.
+#[test]
+fn blocks_that_hold_blocks() {
+    use folio_mobile::InnerAct as Do;
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Obra".into()).unwrap();
+    let id = || folio_cloud_proto::Uuid::new_v4().to_string();
+    let (c, t) = (id(), id());
+    nb.add(page.clone(), None, "column_list".into(), String::new(), None, c.clone()).unwrap();
+    nb.add(page.clone(), None, "template_button".into(), String::new(), None, t.clone()).unwrap();
+    let look = |b: &str| nb.inside(page.clone(), b.into()).unwrap();
+    let act = |b: &str, a: Do| nb.inner_act(page.clone(), b.into(), a);
+
+    let l = look(&c);
+    assert_eq!((l.label, l.lists.len(), l.grows, l.shrinks), (None, 2, true, false));
+    let first = l.lists[0][0].id.clone();
+    act(&c, Do::Write { list: 0, id: first.clone(), base: String::new(), text: "Pros".into() }).unwrap();
+    act(&c, Do::Kind { list: 0, id: first.clone(), kind: "h2".into() }).unwrap();
+    act(&c, Do::Add { list: 0, after: Some(first.clone()), id: "n1".into(), kind: "todo".into() }).unwrap();
+    act(&c, Do::Tick { list: 0, id: "n1".into(), on: true }).unwrap();
+    let l = look(&c).lists;
+    assert_eq!(l[0].iter().map(|b| (b.kind.as_str(), b.text.as_str(), b.done)).collect::<Vec<_>>(), [("h2", "Pros", false), ("todo", "", true)]);
+    assert!(act(&c, Do::Kind { list: 0, id: first.clone(), kind: "canvas".into() }).is_err());
+    act(&c, Do::AddColumn).unwrap();
+    assert!(!look(&c).grows && look(&c).shrinks);
+    act(&c, Do::DropColumn { list: 2 }).unwrap();
+    assert!(act(&c, Do::DropColumn { list: 0 }).is_err());
+    act(&c, Do::Drop { list: 0, id: first }).unwrap();
+    act(&c, Do::Drop { list: 0, id: "n1".into() }).unwrap();
+    assert_eq!(look(&c).lists[0].len(), 1, "there is always somewhere to write");
+
+    let l = look(&t);
+    act(&t, Do::Write { list: 0, id: l.lists[0][0].id.clone(), base: l.lists[0][0].text.clone(), text: "Hoy".into() }).unwrap();
+    act(&t, Do::Add { list: 0, after: None, id: "n2".into(), kind: "todo".into() }).unwrap();
+    act(&t, Do::Label { text: "Diario".into() }).unwrap();
+    assert_eq!(look(&t).label.as_deref(), Some("Diario"));
+    for _ in 0..2 {
+        nb.press_template(page.clone(), t.clone()).unwrap();
+    }
+    let rows = nb.page(page.clone()).unwrap().rows;
+    let kinds: Vec<_> = rows.iter().map(|r| r.kind.as_str()).collect();
+    let i = kinds.iter().position(|k| *k == "template_button").unwrap();
+    assert_eq!(kinds[i + 1..], ["paragraph", "todo", "paragraph", "todo"]);
+    assert_eq!(rows.iter().map(|r| &r.id).collect::<std::collections::HashSet<_>>().len(), rows.len());
+    assert!(nb.undo(page.clone()).unwrap());
+    assert_eq!(nb.page(page).unwrap().rows.len(), rows.len() - 2, "all of it is one step");
+}

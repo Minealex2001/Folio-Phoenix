@@ -12,6 +12,8 @@ pub mod crypto;
 pub mod dateparse;
 pub mod fs;
 pub mod history;
+pub mod graph_layout;
+pub mod graph_model;
 pub mod hlc;
 pub mod links;
 pub mod order;

@@ -1,0 +1,181 @@
+//! The blocks that hold blocks: columns and the template button.
+
+use anyhow::{Context as _, Result as Res, bail, ensure};
+use folio_core::Block;
+use folio_interop::composite::{self, COLUMNS, Column, Columns, TEMPLATE, Template, inner_block, new_inner_id};
+use folio_store::merge::merge_block_text;
+
+use crate::Result;
+use crate::notebook::Notebook;
+use crate::page::{self, BlockRow};
+use crate::rich::block_of;
+
+/// What is inside: one list for each column, or the one that a button puts.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Within {
+    /// What a button says; `None`: they are columns.
+    pub label: Option<String>,
+    pub lists: Vec<Vec<BlockRow>>,
+    /// There may be one more column, or one less.
+    pub grows: bool,
+    pub shrinks: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Enum)]
+pub enum InnerAct {
+    /// The words of a block that said `base`.
+    Write { list: u32, id: String, base: String, text: String },
+    Kind { list: u32, id: String, kind: String },
+    Tick { list: u32, id: String, on: bool },
+    /// After `after`, or at the end.
+    Add { list: u32, after: Option<String>, id: String, kind: String },
+    Drop { list: u32, id: String },
+    Label { text: String },
+    AddColumn,
+    DropColumn { list: u32 },
+}
+
+enum Held {
+    Columns(Columns),
+    Template(Template),
+}
+
+fn fresh() -> String {
+    new_inner_id("m")
+}
+
+fn held(b: &Block) -> Res<Held> {
+    Ok(match b.kind.as_str() {
+        COLUMNS => Held::Columns(Columns::load(&b.text, &mut fresh)),
+        TEMPLATE => Held::Template(Template::load(&b.text)),
+        k => bail!("a block that holds none: {k}"),
+    })
+}
+
+fn act(h: &mut Held, what: InnerAct) -> Res<()> {
+    fn list(h: &mut Held, i: u32) -> Res<&mut Vec<Block>> {
+        Ok(match h {
+            Held::Columns(c) => &mut c.columns.get_mut(i as usize).context("the column is gone")?.blocks,
+            Held::Template(t) => &mut t.blocks,
+        })
+    }
+    let at = |l: &[Block], id: &str| l.iter().position(|b| b.id == id).context("the block is gone");
+    match what {
+        InnerAct::Write { list: i, id, base, text } => {
+            let l = list(h, i)?;
+            let k = at(l, &id)?;
+            l[k].text = merge_block_text(&l[k].kind, &base, &l[k].text, &text);
+        }
+        InnerAct::Kind { list: i, id, kind } => {
+            ensure!(composite::column_kind_ok(&kind), "not a kind that goes inside");
+            let l = list(h, i)?;
+            let k = at(l, &id)?;
+            l[k].checked = (kind == "todo").then_some(false);
+            l[k].kind = kind;
+        }
+        InnerAct::Tick { list: i, id, on } => {
+            let l = list(h, i)?;
+            let k = at(l, &id)?;
+            l[k].checked = Some(on);
+        }
+        InnerAct::Add { list: i, after, id, kind } => {
+            ensure!(composite::column_kind_ok(&kind), "not a kind that goes inside");
+            let l = list(h, i)?;
+            let k = after.and_then(|a| at(l, &a).ok()).map_or(l.len(), |k| k + 1);
+            let mut b = inner_block(id, &kind, "");
+            b.depth = k.checked_sub(1).map_or(0, |k| l[k].depth);
+            l.insert(k, b);
+        }
+        InnerAct::Drop { list: i, id } => {
+            let l = list(h, i)?;
+            let k = at(l, &id)?;
+            l.remove(k);
+            // There is always somewhere to write.
+            if l.is_empty() {
+                l.push(inner_block(fresh(), "paragraph", ""));
+            }
+        }
+        InnerAct::Label { text } => match h {
+            Held::Template(t) => t.label = text.trim().into(),
+            Held::Columns(_) => bail!("columns have no name"),
+        },
+        InnerAct::AddColumn => match h {
+            Held::Columns(c) => ensure!(c.add_column(&mut fresh), "no more columns"),
+            Held::Template(_) => bail!("a button has no columns"),
+        },
+        InnerAct::DropColumn { list } => match h {
+            Held::Columns(c) => ensure!(c.remove_column(list as usize), "the last columns"),
+            Held::Template(_) => bail!("a button has no columns"),
+        },
+    }
+    Ok(())
+}
+
+/// Copies of `blocks` with ids of their own, as deep as the button is.
+fn copies(blocks: &[Block], depth: u32) -> Vec<Block> {
+    let base = blocks.first().map_or(0, |b| b.depth);
+    blocks
+        .iter()
+        .map(|b| {
+            let mut b = b.clone();
+            b.id = folio_cloud_proto::Uuid::new_v4().to_string();
+            b.kind = composite::canonical(&b.kind).into();
+            b.depth = b.depth.saturating_sub(base) + depth;
+            b.extra.remove("syncGroupId");
+            b
+        })
+        .collect()
+}
+
+#[uniffi::export]
+impl Notebook {
+    pub fn inside(&self, page: String, block: String) -> Result<Within> {
+        self.read(|s| {
+            Ok(match held(&block_of(s, &page, &block)?)? {
+                Held::Columns(c) => Within {
+                    label: None,
+                    lists: c.columns.iter().map(|c: &Column| page::rows(&c.blocks, false)).collect(),
+                    grows: c.columns.len() < composite::MAX_COLUMNS,
+                    shrinks: c.columns.len() > composite::MIN_COLUMNS,
+                },
+                Held::Template(t) => Within { label: Some(t.shown_label().into()), lists: vec![page::rows(&t.blocks, false)], grows: false, shrinks: false },
+            })
+        })
+    }
+
+    pub fn inner_act(&self, page: String, block: String, what: InnerAct) -> Result<()> {
+        let key = match &what {
+            InnerAct::Write { id, .. } => Some(format!("{block}/{id}")),
+            InnerAct::Label { .. } => Some(format!("{block}/label")),
+            _ => None,
+        };
+        self.change(&page, key.as_deref(), |s| {
+            let b = block_of(s, &page, &block)?;
+            let mut h = held(&b)?;
+            act(&mut h, what)?;
+            let text = match h {
+                Held::Columns(c) => c.encode(),
+                Held::Template(t) => t.encode(),
+            };
+            s.edit_block_text(&page, &block, &b.text, &text)?;
+            Ok(())
+        })
+    }
+
+    /// Puts what the button has, below it.
+    pub fn press_template(&self, page: String, block: String) -> Result<()> {
+        self.change(&page, None, |s| {
+            let all = s.load_blocks(&page)?;
+            let i = all.iter().position(|b| b.id == block).context("the button is gone")?;
+            let Held::Template(t) = held(&all[i])? else { bail!("not a button") };
+            // Below what is inside it, too.
+            let end = (i + 1..all.len()).find(|&k| all[k].depth <= all[i].depth).unwrap_or(all.len());
+            let mut after = all[end - 1].id.clone();
+            for b in copies(&t.blocks, all[i].depth) {
+                s.insert_block_between(&page, Some(&after), None, &b)?;
+                after = b.id;
+            }
+            Ok(())
+        })
+    }
+}

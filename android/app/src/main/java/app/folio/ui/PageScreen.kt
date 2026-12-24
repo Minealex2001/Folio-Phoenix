@@ -90,7 +90,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** Blocks wider than the screen. */
-private val WIDE = setOf("table", "kanban", "database", "equation", "mermaid")
+private val WIDE = setOf("column_list", "table", "kanban", "database", "equation", "mermaid")
 
 /** What is over a page. */
 private enum class Over { Menu, Insert, Kind, KindAll, MoveAll, Mention }

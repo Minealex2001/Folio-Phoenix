@@ -171,7 +171,10 @@ impl Notebook {
 
     /// The pages that name this one.
     pub fn links(&self, id: String) -> Result<Vec<Link>> {
-        self.read(|s| Ok(s.backlinks(&id, 100)?.into_iter().filter(|g| !g.trashed).map(|g| Link { page: g.page_id, title: plain(&g.title), icon: icon(g.emoji) }).collect()))
+        self.here(|s| {
+            crate::graph::index(s)?;
+            Ok(s.backlinks(&id, 100)?.into_iter().filter(|g| !g.trashed).map(|g| Link { page: g.page_id, title: plain(&g.title), icon: icon(g.emoji) }).collect())
+        })
     }
 
     /// `None`: it is gone.

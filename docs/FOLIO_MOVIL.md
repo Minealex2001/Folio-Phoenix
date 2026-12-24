@@ -30,6 +30,8 @@ configurable, «+» que se abre en Tarea y Página, paleta al tirar hacia abajo 
   escritorio (`folio_store::dateparse`).
 - **Páginas:** icono, portada, etiquetas, ruta, esquema, historial con restaurar, enlaces, favoritas (viajan con la libreta) y papelera. Se escriben
   texto, títulos, listas, casillas, tareas, citas, avisos, desplegables, código, separadores e imágenes del teléfono, con deshacer y rehacer.
+- **Grafo** (`graph.rs`, `ui/Graph.kt`): alrededor de la página, en su panel, y el de toda la libreta, desde ahí o desde la paleta. Las posiciones las calcula el núcleo
+  con el mismo código que el escritorio (`folio_store::{graph_layout, graph_model}`).
 - **El árbol** sale al deslizar hacia la derecha desde cualquier sitio de Inicio o de una página (`Drawer.kt`), no solo desde el borde, que es del «atrás» de Android.
 - **Escribir a mano (S Pen):** el campo guarda solo lo escrito, sin letras escondidas, y no se toca mientras el teclado compone; el Retroceso al
   principio de un bloque se oye en la `InputConnection` (`Blocks.kt`, `Backspace`). Prueba: `Pictures.handwriting`.
@@ -41,9 +43,9 @@ configurable, «+» que se abre en Tarea y Página, paleta al tirar hacia abajo 
 - **Ajustes** (de este teléfono): tema, acento, títulos, idioma, barra y gestos. Se guardan en `Likes.kt`.
 
 Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo que aún no tiene
-pantalla (el botón de plantilla, por ejemplo) se enseña con su nombre y no se puede cambiar.
+pantalla se enseña con su nombre y no se puede cambiar.
 
-**Sin hacer:** passkeys y grafo del panel. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
+**Sin hacer:** passkeys. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
 
 ## Libretas con contraseña
@@ -103,7 +105,8 @@ El núcleo está en `crates/mobile/src/rich.rs`; la interfaz, en `ui/Things.kt` 
 - **Bases de datos**: en la página, sus primeras fichas; al tocarla, entera (`Place.Data`), con sus vistas, buscar, fichas nuevas y propiedades. Tabla y tablero se
   ven como tales; calendario, galería y cronología, como lista. Filtros y orden se respetan, pero se cambian en el escritorio.
 - **Ecuaciones y diagramas** (`folio-formula`): dibujados con los colores del tema; al tocarlos, su código con el dibujo al lado.
-- **Columnas**, una debajo de otra y solo para leer. Marcadores, contenido web y páginas incrustadas llevan a su sitio.
+- **Columnas y botón de plantilla** (`inner.rs`, `ui/Inner.kt`): las columnas se ven una debajo de otra; al tocar una se escribe en su hoja. El botón pone lo que tiene
+  debajo, en un solo paso de deshacer, y con el lápiz se cambia. Marcadores, contenido web y páginas incrustadas llevan a su sitio.
 
 ## Compartir hacia Folio y fotos
 

@@ -470,11 +470,11 @@ jobs:
         run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --no-default-features --features metal --target-dir target/worker
       - name: It answers --status
         run: target/worker/release/folio-meeting-worker --status
-      # Its libraries go next to it, as on Linux (there is no `ldd` here, nor the old ABI of libstdc++).
-      - name: sherpa-onnx stays in its own libraries
+      # sherpa-onnx is inside it (crates/meeting-worker/Cargo.toml): nothing of its own has to go beside it.
+      - name: It needs only what macOS has
         run: |
           W=target/worker/release/folio-meeting-worker
-          otool -L "$W" | grep -q libsherpa-onnx-c-api || { otool -L "$W"; exit 1; }
+          if otool -L "$W" | tail -n +2 | grep -v -E '^\s+(/usr/lib/|/System/Library/)'; then exit 1; fi
       # «Automático» picks the large model only when the worker lists a GPU (Metal).
       - name: It lists the Apple GPU
         run: |

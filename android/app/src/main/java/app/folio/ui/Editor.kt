@@ -93,6 +93,8 @@ private val MORE = listOf(
     Triple("table", "table", "mobile-kind-table"),
     Triple("kanban", "square-kanban", "mobile-kind-kanban"),
     Triple("database", "layout-grid", "mobile-kind-database"),
+    Triple("column_list", "columns-2", "shell-ext-block-column-list-label"),
+    Triple("template_button", "layers", "shell-ext-block-template-button-label"),
     Triple("equation", "sigma", "mobile-kind-equation"),
     Triple("mermaid", "git-branch", "mobile-kind-mermaid"),
     Triple("camera", "camera", "mobile-take-photo"),

@@ -130,6 +130,7 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             "database" -> if (still) Told(r) else DataCard(phone, page, l)
             "equation", "mermaid" -> Drawn(phone, page, l, still)
             "column_list" -> if (still) Told(r) else Columns(phone, page, l)
+            "template_button" -> if (still) Told(r) else TemplateButton(phone, page, l)
             "file", "audio", "video" -> if (r.file == null && r.way != null) Way(phone, r) else FileCard(phone, r)
             else -> if (r.way != null) Way(phone, r) else if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Told(r)
         }
@@ -197,7 +198,8 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
             }
         }
         Text(
-            shown, around.pointerInput(l, l.row.writable) { detectTapGestures { write(it - Offset(0f, top.toPx())) } }.semantics { if (l.row.writable) onClick { write(null); true } },
+            // What is only read leaves the touch to what it is in.
+            shown, if (l.row.writable) around.pointerInput(l) { detectTapGestures { write(it - Offset(0f, top.toPx())) } }.semantics { onClick { write(null); true } } else around,
             style = style, onTextLayout = { laid[0] = it },
         )
         return

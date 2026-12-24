@@ -3,11 +3,8 @@
 
 use folio_i18n::tr;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
 
-use folio_store::Graph;
-
-use crate::opener::open_reader;
+use crate::Graph;
 
 /// Colours of the legend (indices into the palette the view builds from the theme); the last one is
 /// "everything else".
@@ -260,16 +257,10 @@ pub fn fold(s: &str) -> String {
         .collect()
 }
 
-/// Read the whole link graph (every live page, orphans included). Runs on a background thread.
-pub fn load(db: &PathBuf) -> Result<GraphModel, String> {
-    let work = || -> anyhow::Result<GraphModel> { Ok(GraphModel::build(open_reader(db)?.graph(true)?)) };
-    work().map_err(|e| format!("{e:#}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use folio_store::{GraphEdge, GraphNode};
+    use crate::{GraphEdge, GraphNode};
 
     fn node(id: &str, parent: Option<&str>, o: u32, i: u32) -> GraphNode {
         GraphNode { id: id.into(), title: id.to_uppercase(), emoji: None, parent_id: parent.map(String::from), out_links: o, in_links: i }

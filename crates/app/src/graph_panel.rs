@@ -28,7 +28,7 @@ use gpui::{
 use crate::app::{Dest, FolioApp};
 use crate::graph_canvas::{CanvasEvent, GraphCanvas, Mode, Scene, SceneEdge, SceneNode, section_colour};
 use crate::graph_layout::{Params, Rng};
-use crate::graph_model::{self, GraphModel, Local, neighbourhood};
+use crate::graph_model::{GraphModel, Local, neighbourhood};
 
 /// The right panel's fourth tab (see `side_screens` and `links_view` for the first three).
 pub const TAB_GRAPH: usize = 3;
@@ -184,7 +184,7 @@ impl GraphPanel {
         self.loading = self.model.is_none();
         self.task = Some(cx.spawn(async move |this, cx| {
             let t0 = Instant::now();
-            let r = cx.background_spawn(async move { graph_model::load(&db) }).await;
+            let r = cx.background_spawn(async move { crate::graph_view::load(&db) }).await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;

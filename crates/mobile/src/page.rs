@@ -401,6 +401,8 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
         "kanban" => {}
         "database" => b.text = folio_core::database::Database::empty().encode(),
         "equation" | "mermaid" => {}
+        "column_list" => b.text = folio_interop::composite::Columns::empty(&mut || folio_interop::composite::new_inner_id("m")).encode(),
+        "template_button" => b.text = folio_interop::composite::Template::default_new().encode(),
         k => ensure!(TEXTS.contains(&k), "not a kind of text"),
     }
     let last = s.load_blocks(page)?.last().map(|b| b.id.clone());

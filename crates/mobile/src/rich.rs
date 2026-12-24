@@ -16,7 +16,7 @@ use crate::Result;
 use crate::notebook::Notebook;
 use crate::page::{self, BlockRow};
 
-fn block_of(s: &Store, page: &str, block: &str) -> Res<Block> {
+pub fn block_of(s: &Store, page: &str, block: &str) -> Res<Block> {
     s.load_blocks(page)?.into_iter().find(|b| b.id == block).context("the block is gone")
 }
 
@@ -233,30 +233,6 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
     })
 }
 
-// ----------------------------------------------------------------------------------------------- columns
-
-/// The blocks inside each column. (Their own JSON: `{"columns":[{"blocks":[{"id","type","text","depth"…}]}]}`.)
-fn columns(text: &str) -> Vec<Vec<Block>> {
-    let v: Value = serde_json::from_str(text).unwrap_or_default();
-    let list = |v: &Value, k: &str| v.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
-    list(&v, "columns")
-        .iter()
-        .map(|c| {
-            list(c, "blocks")
-                .into_iter()
-                .filter_map(|b| {
-                    let Value::Object(mut m) = b else { return None };
-                    let mut said = |k: &str| m.remove(k).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-                    let (id, kind, text) = (said("id"), said("type"), said("text"));
-                    let depth = m.remove("depth").and_then(|v| v.as_u64()).unwrap_or(0).min(8) as u32;
-                    let checked = m.remove("checked").and_then(|v| v.as_bool());
-                    Some(Block { id, kind, text, depth, checked, extra: m })
-                })
-                .collect()
-        })
-        .collect()
-}
-
 // ------------------------------------------------------------------------------------------------- drawn
 
 /// `0xAARRGGBB`, as Android says them.
@@ -374,11 +350,6 @@ impl Notebook {
             Ok(())
         })
     }
-
-    /// What is inside each column, to be read.
-    pub fn columns(&self, page: String, block: String) -> Result<Vec<Vec<BlockRow>>> {
-        self.read(|s| Ok(columns(&block_of(s, &page, &block)?.text).iter().map(|c| page::rows(c, false)).collect()))
-    }
 }
 
 /// The attachment a file, a sound or a film is.
@@ -424,13 +395,6 @@ mod tests {
         assert!(act(&mut db, DataAct::DropRow { row }).unwrap());
         assert!(data(&db, None, "").rows.is_empty());
         assert!(act(&mut db, DataAct::AddProp { name: "x".into(), kind: "nope".into() }).is_err());
-    }
-
-    #[test]
-    fn what_is_inside_the_columns() {
-        let c = columns(r#"{"v":2,"columns":[{"blocks":[{"id":"a","type":"h2","text":"Pros"}]},{"blocks":[{"id":"c","type":"todo","text":"hecho","checked":true}]}]}"#);
-        assert_eq!((c.len(), c[0][0].kind.as_str(), c[1][0].checked), (2, "h2", Some(true)));
-        assert!(columns("roto").is_empty());
     }
 
     #[test]

@@ -50,6 +50,7 @@ sealed interface Place {
     data object Bars : Place
     data object Quill : Place
     data object Trash : Place
+    data object Graph : Place
     data object Recording : Place
     data class Meeting(val page: String, val block: String) : Place
     data object Ears : Place
