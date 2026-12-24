@@ -259,17 +259,18 @@ pub fn task_field(s: &mut Store, page: &str, block: &str, key: &str, value: Opti
 }
 
 /// A block at the end. In a page with nothing written yet, instead of its empty paragraph.
-pub fn append(s: &mut Store, page: &str, kind: &str, text: &str) -> Result<()> {
+pub fn append(s: &mut Store, page: &str, kind: &str, text: &str) -> Result<String> {
     let all = s.load_blocks(page)?;
     let empty = match all.as_slice() {
         [b] if b.kind == "paragraph" && b.text.is_empty() => Some(b.id.clone()),
         _ => None,
     };
-    put(s, page, all.last().map(|b| b.id.as_str()), kind, text, &folio_cloud_proto::Uuid::new_v4().to_string())?;
+    let id = folio_cloud_proto::Uuid::new_v4().to_string();
+    put(s, page, all.last().map(|b| b.id.as_str()), kind, text, &id)?;
     if let Some(b) = empty {
         s.delete_block(page, &b)?;
     }
-    Ok(())
+    Ok(id)
 }
 
 /// A block as it is stored, after `after` or at the end.

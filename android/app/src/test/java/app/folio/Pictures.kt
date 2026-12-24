@@ -1,7 +1,11 @@
 package app.folio
 
+import app.folio.ui.AssistantWindow
+import app.folio.ui.FolioTheme
+
 import java.time.Duration
 import org.robolectric.shadows.ShadowSystemClock
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.performTextClearance
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -430,6 +434,78 @@ class Pictures {
         screen.onNodeWithText("OpenAI").performClick()
         rest(900)
         snap("quill-key")
+    }
+
+    /** The assistant: what it does with the phone, with the notebook and with a question. */
+    @Test
+    fun assistant() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it); app.folio.quillUse("fake", null, "fake", null); it.quillAllow() } } }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Assistant) }
+        rest(1500)
+        snap("assist-settings")
+        val started = ArrayList<android.content.Intent>()
+        var closed = 0
+        var shut = false
+        val stage = object : Stage {
+            override val locked get() = shut
+            override fun start(i: android.content.Intent) = started.add(i)
+            override fun need(permission: String, then: (Boolean) -> Unit) = then(permission != android.Manifest.permission.RECORD_AUDIO)
+            override fun unlock(then: () -> Unit) { shut = false; then() }
+            override fun close() { closed++ }
+        }
+        fun until(what: String, f: () -> Boolean) { repeat(80) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        lateinit var a: Assistant
+        screen.runOnUiThread {
+            a = Assistant(app, kotlinx.coroutines.MainScope(), stage)
+            screen.activity.setContent { FolioTheme(phone.likes) { AssistantWindow(a) } }
+        }
+        rest()
+        fun card() = a.seen as? Seen.Card
+        fun hear(t: String) { screen.runOnUiThread { a.hear(t) }; rest(500) }
+        screen.runOnUiThread { a.words = "¿Dónde van las"; a.loud(.8f) }
+        snap("assist-hear")
+        screen.runOnUiThread { a.listen() }
+        rest()
+        assertEquals("without the microphone it is written", Seen.Typing, a.seen)
+        snap("assist-write")
+        hear("Pon un temporizador de diez minutos")
+        assertEquals("10:00", card()!!.title)
+        assertEquals(600, started.last().getIntExtra(android.provider.AlarmClock.EXTRA_LENGTH, 0))
+        snap("assist-timer")
+        hear("Pon el móvil en silencio")
+        snap("assist-silent")
+        hear("Llama al 600 000 000")
+        assertEquals("nobody is called without a yes", android.provider.AlarmClock.ACTION_SET_TIMER, started.last().action)
+        snap("assist-call")
+        screen.onNodeWithText(tr("mobile-assist-call")).performClick()
+        rest()
+        assertEquals(android.content.Intent.ACTION_CALL, started.last().action)
+        val before = phone.open.size
+        hear("Recuérdame llamar al taller mañana a las diez")
+        until("it asks") { card()?.deeds?.size == 3 }
+        snap("assist-task")
+        screen.onNodeWithText(tr("mobile-assist-may-always")).performClick()
+        until("it is written") { card()?.undo != null }
+        until("the screens know") { phone.open.size == before + 1 }
+        snap("assist-task-done")
+        screen.onNodeWithText(tr("mobile-undo")).performClick()
+        until("it is undone") { phone.open.size == before }
+        hear("¿Dónde van las tomateras?")
+        until("it answers") { a.talk.run { turns.isNotEmpty() && !busy } }
+        snap("assist-answer")
+        shut = true
+        hear("¿Qué hay antes de abril?")
+        assertEquals("nothing of the notes on a locked phone", tr("mobile-assist-locked"), card()!!.says)
+        snap("assist-locked")
+        assertEquals(1, a.talk.turns.size)
+        hear("Recuérdame comprar pan")
+        until("but it is written down") { card()?.undo != null }
+        screen.runOnUiThread { a.end() }
+        rest()
+        assertEquals("the notebook of the screens stays open", nb, app.shown())
     }
 
     /** A notebook with a password: made, shut while the phone was away, and open again. */

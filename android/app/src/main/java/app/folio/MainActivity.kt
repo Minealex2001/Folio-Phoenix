@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         sentIn(intent)?.let { phone.sent = it; return }
-        if (intent.action in ASKED && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) return phone.ask(intent.action!!)
+        if (intent.action in ASKED && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) return phone.ask(intent.action!!, intent.getStringExtra(WHICH))
         phone.goTo(intent.getStringExtra(Reminders.NOTEBOOK) ?: return, intent.getStringExtra(Reminders.PAGE) ?: return, intent.getStringExtra(Reminders.DAY)?.ifEmpty { null })
     }
 
@@ -66,6 +66,10 @@ class MainActivity : ComponentActivity() {
         const val SEARCH = "app.folio.SEARCH"
         const val TASKS = "app.folio.TASKS"
         const val MEETING = "app.folio.MEETING"
-        private val ASKED = setOf(TASK, PAGE, SEARCH, TASKS, MEETING)
+        const val QUILL = "app.folio.QUILL"
+        /** A conversation of Quill: [WHICH]. */
+        const val CHAT = "app.folio.CHAT"
+        const val WHICH = "which"
+        private val ASKED = setOf(TASK, PAGE, SEARCH, TASKS, MEETING, QUILL, CHAT)
     }
 }

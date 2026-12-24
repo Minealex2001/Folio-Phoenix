@@ -1,6 +1,6 @@
 # Quill como asistente del teléfono: notas de la maqueta (2026-12-24)
 
-**El dueño, 2026-12-24: «me encanta».** Pide que no obligue a elegir entre Quill y el asistente de Google: también tiene que manejar el teléfono. Pedido por el dueño: mantener pulsado el botón del asistente, que salga una ventanita de Quill, pase la voz a texto y conteste.
+**Aprobada por el dueño, 2026-12-24, con lo del teléfono, y hecha** (`docs/FOLIO_MOVIL.md`, «Asistente del teléfono»). Pidió que no obligue a elegir entre Quill y el asistente de Google: también tiene que manejar el teléfono. Pedido por el dueño: mantener pulsado el botón del asistente, que salga una ventanita de Quill, pase la voz a texto y conteste.
 
 - **Se puede.** Una aplicación puede ser el asistente digital de Android con un `VoiceInteractionService` o atendiendo `ACTION_ASSIST`
   (<https://source.android.com/docs/core/permissions/android-roles>), y su ventana sale encima de lo que haya

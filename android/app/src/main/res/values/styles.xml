@@ -3,6 +3,11 @@
     <style name="Folio" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/window</item>
     </style>
+    <style name="Assist" parent="Folio">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
     <color name="window">#181917</color>
     <color name="icon">#1E1F1C</color>
 </resources>

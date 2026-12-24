@@ -198,7 +198,7 @@ private fun One(phone: Phone, q: QuillState, t: QuillTurn, last: Boolean) {
                 Text(w, Modifier.padding(start = 8.dp), colors.muted, style = MaterialTheme.typography.labelMedium)
             }
         }
-        t.card?.let { Permission(q, it) }
+        t.card?.let { Permission(q::decide, it) }
         for (c in t.changes) Change(phone, q, c)
         t.trouble?.let { e ->
             Column(Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surface).border(1.dp, colors.line, RoundedCornerShape(16.dp)).padding(14.dp)) {
@@ -245,7 +245,7 @@ private val CITE = Regex("""\[(\d{1,2})](?!\()""")
 
 /** The Markdown of an answer: paragraphs, headings, lists, quotes and code. */
 @Composable
-private fun Answer(t: QuillTurn, onLink: (String) -> Unit) {
+internal fun Answer(t: QuillTurn, onLink: (String) -> Unit) {
     val known = t.cites.map { it.n.toString() }.toSet()
     fun cited(s: String) = CITE.replace(s) { m -> if (m.groupValues[1] in known) "[${m.groupValues[1]}](cite:${m.groupValues[1]})" else m.value }
     val body = MaterialTheme.typography.bodyMedium
@@ -274,10 +274,10 @@ private fun Answer(t: QuillTurn, onLink: (String) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Permission(q: QuillState, c: QuillCard) {
+internal fun Permission(decide: (String, QuillAnswer) -> Unit, c: QuillCard) {
     val shape = RoundedCornerShape(16.dp)
     var answered by remember(c.call) { mutableStateOf(false) }
-    fun say(a: QuillAnswer) { if (!answered) { answered = true; q.decide(c.call, a) } }
+    fun say(a: QuillAnswer) { if (!answered) { answered = true; decide(c.call, a) } }
     Column(Modifier.padding(vertical = 8.dp).fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, if (c.forever) colors.danger else colors.accent, shape).padding(14.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
         Text(c.title, color = colors.strong, style = MaterialTheme.typography.titleSmall)
         Text(c.into, Modifier.padding(top = 2.dp), colors.muted, style = MaterialTheme.typography.labelMedium)
@@ -427,6 +427,7 @@ fun QuillSettings(phone: Phone) {
     LaunchedEffect(q.now) { phone.call(f = { quillProviders() to quillRules() }, then = { list = it.first; rules = it.second }) }
     LaunchedEffect(Unit) { q.look() }
     Screen(tr("mobile-quill"), phone::goBack) {
+        Card { Item(tr("mobile-assist"), tr("mobile-assist-sub"), { phone.go(Place.Assistant) }, lead = { Lead("smartphone") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
         Heading(tr("mobile-quill-here"))
         Card { NanoRow(phone) }
         if (q.gemini.state != Within.No) Text(tr("mobile-quill-nano-note"), Modifier.padding(6.dp, 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall)

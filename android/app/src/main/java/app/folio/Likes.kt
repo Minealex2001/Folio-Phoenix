@@ -75,6 +75,19 @@ class Likes(c: Context) {
     fun ink(hex: String) { inks = (listOf(hex) + (inks - hex)).take(6); keep("inks", inks.joinToString(" ")) }
     fun used(kind: String) { kinds = (listOf(kind) + (kinds - kind)).take(4); keep("kinds", kinds.joinToString(" ")) }
 
+    // The assistant of the phone.
+    /** What was said goes when the person stops speaking. */
+    var sendAtEnd by mutableStateOf(kept.getBoolean("send-at-end", true))
+        private set
+    var aloud by mutableStateOf(kept.getBoolean("aloud", false))
+        private set
+    /** With the phone locked, tasks and events can be added. Nothing is read. */
+    var lockedNotes by mutableStateOf(kept.getBoolean("locked-notes", true))
+        private set
+    fun sendAtEnd(v: Boolean) { sendAtEnd = v; keep("send-at-end", v) }
+    fun aloud(v: Boolean) { aloud = v; keep("aloud", v) }
+    fun lockedNotes(v: Boolean) { lockedNotes = v; keep("locked-notes", v) }
+
     /** The calendar where the last event went. */
     var calendar by mutableStateOf(kept.getString("calendar", "")!!)
         private set

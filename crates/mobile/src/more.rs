@@ -96,6 +96,19 @@ pub fn understood(line: String, today: String) -> Understood {
     }
 }
 
+/// Something written down from what was said, and where it is.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Told {
+    /// Empty: it is in no page.
+    pub page: String,
+    pub id: String,
+    pub title: String,
+    pub day: Option<String>,
+    pub minute: Option<u32>,
+    /// The name of its page or calendar.
+    pub into: String,
+}
+
 pub(crate) fn icon(i: Option<String>) -> Option<String> {
     i.filter(|i| !i.is_empty())
 }
@@ -272,16 +285,24 @@ impl Notebook {
 
     /// A task from a line, with what is understood in it, at the end of the inbox or of `page`.
     pub fn catch_task(&self, line: String, today: String, page: Option<String>) -> Result<()> {
+        self.tell_task(line, today, page).map(|_| ())
+    }
+
+    /// The same, and what came of it. A `page` that is not there any more is the inbox.
+    pub fn tell_task(&self, line: String, today: String, page: Option<String>) -> Result<Told> {
         self.write(|s| {
             let line = line.trim();
             ensure!(!line.is_empty(), "nothing to add");
             let p = dateparse::parse(line, day(&today), &[]);
             let text = p.task_json(if p.title.is_empty() { line } else { &p.title });
             let page = match page {
-                Some(p) => p,
-                None => inbox(s)?,
+                Some(p) if s.page_tree()?.iter().any(|e| e.meta.id == p) => p,
+                _ => inbox(s)?,
             };
-            page::append(s, &page, "task", &text)
+            let id = page::append(s, &page, "task", &text)?;
+            let into = s.page_tree()?.iter().find(|e| e.meta.id == page).map(|e| page::plain(&e.meta.title)).unwrap_or_default();
+            let title = if p.title.is_empty() { line.to_string() } else { p.title.clone() };
+            Ok(Told { page, id, title, day: p.due_day.map(iso_date), minute: p.time.map(|(h, m)| h * 60 + m), into })
         })
     }
 

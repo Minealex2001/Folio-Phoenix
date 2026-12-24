@@ -329,6 +329,34 @@ impl Notebook {
         Ok(id)
     }
 
+    /// An event from what was said: an hour long, or all the day when no time was. `calendar` is the one used last.
+    pub fn tell_event(&self, line: String, today: String, calendar: Option<String>) -> Result<crate::more::Told> {
+        let own: Vec<CalendarRow> = self.calendars()?.into_iter().filter(|c| c.own).collect();
+        let to = own.iter().find(|c| Some(&c.id) == calendar.as_ref()).or(own.first()).context("no calendar")?;
+        let p = folio_store::dateparse::parse(line.trim(), day(&today)?, &[]);
+        let title = if p.title.is_empty() { line.trim().to_string() } else { p.title.clone() };
+        let on = p.due_day.map_or(today, iso);
+        let minute = p.time.map(|(h, m)| h * 60 + m);
+        let start = minute.unwrap_or(0);
+        // One that ends after midnight ends the next day.
+        let end = start + 60;
+        let last_day = if end >= 1440 { iso(day(&on)? + 1) } else { on.clone() };
+        let id = self.add_event(EventDraft {
+            calendar: to.id.clone(),
+            title: title.clone(),
+            place: String::new(),
+            notes: String::new(),
+            day: on.clone(),
+            minute: start,
+            last_day,
+            end_minute: end % 1440,
+            all_day: minute.is_none(),
+            rule: None,
+            alarms: Vec::new(),
+        })?;
+        Ok(crate::more::Told { page: String::new(), id, title, day: Some(on), minute, into: to.name.clone() })
+    }
+
     /// The event as it must be now. `reach` says how much of a series; for one that does not repeat it is the same.
     pub fn change_event(&self, at: Moment, draft: EventDraft, reach: Reach) -> Result<()> {
         self.write(|s| {

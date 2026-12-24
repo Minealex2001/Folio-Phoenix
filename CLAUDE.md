@@ -250,6 +250,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Equipos (Teams): maqueta aprobada
   (`crates/ui/mockup/equipos/`), diseño en `docs/FOLIO_CLOUD_EQUIPOS.md`. El menú de libretas es solo para elegir (dueño, 2026-12-24: «se está llenando mucho»).
   En Android (2026-12-24): `crates/mobile/src/share.rs`, `ui/People.kt`; solo caras, sin cursores ajenos.
+  **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
+  `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
   invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, vacío hasta
   que el dueño cree la clave; pasos en `docs/FOLIO_MOVIL.md`). Sin probar en un teléfono.

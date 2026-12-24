@@ -25,9 +25,9 @@ import java.util.concurrent.TimeUnit
 class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as FolioPhone
-        if (app.watched || app.meets.going != null) return Result.success()
+        if (app.taken || app.meets.going != null) return Result.success()
         val notebook = withContext(app.calls) {
-            if (app.watched || app.folio.resume() == null) null else app.folio.openLast()
+            if (app.taken || app.folio.resume() == null) null else app.folio.openLast()
         } ?: return Result.success()
         // What was ticked in the widget.
         val (page, block) = inputData.getString("page") to inputData.getString("block")
@@ -38,7 +38,7 @@ class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(co
         // Not at the first «done»: that is from before asking the server.
         var calm = 0
         for (i in 0 until 90) {
-            if (app.watched || isStopped) break
+            if (app.taken || isStopped) break
             delay(500)
             when (app.folio.state().look) {
                 SyncLook.DONE -> if (++calm >= 4) break
@@ -47,7 +47,7 @@ class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(co
             }
         }
         withContext(app.calls) {
-            if (!app.watched) {
+            if (!app.taken) {
                 app.reminders.plan(notebook)
                 app.today.write(notebook)
                 app.folio.closeNotebook()

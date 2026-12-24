@@ -326,6 +326,18 @@ fn what_a_page_has_and_undoing() {
     let t = nb.tasks(false, today()).unwrap().remove(0);
     assert_eq!((t.due.as_deref(), t.minute, t.priority.as_deref(), t.status.as_str()), (Some("2026-12-26"), None, Some("high"), "in_progress"));
 
+    // Said to the assistant: it tells what came of it, to undo it.
+    let t = nb.tell_task("Comprar pan hoy a las 18:00".into(), today(), Some("gone".into())).unwrap();
+    assert_eq!((t.page.as_str(), t.title.as_str(), t.day.as_deref(), t.minute), (inbox.as_str(), "Comprar pan", Some("2026-12-24"), Some(1080)));
+    nb.delete_block(t.page, t.id).unwrap();
+    assert_eq!(nb.tasks(false, today()).unwrap().len(), 1);
+    let e = nb.tell_event("cena con Ana mañana a las 23:30".into(), today(), None).unwrap();
+    let seen = nb.events("2026-12-25".into(), "2026-12-26".into()).unwrap();
+    assert!(seen.iter().any(|x| x.id == e.id && x.title == "cena con Ana" && x.minute == 1410 && !x.all_day));
+    nb.delete_event(folio_mobile::Moment { id: e.id, day: e.day.unwrap(), minute: 1410 }, folio_mobile::Reach::All).unwrap();
+    assert!(nb.events("2026-12-25".into(), "2026-12-26".into()).unwrap().is_empty());
+    assert_eq!(nb.tell_event("vacaciones mañana".into(), today(), None).unwrap().minute, None);
+
     // The trash.
     nb.trash_page(page.clone()).unwrap();
     assert!(nb.favorites().unwrap().is_empty() && nb.glance(page.clone()).unwrap().is_none());

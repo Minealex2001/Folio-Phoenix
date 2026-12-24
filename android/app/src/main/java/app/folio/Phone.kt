@@ -49,6 +49,7 @@ sealed interface Place {
     data object Settings : Place
     data object Bars : Place
     data object Quill : Place
+    data object Assistant : Place
     data object Trash : Place
     data object Graph : Place
     data object Recording : Place
@@ -185,6 +186,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     init {
         phone.watched = true
+        phone.shown = { notebook }
         viewModelScope.launch {
             phone.said.collect {
                 when (it) {
@@ -225,6 +227,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         phone.watched = false
+        phone.shown = { null }
     }
 
     val noticesAllowed get() = phone.reminders.allowed()
@@ -244,9 +247,11 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     /** Asked for from the icon or the widget; it waits for the notebook. */
     private var asked: String? = null
+    private var which: String? = null
 
-    fun ask(what: String) {
+    fun ask(what: String, one: String? = null) {
         asked = what
+        which = one
         answer()
     }
 
@@ -264,6 +269,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
             MainActivity.PAGE -> newPage(null)
             MainActivity.SEARCH -> palette = true
             MainActivity.TASKS -> section = 1
+            MainActivity.QUILL -> go(Place.Quill)
+            MainActivity.CHAT -> { which?.let(quill::read); quill.show() }
             MainActivity.MEETING -> if (meets.now != null) go(Place.Recording) else section = 3
         }
     }

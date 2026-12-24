@@ -239,3 +239,23 @@ keytool -genkeypair -storetype PKCS12 -keystore folio.p12 -alias folio -keyalg R
 
 En GitHub, Settings › Secrets and variables › Actions: `FOLIO_ANDROID_KEY` (lo copiado) y `FOLIO_ANDROID_KEY_PASSWORD`. Con los dos, la CI
 firma con ella también la de desarrollo. **Guardar `folio.p12` y su contraseña en dos sitios**: sin ellos no se puede volver a actualizar la app.
+
+## Asistente del teléfono (2026-12-24)
+
+Maqueta: `crates/ui/mockup/asistente/`. Quill se abre con el botón del asistente, encima de cualquier aplicación.
+
+- **Ventana:** `AssistActivity` atiende `ACTION_ASSIST`, que basta para el papel de asistente
+  (<https://source.android.com/docs/core/permissions/android-roles>). No se usa un `VoiceInteractionService`: obligaría a dar
+  también el reconocimiento de voz a las demás aplicaciones. Estado en `Assistant.kt`, pantalla en `ui/Assistant.kt`.
+- **Voz a texto:** `Voice` (`Hands.kt`) usa el reconocimiento del propio teléfono si lo hay (Android 12) y, si no tiene el
+  idioma, el servicio de voz que tenga puesto el usuario. Folio no guarda audio.
+- **Lo que se pide al teléfono** lo entiende `crates/mobile/src/orders.rs`, sin modelo ni red, en español e inglés: linterna,
+  silencio, vibración, volumen, música, temporizador, alarma, llamar, mensaje, abrir una aplicación, ir a un sitio, Wi-Fi y
+  Bluetooth (se abre su panel), buscar en la web, tarea y evento. Lo que no reconoce es una pregunta para Quill.
+  Una orden nueva: su caso en `Order`, sus frases en las pruebas del mismo fichero y lo que hace en `Hands`.
+- **Siempre con un sí:** llamar. Un mensaje se deja escrito y lo envía la persona. Tareas y eventos usan los permisos de Quill
+  (`tasks`, `calendar`). Si la respuesta no sale de las notas, se ofrece Google y, si la aplicación está y lo admite, Gemini.
+- **Bloqueado:** nada de las notas ni de los contactos; solo el teléfono y, si se deja encendido, apuntar.
+- **Libreta:** la que está abierta en Folio o la última; con contraseña y cerrada, pide abrir Folio.
+- **Probado** con capturas (`Pictures.assistant`) y pruebas del núcleo. **Sin probar en un teléfono:** el botón lateral de Samsung,
+  la voz, el teléfono bloqueado y cada acción de verdad. No hay «Hey Quill».

@@ -78,6 +78,7 @@ fun App(phone: Phone) {
                 Place.Bars -> BarsScreen(phone)
                 Place.Trash -> TrashScreen(phone)
                 Place.Quill -> QuillSettings(phone)
+                Place.Assistant -> AssistantSettings(phone)
                 is Place.Canvas -> BoardScreen(phone, p)
                 Place.Recording -> RecordScreen(phone)
                 is Place.Meeting -> MeetingScreen(phone, p)
