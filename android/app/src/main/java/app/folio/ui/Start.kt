@@ -6,6 +6,8 @@ import android.content.Intent
 import android.os.PersistableBundle
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,12 +49,14 @@ import androidx.compose.ui.unit.dp
 import app.folio.BuildConfig
 import app.folio.Phone
 import app.folio.Place
+import app.folio.core.Locked
 import app.folio.core.Next
 import app.folio.core.NotebookRow
 import app.folio.core.Problem
 import app.folio.core.defaultServer
 import app.folio.core.tr
 import app.folio.core.trWith
+import app.folio.Touched
 import app.folio.said
 import kotlinx.coroutines.launch
 
@@ -109,8 +113,6 @@ fun SignIn(phone: Phone) {
     var key by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboard.current
 
     fun <T> run(f: app.folio.core.Folio.() -> T, then: (T) -> Unit) {
         if (busy) return
@@ -200,23 +202,31 @@ fun SignIn(phone: Phone) {
                     }
                     Step.KEY -> {
                         Title(tr("mobile-key-title"), tr("mobile-key-sub"))
-                        Text(key, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.sunken).border(1.dp, colors.lineStrong, RoundedCornerShape(14.dp)).padding(18.dp), colors.strong, style = MaterialTheme.typography.titleMedium.copy(fontFamily = mono))
-                        var copied by remember { mutableStateOf(false) }
-                        TextBtn(tr(if (copied) "mobile-copied" else "mobile-copy"), Modifier.padding(top = 4.dp)) {
-                            scope.launch {
-                                val clip = ClipData.newPlainText("Folio", key)
-                                // Android 13 does not show it on the screen.
-                                clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-                                clipboard.setClipEntry(ClipEntry(clip))
-                                copied = true
-                            }
-                        }
+                        Key(key)
                         Failed(failed)
                         Spacer(Modifier.height(22.dp))
                         Btn(tr("mobile-key-saved"), Modifier.fillMaxWidth(), busy = busy) { run({ createAccount(secret, key) }) { secret = ""; again = ""; key = ""; phone.signedIn() } }
                     }
                 }
             }
+        }
+    }
+}
+
+/** A recovery key, to copy it or write it down. */
+@Composable
+private fun Key(key: String) {
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboard.current
+    var copied by remember { mutableStateOf(false) }
+    Text(key, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.sunken).border(1.dp, colors.lineStrong, RoundedCornerShape(14.dp)).padding(18.dp), colors.strong, style = MaterialTheme.typography.titleMedium.copy(fontFamily = mono))
+    TextBtn(tr(if (copied) "mobile-copied" else "mobile-copy"), Modifier.padding(top = 4.dp)) {
+        scope.launch {
+            val clip = ClipData.newPlainText("Folio", key)
+            // Android 13 does not show it on the screen.
+            clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+            clipboard.setClipEntry(ClipEntry(clip))
+            copied = true
         }
     }
 }
@@ -250,7 +260,8 @@ fun Notebooks(phone: Phone) {
     val failed = remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { phone.listNotebooks() }
 
-    fun open(n: NotebookRow, password: String?) {
+    val screen = LocalActivity.current
+    fun open(n: NotebookRow, password: String?, finger: Boolean = false) {
         if (bringing != null) return
         bringing = n.id
         failed.value = null
@@ -259,7 +270,28 @@ fun Notebooks(phone: Phone) {
             if (it is Problem.NeedsPassword) asking = n
             else if (it is Problem.WrongSecret) { asking = n; failed.value = it.said }
             else phone.notice = it.said
-        }, { if (n.here) open(n.id, password) else join(n.id, password) }) { bringing = null; phone.opened(it) }
+        }, { if (n.here) open(n.id, password) else join(n.id, password) }) {
+            bringing = null
+            phone.opened(it)
+            if (finger && screen != null && password != null) phone.fingerOn(screen, it, password)
+        }
+    }
+
+    val scope = rememberCoroutineScope()
+    /** With the finger if it opens with it, if not with its password. */
+    fun choose(n: NotebookRow) {
+        val key = n.quick?.takeIf { n.here && phone.finger.has(it) }
+        if (key == null || screen == null || bringing != null) return open(n, null)
+        scope.launch {
+            when (val t = phone.finger.open(screen, key, n.name)) {
+                is Touched.Yes -> {
+                    bringing = n.id
+                    phone.call({ bringing = null; failed.value = it.said; asking = n }, { openQuick(n.id, t.secret) }) { bringing = null; phone.opened(it) }
+                }
+                Touched.No -> asking = n
+                Touched.Gone -> { failed.value = tr("mobile-finger-gone"); asking = n }
+            }
+        }
     }
 
     Screen(tr("mobile-notebooks"), if (phone.canGoBack) phone::goBack else null) {
@@ -270,7 +302,7 @@ fun Notebooks(phone: Phone) {
             Card {
                 list.forEachIndexed { i, n ->
                     if (i > 0) Divide()
-                    Item(n.name, if (bringing == n.id && !n.here) tr("mobile-notebook-bringing") else null, { open(n, null) }, lead = { Lead(if (n.here) "book-open" else "cloud") }) {
+                    Item(n.name, if (bringing == n.id && !n.here) tr("mobile-notebook-bringing") else null, { choose(n) }, lead = { Lead(if (n.here) "book-open" else "cloud") }) {
                         if (bringing == n.id) CircularProgressIndicator(Modifier.size(18.dp), colors.accent, 2.dp)
                         else if (n.locked) Glyph("lock", null, size = 16.dp, tint = colors.faint)
                     }
@@ -287,12 +319,27 @@ fun Notebooks(phone: Phone) {
     if (naming) NewNotebook(phone) { naming = false }
     asking?.let { n ->
         var password by remember { mutableStateOf("") }
+        val offer = remember { screen != null && phone.finger.can && !(n.quick?.let(phone.finger::has) ?: false) }
+        var withFinger by remember { mutableStateOf(false) }
+        var byKey by remember { mutableStateOf(false) }
+        fun go() {
+            if (!byKey) return open(n, password, withFinger)
+            if (bringing != null) return
+            bringing = n.id
+            phone.call({ bringing = null; failed.value = it.said }, { openByKey(n.id, password) }) { bringing = null; phone.opened(it) }
+        }
         Sheet({ asking = null; failed.value = null }) {
             Text(n.name, Modifier.padding(bottom = 14.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
-            Field(password, tr("mobile-notebook-password"), secret = true, focus = true, error = failed.value != null, onDone = { open(n, password) }) { password = it; failed.value = null }
+            Field(password, tr(if (byKey) "mobile-key" else "mobile-notebook-password"), secret = !byKey, focus = true, error = failed.value != null, onDone = ::go) { password = it; failed.value = null }
             Failed(failed.value)
+            if (offer && !byKey) Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("mobile-finger"), Modifier.weight(1f), colors.text, style = MaterialTheme.typography.bodyMedium)
+                Toggle(withFinger, tr("mobile-finger")) { withFinger = it }
+            }
             Spacer(Modifier.height(18.dp))
-            Btn(tr("mobile-open"), Modifier.fillMaxWidth(), busy = bringing != null, enabled = password.isNotEmpty()) { open(n, password) }
+            Btn(tr("mobile-open"), Modifier.fillMaxWidth(), busy = bringing != null, enabled = password.isNotEmpty(), onClick = ::go)
+            if (n.quick?.let(phone.finger::has) == true) TextBtn(tr("mobile-finger-use"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { asking = null; choose(n) }
+            if (n.here) TextBtn(tr(if (byKey) "mobile-use-password" else "mobile-use-key"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { byKey = !byKey; password = ""; failed.value = null }
         }
     }
 }
@@ -308,16 +355,47 @@ private fun NewNotebook(phone: Phone, onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf<String?>(null) }
+    var locks by remember { mutableStateOf(false) }
+    var secret by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var made by remember { mutableStateOf<Locked?>(null) }
+    val short = secret.length < SHORTEST
+    val can = name.isNotBlank() && (!locks || !short && secret == again)
     fun make() {
-        if (busy || name.isBlank()) return
+        if (busy || !can) return
         busy = true
-        phone.call({ failed = it.said; busy = false }, { createNotebook(name.trim()) }) { onClose(); phone.opened(it) }
+        val wrong = { p: Problem -> failed = p.said; busy = false }
+        if (locks) phone.call(wrong, { createLocked(name.trim(), secret) }) { made = it }
+        else phone.call(wrong, { createNotebook(name.trim()) }) { onClose(); phone.opened(it) }
+    }
+    made?.let { m ->
+        fun go() { onClose(); phone.opened(m.notebook) }
+        return Sheet(::go) {
+            Text(tr("mobile-key-title"), Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
+            Text(tr("mobile-notebook-key-sub"), Modifier.padding(bottom = 14.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
+            Key(m.key)
+            Spacer(Modifier.height(18.dp))
+            Btn(tr("mobile-key-saved"), Modifier.fillMaxWidth(), onClick = ::go)
+        }
     }
     Sheet(onClose) {
         Text(tr("mobile-notebook-new"), Modifier.padding(bottom = 14.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
-        Field(name, tr("mobile-notebook-name"), focus = true, onDone = ::make) { name = it }
+        Field(name, tr("mobile-notebook-name"), focus = true, last = !locks, onDone = ::make) { name = it }
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("mobile-notebook-locks"), Modifier.weight(1f), colors.text, style = MaterialTheme.typography.bodyMedium)
+            Toggle(locks, tr("mobile-notebook-locks")) { locks = it }
+        }
+        AnimatedVisibility(locks) {
+            Column {
+                Spacer(Modifier.height(12.dp))
+                Field(secret, tr("mobile-notebook-password"), secret = true, last = false) { secret = it }
+                Spacer(Modifier.height(12.dp))
+                Field(again, tr("mobile-password-again"), secret = true, onDone = ::make) { again = it }
+                Failed(if (secret.isNotEmpty() && short) trWith("mobile-password-short", "count", SHORTEST.toString()) else if (again.isNotEmpty() && !secret.startsWith(again)) tr("mobile-password-differ") else null)
+            }
+        }
         Failed(failed)
         Spacer(Modifier.height(18.dp))
-        Btn(tr("mobile-welcome-new"), Modifier.fillMaxWidth(), busy = busy, enabled = name.isNotBlank()) { make() }
+        Btn(tr("mobile-welcome-new"), Modifier.fillMaxWidth(), busy = busy, enabled = can) { make() }
     }
 }

@@ -190,3 +190,7 @@ macOS (con y sin Touch ID): los mismos pasos con «Usar Touch ID» o «Usar la c
 tras actualizar Folio, ver si macOS pregunta por el acceso al llavero (es de esperar mientras no esté firmado).
 
 Linux: los mismos pasos con «Abrir con el llavero» en un escritorio con GNOME Keyring o KWallet.
+
+## Android
+
+El mismo diseño, con la huella y el Keystore: `docs/FOLIO_MOVIL.md`, «Libretas con contraseña».

@@ -2,6 +2,7 @@ package app.folio.ui
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,6 +55,8 @@ import app.folio.core.trWith
 
 @Composable
 fun SettingsScreen(phone: Phone) {
+    var proving by remember { mutableStateOf(false) }
+    if (proving) Prove(phone) { proving = false }
     val likes = phone.likes
     val more: @Composable () -> Unit = { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
     Screen(tr("mobile-settings"), phone::goBack) {
@@ -102,9 +105,35 @@ fun SettingsScreen(phone: Phone) {
         Heading(tr("mobile-notebook"))
         Card {
             Item(phone.notebook?.name() ?: tr("mobile-notebooks"), onClick = { phone.go(Place.Notebooks) }, lead = { Lead("book-open") }) { more() }
+            if (phone.secret && phone.finger.can) {
+                Divide()
+                Item(tr("mobile-finger"), lead = { Lead("fingerprint") }) { Toggle(phone.quick != null, tr("mobile-finger")) { if (it) proving = true else phone.fingerOff() } }
+            }
             if (phone.notebook != null) { Divide(); Item(tr("mobile-trash"), onClick = { phone.go(Place.Trash) }, lead = { Lead("trash-2") }) { more() } }
         }
         Text(trWith("mobile-version", "version", BuildConfig.VERSION_NAME), Modifier.fillMaxWidth().padding(top = 26.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** The password, before a finger opens the notebook in its place. */
+@Composable
+private fun Prove(phone: Phone, onClose: () -> Unit) {
+    val screen = LocalActivity.current
+    val n = phone.notebook
+    if (screen == null || n == null) return onClose()
+    var password by remember { mutableStateOf("") }
+    var failed by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    fun go() {
+        busy = true
+        phone.fingerOn(screen, n, password, { failed = it; busy = false }, onClose)
+    }
+    Sheet(onClose) {
+        Text(tr("mobile-finger"), Modifier.padding(bottom = 14.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
+        Field(password, tr("mobile-notebook-password"), secret = true, focus = true, error = failed != null, onDone = ::go) { password = it; failed = null }
+        Failed(failed)
+        Spacer(Modifier.height(18.dp))
+        Btn(tr("mobile-quill-continue"), Modifier.fillMaxWidth(), busy = busy, enabled = password.isNotEmpty(), onClick = ::go)
     }
 }
 

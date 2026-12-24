@@ -11,6 +11,7 @@ mod draw;
 mod more;
 mod notebook;
 mod page;
+mod quick;
 mod quill;
 mod undo;
 
@@ -126,7 +127,16 @@ pub struct NotebookRow {
     pub here: bool,
     /// It asks for its password.
     pub locked: bool,
+    /// The name of the key that opens it with the finger, in this phone.
+    pub quick: Option<String>,
     pub synced: bool,
+}
+
+/// A notebook just made with a password.
+#[derive(uniffi::Record)]
+pub struct Locked {
+    pub notebook: Arc<Notebook>,
+    pub key: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -350,6 +360,7 @@ impl Folio {
                 name: link.and_then(|l| cloud.iter().find(|c| c.id == l)).and_then(|c| c.name.clone()).unwrap_or_else(|| n.name.clone()),
                 here: true,
                 locked: is_encrypted(&n.db),
+                quick: quick::reference(&n.db, &n.id),
                 synced: link.is_some(),
             })
             .collect();
@@ -358,6 +369,7 @@ impl Folio {
             name: c.name.unwrap_or_else(|| folio_i18n::tr!("data-notebooks-synced-name")),
             here: false,
             locked: c.own_password,
+            quick: None,
             synced: true,
         }));
         out
@@ -365,17 +377,20 @@ impl Folio {
 
     /// A new notebook on this phone, in the cloud too if there is an account and a connection.
     pub fn create_notebook(&self, name: String) -> Result<Arc<Notebook>> {
-        let me = &self.0;
-        let n = notebooks::create(&me.data, name.trim()).map_err(anyhow::Error::from)?;
-        let made = folio_store::Store::create(&n.db, notebook::opts("folio-phone")).and_then(|mut s| {
-            s.create_page(None, &folio_i18n::tr!("shell-misc-welcome-page"))?;
-            Ok(())
-        });
-        if let Err(e) = made {
-            let _ = std::fs::remove_dir_all(&n.dir);
-            return Err(e.into());
-        }
-        me.open(n, None)
+        self.0.create(name, None).map(|(n, _)| n)
+    }
+
+    /// The same with a password. The key that opens it without the password is said once and kept nowhere.
+    pub fn create_locked(&self, name: String, password: String) -> Result<Locked> {
+        let (notebook, key) = self.0.create(name, Some(Zeroizing::new(password)))?;
+        Ok(Locked { notebook, key })
+    }
+
+    /// Open a notebook of this phone with its recovery key.
+    pub fn open_by_key(&self, id: String, key: String) -> Result<Arc<Notebook>> {
+        let key = Zeroizing::new(key);
+        let n = notebooks::list(&self.0.data).into_iter().find(|n| n.id == id).context("the notebook is not here")?;
+        self.0.open_as(n, |n| folio_store::Store::open_with_recovery_key(&n.db, notebook::opts("folio-phone"), &key), None)
     }
 
     /// Bring a notebook of the cloud to this phone and open it.
@@ -561,8 +576,39 @@ impl Inner {
     }
 
     fn open(self: &Arc<Self>, n: notebooks::NotebookInfo, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
+        self.open_as(
+            n,
+            |n| match &password {
+                Some(p) => folio_store::Store::open_with_password(&n.db, notebook::opts("folio-phone"), p),
+                None => folio_store::Store::open(&n.db, notebook::opts("folio-phone")),
+            },
+            password.clone(),
+        )
+    }
+
+    /// The notebook and, with a password, the key that opens it without it.
+    fn create(self: &Arc<Self>, name: String, password: Option<Zeroizing<String>>) -> Result<(Arc<Notebook>, String)> {
+        let n = notebooks::create(&self.data, name.trim()).map_err(anyhow::Error::from)?;
+        let made = folio_store::Store::create(&n.db, notebook::opts("folio-phone")).and_then(|mut s| {
+            s.create_page(None, &folio_i18n::tr!("shell-misc-welcome-page"))?;
+            Ok(match &password {
+                Some(p) => s.encrypt_notebook(p)?.add_recovery_key()?.to_text().to_string(),
+                None => String::new(),
+            })
+        });
+        match made {
+            Ok(key) => Ok((self.open(n, password)?, key)),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&n.dir);
+                Err(e.into())
+            }
+        }
+    }
+
+    fn open_as(self: &Arc<Self>, n: notebooks::NotebookInfo, store: impl FnOnce(&notebooks::NotebookInfo) -> anyhow::Result<folio_store::Store>, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
         // The one that is open stays when this one does not open.
-        let n = Notebook::open(self, n, password)?;
+        let store = store(&n)?;
+        let n = Notebook::open(self, n, store, password)?;
         self.close();
         *lock(&self.open) = Some(n.clone());
         n.sync();

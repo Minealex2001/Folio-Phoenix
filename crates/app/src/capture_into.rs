@@ -147,13 +147,16 @@ impl CaptureField {
             .cursor_pointer()
             .when(open, |d| d.bg(t.surface_hover))
             .hover(|s| s.bg(t.surface_hover))
-            .tooltip(Tooltip::text(folio_i18n::tr!("cal-capture-into", page = title.as_str())))
-            // The field keeps the cursor while this is pressed.
-            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .when(!open, |d| d.tooltip(Tooltip::text(folio_i18n::tr!("cal-capture-into", page = title.as_str()))))
+            // The field keeps the cursor while this is pressed; the list, open, shuts itself before the click.
+            .capture_any_mouse_down(cx.listener(|this, _, window, _| {
+                window.prevent_default();
+                this.into_was_open = this.choosing.is_some();
+            }))
             .child(Icon::new(if page.is_some() { IconName::FileText } else { IconName::Inbox }).size(t.icon_xs).color(t.text_faint))
             .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(title))
             .child(Icon::new(IconName::ChevronDown).size(t.icon_xs).color(t.text_faint))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| if this.choosing.is_some() { this.close_into(window, cx) } else { this.open_into(window, cx) }))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| if this.into_was_open { this.close_into(window, cx) } else { this.open_into(window, cx) }))
             .into_any_element()
     }
 

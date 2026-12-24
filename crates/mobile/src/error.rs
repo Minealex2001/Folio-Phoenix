@@ -79,6 +79,7 @@ impl From<anyhow::Error> for Problem {
         }
         match e.downcast_ref::<CryptoError>() {
             Some(CryptoError::WrongPassword) => return wrong(tr!("cloud-acct-err-password")),
+            Some(CryptoError::WrongRecoveryKey | CryptoError::RecoveryKeyMalformed) => return wrong(tr!("cloud-acct-err-recovery")),
             Some(CryptoError::LockedOut { retry_after_ms }) => return wait(*retry_after_ms),
             Some(CryptoError::PasswordRequired) => return Problem::NeedsPassword { text: tr!("cloud-acct-err-notebook-password") },
             _ => {}

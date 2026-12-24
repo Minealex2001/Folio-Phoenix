@@ -234,6 +234,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   es solo el sitio por defecto de una tarea, sin botón propio; se elige página y se recuerda (`Likes.into`; en el PC, `capture_into.rs`).
   Quill en Android (2026-12-24, `crates/mobile/src/quill/`, `ui/Quill.kt`, `Gemini.kt`): mismos chats y permisos que en el PC (lo común vive en `folio-quill`: `permits.rs`,
   `providers.rs`, `budget.rs`), con clave propia o **Gemini Nano** en el teléfono, que solo contesta (sin herramientas). Los chats guardados tienen el formato del escritorio.
+  Libretas con contraseña en Android (2026-12-24): crear, clave de recuperación, huella (`crates/mobile/src/quick.rs`, `Finger.kt`, sin probar en un teléfono) y cierre automático al volver.
   Compartir hacia Folio (`Shared.kt`), cámara, widget «Tareas de hoy» y accesos del icono (`Today.kt`); de una libreta con contraseña, el widget solo dice cuántas.
   **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta

@@ -224,6 +224,8 @@ class WholeTest {
         assertTrue(phone.wait(Until.hasObject(By.enabled(true).clickable(true).hasDescendant(By.desc(tr("mobile-undo")))), 10_000))
         snap("8-canvas")
         press(tr("mobile-canvas-full"))
+        // Android itself explains, the first time, how to leave a full screen.
+        phone.wait(Until.findObject(By.res("android", "ok")), 4000)?.click()
         find(By.desc(tr("mobile-canvas-full-exit")))
         snap("8-canvas-full")
         press(tr("mobile-canvas-full-exit"))

@@ -92,6 +92,7 @@ pub struct CaptureField {
     events: bool,
     /// The page of its tasks is being chosen (`capture_into.rs`).
     pub(crate) choosing: Option<crate::capture_into::Choosing>,
+    pub(crate) into_was_open: bool,
     _sub: Subscription,
 }
 
@@ -136,6 +137,7 @@ impl CaptureField {
             placeholder,
             events: false,
             choosing: None,
+            into_was_open: false,
             _sub: sub,
         }
     }

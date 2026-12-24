@@ -1,5 +1,7 @@
 package app.folio
 
+import android.os.SystemClock
+import android.app.Activity
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -351,9 +353,80 @@ class Phone(app: Application) : AndroidViewModel(app) {
         page = null
     }
 
+    // -- a notebook with a password
+
+    val finger get() = phone.finger
+    /** The one that is open has a password. */
+    var secret by mutableStateOf(false)
+        private set
+    /** The key that opens it with the finger. */
+    var quick: String? by mutableStateOf(null)
+        private set
+    private var shutsAfter: UInt? = null
+    private var leftAt = 0L
+
+    /** Out of sight. */
+    fun left() {
+        page?.flush()
+        leftAt = SystemClock.elapsedRealtime()
+        val n = notebook ?: return
+        // The setting may have come from another device.
+        if (secret) viewModelScope.launch { shutsAfter = withContext(calls) { runCatching { n.shutsAfter() }.getOrNull() } }
+    }
+
+    /** Shut it: its password or the finger open it again. */
+    fun shut() {
+        if (notebook == null) return
+        page?.flush()
+        quill.leave()
+        catching = false
+        treeOpen = false
+        palette = false
+        notebook = null
+        secret = false
+        quick = null
+        tree = emptyList()
+        recent = emptyList()
+        open = emptyList()
+        done = emptyList()
+        events = emptyList()
+        soon = null
+        show(Place.Notebooks)
+        viewModelScope.launch {
+            withContext(calls) { phone.folio.closeNotebook() }
+            listNotebooks()
+        }
+    }
+
+    /** From now on the finger opens [n]. */
+    fun fingerOn(screen: Activity, n: Notebook, password: String, failed: (String) -> Unit = { notice = it }, done: () -> Unit = {}) = viewModelScope.launch {
+        try {
+            val key = withContext(calls) { n.quickMake(password) }
+            val old = n.quick()
+            if (finger.keep(screen, key.reference, key.secret, n.name())) {
+                withContext(calls) { n.quickKeep(key) }
+                old?.let(finger::drop)
+                if (notebook === n) quick = key.reference
+            }
+            done()
+        } catch (e: Problem) {
+            failed(e.said)
+        }
+    }
+
+    fun fingerOff() {
+        val n = notebook ?: return
+        val old = quick
+        quick = null
+        call(f = { n.quickDrop() }, then = { old?.let(finger::drop) })
+    }
+
     /** The app is in front again. */
     fun back() {
         noticesLooked++
+        val after = shutsAfter
+        shutsAfter = null
+        if (after != null && SystemClock.elapsedRealtime() - leftAt >= after.toLong() * 60_000) return shut()
         if (notebook != null) {
             viewModelScope.launch(Dispatchers.IO) { phone.folio.online(true) }
             look()
@@ -398,6 +471,10 @@ class Phone(app: Application) : AndroidViewModel(app) {
         events = emptyList()
         soon = null
         tabs = likes.tabs(n.id())
+        secret = n.hasPassword()
+        quick = null
+        shutsAfter = null
+        if (secret) call(f = { n.quick() }, then = { if (notebook === n) quick = it?.takeIf(finger::has) })
         show(Place.Home)
         quill.leave()
         arrive()

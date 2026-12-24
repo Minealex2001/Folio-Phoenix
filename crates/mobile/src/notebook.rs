@@ -1,7 +1,7 @@
 //! The open notebook: a connection for the person, and another for the engine.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result as Res};
@@ -102,11 +102,7 @@ pub struct Notebook {
 }
 
 impl Notebook {
-    pub(crate) fn open(folio: &Arc<Inner>, info: NotebookInfo, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
-        let store = match &password {
-            Some(p) => Store::open_with_password(&info.db, opts("folio-phone"), p)?,
-            None => Store::open(&info.db, opts("folio-phone"))?,
-        };
+    pub(crate) fn open(folio: &Arc<Inner>, info: NotebookInfo, store: Store, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
         let key = store.is_encrypted().then(|| store.data_key()).transpose()?;
         let cloud = account::linked_notebook(&store)?;
         folio_store::notebooks::touch(&info);
@@ -121,6 +117,14 @@ impl Notebook {
             going: Mutex::new(None),
             steps: Mutex::default(),
         }))
+    }
+
+    pub(crate) fn info(&self) -> &NotebookInfo {
+        &self.info
+    }
+
+    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
+        lock(&self.store)
     }
 
     pub(crate) fn cloud(&self) -> Option<Uuid> {

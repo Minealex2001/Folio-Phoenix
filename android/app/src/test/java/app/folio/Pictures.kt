@@ -1,5 +1,8 @@
 package app.folio
 
+import java.time.Duration
+import org.robolectric.shadows.ShadowSystemClock
+import androidx.compose.ui.test.performTextClearance
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.MotionEvent
@@ -310,6 +313,65 @@ class Pictures {
         screen.onNodeWithText("OpenAI").performClick()
         rest(900)
         snap("quill-key")
+    }
+
+    /** A notebook with a password: made, shut while the phone was away, and open again. */
+    @Test
+    fun locked() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        screen.runOnUiThread { phone.go(Place.Notebooks) }
+        rest()
+        fun write(id: String, what: String) = screen.onNodeWithContentDescription(tr(id)).performTextInput(what)
+        fun tap(id: String) = screen.onAllNodesWithText(tr(id)).onLast().performClick()
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val password = UUID.randomUUID().toString()
+        tap("mobile-notebook-new")
+        rest()
+        write("mobile-notebook-name", "Diario")
+        press("mobile-notebook-locks")
+        rest()
+        write("mobile-notebook-password", password)
+        write("mobile-password-again", password.take(5) + "no")
+        snap("locked-new")
+        screen.onNodeWithContentDescription(tr("mobile-password-again")).performTextClearance()
+        write("mobile-password-again", password)
+        rest()
+        tap("mobile-welcome-new")
+        until("it is made") { screen.onAllNodesWithText(tr("mobile-key-saved")).fetchSemanticsNodes().isNotEmpty() }
+        snap("locked-key")
+        tap("mobile-key-saved")
+        until("it opens") { phone.notebook != null }
+        assertEquals(true, phone.secret)
+        screen.runOnUiThread { phone.go(Place.Settings) }
+        rest()
+        // A while in the pocket.
+        screen.runOnUiThread { phone.left() }
+        rest()
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(14))
+        screen.runOnUiThread { phone.back() }
+        rest()
+        assertEquals(true, phone.notebook != null)
+        screen.runOnUiThread { phone.left() }
+        rest()
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(15))
+        screen.runOnUiThread { phone.back() }
+        until("it shuts") { phone.notebook == null && phone.notebooks.isNotEmpty() }
+        rest()
+        snap("locked-list")
+        screen.onNodeWithText("Diario").performClick()
+        until("it asks") { screen.onAllNodesWithText(tr("mobile-open")).fetchSemanticsNodes().isNotEmpty() }
+        write("mobile-notebook-password", password.reversed())
+        tap("mobile-open")
+        rest(1500)
+        assertEquals(null, phone.notebook)
+        snap("locked-wrong")
+        screen.onNodeWithContentDescription(tr("mobile-notebook-password")).performTextClearance()
+        write("mobile-notebook-password", password)
+        tap("mobile-open")
+        until("it opens again") { phone.notebook != null }
+        assertEquals("Diario", phone.notebook!!.name())
     }
 
     /** With a pen: how hard it is pressed, its button held down (as Samsung says it), and the fingers beside it. */

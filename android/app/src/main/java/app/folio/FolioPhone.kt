@@ -50,6 +50,7 @@ open class FolioPhone : Application() {
 
     val likes by lazy { Likes(this) }
     val gemini by lazy { Gemini() }
+    val finger by lazy { Finger(this) }
 
     private val language get() = likes.language.ifEmpty { Locale.getDefault().toLanguageTag() }
 

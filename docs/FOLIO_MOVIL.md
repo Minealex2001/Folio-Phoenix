@@ -41,9 +41,20 @@ configurable, «+» que se abre en Nota, Tarea y Página, paleta al tirar hacia 
 Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo demás (tablas, bases de datos,
 tableros…) se enseña con su nombre y no se puede cambiar.
 
-**Sin hacer:** Reuniones, adjuntar otros archivos, passkeys, desbloqueo con huella,
+**Sin hacer:** Reuniones, adjuntar otros archivos, passkeys,
 grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
+
+## Libretas con contraseña
+
+- **Crear** una con contraseña enseña una vez su clave de recuperación (`Folio::create_locked`); se abre con la contraseña, la clave o la huella.
+- **Huella** (`crates/mobile/src/quick.rs`, `Finger.kt`; Android 11 o posterior): como en el escritorio (`docs/DESBLOQUEO_RAPIDO.md`), una clave al azar
+  envuelve la de la libreta en una ranura de su cabecera (`folio-quick/1/app.folio.android/…`). El teléfono guarda esa clave al azar cifrada con otra del
+  Keystore que solo funciona justo después de la huella y que Android anula si se añade otra huella. Activarla pide la contraseña. Se enciende al abrir la
+  libreta o en Ajustes › Libreta.
+- **Se cierra sola** al volver después de los minutos que diga la libreta («Bloqueo automático», 15 de serie; «al minimizar» es aquí un minuto,
+  o hacer una foto la cerraría). Su contenido no sale en la lista de apps abiertas (Android 13 o posterior).
+- La huella de verdad no se puede probar aquí: **sin probar en un teléfono**. Lo demás, `--test quick` y `Pictures.locked`.
 
 ## Quill
 

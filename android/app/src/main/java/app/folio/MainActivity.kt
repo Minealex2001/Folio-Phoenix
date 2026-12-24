@@ -1,11 +1,13 @@
 package app.folio
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import app.folio.ui.App
 import app.folio.ui.FolioTheme
@@ -17,7 +19,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) follow(intent)
-        setContent { FolioTheme(phone.likes) { key(phone.spoken) { App(phone) } } }
+        setContent {
+            // What a notebook with a password says does not stay in the list of open apps.
+            val secret = phone.secret
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) LaunchedEffect(secret) { setRecentsScreenshotEnabled(!secret) }
+            FolioTheme(phone.likes) { key(phone.spoken) { App(phone) } }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -39,7 +46,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        phone.page?.flush()
+        phone.left()
     }
 
     override fun onStart() {
