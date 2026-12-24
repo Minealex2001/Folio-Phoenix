@@ -1377,10 +1377,10 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   acepta** (**dueño**, 2026-12-23); también las que tienen contraseña.
 - Roles, pasar la propiedad, quitar a alguien, huella para comprobar a una persona, presencia y cursores.
 - Teams: la organización como dueña, espacio común, quitar a alguien de todas las libretas a la vez y registro de actividad **(nuevo)**.
-  Maqueta (2026-12-24), **pendiente de aprobar**: `crates/ui/mockup/equipos/`.
+  Maqueta (2026-12-24, aprobada): `crates/ui/mockup/equipos/`. Diseño: `docs/FOLIO_CLOUD_EQUIPOS.md`.
 - Repasadas en escritorio (2026-12-24) «Compartir» y «Tu código», con tema oscuro y vista de teléfono. En el teléfono, las páginas de Folio Cloud, Quill y
   Reuniones en Ajustes van arriba, una al lado de otra.
-- Si las suscripciones y cuentas de calendario de una persona se pueden enseñar a los demás miembros **(nuevo)**.
+- Suscripciones y cuentas de calendario ante los demás miembros: apagado de serie; lo decide quien administra la libreta (**dueño**, 2026-12-24).
 
 **C8, publicar**
 - Copia pública y enlace privado; lista de lo publicado en Ajustes.

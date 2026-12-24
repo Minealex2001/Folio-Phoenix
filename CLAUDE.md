@@ -242,7 +242,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `folio_core::table` y las tareas y tableros en `folio_interop::{task_block, kanban}` (tablero de página: `crates/mobile/src/kanban.rs`, `ui/Kanban.kt`); el modelo y la colocación del grafo, en `folio_store::{graph_model, graph_layout}` (`ui/Graph.kt`). Lo que sale de la libreta hacia otra aplicación, siempre con `Lent` (copia que se borra).
   **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
-  desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Faltan los equipos (Teams).
+  desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Equipos (Teams): maqueta aprobada
+  (`crates/ui/mockup/equipos/`), diseño en `docs/FOLIO_CLOUD_EQUIPOS.md`. El menú de libretas es solo para elegir (dueño, 2026-12-24: «se está llenando mucho»).
   En Android (2026-12-24): `crates/mobile/src/share.rs`, `ui/People.kt`; solo caras, sin cursores ajenos.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
   invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, vacío hasta
