@@ -17,6 +17,7 @@ folio-secrets = { path = "../secrets" }
 folio-llm = { path = "../llm" }
 folio-quill = { path = "../quill" }
 folio-meeting = { path = "../meeting" }
+folio-formula = { path = "../formula" }
 folio-i18n.workspace = true
 folio-log.workspace = true
 serde_json.workspace = true

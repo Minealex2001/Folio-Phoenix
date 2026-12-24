@@ -25,6 +25,10 @@ pub struct BlockRow {
     pub task: Option<TaskLook>,
     /// The attachment of a picture.
     pub picture: Option<String>,
+    /// That of a file, a sound or a film.
+    pub file: Option<String>,
+    /// Where it goes when it is touched: a page of Folio's or an address.
+    pub way: Option<String>,
     /// Of what is only shown: its kind and what can be read in it.
     pub label: String,
 }
@@ -130,9 +134,7 @@ fn label(b: &Block) -> String {
     let kind = if folio_i18n::has(&id) { folio_i18n::tr(&id) } else { folio_i18n::tr!("editor-blocks-kind-other") };
     let words = match b.kind.as_str() {
         "database" | "canvas" => folio_store::readable::readable_text(&b.kind, &b.text).and_then(|t| t.lines().next().map(str::to_string)),
-        "bookmark" | "embed" => ["title", "url"].iter().find_map(|k| str_of(&b.extra, k)),
-        "file" | "audio" | "video" => ["name", "fileName", "title"].iter().find_map(|k| str_of(&b.extra, k)),
-        "equation" => Some(b.text.clone()),
+        "bookmark" | "embed" | "drive" | "file" | "audio" | "video" => Some(b.text.clone()).filter(|t| !t.trim().is_empty() && !t.starts_with("attachments/")).or_else(|| ["title", "name", "url"].iter().find_map(|k| str_of(&b.extra, k))),
         _ => json(&b.text).and_then(|m| str_of(&m, "title")),
     };
     match words.filter(|w| !w.trim().is_empty()) {
@@ -155,7 +157,7 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
             let task = (b.kind == "task").then(|| json(&b.text)).flatten();
             let text = match &task {
                 Some(m) => str_of(m, "title").unwrap_or_default(),
-                None if TEXTS.contains(&b.kind.as_str()) => b.text.clone(),
+                None if TEXTS.contains(&b.kind.as_str()) || matches!(b.kind.as_str(), "equation" | "mermaid") => b.text.clone(),
                 None => String::new(),
             };
             let done = b.checked == Some(true) || task.as_ref().is_some_and(|m| m.get("status").and_then(Value::as_str) == Some("done"));
@@ -171,6 +173,8 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
                 icon: (b.kind == "callout").then(|| str_of(&b.extra, "icon")).flatten(),
                 task: task.as_ref().map(|m| TaskLook { due: str_of(m, "dueDate"), status: status_of(m), priority: str_of(m, "priority") }),
                 picture: (b.kind == "image").then(|| str_of(&b.extra, "src").or_else(|| Some(b.text.clone())).and_then(|s| folio_store::attachments::attachment_hash_from_path(&s))).flatten(),
+                file: crate::rich::file_of(b),
+                way: crate::rich::way_of(b),
                 label: if known || b.kind == "divider" { String::new() } else { label(b) },
             }
         })
@@ -268,7 +272,11 @@ pub fn append(s: &mut Store, page: &str, kind: &str, text: &str) -> Result<()> {
 
 /// A block as it is stored, after `after` or at the end.
 pub fn put(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &str, id: &str) -> Result<()> {
-    let b = new_block(id, kind, text, 0);
+    put_with(s, page, after, kind, text, id, Map::new())
+}
+
+pub fn put_with(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &str, id: &str, extra: Map<String, Value>) -> Result<()> {
+    let b = Block { extra, ..new_block(id, kind, text, 0) };
     let last = s.load_blocks(page)?.last().map(|b| b.id.clone());
     s.insert_block_between(page, after.or(last.as_deref()), None, &b)?;
     refer(s, page, &b)
@@ -276,9 +284,8 @@ pub fn put(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
 
 /// The file a block shows is used by it.
 pub fn refer(s: &mut Store, page: &str, b: &Block) -> Result<()> {
-    if b.kind == "image"
-        && let Some(h) = folio_store::attachments::attachment_hash_from_path(&b.text)
-    {
+    let shown = if b.kind == "image" { folio_store::attachments::attachment_hash_from_path(&b.text) } else { crate::rich::file_of(b) };
+    if let Some(h) = shown {
         s.add_attachment_ref(&h, page, &b.id)?;
     }
     Ok(())
@@ -387,6 +394,9 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
         }
         "divider" => {}
         "canvas" => b.text = folio_core::canvas::CanvasData::default().encode(),
+        "table" => b.text = folio_core::table::Table::empty(3, 2).encode(),
+        "database" => b.text = folio_core::database::Database::empty().encode(),
+        "equation" | "mermaid" => {}
         k => ensure!(TEXTS.contains(&k), "not a kind of text"),
     }
     let last = s.load_blocks(page)?.last().map(|b| b.id.clone());

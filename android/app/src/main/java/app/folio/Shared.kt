@@ -15,7 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 
 /** What another app gives to Folio. */
-class Sent(val text: String, val pictures: List<Uri>)
+class Sent(val text: String, val files: List<Uri>)
 
 /**
  * Where other apps share to. It gives it to Folio's only window: a second one, inside the other app, would open the
@@ -30,23 +30,23 @@ class SharedActivity : Activity() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(Intent.EXTRA_TEXT, s.text)
             // The leave to read them goes with them.
-            for (u in s.pictures) clipData = clipData?.apply { addItem(ClipData.Item(u)) } ?: ClipData.newRawUri(null, u)
-            if (s.pictures.isNotEmpty()) addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            for (u in s.files) clipData = clipData?.apply { addItem(ClipData.Item(u)) } ?: ClipData.newRawUri(null, u)
+            if (s.files.isNotEmpty()) addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         })
         finish()
     }
 
     private fun sent(i: Intent): Sent? {
-        val pictures = when (i.action) {
+        val files = when (i.action) {
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
             else -> return null
-        }.filter { theirs(it) && contentResolver.getType(it)?.startsWith("image/") == true }
+        }.filter { theirs(it) }
         val text = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         val about = i.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty().replace(Regex("[\\[\\]\\s]+"), " ")
         val link = Regex("https?://\\S+").matches(text)
-        val all = if (link && about.isNotEmpty()) "[$about]($text)" else if (about.isNotEmpty() && !text.startsWith(about) && pictures.isEmpty()) "$about\n$text" else text
-        return Sent(all.take(200_000), pictures.take(MOST)).takeIf { it.text.isNotEmpty() || it.pictures.isNotEmpty() }
+        val all = if (link && about.isNotEmpty()) "[$about]($text)" else if (about.isNotEmpty() && !text.startsWith(about) && files.isEmpty()) "$about\n$text" else text
+        return Sent(all.take(200_000), files.take(MOST)).takeIf { it.text.isNotEmpty() || it.files.isNotEmpty() }
     }
 
     /** Another app's: never a file by its path, nor one of Folio's own, that whoever shares could name to have it read. */

@@ -38,10 +38,10 @@ configurable, «+» que se abre en Tarea y Página, paleta al tirar hacia abajo 
 - **Gestos sobre un bloque:** deslizar a la izquierda lo selecciona (con el cursor dentro, a los dos lados, lo sangra); mantener pulsado abre su menú y, si se mueve, lo arrastra.
 - **Ajustes** (de este teléfono): tema, acento, títulos, idioma, barra y gestos. Se guardan en `Likes.kt`.
 
-Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo demás (tablas, bases de datos,
-tableros…) se enseña con su nombre y no se puede cambiar.
+Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo que aún no tiene
+pantalla (la vista de un tablero dentro de su página, el botón de plantilla) se enseña con su nombre y no se puede cambiar.
 
-**Sin hacer:** adjuntar otros archivos, passkeys,
+**Sin hacer:** passkeys,
 grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
 
@@ -88,9 +88,21 @@ botón del lápiz apretado, o con su goma, se borra; los móviles de Samsung lo 
 el dedo» lo cambia). Falta: girar, estilos de flecha, plantillas, agrupar, bloquear y tarjetas de enlace o archivo nuevas. Probado con un lápiz simulado
 (`Pictures.drawing`), no con uno de verdad.
 
+## Archivos, tablas, bases de datos, ecuaciones y diagramas
+
+El núcleo está en `crates/mobile/src/rich.rs`; la interfaz, en `ui/Things.kt` y `ui/Data.kt`.
+
+- **Archivos**: se añaden desde «Insertar» o compartiéndolos desde otra aplicación (cualquier tipo). Al tocarlos se abren en la aplicación que haya; un audio
+  suena en la página. Fuera de la libreta solo hay una copia mientras hace falta (`Lent.kt`, en la caché): se borra al cerrar la libreta y al arrancar.
+- **Tablas**: se escribe en la propia celda; debajo salen añadir y quitar fila y columna. El formato es el de `folio-core::table`, el mismo del escritorio.
+- **Bases de datos**: en la página, sus primeras fichas; al tocarla, entera (`Place.Data`), con sus vistas, buscar, fichas nuevas y propiedades. Tabla y tablero se
+  ven como tales; calendario, galería y cronología, como lista. Filtros y orden se respetan, pero se cambian en el escritorio.
+- **Ecuaciones y diagramas** (`folio-formula`): dibujados con los colores del tema; al tocarlos, su código con el dibujo al lado.
+- **Columnas**, una debajo de otra y solo para leer. Marcadores, contenido web y páginas incrustadas llevan a su sitio.
+
 ## Compartir hacia Folio y fotos
 
-`SharedActivity` recibe texto, enlaces e imágenes de otras apps y se los pasa a la única ventana de Folio (una segunda abriría la libreta dos
+`SharedActivity` recibe texto, enlaces, imágenes y cualquier otro archivo de otras apps y se los pasa a la única ventana de Folio (una segunda abriría la libreta dos
 veces); `SharedSheet` pregunta si van a la bandeja de entrada o a una página. No lee rutas de fichero ni direcciones del propio Folio. «Hacer
 una foto» usa la cámara del teléfono, sin permiso propio. Las fotos giradas por EXIF, y las HEIC, se guardan derechas y en JPEG.
 

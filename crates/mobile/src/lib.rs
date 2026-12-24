@@ -14,6 +14,7 @@ mod notebook;
 mod page;
 mod quick;
 mod quill;
+mod rich;
 mod undo;
 
 use std::path::PathBuf;
@@ -36,6 +37,7 @@ pub use draw::CanvasAct;
 pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetingAction, MeetingAudio, MeetingItem, MeetingLook, MeetingMark, MeetingPoint, MeetingSeen, RecordLook, RecordNow, Recording, Summing, Turn};
 pub use notebook::Notebook;
 pub use quill::{Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
+pub use rich::{Data, DataAct, DataCell, DataGroup, DataProp, DataRow, DataView, Drawing, FileLook, Grid, GridAct, Inks, draw_source};
 pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};
 
 uniffi::setup_scaffolding!("folio");

@@ -63,6 +63,7 @@ open class FolioPhone : Application() {
     override fun onCreate() {
         super.onCreate()
         Meanwhile.often(this)
+        Lent.clear(this)
     }
 
     /** Opened by whoever asks first, away from the interface's thread. */

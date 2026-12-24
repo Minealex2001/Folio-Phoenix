@@ -16,7 +16,7 @@ mobile-kind-mermaid = Diagrama
 mobile-kind-equation = Ecuación
 mobile-kind-bookmark = Marcador web
 mobile-kind-embed = Contenido web
-mobile-kind-columns = Columnas
+mobile-kind-column_list = Columnas
 mobile-kind-meeting = Reunión
 mobile-kind-pageembed = Página incrustada
 mobile-kind-drive = Drive
@@ -302,11 +302,30 @@ mobile-canvas-whole = Ocupar toda la página
 mobile-take-photo = Hacer una foto
 mobile-no-camera = No hay ninguna cámara
 mobile-share-where = Guardar en…
-mobile-share-lost = Alguna foto no se ha podido leer
+mobile-share-lost = Algún archivo no se ha podido leer
 mobile-share-pictures = { $n ->
-    [one] 1 foto
-   *[other] { $n } fotos
+    [one] 1 archivo
+   *[other] { $n } archivos
 }
+mobile-file-lost = No se ha podido leer el archivo
+mobile-file-no-app = No hay ninguna aplicación que lo abra
+mobile-file-share = Compartir
+mobile-source = Código
+mobile-grid-row = Fila
+mobile-grid-col = Columna
+mobile-data-new = Nueva ficha
+mobile-data-empty = Todavía no hay fichas
+mobile-data-count = { $n ->
+    [one] 1 ficha
+   *[other] { $n } fichas
+}
+mobile-data-props = Propiedades
+mobile-data-prop-new = Nueva propiedad
+mobile-data-option = Otra opción
+mobile-data-delete = Eliminar ficha
+mobile-data-prop-delete = Eliminar propiedad
+mobile-data-locked = Vista bloqueada
+mobile-data-computed = Se calcula sola
 mobile-widget-open = Abre Folio para verlas
 mobile-widget-none = Nada para hoy
 mobile-widget-tick = Marcar como hecha
@@ -484,3 +503,7 @@ mobile-ear-size = { $n } MB
 mobile-ear-where = El audio no sale del teléfono para transcribirse.
 mobile-ear-language = Idioma que se habla
 mobile-ear-any = Detectar
+mobile-yes = Sí
+mobile-name = Nombre
+mobile-pick-day = Elegir día
+mobile-remove-date = Quitar fecha

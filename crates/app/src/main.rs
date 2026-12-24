@@ -156,7 +156,7 @@ mod page_quill;
 mod page_float;
 mod registry;
 mod slash;
-mod table;
+use folio_core::table;
 mod chrome;
 mod picker;
 mod prefs;

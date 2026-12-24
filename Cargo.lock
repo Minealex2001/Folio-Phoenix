@@ -3418,6 +3418,7 @@ dependencies = [
  "anyhow",
  "folio-cloud-proto",
  "folio-core",
+ "folio-formula",
  "folio-i18n",
  "folio-llm",
  "folio-log",

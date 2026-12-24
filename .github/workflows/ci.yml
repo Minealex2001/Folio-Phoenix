@@ -470,14 +470,11 @@ jobs:
         run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --no-default-features --features metal --target-dir target/worker
       - name: It answers --status
         run: target/worker/release/folio-meeting-worker --status
-      # sherpa-onnx's prebuilt static libraries use the old libstdc++ string ABI; linked into the worker they
-      # replaced whisper.cpp's std::regex code and transcribing aborted (`free(): invalid pointer`). The worker
-      # links them as shared libraries next to it: none of their old-ABI code may end up inside it.
+      # Its libraries go next to it, as on Linux (there is no `ldd` here, nor the old ABI of libstdc++).
       - name: sherpa-onnx stays in its own libraries
         run: |
           W=target/worker/release/folio-meeting-worker
-          ldd "$W" | grep -q "$PWD/target/worker/release/libsherpa-onnx-c-api.so" || { ldd "$W"; exit 1; }
-          if nm "$W" | grep -q " [TtWwVv] _ZNSs"; then echo "::error::old-ABI std::string code inside the worker"; exit 1; fi
+          otool -L "$W" | grep -q libsherpa-onnx-c-api || { otool -L "$W"; exit 1; }
       # «Automático» picks the large model only when the worker lists a GPU (Metal).
       - name: It lists the Apple GPU
         run: |

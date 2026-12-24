@@ -52,6 +52,7 @@ sealed interface Place {
     data object Recording : Place
     data class Meeting(val page: String, val block: String) : Place
     data object Ears : Place
+    data class Data(val page: String, val block: String, val writable: Boolean) : Place
 
     /** With the bar at the bottom, the tree at the side and the palette above. */
     val framed get() = this == Home || this == Tabs || this is Page
@@ -145,6 +146,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
         private set
     /** Said for a moment at the bottom. */
     var notice: String? by mutableStateOf(null)
+    /** Grows when another device changes something. */
+    var edits by mutableIntStateOf(0)
+        private set
     /** Grows when files arrive: pictures look again. */
     var files by mutableIntStateOf(0)
         private set
@@ -167,6 +171,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
             phone.said.collect {
                 when (it) {
                     is Said.Changed -> {
+                        edits++
                         page?.let { p -> if (it.tree || p.id in it.pages || it.pages.isEmpty()) p.reload() }
                         look()
                     }
@@ -357,7 +362,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     private fun enter(p: Place) {
         // Back from a canvas of the page, the page is what is wanted.
-        val from = (place as? Place.Canvas)?.page
+        val from = (place as? Place.Canvas)?.page ?: (place as? Place.Data)?.page
         if (p is Place.Page) page = notebook?.let { PageState(this, it, p.id, viewModelScope).apply { entered = from == p.id } }
         place = p
     }
@@ -409,7 +414,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         soon = null
         show(Place.Notebooks)
         viewModelScope.launch {
-            withContext(calls) { phone.folio.closeNotebook() }
+            withContext(calls) { phone.folio.closeNotebook(); Lent.clear(phone) }
             listNotebooks()
         }
     }
@@ -685,7 +690,10 @@ class Phone(app: Application) : AndroidViewModel(app) {
                 page?.takeIf { it.id == to }?.flush()
                 val lost = withContext(calls) {
                     if (s.text.isNotEmpty()) n.keepText(to, s.text)
-                    s.pictures.count { u -> readPicture(c, u)?.let { (b, name) -> n.keepPicture(to, b, name) } == null }
+                    s.files.count { u ->
+                        if (c.contentResolver.getType(u)?.startsWith("image/") == true) readPicture(c, u)?.let { (b, name) -> n.keepPicture(to, b, name) } == null
+                        else Lent.take(c, u)?.let { f -> try { n.keepFile(to, f.path) } finally { f.delete() } } == null
+                    }
                 }
                 notice = if (lost > 0) tr("mobile-share-lost") else tr("mobile-caught")
             } catch (e: Problem) {

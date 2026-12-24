@@ -78,7 +78,7 @@ fun SharedSheet(phone: Phone) {
     if (phone.notebook == null || phone.place == Place.Opening) return
     Sheet({ phone.sent = null }) {
         Text(tr("mobile-share-where"), color = colors.strong, style = MaterialTheme.typography.titleLarge)
-        val what = pieces(s.text).joinToString("") { it.text }.ifEmpty { trOf("mobile-share-pictures", "n" to s.pictures.size) }
+        val what = pieces(s.text).joinToString("") { it.text }.ifEmpty { trOf("mobile-share-pictures", "n" to s.files.size) }
         Text(what, Modifier.padding(top = 6.dp, bottom = 10.dp), colors.second, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
         Places(phone) { phone.keep(s, it) }
     }

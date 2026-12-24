@@ -81,3 +81,42 @@ fn the_finger_opens_it_and_only_while_it_is_on() {
     assert!(folio.open_quick(id.clone(), new).is_err());
     assert!(nb2.has_password() && folio.open(id, Some(password)).is_ok());
 }
+
+#[test]
+fn files_tables_and_databases_are_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_locked("Casa".into(), random()).unwrap().notebook;
+    let page = nb.create_page(None, "Huerto".into()).unwrap();
+    let row = |id: &str| nb.page(page.clone()).unwrap().rows.into_iter().find(|r| r.id == id).unwrap();
+
+    let from = dir.path().join("Plano final.pdf");
+    std::fs::write(&from, b"%PDF-1.7 abc").unwrap();
+    nb.add_file(page.clone(), None, from.display().to_string(), "f".into()).unwrap();
+    let r = row("f");
+    assert_eq!((r.kind.as_str(), r.label.contains("Plano final.pdf")), ("file", true));
+    let hash = r.file.unwrap();
+    assert_eq!(nb.file(hash.clone()).unwrap(), Some(FileLook { bytes: 12, here: true }));
+    let to = dir.path().join("fuera.pdf");
+    nb.file_out(hash.clone(), to.display().to_string()).unwrap();
+    assert_eq!(std::fs::read(&to).unwrap(), b"%PDF-1.7 abc");
+    assert_eq!(nb.file("0".repeat(64)).unwrap(), None);
+
+    nb.add(page.clone(), None, "table".into(), String::new(), None, "t".into()).unwrap();
+    nb.grid_write(page.clone(), "t".into(), 0, 1, String::new(), "Litros".into()).unwrap();
+    nb.grid_act(page.clone(), "t".into(), GridAct::AddRow { at: 1 }).unwrap();
+    nb.grid_act(page.clone(), "t".into(), GridAct::DropCol { at: 0 }).unwrap();
+    let g = nb.grid(page.clone(), "t".into()).unwrap();
+    assert_eq!((g.cols, g.rows.len(), g.rows[0][0].as_str()), (2, 3, "Litros"));
+    nb.undo(page.clone()).unwrap();
+    assert_eq!(nb.grid(page.clone(), "t".into()).unwrap().cols, 3);
+
+    nb.add(page.clone(), None, "database".into(), String::new(), None, "d".into()).unwrap();
+    nb.data_act(page.clone(), "d".into(), DataAct::AddRow { title: "Regar".into(), prop: None, value: String::new() }).unwrap();
+    let d = nb.data(page.clone(), "d".into(), None, String::new()).unwrap();
+    assert_eq!((d.rows[0].title.as_str(), d.views.len()), ("Regar", 4));
+
+    nb.add(page.clone(), None, "equation".into(), String::new(), None, "e".into()).unwrap();
+    nb.write_text(page.clone(), "e".into(), String::new(), "a^2".into()).unwrap();
+    assert_eq!(row("e").text, "a^2");
+}

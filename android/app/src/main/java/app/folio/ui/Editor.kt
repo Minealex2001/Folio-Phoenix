@@ -58,6 +58,7 @@ import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
 import androidx.core.content.FileProvider
+import app.folio.Lent
 import app.folio.readPicture
 import java.io.File
 import java.time.LocalDateTime
@@ -88,6 +89,11 @@ private val MORE = listOf(
     Triple("task", "circle-check", "mobile-new-task"),
     Triple("canvas", "pencil", "mobile-kind-canvas"),
     Triple("image", "image", "mobile-kind-image"),
+    Triple("file", "paperclip", "mobile-kind-file"),
+    Triple("table", "table", "mobile-kind-table"),
+    Triple("database", "layout-grid", "mobile-kind-database"),
+    Triple("equation", "sigma", "mobile-kind-equation"),
+    Triple("mermaid", "git-branch", "mobile-kind-mermaid"),
     Triple("camera", "camera", "mobile-take-photo"),
     Triple("record", "mic", "mobile-record"),
     Triple("divider", "minus", "shell-ext-block-divider-label"),
@@ -130,6 +136,18 @@ fun camera(phone: Phone, onPick: (ByteArray, String) -> Unit): () -> Unit {
         file.parentFile!!.mkdirs()
         try { take.launch(uri) } catch (_: android.content.ActivityNotFoundException) { phone.notice = none }
     }
+}
+
+/** Chooses any file, which is copied to a place of ours. */
+@Composable
+fun file(phone: Phone, onPick: (File) -> Unit): () -> Unit {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lost = tr("mobile-file-lost")
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch { withContext(Dispatchers.IO) { Lent.take(c, uri) }?.let(onPick) ?: run { phone.notice = lost } }
+    }
+    return { pick.launch(arrayOf("*/*")) }
 }
 
 private val LISTS = setOf("bullet", "numbered", "todo", "toggle")
@@ -187,13 +205,21 @@ fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
     val picture = photo { b, n -> page.picture(b, n); onClose() }
     val take = camera(phone) { b, n -> page.picture(b, n); onClose() }
     val record = recorder(phone, page.id)
+    val file = file(phone) { page.file(it); onClose() }
     fun put(kind: String) {
         phone.likes.used(kind)
         if (kind == "record") { onClose(); return record() }
         if (kind == "image") return picture()
         if (kind == "camera") return take()
+        if (kind == "file") return file()
         onClose()
-        page.add(kind) { if (kind == "canvas") phone.go(Place.Canvas(page.id, it, true)) }
+        page.add(kind) {
+            when (kind) {
+                "canvas" -> phone.go(Place.Canvas(page.id, it, true))
+                "database" -> phone.go(Place.Data(page.id, it, true))
+                "equation", "mermaid" -> page.asked = it
+            }
+        }
     }
     Sheet(onClose) {
         Field(ask, tr("mobile-insert"), hint = tr("mobile-insert-hint")) { ask = it }

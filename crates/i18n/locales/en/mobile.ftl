@@ -16,7 +16,7 @@ mobile-kind-mermaid = Diagram
 mobile-kind-equation = Equation
 mobile-kind-bookmark = Web bookmark
 mobile-kind-embed = Web content
-mobile-kind-columns = Columns
+mobile-kind-column_list = Columns
 mobile-kind-meeting = Meeting
 mobile-kind-pageembed = Embedded page
 mobile-kind-drive = Drive
@@ -302,11 +302,30 @@ mobile-canvas-whole = Take up the whole page
 mobile-take-photo = Take a photo
 mobile-no-camera = There is no camera
 mobile-share-where = Save to…
-mobile-share-lost = Some photo could not be read
+mobile-share-lost = Some file could not be read
 mobile-share-pictures = { $n ->
-    [one] 1 photo
-   *[other] { $n } photos
+    [one] 1 file
+   *[other] { $n } files
 }
+mobile-file-lost = The file could not be read
+mobile-file-no-app = No app can open it
+mobile-file-share = Share
+mobile-source = Source
+mobile-grid-row = Row
+mobile-grid-col = Column
+mobile-data-new = New entry
+mobile-data-empty = No entries yet
+mobile-data-count = { $n ->
+    [one] 1 entry
+   *[other] { $n } entries
+}
+mobile-data-props = Properties
+mobile-data-prop-new = New property
+mobile-data-option = Another option
+mobile-data-delete = Delete entry
+mobile-data-prop-delete = Delete property
+mobile-data-locked = Locked view
+mobile-data-computed = Works itself out
 mobile-widget-open = Open Folio to see them
 mobile-widget-none = Nothing for today
 mobile-widget-tick = Mark as done
@@ -484,3 +503,7 @@ mobile-ear-size = { $n } MB
 mobile-ear-where = The audio does not leave the phone to be transcribed.
 mobile-ear-language = Spoken language
 mobile-ear-any = Detect
+mobile-yes = Yes
+mobile-name = Name
+mobile-pick-day = Pick a day
+mobile-remove-date = Remove date

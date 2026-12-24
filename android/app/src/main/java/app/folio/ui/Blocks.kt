@@ -100,7 +100,7 @@ import app.folio.core.tr
 import kotlinx.coroutines.withContext
 
 @Composable
-fun Block(phone: Phone, page: PageState, l: Line) {
+fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
     val r = l.row
     val left by animateDpAsState((r.depth.toInt().coerceAtMost(8) * 22).dp, label = "depth")
     Row(Modifier.fillMaxWidth().padding(start = left)) {
@@ -111,7 +111,7 @@ fun Block(phone: Phone, page: PageState, l: Line) {
             "numbered" -> { Mark { Text("${r.number}.", color = colors.second, style = MaterialTheme.typography.bodyMedium) }; Words(phone, page, l) }
             "toggle" -> { Mark { Glyph("chevron-down", null, size = 16.dp, tint = colors.faint) }; Words(phone, page, l) }
             "todo", "task" -> {
-                Tick(r.done, l.text, Modifier.offset(x = (-9).dp).padding(end = 0.dp), r.kind == "task", page.writable) { page.tick(l) }
+                Tick(r.done, l.text, Modifier.offset(x = (-9).dp).padding(end = 0.dp), r.kind == "task", page.writable && !still) { page.tick(l) }
                 Column(Modifier.weight(1f).offset(x = (-9).dp).padding(top = 5.dp)) {
                     Words(phone, page, l)
                     r.task?.due?.let { Text(dayText(it), color = colors.faint, style = MaterialTheme.typography.bodySmall) }
@@ -123,16 +123,25 @@ fun Block(phone: Phone, page: PageState, l: Line) {
                 Words(phone, page, l)
             }
             "code" -> Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp, 8.dp)) { Words(phone, page, l) }
-            "canvas" -> BoardCard(phone, page, l.id)
-            "meeting_note" -> MeetingCard(phone, page, l.id)
-            else -> if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Row(
-                Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Glyph("layers", null, size = 18.dp, tint = colors.faint)
-                Text(r.label, Modifier.padding(start = 10.dp), colors.second, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
-            }
+            "canvas" -> if (still) Told(r) else BoardCard(phone, page, l.id)
+            "meeting_note" -> if (still) Told(r) else MeetingCard(phone, page, l.id)
+            "table" -> if (still) Told(r) else GridCard(phone, page, l)
+            "database" -> if (still) Told(r) else DataCard(phone, page, l)
+            "equation", "mermaid" -> Drawn(phone, page, l, still)
+            "column_list" -> if (still) Told(r) else Columns(phone, page, l)
+            "file", "audio", "video" -> if (r.file == null && r.way != null) Way(phone, r) else FileCard(phone, r)
+            else -> if (r.way != null) Way(phone, r) else if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Told(r)
         }
     }
+}
+
+/** What the phone does not show yet: what it is. */
+@Composable
+private fun Told(r: app.folio.core.BlockRow) = Row(
+    Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Glyph("layers", null, size = 18.dp, tint = colors.faint)
+    Text(r.label, Modifier.padding(start = 10.dp), colors.second, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable

@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 /** A block on the screen. */
@@ -83,9 +84,13 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     /** The blocks chosen, to do something to all of them. */
     var chosen: Set<String> by mutableStateOf(emptySet())
     /** Something is being written or chosen: the bar of the app goes. */
-    val busy get() = focus != null || chosen.isNotEmpty() || panel
+    val busy get() = focus != null || chosen.isNotEmpty() || panel || inside
     /** What is at its other side is open. */
     var panel by mutableStateOf(false)
+    /** Something of its own is written in a block: a cell of a table. */
+    var inside by mutableStateOf(false)
+    /** The drawing just made, whose source is asked for. */
+    var asked: String? by mutableStateOf(null)
     /** Just made: it starts in its title. */
     var fresh = false
 
@@ -413,11 +418,34 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         act { nb.addPicture(id, after, bytes, name, next) }
     }
 
+    /** [file], a copy of ours that goes afterwards. */
+    fun file(file: File) {
+        val at = current
+        at?.let(::write)
+        val after = at?.id ?: lines.lastOrNull()?.id
+        val next = UUID.randomUUID().toString()
+        again = true
+        act { try { nb.addFile(id, after, file.path, next) } finally { file.delete() } }
+    }
+
+    /** The source of a drawing. */
+    fun source(l: Line, text: String) {
+        l.put(text, text.length)
+        write(l)
+        again = true
+    }
+
+    /** Something done inside a block that is more than words, in the order of the rest. */
+    fun within(then: () -> Unit = {}, f: Notebook.() -> Unit) {
+        again = true
+        act(then) { nb.f() }
+    }
+
     /** A block of [kind] after the one with the cursor, or at the end. */
     fun add(kind: String, then: (String) -> Unit = {}) {
         val at = current
         val next = UUID.randomUUID().toString()
-        focus = if (kind == "divider" || kind == "canvas") null else next
+        focus = if (kind in THINGS) null else next
         again = true
         val after = at?.id ?: lines.lastOrNull()?.id
         at?.let(::write)
@@ -444,6 +472,7 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
 
     private companion object {
         val HIGHLIGHT = Regex("==(?:\\{([a-z]+)\\})?(.+)==")
+        val THINGS = setOf("divider", "canvas", "table", "database", "equation", "mermaid")
         val LISTS = setOf("bullet", "numbered", "todo")
         val SHORTCUTS = listOf("### " to "h3", "## " to "h2", "# " to "h1", "- " to "bullet", "* " to "bullet", "1. " to "numbered", "[] " to "todo", "[ ] " to "todo", "> " to "quote")
     }

@@ -82,6 +82,7 @@ fun App(phone: Phone) {
                 Place.Recording -> RecordScreen(phone)
                 is Place.Meeting -> MeetingScreen(phone, p)
                 Place.Ears -> EarsScreen(phone)
+                is Place.Data -> DataScreen(phone, p)
                 else -> Frame(phone)
             }
         }

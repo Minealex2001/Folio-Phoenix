@@ -32,6 +32,7 @@ import androidx.lifecycle.ViewModelProvider
 import app.folio.ui.BoardView
 import app.folio.core.EventDraft
 import app.folio.core.MeetingLook
+import app.folio.core.DataAct
 import app.folio.core.Notebook
 import app.folio.core.RecordLook
 import app.folio.core.tr
@@ -561,6 +562,56 @@ class Pictures {
         rest(1200)
         assertEquals(link.text, runBlocking { withContext(app.calls) { nb.page(garden).rows.last().text } })
         assertEquals(null, phone.sent)
+    }
+
+    /** What a page has besides words: files, tables, databases and what is drawn from a source. */
+    @Test
+    fun things() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val nb = with { app.folio.createNotebook("Casa").also { fill(it) } }
+        val page = with { nb.createPage(null, "Riego") }
+        val plan = java.io.File(app.cacheDir, "Plano del huerto.pdf").apply { writeText("%PDF-1.7") }
+        with {
+            fun add(kind: String, id: String) = nb.add(page, nb.page(page).rows.last().id, kind, "", null, id)
+            nb.addFile(page, null, plan.path, "file")
+            add("table", "grid")
+            listOf("Bancal", "Litros", "Tomates", "2,5", "Calabacines al fondo", "4").forEachIndexed { i, t -> if (i / 2 < nb.grid(page, "grid").rows.size) nb.gridWrite(page, "grid", (i / 2).toUInt(), (i % 2).toUInt(), "", t) }
+            add("equation", "sum")
+            nb.writeText(page, "sum", "", "V = \\sum_{i=1}^{n} \\frac{a_i \\cdot h}{2}")
+            add("mermaid", "flow")
+            nb.writeText(page, "flow", "", "graph LR; Pozo-->Bomba; Bomba-->Tomates; Bomba-->Calabacines")
+            add("database", "data")
+            for ((t, st) in listOf("Comprar goteros" to "Hecho", "Montar la bomba" to "En curso", "Probar la presión" to "Pendiente")) nb.dataAct(page, "data", DataAct.AddRow(t, "p_status", st))
+        }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(4000)
+        snap("things-page")
+        // A cell, the next one, and a row more.
+        screen.onNodeWithText("Tomates").performClick()
+        rest()
+        screen.onAllNodes(androidx.compose.ui.test.isFocused()).onFirst().performTextInput(" cherry")
+        screen.onAllNodesWithText(tr("mobile-grid-row")).onFirst().performClick()
+        rest(1500)
+        assertEquals(listOf("Tomates cherry", ""), with { nb.grid(page, "grid") }.rows.let { r -> listOf(r[1][0], r[2][0]) })
+        snap("things-cell")
+        screen.runOnUiThread { phone.page!!.inside = false; phone.go(Place.Data(page, "data", true)) }
+        rest(1500)
+        snap("things-table")
+        screen.onNodeWithText("Tablero").performClick()
+        rest(1500)
+        snap("things-board")
+        screen.onNodeWithText("Montar la bomba").performClick()
+        rest(1500)
+        snap("things-row")
+        screen.onAllNodesWithText("Hecho").onLast().performClick()
+        until("it is done") { with { nb.data(page, "data", null, "") }.rows.first { it.title == "Montar la bomba" }.cells[1].raw == "Hecho" }
+        screen.runOnUiThread { phone.goBack(); phone.page!!.asked = "sum" }
+        rest(2500)
+        snap("things-source")
     }
 
     /** The widget: the tasks of today, one ticked there, and nothing of a notebook with a password. */

@@ -89,6 +89,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+/** Blocks wider than the screen. */
+private val WIDE = setOf("table", "database", "equation", "mermaid")
+
 /** What is over a page. */
 private enum class Over { Menu, Insert, Kind, KindAll, MoveAll, Mention }
 
@@ -296,6 +299,8 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                         }
                         if (still == false) return@awaitEachGesture
                         if (still == true) {
+                            // What slides sideways by itself keeps it.
+                            if (l.row.kind in WIDE) return@awaitEachGesture
                             if (abs(move.x) < abs(move.y) * 1.4f || !phone.likes.slideBlock) return@awaitEachGesture
                             // To the right it is the tree that comes, unless there is something to do to the block.
                             if (move.x > 0 && !writing && page.chosen.isEmpty()) return@awaitEachGesture
