@@ -59,7 +59,7 @@ class WholeTest {
     private fun code(mail: String): String = Socket("127.0.0.1", 8787).use { s ->
         s.getOutputStream().write("GET /dev/last-code?email=$mail HTTP/1.0\r\nHost: $server\r\n\r\n".toByteArray())
         val all = s.getInputStream().readBytes().decodeToString()
-        Regex("\"code\":\"(\\d{6})\"").find(all)!!.groupValues[1]
+        Regex("\"code\":\"(\\d{8})\"").find(all)!!.groupValues[1]
     }
 
     @Test

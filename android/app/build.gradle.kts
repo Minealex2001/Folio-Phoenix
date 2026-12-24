@@ -98,6 +98,7 @@ android {
             applicationIdSuffix = ".nightly"
             versionNameSuffix = "-nightly"
             resValue("string", "app_name", "Folio Nightly")
+            if (key != null) signingConfig = signingConfigs.getByName("folio")
         }
         release {
             isMinifyEnabled = true

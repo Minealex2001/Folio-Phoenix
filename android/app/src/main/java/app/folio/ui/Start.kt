@@ -54,6 +54,8 @@ import app.folio.said
 import kotlinx.coroutines.launch
 
 private const val SHORTEST = 10
+/** Digits of the code that is mailed (`new_code` in crates/cloud-server). */
+private const val CODE = 8
 
 @Composable
 fun Welcome(phone: Phone) {
@@ -166,13 +168,13 @@ fun SignIn(phone: Phone) {
                     Step.CODE -> {
                         Title(tr("mobile-code-title"), email.trim())
                         Field(code, tr("mobile-code"), code = true, focus = true, error = failed != null, onDone = ::check) {
-                            code = it.filter(Char::isDigit).take(6)
+                            code = it.filter(Char::isDigit).take(CODE)
                             failed = null
-                            if (code.length == 6) check()
+                            if (code.length == CODE) check()
                         }
                         Failed(failed)
                         Spacer(Modifier.height(22.dp))
-                        Btn(tr("mobile-continue"), Modifier.fillMaxWidth(), busy = busy, enabled = code.length == 6) { check() }
+                        Btn(tr("mobile-continue"), Modifier.fillMaxWidth(), busy = busy, enabled = code.length == CODE) { check() }
                         TextBtn(tr("mobile-code-again"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { send(server) }
                     }
                     Step.UNLOCK -> {
