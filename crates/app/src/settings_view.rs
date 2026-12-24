@@ -163,6 +163,14 @@ fn fold(s: &str) -> String {
     s.to_lowercase().chars().map(|c| match c { 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n', _ => c }).collect()
 }
 
+/// A page of a category that has several.
+#[derive(Clone, Copy)]
+enum SubPage {
+    Quill(crate::quill::SettingsPage),
+    Meetings(crate::meeting_settings::MeetingsPage),
+    Cloud(crate::cloud::settings_ui::CloudPage),
+}
+
 /// The overlay.
 pub struct SettingsView {
     pub(crate) settings: Settings,
@@ -177,6 +185,8 @@ pub struct SettingsView {
     query: Entity<TextField>,
     presence: Presence,
     focus_request: bool,
+    /// Has the keys when no field of Ajustes has them, for Esc to close it.
+    focus: gpui::FocusHandle,
     task: Option<Task<()>>,
     _subs: Vec<Subscription>,
     /// «Copias de seguridad»: what the app says, the interval field and its unit (see `backup_ui.rs`).
@@ -235,6 +245,7 @@ impl SettingsView {
             in_page: false,
             query,
             presence: Presence::new(false),
+            focus: cx.focus_handle(),
             focus_request: true,
             task: None,
             _subs: vec![sub, sub2],
@@ -327,81 +338,76 @@ impl SettingsView {
         }
     }
 
-    /// The sub-pages of «Folio Cloud» under it in the sidebar while signed in (same look as `quill_subnav`).
-    fn cloud_subnav(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use gpui::AnimationExt as _;
-        let current = self.cloud.as_ref()?.0.read(cx).page(cx)?;
-        let mut col = div().flex().flex_col().gap(t.space_0_5).ml(t.space_5).pl(t.space_2).border_l_1().border_color(t.border_subtle);
-        for (i, page) in crate::cloud::settings_ui::CloudPage::ALL.into_iter().enumerate() {
-            let on = page == current;
-            col = col.child(
-                div()
-                    .id(SharedString::from(format!("set-cloud-sub-{i}")))
-                    .flex()
-                    .items_center()
-                    .h(t.control_md)
-                    .px(t.space_2_5)
-                    .rounded(t.radius_md)
-                    .cursor_pointer()
-                    .text_size(t.text_sm)
-                    .bg(if on { t.surface_hover } else { gpui::transparent_black() })
-                    .text_color(if on { t.text_strong } else { t.text_muted })
-                    .when(on, |d| d.font_weight(FontWeight::MEDIUM))
-                    .hover(|s| if on { s } else { s.bg(t.surface_hover).text_color(t.text) })
-                    .child(page.label())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.in_page = true;
-                        cx.notify();
-                        let Some((v, _)) = this.cloud.as_ref().filter(|_| !on) else { return };
-                        v.update(cx, |v, cx| v.set_page(page, cx));
-                        this.cat_epoch += 1;
-                        cx.notify();
-                    })),
-            );
+    /// The pages of the open category, if it has some: their names, which one is shown and how to go.
+    fn sub_pages(&self, cx: &mut Context<Self>) -> Vec<(&'static str, bool, SubPage)> {
+        match self.cat {
+            Cat::Quill => {
+                let now = crate::quill::settings_page(cx);
+                crate::quill::SettingsPage::offered().iter().map(|&p| (p.label(), p == now, SubPage::Quill(p))).collect()
+            }
+            Cat::Meetings => {
+                let now = crate::meeting_settings::settings_page(cx);
+                crate::meeting_settings::MeetingsPage::offered().iter().map(|&p| (p.label(), p == now, SubPage::Meetings(p))).collect()
+            }
+            Cat::Cloud => {
+                let Some(now) = self.cloud.as_ref().and_then(|c| c.0.read(cx).page(cx)) else { return vec![] };
+                crate::cloud::settings_ui::CloudPage::ALL.into_iter().map(|p| (p.label(), p == now, SubPage::Cloud(p))).collect()
+            }
+            _ => vec![],
         }
+    }
+
+    fn select_sub(&mut self, page: SubPage, cx: &mut Context<Self>) {
+        match page {
+            SubPage::Quill(p) => self.select_quill_page(p, cx),
+            SubPage::Meetings(p) => self.select_meetings_page(p, cx),
+            SubPage::Cloud(p) => {
+                self.in_page = true;
+                cx.notify();
+                let Some((v, _)) = self.cloud.as_ref().filter(|c| c.0.read(cx).page(cx) != Some(p)) else { return };
+                v.update(cx, |v, cx| v.set_page(p, cx));
+                self.cat_epoch += 1;
+            }
+        }
+    }
+
+    /// The pages of a category under it in the sidebar, indented, with a guide line, sliding in. On a phone, over the
+    /// page itself, side by side.
+    fn subnav(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use gpui::AnimationExt as _;
+        let (pages, phone) = (self.sub_pages(cx), t.phone.is_some());
+        if pages.is_empty() {
+            return None;
+        }
+        let items = pages.into_iter().enumerate().map(|(i, (label, on, page))| {
+            div()
+                .id(("set-sub", i))
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(t.control_md)
+                .px(if phone { t.space_3 } else { t.space_2_5 })
+                .rounded(t.radius_md)
+                .cursor_pointer()
+                .text_size(t.text_sm)
+                .bg(if on && phone { t.accent_soft } else if on { t.surface_hover } else { gpui::transparent_black() })
+                .text_color(if on && phone { t.accent_text } else if on { t.text_strong } else { t.text_muted })
+                .when(on, |d| d.font_weight(FontWeight::MEDIUM))
+                .hover(|s| if on { s } else { s.bg(t.surface_hover).text_color(t.text) })
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.select_sub(page, cx)))
+        });
+        if phone {
+            let row = div().flex().flex_none().w_full().gap(t.space_1).px(t.space_4).pb(t.space_3).id("set-subs").children(items);
+            return Some(folio_ui::touch::sideways(row).into_any_element());
+        }
+        let col = div().flex().flex_col().gap(t.space_0_5).ml(t.space_5).pl(t.space_2).border_l_1().border_color(t.border_subtle).children(items);
         if t.reduce_motion {
             return Some(col.into_any_element());
         }
-        Some(
-            // (not replayed when only the page changes)
-            col.with_animation("set-cloud-sub", folio_ui::motion::anim(t, t.motion_base, t.ease_out), |d, v| d.opacity(v).mt(px(-6. * (1. - v)))).into_any_element(),
-        )
-    }
-
-    /// The sub-pages of «Quill e IA» under it in the sidebar: indented, with a guide line, sliding in.
-    fn quill_subnav(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
-        use gpui::AnimationExt as _;
-        let current = crate::quill::settings_page(cx);
-        let mut col = div().flex().flex_col().gap(t.space_0_5).ml(t.space_5).pl(t.space_2).border_l_1().border_color(t.border_subtle);
-        for (i, &page) in crate::quill::SettingsPage::offered().iter().enumerate() {
-            let on = page == current;
-            col = col.child(
-                div()
-                    .id(SharedString::from(format!("set-quill-sub-{i}")))
-                    .flex()
-                    .items_center()
-                    .h(t.control_md)
-                    .px(t.space_2_5)
-                    .rounded(t.radius_md)
-                    .cursor_pointer()
-                    .text_size(t.text_sm)
-                    .bg(if on { t.surface_hover } else { gpui::transparent_black() })
-                    .text_color(if on { t.text_strong } else { t.text_muted })
-                    .when(on, |d| d.font_weight(FontWeight::MEDIUM))
-                    .hover(|s| if on { s } else { s.bg(t.surface_hover).text_color(t.text) })
-                    .child(page.label())
-                    .on_click(cx.listener(move |this, _, _, cx| this.select_quill_page(page, cx))),
-            );
-        }
-        if t.reduce_motion {
-            return col.into_any_element();
-        }
-        col.with_animation(
-            folio_ui::motion::replay_id("set-quill-sub", self.cat_epoch),
-            folio_ui::motion::anim(t, t.motion_base, t.ease_out),
-            |d, v| d.opacity(v).mt(px(-6. * (1. - v))),
-        )
-        .into_any_element()
+        // (not replayed when only the page changes)
+        let id = SharedString::from(format!("set-subs-{}", self.cat.label()));
+        Some(col.with_animation(id, folio_ui::motion::anim(t, t.motion_base, t.ease_out), |d, v| d.opacity(v).mt(px(-6. * (1. - v)))).into_any_element())
     }
 
     fn select_quill_page(&mut self, page: crate::quill::SettingsPage, cx: &mut Context<Self>) {
@@ -412,42 +418,6 @@ impl SettingsView {
             self.cat_epoch += 1;
             cx.notify();
         }
-    }
-
-    /// The sub-pages of «Reuniones» under it in the sidebar (same look as `quill_subnav`).
-    fn meetings_subnav(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
-        use gpui::AnimationExt as _;
-        let current = crate::meeting_settings::settings_page(cx);
-        let mut col = div().flex().flex_col().gap(t.space_0_5).ml(t.space_5).pl(t.space_2).border_l_1().border_color(t.border_subtle);
-        for (i, &page) in crate::meeting_settings::MeetingsPage::offered().iter().enumerate() {
-            let on = page == current;
-            col = col.child(
-                div()
-                    .id(SharedString::from(format!("set-meet-sub-{i}")))
-                    .flex()
-                    .items_center()
-                    .h(t.control_md)
-                    .px(t.space_2_5)
-                    .rounded(t.radius_md)
-                    .cursor_pointer()
-                    .text_size(t.text_sm)
-                    .bg(if on { t.surface_hover } else { gpui::transparent_black() })
-                    .text_color(if on { t.text_strong } else { t.text_muted })
-                    .when(on, |d| d.font_weight(FontWeight::MEDIUM))
-                    .hover(|s| if on { s } else { s.bg(t.surface_hover).text_color(t.text) })
-                    .child(page.label())
-                    .on_click(cx.listener(move |this, _, _, cx| this.select_meetings_page(page, cx))),
-            );
-        }
-        if t.reduce_motion {
-            return col.into_any_element();
-        }
-        col.with_animation(
-            folio_ui::motion::replay_id("set-meet-sub", self.cat_epoch),
-            folio_ui::motion::anim(t, t.motion_base, t.ease_out),
-            |d, v| d.opacity(v).mt(px(-6. * (1. - v))),
-        )
-        .into_any_element()
     }
 
     fn select_meetings_page(&mut self, page: crate::meeting_settings::MeetingsPage, cx: &mut Context<Self>) {
@@ -936,15 +906,8 @@ impl Render for SettingsView {
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.select(c, cx))),
             );
-            // «Quill e IA» opens its sub-pages under it, indented, only while it is selected.
-            if c == Cat::Quill && on {
-                list = list.child(self.quill_subnav(&t, cx));
-            }
-            if c == Cat::Cloud && on {
-                list = list.children(self.cloud_subnav(&t, cx));
-            }
-            if c == Cat::Meetings && on {
-                list = list.child(self.meetings_subnav(&t, cx));
+            if on && !phone {
+                list = list.children(self.subnav(&t, cx));
             }
         }
         if hits.is_empty() {
@@ -1001,6 +964,7 @@ impl Render for SettingsView {
                     IconButton::new("set-close", IconName::X).tooltip(folio_i18n::tr_static!("shell-settings-close")).on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 ),
             )
+            .children(phone.then(|| self.subnav(&t, cx)).flatten())
             .child(
                 div()
                     // a new id per page: each page opens at the top, not where the last one was
@@ -1033,7 +997,15 @@ impl Render for SettingsView {
             })
             .bg(t.bg_content)
             .shadow(t.shadow_raised())
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    if !window.default_prevented() {
+                        this.focus.focus(window, cx);
+                    }
+                }),
+            )
             .children((!phone || !self.in_page).then_some(side))
             .children((!phone || self.in_page).then_some(main));
         let card = if self.presence.is_open() {
@@ -1054,6 +1026,7 @@ impl Render for SettingsView {
             .font_family(t.sans.clone())
             .text_size(t.text_md)
             .text_color(t.text)
+            .track_focus(&self.focus)
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.close(cx)))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" {

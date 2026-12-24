@@ -484,8 +484,9 @@ impl ShareDialog {
                     .items_center()
                     .gap(t.space_2)
                     .when(t.phone.is_some(), |d| d.flex_wrap())
-                    .child(div().flex_1().min_w(px(180.)).child(self.f_mail.clone()))
+                    .child(div().flex_1().min_w(px(180.)).when(t.phone.is_some(), |d| d.flex_basis(gpui::relative(1.))).child(self.f_mail.clone()))
                     .child(self.pick("cshare-role".into(), role_text(self.role), Of::New, cx))
+                    .children(t.phone.is_some().then(|| div().flex_1()))
                     .child(Button::new("cshare-go", tr!("cloud-share-invite")).primary().busy(self.busy).disabled(!ok || self.busy).on_click(cx.listener(|this, _, _, cx| this.invite(cx)))),
             );
         }
