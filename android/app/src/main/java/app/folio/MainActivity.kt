@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
     /** A notice was touched, or another app shared something. */
     private fun follow(intent: Intent) {
         sentIn(intent)?.let { phone.sent = it; return }
+        if (intent.action in ASKED && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) return phone.ask(intent.action!!)
         phone.goTo(intent.getStringExtra(Reminders.NOTEBOOK) ?: return, intent.getStringExtra(Reminders.PAGE) ?: return)
     }
 
@@ -44,5 +45,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         phone.back()
+    }
+
+    companion object {
+        const val TASK = "app.folio.TASK"
+        const val NOTE = "app.folio.NOTE"
+        const val SEARCH = "app.folio.SEARCH"
+        const val TASKS = "app.folio.TASKS"
+        private val ASKED = setOf(TASK, NOTE, SEARCH, TASKS)
     }
 }

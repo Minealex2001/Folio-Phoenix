@@ -31,6 +31,9 @@ fun dayText(day: String): String {
     }
 }
 
+/** «Jueves, 24 de diciembre». */
+fun longDay(d: LocalDate): String = d.format(DateTimeFormatter.ofPattern(if (tr("common-weekday-1") == "lunes") "EEEE, d 'de' MMMM" else "EEEE, d MMMM", tongue())).replaceFirstChar(Char::uppercase)
+
 fun timeText(minute: UInt): String = "%d:%02d".format(minute.toInt() / 60, minute.toInt() % 60)
 
 /** «hace 2 h». */

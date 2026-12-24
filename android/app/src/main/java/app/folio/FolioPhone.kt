@@ -36,6 +36,7 @@ sealed interface Said {
     data object Files : Said
     data class Sync(val now: SyncNow) : Said
     data object SignedOut : Said
+    data class Ticked(val page: String, val block: String, val real: Boolean) : Said
 }
 
 open class FolioPhone : Application() {
@@ -45,6 +46,7 @@ open class FolioPhone : Application() {
     /** The screens are there: the notebook that is open is theirs. */
     @Volatile var watched = false
     val reminders by lazy { Reminders(this) }
+    val today by lazy { Today(this) }
 
     val likes by lazy { Likes(this) }
 

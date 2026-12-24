@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.workDataOf
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -26,6 +29,12 @@ class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(co
         val notebook = withContext(app.calls) {
             if (app.watched || app.folio.resume() == null) null else app.folio.openLast()
         } ?: return Result.success()
+        // What was ticked in the widget.
+        val (page, block) = inputData.getString("page") to inputData.getString("block")
+        if (page != null && block != null) withContext(app.calls) {
+            runCatching { if (inputData.getBoolean("real", true)) notebook.setStatus(page, block, "done") else notebook.setDone(page, block, true) }
+        }
+        withContext(app.calls) { runCatching { app.today.write(notebook) } }
         // Not at the first «done»: that is from before asking the server.
         var calm = 0
         for (i in 0 until 90) {
@@ -40,6 +49,7 @@ class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(co
         withContext(app.calls) {
             if (!app.watched) {
                 app.reminders.plan(notebook)
+                app.today.write(notebook)
                 app.folio.closeNotebook()
             }
         }
@@ -47,6 +57,12 @@ class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(co
     }
 
     companion object {
+        /** At once, one after another, with or without network. */
+        fun now(context: Context, page: String? = null, block: String? = null, real: Boolean = true) {
+            val work = OneTimeWorkRequestBuilder<Meanwhile>().setInputData(workDataOf("page" to page, "block" to block, "real" to real)).build()
+            WorkManager.getInstance(context).enqueueUniqueWork("now", ExistingWorkPolicy.APPEND_OR_REPLACE, work)
+        }
+
         fun often(context: Context) {
             val work = PeriodicWorkRequestBuilder<Meanwhile>(30, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build())

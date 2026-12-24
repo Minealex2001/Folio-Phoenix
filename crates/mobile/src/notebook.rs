@@ -297,6 +297,11 @@ impl Notebook {
         self.read(|s| Ok(s.tasks(TaskFilter::Open, &today, None)?.iter().filter_map(|t| Reminder::of(t, self.key.is_some())).filter(|r| r.day >= today).collect()))
     }
 
+    /// It has a password: nothing of what it says is written outside.
+    pub fn private(&self) -> bool {
+        self.key.is_some()
+    }
+
     pub fn search(&self, text: String) -> Result<Vec<Found>> {
         self.read(|s| {
             let tree = s.page_tree()?;

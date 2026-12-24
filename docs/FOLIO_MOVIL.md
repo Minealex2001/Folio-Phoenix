@@ -37,7 +37,7 @@ Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y 
 tableros…) se enseña con su nombre y no se puede cambiar.
 
 **Sin hacer:** Calendario, Reuniones, Quill, hacer fotos con la cámara, adjuntar otros archivos, avisos de eventos, passkeys, desbloqueo con huella,
-widgets, grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
+grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
 
 ## Dibujar con el lápiz
@@ -54,6 +54,12 @@ el dedo» lo cambia). Las tarjetas y las flechas se ven, pero solo se cambian en
 `SharedActivity` recibe texto, enlaces e imágenes de otras apps y se los pasa a la única ventana de Folio (una segunda abriría la libreta dos
 veces); `SharedSheet` pregunta si van a la bandeja de entrada o a una página. No lee rutas de fichero ni direcciones del propio Folio. «Hacer
 una foto» usa la cámara del teléfono, sin permiso propio. Las fotos giradas por EXIF, y las HEIC, se guardan derechas y en JPEG.
+
+## Widget y accesos
+
+`Today.kt`: «Tareas de hoy» en la pantalla de inicio (se marcan allí y «+» apunta otra) y tres accesos al mantener pulsado el icono (tarea,
+nota, buscar). Lo que enseña se escribe en `today.json`, solo mientras haya un widget; de una libreta con contraseña, solo cuántas son. Lo
+marcado con Folio cerrado lo guarda `Meanwhile`. Los dos textos que lee Android van en `res/values*/widget.xml`; el resto, en `mobile.ftl`.
 
 ## Ver las pantallas sin teléfono
 

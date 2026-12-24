@@ -282,7 +282,7 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
                 val i = e.actionIndex
                 if (stylus(e, i)) {
                     // Everything the pen says, not only once for each frame.
-                    if (android.os.Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(android.view.InputDevice.SOURCE_STYLUS)
+                    if (android.os.Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(android.view.InputDevice.SOURCE_CLASS_POINTER)
                     drop()
                     penDown = true
                     last = null

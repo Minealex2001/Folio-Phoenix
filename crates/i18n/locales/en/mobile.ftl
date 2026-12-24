@@ -272,3 +272,13 @@ mobile-share-pictures = { $n ->
     [one] 1 photo
    *[other] { $n } photos
 }
+mobile-widget-open = Open Folio to see them
+mobile-widget-none = Nothing for today
+mobile-widget-tick = Mark as done
+mobile-shortcut-task = New task
+mobile-shortcut-note = New note
+mobile-widget-count = { $n ->
+    [one] 1 task
+   *[other] { $n } tasks
+}
+mobile-widget-more = And { $n } more

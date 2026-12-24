@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="w_today">Tareas de hoy</string>
+    <string name="w_today_what">Lo que vence hoy, para marcarlo desde la pantalla de inicio</string>
+</resources>

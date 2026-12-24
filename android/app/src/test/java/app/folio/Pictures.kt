@@ -223,6 +223,39 @@ class Pictures {
         assertEquals(null, phone.sent)
     }
 
+    /** The widget: the tasks of today, one ticked there, and nothing of a notebook with a password. */
+    @Test
+    fun widget() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        val widgets = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(app))
+        screen.runOnUiThread { phone.opened(nb) }
+        val id = widgets.createWidget(TodayWidget::class.java, R.layout.today)
+        rest(2500)
+        fun texts(v: android.view.View): List<String> = if (v is android.widget.TextView) listOf("${v.text}") else (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { texts(g.getChildAt(it)) } }.orEmpty()
+        val v = widgets.getViewFor(id)
+        assertEquals(true, texts(v).containsAll(listOf("Enviar el informe", "Regar las macetas", "Llamar al dentista", "23:50")))
+        assertEquals(false, "Reservar el tren" in texts(v))
+        screen.runOnUiThread {
+            val (w, h) = 900 to 640
+            v.measure(android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY))
+            v.layout(0, 0, w, h)
+            val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }
+            File(System.getProperty("folio.pictures")!!).apply { mkdirs() }.resolve("widget.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        val t = phone.open.first { it.text == "Regar las macetas" }
+        app.sendBroadcast(android.content.Intent(app, Tick::class.java).setData(android.net.Uri.parse("folio:${t.block}")).putExtra(Reminders.PAGE, t.page))
+        rest(2500)
+        assertEquals(false, "Regar las macetas" in texts(widgets.getViewFor(id)))
+        assertEquals(true, phone.done.any { it.block == t.block })
+        // From the button of the widget.
+        screen.runOnUiThread { phone.ask(MainActivity.TASK) }
+        rest()
+        assertEquals(Catch.Task, phone.catching)
+    }
+
     @Test
     fun all() {
         val app = screen.activity.application as FolioPhone

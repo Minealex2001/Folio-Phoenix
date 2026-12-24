@@ -66,7 +66,6 @@ import app.folio.core.tr
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -229,7 +228,7 @@ private fun Hero() {
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp, 13.dp)) {
             val lift = Shadow(Color.Black.copy(alpha = .4f), Offset(0f, 1f), 8f)
             Text(tr(if (hour in 6..12) "mobile-morning" else if (hour in 13..20) "mobile-afternoon" else "mobile-night"), color = Color.White, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = serif, fontWeight = FontWeight.Bold, shadow = lift))
-            Text(LocalDate.now().format(DateTimeFormatter.ofPattern(if (tr("common-weekday-1") == "lunes") "EEEE, d 'de' MMMM" else "EEEE, d MMMM", tongue())).replaceFirstChar(Char::uppercase), color = Color.White, style = MaterialTheme.typography.labelMedium.copy(shadow = lift))
+            Text(longDay(LocalDate.now()), color = Color.White, style = MaterialTheme.typography.labelMedium.copy(shadow = lift))
         }
     }
 }

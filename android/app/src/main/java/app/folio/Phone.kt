@@ -131,6 +131,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
                     }
                     Said.Files -> files++
                     is Said.Sync -> sync = it.now
+                    is Said.Ticked -> change { if (it.real) setStatus(it.page, it.block, "done") else setDone(it.page, it.block, true) }
                     Said.SignedOut -> {
                         email = null
                         notice = tr("mobile-signed-out")
@@ -170,6 +171,30 @@ class Phone(app: Application) : AndroidViewModel(app) {
     fun goTo(notebook: String, page: String) {
         wanted = notebook to page
         arrive()
+    }
+
+    /** Asked for from the icon or the widget; it waits for the notebook. */
+    private var asked: String? = null
+
+    fun ask(what: String) {
+        asked = what
+        answer()
+    }
+
+    private fun answer() {
+        val what = asked ?: return
+        if (notebook == null || place == Place.Opening) return
+        asked = null
+        treeOpen = false
+        palette = false
+        catching = null
+        if (what == MainActivity.TASKS || !place.framed) go(Place.Home)
+        when (what) {
+            MainActivity.TASK -> catching = Catch.Task
+            MainActivity.NOTE -> catching = Catch.Note
+            MainActivity.SEARCH -> palette = true
+            MainActivity.TASKS -> section = 1
+        }
     }
 
     private fun arrive() {
@@ -338,6 +363,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
         tabs = likes.tabs(n.id())
         show(Place.Home)
         arrive()
+        answer()
+        viewModelScope.launch(calls) { phone.today.shortcuts() }
         look()
     }
 
@@ -358,7 +385,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
                 done = it.done
                 sync = it.sync
             }
-            askNotices = withContext(calls) { runCatching { phone.reminders.plan(n) }; phone.reminders.unasked }
+            askNotices = withContext(calls) { runCatching { phone.reminders.plan(n); phone.today.write(n) }; phone.reminders.unasked }
         }
     }
 
@@ -460,7 +487,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     fun language(l: String) {
         likes.language(l)
         viewModelScope.launch {
-            withContext(calls) { phone.speak() }
+            withContext(calls) { phone.speak(); phone.today.shortcuts(); phone.today.draw() }
             spoken++
             look()
         }

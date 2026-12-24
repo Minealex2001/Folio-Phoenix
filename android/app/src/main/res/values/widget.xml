@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="w_back">#FBFAF6</color>
+    <color name="w_strong">#191A16</color>
+    <color name="w_second">#5C5D55</color>
+    <color name="w_late">#B4412E</color>
+    <color name="w_accent">#61703C</color>
+    <color name="w_on">#FFFFFF</color>
+    <!-- Android reads these two itself, for its list of widgets. -->
+    <string name="w_today">Today\'s tasks</string>
+    <string name="w_today_what">What is due today, to tick from the home screen</string>
+</resources>
