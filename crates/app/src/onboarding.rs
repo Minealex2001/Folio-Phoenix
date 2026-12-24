@@ -542,6 +542,10 @@ impl Onboarding {
         self.encrypted = keys::is_encrypted(&info.db);
         self.bk = Some(BackupPrefs::load(&info.dir));
         self.created = Some(info);
+        // On somebody else's computer nothing chosen here would be kept.
+        if self.cloud.read(cx).is_away() {
+            return self.finish(cx);
+        }
         self.go(Step::Look, cx);
     }
 

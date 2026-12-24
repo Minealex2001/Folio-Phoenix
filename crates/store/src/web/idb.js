@@ -65,8 +65,13 @@ export async function secrets() {
 export async function keep(bytes) {
   if (!db) return;
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key(), bytes);
-  await done(db.transaction('keys', 'readwrite').objectStore('keys').put({ iv, data }, 'secrets'));
+  try {
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key(), bytes);
+    await done(db.transaction('keys', 'readwrite').objectStore('keys').put({ iv, data }, 'secrets'));
+  } catch (e) {
+    // Everything went meanwhile (`erase`): there is nowhere to keep it, and that is what was asked.
+    if (db) throw e;
+  }
 }
 
 // Everything goes, and from now on nothing is written: somebody else's computer.
