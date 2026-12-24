@@ -409,6 +409,7 @@ impl FolioApp {
             this.phone_back(window, cx);
         })))
         .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).font_weight(FontWeight::MEDIUM).child(title))
+        .children(self.cloud_share_bar(cx).filter(|_| page))
         .when(page, |d| {
             d.child(
                 tool("phone-panel", IconName::PanelRight, folio_i18n::tr_static!("shell-phone-panel"), false, t)

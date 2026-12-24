@@ -431,6 +431,8 @@ impl FolioApp {
                 this.toast(message.clone(), tone, action, cx);
             }
             // an edit was tried on a locked page: say so, and offer to unlock it
+            PageEvent::Locked if this.page.read(cx).is_reader() => this.toast_info(folio_i18n::tr!("cloud-share-read-only"), cx),
+            PageEvent::Caret => this.cloud_here(cx),
             PageEvent::Locked => {
                 let unlock: crate::toasts::ToastFn = Rc::new(|this: &mut FolioApp, cx: &mut Context<FolioApp>| {
                     this.page.update(cx, |p, cx| p.set_locked(false, cx));
@@ -1251,6 +1253,9 @@ impl FolioApp {
     // -- pages: create / trash ---------------------------------------------------------
 
     pub(crate) fn new_page(&mut self, parent: Option<String>, dest: Dest, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(writer) = self.writer.clone() else { return };
         let rx = writer.create_page(parent.as_deref(), "");
         self.op_task = Some(cx.spawn(async move |this, cx| {
@@ -1270,6 +1275,9 @@ impl FolioApp {
     }
 
     pub(crate) fn ask_trash(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(row) = self.rows.get(ix) else { return };
         if self.writer.is_none() {
             return;

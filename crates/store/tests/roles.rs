@@ -107,7 +107,6 @@ fn a_reader_changes_nothing() {
     denied(s.delete_block_row(1), E, "delete_block_row");
     denied(s.move_block(p, b, None, None), E, "move_block");
     denied(s.kv_set("note", b"w"), E, "kv_set");
-    denied(s.kv_set("settings.notebook", b"{}"), S, "kv_set settings");
     denied(s.run_in_tx(|_| Ok(())), E, "run_in_tx");
     // bulk.rs, pagemeta.rs, sections.rs, links.rs
     denied(s.insert_pages(&[], &|| false), E, "insert_pages");
@@ -168,6 +167,8 @@ fn a_reader_changes_nothing() {
 
     assert_eq!(s.counts().unwrap(), counts);
     assert_eq!(fingerprint(&f.db), before, "a refused call wrote something");
+    // Their own settings of the notebook are theirs to change.
+    s.kv_set("settings.notebook", b"{}").expect("their own settings");
 
     // Reading works, and so does what is always allowed: Quill, the derived indexes, this device's state.
     assert_eq!(s.page_tree().unwrap().len(), 1);
@@ -201,7 +202,6 @@ fn an_editor_edits_but_does_not_manage() {
     denied(s.remove_member("r"), Action::ManageMembers, "remove_member");
     denied(s.transfer_ownership("e"), Action::ManageMembers, "transfer_ownership");
     denied(s.secret_put("acct/1", b"x"), Action::ManageNotebookSettings, "secret_put");
-    denied(s.kv_set("settings.notebook", b"{}"), Action::ManageNotebookSettings, "kv_set settings");
     denied(s.cal_delete_account("acct"), Action::ManageNotebookSettings, "cal_delete_account");
     denied(s.cal_delete_source("src"), Action::ManageNotebookSettings, "cal_delete_source");
 

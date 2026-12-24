@@ -306,6 +306,10 @@ impl Runner {
         let t0 = Instant::now();
         let cfg = self.tracker.config().clone();
         let mut rep = SweepReport::default();
+        // A notebook that is only to read is tidied by those who write in it.
+        if !store.may(folio_store::roles::Action::DeleteForever) {
+            return Some(rep);
+        }
         let mut failed = false;
         match store.prune_snapshots_at(None, now_ms, &cfg.retention) {
             Ok(r) => {

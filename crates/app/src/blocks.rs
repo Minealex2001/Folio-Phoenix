@@ -185,6 +185,8 @@ pub struct RowCtx<'a> {
     pub kinds: Option<crate::kinds::KindUi>,
     /// "Reducir movimiento" (the cards' fades and the skeleton pulse stand still).
     pub still: bool,
+    /// Other people's cursors in its text.
+    pub peers: Vec<crate::peers::Peer>,
 }
 
 /// What an image block needs to draw itself.
@@ -214,6 +216,12 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             return div().flex_1().min_w_0().child(editor).into_any_element();
         }
         let (el, layout, spans) = rich_text_dir(block, theme, muted_strike, rc.dir.as_deref());
+        let el = if rc.peers.is_empty() {
+            el
+        } else {
+            let (l, s, src, parsed) = (layout.clone(), spans.clone(), block.source.clone(), crate::markup::parse(&block.source));
+            crate::peers::over(el, rc.peers.clone(), move |head, _| crate::peers::in_layout(l.clone(), &src, &parsed, &s, head))
+        };
         if !editable {
             return div().flex_1().min_w_0().child(el).into_any_element();
         }

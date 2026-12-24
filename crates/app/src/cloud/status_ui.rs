@@ -41,6 +41,8 @@ pub(super) enum OpenState {
     Full,
     /// The server ended this device's session.
     Ended,
+    /// Its owner took this person out of it.
+    Out,
 }
 
 /// `None`: signed out, or the open notebook is not synced.
@@ -70,7 +72,9 @@ pub(super) fn open_state(c: &Cloud) -> Option<OpenState> {
 fn notebook_state(s: &SyncStatus, id: Uuid) -> Option<OpenState> {
     let n = s.notebooks.get(&id)?;
     let full = |p: Option<&SyncProblem>| matches!(p, Some(SyncProblem::NoSpace { .. }));
-    Some(if n.error.is_some() && full(n.problem.as_ref()) {
+    Some(if n.problem == Some(SyncProblem::Removed) {
+        OpenState::Out
+    } else if n.error.is_some() && full(n.problem.as_ref()) {
         OpenState::Full
     } else if n.problem == Some(SyncProblem::OpensAnotherWay) {
         OpenState::Working(0)
@@ -80,16 +84,23 @@ fn notebook_state(s: &SyncStatus, id: Uuid) -> Option<OpenState> {
         OpenState::Conflicts(n.conflicts as usize)
     } else if n.pending_changes > 0 || !n.caught_up {
         OpenState::Working(n.pending_changes as u64)
-    } else if let SyncState::Error { problem, .. } = &s.state {
+    } else if let SyncState::Error { problem, .. } = &s.state
+        // (what fails in another notebook is not this one's)
+        && s.notebooks.values().all(|n| n.error.is_none())
+    {
         OpenState::Failed(problem_text(Some(problem)))
     } else {
         OpenState::UpToDate
     })
 }
 
-/// The open notebook was deleted from the account on another computer.
+/// The open notebook was deleted from the account on another computer, or this person is out of it.
 pub(super) fn open_is_gone(c: &Cloud) -> bool {
-    matches!(open_state(c), Some(OpenState::Failed(t)) if t == problem_text(Some(&SyncProblem::Deleted)))
+    match open_state(c) {
+        Some(OpenState::Out) => true,
+        Some(OpenState::Failed(t)) => t == problem_text(Some(&SyncProblem::Deleted)),
+        _ => false,
+    }
 }
 
 impl OpenState {
@@ -97,7 +108,7 @@ impl OpenState {
         match self {
             OpenState::UpToDate => IconName::CloudCheck,
             OpenState::Working(_) => IconName::RefreshCw,
-            OpenState::Offline | OpenState::Full => IconName::CloudOff,
+            OpenState::Offline | OpenState::Full | OpenState::Out => IconName::CloudOff,
             OpenState::Conflicts(_) => IconName::TriangleAlert,
             OpenState::NeedsPassword => IconName::Lock,
             OpenState::Failed(_) | OpenState::Ended => IconName::CircleAlert,
@@ -106,7 +117,7 @@ impl OpenState {
 
     fn color(&self, t: &Tokens) -> Option<Hsla> {
         match self {
-            OpenState::Conflicts(_) | OpenState::NeedsPassword => Some(t.warning),
+            OpenState::Conflicts(_) | OpenState::NeedsPassword | OpenState::Out => Some(t.warning),
             OpenState::Failed(_) | OpenState::Full | OpenState::Ended => Some(t.danger),
             _ => None,
         }
@@ -123,6 +134,7 @@ impl OpenState {
             OpenState::Failed(_) => tr!("cloud-set-st-error"),
             OpenState::Full => tr!("cloud-set-st-full"),
             OpenState::Ended => tr!("cloud-set-st-ended"),
+            OpenState::Out => tr!("cloud-share-out"),
         }
     }
 
@@ -339,6 +351,10 @@ impl StatusPopover {
                 p = p.child(div().text_color(t.danger_text).child(tr!("cloud-set-full-stay")));
                 tr!("cloud-set-nb-not-up")
             }
+            OpenState::Out => {
+                p = p.child(div().text_color(t.text_muted).child(tr!("cloud-share-out-sub")));
+                s.line()
+            }
             s => s.line(),
         };
         let mut rows = div().id("cst-rows").flex().flex_col().gap(t.space_2).max_h(px(180.)).overflow_y_scroll();
@@ -367,6 +383,7 @@ impl StatusPopover {
         }
         let main = match s {
             OpenState::NeedsPassword => Button::new("cst-pw", tr!("cloud-set-open-go")).icon(IconName::Lock).on_click(cx.listener(|this, _, _, cx| this.then(|a, cx| a.cloud_unlock_open(cx), cx))),
+            OpenState::Out => Button::new("cst-out", tr!("cloud-set-unlink-go")).on_click(cx.listener(|this, _, _, cx| this.then(|a, cx| a.cloud_sync_toggle(false, cx), cx))),
             OpenState::Ended => {
                 Button::new("cst-in", tr!("cloud-set-sign-in")).on_click(cx.listener(|this, _, _, cx| this.then(|a, cx| a.open_cloud_account(super::ui::AccountFlow::SignIn, cx), cx)))
             }

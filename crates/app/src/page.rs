@@ -132,6 +132,8 @@ pub enum PageEvent {
     MetaChanged { page_id: String },
     /// A background job of the page ended: a toast (`open`: a page it offers to open).
     Notice { message: String, error: bool, open: Option<String> },
+    /// The cursor moved, came or went (who shares the notebook sees where it is).
+    Caret,
     /// Something that would change a locked page was tried: the window offers to unlock it.
     Locked,
 }
@@ -314,6 +316,8 @@ pub struct PageView {
     pub(crate) pending_first_frame: Option<Instant>,
     /// `uid` of the block being edited.
     pub(crate) editing: Option<u64>,
+    /// Other people's cursors, by block.
+    pub(crate) peers: std::collections::HashMap<String, Vec<crate::peers::Peer>>,
     pub(crate) editor: Option<(Entity<TextEditor>, Subscription)>,
     pub(crate) focus_handle: FocusHandle,
     /// Row heights (estimated / measured) behind the scrollbar thumb.
@@ -510,6 +514,7 @@ impl PageView {
             timings: None,
             pending_first_frame: None,
             editing: None,
+            peers: Default::default(),
             editor: None,
             focus_handle: cx.focus_handle(),
             heights,
@@ -1177,6 +1182,20 @@ impl PageView {
 
     // -- editing ----------------------------------------------------------------
 
+    /// Where the cursor of this person is: the block, and the bytes where the selection starts and the cursor is.
+    pub(crate) fn caret(&self, cx: &App) -> Option<(String, usize, usize)> {
+        let b = self.doc.blocks.iter().find(|b| Some(b.uid) == self.editing)?;
+        let (a, h) = self.editor.as_ref()?.0.read(cx).anchor_head();
+        Some((b.id.to_string(), a, h))
+    }
+
+    pub(crate) fn set_peers(&mut self, peers: std::collections::HashMap<String, Vec<crate::peers::Peer>>, cx: &mut Context<Self>) {
+        if self.peers != peers {
+            self.peers = peers;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextEditor> {
         if let Some((editor, _)) = &self.editor {
             return editor.clone();
@@ -1490,6 +1509,13 @@ impl PageView {
         if matches!(ev, EditorEvent::ReadOnly) {
             self.locked_notice(cx);
             return;
+        }
+        if matches!(ev, EditorEvent::Moved | EditorEvent::Edited { .. } | EditorEvent::Nav(_) | EditorEvent::Enter | EditorEvent::Escape | EditorEvent::Blurred) {
+            // Once what it does is done.
+            let me = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                me.update(cx, |_, cx| cx.emit(PageEvent::Caret)).ok();
+            });
         }
         if self.editing_title {
             self.on_title_event(ev, window, cx);
@@ -1931,11 +1957,19 @@ impl PageView {
             self.conflict_header(self.render_header(theme, weak, cx), tk, cx)
         } else if let Some(&block_ix) = self.visible.get(row - HEADER_ROWS) {
             let block = &self.doc.blocks[block_ix];
+            let peers = self.peers.get(&*block.id).cloned().unwrap_or_default();
             let editor = self
                 .editing
                 .filter(|&uid| uid == block.uid)
                 .and_then(|_| self.editor.as_ref())
-                .map(|(e, _)| e.clone().into_any_element());
+                .map(|(e, _)| {
+                    let el = e.clone().into_any_element();
+                    if peers.is_empty() || matches!(block.kind, Kind::Code { .. } | Kind::Table) {
+                        return el;
+                    }
+                    let e = e.clone();
+                    crate::peers::over(el, peers.clone(), move |head, cx| e.read(cx).bounds_at(head).map(|b| (b.origin, b.size.height)))
+                });
             let (cell, scroll) = if matches!(block.kind, Kind::Table) {
                 (self.ext.editing_cell.filter(|_| self.editing == Some(block.uid)), Some(self.table_scroll_handle(block.uid)))
             } else if matches!(block.kind, Kind::Code { .. }) {
@@ -1984,6 +2018,7 @@ impl PageView {
                     dir: self.ext.dir.clone(),
                     kinds: crate::kinds::row_ui(self, block),
                     still: tk.reduce_motion,
+                    peers,
                 },
             );
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);

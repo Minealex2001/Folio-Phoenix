@@ -261,6 +261,9 @@ impl FolioApp {
     /// Ctrl+Shift+T: go to the Tasks screen and put the cursor in its quick-capture field
     /// (the old app opened its task panel from here; the rewrite has the field instead).
     pub(crate) fn quick_task_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         self.show_main(MainView::Tasks, cx);
         self.screens.tasks.update(cx, |t, cx| t.focus_capture(window, cx));
     }

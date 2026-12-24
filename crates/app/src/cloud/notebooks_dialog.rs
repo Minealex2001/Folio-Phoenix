@@ -147,6 +147,7 @@ impl FolioApp {
     pub(crate) fn cloud_dialogs_leave(&mut self, cx: &mut Context<Self>) {
         self.cloud_ui.notebooks.ask = None;
         self.cloud_ui.notebooks.status.drop_now();
+        self.cloud_share_leave(cx);
         if let Some((v, _)) = &self.cloud_ui.notebooks.list {
             v.update(cx, |v, cx| v.close(cx));
         }
@@ -651,6 +652,13 @@ impl CloudNotebooks {
             .width(px(560.))
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx)))
             .child(div().id("cn-scroll").flex().flex_col().max_h(px(400.)).overflow_y_scroll().child(div().flex_none().w_full().child(body)))
+            .action(Button::new("cn-invited", tr!("cloud-share-paste")).ghost().icon(IconName::Link).on_click(cx.listener(|this, _, _, cx| {
+                this.close(cx);
+                let app = this.app.clone();
+                cx.defer(move |cx| {
+                    app.update(cx, |a, cx| a.cloud_invitation_open(None, cx)).ok();
+                });
+            })))
             .action(Button::new("cn-close", tr!("common-close")).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
     }
 

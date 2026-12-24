@@ -33,6 +33,8 @@ pub struct ToastItem {
     /// Stays until what it says is over, whatever else comes, and shows over the lock too: it must say
     /// nothing of the notebook.
     sticky: Option<IconName>,
+    /// A sticky one whose button answers it: it goes with it.
+    answered: bool,
 }
 
 #[derive(Default)]
@@ -79,7 +81,7 @@ impl FolioApp {
         // First rendered open with epoch 1 so the entrance animation plays.
         let mut presence = Presence::new(false);
         presence.set(true, hold, cx);
-        self.toasts.items.push(ToastItem { id, message, tone, action, extra, presence, sticky: None });
+        self.toasts.items.push(ToastItem { id, message, tone, action, extra, presence, sticky: None, answered: false });
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(show).await;
             this.update(cx, |this, cx| this.dismiss_toast(id, cx)).ok();
@@ -103,6 +105,14 @@ impl FolioApp {
             t.sticky = Some(icon);
         }
         id
+    }
+
+    /// A sticky toast that goes when its button is pressed.
+    pub(crate) fn toast_until_pressed(&mut self, message: impl Into<SharedString>, icon: IconName, label: impl Into<SharedString>, f: ToastFn, show: Duration, cx: &mut Context<Self>) {
+        let id = self.toast_sticky(message, icon, label, f, show, cx);
+        if let Some(t) = self.toasts.items.iter_mut().find(|t| t.id == id) {
+            t.answered = true;
+        }
     }
 
     /// The window is under the lock or the first use: only the sticky toasts show, over it.
@@ -165,7 +175,7 @@ impl FolioApp {
                 toast = toast.below(e);
             }
             if let Some((label, f)) = &t.action {
-                let (f, stays) = (f.clone(), t.sticky.is_some());
+                let (f, stays) = (f.clone(), t.sticky.is_some() && !t.answered);
                 toast = toast.action(label.clone()).on_action(cx.listener(move |this, _, _, cx| {
                     if !stays {
                         this.dismiss_toast(id, cx);

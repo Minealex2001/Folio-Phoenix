@@ -72,7 +72,6 @@
 //!   `cal_put_account_source`, `cal_reset_sync_state`, `cal_apply_delta`, `cal_outbox_done`,
 //!   `cal_outbox_failed`, `cal_outbox_conflict`
 //! - secrets.rs: `secret_put`, `secret_delete`
-//! - `kv_set` of a key starting with `settings.notebook` (the «Solo esta libreta» settings)
 //!
 //! **ManageMembers** (owner): `add_member`, `set_role`, `remove_member`, `transfer_ownership`
 //! (members.rs). **Leave** (editor, reader): `leave`.
@@ -116,8 +115,8 @@
 //!
 //! `kv` mixes notebook data and device state. A key starting with `local.` is device-local (device
 //! id, clock) and always allowed, and so is one starting with `ui.` (the app's view state: open tree
-//! rows, side panel, first-week tips, tasks board layout); one starting with `settings.notebook` is a
-//! notebook-wide setting (owner only); anything else is notebook content and needs `Edit`.
+//! rows, side panel, first-week tips, tasks board layout), and
+//! `settings.notebook` (each person's own settings of the notebook); anything else is notebook content and needs `Edit`.
 
 use std::fmt;
 
@@ -234,10 +233,9 @@ pub fn allows(role: Role, action: Action) -> bool {
 
 /// The action `kv_set(key, …)` needs (see the module docs).
 pub fn kv_action(key: &str) -> Action {
-    if key.starts_with("local.") || key.starts_with("ui.") {
+    // (each person has their own settings of a notebook: a reader's are theirs too)
+    if key.starts_with("local.") || key.starts_with("ui.") || key == crate::crdt::rec::KV_PREFS {
         Action::LocalDevice
-    } else if key.starts_with("settings.notebook") {
-        Action::ManageNotebookSettings
     } else {
         Action::Edit
     }
@@ -353,7 +351,7 @@ mod tests {
     #[test]
     fn kv_keys() {
         assert_eq!(kv_action("local.device_id"), Action::LocalDevice);
-        assert_eq!(kv_action("settings.notebook"), Action::ManageNotebookSettings);
+        assert_eq!(kv_action("settings.notebook"), Action::LocalDevice);
         assert_eq!(kv_action("ui.tree_expanded"), Action::LocalDevice);
         assert_eq!(kv_action("tree.open"), Action::Edit);
     }

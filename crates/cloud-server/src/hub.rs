@@ -108,6 +108,11 @@ impl Hub {
         send(&self.accounts, account, 0, Fwd::Out { notebook });
     }
 
+    /// `account` is in `notebook` (again): a connection that was out of it hears nothing sent to the notebook.
+    pub fn let_in(&self, notebook: Uuid, account: Uuid) {
+        send(&self.accounts, account, 0, Fwd::MemberChanged { notebook });
+    }
+
     pub fn notify(&self, account: Uuid, msg: ServerMsg) {
         send(&self.accounts, account, 0, Fwd::Account(Arc::new(msg)));
     }

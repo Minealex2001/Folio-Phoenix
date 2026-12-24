@@ -1469,7 +1469,7 @@ impl CalendarScreen {
                 IconButton::new("cal-new", IconName::Plus)
                     .filled()
                     .tooltip(tr!("cal-view-new-tip"))
-                    .disabled(self.locked)
+                    .disabled(self.locked || crate::peers::reader(cx))
                     .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                         let at = ev.position() - point(px(300.), px(-30.));
                         this.open_composer(this.anchor, None, at, Mode::Event, cx)
@@ -1479,7 +1479,7 @@ impl CalendarScreen {
                 Button::new("cal-new", tr!("cal-view-new"))
                     .primary()
                     .icon(IconName::Plus)
-                    .disabled(self.locked)
+                    .disabled(self.locked || crate::peers::reader(cx))
                     .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                         let at = ev.position() - point(px(300.), px(-30.));
                         this.open_composer(this.anchor, None, at, Mode::Event, cx)

@@ -117,13 +117,15 @@ impl FolioApp {
                 |this, _, window, cx| this.open_search(window, cx),
             )))
             .header(if phone { div().into_any_element() } else { nav.into_any_element() })
-            .header(SectionHeader::new(folio_i18n::tr_static!("shell-chrome-notes")).action(
-                "new-space",
-                cx.listener(|this, ev: &ClickEvent, _, cx| {
-                    let at = point(ev.position().x - px(8.), ev.position().y + px(12.));
-                    this.open_menu(MenuKind::TreeNew, at, cx);
-                }),
-            ))
+            .header(SectionHeader::new(folio_i18n::tr_static!("shell-chrome-notes")).when(!crate::peers::reader(cx), |h| {
+                h.action(
+                    "new-space",
+                    cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        let at = point(ev.position().x - px(8.), ev.position().y + px(12.));
+                        this.open_menu(MenuKind::TreeNew, at, cx);
+                    }),
+                )
+            }))
             .virtual_body(tree)
             .footer(footer);
         div()
@@ -532,8 +534,9 @@ impl FolioApp {
                     .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
             );
         }
-        if let Some(bar) = self.meet_bar(cx) {
-            strip = strip.trailing(bar);
+        let bars: Vec<AnyElement> = [self.cloud_share_bar(cx), self.meet_bar(cx)].into_iter().flatten().collect();
+        if !bars.is_empty() {
+            strip = strip.trailing(div().flex().items_center().gap(t.space_3).children(bars));
         }
         // The strip is the title bar (`titlebar.rs`): the room after the tabs moves the window.
         strip
@@ -921,6 +924,12 @@ impl FolioApp {
                         this.show_onboarding(false, cx);
                     },
                 )));
+                if self.db.is_some() && !self.in_memory && self.cloud.read(cx).account().is_some() {
+                    menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("cloud-share-menu")).icon(IconName::Users).on_click(cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.cloud_share_open(cx);
+                    })));
+                }
                 if self.cloud.read(cx).account().is_some() {
                     menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("cloud-set-list-menu")).icon(IconName::Cloud).on_click(cx.listener(|this, _, _, cx| {
                         this.close_menu(cx);
@@ -1375,6 +1384,7 @@ impl Render for FolioApp {
         crate::phone::follow(window, cx);
         crate::attach::set_synced(self.cloud.read(cx).syncs_open());
         let t = tokens(cx).clone();
+        self.cloud_here(cx);
         let phone = t.phone.is_some();
         #[cfg(target_arch = "wasm32")]
         if self.sec.onboarding.is_none() {

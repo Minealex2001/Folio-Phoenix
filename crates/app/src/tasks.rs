@@ -734,7 +734,7 @@ impl Render for TasksView {
                     .pt(if phone { t.space_4 } else { t.space_8 })
                     .pb(t.space_4)
                     .child(PageHeader::new(folio_i18n::tr_static!("views-tasks-title")).subtitle(subtitle))
-                    .children(self.capture.clone())
+                    .children(self.capture.clone().filter(|_| !crate::peers::reader(cx)))
                     .child(modes)
                     .child(main),
             )

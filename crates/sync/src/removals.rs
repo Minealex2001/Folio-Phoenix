@@ -30,6 +30,7 @@ pub(crate) struct Shared {
     later: AtomicBool,
     /// Signed in with the recovery key: its proof, until there is a new password.
     pub(crate) recovery: Mutex<Option<Zeroizing<[u8; 32]>>>,
+    pub(crate) owners: crate::engine::Owners,
 }
 
 /// A removal not finished yet.

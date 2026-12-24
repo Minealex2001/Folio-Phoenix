@@ -27,11 +27,12 @@ body[data-view="expired"] [data-is="expired"] { display: block; animation: enter
 h1 { margin: 0 0 6px; color: var(--strong); font: 500 26px/1.2 Georgia, "Times New Roman", serif; }
 p { margin: 0; }
 .buttons { display: flex; gap: 8px; margin-top: 24px; }
-button {
+a.button { text-decoration: none; }
+button, a.button {
   padding: 9px 16px; border: 1px solid var(--line); border-radius: 8px; background: transparent;
   color: var(--strong); font: inherit; cursor: pointer; transition: background .12s, transform .08s, opacity .15s;
 }
-button:hover { background: var(--hover); }
+button:hover, a.button:hover { background: var(--hover); }
 button:active { transform: scale(.98); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.main { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }

@@ -224,6 +224,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   **C6, Android nativo** (2026-12-24, `docs/FOLIO_MOVIL.md`): `crates/mobile` (núcleo, UniFFI), `android/` (Kotlin y Compose), `tools/folio-calls`. Solo Inicio,
   Tareas, árbol, búsqueda y páginas; lo demás no se enseña hasta que funcione. Textos en `mobile.ftl` (`tr("…")` en los `.kt`, comprobado por
   `folio-i18n`). CI: «Sistemas» `android` (emulador contra un servidor real). Los accesos de una libreta (`notebooks.rs`) están ahora en `folio-store`.
+  Avisos de tareas y sincronizar en segundo plano: `Reminders.kt` y `Meanwhile.kt`.
+  **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
+  `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
+  desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Faltan los equipos (Teams).
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:

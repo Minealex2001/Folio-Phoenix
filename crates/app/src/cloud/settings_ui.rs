@@ -793,7 +793,10 @@ impl CloudSettings {
                         SettingsRow::new(tr!("cloud-set-recovery-key"))
                             .description(desc)
                             .control(Button::new("cset-key", button).disabled(key.is_none()).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.cloud_new_recovery_key(cx))))),
-                    ),
+                    )
+                    .rows(self.cloud.read(cx).account().map(|a| {
+                        SettingsRow::new(tr!("cloud-share-code")).description(tr!("cloud-share-code-sub")).control(super::share_dialog::code(&a.fingerprint(), t))
+                    })),
             )
             .map(|s| div().flex().flex_col().gap(t.space_6).child(s).child(locked))
             .into_any_element()

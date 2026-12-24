@@ -1,6 +1,6 @@
 # Compartir una libreta: notas de la maqueta (2026-12-24)
 
-**Pendiente de que la apruebe el dueño.** Sobre capturas de la app de ese día (escritorio claro y teléfono oscuro). En una pantalla estrecha se
+**Aprobada por el dueño el 2026-12-24.** Sobre capturas de la app de ese día (escritorio claro y teléfono oscuro). En una pantalla estrecha se
 ve la versión de teléfono: los diálogos son hojas pegadas abajo, como todos los de Folio.
 
 ## Qué hacía el Folio anterior (`docs/referencia/colaboracion.md`)

@@ -1366,8 +1366,11 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - **Avisos de tareas y sincronizar con la app cerrada (2026-12-24):** los avisos los da el teléfono solo, sin servidor.
 
 **C7, compartir y equipos**
-- **Hecho por dentro (2026-12-24), sin nada en pantalla:** invitar por correo o por enlace, aceptar, cambiar el papel, quitar, abandonar y
-  presencia cifrada (`FOLIO_CLOUD_CRIPTO.md`). La pantalla espera a que el dueño apruebe la maqueta `crates/ui/mockup/compartir/`.
+- **Hecho por dentro (2026-12-24):** invitar por correo o por enlace, aceptar, cambiar el papel, quitar, abandonar y presencia cifrada
+  (`FOLIO_CLOUD_CRIPTO.md`).
+- **Pantallas (2026-12-24)**, según la maqueta aprobada ese día (`crates/ui/mockup/compartir/`): `crates/app/src/cloud/share.rs` (avisos, traer
+  la libreta aceptada, caras, solo lectura), `share_dialog.rs` («Compartir», invitación, «Tengo un enlace»), `peers.rs` (cursores de los demás)
+  y la página `/i` del servidor (`crates/cloud-server/src/invited.rs`). Los cursores no se ven en bloques de código ni en tablas.
 - Compartir libretas propias (Personal) y recibirlas (Gratis), con enlace o por correo; una libreta compartida **no aparece hasta que se
   acepta** (**dueño**, 2026-12-23); también las que tienen contraseña.
 - Roles, pasar la propiedad, quitar a alguien, huella para comprobar a una persona, presencia y cursores.

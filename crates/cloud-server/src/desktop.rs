@@ -272,7 +272,7 @@ pub async fn cancel(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): 
 // ------------------------------------------------------------------ the page
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Lang {
+pub(crate) enum Lang {
     Es,
     En,
 }
@@ -282,7 +282,7 @@ impl Lang {
         if s.to_ascii_lowercase().starts_with("es") { Lang::Es } else { Lang::En }
     }
 
-    fn code(self) -> &'static str {
+    pub(crate) fn code(self) -> &'static str {
         match self {
             Lang::Es => "es",
             Lang::En => "en",
@@ -390,7 +390,7 @@ pub struct PageQuery {
 }
 
 /// The browser's language, for a page whose flow is gone.
-fn accept_lang(headers: &HeaderMap) -> Lang {
+pub(crate) fn accept_lang(headers: &HeaderMap) -> Lang {
     Lang::of(headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).unwrap_or_default())
 }
 

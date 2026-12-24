@@ -806,7 +806,7 @@ impl Account {
     }
 
     pub fn engine_config(&self) -> EngineConfig {
-        EngineConfig { keeper: Some(Arc::new(self.keeper())), own: Some(self.ak.clone()), ..EngineConfig::new(self.account, &self.session) }
+        EngineConfig { keeper: Some(Arc::new(self.keeper())), own: Some(self.ak.clone()), owners: self.shared.owners.clone(), ..EngineConfig::new(self.account, &self.session) }
     }
 
     /// Start the sync engine for this account (on the current tokio runtime), and finish the removal of a
@@ -1146,12 +1146,12 @@ impl Account {
     }
 
     /// The notebook's roster, verified against the owner this device pinned for it (`store`: the
-    /// local copy, where the pin is kept; `None`: trust on first sight).
+    /// local copy, where the pin is kept; `None`: what the engine saw of it since Folio opened, or trust on first sight).
     pub(crate) async fn checked_roster(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64)> {
         let b = self.t.roster(notebook).await?;
         let pin: Option<OwnerPin> = match store {
             Some(s) => blocking(s, |s| Ok(s.kv_get("local.sync.owner")?.and_then(|v| serde_json::from_slice(&v).ok()))).await?,
-            None => None,
+            None => self.shared.owners.lock().unwrap().get(&notebook).cloned(),
         };
         let handovers: Vec<Vec<u8>> = b.handovers.iter().map(|h| h.to_vec()).collect();
         let (r, _) = Roster::verify(&b.roster, notebook, pin.as_ref(), &handovers).map_err(|e| anyhow!("{e}"))?;

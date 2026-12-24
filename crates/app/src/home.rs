@@ -619,10 +619,10 @@ impl HomeView {
         let mut col = div().flex().flex_col().child(
             self.heading(folio_i18n::tr!("common-today"), t)
                 .child(div().flex_1())
-                .child(IconButton::new("home-add-task", IconName::Plus).tooltip(folio_i18n::tr!("shell-home-add-task")).on_click(cx.listener(|this, _, window, cx| {
+                .children((!crate::peers::reader(cx)).then(|| IconButton::new("home-add-task", IconName::Plus).tooltip(folio_i18n::tr!("shell-home-add-task")).on_click(cx.listener(|this, _, window, cx| {
                     this.slot = Slot::Today;
                     this.begin_add(window, cx)
-                })))
+                }))))
                 .child(
                     IconButton::new("home-open-calendar", IconName::ArrowRight)
                         .tooltip(folio_i18n::tr!("shell-home-open-calendar"))
@@ -655,7 +655,7 @@ impl HomeView {
                     .flex_col()
                     .gap(t.space_3)
                     .child(div().text_color(t.text_muted).child(folio_i18n::tr!("shell-home-nothing-today-block")))
-                    .child(div().flex().gap(t.space_2).child(add_task).child(add_event)),
+                    .children((!crate::peers::reader(cx)).then(|| div().flex().gap(t.space_2).child(add_task).child(add_event))),
             );
         } else {
             col = col.child(self.lines(&plan.today, t, cx));
@@ -812,6 +812,7 @@ impl HomeView {
             .child(self.heading(folio_i18n::tr!("shell-home-quick-capture"), t))
             .child(div().flex().flex_wrap().gap(t.space_1_5).child(note).child(task).child(event))
             .children(self.quick_line(Slot::Capture, t));
+        let capture = if crate::peers::reader(cx) { div() } else { capture };
         if t.phone.is_some() {
             // (what is asked for the most, nearer the top)
             return div().w_full().flex().flex_col().gap(t.space_6).child(capture).child(div().w_full().child(calendar).child(legend)).into_any_element();

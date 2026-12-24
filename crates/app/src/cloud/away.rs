@@ -92,7 +92,7 @@ mod tests {
         let status = |pending_changes, caught_up, error: Option<&str>| SyncStatus {
             state: SyncState::UpToDate,
             conflicts: 0,
-            notebooks: [(id, NotebookStatus { cursor: 0, pending_changes, caught_up, conflicts: 0, error: error.map(Into::into), problem: None })].into(),
+            notebooks: [(id, NotebookStatus { cursor: 0, pending_changes, caught_up, conflicts: 0, error: error.map(Into::into), problem: None, role: None, members: 0 })].into(),
         };
         let good = status(0, true, None);
         assert!(all_sent([], &good));

@@ -355,6 +355,7 @@ impl WriterHandle {
         let run = Box::new(move |store: &mut Store| {
             let r = match catch_unwind(AssertUnwindSafe(|| f(store))) {
                 Ok(Ok(v)) => Ok(v),
+                Ok(Err(e)) if e.is::<folio_store::PermissionDenied>() => Err(folio_i18n::tr!("cloud-share-read-only")),
                 Ok(Err(e)) => Err(format!("{e:#}")),
                 Err(p) => Err(format!(
                     "internal error: {}",

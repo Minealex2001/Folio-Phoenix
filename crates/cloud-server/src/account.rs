@@ -930,6 +930,7 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
         app.hub.notify(m, folio_cloud_proto::wire::ServerMsg::InvitesChanged);
     }
     for m in came {
+        app.hub.let_in(id, m);
         app.hub.notify(m, folio_cloud_proto::wire::ServerMsg::InvitesChanged);
     }
     app.hub.forward(id, 0, Fwd::MemberChanged { notebook: id });

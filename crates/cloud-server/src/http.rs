@@ -108,6 +108,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/auth/passkey/register/finish", post(passkey::register_finish))
         .route("/account/passkeys", get(passkey::list))
         .route("/account/passkeys/{cred}", delete(passkey::remove))
+        .route("/i", get(crate::invited::page))
+        .route("/i/invited.js", get(crate::invited::script))
         .route("/auth/desktop", get(desktop::page))
         .route("/auth/desktop/done", get(desktop::done_page))
         .route("/auth/desktop/desktop.js", get(desktop::script))
@@ -242,6 +244,8 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/auth/passkey/register/start", Proven),
         ("POST", "/auth/passkey/register/finish", Proven),
         ("GET", "/auth/desktop", Public),
+        ("GET", "/i", Public),
+        ("GET", "/i/invited.js", Public),
         ("GET", "/auth/desktop/done", Public),
         ("GET", "/auth/desktop/desktop.js", Public),
         ("GET", "/auth/desktop/desktop.css", Public),

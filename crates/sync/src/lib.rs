@@ -56,7 +56,7 @@ pub use device::{Device, DeviceKeyStore, FileKeyStore, SecretKeyStore};
 pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookSync, SyncEvent, SyncProblem, SyncState, SyncStatus};
 pub use link::{LinkGuest, LinkHost};
 pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
-pub use share::{Invitation, Pending, Settled, Sharing, SharedWith};
+pub use share::{Invitation, Pending, Settled, Sharing, SharedWith, read_link};
 pub use space::CloudBackup;
 pub use passkey::page::Browser;
 pub use passkey::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};

@@ -514,7 +514,8 @@ impl Store {
     }
 
     /// Re-read this member's role (after the members table changed).
-    pub(crate) fn refresh_role(&mut self) -> Result<()> {
+    pub fn refresh_role(&mut self) -> Result<()> {
+        self.require(crate::roles::Action::LocalDevice)?;
         self.role = crate::members::role_of(&self.conn, &self.actor.member)?;
         Ok(())
     }
@@ -1059,7 +1060,7 @@ impl Store {
     }
 
     /// Write a kv entry. The check depends on the key (`roles::kv_action`): `local.` and `ui.` keys are
-    /// device state (always allowed), `settings.notebook…` is owner-only, the rest needs `Edit`.
+    /// device state and `settings.notebook` is each person's own (always allowed), the rest needs `Edit`.
     pub fn kv_set(&mut self, key: &str, value: &[u8]) -> Result<()> {
         self.require(crate::roles::kv_action(key))?;
         if key != crate::crdt::rec::KV_PREFS && key != crate::crdt::rec::KV_SEEDED {

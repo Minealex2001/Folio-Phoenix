@@ -298,7 +298,12 @@ async fn who_is_there_and_who_went() {
         ch.tx.send(ClientMsg::Presence { notebook: nb, sealed }).await.unwrap();
     }
     b.engine().set_here(nb, Some(at(5)));
-    assert_eq!(heard(&mut ea, db).await, Some(at(5)));
+    // It may say again where it was, to the connection that just came.
+    let mut said = heard(&mut ea, db).await;
+    while said == Some(Here::default()) {
+        said = heard(&mut ea, db).await;
+    }
+    assert_eq!(said, Some(at(5)));
     // Goodbye, said or not.
     b.engine().set_here(nb, None);
     assert_eq!(heard(&mut ea, db).await, None);

@@ -80,6 +80,10 @@ const KV_BLOB_PARTS: &str = "local.sync.parts.";
 const OWN: &str = "own/";
 /// When this device last said which attachments the notebook uses (ms).
 const KV_USED_AT: &str = "local.sync.used_at";
+/// The owner this device pinned for each notebook the engine has seen, for what is asked without the notebook's file at
+/// hand ([`crate::Account::settle_sharing`]): a server cannot answer it with a roster from before.
+pub(crate) type Owners = Arc<Mutex<HashMap<Uuid, OwnerPin>>>;
+
 pub(crate) const KV_OWNER: &str = "local.sync.owner";
 const KV_DEVICES: &str = "local.sync.devices.";
 /// The roster bundle and this account's envelopes as the server last gave them, for when it cannot be asked
@@ -348,6 +352,7 @@ pub struct EngineConfig {
     pub own: Option<AccountKey>,
     /// Keeps this device in the account's signed list.
     pub(crate) keeper: Option<Arc<crate::account::Keeper>>,
+    pub(crate) owners: Owners,
 }
 
 impl EngineConfig {
@@ -370,6 +375,7 @@ impl EngineConfig {
             device_name: String::new(),
             own: None,
             keeper: None,
+            owners: Default::default(),
         }
     }
 }
@@ -394,6 +400,10 @@ pub struct NotebookStatus {
     pub error: Option<String>,
     /// What `error` is about.
     pub problem: Option<SyncProblem>,
+    /// What this account may do in it, by the last roster checked; `None`: not known yet, or it is out.
+    pub role: Option<Role>,
+    /// How many people are in it.
+    pub members: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1285,6 +1295,7 @@ impl Nb {
         let entries: Vec<RosterEntry> = r.current_members().filter_map(|m| Some(RosterEntry { member: m.account.to_string(), role: store_role(m.role_now(&r)?) })).collect();
         let me_s = me.to_string();
         let pin_json = serde_json::to_vec(&pin)?;
+        ctx.cfg.owners.lock().unwrap().insert(id, pin);
         let member = blocking(&self.store, move |s| {
             s.kv_set(KV_OWNER, &pin_json)?;
             for (a, v) in versions {
@@ -2337,15 +2348,19 @@ impl Nb {
         self.blocked_until = Some(Instant::now() + ctx.cfg.retry_refused);
     }
 
-    fn status(&self) -> NotebookStatus {
+    fn status(&self, account: Uuid) -> NotebookStatus {
         let trouble = self.trouble.as_ref().or(self.blob_trouble.as_ref());
+        let role = self.verified.as_ref().filter(|_| !self.gone()).and_then(|v| v.roster.member(&account).and_then(|m| m.role_now(&v.roster)));
         NotebookStatus {
             cursor: self.cursor,
-            pending_changes: self.pending.max(usize::from(self.in_flight.is_some())) + self.sweep.as_ref().map_or(0, |s| s.todo.len()),
+            // (a reader's own settings stay here: nothing of theirs is on its way)
+            pending_changes: if role == Some(Role::Reader) { 0 } else { self.pending.max(usize::from(self.in_flight.is_some())) + self.sweep.as_ref().map_or(0, |s| s.todo.len()) },
             caught_up: self.caught_up && self.looked,
             conflicts: self.conflicts,
             error: trouble.map(|t| t.text.clone()),
             problem: trouble.map(|t| t.problem.clone()),
+            role,
+            members: self.verified.as_ref().filter(|_| !self.gone()).map_or(0, |v| v.roster.current_members().count()),
         }
     }
 }
@@ -2944,7 +2959,7 @@ impl<T: Transport> Core<T> {
     }
 
     fn publish(&self) {
-        let notebooks: BTreeMap<Uuid, NotebookStatus> = self.nbs.iter().map(|n| (n.id, n.status())).collect();
+        let notebooks: BTreeMap<Uuid, NotebookStatus> = self.nbs.iter().map(|n| (n.id, n.status(self.cfg.account))).collect();
         let conflicts = notebooks.values().map(|n| n.conflicts).sum();
         let connected = self.connected;
         let of_notebooks = || notebooks.values().find_map(|n| Some(SyncState::Error { reason: n.error.clone()?, problem: n.problem.clone().unwrap_or(SyncProblem::Other) }));
@@ -3051,7 +3066,13 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         // B was told which page changed (typing: not a tree change).
-        let ev = tokio::time::timeout(Duration::from_secs(5), events_b.recv()).await.expect("an event").unwrap();
+        let ev = loop {
+            let ev = tokio::time::timeout(Duration::from_secs(5), events_b.recv()).await.expect("an event").unwrap();
+            // Said on every connection.
+            if ev != SyncEvent::InvitesChanged {
+                break ev;
+            }
+        };
         assert_eq!(ev, SyncEvent::Applied { notebook: nb, pages: BTreeSet::from([page.clone()]), tree: false, calendar: false, settings: false, chats: BTreeSet::new(), memory: false, voices: false, accounts_gone: BTreeSet::new() });
         // A new page on A: a tree change on B.
         let p2 = sa.lock().unwrap().create_page(None, "Second").unwrap().id;

@@ -22,6 +22,7 @@ pub struct CloudUi {
     pub sync_when_open: Option<String>,
     /// Owned by `notebooks_dialog.rs`.
     pub notebooks: super::notebooks_dialog::NotebooksUi,
+    pub(super) share: super::share::ShareUi,
     /// «Espacio» (`space_dialog.rs`).
     pub(crate) space: Option<(gpui::Entity<super::space_dialog::SpaceDialog>, gpui::Subscription)>,
     /// The backups in the cloud (`copies.rs`).
@@ -51,6 +52,7 @@ impl FolioApp {
     /// The dialogs, drawn over Ajustes (`security_overlays`).
     pub(crate) fn cloud_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<_> = self.cloud_space_overlay().into_iter().collect();
+        out.extend(self.cloud_ui.share.overlays());
         out.extend(self.cloud_notebooks_overlay(cx));
         out.extend(self.cloud_export_overlay());
         out.extend(self.cloud_account_overlay(cx));

@@ -459,6 +459,9 @@ impl FolioApp {
     /// Move `id` under `parent` (None: the root) after the sibling `after` (None: first), then reload
     /// the tree and highlight where it landed.
     pub(crate) fn move_page_to(&mut self, id: String, parent: Option<String>, after: Option<String>, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(w) = self.writer.clone() else { return };
         let (pid, par, aft) = (id.clone(), parent.clone(), after);
         let rx = w.run_job("move page", move |s| s.move_page(&pid, par.as_deref(), aft.as_deref()));
@@ -488,6 +491,9 @@ impl FolioApp {
 
     /// «Mover a…»: the destinations are every page and folder but the page itself and its subpages.
     pub(crate) fn open_move_dialog(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(ix) = self.rows.iter().position(|r| r.id == id) else { return };
         if self.writer.is_none() {
             return;
@@ -577,6 +583,9 @@ impl FolioApp {
     /// Rename a row in place: the label becomes a field with the title selected. Enter or leaving the
     /// field keeps the new name, Escape puts the old one back.
     pub(crate) fn start_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         self.commit_rename(cx);
         let Some(ix) = self.rows.iter().position(|r| r.id == id) else { return };
         if self.writer.is_none() {
@@ -664,6 +673,9 @@ impl FolioApp {
 
     /// Create a folder (at the root or inside `parent`) and rename it in place.
     pub(crate) fn new_folder(&mut self, parent: Option<String>, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(w) = self.writer.clone() else { return };
         let par = parent.clone();
         let rx = w.run_job("new folder", move |s| s.create_folder(par.as_deref(), &folio_i18n::tr!("views-drive-new-folder")));
@@ -694,6 +706,9 @@ impl FolioApp {
     /// «Convertir en carpeta» / «Convertir en página». A page that becomes a folder keeps its blocks
     /// (they come back if it becomes a page again); its tabs close, a folder has no editor.
     pub(crate) fn set_folder(&mut self, id: &str, folder: bool, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(w) = self.writer.clone() else { return };
         let pid = id.to_string();
         let rx = w.run_job("folder flag", move |s| s.set_page_field(&pid, "isFolder", Some(serde_json::Value::Bool(folder))));
@@ -738,6 +753,9 @@ impl FolioApp {
     /// «Eliminar solo la carpeta»: its pages move up to its place, the empty folder goes to the trash.
     /// «Deshacer» brings the folder back with its pages inside, in their order.
     pub(crate) fn dissolve_target_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         if !self.trash_dialog.is_open() {
             return;
         }
@@ -814,6 +832,9 @@ impl FolioApp {
     /// «Nueva sección»: made last (the first one gathers the pages at the top into «Páginas»), then renamed
     /// in place.
     pub(crate) fn new_section(&mut self, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(w) = self.writer.clone() else { return };
         let first = !self.has_sections() && !self.rows.is_empty();
         let rx = w.create_section(&folio_i18n::tr!("views-tree-new-section"));
@@ -849,6 +870,9 @@ impl FolioApp {
 
     /// «Subir» (`-1`) / «Bajar» (`1`) a section among the sections.
     pub(crate) fn step_section(&mut self, id: &str, delta: isize, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let secs = self.section_rows();
         let Some(i) = secs.iter().position(|&r| self.rows[r].id == id) else { return };
         let to = i as isize + delta;
@@ -890,6 +914,9 @@ impl FolioApp {
     /// «Borrar sección…» confirmed: its pages go to section `to`, to the trash (`SectionFate::Trash`), or, for the
     /// last section, stay at the top level without sections (`Loose`).
     pub(crate) fn delete_section(&mut self, id: &str, fate: SectionFate, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(w) = self.writer.clone() else { return };
         let Some(ix) = self.rows.iter().position(|r| r.id == id) else { return };
         let title = self.rows[ix].display_title();
@@ -954,6 +981,9 @@ impl FolioApp {
     /// «Cambiar icono…»: a folder gets the emoji picker under its row; a page opens and its header's
     /// picker opens (the page header owns the picker of pages).
     pub(crate) fn tree_change_icon(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(ix) = self.rows.iter().position(|r| r.id == id) else { return };
         if self.rows[ix].folder {
             self.open_row_icon_pop(id, window, cx);
@@ -966,6 +996,9 @@ impl FolioApp {
 
     /// The emoji picker anchored under the icon of row `id` (scrolled into view first).
     pub(crate) fn open_row_icon_pop(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(ix) = self.rows.iter().position(|r| r.id == id) else { return };
         if self.writer.is_none() {
             return;

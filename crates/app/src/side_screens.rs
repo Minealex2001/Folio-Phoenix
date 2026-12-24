@@ -132,6 +132,9 @@ impl FolioApp {
     /// Restore a version: pending edits are written first (the restore is queued behind them on
     /// the writer thread), the current state is kept as a "before restore" snapshot, the page reloads.
     pub(crate) fn restore_version(&mut self, snapshot: i64, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(w) = self.writer.clone() else { return };
         self.page.update(cx, |p, cx| p.end_editing(None, cx));
         let rx = w.run_job("restore-snapshot", move |s| s.restore_snapshot(snapshot));

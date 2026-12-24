@@ -311,7 +311,7 @@ impl PageView {
             self.emoji = emoji;
             self.header_changed(cx);
         }
-        if locked != self.hdr.locked {
+        if locked != self.hdr.lock.is_open() {
             let hold = folio_ui::tokens(cx).motion_base;
             self.hdr.lock.set(locked, hold, cx);
             self.apply_locked(locked, cx);

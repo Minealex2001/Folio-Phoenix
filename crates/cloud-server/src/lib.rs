@@ -33,6 +33,7 @@ pub mod admin;
 pub mod blob;
 pub mod db;
 mod desktop;
+mod invited;
 pub mod home;
 mod http;
 pub use http::{Access, ROUTES};

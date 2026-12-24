@@ -79,6 +79,7 @@ impl FolioApp {
             CloudEvent::Applied(p) => self.cloud_apply(p.clone(), cx),
             CloudEvent::Account => {
                 self.cloud_sync_wanted(cx);
+                self.cloud_share_account(cx);
                 cx.notify();
             }
             CloudEvent::Status => {
@@ -86,11 +87,14 @@ impl FolioApp {
                     w.set_live(self.cloud.read(cx).syncs_open());
                 }
                 self.cloud_conflicts_follow(cx);
+                self.cloud_share_follow(cx);
                 cx.notify();
             }
             CloudEvent::LinkRequested(r) => self.cloud_link_requested(r.clone(), cx),
             CloudEvent::LinkEnded(link) => self.cloud_link_ended(*link, cx),
             CloudEvent::PasskeysChanged => {}
+            CloudEvent::Presence { notebook, account, device, here } => self.cloud_presence(*notebook, *account, *device, here.clone(), cx),
+            CloudEvent::Invites => self.cloud_invites_changed(cx),
             CloudEvent::Versions => self.history.update(cx, |h, cx| h.refresh(cx)),
             CloudEvent::PasswordNotChanged => self.toast_error(folio_i18n::tr!("cloud-set-password-not-changed"), cx),
         }

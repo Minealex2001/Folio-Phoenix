@@ -514,6 +514,18 @@ impl TextEditor {
         self.menu_open = open;
     }
 
+    /// Where the selection starts and where the caret is.
+    pub(crate) fn anchor_head(&self) -> (usize, usize) {
+        if self.selection_reversed { (self.selected_range.end, self.selected_range.start) } else { (self.selected_range.start, self.selected_range.end) }
+    }
+
+    /// Like [`Self::caret_bounds`], for any place of the text.
+    pub(crate) fn bounds_at(&self, at: usize) -> Option<Bounds<Pixels>> {
+        let layout = self.valid_layout()?;
+        let at = layout.position_for_index(text::clamp_char(&self.content, at.min(self.content.len())));
+        Some(Bounds::new(layout.bounds.origin + at, size(px(1.5), layout.line_height)))
+    }
+
     /// Window bounds of the caret line as of the last paint (menus anchor here).
     pub fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
         let layout = self.layout.as_ref()?;

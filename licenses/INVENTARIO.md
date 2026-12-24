@@ -960,6 +960,11 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | Binario | Crate | Versión | Licencia | Sistemas |
 |---|---|---|---|---|
 | folio | aes-kw | 0.3.1 | MIT OR Apache-2.0 | todos |
+| folio | anstyle | 1.0.14 | MIT OR Apache-2.0 | macos, web, windows |
+| folio | askama | 0.16.1 | MIT OR Apache-2.0 | todos |
+| folio | askama_derive | 0.16.1 | MIT OR Apache-2.0 | todos |
+| folio | askama_macros | 0.16.1 | MIT OR Apache-2.0 | todos |
+| folio | askama_parser | 0.16.1 | MIT OR Apache-2.0 | todos |
 | folio | asn1-rs | 0.7.2 | MIT OR Apache-2.0 | todos |
 | folio | asn1-rs-derive | 0.6.0 | MIT OR Apache-2.0 | todos |
 | folio | asn1-rs-impl | 0.2.0 | MIT/Apache-2.0 | todos |
@@ -967,6 +972,14 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | axum-core | 0.5.6 | MIT | todos |
 | folio | base16ct | 1.0.0 | Apache-2.0 OR MIT | todos |
 | folio | base64 | 0.21.7 | MIT OR Apache-2.0 | todos |
+| folio | basic-toml | 0.1.10 | MIT OR Apache-2.0 | todos |
+| folio | camino | 1.2.6 | MIT OR Apache-2.0 | todos |
+| folio | cargo-platform | 0.3.3 | MIT OR Apache-2.0 | todos |
+| folio | cargo_metadata | 0.23.1 | MIT | todos |
+| folio | clap | 4.6.10 | MIT OR Apache-2.0 | todos |
+| folio | clap_builder | 4.6.10 | MIT OR Apache-2.0 | todos |
+| folio | clap_derive | 4.6.9 | MIT OR Apache-2.0 | todos |
+| folio | clap_lex | 1.1.2 | MIT OR Apache-2.0 | todos |
 | folio | cmake | 0.1.58 | MIT OR Apache-2.0 | web |
 | folio | coset | 0.4.2 | Apache-2.0 | todos |
 | folio | crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | todos |
@@ -985,7 +998,10 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | email_address | 0.2.10 | MIT OR Apache-2.0 | todos |
 | folio | ff | 0.14.0 | MIT/Apache-2.0 | todos |
 | folio | filetime | 0.2.30 | MIT/Apache-2.0 | todos |
+| folio | fs-err | 3.3.3 | MIT OR Apache-2.0 | todos |
 | folio | fs_extra | 1.3.0 | MIT | web |
+| folio | glob | 0.3.4 | MIT OR Apache-2.0 | macos, web, windows |
+| folio | goblin | 0.8.2 | MIT | todos |
 | folio | group | 0.14.0 | MIT/Apache-2.0 | todos |
 | folio | http-body-util | 0.1.5 | MIT | todos |
 | folio | httpdate | 1.0.4 | MIT OR Apache-2.0 | todos |
@@ -1016,6 +1032,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | pkcs1 | 0.8.0 | Apache-2.0 OR MIT | todos |
 | folio | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | todos |
 | folio | pkcs8 | 0.11.0 | Apache-2.0 OR MIT | todos |
+| folio | plain | 0.2.3 | MIT/Apache-2.0 | todos |
 | folio | primefield | 0.14.0 | Apache-2.0 OR MIT | todos |
 | folio | primeorder | 0.14.0 | Apache-2.0 OR MIT | todos |
 | folio | proptest | 1.12.0 | MIT OR Apache-2.0 | todos |
@@ -1031,6 +1048,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | todos |
 | folio | rusty-fork | 0.3.1 | MIT/Apache-2.0 | todos |
 | folio | salsa20 | 0.11.0 | MIT OR Apache-2.0 | todos |
+| folio | scroll | 0.12.0 | MIT | todos |
+| folio | scroll_derive | 0.12.1 | MIT | todos |
 | folio | scrypt | 0.12.0 | MIT OR Apache-2.0 | todos |
 | folio | sec1 | 0.8.1 | Apache-2.0 OR MIT | todos |
 | folio | serde_cbor_2 | 0.13.0 | MIT OR Apache-2.0 | todos |
@@ -1039,6 +1058,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | serde_with_macros | 3.25.0 | MIT OR Apache-2.0 | todos |
 | folio | sha1 | 0.11.0 | MIT OR Apache-2.0 | todos |
 | folio | shake | 0.1.0 | MIT OR Apache-2.0 | todos |
+| folio | smawk | 0.3.3 | MIT | todos |
 | folio | spki | 0.8.1 | Apache-2.0 OR MIT | todos |
 | folio | sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | todos |
 | folio | sqlcipher-src | 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2 | MIT AND BSD-3-Clause AND blessing AND WTFPL | web |
@@ -1047,18 +1067,32 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | sync_wrapper | 1.0.3 | Apache-2.0 | todos |
 | folio | synstructure | 0.13.2 | MIT | todos |
 | folio | tar | 0.4.46 | MIT OR Apache-2.0 | todos |
+| folio | target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | macos, web, windows |
+| folio | termcolor | 1.4.1 | Unlicense OR MIT | todos |
+| folio | textwrap | 0.16.4 | MIT | todos |
 | folio | tokio-tungstenite | 0.29.0 | MIT | todos |
 | folio | tower | 0.5.3 | MIT | todos |
 | folio | tower-layer | 0.3.3 | MIT | todos |
 | folio | tower-service | 0.3.3 | MIT | todos |
 | folio | tungstenite | 0.29.0 | MIT OR Apache-2.0 | todos |
 | folio | unarray | 0.1.4 | MIT OR Apache-2.0 | todos |
+| folio | uniffi | 0.33.0 | MPL-2.0 | todos |
+| folio | uniffi_bindgen | 0.33.0 | MPL-2.0 | todos |
+| folio | uniffi_core | 0.33.0 | MPL-2.0 | todos |
+| folio | uniffi_internal_macros | 0.33.0 | MPL-2.0 | todos |
+| folio | uniffi_macros | 0.33.0 | MPL-2.0 | todos |
+| folio | uniffi_meta | 0.33.0 | MPL-2.0 | todos |
+| folio | uniffi_parse_rs | 0.33.0 | MPL-2.0 | todos |
+| folio | uniffi_pipeline | 0.33.0 | MPL-2.0 | todos |
+| folio | uniffi_udl | 0.33.0 | MPL-2.0 | todos |
 | folio | wait-timeout | 0.2.1 | MIT/Apache-2.0 | todos |
 | folio | wasm_thread | 0.3.3 | Apache-2.0 OR MIT | web |
 | folio | webauthn-attestation-ca | 0.6.3 | MPL-2.0 | todos |
 | folio | webauthn-rs | 0.6.3 | MPL-2.0 | todos |
 | folio | webauthn-rs-core | 0.6.3 | MPL-2.0 | todos |
 | folio | webauthn-rs-proto | 0.6.3 | MPL-2.0 | todos |
+| folio | weedle2 | 5.0.0 | MIT | todos |
+| folio | winapi-util | 0.1.11 | Unlicense OR MIT | windows |
 | folio | windows-sys | 0.52.0 | MIT OR Apache-2.0 | windows |
 | folio | windows-targets | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows |
@@ -1067,7 +1101,11 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | yasna | 0.6.0 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | aes-kw | 0.3.1 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | annotate-snippets | 0.11.5 | MIT OR Apache-2.0 | linux |
-| folio-llm-worker | anstyle | 1.0.14 | MIT OR Apache-2.0 | linux |
+| folio-llm-worker | anstyle | 1.0.14 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | askama | 0.16.1 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | askama_derive | 0.16.1 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | askama_macros | 0.16.1 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | askama_parser | 0.16.1 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | asn1-rs | 0.7.2 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | asn1-rs-derive | 0.6.0 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | asn1-rs-impl | 0.2.0 | MIT/Apache-2.0 | linux, macos, windows |
@@ -1076,12 +1114,20 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | axum-core | 0.5.6 | MIT | linux, macos, windows |
 | folio-llm-worker | base16ct | 1.0.0 | Apache-2.0 OR MIT | linux, macos, windows |
 | folio-llm-worker | base64 | 0.21.7 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | basic-toml | 0.1.10 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | bindgen | 0.72.1 | BSD-3-Clause | linux |
+| folio-llm-worker | camino | 1.2.6 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | cargo-platform | 0.3.3 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | cargo_metadata | 0.23.1 | MIT | linux, macos, windows |
 | folio-llm-worker | cc | 1.13.0 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | cexpr | 0.6.0 | Apache-2.0/MIT | linux |
 | folio-llm-worker | cfg-expr | 0.20.11 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | cfg_aliases | 0.2.2 | MIT | linux, macos |
 | folio-llm-worker | clang-sys | 1.9.1 | Apache-2.0 | linux |
+| folio-llm-worker | clap | 4.6.10 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | clap_builder | 4.6.10 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | clap_derive | 4.6.9 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | clap_lex | 1.1.2 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | cmake | 0.1.58 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | coset | 0.4.2 | Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | linux, macos, windows |
@@ -1102,8 +1148,10 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | ff | 0.14.0 | MIT/Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | filetime | 0.2.30 | MIT/Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | fs-err | 3.3.3 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | fs_extra | 1.3.0 | MIT | linux, macos, windows |
-| folio-llm-worker | glob | 0.3.4 | MIT OR Apache-2.0 | linux |
+| folio-llm-worker | glob | 0.3.4 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | goblin | 0.8.2 | MIT | linux, macos, windows |
 | folio-llm-worker | group | 0.14.0 | MIT/Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | http-body-util | 0.1.5 | MIT | linux, macos, windows |
 | folio-llm-worker | httpdate | 1.0.4 | MIT OR Apache-2.0 | linux, macos, windows |
@@ -1137,6 +1185,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | linux, macos, windows |
 | folio-llm-worker | pkcs8 | 0.11.0 | Apache-2.0 OR MIT | linux, macos, windows |
 | folio-llm-worker | pkg-config | 0.3.34 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | plain | 0.2.3 | MIT/Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | primefield | 0.14.0 | Apache-2.0 OR MIT | linux, macos, windows |
 | folio-llm-worker | primeorder | 0.14.0 | Apache-2.0 OR MIT | linux, macos, windows |
 | folio-llm-worker | proptest | 1.12.0 | MIT OR Apache-2.0 | linux, macos, windows |
@@ -1153,6 +1202,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | rusty-fork | 0.3.1 | MIT/Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | salsa20 | 0.11.0 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | scroll | 0.12.0 | MIT | linux, macos, windows |
+| folio-llm-worker | scroll_derive | 0.12.1 | MIT | linux, macos, windows |
 | folio-llm-worker | scrypt | 0.12.0 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | sec1 | 0.8.1 | Apache-2.0 OR MIT | linux, macos, windows |
 | folio-llm-worker | serde_cbor_2 | 0.13.0 | MIT OR Apache-2.0 | linux, macos, windows |
@@ -1164,6 +1215,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | shake | 0.1.0 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | shlex | 1.3.0 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | shlex | 2.0.1 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | smawk | 0.3.3 | MIT | linux, macos, windows |
 | folio-llm-worker | spki | 0.8.1 | Apache-2.0 OR MIT | linux, macos, windows |
 | folio-llm-worker | sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | sqlcipher-src | 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2 | MIT AND BSD-3-Clause AND blessing AND WTFPL | linux, macos, windows |
@@ -1174,7 +1226,9 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | synstructure | 0.13.2 | MIT | linux, macos, windows |
 | folio-llm-worker | system-deps | 7.0.8 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | tar | 0.4.46 | MIT OR Apache-2.0 | linux, macos, windows |
-| folio-llm-worker | target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | linux |
+| folio-llm-worker | target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | linux, macos, windows |
+| folio-llm-worker | termcolor | 1.4.1 | Unlicense OR MIT | linux, macos, windows |
+| folio-llm-worker | textwrap | 0.16.4 | MIT | linux, macos, windows |
 | folio-llm-worker | tokio-tungstenite | 0.29.0 | MIT | linux, macos, windows |
 | folio-llm-worker | toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | linux, macos, windows |
@@ -1183,6 +1237,15 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | tower-service | 0.3.3 | MIT | linux, macos, windows |
 | folio-llm-worker | tungstenite | 0.29.0 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | unarray | 0.1.4 | MIT OR Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | uniffi | 0.33.0 | MPL-2.0 | linux, macos, windows |
+| folio-llm-worker | uniffi_bindgen | 0.33.0 | MPL-2.0 | linux, macos, windows |
+| folio-llm-worker | uniffi_core | 0.33.0 | MPL-2.0 | linux, macos, windows |
+| folio-llm-worker | uniffi_internal_macros | 0.33.0 | MPL-2.0 | linux, macos, windows |
+| folio-llm-worker | uniffi_macros | 0.33.0 | MPL-2.0 | linux, macos, windows |
+| folio-llm-worker | uniffi_meta | 0.33.0 | MPL-2.0 | linux, macos, windows |
+| folio-llm-worker | uniffi_parse_rs | 0.33.0 | MPL-2.0 | linux, macos, windows |
+| folio-llm-worker | uniffi_pipeline | 0.33.0 | MPL-2.0 | linux, macos, windows |
+| folio-llm-worker | uniffi_udl | 0.33.0 | MPL-2.0 | linux, macos, windows |
 | folio-llm-worker | vcpkg | 0.2.15 | MIT/Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | version-compare | 0.2.1 | MIT | linux |
 | folio-llm-worker | version_check | 0.9.5 | MIT/Apache-2.0 | linux, macos, windows |
@@ -1191,6 +1254,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | webauthn-rs | 0.6.3 | MPL-2.0 | linux, macos, windows |
 | folio-llm-worker | webauthn-rs-core | 0.6.3 | MPL-2.0 | linux, macos, windows |
 | folio-llm-worker | webauthn-rs-proto | 0.6.3 | MPL-2.0 | linux, macos, windows |
+| folio-llm-worker | weedle2 | 5.0.0 | MIT | linux, macos, windows |
+| folio-llm-worker | winapi-util | 0.1.11 | Unlicense OR MIT | windows |
 | folio-llm-worker | windows-sys | 0.52.0 | MIT OR Apache-2.0 | windows |
 | folio-llm-worker | windows-targets | 0.52.6 | MIT OR Apache-2.0 | windows |
 | folio-llm-worker | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows |

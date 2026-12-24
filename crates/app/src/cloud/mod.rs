@@ -32,6 +32,8 @@ pub mod notebooks_dialog;
 mod others;
 pub mod password;
 pub mod settings_ui;
+pub mod share;
+pub mod share_dialog;
 pub(crate) mod space_dialog;
 pub mod status_ui;
 pub mod sync_dialog;
@@ -155,6 +157,10 @@ struct Notes {
     /// «Sincronizar con la libreta bloqueada» (`boxes.rs`).
     #[serde(default)]
     locked_sync: bool,
+    /// Shared notebooks this account said yes to, not here yet (`share.rs`), with the name the invitation gave
+    /// them.
+    #[serde(default)]
+    awaited: std::collections::BTreeMap<Uuid, String>,
 }
 
 impl Notes {
@@ -211,6 +217,10 @@ pub enum CloudEvent {
     PasskeysChanged,
     /// The list of the open notebook's versions in the cloud changed.
     Versions,
+    /// An invitation this account made or received changed (`share.rs`).
+    Invites,
+    /// Where another device is in a notebook, or that it left.
+    Presence { notebook: Uuid, account: Uuid, device: Uuid, here: Option<folio_cloud_proto::presence::Here> },
     /// The cloud did not take the password put, changed or taken away on this computer.
     PasswordNotChanged,
 }
@@ -691,6 +701,19 @@ impl Cloud {
         cx.notify();
     }
 
+    pub(super) fn awaited(&self) -> &std::collections::BTreeMap<Uuid, String> {
+        &self.notes.awaited
+    }
+
+    /// `name`: `None`, it is here.
+    pub(super) fn set_awaited(&mut self, notebook: Uuid, name: Option<String>) {
+        match name {
+            Some(n) => self.notes.awaited.insert(notebook, n),
+            None => self.notes.awaited.remove(&notebook),
+        };
+        self.notes.save(&self.data);
+    }
+
     pub fn exported_ms(&self) -> Option<i64> {
         self.notes.exported_ms
     }
@@ -752,6 +775,19 @@ impl Cloud {
     /// Whether what is written in the open notebook goes to other devices.
     pub fn syncs_open(&self) -> bool {
         self.open.as_ref().is_some_and(|o| o.cloud.is_some())
+    }
+
+    /// The open notebook in the cloud, and what is known of it.
+    pub(super) fn open_status(&self) -> Option<(Uuid, Option<&folio_sync::NotebookStatus>)> {
+        let id = self.open.as_ref()?.cloud?;
+        Some((id, self.status().notebooks.get(&id)))
+    }
+
+    /// Say where this person is in the notebook to the others who have it open.
+    pub(super) fn set_here(&self, notebook: Uuid, here: Option<folio_cloud_proto::presence::Here>) {
+        if let Some(e) = &self.engine {
+            e.set_here(notebook, here);
+        }
     }
 
     /// «Sincronizar ahora» / «Reintentar».
@@ -863,8 +899,8 @@ impl Cloud {
             SyncEvent::LinkRequested(r) => cx.emit(CloudEvent::LinkRequested(r)),
             SyncEvent::LinkEnded { link } => cx.emit(CloudEvent::LinkEnded(link)),
             SyncEvent::PasskeysChanged => cx.emit(CloudEvent::PasskeysChanged),
-            // Read with the screens for sharing (C7), which are still to come.
-            SyncEvent::InvitesChanged | SyncEvent::Presence { .. } => {}
+            SyncEvent::InvitesChanged => cx.emit(CloudEvent::Invites),
+            SyncEvent::Presence { notebook, account, device, here } => cx.emit(CloudEvent::Presence { notebook, account, device, here }),
             SyncEvent::Versions { notebook } => {
                 if self.open.as_ref().is_some_and(|o| o.cloud == Some(notebook)) {
                     cx.emit(CloudEvent::Versions);

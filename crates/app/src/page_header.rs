@@ -119,6 +119,8 @@ pub(crate) struct HeaderUi {
     pub list_w: std::rc::Rc<std::cell::Cell<f32>>,
     /// The page is locked (`locked`): read-only for everything (see `Doc::locked`). Known once the meta is read.
     pub locked: bool,
+    /// The notebook is read-only for this person: every page is, and there is nothing to unlock.
+    pub reader: bool,
     /// The «Bloqueada» chip, kept mounted while it fades out.
     pub lock: Presence,
     /// When «Página bloqueada» was last offered (one notice per burst of keys, not one per key).
@@ -156,6 +158,7 @@ impl HeaderUi {
             width_task: None,
             list_w: Default::default(),
             locked: false,
+            reader: false,
             lock: Presence::new(false),
             notice_at: None,
         }
@@ -529,6 +532,7 @@ impl PageView {
         if on && self.editing_title && self.hdr.target == HeaderText::Description {
             self.commit_description(cx);
         }
+        let on = on || self.hdr.reader;
         self.hdr.locked = on;
         self.doc.locked = on;
         if let Some((editor, _)) = &self.editor {
@@ -543,6 +547,10 @@ impl PageView {
 
     /// «Bloquear página» / «Desbloquear página»: stored in `locked`, animated chip in the header.
     pub(crate) fn set_locked(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.hdr.reader {
+            self.locked_notice(cx);
+            return;
+        }
         if self.hdr.locked == on || !matches!(self.state, PageState::Ready) {
             return;
         }
@@ -559,6 +567,21 @@ impl PageView {
         self.save_field("locked", on.then_some(Value::Bool(true)), cx);
         crate::diag::info(if on { "page: locked" } else { "page: unlocked" }, &[]);
         cx.notify();
+    }
+
+    /// The notebook became read-only for this person, or stopped being it.
+    pub(crate) fn set_reader(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.hdr.reader != on {
+            self.hdr.reader = on;
+            crate::peers::set_reader(on, cx);
+            // The page's own lock is what its chip says.
+            self.apply_locked(self.hdr.lock.is_open(), cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn is_reader(&self) -> bool {
+        self.hdr.reader
     }
 
     /// Something that would change the locked page was tried: the window says so (once in a few seconds).
