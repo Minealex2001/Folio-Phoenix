@@ -25,7 +25,9 @@ import java.util.UUID
 
 /** A block on the screen. */
 class Line(row: BlockRow) {
-    val id: String = row.id
+    var id by mutableStateOf(row.id)
+    /** What it is on the screen: the same after an Enter, when it goes on as the block below. */
+    val key: String = UUID.randomUUID().toString()
     var row by mutableStateOf(row)
     /** What is being written, and nothing else: a keyboard that writes by hand counts its letters. The keyboard and Folio write on the same one: there is no copy to fall behind. */
     val state = TextFieldState(row.text)
@@ -221,10 +223,10 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         if (l.row.kind != "code") {
             val enter = all.indexOf('\n')
             if (enter >= 0) {
-                val rest = all.substring(enter + 1)
-                b.replace(enter, b.length, "")
-                b.selection = TextRange(b.length)
-                return after { split(l, rest) }
+                val (before, rest) = all.substring(0, enter) to all.substring(enter + 1)
+                b.replace(0, b.length, rest)
+                b.selection = TextRange(0)
+                return split(l, before, rest)
             }
         }
         val text = all
@@ -241,26 +243,25 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     /** Once what is being typed is in its place. */
     private fun after(f: () -> Unit) { scope.launch(Dispatchers.Main) { f() } }
 
-    private fun split(l: Line, rest: String) {
-        val before = l.text
+    /**
+     * The field that is written goes down with the cursor, and what was before stays above as another one. Changing the
+     * field instead, the keyboard would lose the letters that come before it hears of the new one.
+     */
+    private fun split(l: Line, before: String, rest: String) {
         l.saving?.cancel()
         l.saving = null
+        val (was, base) = l.id to l.base
         // Enter in an empty item leaves the list.
-        if (before.isEmpty() && rest.isEmpty() && l.row.kind != "paragraph" && l.row.task == null) {
-            l.put("", 0)
-            write(l)
-            return kind(l, "paragraph")
-        }
+        if (before.isEmpty() && rest.isEmpty() && l.row.kind != "paragraph" && l.row.task == null) return after { kind(l, "paragraph") }
         val next = UUID.randomUUID().toString()
-        val base = l.base
-        l.base = before
-        val same = l.row.kind in LISTS
-        val row = l.row.copy(id = next, text = rest, done = false, kind = if (same) l.row.kind else "paragraph", number = l.row.number + 1u, task = null, icon = null)
-        val i = lines.indexOf(l)
-        lines.add(i + 1, Line(row).also { it.put(rest, 0) })
+        val above = Line(l.row.copy(text = before))
+        l.id = next
+        l.base = rest
+        l.row = l.row.copy(id = next, text = rest, done = false, kind = if (l.row.kind in LISTS) l.row.kind else "paragraph", number = l.row.number + 1u, task = null, icon = null)
+        lines.add(lines.indexOf(l), above)
         focus = next
         again = true
-        act { nb.split(id, l.id, base, before, rest, next) }
+        act { nb.split(id, was, base, before, rest, next) }
     }
 
     /** Backspace where there is nothing before. `false`: there is, and it is the field's. */

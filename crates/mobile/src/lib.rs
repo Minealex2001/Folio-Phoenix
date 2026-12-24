@@ -5,6 +5,7 @@
 //! wrote, the connection came back) is told to a [`Listener`]. All texts come from `folio-i18n` ([`tr`]); errors say
 //! theirs already.
 
+mod calendar;
 mod error;
 mod draw;
 mod more;
@@ -27,6 +28,7 @@ use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
 
 pub use error::Problem;
+pub use calendar::{CalEvent, CalendarRow, EventDraft, Moment, Reach, RepeatChoice, calendar_colors, repeat_choices};
 pub use draw::CanvasAct;
 pub use notebook::Notebook;
 pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};

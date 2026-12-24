@@ -116,7 +116,7 @@ fun TextBtn(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
 @Composable
 fun Field(
     value: String, label: String, modifier: Modifier = Modifier, hint: String = "", secret: Boolean = false, email: Boolean = false, code: Boolean = false, url: Boolean = false,
-    focus: Boolean = false, error: Boolean = false, last: Boolean = true, onDone: () -> Unit = {}, onChange: (String) -> Unit,
+    focus: Boolean = false, error: Boolean = false, last: Boolean = true, lines: Int = 1, onDone: () -> Unit = {}, onChange: (String) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     var shown by remember { mutableStateOf(false) }
@@ -129,16 +129,16 @@ fun Field(
         BasicTextField(
             value, onChange,
             Modifier.fillMaxWidth().focusRequester(r).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },
-            textStyle = style, singleLine = true, cursorBrush = SolidColor(colors.accent),
+            textStyle = style, singleLine = lines == 1, minLines = lines, maxLines = maxOf(lines, 1) * 2, cursorBrush = SolidColor(colors.accent),
             visualTransformation = if (secret && !shown) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(
                 autoCorrectEnabled = if (secret || email || code || url) false else null,
                 keyboardType = if (secret) KeyboardType.Password else if (email) KeyboardType.Email else if (code) KeyboardType.Number else if (url) KeyboardType.Uri else KeyboardType.Text,
-                imeAction = if (last) ImeAction.Done else ImeAction.Next,
+                imeAction = if (lines > 1) ImeAction.Default else if (last) ImeAction.Done else ImeAction.Next,
             ),
             keyboardActions = KeyboardActions(onDone = { onDone() }),
         ) { inner ->
-            Row(Modifier.heightIn(min = 50.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).border(1.dp, line, RoundedCornerShape(12.dp)).padding(start = 14.dp, end = if (secret) 4.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = 50.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).border(1.dp, line, RoundedCornerShape(12.dp)).padding(start = 14.dp, end = if (secret) 4.dp else 14.dp).padding(vertical = if (lines > 1) 11.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty() && hint.isNotEmpty()) Text(hint, color = colors.faint, style = style.copy(color = colors.faint))
                     inner()

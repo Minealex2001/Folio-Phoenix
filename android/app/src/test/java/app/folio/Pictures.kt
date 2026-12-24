@@ -10,10 +10,12 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performKeyInput
@@ -25,10 +27,12 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import app.folio.ui.BoardView
+import app.folio.core.EventDraft
 import app.folio.core.Notebook
 import app.folio.core.tr
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.semantics.getOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -178,6 +182,12 @@ class Pictures {
         log.append("${at()} ")
         hand { commitText(" estás", 1) }
         assertEquals("$log", "hola, qué tal estás" to 19, at())
+        // Enter, and the first letters come before the keyboard knows of the line below.
+        hand { commitText("\n", 1) }
+        hand { setComposingText("p", 1); setComposingText("pe", 1); commitText("per", 1) }
+        rest()
+        assertEquals("per" to 3, at())
+        assertEquals("hola, qué tal estás", phone.page!!.lines.let { it[it.size - 2].text })
         // The title and the other fields hear the same.
         fun again(name: String, said: () -> String) {
             screen.runOnUiThread { k = screen.activity.window.decorView.findFocus().onCreateInputConnection(android.view.inputmethod.EditorInfo())!! }
@@ -207,7 +217,7 @@ class Pictures {
         // A Backspace of the keyboard at the start, where there is nothing to delete.
         hand { setSelection(0, 0); deleteSurroundingText(1, 0) }
         rest(1200)
-        assertEquals(listOf("hola, qué tal estás"), phone.page!!.lines.map { it.text }.filter { it.isNotEmpty() })
+        assertEquals(listOf("hola, qué tal estás", "per"), phone.page!!.lines.map { it.text }.filter { it.isNotEmpty() })
     }
 
     /** The tree comes with the finger from anywhere: over a block, over the title, over the first section. */
@@ -397,6 +407,101 @@ class Pictures {
         screen.runOnUiThread { phone.ask(MainActivity.TASK) }
         rest()
         assertEquals(true, phone.catching)
+    }
+
+    /** The calendar with everything it does, and where a task goes. */
+    @Test
+    fun calendar() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val day = LocalDate.now()
+        val nb = runBlocking { withContext(app.calls) {
+            app.folio.createNotebook("Casa").also { n ->
+                fill(n)
+                val (a, b) = n.calendars().map { it.id }
+                fun put(c: String, title: String, from: Int, to: Int, on: LocalDate = day, notes: String = "", place: String = "", all: Boolean = false, rule: String? = null, last: LocalDate = on) =
+                    n.addEvent(EventDraft(c, title, place, notes, "$on", from.toUInt(), "$last", to.toUInt(), all, rule, listOf(10u)))
+                put(a, "Cumpleaños de Lucía", 0, 0, all = true)
+                put(a, "Mercado de San Fernando", 600, 690, place = "Con Álex")
+                put(b, "Revisión del trimestre", 630, 750, notes = "Temas: cuentas y calendario.\nhttps://teams.microsoft.com/l/meetup-join/abc")
+                put(b, "Reunión de equipo", 990, 1035, rule = "FREQ=WEEKLY")
+                put(a, "Escapada", 0, 0, day.plusDays(9), all = true, last = day.plusDays(11))
+            }
+        } }
+        screen.runOnUiThread { phone.opened(nb) }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun texts(t: String) = screen.onAllNodesWithText(t)
+        fun on(d: LocalDate) = phone.events.filter { it.day == "$d" }.map { it.title }
+        rest(1500)
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.section = 0 }
+            snap("20-next")
+            ui { phone.section = 2; phone.see(day) }
+            rest(1200)
+            snap("21-day")
+        }
+        theme = "dark-"
+        ui { phone.likes.theme("dark") }
+        press("mobile-event-new")
+        rest()
+        val title = androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(tr("cal-sheet-title-placeholder"))
+        screen.onNode(title).performTextInput("Dentista")
+        snap("22-new")
+        texts(tr("mobile-event-keep")).onFirst().performClick()
+        rest(1500)
+        assertEquals(1, on(day).count { it == "Dentista" })
+        texts("Revisión del trimestre").onFirst().performTouchInput { click(androidx.compose.ui.geometry.Offset(60f, 25f)) }
+        snap("23-event")
+        texts(tr("mobile-edit")).onFirst().performClick()
+        rest()
+        texts(tr("cal-sheet-rep-none")).onFirst().performClick()
+        snap("24-edit")
+        texts(tr("mobile-cancel")).onFirst().performClick()
+        rest()
+        // One of those that repeat.
+        ui { phone.see(day.plusDays(7)) }
+        rest(1200)
+        texts("Reunión de equipo").onFirst().performClick()
+        rest()
+        texts(tr("mobile-delete")).onFirst().performClick()
+        snap("25-reach")
+        texts(tr("mobile-reach-one")).onFirst().performClick()
+        rest(1500)
+        assertEquals(0, on(day.plusDays(7)).size)
+        assertEquals(1, on(day.plusDays(14)).size)
+        ui { phone.see(day.plusDays(9)) }
+        screen.onNode(androidx.compose.ui.test.SemanticsMatcher("month") { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.label == tr("mobile-cal-month") }).performClick()
+        rest()
+        snap("26-month")
+        press("mobile-calendars")
+        snap("27-calendars")
+        texts("Trabajo").onFirst().performClick()
+        snap("28-calendar")
+        texts(tr("mobile-cancel")).onFirst().performClick()
+        rest()
+        ui { phone.change { showCalendar(calendars()[1].id, false) } }
+        rest(1200)
+        assertEquals(false, "Reunión de equipo" in on(day))
+        // Held down, it goes to another time.
+        ui { phone.see(day) }
+        rest(1200)
+        texts("Mercado de San Fernando").onFirst().performTouchInput { down(center); advanceEventTime(900); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(0f, 20f)); advanceEventTime(16) }; up() }
+        rest(1500)
+        val moved = runBlocking { withContext(app.calls) { nb.events("$day", "${day.plusDays(1)}").first { it.title == "Mercado de San Fernando" } } }
+        assertEquals("${moved.minute}", true, moved.minute > 600u && moved.endMinute - moved.minute == 90u)
+        // A task goes where it is said, and the next one too.
+        ui { phone.section = 1; phone.catching = true }
+        rest()
+        texts(tr("mobile-inbox")).onLast().performClick()
+        rest()
+        texts("Viaje a Lisboa").onLast().performClick()
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(tr("mobile-new-task"))).performTextInput("Cambiar dinero hoy")
+        snap("29-into")
+        texts(tr("mobile-keep-task")).onFirst().performClick()
+        rest(1500)
+        assertEquals("Viaje a Lisboa", phone.open.first { it.text == "Cambiar dinero" }.pageTitle)
     }
 
     @Test

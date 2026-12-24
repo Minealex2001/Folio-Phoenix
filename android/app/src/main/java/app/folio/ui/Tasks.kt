@@ -287,7 +287,7 @@ fun priorityName(p: String?): String? = when (p) {
 /** Everything of a task that is changed here. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TaskSheet(phone: Phone, seen: Task, onClose: () -> Unit) {
+fun TaskSheet(phone: Phone, seen: Task, onClose: () -> Unit) {
     val t = (phone.open + phone.done).firstOrNull { it.block == seen.block } ?: seen
     var picking by remember { mutableStateOf(false) }
     var timing by remember { mutableStateOf(false) }
@@ -327,9 +327,13 @@ private fun TaskSheet(phone: Phone, seen: Task, onClose: () -> Unit) {
         Item(tr("mobile-open-page"), t.pageTitle.ifBlank { tr("mobile-untitled") }, { onClose(); phone.go(Place.Page(t.page)) }, lead = { Lead("file-text") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
         Item(tr("mobile-task-delete"), onClick = { onClose(); phone.change { deleteBlocks(t.page, listOf(t.block)) } }, danger = true, lead = { Lead("trash-2") })
     }
-    if (picking) {
-        val at = rememberDatePickerState(initialSelectedDateMillis = (dateOf(t.due) ?: LocalDate.now()).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
-        val look = DatePickerDefaults.colors(containerColor = colors.raised)
-        DatePickerDialog({ picking = false }, { TextBtn(tr("mobile-set")) { picking = false; at.selectedDateMillis?.let { phone.plan(t, "${Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()}$clock") } } }, dismissButton = { TextBtn(tr("mobile-cancel")) { picking = false } }, colors = look) { DatePicker(at, colors = look) }
-    }
+    if (picking) DayPicker(dateOf(t.due) ?: LocalDate.now(), { picking = false }) { picking = false; phone.plan(t, "$it$clock") }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DayPicker(day: LocalDate, onClose: () -> Unit, onPick: (LocalDate) -> Unit) {
+    val at = rememberDatePickerState(initialSelectedDateMillis = day.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
+    val look = DatePickerDefaults.colors(containerColor = colors.raised)
+    DatePickerDialog(onClose, { TextBtn(tr("mobile-set")) { at.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) } ?: onClose() } }, dismissButton = { TextBtn(tr("mobile-cancel"), onClick = onClose) }, colors = look) { DatePicker(at, colors = look) }
 }

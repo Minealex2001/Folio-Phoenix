@@ -7,6 +7,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.folio.core.Reach
+import app.folio.core.Moment
+import app.folio.core.EventDraft
+import app.folio.core.CalendarRow
+import app.folio.core.CalEvent
 import app.folio.core.Folio
 import app.folio.core.Notebook
 import app.folio.core.NotebookRow
@@ -51,6 +56,9 @@ val Problem.said: String
         is Problem.Other -> text
     }
 
+/** How many days of the calendar are read at each side of the one seen. */
+private const val FAR = 100L
+
 /** Everything the screens show. Calls to the core are made one after another in [calls], away from the interface. */
 class Phone(app: Application) : AndroidViewModel(app) {
     private val phone = app as FolioPhone
@@ -77,6 +85,22 @@ class Phone(app: Application) : AndroidViewModel(app) {
         private set
     var done: List<Task> by mutableStateOf(emptyList())
         private set
+    /** The day seen in the calendar, and what there is some weeks around it. */
+    var day: LocalDate by mutableStateOf(LocalDate.now())
+        private set
+    var events: List<CalEvent> by mutableStateOf(emptyList())
+        private set
+    var calendars: List<CalendarRow> by mutableStateOf(emptyList())
+        private set
+    /** What comes next, this week. */
+    var soon: CalEvent? by mutableStateOf(null)
+        private set
+    var writes by mutableStateOf(true)
+        private set
+    /** Grows when it is another notebook or a day far from the one before. */
+    var calendarRead by mutableIntStateOf(0)
+        private set
+    private var around: LocalDate? = null
     var sync: SyncNow by mutableStateOf(SyncNow(SyncLook.LOCAL, ""))
         private set
     var favorites: List<PageRow> by mutableStateOf(emptyList())
@@ -114,8 +138,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** Grows when they may have changed their mind in Android's settings. */
     var noticesLooked by mutableIntStateOf(0)
         private set
-    /** A page asked for from outside, and its notebook's id. */
-    private var wanted: Pair<String, String>? = null
+    /** Asked for from outside. */
+    private class Wanted(val notebook: String, val page: String, val day: String?)
+    private var wanted: Wanted? = null
 
     private var looking: Job? = null
 
@@ -167,8 +192,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
     }
 
     /** From a notice: the page of its task. */
-    fun goTo(notebook: String, page: String) {
-        wanted = notebook to page
+    /** To a [page], or if there is none to a [day] of the calendar. */
+    fun goTo(notebook: String, page: String, day: String? = null) {
+        wanted = Wanted(notebook, page, day)
         arrive()
     }
 
@@ -197,10 +223,14 @@ class Phone(app: Application) : AndroidViewModel(app) {
     }
 
     private fun arrive() {
-        val (nb, at) = wanted ?: return
+        val w = wanted ?: return
+        val nb = w.notebook
         if (notebook?.id() == nb) {
             wanted = null
-            return go(Place.Page(at))
+            if (w.page.isNotEmpty()) return go(Place.Page(w.page))
+            w.day?.let { runCatching { see(LocalDate.parse(it)) } }
+            section = 2
+            return home()
         }
         // Not before the notebook of last time is there.
         if (place == Place.Opening) return
@@ -355,12 +385,16 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     fun opened(n: Notebook) {
         // The person chose another one.
-        if (place != Place.Opening && wanted?.first != n.id()) wanted = null
+        if (place != Place.Opening && wanted?.notebook != n.id()) wanted = null
         notebook = n
         tree = emptyList()
         favorites = emptyList()
         spots.clear()
         section = 0
+        day = LocalDate.now()
+        around = null
+        events = emptyList()
+        soon = null
         tabs = likes.tabs(n.id())
         show(Place.Home)
         arrive()
@@ -376,6 +410,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         looking = viewModelScope.launch {
             val today = LocalDate.now().toString()
             val r = withContext(calls) { runCatching { Lists(n.tree(), n.favorites(), n.recent(12u), n.tasks(false, today), n.tasks(true, today), phone.folio.state()) } }
+            readEvents(n)
             r.getOrNull()?.let {
                 tree = it.tree
                 favorites = it.favorites
@@ -388,6 +423,38 @@ class Phone(app: Application) : AndroidViewModel(app) {
             }
             askNotices = withContext(calls) { runCatching { phone.reminders.plan(n); phone.today.write(n) }; phone.reminders.unasked }
         }
+    }
+
+    private suspend fun readEvents(n: Notebook) {
+        val at = day
+        val now = java.time.LocalDateTime.now()
+        val today = now.toLocalDate()
+        val r = withContext(calls) { runCatching { Dates(n.calendars(), n.events("${at.minusDays(FAR)}", "${at.plusDays(FAR)}"), n.events("$today", "${today.plusDays(7)}"), n.writable()) } }.getOrNull() ?: return
+        if (notebook !== n) return
+        calendars = r.calendars
+        writes = r.writes
+        soon = r.soon.firstOrNull { !it.allDay && LocalDate.parse(it.lastDay).atStartOfDay().plusMinutes(it.endMinute.toLong()) > now }
+        // Another day was chosen meanwhile, and it is far: that one is read by itself.
+        if (at != day && around != null && kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(at, day)) > FAR - 45) return
+        events = r.events
+        if (around == null) calendarRead++
+        around = at
+    }
+
+    private class Dates(val calendars: List<CalendarRow>, val events: List<CalEvent>, val soon: List<CalEvent>, val writes: Boolean)
+
+    /** Another day in the calendar. */
+    fun see(d: LocalDate) {
+        day = d
+        val n = notebook ?: return
+        // A month and its sides are always there before they are seen.
+        if (around?.let { kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(it, d)) > FAR - 45 } != false) viewModelScope.launch { readEvents(n) }
+    }
+
+    /** At once, and as it is told afterwards. */
+    fun moveEvent(e: CalEvent, to: EventDraft, reach: Reach) {
+        events = events.map { if (it.key == e.key) it.copy(day = to.day, minute = to.minute, lastDay = to.lastDay, endMinute = to.endMinute) else it }
+        change { changeEvent(Moment(e.id, e.day, e.minute), to, reach) }
     }
 
     private class Lists(val tree: List<PageRow>, val favorites: List<PageRow>, val recent: List<Recent>, val open: List<Task>, val done: List<Task>, val sync: SyncNow)
@@ -424,14 +491,6 @@ class Phone(app: Application) : AndroidViewModel(app) {
         change { setFavorite(id, on) }
     }
 
-    fun inbox() {
-        val n = notebook ?: return
-        call(f = { n.inboxPage() }, then = {
-            look()
-            go(Place.Page(it))
-        })
-    }
-
     fun tick(t: Task) = status(t, if (t.done) "todo" else "done")
 
     fun status(t: Task, status: String) {
@@ -457,10 +516,12 @@ class Phone(app: Application) : AndroidViewModel(app) {
         done = done.map { if (it.block == now.block) now else it }
     }
 
-    /** What was written in a line, to the inbox. */
-    fun caught(line: String) {
+    /** What was written in a line, to the end of [to] or to the inbox. */
+    fun caught(line: String, to: String?) {
         val today = LocalDate.now().toString()
-        change { catchTask(line, today, null) }
+        notebook?.let { likes.into(it.id(), to.orEmpty()) }
+        page?.takeIf { it.id == to }?.flush()
+        change { catchTask(line, today, to) }
         notice = tr("mobile-caught")
     }
 

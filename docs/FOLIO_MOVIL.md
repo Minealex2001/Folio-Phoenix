@@ -33,13 +33,15 @@ configurable, «+» que se abre en Nota, Tarea y Página, paleta al tirar hacia 
 - **El árbol** sale al deslizar hacia la derecha desde cualquier sitio de Inicio o de una página (`Drawer.kt`), no solo desde el borde, que es del «atrás» de Android.
 - **Escribir a mano (S Pen):** el campo guarda solo lo escrito, sin letras escondidas, y no se toca mientras el teclado compone; el Retroceso al
   principio de un bloque se oye en la `InputConnection` (`Blocks.kt`, `Backspace`). Prueba: `Pictures.handwriting`.
+  Tras un Intro, el campo que se escribe es el mismo y baja con el cursor (`PageState.split`, `Line.key`): si se cambia por otro, el teclado
+  pierde las letras que llegan antes de enterarse.
 - **Gestos sobre un bloque:** deslizar a la izquierda lo selecciona (con el cursor dentro, a los dos lados, lo sangra); mantener pulsado abre su menú y, si se mueve, lo arrastra.
 - **Ajustes** (de este teléfono): tema, acento, títulos, idioma, barra y gestos. Se guardan en `Likes.kt`.
 
 Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo demás (tablas, bases de datos,
 tableros…) se enseña con su nombre y no se puede cambiar.
 
-**Sin hacer:** Calendario, Reuniones, Quill, hacer fotos con la cámara, adjuntar otros archivos, avisos de eventos, passkeys, desbloqueo con huella,
+**Sin hacer:** Reuniones, Quill, hacer fotos con la cámara, adjuntar otros archivos, passkeys, desbloqueo con huella,
 grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
 
@@ -78,6 +80,20 @@ cargo build --lib -p folio-mobile
 cd android
 ./gradlew :app:testDebugUnitTest -Pfolio.host=$PWD/../target/debug -Pfolio.pictures=/tmp/pantallas
 ```
+
+## Calendario
+
+- `crates/mobile/src/calendar.rs` y `ui/Calendar.kt` / `ui/EventSheets.kt`. Semana (o mes, tocando el nombre) y día por horas, con las tareas
+  de ese día. Tocar una hora vacía enseña dónde iría el evento; tocarlo otra vez lo crea. Mantener pulsado y arrastrar lo cambia de hora.
+- Se crean y cambian los eventos de los calendarios de la libreta, con repetición (este, este y los siguientes, todos) y avisos. Los de cuentas y
+  suscripciones llegan de los otros equipos y aquí solo se ven. «Unirse» abre Teams, Zoom, Meet… Grabar llegará con Reuniones.
+- Repeticiones: las habituales; una hecha a medida en el escritorio se respeta, pero aquí no se edita por partes.
+- Prueba: `two_phones::a_calendar` y `Pictures.calendar`.
+
+## Bandeja de entrada
+
+Es una página como las demás: donde cae lo que se apunta sin decir dónde. No tiene botón propio; al crear una tarea se elige página y se
+recuerda la última (`Likes.into`).
 
 ## Avisos y segundo plano
 

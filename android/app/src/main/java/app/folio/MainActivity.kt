@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
     private fun follow(intent: Intent) {
         sentIn(intent)?.let { phone.sent = it; return }
         if (intent.action in ASKED && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) return phone.ask(intent.action!!)
-        phone.goTo(intent.getStringExtra(Reminders.NOTEBOOK) ?: return, intent.getStringExtra(Reminders.PAGE) ?: return)
+        phone.goTo(intent.getStringExtra(Reminders.NOTEBOOK) ?: return, intent.getStringExtra(Reminders.PAGE) ?: return, intent.getStringExtra(Reminders.DAY)?.ifEmpty { null })
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {

@@ -3421,6 +3421,7 @@ dependencies = [
  "folio-store",
  "folio-sync",
  "getrandom 0.4.4",
+ "libc",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",

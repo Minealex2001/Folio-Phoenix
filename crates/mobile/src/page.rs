@@ -37,13 +37,18 @@ pub struct TaskLook {
     pub priority: Option<String>,
 }
 
-/// When to tell the person about a task.
+/// When to tell the person about a task or an event.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Reminder {
+    /// Empty: it is of an event.
     pub page: String,
     pub block: String,
     /// Empty in a notebook with a password: the phone shows it to whoever has it in their hand.
     pub text: String,
+    /// What is said below, for an event.
+    pub note: Option<String>,
+    /// The day of the event.
+    pub on: Option<String>,
     /// `YYYY-MM-DD` and minutes since midnight, wherever the phone is.
     pub day: String,
     pub minute: u32,
@@ -69,7 +74,7 @@ impl Reminder {
         let raw = raw(t);
         let asked = raw.as_ref().and_then(|v| v.get("reminderEnabled")).and_then(Value::as_bool) == Some(true);
         let minute = minute(raw.as_ref()).or(asked.then_some(ALL_DAY_AT))?;
-        Some(Reminder { page: t.page_id.clone(), block: t.block_id.clone(), text: if secret { String::new() } else { plain(&t.text) }, day: day.get(..10)?.into(), minute })
+        Some(Reminder { page: t.page_id.clone(), block: t.block_id.clone(), text: if secret { String::new() } else { plain(&t.text) }, note: None, on: None, day: day.get(..10)?.into(), minute })
     }
 }
 

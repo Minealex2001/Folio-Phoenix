@@ -12,7 +12,6 @@ enum class Tool(val icon: String, val label: String) {
     New("plus", "mobile-new"),
     Tabs("square", "mobile-tabs"),
     Back("chevron-left", "mobile-back-next"),
-    Inbox("inbox", "mobile-inbox"),
 }
 
 /** How this phone is liked: it stays on it. */
@@ -55,7 +54,7 @@ class Likes(c: Context) {
     private fun read(): List<Pair<Tool, Boolean>> {
         val said = kept.getString("tools", null)?.split(' ')?.mapNotNull { t -> Tool.entries.firstOrNull { it.name == t.drop(1) }?.let { it to t.startsWith('+') } }.orEmpty()
         // Those of a newer Folio go after.
-        return said + Tool.entries.filter { t -> said.none { it.first == t } }.map { it to (it != Tool.Back && it != Tool.Inbox) }
+        return said + Tool.entries.filter { t -> said.none { it.first == t } }.map { it to (it != Tool.Back) }
     }
 
     private fun keep(k: String, v: String) = kept.edit().putString(k, v).apply()
@@ -73,6 +72,15 @@ class Likes(c: Context) {
     fun tools(v: List<Pair<Tool, Boolean>>) { tools = v; keep("tools", v.joinToString(" ") { (t, on) -> (if (on) "+" else "-") + t.name }) }
     fun ink(hex: String) { inks = (listOf(hex) + (inks - hex)).take(6); keep("inks", inks.joinToString(" ")) }
     fun used(kind: String) { kinds = (listOf(kind) + (kinds - kind)).take(4); keep("kinds", kinds.joinToString(" ")) }
+
+    /** The calendar where the last event went. */
+    var calendar by mutableStateOf(kept.getString("calendar", "")!!)
+        private set
+    fun calendar(v: String) { calendar = v; keep("calendar", v) }
+
+    /** The page where the last task went, in a notebook. Empty: the inbox. */
+    fun into(notebook: String): String = kept.getString("into $notebook", "")!!
+    fun into(notebook: String, page: String) = keep("into $notebook", page)
 
     /** The pages open in a notebook. */
     fun tabs(notebook: String): List<String> = kept.getString("tabs $notebook", "")!!.split(' ').filter { it.isNotEmpty() }

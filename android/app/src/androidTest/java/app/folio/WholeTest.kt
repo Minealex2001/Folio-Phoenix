@@ -157,6 +157,13 @@ class WholeTest {
         // Compose gives its name to a child of the box.
         find(By.checked(true).hasDescendant(By.desc("Llamar")))
 
+        tap(tr("mobile-calendar"))
+        press(tr("mobile-event-new"))
+        type(tr("cal-sheet-title-placeholder"), "Dentista")
+        tap(tr("mobile-event-keep"))
+        find(By.textContains("Dentista"))
+        snap("6-calendar")
+
         // Up to date with the server, as the settings say.
         press(tr("mobile-settings"))
         find(By.text(tr("mobile-sync-done")), 40_000)

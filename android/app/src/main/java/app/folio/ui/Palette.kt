@@ -87,7 +87,6 @@ fun Palette(phone: Phone, pull: Pull) {
     val commands = listOf(
         Command("file-plus", tr("mobile-cmd-page")) { phone.palette = false; phone.newPage(null) },
         Command("circle-check", tr("mobile-cmd-task")) { phone.palette = false; phone.catching = true },
-        Command("inbox", tr("mobile-inbox")) { phone.inbox() },
         Command("square-stack", tr("mobile-tabs")) { phone.go(Place.Tabs); phone.palette = false },
         Command(if (dark) "sun" else "moon", tr(if (dark) "mobile-cmd-light" else "mobile-cmd-dark")) { phone.likes.theme(if (dark) "light" else "dark") },
         Command("trash-2", tr("mobile-trash")) { phone.go(Place.Trash) },

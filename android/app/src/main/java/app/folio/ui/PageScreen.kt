@@ -153,8 +153,8 @@ fun PageScreen(phone: Phone, page: PageState) {
             }
             LazyColumn(Modifier.weight(1f), list, PaddingValues(bottom = 40.dp)) {
                 item("title") { Top(phone, page, title) }
-                items(page.lines, { it.id }) { l ->
-                    val held = drag.id == l.id
+                items(page.lines, { it.key }) { l ->
+                    val held = drag.id == l.key
                     Box((if (held) Modifier.zIndex(2f).graphicsLayer { translationY = drag.by } else Modifier.animateItem(fadeInSpec = null))) {
                         Handled(phone, page, l, drag, list, { asked = l.id }) { Block(phone, page, l) }
                         if (asked == l.id) BlockMenu(phone, page, l) { asked = null }
@@ -246,8 +246,8 @@ private fun carry(page: PageState, drag: Dragged, list: LazyListState) {
     val seen = list.layoutInfo.visibleItemsInfo
     val me = seen.firstOrNull { it.key == id } ?: return
     val middle = me.offset + drag.by + me.size / 2f
-    val to = seen.firstOrNull { it.key != id && middle >= it.offset && middle < it.offset + it.size && page.lines.any { l -> l.id == it.key } } ?: return
-    val (from, at) = page.lines.indexOfFirst { it.id == id } to page.lines.indexOfFirst { it.id == to.key }
+    val to = seen.firstOrNull { it.key != id && middle >= it.offset && middle < it.offset + it.size && page.lines.any { l -> l.key == it.key } } ?: return
+    val (from, at) = page.lines.indexOfFirst { it.key == id } to page.lines.indexOfFirst { it.key == to.key }
     // Only past its middle, or two of different heights would dance.
     val past = if (at > from) middle > to.offset + to.size - me.size / 2f || middle > to.offset + to.size / 2f else middle < to.offset + to.size / 2f
     if (!past) return
@@ -264,7 +264,7 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
     val view = LocalView.current
     val choosing = page.chosen.isNotEmpty()
     val on = l.id in page.chosen
-    val held = drag.id == l.id
+    val held = drag.id == l.key
     var slid by remember { mutableFloatStateOf(0f) }
     val x by animateFloatAsState(slid, label = "slid")
     val writing by rememberUpdatedState(page.focus == l.id)
@@ -278,7 +278,7 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                         CustomAccessibilityAction(choose) { page.choose(l.id); true }, CustomAccessibilityAction(menu) { onAsk(); true },
                         CustomAccessibilityAction(up) { page.shift(l, -1); true }, CustomAccessibilityAction(down) { page.shift(l, 1); true },
                     )
-                }.pointerInput(l.id) {
+                }.pointerInput(l) {
                     awaitEachGesture {
                         val start = awaitFirstDown(false, PointerEventPass.Initial)
                         // A pen on what is being written writes: Android turns it into text.
@@ -317,7 +317,7 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                         if (writing) return@awaitEachGesture
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         var far = 0f
-                        val top = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == l.id }?.offset ?: 0
+                        val top = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == l.key }?.offset ?: 0
                         drag.y = top + start.position.y
                         while (true) {
                             val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == start.id } ?: break
@@ -325,7 +325,7 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                             c.consume()
                             if (!c.pressed) break
                             far += by
-                            if (drag.id == null && abs(far) > 10.dp.toPx()) { page.focus = null; drag.by = 0f; drag.id = l.id }
+                            if (drag.id == null && abs(far) > 10.dp.toPx()) { page.focus = null; drag.by = 0f; drag.id = l.key }
                             if (drag.id != null) {
                                 drag.by += by
                                 drag.y += by
@@ -336,7 +336,7 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                     }
                 },
             )
-            .then(if (choosing) Modifier.pointerInput(l.id) {
+            .then(if (choosing) Modifier.pointerInput(l) {
                 // Touching it anywhere chooses it, its text and its box too.
                 awaitEachGesture {
                     val d = awaitFirstDown(false, PointerEventPass.Initial)

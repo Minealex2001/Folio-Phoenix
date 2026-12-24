@@ -1,6 +1,7 @@
 //! Calendar domain: dates, the item model, recurrence, iCalendar reading/writing, time zones
 //! for feeds, and the provider interface for external sources. Pure: no I/O, no UI.
 
+pub mod alarm;
 pub mod caldav;
 pub mod date;
 pub mod expand;

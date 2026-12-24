@@ -294,10 +294,15 @@ impl Notebook {
         self.read(|s| Ok(s.tasks(if done { TaskFilter::Done } else { TaskFilter::Open }, &today, Some(500))?.into_iter().map(Task::of).collect()))
     }
 
-    /// The tasks still to do that are to be told, from `today` on.
+    /// The tasks still to do and the events that are to be told, from `today` on.
     pub fn reminders(&self, today: String) -> Result<Vec<Reminder>> {
         use folio_store::queries::TaskFilter;
-        self.read(|s| Ok(s.tasks(TaskFilter::Open, &today, None)?.iter().filter_map(|t| Reminder::of(t, self.key.is_some())).filter(|r| r.day >= today).collect()))
+        self.read(|s| {
+            let secret = self.key.is_some();
+            let mut all: Vec<Reminder> = s.tasks(TaskFilter::Open, &today, None)?.iter().filter_map(|t| Reminder::of(t, secret)).filter(|r| r.day >= today).collect();
+            all.extend(crate::calendar::reminders(s, folio_core::calendar::date::parse_iso(&today).unwrap_or_default(), secret)?);
+            Ok(all)
+        })
     }
 
     /// It has a password: nothing of what it says is written outside.

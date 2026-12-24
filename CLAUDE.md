@@ -222,7 +222,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   «Ordenador ajeno», integridad y versión firmada de la web (2026-12-24): `cloud/away.rs`, `tools/web/build.sh` (`data-sums`), `update/src/page.rs`,
   `cloud/web_page.rs`. Un fichero nuevo de la página lleva su suma o el navegador no lo carga.
   **C6, Android nativo** (2026-12-24, `docs/FOLIO_MOVIL.md`): `crates/mobile` (núcleo, UniFFI), `android/` (Kotlin y Compose), `tools/folio-calls`. Solo Inicio,
-  Tareas, árbol, búsqueda y páginas; lo demás no se enseña hasta que funcione. Textos en `mobile.ftl` (`tr("…")` en los `.kt`, comprobado por
+  Tareas, Calendario, árbol, búsqueda y páginas; lo demás no se enseña hasta que funcione. Textos en `mobile.ftl` (`tr("…")` en los `.kt`, comprobado por
   `folio-i18n`). CI: «Sistemas» `android` (emulador contra un servidor real). Los accesos de una libreta (`notebooks.rs`) están ahora en `folio-store`.
   Android con el marco de la maqueta (2026-12-24): secciones, árbol, paleta, pestañas, panel, editor y gestos; ajustes del teléfono en `Likes.kt`. Las pantallas se ven sin
   emulador con `Pictures.kt` (`docs/FOLIO_MOVIL.md`). `dateparse` vive ahora en `folio-store`; las favoritas, en los ajustes de la libreta (`notebook_prefs::favorites`).
@@ -230,6 +230,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Lienzo con lápiz (2026-12-24, `BoardView.kt`, `crates/mobile/src/draw.rs`): presión, goma, botón del S Pen; el grosor sale de `Stroke::widths`. Desde el móvil también se
   añaden y cambian tarjetas (`CanvasAct`), con paletas y color a medida. Sin «Nota» en el «+»: solo Página y Tarea (dueño, 2026-12-24).
   En un campo de texto nada propio dentro de lo que se escribe: descoloca la escritura a mano de Samsung (`Pictures.handwriting`).
+  Calendario en Android (2026-12-24, `ui/Calendar.kt`, `crates/mobile/src/calendar.rs`): eventos propios completos; los de cuentas solo se ven. La bandeja de entrada
+  es solo el sitio por defecto de una tarea, sin botón propio; se elige página y se recuerda (`Likes.into`).
   Compartir hacia Folio (`Shared.kt`), cámara, widget «Tareas de hoy» y accesos del icono (`Today.kt`); de una libreta con contraseña, el widget solo dice cuántas.
   **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta

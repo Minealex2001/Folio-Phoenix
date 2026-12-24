@@ -21,6 +21,8 @@ anyhow.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 thiserror = "2"
 zeroize = "1"
+# The offset of the local time on a day.
+libc = "0.2"
 # The calls themselves, both sides (Mozilla's, used by Firefox for Android and iOS). MPL-2.0. https://mozilla.github.io/uniffi-rs/
 uniffi = "0.33"
 

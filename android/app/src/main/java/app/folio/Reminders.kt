@@ -24,7 +24,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /**
- * Tells the person about their tasks at their time, with the app closed too. What there is to tell is written down each
+ * Tells the person about their tasks and events at their time, with the app closed too. What there is to tell is written down each
  * time the tasks are read, and Android wakes the app for the next one: nothing runs meanwhile.
  *
  * https://developer.android.com/develop/background-work/services/alarms
@@ -33,7 +33,7 @@ class Reminders(private val app: Context) {
     private val file = File(app.noBackupFilesDir, "reminders.json")
     private val notices = app.getSystemService(NotificationManager::class.java)
 
-    private class Entry(val notebook: String, val page: String, val block: String, val title: String, val text: String, val day: String, val minute: Int) {
+    private class Entry(val notebook: String, val page: String, val block: String, val title: String, val text: String, val day: String, val minute: Int, val on: String) {
         val key get() = "$block $day $minute"
         /** Where the phone is now: a task at nine is at nine after a flight too. */
         fun at(): Long = LocalDateTime.of(LocalDate.parse(day), LocalTime.of(minute / 60, minute % 60)).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -67,7 +67,7 @@ class Reminders(private val app: Context) {
 
     private fun entry(notebook: String, r: Reminder): Entry {
         val time = "%d:%02d".format(r.minute.toInt() / 60, r.minute.toInt() % 60)
-        return Entry(notebook, r.page, r.block, r.text.ifBlank { tr("mobile-notice-task") }, trWith("cal-alarms-due-now", "time", time), r.day, r.minute.toInt())
+        return Entry(notebook, r.page, r.block, r.text.ifBlank { tr("mobile-notice-task") }, r.note ?: trWith("cal-alarms-due-now", "time", time), r.day, r.minute.toInt(), r.on.orEmpty())
     }
 
     /** Tells those whose time has come, and sets the alarm of the next. */
@@ -100,18 +100,18 @@ class Reminders(private val app: Context) {
 
     private fun show(e: Entry) {
         notices.createNotificationChannel(NotificationChannel(CHANNEL, tr("mobile-notices"), NotificationManager.IMPORTANCE_HIGH))
-        val open = Intent(app, MainActivity::class.java).putExtra(NOTEBOOK, e.notebook).putExtra(PAGE, e.page).setAction(e.key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        fun notice(title: String) = Notification.Builder(app, CHANNEL)
+        val open = Intent(app, MainActivity::class.java).putExtra(NOTEBOOK, e.notebook).putExtra(PAGE, e.page).putExtra(DAY, e.on).setAction(e.key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        fun notice(title: String, text: String) = Notification.Builder(app, CHANNEL)
             .setSmallIcon(R.drawable.notice)
             .setContentTitle(title)
-            .setContentText(e.text)
+            .setContentText(text)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setAutoCancel(true)
-        val n = notice(e.title)
+        val n = notice(e.title, e.text)
             .setContentIntent(PendingIntent.getActivity(app, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             // On a locked screen, only that there is one, for who set their phone so.
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(notice(tr("mobile-notice-task")).build())
+            .setPublicVersion(notice(tr(if (e.page.isEmpty()) "mobile-notice-event" else "mobile-notice-task"), "").build())
             .build()
         n.extras.putString(NOTEBOOK, e.notebook)
         notices.notify(e.block, 0, n)
@@ -119,13 +119,13 @@ class Reminders(private val app: Context) {
 
     private fun read(): List<Entry> = try {
         val all = JSONArray(file.readText())
-        List(all.length()) { all.getJSONObject(it) }.map { Entry(it.getString("notebook"), it.getString("page"), it.getString("block"), it.getString("title"), it.getString("text"), it.getString("day"), it.getInt("minute")) }
+        List(all.length()) { all.getJSONObject(it) }.map { Entry(it.getString("notebook"), it.getString("page"), it.getString("block"), it.getString("title"), it.getString("text"), it.getString("day"), it.getInt("minute"), it.optString("on")) }
     } catch (_: Exception) {
         emptyList()
     }
 
     private fun write(list: List<Entry>) {
-        val all = JSONArray(list.map { JSONObject(mapOf("notebook" to it.notebook, "page" to it.page, "block" to it.block, "title" to it.title, "text" to it.text, "day" to it.day, "minute" to it.minute)) })
+        val all = JSONArray(list.map { JSONObject(mapOf("notebook" to it.notebook, "page" to it.page, "block" to it.block, "title" to it.title, "text" to it.text, "day" to it.day, "minute" to it.minute, "on" to it.on)) })
         val tmp = File(file.path + ".tmp")
         tmp.writeText(all.toString())
         tmp.renameTo(file)
@@ -134,6 +134,7 @@ class Reminders(private val app: Context) {
     companion object {
         const val NOTEBOOK = "app.folio.notebook"
         const val PAGE = "app.folio.page"
+        const val DAY = "app.folio.day"
         private const val CHANNEL = "tasks"
     }
 }

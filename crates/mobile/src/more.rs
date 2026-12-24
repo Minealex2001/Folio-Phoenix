@@ -279,14 +279,6 @@ impl Notebook {
         })
     }
 
-    /// A line as it is, at the end of the inbox.
-    pub fn catch_note(&self, line: String) -> Result<()> {
-        self.write(|s| {
-            let page = inbox(s)?;
-            page::append(s, &page, "paragraph", line.trim())
-        })
-    }
-
     /// What another app shares: a block for each paragraph at the end of `page`, or of the inbox. Says which page.
     pub fn keep_text(&self, page: Option<String>, text: String) -> Result<String> {
         let page = page.map_or_else(|| self.inbox_page(), Ok)?;

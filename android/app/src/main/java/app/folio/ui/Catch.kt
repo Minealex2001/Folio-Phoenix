@@ -1,6 +1,11 @@
 package app.folio.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,10 +38,13 @@ import java.time.LocalDate
 @Composable
 fun CatchSheet(phone: Phone) {
     var text by remember { mutableStateOf("") }
+    // Where the last one went, if it is still there.
+    var to by remember { mutableStateOf(phone.notebook?.let { phone.likes.into(it.id()) }?.takeIf { id -> phone.tree.any { it.id == id } }) }
+    var choosing by remember { mutableStateOf(false) }
     val close = { phone.catching = false }
     fun keep() {
         if (text.isBlank()) return
-        phone.caught(text.trim())
+        phone.caught(text.trim(), to)
         close()
     }
     Sheet(close) {
@@ -50,9 +58,11 @@ fun CatchSheet(phone: Phone) {
                 if (u.minute != null) Chip(tr("mobile-will-tell"), "bell")
                 priorityName(u.priority)?.let { Chip(it, "flag", true) }
                 for (t in u.tags) Chip(t, "tag", true)
-                Chip(tr("mobile-inbox"), "inbox")
+                val page = phone.tree.firstOrNull { it.id == to }
+                Chip(if (page == null) tr("mobile-inbox") else page.title.ifBlank { tr("mobile-untitled") }, if (page == null) "inbox" else "file-text", choosing) { choosing = !choosing }
             }
         }
+        AnimatedVisibility(choosing) { Column(Modifier.padding(top = 8.dp).heightIn(max = 260.dp).verticalScroll(rememberScrollState())) { Places(phone) { to = it; choosing = false } } }
         Spacer(Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Btn(tr("mobile-cancel"), Modifier.weight(.7f), primary = false, onClick = close)
@@ -66,12 +76,21 @@ fun CatchSheet(phone: Phone) {
 fun SharedSheet(phone: Phone) {
     val s = phone.sent ?: return
     if (phone.notebook == null || phone.place == Place.Opening) return
-    val pages = remember(phone.recent, phone.favorites) { (phone.favorites.map { Triple(it.id, it.icon, it.title) } + phone.recent.map { Triple(it.page, it.icon, it.title) }).distinctBy { it.first }.filter { it.third != tr("shell-misc-inbox-title") }.take(8) }
     Sheet({ phone.sent = null }) {
         Text(tr("mobile-share-where"), color = colors.strong, style = MaterialTheme.typography.titleLarge)
         val what = pieces(s.text).joinToString("") { it.text }.ifEmpty { trOf("mobile-share-pictures", "n" to s.pictures.size) }
         Text(what, Modifier.padding(top = 6.dp, bottom = 10.dp), colors.second, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-        Item(tr("mobile-inbox"), onClick = { phone.keep(s, null) }, lead = { Box(Modifier.width(26.dp), Alignment.Center) { Glyph("inbox", null, size = 18.dp, tint = colors.muted) }; Spacer(Modifier.width(10.dp)) })
-        for ((id, icon, title) in pages) Item(title.ifBlank { tr("mobile-untitled") }, onClick = { phone.keep(s, id) }, lead = { PageIcon(icon); Spacer(Modifier.width(10.dp)) })
+        Places(phone) { phone.keep(s, it) }
     }
+}
+
+/** The inbox, the page seen and those at hand. */
+@Composable
+private fun Places(phone: Phone, onPick: (String?) -> Unit) {
+    val inbox = tr("shell-misc-inbox-title")
+    val pages = remember(phone.recent, phone.favorites, phone.lastPage) {
+        (listOfNotNull(phone.tree.firstOrNull { it.id == ((phone.place as? Place.Page)?.id ?: phone.lastPage) }?.let { Triple(it.id, it.icon, it.title) }) + phone.favorites.map { Triple(it.id, it.icon, it.title) } + phone.recent.map { Triple(it.page, it.icon, it.title) }).distinctBy { it.first }.filter { it.third != inbox }.take(8)
+    }
+    Item(tr("mobile-inbox"), onClick = { onPick(null) }, lead = { Box(Modifier.width(26.dp), Alignment.Center) { Glyph("inbox", null, size = 18.dp, tint = colors.muted) }; Spacer(Modifier.width(10.dp)) })
+    for ((id, icon, title) in pages) Item(title.ifBlank { tr("mobile-untitled") }, onClick = { onPick(id) }, lead = { PageIcon(icon); Spacer(Modifier.width(10.dp)) })
 }

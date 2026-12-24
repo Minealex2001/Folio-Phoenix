@@ -69,18 +69,19 @@ import java.time.LocalTime
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** The sections, one beside the other. Calendar and Meetings come when they work here. */
-private val SECTIONS = listOf("house" to "mobile-home", "square-check" to "mobile-tasks")
+/** The sections, one beside the other. Meetings come when they work here. */
+private val SECTIONS = listOf("house" to "mobile-home", "square-check" to "mobile-tasks", "calendar" to "mobile-calendar")
 
 @Composable
 fun HomeScreen(phone: Phone) {
     val pager = rememberPagerState(phone.section) { SECTIONS.size }
-    LaunchedEffect(pager.currentPage) { phone.section = pager.currentPage }
-    LaunchedEffect(phone.section) { if (pager.currentPage != phone.section && !pager.isScrollInProgress) pager.animateScrollToPage(phone.section) }
+    // Those in between are not where it was going.
+    LaunchedEffect(pager.settledPage) { phone.section = pager.settledPage }
+    LaunchedEffect(phone.section) { if (pager.targetPage != phone.section) pager.animateScrollToPage(phone.section) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Head(phone)
         Sections(pager)
-        HorizontalPager(pager, Modifier.weight(1f)) { if (it == 0) Home(phone) else Tasks(phone) }
+        HorizontalPager(pager, Modifier.weight(1f)) { when (it) { 0 -> Home(phone); 1 -> Tasks(phone); else -> Calendar(phone) } }
     }
 }
 
@@ -164,6 +165,7 @@ private fun Home(phone: Phone) {
             if (all.isEmpty()) Text(tr("mobile-today-none"), Modifier.padding(16.dp), colors.faint, style = MaterialTheme.typography.bodyMedium)
             else all.take(8).forEachIndexed { i, t -> if (i > 0) Divide(); TaskRow(phone, t) }
         }
+        phone.soon?.let { Heading(tr("mobile-next-event")); NextEvent(phone, it) }
         Heading(tr("mobile-recent"))
         if (phone.recent.isEmpty()) Card { Text(tr("mobile-recent-none"), Modifier.padding(16.dp), colors.faint, style = MaterialTheme.typography.bodyMedium) }
         else Row(Modifier.bleed(16.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) {

@@ -296,7 +296,7 @@ fn what_a_page_has_and_undoing() {
 
     // Caught in a line, always in the same page.
     nb.catch_task("Llamar al dentista mañana a las 10".into(), today(), None).unwrap();
-    nb.catch_note("Una idea".into()).unwrap();
+    nb.keep_text(None, "Una idea".into()).unwrap();
     let inbox = nb.inbox_page().unwrap();
     assert_eq!(texts(&nb, &inbox), ["Llamar al dentista", "Una idea"]);
     let t = nb.tasks(false, today()).unwrap().remove(0);
@@ -394,4 +394,64 @@ fn a_canvas() {
     assert_eq!(nb.page(page.clone()).unwrap().whole, Some(c.clone()));
     nb.canvas_whole(page.clone(), c.clone(), false).unwrap();
     assert_eq!(nb.page(page).unwrap().whole, None);
+}
+
+/// Events are made, changed and deleted, one time of a series or all of it.
+#[test]
+fn a_calendar() {
+    use folio_mobile::{EventDraft, Moment, Reach, repeat_choices};
+    let a = Phone::new("Pixel");
+    let nb = a.folio.create_notebook("Casa".into()).unwrap();
+    let mine = nb.calendars().unwrap();
+    assert!(mine.len() == 2 && mine.iter().all(|c| c.own && c.shown));
+    let draft = |title: &str, day: &str, from: u32, to: u32| EventDraft {
+        calendar: mine[0].id.clone(), title: title.into(), place: String::new(), notes: String::new(), day: day.into(), minute: from, last_day: day.into(), end_minute: to, all_day: false, rule: None, alarms: vec![],
+    };
+    let seen = |a: &str, b: &str| nb.events(a.into(), b.into()).unwrap().into_iter().map(|e| (e.title, e.day, e.minute)).collect::<Vec<_>>();
+    let at = |title: &str, day: &str| nb.events(day.into(), "2027-03-01".into()).unwrap().into_iter().find(|e| e.title == title && e.day == day).map(|e| Moment { id: e.id, day: e.day, minute: e.minute }).unwrap();
+
+    // A Thursday. Once, with where to join it.
+    nb.add_event(EventDraft { notes: "https://zoom.us/j/123".into(), alarms: vec![30, 10, 10], ..draft("Dentista", "2027-01-07", 600, 660) }).unwrap();
+    let e = nb.events("2027-01-07".into(), "2027-01-08".into()).unwrap().remove(0);
+    assert_eq!((e.join.as_deref(), e.join_url.as_deref(), e.alarms.clone(), e.repeats.clone(), e.end_minute), (Some("Zoom"), Some("https://zoom.us/j/123"), vec![10, 30], None, 660));
+    // Until midnight, and whole days.
+    nb.change_event(at("Dentista", "2027-01-07"), EventDraft { end_minute: 1440, ..draft("Cena", "2027-01-08", 1260, 0) }, Reach::All).unwrap();
+    let e = nb.events("2027-01-01".into(), "2027-02-01".into()).unwrap().remove(0);
+    assert_eq!((e.title.as_str(), e.day.as_str(), e.last_day.as_str(), e.end_minute), ("Cena", "2027-01-08", "2027-01-08", 1440));
+    nb.change_event(at("Cena", "2027-01-08"), EventDraft { all_day: true, last_day: "2027-01-10".into(), ..draft("Viaje", "2027-01-08", 0, 0) }, Reach::All).unwrap();
+    let e = nb.events("2027-01-10".into(), "2027-01-11".into()).unwrap().remove(0);
+    assert_eq!((e.title.as_str(), e.all_day, e.day.as_str(), e.last_day.as_str()), ("Viaje", true, "2027-01-08", "2027-01-10"));
+    nb.delete_event(at("Viaje", "2027-01-08"), Reach::All).unwrap();
+    assert!(nb.add_event(EventDraft { last_day: "2027-01-06".into(), ..draft("Al revés", "2027-01-07", 0, 0) }).is_err());
+
+    // Every week: one is moved, one is deleted, and from another on it is at a different time.
+    let weekly = repeat_choices("2027-01-07".into(), None).into_iter().find(|c| c.rule.as_deref() == Some("FREQ=WEEKLY")).unwrap();
+    assert!(weekly.name.contains("jueves"), "{}", weekly.name);
+    let class = |day: &str, from: u32| EventDraft { rule: weekly.rule.clone(), ..draft("Clase", day, from, from + 60) };
+    nb.add_event(class("2027-01-07", 540)).unwrap();
+    nb.change_event(at("Clase", "2027-01-14"), class("2027-01-15", 600), Reach::One).unwrap();
+    nb.delete_event(at("Clase", "2027-01-21"), Reach::One).unwrap();
+    nb.change_event(at("Clase", "2027-02-04"), class("2027-02-04", 1020), Reach::Following).unwrap();
+    let c = |d: &str, m: u32| ("Clase".to_string(), d.to_string(), m);
+    assert_eq!(seen("2027-01-01", "2027-02-15"), [c("2027-01-07", 540), c("2027-01-15", 600), c("2027-01-28", 540), c("2027-02-04", 1020), c("2027-02-11", 1020)]);
+    nb.delete_event(at("Clase", "2027-02-11"), Reach::Following).unwrap();
+    assert_eq!(seen("2027-02-01", "2027-03-01"), [c("2027-02-04", 1020)]);
+
+    // A rule of its own is kept, and offered as it is.
+    let own = repeat_choices("2027-01-07".into(), Some("FREQ=WEEKLY;INTERVAL=2".into()));
+    assert_eq!(own.last().unwrap().rule.as_deref(), Some("FREQ=WEEKLY;INTERVAL=2"));
+
+    // What is told: from a hidden calendar, nothing.
+    let soon = |nb: &Notebook| nb.reminders("2027-01-06".into()).unwrap().into_iter().filter(|r| r.page.is_empty()).map(|r| (r.text, r.day, r.minute, r.on)).collect::<Vec<_>>();
+    nb.add_event(EventDraft { alarms: vec![1440, 10], ..draft("Vuelo", "2027-01-09", 420, 500) }).unwrap();
+    assert_eq!(soon(&nb), [("Vuelo".to_string(), "2027-01-08".to_string(), 420, Some("2027-01-09".to_string())), ("Vuelo".into(), "2027-01-09".into(), 410, Some("2027-01-09".into()))]
+        .into_iter().rev().collect::<Vec<_>>());
+    nb.show_calendar(mine[0].id.clone(), false).unwrap();
+    assert!(soon(&nb).is_empty() && seen("2027-01-01", "2027-03-01").is_empty());
+
+    // Calendars.
+    nb.put_calendar(None, "Colegio".into(), "violet".into()).unwrap();
+    nb.delete_calendar(mine[0].id.clone()).unwrap();
+    let now = nb.calendars().unwrap();
+    assert_eq!(now.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Trabajo", "Colegio"]);
 }

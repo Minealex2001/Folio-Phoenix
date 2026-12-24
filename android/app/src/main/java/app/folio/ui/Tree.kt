@@ -81,7 +81,6 @@ fun Tree(phone: Phone) {
         HorizontalDivider(color = colors.line)
         Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn("house", tr("mobile-home")) { phone.home() }
-            IconBtn("inbox", tr("mobile-inbox")) { phone.inbox() }
             IconBtn("trash-2", tr("mobile-trash")) { phone.go(Place.Trash) }
             Spacer(Modifier.weight(1f))
             IconBtn("settings", tr("mobile-settings")) { phone.go(Place.Settings) }
