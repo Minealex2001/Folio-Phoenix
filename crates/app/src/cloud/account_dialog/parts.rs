@@ -39,9 +39,6 @@ pub fn device_label() -> String {
     named.unwrap_or_else(|| crate::wording::system_name().to_string())
 }
 
-/// The web has none yet: a passkey belongs to the address it is made at.
-pub const PASSKEYS: bool = cfg!(not(target_arch = "wasm32"));
-
 /// The window for the system's passkey dialog (Windows needs it; 0 elsewhere).
 pub fn passkey_window(window: &Window) -> isize {
     if cfg!(windows) { crate::shell::hwnd_of(window) } else { 0 }

@@ -8,13 +8,16 @@
 //!     (<https://developer.apple.com/documentation/authenticationservices/supporting-passkeys>), and Folio is
 //!     not signed yet.
 //!   - Linux: none; there is no system service for it.
-//! - **The server's page in the browser** ([`page`]), everywhere.
+//!   - Folio in the browser: the browser's (`web.rs`).
+//! - **The server's page in the browser** ([`page`]), on every computer.
 //!
 //! The PRF output never leaves this process in clear: it is taken out of the credential before that goes
 //! to the server.
 
 #[cfg_attr(target_arch = "wasm32", path = "page_web.rs")]
 pub mod page;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod web;
 #[cfg(windows)]
 mod windows;
 
@@ -82,8 +85,22 @@ pub trait PasskeyProvider: Send + Sync {
 pub fn native() -> Option<Arc<dyn PasskeyProvider>> {
     #[cfg(windows)]
     return windows::WebAuthn::load().map(|w| Arc::new(w) as Arc<dyn PasskeyProvider>);
-    #[cfg(not(windows))]
+    #[cfg(target_arch = "wasm32")]
+    return Some(Arc::new(web::Browser));
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     None
+}
+
+/// Whether passkeys of the server at `base` can be used from here. On a computer, always; a page can only use those of its
+/// own domain.
+pub fn usable(base: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return web::usable(base);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = base;
+        true
+    }
 }
 
 // ------------------------------------------------------------------ options and credentials

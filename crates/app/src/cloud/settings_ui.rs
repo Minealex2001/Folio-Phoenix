@@ -672,10 +672,11 @@ impl CloudSettings {
                     keys = keys.row(self.thing_row(format!("pk{i}"), IconName::KeyRound, p.label.clone(), sub, false, what, tr!("cloud-set-remove-passkey-sub"), t, cx));
                 }
                 let mut add = SettingsRow::new(if l.is_empty() { tr!("cloud-set-no-passkeys") } else { tr!("cloud-set-another-passkey") });
-                if super::account_dialog::parts::PASSKEYS {
+                let usable = folio_sync::passkey::usable(self.cloud.read(cx).server().base());
+                if usable {
                     add = add.control(Button::new("cset-pk-add", tr!("cloud-set-add-passkey")).outline().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.cloud_add_passkey(cx)))));
                 }
-                if l.is_empty() || super::account_dialog::parts::PASSKEYS {
+                if l.is_empty() || usable {
                     keys = keys.row(add);
                 }
             }

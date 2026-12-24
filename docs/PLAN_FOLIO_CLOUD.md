@@ -1320,7 +1320,11 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   del sistema no salen de su equipo (`docs/CALENDARIO_SISTEMA.md`).
 - **Entrar en la web sin crear una libreta (2026-12-23):** «Ya tengo cuenta» en la bienvenida; con la sesión abierta, la libreta
   que se crea sube al terminar.
-- C5d, pendiente: passkeys en la web; Firefox, Safari y móvil.
+- **Passkeys en la web, hecho (2026-12-24):** crearla al abrir la cuenta o en Ajustes y entrar solo con ella, con el diálogo del
+  navegador. Un navegador solo las usa en una página de su mismo dominio: `app.folio.com.es` con el servidor de Folio y la web que
+  lleva cada Folio Cloud con el suyo; en los demás casos no se ofrecen y se entra con el correo. Probado en Chromium con un
+  autenticador virtual, no con uno real.
+- C5d, pendiente: Firefox, Safari y móvil.
 - **Cloudflare solo (2026-12-23):** al escribir el nombre del servidor, el panel mira si está en Cloudflare y lo prepara con un token, con
   túnel o directo a casa (`cloud-server/src/home/{cloudflare,tunnel}.rs`, `docs/FOLIO_CLOUD_PROPIO.md`). Probado contra un Cloudflare de
   imitación, no con una cuenta de verdad.

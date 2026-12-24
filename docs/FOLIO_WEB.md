@@ -32,6 +32,7 @@ Sin los secretos no se sube nada; la página queda como artefacto de la ejecuci�
   precios estimados: los proveedores no dejan que un navegador lea sus páginas de precios.
 - **Solo en el escritorio**, con un diálogo que lleva a la página de descargas (`desktop_only.rs`): grabar reuniones y conectar calendarios.
   Los calendarios conectados en el escritorio sí se ven, en solo lectura y con lo que leyó la última vez.
+- **Passkeys** con el diálogo del navegador, si la página es del dominio del servidor (`folio_sync::passkey::usable`).
 - «Descargar Folio», fijo en la barra lateral. «Acerca de», sin actualizaciones: la web es siempre la última.
 - **Instalable** (`folio.webmanifest`, `worker.js`): desde el propio navegador o, donde lo permite, menú › «Instalar como aplicación…».
   Abre sin conexión con la última versión que arrancó; con red, siempre la del servidor.

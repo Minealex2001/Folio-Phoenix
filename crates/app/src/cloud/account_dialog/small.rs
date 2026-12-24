@@ -184,7 +184,7 @@ impl SmallDialog {
                 self.ask_password = true;
                 return;
             }
-            Some(AccountError::PasskeyFailed) if !self.page => self.page_failed = true,
+            Some(AccountError::PasskeyFailed) if passkey::HAS_PAGE && !self.page => self.page_failed = true,
             _ => {}
         }
         self.error = Some(shown(e));

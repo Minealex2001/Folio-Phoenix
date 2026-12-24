@@ -74,7 +74,9 @@ impl Passkeys {
             bail!("--public-url: passkeys need https:// (or http://localhost)");
         }
         let rp_id = rp_id.unwrap_or(&host);
-        let wa = WebauthnBuilder::new(rp_id, &url).and_then(|b| b.rp_name("Folio").build()).with_context(|| format!("--rp-id {rp_id} does not fit --public-url (it must be its host or a parent domain)"))?;
+        // Folio's website uses the passkeys of Folio's server: a browser lets it when both are of the same domain.
+        let ours: Vec<Url> = crate::site::WEBSITES.iter().filter_map(|w| Url::parse(w).ok()).filter(|w| w.domain().is_some_and(|d| d.ends_with(&format!(".{rp_id}")))).collect();
+        let wa = WebauthnBuilder::new(rp_id, &url).and_then(|b| ours.iter().fold(b.rp_name("Folio"), |b, w| b.append_allowed_origin(w)).build()).with_context(|| format!("--rp-id {rp_id} does not fit --public-url (it must be its host or a parent domain)"))?;
         let origin = url.origin().ascii_serialization();
         folio_log::info("auth: passkeys on", &[("rp_id", folio_log::text(rp_id)), ("origin", folio_log::text(&origin))]);
         Ok(Passkeys { wa, origin, waiting: Mutex::default() })
@@ -357,6 +359,14 @@ mod tests {
         for (url, rp) in [("http://api.example.org", None), ("http://127.0.0.1:23650", None), ("https://api.example.org", Some("other.org")), ("https://api.example.org/x", None), ("nothing", None)] {
             assert!(Passkeys::new(url, rp).is_err(), "{url}");
         }
+    }
+
+    #[test]
+    fn only_folios_server_takes_folios_website() {
+        let takes = |url: &str, rp| Passkeys::new(url, rp).unwrap().wa.get_allowed_origins().iter().map(|o| o.origin().ascii_serialization()).collect::<Vec<_>>();
+        assert_eq!(takes("https://api.folio.com.es", Some("folio.com.es")), ["https://api.folio.com.es", "https://app.folio.com.es"]);
+        assert_eq!(takes("https://cloud-dev.folio.com.es", None), ["https://cloud-dev.folio.com.es"]);
+        assert_eq!(takes("https://folio.example.org", None), ["https://folio.example.org"]);
     }
 
     #[test]

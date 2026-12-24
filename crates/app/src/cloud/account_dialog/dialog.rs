@@ -18,7 +18,7 @@ use folio_ui::surfaces::CalloutTone;
 use folio_ui::tokens;
 use futures::StreamExt as _;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Render, SharedString, Subscription, Task, Window, div, px};
+use gpui::{AnyElement, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Render, SharedString, Subscription, Task, Window, div, px};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
@@ -32,7 +32,6 @@ use crate::recovery_ui;
 
 /// Another code can be asked for after this long.
 const RESEND: Duration = Duration::from_secs(30);
-const STEPS: i64 = if parts::PASSKEYS { 5 } else { 4 };
 
 pub enum AccountEvent {
     /// Sync the open notebook.
@@ -518,7 +517,7 @@ impl AccountDialog {
                 this.fresh = None;
                 this.cloud.update(cx, |c, cx| c.signed_in(a, cx));
                 this.page = false;
-                this.go(if parts::PASSKEYS { Step::Passkey } else { Step::Created }, true, cx);
+                this.go(if this.passkeys(cx) { Step::Passkey } else { Step::Created }, true, cx);
             }
             // It was made (from another computer, or the answer was lost): it opens with its password.
             Err(e) if e.downcast_ref() == Some(&AccountError::AccountExists) => {
@@ -534,6 +533,11 @@ impl AccountDialog {
                 this.fail(&e, cx);
             }
         });
+    }
+
+    /// Whether the server's passkeys can be used here.
+    fn passkeys(&self, cx: &App) -> bool {
+        folio_sync::passkey::usable(self.cloud.read(cx).server().base())
     }
 
     pub fn add_passkey(&mut self, page: bool, cx: &mut Context<Self>) {
@@ -556,7 +560,7 @@ impl AccountDialog {
     }
 
     fn passkey_failed(&mut self, e: &anyhow::Error, cx: &mut Context<Self>) {
-        self.page_failed = !self.page && matches!(e.downcast_ref(), Some(AccountError::PasskeyFailed));
+        self.page_failed = passkey::HAS_PAGE && !self.page && matches!(e.downcast_ref(), Some(AccountError::PasskeyFailed));
         self.fail(e, cx);
     }
 
@@ -808,11 +812,11 @@ impl AccountDialog {
 
     // ---------------------------------------------------------------- drawing
 
-    fn header(&self) -> (IconName, bool, String, Option<SharedString>) {
+    fn header(&self, cx: &App) -> (IconName, bool, String, Option<SharedString>) {
         let s = |t: String| Some(SharedString::from(t));
         match self.step {
             Step::Email if self.flow == AccountFlow::Create => (IconName::Cloud, false, tr!("cloud-acct-create-title"), s(tr!("cloud-acct-create-sub"))),
-            Step::Email => (IconName::LogIn, false, tr!("cloud-acct-signin-title"), s(if parts::PASSKEYS { tr!("cloud-acct-signin-sub") } else { tr!("cloud-acct-signin-sub-email") })),
+            Step::Email => (IconName::LogIn, false, tr!("cloud-acct-signin-title"), s(if self.passkeys(cx) { tr!("cloud-acct-signin-sub") } else { tr!("cloud-acct-signin-sub-email") })),
             Step::Code => (IconName::Mail, false, tr!("cloud-acct-code-title"), s(tr!("cloud-acct-code-sub", email = self.address.as_str()))),
             Step::Password => (IconName::Lock, false, tr!("cloud-acct-pw-title"), self.why.clone().or_else(|| s(tr!("cloud-acct-pw-sub")))),
             Step::Key => (IconName::KeyRound, false, tr!("cloud-acct-key-title"), s(tr!("cloud-acct-key-sub"))),
@@ -882,12 +886,13 @@ impl AccountDialog {
         let t = tokens(cx).clone();
         let error = self.error.as_ref().and_then(Shown::now).map(|e| parts::error(e, cx));
         let creating = self.flow == AccountFlow::Create;
+        let steps = if self.passkeys(cx) { 5 } else { 4 };
         match self.step {
             Step::Email => {
                 dlg = dlg.child(parts::label(tr!("cloud-acct-email"), cx)).child(self.email.clone()).children(error);
                 if creating {
-                    dlg = dlg.action(parts::step_note(1, STEPS, cx));
-                } else if parts::PASSKEYS {
+                    dlg = dlg.action(parts::step_note(1, steps, cx));
+                } else if self.passkeys(cx) {
                     dlg = dlg
                         .action(
                             Button::new("acct-passkey", tr!("cloud-acct-use-passkey"))
@@ -921,7 +926,7 @@ impl AccountDialog {
                     .when(self.resent, |d| d.child(parts::centred(parts::good(tr!("cloud-acct-resent"), cx))))
                     .when(self.busy, |d| d.child(parts::centred(parts::waiting(tr!("cloud-acct-checking"), cx).into_any_element())));
                 if creating {
-                    dlg = dlg.action(parts::step_note(2, STEPS, cx));
+                    dlg = dlg.action(parts::step_note(2, steps, cx));
                 }
                 dlg.action(self.cancel_button(cx)).action(self.main_button(tr!("common-continue"), cx))
             }
@@ -929,7 +934,7 @@ impl AccountDialog {
                 .children(parts::new_password(tr!("cloud-acct-pw").into(), &self.new1, &self.new2, cx))
                 .children(error)
                 .child(Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).text(tr!("cloud-acct-pw-warning")))
-                .action(parts::step_note(3, STEPS, cx))
+                .action(parts::step_note(3, steps, cx))
                 .action(self.cancel_button(cx))
                 .action(self.main_button(tr!("common-continue"), cx)),
             Step::Key => {
@@ -970,7 +975,7 @@ impl AccountDialog {
                     }))
                     .child(parts::note(tr!("cloud-acct-key-note"), cx))
                     .children(error)
-                    .action(parts::step_note(4, STEPS, cx))
+                    .action(parts::step_note(4, steps, cx))
                     .action(Button::new("acct-no-key", tr!("cloud-acct-key-skip")).ghost().on_click(cx.listener(|this, _, _, cx| this.go(Step::NoKey, true, cx))))
                     .action(self.main_button(tr!("cloud-acct-create-title"), cx))
             }
@@ -988,7 +993,7 @@ impl AccountDialog {
                         dlg = dlg.child(parts::note(tr!("cloud-acct-passkey-no-keys"), cx));
                     }
                 }
-                dlg = dlg.action(parts::step_note(5, STEPS, cx));
+                dlg = dlg.action(parts::step_note(5, steps, cx));
                 if made != Made::No {
                     return dlg.action(self.main_button(tr!("common-continue"), cx));
                 }
@@ -1127,7 +1132,7 @@ impl Render for AccountDialog {
             self.focus_request = false;
             self.take_focus(window, cx);
         }
-        let (icon, danger, title, sub) = self.header();
+        let (icon, danger, title, sub) = self.header(cx);
         let bare = title.is_empty();
         let mut dlg = Dialog::new(title).layer(true).leaving(!self.presence.is_open()).epoch(self.presence.epoch()).step(self.turn, self.forward);
         if !bare {

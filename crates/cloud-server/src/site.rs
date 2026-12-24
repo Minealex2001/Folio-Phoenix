@@ -16,7 +16,7 @@ use sha2::{Digest as _, Sha256};
 
 /// Folio's website and the one to try it. Only they: any other page the person opens must not reach a server of their home.
 /// `folio-web.pages.dev` is somebody else's: Cloudflare gave ours the ending `-6wm`.
-const WEBSITES: [&str; 2] = ["https://app.folio.com.es", "https://nightly.folio-web-6wm.pages.dev"];
+pub(crate) const WEBSITES: [&str; 2] = ["https://app.folio.com.es", "https://nightly.folio-web-6wm.pages.dev"];
 
 /// `connect-src` is open to other servers: whoever opened the page can say another one.
 const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src blob:; font-src 'self'; connect-src 'self' https: wss:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";

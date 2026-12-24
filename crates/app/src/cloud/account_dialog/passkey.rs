@@ -24,6 +24,9 @@ fn test_file() -> Option<std::path::PathBuf> {
     if cfg!(debug_assertions) { std::env::var_os("FOLIO_TEST_PASSKEY_PAGE").map(Into::into) } else { None }
 }
 
+/// The server's page, for when the system's dialog fails, gives its answer to a program of the computer.
+pub const HAS_PAGE: bool = cfg!(not(target_arch = "wasm32"));
+
 impl Way {
     /// `page`: the browser, even if the system has a dialog (it failed).
     pub fn pick(page: bool) -> Way {

@@ -553,10 +553,16 @@ pub async fn sign_in_code(base: &str, email: &str, code: &str, place: &Place, la
 }
 
 /// Run one ceremony on a blocking thread (the dialog waits for the person).
+#[cfg(not(target_arch = "wasm32"))]
 async fn ask(p: &Arc<dyn PasskeyProvider>, req: PasskeyRequest, create: bool) -> Result<PasskeyAnswer> {
     let p = p.clone();
     let r = rt::spawn_blocking(move || if create { p.create(&req) } else { p.get(&req) }).await.context("passkey task")?;
     r.map_err(|e| AccountError::from(e).into())
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn ask(_: &Arc<dyn PasskeyProvider>, req: PasskeyRequest, create: bool) -> Result<PasskeyAnswer> {
+    passkey::web::answer(req, create).await.map_err(|e| AccountError::from(e).into())
 }
 
 /// Sign in with a passkey in the system's dialog ([`passkey::native`]). `window`: the window it belongs to.

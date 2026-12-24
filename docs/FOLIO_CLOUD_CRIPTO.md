@@ -239,6 +239,11 @@ malicioso no puede pedir al sistema la passkey de otro dominio.
   have an associated domain with the `webcredentials` service type»
   (https://developer.apple.com/documentation/authenticationservices/supporting-passkeys). Folio aún no está firmada.
 - **Linux:** la página.
+- **Folio en el navegador** (`passkey/web.rs` y `web.js`): el diálogo del navegador, desde la propia página de Folio. La salida PRF
+  pasa a Folio sin salir de la página y se borra del búfer; al servidor va la credencial sin ella. Solo se ofrece si la página es
+  del dominio del servidor: la que sirve ese mismo servidor, o `app.folio.com.es` con `api.folio.com.es`. Para lo segundo el servidor
+  acepta ese origen además del suyo, y solo si su RP ID es `folio.com.es`: el servidor propio de alguien no acepta passkeys usadas en
+  la web de Folio.
 
 ### La página (`/auth/desktop`)
 
