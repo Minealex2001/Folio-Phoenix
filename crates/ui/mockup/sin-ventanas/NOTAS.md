@@ -13,3 +13,9 @@ app de ese día. Sirve para todo lo nuevo y para ir cambiando lo que ya hay (una
 | Contraseñas, permisos de Quill y borrados de la nube | Lo único que sigue en una ventana, porque hay que contestar antes de seguir |
 
 Abajo, una sola palabra: «Sincronizado» si la libreta está en la nube y «Guardado» si solo está en el equipo.
+
+## Estado
+
+- Hecho (2026-12-24): Libretas (con su papelera dentro), Compartir en el panel derecho, eliminar una libreta con «Deshacer».
+- Durante el primer uso no hay pestañas: allí «En Folio Cloud» y la papelera de libretas siguen siendo ventanas.
+- Falta: Ajustes (pendiente de que el dueño decida) y el resto de ventanas.

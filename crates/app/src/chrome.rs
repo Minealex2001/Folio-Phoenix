@@ -534,6 +534,22 @@ impl FolioApp {
                     .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
             );
         }
+        // «Libretas» stays until it is closed: one goes to a page and comes back.
+        if self.screens.notebooks.is_some() {
+            strip = strip.tab(
+                Tab::new("tab-notebooks", folio_i18n::tr_static!("shell-notebooks-title"))
+                    .icon(IconName::BookOpen)
+                    .active(self.screens.main == MainView::Notebooks)
+                    .max_width(t.sidebar_width)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_notebooks(cx)))
+                    .on_aux_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            this.close_notebooks_tab(cx);
+                        }
+                    }))
+                    .on_close(cx.listener(|this, _, _, cx| this.close_notebooks_tab(cx))),
+            );
+        }
         let bars: Vec<AnyElement> = [self.cloud_share_bar(cx), self.meet_bar(cx)].into_iter().flatten().collect();
         if !bars.is_empty() {
             strip = strip.trailing(div().flex().items_center().gap(t.space_3).children(bars));
@@ -724,9 +740,9 @@ impl FolioApp {
         matches!(self.screens.main, MainView::Page | MainView::Preview)
     }
 
-    /// The side column can be seen: always over a page; on the other screens only Quill uses it.
+    /// The side column can be seen: always over a page; on the other screens only Quill and «Compartir» use it.
     pub(crate) fn side_panel_shown(&self) -> bool {
-        self.page_chrome() || (self.panel_tab == crate::quill::TAB_QUILL && self.screens.main != MainView::Quill)
+        self.page_chrome() || self.panel_tab == crate::cloud::share::TAB_SHARE || (self.panel_tab == crate::quill::TAB_QUILL && self.screens.main != MainView::Quill)
     }
 
     // -- status bar ---------------------------------------------------------------------------------
@@ -796,11 +812,12 @@ impl FolioApp {
         if !self.page_chrome() || t.phone.is_some() {
             return panel; // Quill beside another screen: just the column
         }
+        let share = self.can_share(cx).then(|| RailItem::new(IconName::Users, folio_i18n::tr_static!("shell-chrome-share")));
         let rail = PanelRail::new([
             RailItem::new(IconName::List, folio_i18n::tr_static!("shell-chrome-outline")),
             RailItem::new(IconName::History, folio_i18n::tr_static!("shell-chrome-history")),
             RailItem::new(IconName::Link, folio_i18n::tr_static!("shell-chrome-links")).dot(link_count > 0),
-        ])
+        ].into_iter().chain(share))
         .active((open && !quill).then_some(self.panel_tab))
         .on_select(move |ix, _, cx| me.update(cx, |this, cx| this.rail_select(ix, cx)));
         div().h_full().flex_none().flex().child(panel).child(rail).into_any_element()
@@ -810,6 +827,11 @@ impl FolioApp {
     pub(crate) fn rail_select(&mut self, tab: usize, cx: &mut Context<Self>) {
         if self.panel.is_open() && self.panel_tab == tab {
             self.set_panel(false, cx);
+            return;
+        }
+        if tab == crate::cloud::share::TAB_SHARE {
+            // (one that is not in the cloud goes there first)
+            self.cloud_share_open(cx);
             return;
         }
         if !self.panel.is_open() {
@@ -831,6 +853,7 @@ impl FolioApp {
         let title = match self.panel_tab {
             crate::side_screens::TAB_HISTORY => folio_i18n::tr_static!("shell-chrome-history"),
             crate::links_view::TAB_LINKS => folio_i18n::tr_static!("shell-chrome-links"),
+            crate::cloud::share::TAB_SHARE => folio_i18n::tr_static!("shell-chrome-share"),
             _ => folio_i18n::tr_static!("shell-chrome-outline"),
         };
         let mut header = PanelHeader::new(title).on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
@@ -853,6 +876,8 @@ impl FolioApp {
         } else if self.panel.mounted() && self.panel_tab == crate::links_view::TAB_LINKS {
             let body = div().w_full().child(self.links.clone());
             panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-links", self.panel_tab_epoch), t));
+        } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::share::TAB_SHARE, self.share_panel()) {
+            panel = panel.child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-share", self.panel_tab_epoch), t));
         } else if self.panel.mounted() {
             let page = self.page.read(cx);
             let outline = page.outline();
@@ -925,58 +950,17 @@ impl FolioApp {
                         this.show_onboarding(false, cx);
                     },
                 )));
-                if self.db.is_some() && !self.in_memory && self.cloud.read(cx).account().is_some() {
-                    menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("cloud-share-menu")).icon(IconName::Users).on_click(cx.listener(|this, _, _, cx| {
+                // Only to choose: what is done with them is in their tab.
+                if self.db.is_some() {
+                    menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("shell-notebooks-manage")).icon(IconName::BookOpen).on_click(cx.listener(|this, _, _, cx| {
                         this.close_menu(cx);
-                        this.cloud_share_open(cx);
+                        this.show_notebooks(cx);
                     })));
-                }
-                if self.cloud.read(cx).account().is_some() {
-                    menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("cloud-set-list-menu")).icon(IconName::Cloud).on_click(cx.listener(|this, _, _, cx| {
-                        this.close_menu(cx);
-                        this.open_cloud_notebooks(cx);
-                    })));
-                }
-                menu = menu
-                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-restore-from-a-file")).icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
-                        this.close_menu(cx);
-                        this.pick_backup_file(cx);
-                    })))
-                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-notebook-trash")).icon(IconName::Trash2).on_click(cx.listener(|this, _, _, cx| {
-                        this.close_menu(cx);
-                        this.open_notebook_trash(cx);
-                    })));
-                if self.db.is_some() && !self.in_memory {
-                    menu = menu
-                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-import-pages")).icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.open_import(cx);
-                        })))
-                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-import-a-notebook")).icon(IconName::BookOpen).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.open_import_new(cx);
-                        })))
-                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-export-notebook")).icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.open_export(None, cx);
-                        })));
-                    if self.impex_summary_available(cx) {
-                        menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-view-the-last-summary")).icon(IconName::ListChecks).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.reopen_impex(cx);
-                        })));
-                    }
-                }
-                if self.notebook_id.is_some() && !self.in_memory {
-                    menu = menu.entry(MenuSeparator).entry(
-                        MenuItem::new(folio_i18n::tr_static!("shell-chrome-delete-this-notebook")).icon(IconName::Trash2).danger(true).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.ask_delete_notebook(cx);
-                        })),
-                    );
                 }
                 menu
             }
+            MenuKind::NotebookRow { local, cloud } => self.notebook_row_menu(local, cloud, cx),
+            MenuKind::NotebookImport => self.notebook_import_menu(cx),
             MenuKind::Tree(page_id) => {
                 let folder = self.rows.iter().find(|r| r.id == page_id).is_some_and(|r| r.folder);
                 let id = move || page_id.clone();
@@ -1482,7 +1466,9 @@ impl Render for FolioApp {
             .on_action(cx.listener(|this, _: &crate::capture::QuickTask, window, cx| this.quick_task_action(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
-                if let Some(i) = this.tabs.active_index() {
+                if this.screens.main == MainView::Notebooks {
+                    this.close_notebooks_tab(cx);
+                } else if let Some(i) = this.tabs.active_index() {
                     this.close_tab(i, cx);
                 }
             }))

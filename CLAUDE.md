@@ -135,7 +135,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   ensanchan por el borde (`side_resize.rs`): su ancho es `t.sidebar` / `t.side_panel`; `sidebar_width` es solo una medida.
   Menú y panel derecho con nombres, opcionales; de serie solo en la web. Un título que se corta lleva el entero en un `Tooltip`.
 - **Menos ventanas emergentes** (dueño, 2026-12-24: «como que bloquea el uso de la aplicación»): lo nuevo va en una pestaña, en el panel derecho o en su propia
-  fila; maqueta aprobada: `crates/ui/mockup/sin-ventanas/`. Sin páginas abiertas se ve Inicio, nunca una página vacía (`show_main`).
+  fila; maqueta aprobada: `crates/ui/mockup/sin-ventanas/`. Hecho: «Libretas» es una pestaña (`cloud/notebooks_page.rs`; el menú solo elige) y «Compartir» va en el panel derecho (`TAB_SHARE`). Lo que se deshace, con aviso y «Deshacer»; lo que no, en su fila. Sin páginas abiertas se ve Inicio, nunca una página vacía (`show_main`).
 - **Estado abajo, una sola palabra** (dueño, 2026-12-24): «Sincronizado» si la libreta está en la nube, «Guardado» si solo está en el equipo; nunca las dos.
 - La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
@@ -249,6 +249,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
   desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Equipos (Teams): maqueta aprobada
   (`crates/ui/mockup/equipos/`), diseño en `docs/FOLIO_CLOUD_EQUIPOS.md`. El menú de libretas es solo para elegir (dueño, 2026-12-24: «se está llenando mucho»).
+  Equipos hechos (2026-12-24): `team.rs` en `cloud-proto` y `sync`, `cloud-server/src/teams.rs`, y Ajustes › Folio Cloud › «Equipo» (`cloud/team_ui.rs`). El dueño
+  de la libreta es el equipo: quien administra es `Editor` en el almacén, y si decide lo dice `Sharing::owned`. Un plan de equipo (`Plan::team`) se da en el panel.
   En Android (2026-12-24): `crates/mobile/src/share.rs`, `ui/People.kt`; solo caras, sin cursores ajenos.
   **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
   `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.

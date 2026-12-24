@@ -24,7 +24,8 @@ pub fn valid_len(sealed: usize) -> bool {
     TIERS.iter().any(|t| sealed == t + WRAP_OVERHEAD)
 }
 
-pub fn seal(ak: &AccountKey, account: Uuid, notebook: Uuid, name: &str) -> Vec<u8> {
+/// `length (u16 BE) || name || zeros`, in one of the sizes there are.
+pub(crate) fn pack(name: &str) -> Vec<u8> {
     let mut end = name.len().min(MAX_NAME);
     while !name.is_char_boundary(end) {
         end -= 1;
@@ -35,7 +36,16 @@ pub fn seal(ak: &AccountKey, account: Uuid, notebook: Uuid, name: &str) -> Vec<u
     plain.extend_from_slice(&(name.len() as u16).to_be_bytes());
     plain.extend_from_slice(name);
     plain.resize(tier, 0);
-    crypto::wrap(&ak.names_key(account), &ad(account, notebook), &plain)
+    plain
+}
+
+pub(crate) fn unpack(plain: &[u8]) -> Result<String, KeyError> {
+    let n = u16::from_be_bytes(plain.get(..2).ok_or(KeyError::Malformed)?.try_into().expect("two bytes")) as usize;
+    String::from_utf8(plain.get(2..2 + n).ok_or(KeyError::Malformed)?.to_vec()).map_err(|_| KeyError::Malformed)
+}
+
+pub fn seal(ak: &AccountKey, account: Uuid, notebook: Uuid, name: &str) -> Vec<u8> {
+    crypto::wrap(&ak.names_key(account), &ad(account, notebook), &pack(name))
 }
 
 pub fn open(ak: &AccountKey, account: Uuid, notebook: Uuid, sealed: &[u8]) -> Result<String, KeyError> {
@@ -43,9 +53,7 @@ pub fn open(ak: &AccountKey, account: Uuid, notebook: Uuid, sealed: &[u8]) -> Re
         return Err(KeyError::Malformed);
     }
     let plain = crypto::unwrap(&ak.names_key(account), &ad(account, notebook), sealed, sealed.len() - WRAP_OVERHEAD)?;
-    let n = u16::from_be_bytes([plain[0], plain[1]]) as usize;
-    let name = plain.get(2..2 + n).ok_or(KeyError::Malformed)?;
-    String::from_utf8(name.to_vec()).map_err(|_| KeyError::Malformed)
+    unpack(&plain)
 }
 
 #[cfg(test)]

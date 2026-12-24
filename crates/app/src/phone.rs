@@ -402,6 +402,7 @@ impl FolioApp {
             MainView::Trash => folio_i18n::tr_static!("shell-phone-trash").into(),
             MainView::Graph => folio_i18n::tr_static!("shell-search-graph-view").into(),
             MainView::Quill => "Quill".into(),
+            MainView::Notebooks => folio_i18n::tr_static!("shell-notebooks-title").into(),
             _ => self.current_page_id().and_then(|id| self.rows.iter().find(|r| r.id == id)).map(|r| r.display_title()).unwrap_or_default(),
         };
         let page = self.page_chrome();
@@ -598,9 +599,14 @@ impl FolioApp {
             ("pp-history", IconName::History, folio_i18n::tr_static!("shell-chrome-history")),
             ("pp-links", IconName::Link, folio_i18n::tr_static!("shell-chrome-links")),
         ];
-        for (i, (id, icon, name)) in names.into_iter().enumerate() {
+        let share = self.can_share(cx).then(|| ("pp-share", IconName::Users, folio_i18n::tr_static!("shell-chrome-share")));
+        for (i, (id, icon, name)) in names.into_iter().chain(share).enumerate() {
             let on = self.panel_tab == i;
-            row = row.child(tool(id, icon, name, on, t).w(px(48.)).h(px(40.)).when(on, |d| d.bg(t.accent_soft)).on_click(cx.listener(move |this, _, _, cx| this.set_panel_tab(i, cx))));
+            row = row.child(tool(id, icon, name, on, t).w(px(48.)).h(px(40.)).when(on, |d| d.bg(t.accent_soft)).on_click(cx.listener(move |this, _, _, cx| {
+                if this.panel_tab != i {
+                    this.rail_select(i, cx);
+                }
+            })));
         }
         row.into_any_element()
     }

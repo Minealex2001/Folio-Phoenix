@@ -2,7 +2,7 @@
 cloud-share-err-gone = This invitation is no longer valid
 cloud-share-err-bad = That link is not an invitation of this server
 cloud-share-err-cannot = That address cannot have an account on this server
-cloud-share-err-member = Already in the notebook
+cloud-share-err-member = They are already in
 cloud-share-menu = Share…
 cloud-share-title = Share “{ $name }”
 cloud-share-sub = The whole notebook, with all its history.

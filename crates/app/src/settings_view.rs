@@ -357,6 +357,11 @@ impl SettingsView {
         }
     }
 
+    /// Folio Cloud › «Equipo».
+    pub(crate) fn open_team(&mut self, cx: &mut Context<Self>) {
+        self.select_sub(SubPage::Cloud(crate::cloud::settings_ui::CloudPage::Team), cx);
+    }
+
     fn select_sub(&mut self, page: SubPage, cx: &mut Context<Self>) {
         match page {
             SubPage::Quill(p) => self.select_quill_page(p, cx),

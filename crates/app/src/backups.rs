@@ -351,14 +351,20 @@ pub struct BackupState {
     pub trash_presence: Presence,
     pub purge_target: Option<TrashedNotebook>,
     pub purge_presence: Presence,
-    /// «Eliminar libreta»: (id, name) waiting for the confirmation.
-    pub delete_target: Option<(String, String)>,
-    pub delete_presence: Presence,
     /// The notebook could not be opened: the main area offers a way out.
     pub open_error: Option<String>,
     /// The first open finished (opened, needs a password, none exists, or failed): a backup file given
     /// at start may be shown from now on (never over the unlock screen).
     pub settled: bool,
+}
+
+impl BackupState {
+    /// The notebook closes: a backup under way stops.
+    pub(crate) fn stop_job(&self) {
+        if let Some(j) = &self.job {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Default for BackupState {
@@ -377,8 +383,6 @@ impl Default for BackupState {
             trash_presence: Presence::new(false),
             purge_target: None,
             purge_presence: Presence::new(false),
-            delete_target: None,
-            delete_presence: Presence::new(false),
             open_error: None,
             settled: false,
         }
@@ -755,7 +759,11 @@ impl FolioApp {
             BackupAction::Restore(p) => self.start_restore(p, cx),
             BackupAction::RestoreFromFile => self.pick_backup_file(cx),
             BackupAction::OpenTrash => self.open_notebook_trash(cx),
-            BackupAction::DeleteNotebook => self.ask_delete_notebook(cx),
+            BackupAction::DeleteNotebook => {
+                if let Some(id) = self.notebook_id.clone() {
+                    self.trash_notebook(&id, cx);
+                }
+            }
             BackupAction::Shown => {
                 self.cloud.update(cx, |c, cx| c.refresh_info(cx));
                 self.load_cloud_copies(cx);
@@ -974,53 +982,6 @@ impl FolioApp {
             Err(e) => self.toast_error(folio_i18n::tr!("data-backup-nb-purge-failed", name = t.name.as_str(), error = e.to_string().as_str()), cx),
         }
         self.bk.trash = notebooks::list_trash(&data);
-        cx.notify();
-    }
-
-    /// «Eliminar libreta» (the open one).
-    pub(crate) fn ask_delete_notebook(&mut self, cx: &mut Context<Self>) {
-        let (Some(id), false) = (self.notebook_id.clone(), self.in_memory) else { return };
-        if self.meet.busy() {
-            self.toast_info(folio_i18n::tr!("data-backup-meeting-running"), cx);
-            return;
-        }
-        self.bk.delete_target = Some((id, self.notebook_name.to_string()));
-        let hold = tokens(cx).motion_base;
-        self.bk.delete_presence.set(true, hold, cx);
-    }
-
-    pub(crate) fn cancel_delete_notebook(&mut self, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.bk.delete_presence.set(false, hold, cx);
-    }
-
-    /// Move the open notebook to the trash and open the next one (or show the create screen).
-    pub(crate) fn do_delete_notebook(&mut self, cx: &mut Context<Self>) {
-        self.cancel_delete_notebook(cx);
-        let Some((id, name)) = self.bk.delete_target.clone() else { return };
-        let (Some(data), Some(db)) = (self.data_dir_for_menu(), self.db.clone()) else { return };
-        if self.notebook_id.as_deref() != Some(id.as_str()) || self.meet.busy() {
-            return;
-        }
-        if let Some(j) = &self.bk.job {
-            j.cancel.store(true, Ordering::Relaxed);
-        }
-        self.sec.settings = None;
-        self.close_notebook(cx);
-        crate::keys::forget(&db);
-        // Desbloqueo rápido is revoked: the system's entries go now; the header's slots are useless without
-        // them and are tidied away if the notebook comes back from the trash and is unlocked.
-        let quick = crate::quick_unlock::entries_of(&db);
-        if !quick.is_empty() {
-            cx.background_spawn(async move { crate::quick_unlock::delete_entries(quick) }).detach();
-        }
-        match notebooks::move_to_trash(&data, &id, notebooks::now_ms()) {
-            Ok(()) => self.toast_info(folio_i18n::tr!("data-backup-nb-trashed", name = name.as_str(), days = notebooks::TRASH_DAYS as i64), cx),
-            Err(e) => self.toast_error(folio_i18n::tr!("data-backup-nb-trash-failed", name = name.as_str(), error = e.to_string().as_str()), cx),
-        }
-        self.notebook_name = "".into();
-        let startup = crate::opener::Startup { source: crate::opener::Source::MostRecent, open_largest: false, data_dir: self.data_dir.clone() };
-        self.start_notebook(startup, cx);
         cx.notify();
     }
 }

@@ -52,6 +52,7 @@ use crate::passkey::page::{self, Browser};
 use crate::passkey::{self, PasskeyAnswer, PasskeyProvider, PasskeyRequest};
 use crate::removals::Shared;
 use crate::rt;
+use crate::team::TeamRole;
 use crate::secrets;
 use crate::transport::{Rejected, Transport, WsTransport, http_status, rejected_locked};
 
@@ -126,6 +127,13 @@ pub enum AccountError {
     AddressTaken,
     /// The account owns notebooks others use: they need another owner before it is deleted.
     SharesNotebooks,
+    /// Nobody else administrates the team: somebody has to before this account leaves it, stops or is deleted.
+    LastAdmin,
+    /// The account's plan pays for no team.
+    NoTeamPlan,
+    /// The account's plan pays for a team already.
+    HasTeam,
+    TeamHasNotebooks,
     /// The account's owner is deleting it: [`SignedIn::keep`], or it goes then.
     Deleting { at_ms: i64 },
     /// Too many wrong codes: start again.
@@ -164,6 +172,10 @@ impl std::fmt::Display for AccountError {
             AccountError::AlreadyMember => "already in the notebook",
             AccountError::AddressTaken => "that address has an account already",
             AccountError::SharesNotebooks => "the account owns notebooks others use",
+            AccountError::LastAdmin => "nobody else administrates the team",
+            AccountError::NoTeamPlan => "the account's plan has no teams",
+            AccountError::HasTeam => "the account's plan pays for a team already",
+            AccountError::TeamHasNotebooks => "the team still has notebooks",
             AccountError::Deleting { .. } => "the account is being deleted",
             AccountError::PasskeyCancelled => "no passkey was used",
             AccountError::PasskeyAlreadyThere => "this device already has a passkey of the account",
@@ -886,10 +898,15 @@ impl Account {
     /// Delete the account; when it goes for good. Every device is signed out, this one too ([`forget`] it
     /// next). It needs the password proven ([`Account::confirm_password`]).
     pub async fn delete(&self) -> Result<i64> {
-        let d: Deleting = self.t.cbor::<(), _>("POST", "/account/delete", None, true).await.map_err(|e| match http_status(&e) {
-            Some(409) => AccountError::SharesNotebooks.into(),
-            _ => needs_password(e),
-        })?;
+        let d: Deleting = match self.t.cbor::<(), _>("POST", "/account/delete", None, true).await {
+            Ok(d) => d,
+            Err(e) if http_status(&e) == Some(409) => {
+                let admins = |t: &crate::Team| t.people.iter().filter(|p| p.role == TeamRole::Admin).count();
+                let last = self.teams().await?.iter().any(|t| t.role == TeamRole::Admin && t.people.len() > 1 && admins(t) == 1);
+                return Err(if last { AccountError::LastAdmin } else { AccountError::SharesNotebooks }.into());
+            }
+            Err(e) => return Err(needs_password(e)),
+        };
         folio_log::info("sync: the account will be deleted", &[("account", folio_log::text(self.account.to_string()))]);
         Ok(d.at_ms)
     }
@@ -1083,9 +1100,13 @@ impl Account {
         let access = self.access(notebook, unlock).await?;
         let kind = access.kind;
         // Who invited this account is the owner it expects; otherwise, whoever the server says the first time.
+        // One of a team this account is in, that team.
         let name = secrets::invited_by(self.account, notebook);
         let pin = self.place.get(&name)?;
-        let expected = pin.as_ref().map(|p| p.to_vec());
+        let expected = match &pin {
+            Some(p) => Some(p.to_vec()),
+            None => self.team_pin_of(notebook).await?.map(|p| serde_json::to_vec(&p)).transpose()?,
+        };
         let make = move || {
             let mut s = make()?;
             if let Some(p) = expected {
@@ -1148,6 +1169,11 @@ impl Account {
     /// The notebook's roster, verified against the owner this device pinned for it (`store`: the
     /// local copy, where the pin is kept; `None`: what the engine saw of it since Folio opened, or trust on first sight).
     pub(crate) async fn checked_roster(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64)> {
+        self.roster_of(notebook, store).await.map(|(r, head, _)| (r, head))
+    }
+
+    /// [`Account::checked_roster`], with it as signed.
+    pub(crate) async fn roster_of(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64, Vec<u8>)> {
         let b = self.t.roster(notebook).await?;
         let pin: Option<OwnerPin> = match store {
             Some(s) => blocking(s, |s| Ok(s.kv_get("local.sync.owner")?.and_then(|v| serde_json::from_slice(&v).ok()))).await?,
@@ -1155,7 +1181,7 @@ impl Account {
         };
         let handovers: Vec<Vec<u8>> = b.handovers.iter().map(|h| h.to_vec()).collect();
         let (r, _) = Roster::verify(&b.roster, notebook, pin.as_ref(), &handovers).map_err(|e| anyhow!("{e}"))?;
-        Ok((r, b.head))
+        Ok((r, b.head, b.roster))
     }
 
     /// [`Account::checked_roster`] of a notebook this account owns, to change it.
@@ -1187,23 +1213,19 @@ impl Account {
             bail!("use transfer_ownership");
         }
         let card: AccountCard = self.t.cbor::<(), _>("GET", &format!("/accounts/lookup?email={}", url_escape(&normalize(email))), None, true).await?;
-        let (r, _) = self.verified_roster(notebook, store).await?;
+        let (r, _, lead) = self.lead_roster(notebook, store, None).await?;
         if r.own_password {
             bail!("the members of a notebook with its own password come in by invitation");
         }
         let mut next = r.next();
         next.set_role(card.account, card.identity, None, Some(role));
-        let epoch = next.epoch();
-        let keys = self.epoch_keys(notebook, &r).await?;
-        if !keys.iter().any(|(e, _)| *e == epoch) {
-            bail!("no key for the current epoch");
-        }
+        let keys = self.lead_keys(&lead, notebook, &r).await?;
         let mut envelopes = Vec::new();
         for (e, nk) in &keys {
             let sealed = roster::seal_envelope(nk, notebook, *e, card.account, Recipient::Identity, &card.identity.x25519).map_err(|e| anyhow!("{e}"))?;
             envelopes.push(EnvelopePut { account: card.account, epoch: *e, sealed });
         }
-        let req = PutRoster { roster: next.sign(self.account, &self.identity.ed25519), envelopes };
+        let req = PutRoster { roster: next.sign(r.owner, &lead.identity(&r.owner)?.ed25519), envelopes };
         self.t.put_roster(notebook, req).await?;
         folio_log::info("sync: member added", &[("notebook", folio_log::text(notebook.to_string())), ("member", folio_log::text(card.account.to_string()))]);
         Ok(card.account)
@@ -1217,13 +1239,16 @@ impl Account {
             bail!("the owner cannot remove itself");
         }
         for attempt in 0..5 {
-            let (r, head) = self.verified_roster(notebook, store).await?;
+            let (r, head, lead) = self.lead_roster(notebook, store, None).await?;
             let nk = NotebookKey::generate();
             let mut next = r.next();
+            if removed.contains(&r.owner) {
+                bail!("the owner cannot be removed");
+            }
             next.rotate(&nk, head + 1, removed);
             let epoch = next.epoch();
             let envelopes = roster::envelopes_for(&next, &nk, epoch).map_err(|e| anyhow!("{e}"))?.into_iter().map(|(account, sealed)| EnvelopePut { account, epoch, sealed }).collect();
-            match self.t.put_roster(notebook, PutRoster { roster: next.sign(self.account, &self.identity.ed25519), envelopes }).await {
+            match self.t.put_roster(notebook, PutRoster { roster: next.sign(r.owner, &lead.identity(&r.owner)?.ed25519), envelopes }).await {
                 Ok(()) => {
                     folio_log::info("sync: key epoch started", &[("notebook", folio_log::text(notebook.to_string())), ("epoch", (epoch as i64).into()), ("removed", removed.len().into())]);
                     return Ok(epoch);

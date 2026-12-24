@@ -63,7 +63,7 @@ impl Secret {
         Some(Secret(Zeroizing::new(b.as_slice().try_into().ok()?)))
     }
 
-    fn key(&self, what: &[u8], invite: Uuid, notebook: Uuid) -> Zeroizing<[u8; 32]> {
+    pub(crate) fn key(&self, what: &[u8], invite: Uuid, notebook: Uuid) -> Zeroizing<[u8; 32]> {
         crypto::hkdf32(&self.0[..], SALT, &[what, invite.as_bytes(), notebook.as_bytes()])
     }
 
@@ -131,14 +131,14 @@ impl Card {
 }
 
 #[derive(Serialize, Deserialize)]
-struct SignedBody {
+pub(crate) struct SignedBody {
     #[serde(with = "serde_bytes")]
-    body: Vec<u8>,
+    pub body: Vec<u8>,
     #[serde(with = "serde_bytes")]
-    sig: Vec<u8>,
+    pub sig: Vec<u8>,
 }
 
-fn open_body<T: serde::de::DeserializeOwned>(signed: &[u8]) -> Result<(SignedBody, T), KeyError> {
+pub(crate) fn open_body<T: serde::de::DeserializeOwned>(signed: &[u8]) -> Result<(SignedBody, T), KeyError> {
     if signed.len() > MAX_SIGNED {
         return Err(KeyError::Malformed);
     }

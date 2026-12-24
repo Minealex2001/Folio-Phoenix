@@ -6,7 +6,13 @@ const button = document.getElementById("copy");
 const label = button.textContent;
 let back;
 
-if (!/^#[^.]+\.[^.]+$/.test(location.hash)) document.body.dataset.view = "expired";
+// (an invitation to a team)
+if (location.hash.startsWith("#t.")) {
+  const title = document.getElementById("title");
+  title.textContent = title.dataset.team;
+}
+
+if (!/^#(t\.)?[^.]+\.[^.]+$/.test(location.hash)) document.body.dataset.view = "expired";
 
 button.addEventListener("click", async () => {
   try {

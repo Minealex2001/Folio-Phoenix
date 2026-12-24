@@ -62,6 +62,8 @@ pub enum MainView {
     Meeting,
     /// Quill full screen (`quill/screen.rs`).
     Quill,
+    /// «Libretas» (`cloud/notebooks_page.rs`): a tab until it is closed.
+    Notebooks,
 }
 
 pub struct Screens {
@@ -73,6 +75,8 @@ pub struct Screens {
     /// The notebook graph, alive only while it is shown.
     pub graph: Option<Entity<GraphScreen>>,
     graph_sub: Option<Subscription>,
+    /// «Libretas», while its tab is open.
+    pub notebooks: Option<Entity<crate::cloud::notebooks_page::NotebooksPage>>,
     /// The calendar, alive only while it is shown.
     pub calendar: Option<Entity<CalendarScreen>>,
     calendar_sub: Option<Subscription>,
@@ -136,7 +140,7 @@ impl Screens {
                 }
             }),
         ];
-        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, cal_sync, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, closing: Vec::new(), _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, notebooks: None, calendar: None, calendar_sub: None, cal_sync, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, closing: Vec::new(), _subs: subs }
     }
 }
 
@@ -207,6 +211,9 @@ impl FolioApp {
         if view == MainView::Graph {
             self.open_graph_view(cx);
         }
+        if view == MainView::Notebooks {
+            self.open_notebooks_view(cx);
+        }
         if view == MainView::Meetings {
             self.meet_load(cx);
         }
@@ -263,6 +270,7 @@ impl FolioApp {
             ),
             MainView::Meeting => (self.meet.page.clone().into_any_element(), "meeting"),
             MainView::Quill => (self.quill.full.clone().into_any_element(), "quill"),
+            MainView::Notebooks => (self.screens.notebooks.clone()?.into_any_element(), "notebooks"),
         };
         // (on a phone it has no corner to grow from)
         if self.screens.main == MainView::Quill && t.phone.is_none() {
@@ -313,6 +321,8 @@ impl FolioApp {
         self.screens.tasks.update(cx, |t, cx| t.reset(cx));
         self.screens.calendar = None;
         self.screens.calendar_sub = None;
+        self.close_notebooks_tab(cx);
+        self.cloud_share_close(cx);
         self.screens.cal_sync.update(cx, |s, cx| s.stop(cx));
         // Back and forward start again with the next notebook (or after unlocking).
         self.nav.clear();

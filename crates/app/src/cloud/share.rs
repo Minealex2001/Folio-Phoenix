@@ -20,17 +20,20 @@ use zeroize::Zeroizing;
 
 use super::notebooks::NotebookUnlock;
 use super::notebooks_dialog::name_of;
-use super::share_dialog::{InviteDialog, InviteEnd, ShareDialog, ShareEnd, person_color};
+use super::share_dialog::{InviteDialog, InviteEnd, SharePanel, person_color};
 use crate::app::FolioApp;
 use crate::peers::Peer;
 use crate::notebooks::NotebookInfo;
 
 #[derive(Default)]
 pub struct ShareUi {
-    dialog: Option<(Entity<ShareDialog>, Subscription)>,
+    /// «Compartir», of the notebook it was opened for.
+    panel: Option<Entity<SharePanel>>,
     invite: Option<(Entity<InviteDialog>, Subscription)>,
     /// To this account, not answered yet.
     invitations: Vec<Invitation>,
+    /// The same, to a team.
+    team_invitations: Vec<folio_sync::TeamInvitation>,
     /// The notice of each one on screen.
     notices: HashMap<Uuid, u64>,
     /// Said «Más tarde», or already told: not again until Folio opens again.
@@ -69,7 +72,6 @@ const NAMED: Duration = Duration::from_millis(2500);
 impl ShareUi {
     pub(super) fn overlays(&self) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        out.extend(self.dialog.as_ref().map(|(v, _)| v.clone().into_any_element()));
         out.extend(self.invite.as_ref().map(|(v, _)| v.clone().into_any_element()));
         out
     }
@@ -82,13 +84,16 @@ pub(super) fn person(email: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_else(|| tr!("cloud-share-somebody"))
 }
 
+/// The right panel's «Compartir».
+pub const TAB_SHARE: usize = 3;
+
 /// How long a notice of an invitation stays.
 const NOTICE: Duration = Duration::from_secs(24 * 3600);
 
 impl FolioApp {
     /// «Compartir…» of the open notebook. One that is not in the cloud goes there first.
     pub(crate) fn cloud_share_open(&mut self, cx: &mut Context<Self>) {
-        if self.is_locked() || self.in_memory || self.db.is_none() || self.cloud_ui.share.dialog.is_some() {
+        if self.is_locked() || self.in_memory || self.db.is_none() {
             return;
         }
         let Some(nb) = self.cloud.read(cx).open_notebook().and_then(|n| n.cloud).filter(|_| self.cloud.read(cx).account().is_some()) else {
@@ -96,14 +101,38 @@ impl FolioApp {
             self.cloud_sync_toggle(true, cx);
             return;
         };
-        let (app, cloud, name) = (cx.weak_entity(), self.cloud.clone(), self.notebook_name.to_string());
-        let v = cx.new(|cx| ShareDialog::new(app, cloud, nb, name, cx));
-        let sub = cx.subscribe(&v, |this, _, _: &ShareEnd, cx| {
-            this.cloud_ui.share.dialog = None;
-            cx.notify();
-        });
-        self.cloud_ui.share.dialog = Some((v, sub));
+        match &self.cloud_ui.share.panel {
+            Some(p) if p.read(cx).nb == nb => p.update(cx, |p, cx| p.load(cx)),
+            _ => {
+                let (app, cloud, name) = (cx.weak_entity(), self.cloud.clone(), self.notebook_name.to_string());
+                self.cloud_ui.share.panel = Some(cx.new(|cx| SharePanel::new(app, cloud, nb, name, cx)));
+            }
+        }
+        // Ajustes would stay over it.
+        self.sec.settings = None;
+        self.sec.settings_sub = None;
+        self.set_panel_tab(TAB_SHARE, cx);
+        if !self.panel.is_open() {
+            self.set_panel(true, cx);
+        }
         cx.notify();
+    }
+
+    /// There is somebody to share with: an account, and a notebook that is kept.
+    pub(crate) fn can_share(&self, cx: &gpui::App) -> bool {
+        self.db.is_some() && !self.in_memory && self.cloud.read(cx).account().is_some()
+    }
+
+    pub(crate) fn share_panel(&self) -> Option<Entity<SharePanel>> {
+        self.cloud_ui.share.panel.clone()
+    }
+
+    /// Out of the right panel, that goes back to what it is for.
+    pub(crate) fn cloud_share_close(&mut self, cx: &mut Context<Self>) {
+        self.cloud_ui.share.panel = None;
+        if self.panel_tab == TAB_SHARE {
+            self.set_panel_tab(0, cx);
+        }
     }
 
     /// The state of sync changed: go on with what waited for it.
@@ -118,7 +147,7 @@ impl FolioApp {
 
     /// The window locks: nothing of a notebook stays on screen.
     pub(super) fn cloud_share_leave(&mut self, cx: &mut Context<Self>) {
-        self.cloud_ui.share.dialog = None;
+        self.cloud_share_close(cx);
         self.cloud_ui.share.invite = None;
         self.cloud_ui.share.when_synced = false;
         self.cloud_people_leave(cx);
@@ -145,6 +174,9 @@ impl FolioApp {
         let t = self.cloud.update(cx, |c, cx| {
             c.with_account(
                 |a| async move {
+                    if let Err(e) = a.settle_teams().await {
+                        crate::diag::warn("cloud: could not finish what waits in the teams", &[("error", crate::diag::err(&e))]);
+                    }
                     let list = a.notebooks().await?;
                     let mut came = Vec::new();
                     for nb in list.iter().filter(|n| n.owned) {
@@ -158,7 +190,7 @@ impl FolioApp {
                         let email = a.sharing(nb.id, None).await.ok().and_then(|s| s.people.into_iter().find(|p| p.account == who)?.email);
                         names.push((nb, email));
                     }
-                    Ok((list, names, a.invitations().await?))
+                    Ok((list, names, a.invitations().await?, a.team_invitations().await?))
                 },
                 cx,
             )
@@ -168,7 +200,10 @@ impl FolioApp {
             this.update(cx, |this, cx| {
                 this.cloud_ui.share.task = None;
                 match r {
-                    Ok((list, came, invitations)) => this.cloud_share_news(list, came, invitations, cx),
+                    Ok((list, came, invitations, teams)) => {
+                        this.cloud_ui.share.team_invitations = teams;
+                        this.cloud_share_news(list, came, invitations, cx);
+                    }
                     Err(e) => crate::diag::info("cloud: could not read the invitations", &[("error", crate::diag::err(&e))]),
                 }
                 if std::mem::take(&mut this.cloud_ui.share.again) {
@@ -192,7 +227,7 @@ impl FolioApp {
             }
         }
         self.cloud_share_notices(cx);
-        if let Some((d, _)) = &self.cloud_ui.share.dialog {
+        if let Some(d) = &self.cloud_ui.share.panel {
             d.update(cx, |d, cx| d.load(cx));
         }
     }
@@ -451,7 +486,8 @@ impl FolioApp {
         }
         let ui = &self.cloud_ui.share;
         let open: HashMap<Uuid, Invitation> = ui.invitations.iter().filter(|i| !i.waiting).map(|i| (i.id, i.clone())).collect();
-        let gone: Vec<Uuid> = ui.notices.keys().filter(|id| !open.contains_key(id)).copied().collect();
+        let teams: Vec<(Uuid, String)> = ui.team_invitations.iter().filter(|i| !i.waiting).map(|i| (i.id, tr!("cloud-team-invited", who = person(&i.from).as_str(), name = i.name.as_str()))).collect();
+        let gone: Vec<Uuid> = ui.notices.keys().filter(|id| !open.contains_key(id) && !teams.iter().any(|(t, _)| t == *id)).copied().collect();
         for id in gone {
             if let Some(t) = self.cloud_ui.share.notices.remove(&id) {
                 self.dismiss_toast(t, cx);
@@ -464,6 +500,20 @@ impl FolioApp {
             let text = tr!("cloud-share-invited", who = person(&i.from).as_str(), name = i.name.as_str());
             let see: crate::toasts::ToastFn = Rc::new(move |this, cx| this.cloud_invitation_open(Some(i.clone()), cx));
             let t = self.toast_sticky(text, IconName::Mail, tr!("cloud-share-see"), see, NOTICE, cx);
+            self.cloud_ui.share.notices.insert(id, t);
+        }
+        for (id, text) in teams {
+            if !self.cloud_ui.share.told.insert(id) {
+                continue;
+            }
+            // Answered in its page, that nothing covers.
+            let see: crate::toasts::ToastFn = Rc::new(move |this, cx| {
+                if let Some(t) = this.cloud_ui.share.notices.remove(&id) {
+                    this.dismiss_toast(t, cx);
+                }
+                this.open_team_settings(cx)
+            });
+            let t = self.toast_sticky(text, IconName::Users, tr!("cloud-share-see"), see, NOTICE, cx);
             self.cloud_ui.share.notices.insert(id, t);
         }
     }

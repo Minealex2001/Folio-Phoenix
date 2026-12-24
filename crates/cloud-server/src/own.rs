@@ -119,6 +119,9 @@ pub async fn delete(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
             if db.books_of(acc)?.0.iter().any(|b| b["shared"] == true) {
                 return Ok(Err(plain(StatusCode::CONFLICT, "it owns notebooks others use: they need another owner first")));
             }
+            if db.holds_a_team(acc)? {
+                return Ok(Err(plain(StatusCode::CONFLICT, "nobody else administrates a team of others")));
+            }
             let at = now_ms() + GRACE_MS;
             // Not while an administrator's deletion or suspension got in first.
             if !db.leave(acc, at)? {
@@ -209,9 +212,12 @@ impl Db {
         let passkeys: Vec<Value> = self.passkeys_of(account)?.into_iter().map(|p| json!({ "name": p.label, "added_ms": p.created_ms, "last_used_ms": p.last_used_ms })).collect();
         let mut notebooks = Vec::new();
         for n in self.notebooks_of(account)? {
-            let others: i64 = self.conn.query_row("SELECT COUNT(*) - 1 FROM members WHERE notebook_id = ?1", [n.id.to_string()], |r| r.get(0))?;
-            notebooks.push(json!({ "id": n.id, "owner": n.role == Role::Owner, "bytes": n.bytes, "changed_ms": n.changed_ms, "own_password": n.own_password, "other_members": others }));
+            let others: i64 = self.conn.query_row("SELECT COUNT(*) FROM members WHERE notebook_id = ?1 AND account_id <> ?2 AND account_id NOT IN (SELECT id FROM team_identities)", [&n.id.to_string(), &id], |r| r.get(0))?;
+            notebooks.push(json!({ "id": n.id, "owner": n.role == Role::Owner, "bytes": n.bytes, "changed_ms": n.changed_ms, "own_password": n.own_password, "other_members": others, "team": n.team }));
         }
+        let mut st = self.conn.prepare("SELECT team_id, role, added_at FROM team_members WHERE account_id = ?1 ORDER BY added_at")?;
+        let teams: Vec<Value> =
+            st.query_map([&id], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "role": r.get::<_, String>(1)?, "since_ms": r.get::<_, i64>(2)? })))?.collect::<rusqlite::Result<_>>()?;
         Ok(Some(json!({
             "format": 1,
             "made_ms": now_ms(),
@@ -223,6 +229,7 @@ impl Db {
             "passkeys": passkeys,
             "notebooks": notebooks,
             "backups": backups,
+            "teams": teams,
         })))
     }
 }

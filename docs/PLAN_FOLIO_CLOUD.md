@@ -1378,6 +1378,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - Roles, pasar la propiedad, quitar a alguien, huella para comprobar a una persona, presencia y cursores.
 - Teams: la organización como dueña, espacio común, quitar a alguien de todas las libretas a la vez y registro de actividad **(nuevo)**.
   Maqueta (2026-12-24, aprobada): `crates/ui/mockup/equipos/`. Diseño: `docs/FOLIO_CLOUD_EQUIPOS.md`.
+  **Hecho (2026-12-24)** en el servidor, el motor y el escritorio (Ajustes › Folio Cloud › «Equipo», y las libretas de cada equipo en «Libretas»).
+  Probado con dos Folio y dos cuentas: crear, invitar, aceptar, pasar una libreta, quién entra, quitar y actividad. Falta en Android.
 - Repasadas en escritorio (2026-12-24) «Compartir» y «Tu código», con tema oscuro y vista de teléfono. En el teléfono, las páginas de Folio Cloud, Quill y
   Reuniones en Ajustes van arriba, una al lado de otra.
 - Suscripciones y cuentas de calendario ante los demás miembros: apagado de serie; quien administra la libreta lo permite y cada persona elige

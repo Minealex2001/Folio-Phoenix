@@ -80,7 +80,7 @@ pub async fn clean(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Pa
     let app2 = app.clone();
     let bytes = app
         .db(move |db| {
-            if db.owner_of(id)? != Some(who.account) {
+            if db.leads(id, who.account)?.is_none() {
                 return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner deletes what a notebook takes")));
             }
             let gone: Vec<(String, u64)> = match c.what {

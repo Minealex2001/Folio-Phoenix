@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use folio_cloud_proto::account::{self as acct, Purpose, SlotKind};
+use folio_cloud_proto::account::{self as acct, AccountKey, Purpose, SlotKind};
 use folio_cloud_proto::api::{AcceptInvite, AccountCard, EnvelopePut, InviteGot, InviteSent, Invites, OpaqueScope, People, PutInvite, PutInviteSecret, PutRoster, Slot};
 use folio_cloud_proto::invite::{self, Acceptance, Card, Invite, Secret};
 use folio_cloud_proto::recovery::RecoveryKey;
@@ -18,6 +18,7 @@ use folio_store::Store;
 use crate::account::{Account, AccountError, opaque_register, url_escape};
 use crate::rt;
 use crate::secrets;
+use crate::team::{Held, Lead};
 use crate::transport::{Transport as _, http_status};
 
 /// Somebody in the notebook.
@@ -47,11 +48,14 @@ pub struct Pending {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sharing {
-    /// The owner first.
+    /// The owner first. (A team that owns it is not somebody.)
     pub people: Vec<SharedWith>,
     /// Only for the owner.
     pub pending: Vec<Pending>,
+    /// This account decides: it owns the notebook, or administrates the team that does.
     pub owned: bool,
+    /// The team it is of, if this account is in it.
+    pub team: Option<Uuid>,
 }
 
 /// An invitation to this account.
@@ -107,7 +111,7 @@ pub fn read_link(link: &str) -> Option<(String, Uuid, Secret)> {
     (base.starts_with("https://") || base.starts_with("http://")).then(|| (base.to_string(), id, secret))
 }
 
-fn invite_error(e: anyhow::Error) -> anyhow::Error {
+pub(crate) fn invite_error(e: anyhow::Error) -> anyhow::Error {
     match http_status(&e) {
         Some(404) => AccountError::InvitationGone.into(),
         Some(409) => AccountError::AlreadyMember.into(),
@@ -121,7 +125,7 @@ impl Account {
         self.identity_public().fingerprint()
     }
 
-    async fn people_of(&self, notebook: Uuid) -> Result<People> {
+    pub(crate) async fn people_of(&self, notebook: Uuid) -> Result<People> {
         self.t.cbor::<(), _>("GET", &format!("/notebooks/{notebook}/people"), None, true).await
     }
 
@@ -129,9 +133,14 @@ impl Account {
     pub async fn sharing(&self, notebook: Uuid, store: Option<&Kept>) -> Result<Sharing> {
         let (r, _) = self.checked_roster(notebook, store).await?;
         let p = self.people_of(notebook).await?;
+        let team = if r.owner == self.account { None } else { self.holds().await?.into_iter().find(|h| h.doc.signer(&r.owner).is_some()) };
+        let lead = match &team {
+            None => (r.owner == self.account).then(|| Lead::Mine(self.identity.clone(), AccountKey::from_bytes(self.ak.bytes()))),
+            Some(h) => h.admin().is_ok().then(|| Lead::Team(h.clone())),
+        };
         let mut people: Vec<SharedWith> = r
             .current_members()
-            .filter(|m| !p.leaving.contains(&m.account))
+            .filter(|m| !p.leaving.contains(&m.account) && (team.is_none() || m.account != r.owner))
             .filter_map(|m| {
                 Some(SharedWith {
                     account: m.account,
@@ -142,19 +151,19 @@ impl Account {
             })
             .collect();
         people.sort_by(|a, b| (a.role != Role::Owner, &a.email).cmp(&(b.role != Role::Owner, &b.email)));
-        let pending = p.invites.iter().filter_map(|i| self.pending(notebook, i)).collect();
-        Ok(Sharing { people, pending, owned: r.owner == self.account })
+        let pending = lead.iter().flat_map(|l| p.invites.iter().filter_map(|i| self.pending(notebook, l, &r.owner, i))).collect();
+        Ok(Sharing { people, pending, owned: lead.is_some(), team: team.map(|h| h.doc.team) })
     }
 
-    /// One of this account's own invitations, or `None` if it did not sign it.
-    fn pending(&self, notebook: Uuid, i: &InviteSent) -> Option<Pending> {
-        let v = self.own_invite(notebook, i)?;
-        let link = Secret::open_kept(&i.kept, &self.ak, i.id, notebook).ok().map(|s| link_of(&self.base, i.id, &s));
+    /// One of the owner's own invitations, or `None` if it did not sign it.
+    fn pending(&self, notebook: Uuid, lead: &Lead, owner: &Uuid, i: &InviteSent) -> Option<Pending> {
+        let v = self.own_invite(notebook, lead, owner, i)?;
+        let link = Secret::open_kept(&i.kept, &lead.kept(owner).ok()?, i.id, notebook).ok().map(|s| link_of(&self.base, i.id, &s));
         Some(Pending { id: i.id, email: i.email.clone(), role: v.role, expires_ms: v.expires_ms, link, accepted: i.accepted.is_some() })
     }
 
-    fn own_invite(&self, notebook: Uuid, i: &InviteSent) -> Option<Invite> {
-        Invite::verify(&i.invite, &self.identity.ed25519.public()).ok().filter(|v| v.id == i.id && v.notebook == notebook && v.owner == self.account)
+    fn own_invite(&self, notebook: Uuid, lead: &Lead, owner: &Uuid, i: &InviteSent) -> Option<Invite> {
+        Invite::verify(&i.invite, &lead.identity(owner).ok()?.ed25519.public()).ok().filter(|v| v.id == i.id && v.notebook == notebook && v.owner == *owner)
     }
 
     /// Invite `email` (the server writes to it), or whoever has the link if `None`, as an editor or a reader. `name`:
@@ -163,8 +172,9 @@ impl Account {
         if role == Role::Owner {
             return Err(anyhow!("nobody is invited to own a notebook"));
         }
+        let (r, _, lead) = self.lead_roster(notebook, None, None).await?;
         let (id, secret) = (Uuid::new_v4(), Secret::generate());
-        let v = Invite { id, notebook, owner: self.account, role, expires_ms: folio_log::now_ms() + invite::LASTS_MS };
+        let v = Invite { id, notebook, owner: r.owner, role, expires_ms: folio_log::now_ms() + invite::LASTS_MS };
         let email = email.map(crate::account::normalize);
         let sealed = match &email {
             None => None,
@@ -177,9 +187,9 @@ impl Account {
             },
         };
         let req = PutInvite {
-            invite: v.sign(&self.identity),
+            invite: v.sign(lead.identity(&r.owner)?),
             card: Card { notebook: name.trim().into(), from: self.email.clone() }.seal(&secret, id, notebook),
-            kept: secret.keep(&self.ak, id, notebook),
+            kept: secret.keep(&lead.kept(&r.owner)?, id, notebook),
             email,
             sealed,
         };
@@ -252,18 +262,9 @@ impl Account {
         let mut recovery = None;
         let mut member = None;
         if i.own_password {
-            let owner = opaque::owner_notebook(i.notebook, self.account);
             let pw = password.ok_or(AccountError::NeedsNotebookPassword)?;
-            let ek = opaque_register(&self.t, OpaqueScope::Notebook(i.notebook), &owner, pw, None).await?;
-            let mk = roster::member_key_generate();
-            slots.push(Slot { kind: SlotKind::Opaque, wrapped: acct::seal_opaque_slot(&ek, Purpose::MemberKey, &owner, mk.secret()) });
-            if with_recovery {
-                let rk = RecoveryKey::generate();
-                slots.push(Slot { kind: SlotKind::Recovery, wrapped: acct::seal_recovery_slot(&rk, Purpose::MemberKey, &owner, mk.secret()) });
-                recovery = Some(rk);
-            }
-            self.place.put(&secrets::member_key(self.account, i.notebook), mk.secret())?;
-            member = Some(mk.public());
+            let (s, public, rk) = self.new_member_key(i.notebook, pw, with_recovery).await?;
+            (slots, member, recovery) = (s, Some(public), rk);
         }
         let ed = i.owner.identity.ed25519;
         let acceptance = Acceptance::sign(&i.invite, &ed, &i.secret, self.account, &self.identity, member, folio_log::now_ms());
@@ -273,6 +274,19 @@ impl Account {
         self.place.put(&secrets::invited_by(self.account, i.notebook), &serde_json::to_vec(&pin)?)?;
         folio_log::info("sync: invitation accepted", &[("notebook", folio_log::text(i.notebook.to_string()))]);
         Ok(recovery)
+    }
+
+    /// The password this account will open `notebook` with once it is let in: the slots for the server, the public half of
+    /// the member key (this device keeps the other) and the recovery key.
+    pub(crate) async fn new_member_key(&self, notebook: Uuid, password: &[u8], with_recovery: bool) -> Result<(Vec<Slot>, [u8; 32], Option<RecoveryKey>)> {
+        let owner = opaque::owner_notebook(notebook, self.account);
+        let ek = opaque_register(&self.t, OpaqueScope::Notebook(notebook), &owner, password, None).await?;
+        let mk = roster::member_key_generate();
+        let recovery = with_recovery.then(RecoveryKey::generate);
+        let mut slots = vec![Slot { kind: SlotKind::Opaque, wrapped: acct::seal_opaque_slot(&ek, Purpose::MemberKey, &owner, mk.secret()) }];
+        slots.extend(recovery.as_ref().map(|rk| Slot { kind: SlotKind::Recovery, wrapped: acct::seal_recovery_slot(rk, Purpose::MemberKey, &owner, mk.secret()) }));
+        self.place.put(&secrets::member_key(self.account, notebook), mk.secret())?;
+        Ok((slots, mk.public(), recovery))
     }
 
     /// Say no, or take back a yes nobody has answered.
@@ -297,15 +311,33 @@ impl Account {
     /// Finish what waits for the owner of `notebook`: new keys without who left, the secret of an invitation for who
     /// has made an account since, and in with who said yes. Any device of the owner; again if it fails.
     pub async fn settle_sharing(&self, notebook: Uuid, store: Option<&Kept>) -> Result<Settled> {
+        let (r, _) = self.checked_roster(notebook, store).await?;
+        if r.owner != self.account {
+            // In a team's notebook, what its document says too. Who decides nothing in it has nothing to finish.
+            return match self.holds().await?.iter().find(|h| h.admin().is_ok() && h.doc.signer(&r.owner).is_some()) {
+                Some(h) => self.align(h, notebook).await,
+                None => Ok(Settled::default()),
+            };
+        }
         let p = self.people_of(notebook).await?;
         let mut done = Settled::default();
         if !p.leaving.is_empty() {
             self.rotate_epoch(notebook, store, &p.leaving).await?;
-            done.left = p.leaving;
+            done.left = p.leaving.clone();
         }
+        done.came = self.settle_guests(notebook, store, None, &p).await?;
+        Ok(done)
+    }
+
+    /// The secret of an invitation for who has made an account since, and in with who said yes. `held`: the team it is of.
+    pub(crate) async fn settle_guests(&self, notebook: Uuid, store: Option<&Kept>, held: Option<&Arc<Held>>, p: &People) -> Result<Vec<Uuid>> {
+        if !p.invites.iter().any(|i| i.unsealed.is_some() || i.accepted.is_some()) {
+            return Ok(Vec::new());
+        }
+        let (r, _, lead) = self.lead_roster(notebook, store, held).await?;
         for i in p.invites.iter() {
-            let (Some(to), Some(_)) = (&i.unsealed, self.own_invite(notebook, i)) else { continue };
-            let Ok(secret) = Secret::open_kept(&i.kept, &self.ak, i.id, notebook) else { continue };
+            let (Some(to), Some(_)) = (&i.unsealed, self.own_invite(notebook, &lead, &r.owner, i)) else { continue };
+            let Ok(secret) = Secret::open_kept(&i.kept, &lead.kept(&r.owner)?, i.id, notebook) else { continue };
             let sealed = secret.seal_to(i.id, notebook, to.account, &to.identity).map_err(|e| anyhow!("{e}"))?;
             match self.t.cbor::<_, ()>("PUT", &format!("/notebooks/{notebook}/invites/{}/secret", i.id), Some(&PutInviteSecret { account: to.account, sealed }), true).await {
                 Err(e) if http_status(&e) != Some(404) => return Err(e),
@@ -313,19 +345,16 @@ impl Account {
             }
         }
         let yes: Vec<&InviteSent> = p.invites.iter().filter(|i| i.accepted.is_some()).collect();
-        if !yes.is_empty() {
-            done.came = self.let_in(notebook, store, &yes).await?;
-        }
-        Ok(done)
+        if yes.is_empty() { Ok(Vec::new()) } else { self.let_in(notebook, store, held, &yes).await }
     }
 
-    async fn let_in(&self, notebook: Uuid, store: Option<&Kept>, yes: &[&InviteSent]) -> Result<Vec<Uuid>> {
+    async fn let_in(&self, notebook: Uuid, store: Option<&Kept>, held: Option<&Arc<Held>>, yes: &[&InviteSent]) -> Result<Vec<Uuid>> {
         for attempt in 0..TRIES {
-            let (r, _) = self.verified_roster(notebook, store).await?;
+            let (r, _, lead) = self.lead_roster(notebook, store, held).await?;
             let mut next = r.next();
             let mut came = Vec::new();
             for i in yes {
-                let ok = self.own_invite(notebook, i).zip(Secret::open_kept(&i.kept, &self.ak, i.id, notebook).ok()).zip(i.accepted.as_deref());
+                let ok = self.own_invite(notebook, &lead, &r.owner, i).zip(Secret::open_kept(&i.kept, &lead.kept(&r.owner)?, i.id, notebook).ok()).zip(i.accepted.as_deref());
                 let Some(((v, secret), signed)) = ok else { continue };
                 // Against `next`: two invitations of one account, or one used by two.
                 match Acceptance::verify(signed, &v, &secret, &next) {
@@ -342,10 +371,7 @@ impl Account {
             if came.is_empty() {
                 return Ok(Vec::new());
             }
-            let keys = self.epoch_keys(notebook, &r).await?;
-            if !keys.iter().any(|(e, _)| *e == next.epoch()) {
-                return Err(anyhow!("no key for the current epoch"));
-            }
+            let keys = self.lead_keys(&lead, notebook, &r).await?;
             let mut envelopes = Vec::new();
             for a in &came {
                 let (kind, to) = match a.member_key {
@@ -357,7 +383,7 @@ impl Account {
                     envelopes.push(EnvelopePut { account: a.account, epoch: *epoch, sealed });
                 }
             }
-            if self.put_next(notebook, &next, envelopes, attempt).await? {
+            if self.put_next(notebook, &lead, &r.owner, &next, envelopes, attempt).await? {
                 folio_log::info("sync: members let in", &[("notebook", folio_log::text(notebook.to_string())), ("members", came.len().into())]);
                 return Ok(came.iter().map(|a| a.account).collect());
             }
@@ -372,7 +398,7 @@ impl Account {
             return Err(anyhow!("the owner is changed with transfer_ownership"));
         }
         for attempt in 0..TRIES {
-            let (r, head) = self.verified_roster(notebook, store).await?;
+            let (r, head, lead) = self.lead_roster(notebook, store, None).await?;
             let m = r.member(&member).context("not a member of the notebook")?;
             let now = m.role_now(&r).context("not a member of the notebook")?;
             if now == role {
@@ -388,7 +414,7 @@ impl Account {
                 envelopes = roster::envelopes_for(&next, &nk, epoch).map_err(|e| anyhow!("{e}"))?.into_iter().map(|(account, sealed)| EnvelopePut { account, epoch, sealed }).collect();
             }
             next.set_role(member, identity, None, Some(role));
-            if self.put_next(notebook, &next, envelopes, attempt).await? {
+            if self.put_next(notebook, &lead, &r.owner, &next, envelopes, attempt).await? {
                 folio_log::info("sync: a member's role changed", &[("notebook", folio_log::text(notebook.to_string())), ("reader", (role == Role::Reader).into())]);
                 return Ok(());
             }
@@ -397,8 +423,8 @@ impl Account {
     }
 
     /// Sign and send a roster; false: the notebook moved on, try again.
-    async fn put_next(&self, notebook: Uuid, next: &Roster, envelopes: Vec<EnvelopePut>, attempt: u32) -> Result<bool> {
-        match self.t.put_roster(notebook, PutRoster { roster: next.sign(self.account, &self.identity.ed25519), envelopes }).await {
+    async fn put_next(&self, notebook: Uuid, lead: &Lead, owner: &Uuid, next: &Roster, envelopes: Vec<EnvelopePut>, attempt: u32) -> Result<bool> {
+        match self.t.put_roster(notebook, PutRoster { roster: next.sign(*owner, &lead.identity(owner)?.ed25519), envelopes }).await {
             Ok(()) => Ok(true),
             Err(e) if http_status(&e) == Some(409) && attempt + 1 < TRIES => {
                 rt::sleep(Duration::from_millis(50 << attempt)).await;

@@ -8,7 +8,8 @@
 //! - `folio-cloud/device/<device>`: the device's Ed25519 seed;
 //! - `folio-cloud/session/<device>`: the session token;
 //! - `folio-cloud/account-key/<account>`: the account key;
-//! - `folio-cloud/member-key/<account>/<notebook>`: the private member key of an own-password notebook.
+//! - `folio-cloud/member-key/<account>/<notebook>`: the private member key of an own-password notebook;
+//! - `folio-cloud/invited-by/…` and `folio-cloud/team/…`: whom a notebook, before it comes, and a team have to be signed by.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,11 @@ pub fn account_key(account: Uuid) -> String {
 /// The owner of a notebook as its invitation said, until this device joins it.
 pub fn invited_by(account: Uuid, notebook: Uuid) -> String {
     format!("folio-cloud/invited-by/{account}/{notebook}")
+}
+
+/// The identity this device knows a team by.
+pub fn team_pin(account: Uuid, team: Uuid) -> String {
+    format!("folio-cloud/team/{account}/{team}")
 }
 
 pub fn member_key(account: Uuid, notebook: Uuid) -> String {

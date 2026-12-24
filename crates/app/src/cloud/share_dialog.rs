@@ -1,9 +1,10 @@
-//! «Compartir», and the invitations to this account (C7; mockup `crates/ui/mockup/compartir/`).
+//! «Compartir», in the right panel, and the invitations to this account (C7; mockups `crates/ui/mockup/compartir/` and
+//! `sin-ventanas/`). What cannot be undone is asked in the row it is about.
 
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::wire::Role;
 use folio_i18n::tr;
-use folio_sync::{Invitation, SharedWith, Sharing};
+use folio_sync::{AccountError, Invitation, SharedWith, Sharing};
 use folio_ui::forms::{SettingsGroup, StrengthMeter};
 use folio_ui::motion::{Presence, fade_in};
 use folio_ui::overlays::{Dialog, Menu, MenuItem, MenuSeparator, floating_presence};
@@ -18,8 +19,8 @@ use zeroize::Zeroizing;
 
 use super::notebooks_dialog::{Load, tile};
 use super::share::person;
-use super::sync_dialog::{Ask, error_line, error_text, label, modal, space_label};
-use super::{Cloud, CloudEvent};
+use super::sync_dialog::{error_line, error_text, label, modal, space_label};
+use super::Cloud;
 use crate::app::FolioApp;
 use crate::field::{FieldEvent, TextField};
 use crate::strength::{requirements, strength};
@@ -49,7 +50,7 @@ fn role_text(r: Role) -> String {
     }
 }
 
-fn looks_like_mail(s: &str) -> bool {
+pub(super) fn looks_like_mail(s: &str) -> bool {
     let s = s.trim();
     s.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.') && !b.starts_with('.') && !b.ends_with('.')) && !s.contains(char::is_whitespace)
 }
@@ -63,22 +64,29 @@ enum Of {
     Invite(Uuid),
 }
 
-pub struct ShareEnd;
+/// What a row asks before doing it, or shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// The code of this person, to compare.
+    Code,
+    Remove,
+    /// Make them the owner.
+    Give,
+    Leave,
+}
 
-pub struct ShareDialog {
+pub struct SharePanel {
     app: WeakEntity<FolioApp>,
     cloud: Entity<Cloud>,
-    nb: Uuid,
+    pub(super) nb: Uuid,
     name: String,
-    presence: Presence,
-    focus: FocusHandle,
-    focus_request: bool,
     state: Load<Sharing>,
+    /// The team it is of: its name, and who is in it. The rest come from outside.
+    team: Option<(String, Vec<Uuid>)>,
     f_mail: Entity<TextField>,
     role: Role,
-    /// Comparing the code of this person.
-    checking: Option<SharedWith>,
-    step: usize,
+    /// The row that asks: this person's, or the one at the foot (`Asked::Leave`).
+    asking: Option<(Uuid, Asked)>,
     menu: Option<(Of, Point<Pixels>)>,
     menu_presence: Presence,
     busy: bool,
@@ -90,41 +98,29 @@ pub struct ShareDialog {
     _subs: Vec<Subscription>,
 }
 
-impl EventEmitter<ShareEnd> for ShareDialog {}
-
-impl ShareDialog {
+impl SharePanel {
     pub fn new(app: WeakEntity<FolioApp>, cloud: Entity<Cloud>, nb: Uuid, name: String, cx: &mut Context<Self>) -> Self {
         let f_mail = cx.new(|cx| TextField::plain("cshare-mail", &tr!("cloud-share-mail"), cx).icon(IconName::Mail).max_chars(254));
         let subs = vec![
             cx.subscribe(&f_mail, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Submit => this.invite(cx),
-                FieldEvent::Escape => this.close(cx),
+                FieldEvent::Escape => {}
                 FieldEvent::Changed => {
                     this.error = None;
                     cx.notify();
                 }
             }),
-            cx.subscribe(&cloud, |this, cloud, ev: &CloudEvent, cx| {
-                if matches!(ev, CloudEvent::Account) && cloud.read(cx).account().is_none() {
-                    this.close(cx);
-                }
-            }),
         ];
-        let mut presence = Presence::new(false);
-        presence.set(true, tokens(cx).motion_base, cx);
         let mut me = Self {
             app,
             cloud,
             nb,
             name,
-            presence,
-            focus: cx.focus_handle(),
-            focus_request: true,
             state: Load::Waiting,
+            team: None,
             f_mail,
             role: Role::Editor,
-            checking: None,
-            step: 0,
+            asking: None,
             menu: None,
             menu_presence: Presence::new(false),
             busy: false,
@@ -141,12 +137,27 @@ impl ShareDialog {
 
     pub(super) fn load(&mut self, cx: &mut Context<Self>) {
         let nb = self.nb;
-        let t = self.cloud.update(cx, |c, cx| c.with_account(move |a| async move { a.sharing(nb, None).await }, cx));
+        let t = self.cloud.update(cx, |c, cx| {
+            c.with_account(
+                move |a| async move {
+                    let s = a.sharing(nb, None).await?;
+                    let team = match s.team {
+                        Some(id) => a.teams().await?.into_iter().find(|t| t.id == id).map(|t| (t.name, t.people.into_iter().map(|p| p.account).collect())),
+                        None => None,
+                    };
+                    Ok((s, team))
+                },
+                cx,
+            )
+        });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let r = t.await;
             this.update(cx, |this, cx| {
                 match r {
-                    Ok(s) => this.state = Load::Ready(s),
+                    Ok((s, team)) => {
+                        this.state = Load::Ready(s);
+                        this.team = team;
+                    }
                     Err(e) => {
                         crate::diag::info("cloud: could not read who is in the notebook", &[("error", crate::diag::err(&e))]);
                         // What is on screen is better than nothing.
@@ -161,28 +172,10 @@ impl ShareDialog {
         }));
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
-        if !self.presence.is_open() {
-            return;
-        }
-        let hold = tokens(cx).motion_base;
-        self.menu = None;
-        self.presence.set(false, hold, cx);
-        self.task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(hold + Duration::from_millis(40)).await;
-            this.update(cx, |_, cx| cx.emit(ShareEnd)).ok();
-        }));
+    fn ask(&mut self, who: Uuid, what: Asked, cx: &mut Context<Self>) {
+        self.asking = Some((who, what));
+        self.error = None;
         cx.notify();
-    }
-
-    fn back(&mut self, cx: &mut Context<Self>) {
-        if self.checking.take().is_some() {
-            self.step += 1;
-            self.focus_request = true;
-            cx.notify();
-        } else {
-            self.close(cx);
-        }
     }
 
     /// Do it, read again who is in, and say if it failed.
@@ -204,6 +197,16 @@ impl ShareDialog {
                 this.busy = false;
                 match r {
                     Ok(v) => then(this, v, cx),
+                    Err(e) if this.asking.is_some() && e.downcast_ref() == Some(&AccountError::ConfirmPassword) => {
+                        let me = cx.weak_entity();
+                        let then = move |_: &mut FolioApp, cx: &mut Context<FolioApp>| {
+                            // `answer` may call the app: not while it is being updated.
+                            cx.defer(move |cx| {
+                                me.update(cx, |this, cx| this.answer(cx)).ok();
+                            });
+                        };
+                        this.app.update(cx, |a, cx| a.cloud_confirm_password(Box::new(then), cx)).ok();
+                    }
                     Err(e) => {
                         crate::diag::warn("cloud: sharing failed", &[("error", crate::diag::err(&e))]);
                         this.error = Some(error_text(&e).into());
@@ -262,8 +265,18 @@ impl ShareDialog {
     fn close_menu(&mut self, cx: &mut Context<Self>) {
         let hold = tokens(cx).motion_fast;
         self.menu_presence.set(false, hold, cx);
-        self.focus_request = true;
         cx.notify();
+    }
+
+    fn in_team(&self, who: Uuid) -> bool {
+        self.team.as_ref().is_some_and(|(_, people)| people.contains(&who))
+    }
+
+    fn see_team(&mut self, cx: &mut Context<Self>) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            app.update(cx, |a, cx| a.open_team_settings(cx)).ok();
+        });
     }
 
     fn set_role(&mut self, who: Uuid, role: Role, cx: &mut Context<Self>) {
@@ -271,67 +284,35 @@ impl ShareDialog {
         self.act(move |a| async move { a.set_member_role(nb, None, who, role).await }, |_, (), _| {}, cx);
     }
 
-    /// A confirmation over this one, that reads the list again when it is done.
-    fn ask<F: Future<Output = anyhow::Result<()>> + Send + 'static>(
-        &mut self,
-        (icon, title, sub, go): (IconName, String, String, String),
-        what: impl Fn(std::sync::Arc<folio_sync::Account>) -> F + 'static,
-        after: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        let (app, cloud, me) = (self.app.clone(), self.cloud.clone(), cx.weak_entity());
-        cx.defer(move |cx| {
-            app.update(cx, |a, cx| {
-                a.cloud_ask(
-                    |cx| {
-                        Ask::new(icon, title, sub, go, cx)
-                            .run(move |cx| {
-                                let what = &what;
-                                cloud.update(cx, |c, cx| c.with_account(what, cx))
-                            })
-                            .after(move |cx| {
-                                me.update(cx, |this, cx| {
-                                    after(this, cx);
-                                    this.focus_request = true;
-                                    this.load(cx);
-                                })
-                                .ok();
-                            })
-                    },
-                    cx,
-                )
-            })
-            .ok();
-        });
-    }
-
-    fn remove(&mut self, who: &SharedWith, cx: &mut Context<Self>) {
-        let (nb, id, name) = (self.nb, who.account, name_of(who));
-        let texts = (IconName::Users, tr!("cloud-share-remove-title", name = name.as_str()), tr!("cloud-share-remove-sub"), tr!("common-remove"));
-        self.ask(texts, move |a| async move { a.remove_member(nb, None, id).await.map(|_| ()) }, |_, _| {}, cx);
-    }
-
-    fn give(&mut self, who: &SharedWith, cx: &mut Context<Self>) {
-        let (nb, id, name) = (self.nb, who.account, name_of(who));
-        let texts = (IconName::User, tr!("cloud-share-give-title", name = self.name.as_str(), who = name.as_str()), tr!("cloud-share-give-sub"), tr!("cloud-share-give-go"));
-        self.ask(texts, move |a| async move { a.transfer_ownership(nb, None, id).await }, |_, _| {}, cx);
-    }
-
-    fn leave(&mut self, cx: &mut Context<Self>) {
-        let (nb, app) = (self.nb, self.app.clone());
-        let texts = (IconName::LogOut, tr!("cloud-share-leave-title", name = self.name.as_str()), tr!("cloud-share-leave-sub"), tr!("cloud-share-leave-go"));
-        self.ask(
-            texts,
-            move |a| async move { a.leave_notebook(nb).await },
-            move |this, cx| {
-                // It stays here as a notebook of its own.
-                cx.defer(move |cx| {
-                    app.update(cx, |a, cx| a.cloud_forget_deleted(nb, cx)).ok();
-                });
-                this.close(cx);
-            },
-            cx,
-        );
+    /// Yes to what a row asked.
+    fn answer(&mut self, cx: &mut Context<Self>) {
+        let Some((id, what)) = self.asking else { return };
+        let nb = self.nb;
+        let done = |this: &mut Self, _: &mut Context<Self>| this.asking = None;
+        match what {
+            Asked::Code => {
+                self.asking = None;
+                cx.notify();
+            }
+            Asked::Remove => self.act(move |a| async move { a.remove_member(nb, None, id).await.map(|_| ()) }, move |this, (), cx| done(this, cx), cx),
+            Asked::Give => self.act(move |a| async move { a.transfer_ownership(nb, None, id).await }, move |this, (), cx| done(this, cx), cx),
+            Asked::Leave => self.act(
+                move |a| async move { a.leave_notebook(nb).await },
+                move |this, (), cx| {
+                    this.asking = None;
+                    // It stays here as a notebook of its own.
+                    let app = this.app.clone();
+                    cx.defer(move |cx| {
+                        app.update(cx, |a, cx| {
+                            a.cloud_forget_deleted(nb, cx);
+                            a.cloud_share_close(cx);
+                        })
+                        .ok();
+                    });
+                },
+                cx,
+            ),
+        }
     }
 
     fn render_menu(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -362,7 +343,8 @@ impl ShareDialog {
             }
             Of::Person(id) => {
                 let p = s.people.iter().find(|p| p.account == *id)?.clone();
-                if s.owned {
+                let inside = self.in_team(p.account);
+                if s.owned && !inside {
                     menu = roles(
                         menu,
                         p.role,
@@ -375,24 +357,29 @@ impl ShareDialog {
                     )
                     .entry(MenuSeparator);
                 }
-                let (a, b, c) = (p.clone(), p.clone(), p.clone());
+                let who = p.account;
                 menu = menu.entry(item(tr!("cloud-share-check", name = name_of(&p).as_str()), IconName::ShieldCheck).on_click(cx.listener(move |this, _, _, cx| {
                     this.close_menu(cx);
-                    this.checking = Some(a.clone());
-                    this.focus_request = true;
-                    this.step += 1;
-                    cx.notify();
+                    this.ask(who, Asked::Code, cx);
                 })));
-                if s.owned {
-                    menu = menu
-                        .entry(item(tr!("cloud-share-give"), IconName::User).on_click(cx.listener(move |this, _, _, cx| {
+                if inside {
+                    // What they may do in it is the team's to say.
+                    menu = menu.entry(item(tr!("cloud-team-see"), IconName::Users).on_click(cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.see_team(cx);
+                    })));
+                } else if s.owned {
+                    // A team's notebook is given from the team's page.
+                    if s.team.is_none() {
+                        menu = menu.entry(item(tr!("cloud-share-give"), IconName::User).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
-                            this.give(&b, cx);
-                        })))
-                        .entry(item(tr!("cloud-share-remove"), IconName::X).danger(true).on_click(cx.listener(move |this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.remove(&c, cx);
+                            this.ask(who, Asked::Give, cx);
                         })));
+                    }
+                    menu = menu.entry(item(tr!("cloud-share-remove"), IconName::X).danger(true).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.ask(who, Asked::Remove, cx);
+                    })));
                 }
             }
             Of::Invite(id) => {
@@ -428,7 +415,7 @@ impl ShareDialog {
             .flex()
             .items_center()
             .gap(t.space_3)
-            .px(t.space_4)
+            .px(t.space_3)
             .py(t.space_2)
             .child(face)
             .child(
@@ -442,10 +429,68 @@ impl ShareDialog {
             .into_any_element()
     }
 
+    /// A row that asks: what would happen, and yes or no.
+    fn question(&self, id: Uuid, what: Asked, title: String, sub: String, go: String, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let d = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(t.space_2)
+            .p(t.space_3)
+            .rounded(t.radius_lg)
+            .bg(if what == Asked::Give { t.surface_sunken } else { t.danger_soft })
+            .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(title))
+            .child(div().text_size(t.text_xs).text_color(t.text_muted).child(sub))
+            .children(self.error.clone().map(|e| error_line(e, t)))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(t.space_2)
+                    .child(Button::new("cshare-no", tr!("common-cancel")).sm().disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
+                        this.asking = None;
+                        this.error = None;
+                        cx.notify();
+                    })))
+                    .child(Button::new("cshare-yes", go).sm().map(|b| if what == Asked::Give { b.primary() } else { b.danger() }).busy(self.busy).disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.answer(cx)))),
+            );
+        fade_in(d, SharedString::from(format!("cshare-ask-{id}-{}", what as u8)), t).into_any_element()
+    }
+
+    /// What the row of this person asks now, if it does.
+    fn asked_of(&self, p: &SharedWith, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let what = self.asking.filter(|(id, _)| *id == p.account)?.1;
+        let name = name_of(p);
+        Some(match what {
+            Asked::Code => fade_in(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_2)
+                    .p(t.space_3)
+                    .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(tr!("cloud-share-check-title", name = name.as_str())))
+                    .child(div().p(t.space_2).rounded(t.radius_md).bg(t.surface_sunken).child(code(&p.fingerprint, t)))
+                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(tr!("cloud-share-check-sub")))
+                    .child(div().flex().justify_end().child(Button::new("cshare-seen", tr!("common-done")).sm().on_click(cx.listener(|this, _, _, cx| this.answer(cx))))),
+                SharedString::from(format!("cshare-code-{}", p.account)),
+                t,
+            )
+            .into_any_element(),
+            Asked::Remove => self.question(p.account, what, tr!("cloud-share-remove-title", name = name.as_str()), tr!("cloud-share-remove-sub"), tr!("common-remove"), t, cx),
+            Asked::Give => self.question(p.account, what, tr!("cloud-share-give-title", name = self.name.as_str(), who = name.as_str()), tr!("cloud-share-give-sub"), tr!("cloud-share-give-go"), t, cx),
+            Asked::Leave => return None,
+        })
+    }
+
     fn list(&self, s: &Sharing, t: &Tokens, cx: &mut Context<Self>) -> SettingsGroup {
         let me = self.cloud.read(cx).account().map(|a| a.account);
         let mut g = SettingsGroup::new();
         for (i, p) in s.people.iter().enumerate() {
+            if let Some(q) = self.asked_of(p, t, cx) {
+                g = g.row(q);
+                continue;
+            }
             let mine = me == Some(p.account);
             let name = name_of(p);
             let face = Avatar::new(name.clone()).color(person_color(i, t)).into_any_element();
@@ -465,32 +510,24 @@ impl ShareDialog {
         g
     }
 
-    fn check_dialog(&self, p: &SharedWith, t: &Tokens, cx: &mut Context<Self>) -> Dialog {
-        Dialog::new(tr!("cloud-share-check-title", name = name_of(p).as_str()))
-            .icon(IconName::ShieldCheck, false)
-            .subtitle(tr!("cloud-share-check-sub"))
-            .child(div().flex().justify_center().py(t.space_4).rounded(t.radius_md).bg(t.surface_sunken).child(code(&p.fingerprint, t)))
-            .action(Button::new("cshare-back", tr!("common-back")).on_click(cx.listener(|this, _, _, cx| this.back(cx))))
-    }
-
-    fn main_dialog(&self, t: &Tokens, cx: &mut Context<Self>) -> Dialog {
-        let mut d = Dialog::new(tr!("cloud-share-title", name = self.name.as_str())).icon(IconName::Users, false).subtitle(tr!("cloud-share-sub"));
+    fn body(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let owned = self.state.ready().is_some_and(|s| s.owned);
+        let mut d = div().w_full().flex().flex_col().gap(t.space_3).child(div().text_size(t.text_sm).text_color(t.text_muted).child(match &self.team {
+            Some((team, _)) => tr!("cloud-team-shares", name = self.name.as_str(), team = team.as_str()),
+            None => tr!("cloud-share-title", name = self.name.as_str()),
+        }));
         if owned {
             let ok = looks_like_mail(self.f_mail.read(cx).value());
-            d = d.child(
+            d = d.child(self.f_mail.clone()).child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(t.space_2)
-                    .when(t.phone.is_some(), |d| d.flex_wrap())
-                    .child(div().flex_1().min_w(px(180.)).when(t.phone.is_some(), |d| d.flex_basis(gpui::relative(1.))).child(self.f_mail.clone()))
                     .child(self.pick("cshare-role".into(), role_text(self.role), Of::New, cx))
-                    .children(t.phone.is_some().then(|| div().flex_1()))
-                    .child(Button::new("cshare-go", tr!("cloud-share-invite")).primary().busy(self.busy).disabled(!ok || self.busy).on_click(cx.listener(|this, _, _, cx| this.invite(cx)))),
+                    .child(div().flex_1())
+                    .child(Button::new("cshare-go", tr!("cloud-share-invite")).sm().primary().busy(self.busy && self.asking.is_none()).disabled(!ok || self.busy).on_click(cx.listener(|this, _, _, cx| this.invite(cx)))),
             );
         }
-        let body = match &self.state {
+        let list = match &self.state {
             Load::Waiting => div()
                 .flex()
                 .items_center()
@@ -503,17 +540,23 @@ impl ShareDialog {
                 .into_any_element(),
             Load::Ready(s) => fade_in(div().w_full().child(self.list(s, t, cx)), "cshare-list", t).into_any_element(),
         };
-        d = d
-            .child(div().id("cshare-scroll").flex().flex_col().max_h(px(360.)).overflow_y_scroll().child(div().flex_none().w_full().child(body)))
-            .children(self.error.clone().map(|e| error_line(e, t)))
-            .on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx)));
+        d = d.children(self.error.clone().filter(|_| self.asking.is_none()).map(|e| error_line(e, t))).child(list);
         if owned {
             let (icon, text) = if self.copied { (IconName::Check, tr!("cloud-share-link-copied")) } else { (IconName::Link, tr!("cloud-share-link")) };
-            d = d.action(Button::new("cshare-link", text).outline().icon(icon).disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.copy_new_link(cx))));
-        } else if self.state.ready().is_some() {
-            d = d.action(Button::new("cshare-leave", tr!("cloud-share-leave")).ghost().icon(IconName::LogOut).on_click(cx.listener(|this, _, _, cx| this.leave(cx))));
+            d = d.child(Button::new("cshare-link", text).outline().icon(icon).disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.copy_new_link(cx))));
+        } else if self.state.ready().is_some_and(|s| s.team.is_none()) {
+            d = d.child(if let Some((id, Asked::Leave)) = self.asking {
+                let q = self.question(id, Asked::Leave, tr!("cloud-share-leave-title", name = self.name.as_str()), tr!("cloud-share-leave-sub"), tr!("cloud-share-leave-go"), t, cx);
+                SettingsGroup::new().row(q).into_any_element()
+            } else {
+                let nb = self.nb;
+                div().flex().child(Button::new("cshare-leave", tr!("cloud-share-leave")).ghost().icon(IconName::LogOut).on_click(cx.listener(move |this, _, _, cx| this.ask(nb, Asked::Leave, cx)))).into_any_element()
+            });
         }
-        d.action(Button::new("cshare-done", tr!("common-done")).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+        if self.state.ready().is_some_and(|s| s.team.is_some()) {
+            d = d.child(div().flex().child(Button::new("cshare-team", tr!("cloud-team-see")).ghost().icon(IconName::Users).on_click(cx.listener(|this, _, _, cx| this.see_team(cx)))));
+        }
+        d.into_any_element()
     }
 }
 
@@ -521,22 +564,12 @@ fn name_of(p: &SharedWith) -> String {
     p.email.as_deref().map(person).unwrap_or_else(|| tr!("cloud-share-somebody"))
 }
 
-impl Render for ShareDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.presence.mounted() {
-            return div().into_any_element();
-        }
+impl Render for SharePanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
-        if std::mem::take(&mut self.focus_request) {
-            window.focus(&self.focus, cx);
-        }
-        let d = match self.checking.clone() {
-            Some(p) => self.check_dialog(&p, &t, cx),
-            None => self.main_dialog(&t, cx),
-        };
+        let body = self.body(&t, cx);
         let menu = self.render_menu(&t, cx);
-        let d = d.leaving(!self.presence.is_open()).epoch(self.presence.epoch() * 64 + self.step);
-        div().absolute().top_0().left_0().size_full().child(modal(d, &self.focus, cx.listener(|this, _: &(), _, cx| this.back(cx)))).children(menu).into_any_element()
+        div().w_full().child(body).children(menu)
     }
 }
 
@@ -641,7 +674,10 @@ impl InviteDialog {
 
     fn ok(&self, cx: &App) -> bool {
         match &self.at {
-            At::Link => folio_sync::read_link(self.f_link.read(cx).value()).is_some(),
+            At::Link => {
+                let link = self.f_link.read(cx).value();
+                folio_sync::read_link(link).is_some() || folio_sync::read_team_link(link).is_some()
+            }
             At::Answer(i) => !i.own_password || requirements(self.f_pw.read(cx).value(), self.f_rep.read(cx).value()).ok(),
             At::Waiting(_) => true,
         }
@@ -681,10 +717,25 @@ impl InviteDialog {
         match &self.at {
             At::Link => {
                 let link = self.f_link.read(cx).value().to_string();
-                let same = folio_sync::read_link(&link).map(|(base, ..)| base) == self.cloud.read(cx).account().map(|a| a.base.clone());
+                let team = folio_sync::read_team_link(&link).map(|(base, ..)| base);
+                let same = folio_sync::read_link(&link).map(|(base, ..)| base).or(team.clone()) == self.cloud.read(cx).account().map(|a| a.base.clone());
                 if !same {
                     self.error = Some(tr!("cloud-share-err-bad").into());
                     cx.notify();
+                    return;
+                }
+                if team.is_some() {
+                    self.run(
+                        move |a| async move { a.accept_team(&a.team_invitation_of(&link).await?).await },
+                        |this, (), cx| {
+                            this.close(cx);
+                            let app = this.app.clone();
+                            cx.defer(move |cx| {
+                                app.update(cx, |a, cx| a.open_team_settings(cx)).ok();
+                            });
+                        },
+                        cx,
+                    );
                     return;
                 }
                 self.run(move |a| async move { a.invitation_of(&link).await }, |this, i, cx| this.set_at(At::Answer(i), cx), cx);

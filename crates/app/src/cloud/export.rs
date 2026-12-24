@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn the_accounts_file_has_the_names() {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        let nb = |id, name: Option<&str>| CloudNotebook { id, name: name.map(Into::into), own_password: false, owned: true, bytes: 0, changed_ms: None };
+        let nb = |id, name: Option<&str>| CloudNotebook { id, name: name.map(Into::into), own_password: false, owned: true, team: None, bytes: 0, changed_ms: None };
         let json = serde_json::json!({ "account": {}, "notebooks": [{ "id": a, "bytes": 3 }, { "id": b }] }).to_string();
         let v: serde_json::Value = serde_json::from_slice(&with_names(json.as_bytes(), &[nb(a, Some("Casa")), nb(b, None)]).unwrap()).unwrap();
         assert_eq!((v["notebooks"][0]["name"].as_str(), v["notebooks"][0]["bytes"].as_u64()), (Some("Casa"), Some(3)));

@@ -29,6 +29,7 @@ mod export_dialog;
 pub mod live;
 pub mod notebooks;
 pub mod notebooks_dialog;
+pub mod notebooks_page;
 mod others;
 pub mod password;
 pub mod settings_ui;
@@ -37,6 +38,7 @@ pub mod share_dialog;
 pub(crate) mod space_dialog;
 pub mod status_ui;
 pub mod sync_dialog;
+mod team_ui;
 pub mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod web_page;

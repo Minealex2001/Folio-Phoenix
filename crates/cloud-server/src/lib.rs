@@ -51,6 +51,7 @@ pub mod proxy;
 pub mod setup_key;
 mod site;
 mod space;
+mod teams;
 mod versions;
 mod ws;
 
@@ -253,6 +254,9 @@ impl App {
         let mut db = Db::open(&cfg.data_dir.join("folio-cloud.db"))?;
         let rules = db.rules(&cfg)?;
         db.policy = own.as_ref().unwrap_or(&rules).into();
+        if own.is_some() && !cfg.folio {
+            db.teams_for_all()?;
+        }
         let blobs = Arc::new(blob::DiskBlobStore::new(cfg.data_dir.join("blobs"))?);
         // Files left by a deletion that did not finish.
         for nb in db.deleted_notebooks()? {
@@ -567,6 +571,7 @@ fn every_so_often(app: &App) {
     step("versions", versions::expire(app));
     step("unfinished backups", copies::forget_unfinished(app));
     step("panel", app.db.lock().unwrap_or_else(|e| e.into_inner()).purge_admin());
+    step("teams", app.db.lock().unwrap_or_else(|e| e.into_inner()).purge_team_log());
     step("accounts", admin::people::purge(app));
     admin::people::send_invites_now(app);
     step("backup", admin::health::backup_due(app).and_then(|due| if due { admin::health::make_backup(app, "server").map(drop) } else { Ok(()) }));

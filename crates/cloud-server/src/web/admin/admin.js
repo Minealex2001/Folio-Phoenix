@@ -381,6 +381,7 @@ const V = {
       + sec(t('plan.about'), box(fld('aboutEs', 'plan.es', {max: 200}) + fld('aboutEn', 'plan.en', {max: 200})))
       + sec(t('one.space'), box(fld('space', 'plan.per_account', {num: 1, suf: 'plan.gb'}), ['space']) + (space ? over : ''))
       + sec(t('plan.history'), box(fld('history', 'plan.kept', {num: 1, suf: 'plan.days'}), ['history']))
+      + sec(t('plan.teams'), grp([row(t('plan.has_team'), t('plan.team_text'), `<button type="button" class="sw ${x.team ? 'on' : ''}" role="switch" aria-checked="${!!x.team}" aria-label="${T('plan.has_team')}" data-act="planTeam"><i></i></button>`)]))
       + sec(t('plan.backups'), `<div class="grp">${row(t('plan.has_backups'), t('plan.backups_text'), `<button type="button" class="sw ${x.backups ? 'on' : ''}" role="switch" aria-checked="${x.backups}" aria-label="${T('plan.has_backups')}" data-act="planCopies"><i></i></button>`)}<div class="fold ${x.backups ? 'open' : ''}"><div><div class="row"><div class="two">${fld('keep', 'plan.keep', {num: 1, suf: 'plan.copies'})}${fld('lock', 'plan.lock', {num: 1, suf: 'plan.days'})}</div>${bad.keep || bad.lock ? errLine(t(bad.keep || bad.lock)) : ''}</div></div></div></div>`)
       + (p.id === 'free' ? '' : sec(t('one.section_plan'), grp([row(t('one.delete'), t(p.deletable ? 'plan.nobody' : 'plan.somebody'), btn(t('one.delete_do'), 'delPlan', {v: 'dan', dis: !p.deletable}))])));
   },
@@ -423,7 +424,7 @@ const V = {
 // ---------- plans ----------
 const heldBy = n => n ? t('plan.holders', {n}) : t('plan.nobody').replace(/\.$/, '');
 const planName = n => n?.[S.lang]?.trim() || n?.es?.trim() || n?.en?.trim() || t('plan.unnamed');
-const planLine = (x, def) => [size(x.space ?? def), t('plan.line_history', {n: x.history_days}), x.backups ? t('plan.line_backups', {n: x.backup_keep, days: t('plan.n_days', {n: x.backup_days})}) : t('plan.line_no_backups')];
+const planLine = (x, def) => [size(x.space ?? def), t('plan.line_history', {n: x.history_days}), x.backups ? t('plan.line_backups', {n: x.backup_keep, days: t('plan.n_days', {n: x.backup_days})}) : t('plan.line_no_backups'), ...(x.team ? [t('plan.line_team')] : [])];
 const plain = n => new Intl.NumberFormat(S.lang, {maximumFractionDigits: 6, useGrouping: false}).format(n);
 const gb = s => { s = String(s).trim().replace(',', '.'); return /^\d+(\.\d*)?$|^\.\d+$/.test(s) ? Math.round(+s * GB) : 0; };
 const whole = (s, lo, hi) => { s = String(s).trim(); return /^\d{1,5}$/.test(s) && +s >= lo && +s <= hi ? +s : null; };
@@ -431,7 +432,7 @@ const whole = (s, lo, hi) => { s = String(s).trim(); return /^\d{1,5}$/.test(s) 
 function editing(p, d) {
   if (S.edit?.id === p.id) return S.edit;
   const x = p.draft || p.published;
-  S.edit = {id: p.id, was: x, form: {es: x.name.es, en: x.name.en, aboutEs: x.about.es, aboutEn: x.about.en, space: plain((x.space ?? d.default_space) / GB), history: String(x.history_days), backups: x.backups, keep: String(x.backup_keep), lock: String(x.backup_days)}};
+  S.edit = {id: p.id, was: x, form: {es: x.name.es, en: x.name.en, aboutEs: x.about.es, aboutEn: x.about.en, space: plain((x.space ?? d.default_space) / GB), history: String(x.history_days), backups: x.backups, keep: String(x.backup_keep), lock: String(x.backup_days), team: !!x.team}};
   S.edit.first = S.edit.form.space;
   return S.edit;
 }
@@ -447,7 +448,7 @@ function wrong(x) {
 function planOf(e) { // the plan as it goes to the server; a number that is not one keeps what there was
   const x = e.form, was = e.was;
   return {name: {es: x.es.trim(), en: x.en.trim()}, about: {es: x.aboutEs.trim(), en: x.aboutEn.trim()}, space: x.space === e.first ? was.space : gb(x.space) || was.space,
-    history_days: whole(x.history, 0, 3650) ?? was.history_days, backups: x.backups, backup_keep: whole(x.keep, 1, 100) ?? was.backup_keep, backup_days: whole(x.lock, 0, 365) ?? was.backup_days};
+    history_days: whole(x.history, 0, 3650) ?? was.history_days, backups: x.backups, backup_keep: whole(x.keep, 1, 100) ?? was.backup_keep, backup_days: whole(x.lock, 0, 365) ?? was.backup_days, team: x.team};
 }
 let saving = null;
 function savePlan() { // a moment after the last key
@@ -471,6 +472,7 @@ function changes(p, d) { // what publishing changes of a plan, in words
   ch('plan.history', t('plan.n_days', {n: a.history_days}), t('plan.n_days', {n: b.history_days}));
   const c = x => x.backups ? t('plan.line_backups', {n: x.backup_keep, days: t('plan.n_days', {n: x.backup_days})}) : t('plan.no');
   ch('plan.backups', c(a), c(b));
+  ch('plan.teams', t(a.team ? 'plan.yes' : 'plan.no'), t(b.team ? 'plan.yes' : 'plan.no'));
   return out;
 }
 
@@ -755,6 +757,7 @@ const ACT = {
 
   newPlan: () => run('newPlan', async () => { const f = data('plans').plans.find(p => p.id === 'free').published, {default_space} = data('plans');
     const {id} = await api('POST', '/plans', {...f, name: {es: '', en: ''}, about: {es: '', en: ''}, space: f.space ?? default_space}); await load('plans'); go('plan/' + id); }),
+  planTeam() { S.edit.form.team = !S.edit.form.team; savePlan(); render(); },
   planCopies() { S.edit.form.backups = !S.edit.form.backups; savePlan(); render(); },
   discard: () => run('discard', async () => { clearTimeout(saving); S.edit.dirty = false; await api('DELETE', `/plans/${encodeURIComponent(S.arg)}/draft`); S.edit = null; await load('plans'); render('enter'); toast(t('plan.discarded')); }),
   delPlan() { const p = data('plans').plans.find(x => x.id === S.arg);

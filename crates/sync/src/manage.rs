@@ -60,6 +60,8 @@ pub struct CloudNotebook {
     pub name: Option<String>,
     pub own_password: bool,
     pub owned: bool,
+    /// The team it is of.
+    pub team: Option<Uuid>,
     pub bytes: u64,
     pub changed_ms: Option<i64>,
 }
@@ -121,13 +123,16 @@ impl Account {
     }
 
     pub async fn notebooks(&self) -> Result<Vec<CloudNotebook>> {
-        Ok(self
-            .notebook_rows()
-            .await?
+        let rows = self.notebook_rows().await?;
+        // Until this account gives it a name, a notebook of a team has the one it has there.
+        let teams = if rows.iter().any(|n| n.team.is_some() && n.name.is_none()) { self.teams().await? } else { Vec::new() };
+        let there = |id: Uuid| teams.iter().flat_map(|t| &t.notebooks).find(|n| n.id == id)?.name.clone();
+        Ok(rows
             .into_iter()
             .map(|n| CloudNotebook {
                 id: n.id,
-                name: n.name.and_then(|s| names::open(&self.ak, self.account, n.id, &s).ok()),
+                name: n.name.and_then(|s| names::open(&self.ak, self.account, n.id, &s).ok()).or_else(|| there(n.id)),
+                team: n.team,
                 own_password: n.own_password,
                 owned: n.role == Role::Owner,
                 bytes: n.bytes,

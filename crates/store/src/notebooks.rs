@@ -111,6 +111,12 @@ pub fn touch(info: &NotebookInfo) {
 pub const TRASH_DAYS: u64 = 30;
 const DAY_MS: u64 = 86_400_000;
 
+/// What a notebook takes up, attachments and all.
+pub fn size(dir: &Path) -> u64 {
+    let Ok(rd) = fs::read_dir(dir) else { return 0 };
+    rd.flatten().map(|e| if crate::fs::is_dir(&e.path()) { size(&e.path()) } else { e.metadata().map(|m| m.len()).unwrap_or(0) }).sum()
+}
+
 pub fn trash_dir(data: &Path) -> PathBuf {
     data.join("notebooks-trash")
 }

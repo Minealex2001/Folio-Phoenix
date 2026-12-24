@@ -138,7 +138,6 @@ cloud-set-nb-locked-not-up = Locked, not uploaded
 cloud-set-nb-full = No room. Changes stay on this computer.
 cloud-set-nb-not-up = Not uploaded
 
-cloud-set-list-menu = In Folio Cloud…
 cloud-set-list-title = In Folio Cloud
 cloud-set-list-empty = No notebooks yet
 cloud-set-list-empty-sub = Turn on “Sync this notebook” in Settings › Notebook & security.

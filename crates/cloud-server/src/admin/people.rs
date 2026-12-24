@@ -256,9 +256,9 @@ pub async fn resume(State(a): State<Arc<Admin>>, Extension(who): Extension<Admin
 }
 
 /// Give the account its date to go. `None`: it owns notebooks others use, which are not taken from them: their owner
-/// hands them over first.
+/// hands them over first. The same if it is the only one who administrates a team of others.
 pub(super) fn delete_later(db: &Db, row: &AccountRow) -> anyhow::Result<Option<i64>> {
-    if db.books_of(row.id)?.0.iter().any(|b| b["shared"] == true) {
+    if db.books_of(row.id)?.0.iter().any(|b| b["shared"] == true) || db.holds_a_team(row.id)? {
         return Ok(None);
     }
     // Asked twice: the first date stands.

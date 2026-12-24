@@ -224,6 +224,14 @@ impl FolioApp {
             v.update(cx, |v, cx| v.open_cloud(cx));
         }
     }
+
+    /// Ajustes on «Equipo».
+    pub(crate) fn open_team_settings(&mut self, cx: &mut Context<Self>) {
+        self.open_cloud_settings(cx);
+        if let Some(v) = self.sec.settings.clone() {
+            v.update(cx, |v, cx| v.open_team(cx));
+        }
+    }
 }
 
 struct PopoverEnd;

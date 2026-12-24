@@ -249,18 +249,19 @@ impl Identity {
         IdentityPublic { x25519: self.x25519.public(), ed25519: self.ed25519.public() }
     }
 
-    /// The private halves sealed with the AK (`x25519 secret || ed25519 seed`, 64 bytes).
-    pub fn seal(&self, ak: &AccountKey, account: Uuid) -> Vec<u8> {
+    /// `x25519 secret || ed25519 seed`.
+    pub(crate) fn secrets(&self) -> Zeroizing<[u8; 64]> {
         let mut plain = Zeroizing::new([0u8; 64]);
         plain[..32].copy_from_slice(self.x25519.secret());
         plain[32..].copy_from_slice(&self.ed25519.seed()[..]);
-        crypto::wrap(&ak.identity_key(account), &[IDENTITY_AD, account.as_bytes()].concat(), &plain[..])
+        plain
     }
 
-    /// Open the sealed identity and check it is the one whose public halves are `expected` (what the
-    /// server lists for the account): a server that swapped the public keys is caught here.
-    pub fn open(ak: &AccountKey, account: Uuid, sealed: &[u8], expected: &IdentityPublic) -> Result<Identity, KeyError> {
-        let plain = crypto::unwrap(&ak.identity_key(account), &[IDENTITY_AD, account.as_bytes()].concat(), sealed, 64)?;
+    /// From [`Identity::secrets`], if they are the private halves of `expected`.
+    pub(crate) fn from_secrets(plain: &[u8], expected: &IdentityPublic) -> Result<Identity, KeyError> {
+        if plain.len() != 64 {
+            return Err(KeyError::Malformed);
+        }
         let x: [u8; 32] = plain[..32].try_into().expect("32 bytes");
         let e: [u8; 32] = plain[32..].try_into().expect("32 bytes");
         let id = Identity { x25519: X25519Pair::from_secret(&x)?, ed25519: Ed25519Pair::from_seed(&e) };
@@ -268,6 +269,19 @@ impl Identity {
             return Err(KeyError::Signature);
         }
         Ok(id)
+    }
+
+    /// The private halves sealed with the AK (`x25519 secret || ed25519 seed`, 64 bytes).
+    pub fn seal(&self, ak: &AccountKey, account: Uuid) -> Vec<u8> {
+        let plain = self.secrets();
+        crypto::wrap(&ak.identity_key(account), &[IDENTITY_AD, account.as_bytes()].concat(), &plain[..])
+    }
+
+    /// Open the sealed identity and check it is the one whose public halves are `expected` (what the
+    /// server lists for the account): a server that swapped the public keys is caught here.
+    pub fn open(ak: &AccountKey, account: Uuid, sealed: &[u8], expected: &IdentityPublic) -> Result<Identity, KeyError> {
+        let plain = crypto::unwrap(&ak.identity_key(account), &[IDENTITY_AD, account.as_bytes()].concat(), sealed, 64)?;
+        Identity::from_secrets(&plain, expected)
     }
 }
 

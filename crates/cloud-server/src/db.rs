@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail};
 use crate::mail::Lang;
 use crate::oauth::db::SCHEMA_9;
 use crate::invites::SCHEMA_12;
+use crate::teams::SCHEMA_13;
 use crate::plans::{FREE, SCHEMA_10};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::account::{CredId, IdentityPublic, SlotKind};
@@ -28,8 +29,8 @@ use sha2::{Digest, Sha256};
 /// `admin/db.rs`; suspended and deleted accounts). 7: deletion by the account's owner, the language to write to
 /// each account in, and which devices it was told about. 8: attachments nobody uses. 9: the website
 /// (`oauth/db.rs`). 10: plans, backups and versions (`plans.rs`). 11: sessions on somebody else's computer.
-/// 12: C7 (`invites.rs`: invitations to notebooks, and members that left).
-const SCHEMA_VERSION: i64 = 12;
+/// 12: C7 (`invites.rs`: invitations to notebooks, and members that left). 13: teams (`teams.rs`).
+const SCHEMA_VERSION: i64 = 13;
 
 /// Added in 11. `brief`: a browser on somebody else's computer ([`Db::make_brief`]).
 const SCHEMA_11: &str = "ALTER TABLE devices ADD COLUMN brief INTEGER NOT NULL DEFAULT 0;";
@@ -266,7 +267,7 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // What each older schema still needs: all that came after it.
-        const STEPS: [&str; 11] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12];
+        const STEPS: [&str; 12] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12, SCHEMA_13];
         let steps: Option<&[&str]> = match v {
             0 => Some(&STEPS),
             2..SCHEMA_VERSION => Some(&STEPS[v as usize - 1..]),
@@ -468,8 +469,11 @@ impl Db {
         Ok(self.plan(FREE)?.and_then(|p| p.space).unwrap_or(default))
     }
 
-    /// The account's limit: its own, or its plan's.
+    /// The account's limit: its own, or its plan's. Of the owner of a notebook that is a team, the team's.
     pub fn quota_of(&self, account: Uuid, default: u64) -> Result<u64> {
+        if let Some(t) = self.team_of(account)? {
+            return Ok(self.team_space(t, default)?.quota_bytes);
+        }
         let own: Option<i64> = self.conn.query_row("SELECT quota_bytes FROM accounts WHERE id = ?1", [account.to_string()], |r| r.get(0)).optional()?.flatten();
         let own = match own {
             Some(q) => q.max(0) as u64,
@@ -734,8 +738,12 @@ impl Db {
         Ok(Some((IdentityPublic { x25519, ed25519 }, s, d)))
     }
 
+    /// Of an account, or of a team that owns notebooks.
     pub fn identity_of(&self, account: Uuid) -> Result<Option<IdentityPublic>> {
-        Ok(self.account_keys(account)?.map(|k| k.0))
+        match self.account_keys(account)? {
+            Some(k) => Ok(Some(k.0)),
+            None => self.team_identity(account),
+        }
     }
 
     pub fn device_list_version(&self, account: Uuid) -> Result<u64> {
@@ -798,7 +806,7 @@ impl Db {
                 params![id.to_string(), m.account.to_string(), role.as_str(), now_ms(), m.member_key.map(|k| k.to_vec())],
             )?;
         }
-        Ok(())
+        crate::teams::after_roster(tx, id, roster)
     }
 
     fn put_envelopes(tx: &rusqlite::Transaction, id: Uuid, envelopes: &[(Uuid, u32, Vec<u8>)]) -> Result<()> {
@@ -847,6 +855,8 @@ impl Db {
         }
         Self::sync_members(&tx, id, roster)?;
         Self::put_envelopes(&tx, id, envelopes)?;
+        // Whom the roster still lists and is out all the same.
+        tx.execute("DELETE FROM notebook_key_envelopes WHERE notebook_id = ?1 AND account_id IN (SELECT account_id FROM departures WHERE notebook_id = ?1)", [id.to_string()])?;
         tx.commit()?;
         Ok(true)
     }
@@ -930,7 +940,7 @@ impl Db {
     /// Notebooks `account` belongs to.
     pub fn notebooks_of(&self, account: Uuid) -> Result<Vec<NotebookRow>> {
         let mut st = self.conn.prepare(
-            "SELECT n.id, m.role, n.own_password, n.bytes, COALESCE(n.changed_at, n.created_at), n.head_seq, x.sealed
+            "SELECT n.id, m.role, n.own_password, n.bytes, COALESCE(n.changed_at, n.created_at), n.head_seq, x.sealed, (SELECT i.team_id FROM team_identities i WHERE i.id = n.owner_id)
              FROM members m JOIN notebooks n ON n.id = m.notebook_id
              LEFT JOIN notebook_names x ON x.notebook_id = n.id AND x.account_id = m.account_id
              WHERE m.account_id = ?1 AND n.deleted_at IS NULL ORDER BY n.created_at, n.id",
@@ -945,6 +955,7 @@ impl Db {
                     changed_ms: r.get(4)?,
                     head: r.get::<_, i64>(5)? as u64,
                     name: r.get(6)?,
+                    team: r.get::<_, Option<String>>(7)?.map(uuid_of).transpose()?,
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -972,10 +983,12 @@ impl Db {
     pub fn delete_notebook(&mut self, id: Uuid) -> Result<()> {
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let nb = id.to_string();
-        for t in ["batches", "device_counters", "snapshots", "blobs", "members", "member_slots", "notebook_key_envelopes", "roster_handovers", "notebook_names", "versions", "shares", "departures"] {
+        for t in ["batches", "device_counters", "snapshots", "blobs", "members", "member_slots", "notebook_key_envelopes", "roster_handovers", "notebook_names", "versions", "shares", "departures", "team_asks"] {
             tx.execute(&format!("DELETE FROM {t} WHERE notebook_id = ?1"), [&nb])?;
         }
         tx.execute("DELETE FROM opaque_records WHERE owner LIKE 'nb:' || ?1 || ':%'", [&nb])?;
+        // The activity of a team still says the name of what it had.
+        tx.execute("DELETE FROM team_names WHERE notebook_id = ?1 AND NOT EXISTS(SELECT 1 FROM team_log l WHERE l.notebook_id = ?1)", [&nb])?;
         tx.execute("UPDATE notebooks SET deleted_at = ?2, bytes = 0, roster = x'' WHERE id = ?1", params![nb, now_ms()])?;
         tx.commit()?;
         Ok(())
@@ -989,6 +1002,9 @@ impl Db {
 
     /// Bytes the notebooks owned by `account` and its backups take (what the quota counts).
     pub fn used_bytes(&self, account: Uuid) -> Result<u64> {
+        if let Some(t) = self.team_of(account)? {
+            return self.team_used(t);
+        }
         let n: i64 = self.conn.query_row("SELECT (SELECT COALESCE(SUM(bytes), 0) FROM notebooks WHERE owner_id = ?1 AND deleted_at IS NULL) + (SELECT COALESCE(SUM(bytes), 0) FROM backups WHERE account_id = ?1)", [account.to_string()], |r| r.get(0))?;
         Ok(n as u64)
     }
@@ -1200,7 +1216,8 @@ impl Db {
     pub fn compactable_of(&self, whole: &str, account: Uuid) -> Result<Vec<(Uuid, u64)>> {
         let mut st = self.conn.prepare(
             "SELECT s.notebook_id, s.upto_seq FROM snapshots s JOIN notebooks n ON n.id = s.notebook_id
-             WHERE s.doc_key = ?1 AND s.upto_seq > n.compacted_upto AND n.deleted_at IS NULL AND n.owner_id = ?2",
+             WHERE s.doc_key = ?1 AND s.upto_seq > n.compacted_upto AND n.deleted_at IS NULL
+               AND (n.owner_id = ?2 OR n.owner_id IN (SELECT id FROM team_identities WHERE team_id = (SELECT team_id FROM team_identities WHERE id = ?2)))",
         )?;
         let v = st.query_map([whole, &account.to_string()], |r| Ok((uuid_of(r.get(0)?)?, r.get::<_, i64>(1)? as u64)))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
@@ -1249,9 +1266,9 @@ impl Db {
 mod tests {
     use super::*;
 
-    /// A database of an earlier version (schema 2 to 10) opens, keeps what it had and gets what is new.
+    /// A database of an earlier version (schema 2 to 12) opens, keeps what it had and gets what is new.
     #[test]
-    fn schemas_2_to_10_are_migrated() {
+    fn schemas_2_to_12_are_migrated() {
         migrated(2, SCHEMA);
         migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
         migrated(4, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4}"));
@@ -1261,6 +1278,7 @@ mod tests {
         migrated(9, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} INSERT INTO settings VALUES ('default_limit', '9');"));
         migrated(10, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10}"));
         migrated(11, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11}"));
+        migrated(12, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12}"));
     }
 
     fn migrated(from: i64, schema: &str) {

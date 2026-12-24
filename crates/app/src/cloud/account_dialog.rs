@@ -39,6 +39,11 @@ pub(super) fn day(ms: i64) -> String {
     crate::recovery_pdf::spanish_date(ms + crate::clock::Clock::now().offset_ms)
 }
 
+/// What went wrong, in words.
+pub(super) fn error_words(e: &anyhow::Error) -> gpui::SharedString {
+    errors::shown(e).now().unwrap_or_else(|| tr!("cloud-acct-err-other").into())
+}
+
 type Then = Box<dyn FnOnce(&mut FolioApp, &mut Context<FolioApp>)>;
 
 #[derive(Default)]

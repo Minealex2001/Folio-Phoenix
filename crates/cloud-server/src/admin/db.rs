@@ -471,24 +471,26 @@ impl Db {
     /// address or keys, but for the public ones (see `SCHEMA_6`). It can be run again if it was cut short.
     pub fn purge_account(&mut self, account: Uuid) -> Result<Vec<Uuid>> {
         let id = account.to_string();
-        let owned: Vec<Uuid> = {
+        let mut owned: Vec<Uuid> = {
             let mut st = self.conn.prepare("SELECT id FROM notebooks WHERE owner_id = ?1 AND deleted_at IS NULL")?;
             st.query_map([&id], |r| uuid_of(r.get(0)?))?.collect::<rusqlite::Result<_>>()?
         };
         for nb in &owned {
             self.delete_notebook(*nb)?;
         }
+        owned.extend(self.purge_teams_of(account)?);
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM sessions WHERE device_id IN (SELECT id FROM devices WHERE account_id = ?1)", [&id])?;
         tx.execute("UPDATE devices SET label = NULL, revoked_at = COALESCE(revoked_at, ?2) WHERE account_id = ?1", params![id, now_ms()])?;
-        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants", "departures"] {
+        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants", "departures", "team_names", "team_asks"] {
             tx.execute(&format!("DELETE FROM {t} WHERE account_id = ?1"), [&id])?;
         }
         tx.execute("DELETE FROM opaque_records WHERE owner = 'acct:' || ?1 OR owner LIKE 'nb:%:' || ?1", [&id])?;
         tx.execute("DELETE FROM backup_pieces WHERE backup_id IN (SELECT id FROM backups WHERE account_id = ?1)", [&id])?;
         tx.execute("DELETE FROM backups WHERE account_id = ?1", [&id])?;
         tx.execute("DELETE FROM shares WHERE accepted_by = ?1", [&id])?;
-        for t in ["email_codes", "invites", "shares"] {
+        tx.execute("DELETE FROM team_invites WHERE accepted_by = ?1", [&id])?;
+        for t in ["email_codes", "invites", "shares", "team_invites"] {
             tx.execute(&format!("DELETE FROM {t} WHERE email = (SELECT email FROM accounts WHERE id = ?1)"), [&id])?;
         }
         tx.execute(

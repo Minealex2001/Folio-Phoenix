@@ -8,6 +8,7 @@ use crate::desktop::{Lang, accept_lang, asset};
 
 const ES: &[(&str, &str)] = &[
     ("title", "Te han invitado a una libreta"),
+    ("team", "Te han invitado a un equipo"),
     ("how", "Copia el enlace y, en Folio, abre el menú de libretas › En Folio Cloud › Tengo un enlace."),
     ("copy", "Copiar enlace"),
     ("copied", "Copiado"),
@@ -17,6 +18,7 @@ const ES: &[(&str, &str)] = &[
 ];
 const EN: &[(&str, &str)] = &[
     ("title", "You are invited to a notebook"),
+    ("team", "You are invited to a team"),
     ("how", "Copy the link and, in Folio, open the notebooks menu › In Folio Cloud › I have a link."),
     ("copy", "Copy link"),
     ("copied", "Copied"),

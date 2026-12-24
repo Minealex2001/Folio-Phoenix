@@ -56,6 +56,22 @@
 //! | `GET /invites/{id}` | – | [`InviteGot`] |
 //! | `POST /invites/{id}/accept` | [`AcceptInvite`] | – |
 //! | `POST /invites/{id}/decline` | – | – |
+//! | `GET /teams` | – | [`Teams`] |
+//! | `POST /teams` | [`PutTeam`] | – (403: the plan has no teams; 409: it pays for one already) |
+//! | `PUT /teams/{id}` | [`PutTeam`] | – (409: another version got in first) |
+//! | `DELETE /teams/{id}` | – | – (409: it still has notebooks) |
+//! | `POST /teams/{id}/leave` | – | – (409: nobody else administrates it) |
+//! | `GET /teams/{id}/log` | – | [`TeamLog`] |
+//! | `POST /teams/{id}/invites` | [`PutInvite`] | – |
+//! | `PUT /teams/{id}/invites/{invite}/secret` | [`PutInviteSecret`] | – |
+//! | `DELETE /teams/{id}/invites/{invite}` | – | – |
+//! | `GET /team-invites` | – | [`TeamInvites`] |
+//! | `GET /team-invites/{id}` | – | [`TeamInviteGot`] |
+//! | `POST /team-invites/{id}/accept` | [`AcceptTeamInvite`] | – |
+//! | `POST /team-invites/{id}/decline` | – | – |
+//! | `GET /notebooks/{id}/team` | – | [`TeamBookKeys`] |
+//! | `PUT /notebooks/{id}/team/names` | [`PutBookNames`] | – |
+//! | `POST /notebooks/{id}/team/ask` | [`PutAsk`] | – |
 //! | `GET /notebooks/{id}/keys` | – | [`MemberKeys`] |
 //! | `PUT /notebooks/{id}/slots` | [`PutSlots`] | – |
 //! | `POST /auth/passkey/login/start` | – | [`PasskeyOptions`] |
@@ -423,6 +439,172 @@ pub struct People {
     pub leaving: Vec<Uuid>,
 }
 
+// ------------------------------------------------------------------ teams
+
+/// A signed [`crate::team::TeamDoc`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutTeam {
+    #[serde(with = "serde_bytes")]
+    pub doc: Vec<u8>,
+}
+
+/// A team as one of its people sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRow {
+    pub id: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub doc: Vec<u8>,
+    /// The documents where its identity changed, oldest first.
+    pub handovers: Vec<serde_bytes::ByteBuf>,
+    pub people: Vec<Person>,
+    pub notebooks: Vec<TeamBookRow>,
+    pub space: TeamSpace,
+    /// Only for who administrates it.
+    pub invites: Vec<InviteSent>,
+    /// Who left and is still in the document.
+    pub leaving: Vec<Uuid>,
+}
+
+/// Its limit is `per_person` for each one who edits. The plan of `payer` says how much that is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSpace {
+    pub used_bytes: u64,
+    pub quota_bytes: u64,
+    pub per_person: u64,
+    pub editors: u32,
+    /// `None`: nobody pays for it now, so nothing more is uploaded.
+    pub payer: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamBookRow {
+    pub id: Uuid,
+    pub own_password: bool,
+    pub bytes: u64,
+    pub changed_ms: i64,
+    /// What this account is in it now (`None`: not let in yet, or not at all).
+    pub role: Option<crate::wire::Role>,
+    /// Sealed with the team's key, or to this account.
+    #[serde(default, with = "serde_bytes")]
+    pub name: Option<Vec<u8>>,
+    /// This account chose its password and waits for an admin's Folio.
+    pub asked: bool,
+    /// Its roster is behind the team's document (only for who administrates the team).
+    #[serde(default)]
+    pub todo: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Teams {
+    pub teams: Vec<TeamRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamInviteGot {
+    pub id: Uuid,
+    pub team: Uuid,
+    /// A signed [`crate::team::TeamInvite`].
+    #[serde(with = "serde_bytes")]
+    pub invite: Vec<u8>,
+    #[serde(with = "serde_bytes")]
+    pub card: Vec<u8>,
+    #[serde(default, with = "serde_bytes")]
+    pub sealed: Option<Vec<u8>>,
+    /// The team's identity.
+    pub owner: AccountCard,
+    pub members: u32,
+    pub notebooks: u32,
+    pub waiting: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamInvites {
+    pub invites: Vec<TeamInviteGot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptTeamInvite {
+    /// A signed [`crate::team::TeamAcceptance`].
+    #[serde(with = "serde_bytes")]
+    pub acceptance: Vec<u8>,
+}
+
+/// `GET /notebooks/{id}/team`, for who administrates the team that owns it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamBookKeys {
+    /// The notebook's keys, sealed to the team's identity.
+    pub envelopes: Vec<EnvelopeOut>,
+    /// Signed [`crate::team::Ask`]s.
+    pub asks: Vec<serde_bytes::ByteBuf>,
+    pub names: Vec<BookName>,
+}
+
+/// `account`: who it is sealed to; `None`: with the team's key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookName {
+    pub account: Option<Uuid>,
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
+}
+
+/// These and no others. By an admin of its team, or its owner before handing it to one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutBookNames {
+    pub team: Uuid,
+    pub names: Vec<BookName>,
+}
+
+/// Somebody of the team registered their password for the notebook; an admin's Folio lets them in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutAsk {
+    #[serde(with = "serde_bytes")]
+    pub ask: Vec<u8>,
+    pub slots: Vec<Slot>,
+}
+
+/// What happened in a team. Kept as text in the protocol: a client shows the ones it knows.
+pub mod team_log {
+    pub const CREATED: &str = "created";
+    pub const RENAMED: &str = "renamed";
+    pub const CAME: &str = "came";
+    pub const LEFT: &str = "left";
+    pub const REMOVED: &str = "removed";
+    pub const ROLE: &str = "role";
+    /// A notebook became the team's.
+    pub const MOVED: &str = "moved";
+    /// Or somebody's again.
+    pub const GIVEN: &str = "given";
+    /// Who enters a notebook changed.
+    pub const ACCESS: &str = "access";
+    /// Somebody from outside came into a notebook, or went out of it.
+    pub const SHARED: &str = "shared";
+    pub const UNSHARED: &str = "unshared";
+    pub const DELETED: &str = "deleted";
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamLogRow {
+    pub at_ms: i64,
+    /// One of [`team_log`].
+    pub what: String,
+    pub who: Uuid,
+    pub who_email: Option<String>,
+    /// To whom.
+    pub whom: Option<Uuid>,
+    pub whom_email: Option<String>,
+    pub notebook: Option<Uuid>,
+    /// Its name, sealed as in [`TeamBookRow`] (also of one deleted).
+    #[serde(default, with = "serde_bytes")]
+    pub name: Option<Vec<u8>>,
+    pub role: Option<String>,
+}
+
+/// The newest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamLog {
+    pub rows: Vec<TeamLogRow>,
+}
+
 /// What was sealed with the keys of earlier epochs and is on the server again under the current one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Purge {
@@ -480,6 +662,9 @@ pub struct PlanInfo {
     /// How long pages' versions are kept (0: not at all).
     pub history_days: u32,
     pub backups: Option<BackupPolicy>,
+    /// It may pay for a team.
+    #[serde(default)]
+    pub team: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -665,6 +850,9 @@ pub struct NotebookRow {
     /// This account's name for it (`names.rs`).
     #[serde(with = "serde_bytes")]
     pub name: Option<Vec<u8>>,
+    /// The team that owns it.
+    #[serde(default)]
+    pub team: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -993,6 +1181,12 @@ mod tests {
             let _ = decode::<PasskeyList>(&b);
             let _ = decode::<LinkView>(&b);
             let _ = decode::<LinkOffer>(&b);
+            let _ = decode::<Teams>(&b);
+            let _ = decode::<TeamInviteGot>(&b);
+            let _ = decode::<TeamBookKeys>(&b);
+            let _ = decode::<PutAsk>(&b);
+            let _ = crate::team::TeamDoc::peek(&b[1..]);
+            let _ = crate::team::TeamInvite::peek(&b);
         }
     }
 }

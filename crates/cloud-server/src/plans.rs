@@ -59,6 +59,9 @@ pub struct Plan {
     pub backups: bool,
     pub backup_keep: u32,
     pub backup_days: u32,
+    /// Who has it may pay for a team: `space` for each person who edits in it.
+    #[serde(default)]
+    pub team: bool,
 }
 
 impl Plan {
@@ -88,7 +91,7 @@ impl Plan {
     }
 
     pub fn info(&self, id: &str) -> PlanInfo {
-        PlanInfo { id: id.into(), name_es: self.name.es.clone(), name_en: self.name.en.clone(), history_days: self.history_days, backups: self.policy() }
+        PlanInfo { id: id.into(), name_es: self.name.es.clone(), name_en: self.name.en.clone(), history_days: self.history_days, backups: self.policy(), team: self.team }
     }
 }
 

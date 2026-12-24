@@ -138,7 +138,6 @@ cloud-set-nb-locked-not-up = Bloqueada, sin subir
 cloud-set-nb-full = Sin espacio. Los cambios se quedan en este equipo.
 cloud-set-nb-not-up = Sin subir
 
-cloud-set-list-menu = En Folio Cloud…
 cloud-set-list-title = En Folio Cloud
 cloud-set-list-empty = Aún no hay libretas
 cloud-set-list-empty-sub = Activa «Sincronizar esta libreta» en Ajustes › Libreta y seguridad.

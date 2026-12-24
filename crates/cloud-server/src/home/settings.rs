@@ -253,6 +253,8 @@ impl Settings {
             backups: self.books,
             backup_keep: 7,
             backup_days: 14,
+            // There is nothing to pay on a server of one's own.
+            team: true,
         }
     }
 }
@@ -335,6 +337,12 @@ impl Db {
         }
         tx.commit()?;
         self.policy = s.into();
+        Ok(())
+    }
+
+    /// A server of one's own from before there were teams has them too.
+    pub fn teams_for_all(&self) -> Result<()> {
+        self.conn.execute("UPDATE plans SET published = json_set(published, '$.team', json('true')) WHERE id = ?1 AND published IS NOT NULL", [FREE])?;
         Ok(())
     }
 

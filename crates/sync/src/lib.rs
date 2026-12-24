@@ -8,6 +8,7 @@
 //! - [`manage`]: the account's space, devices, recovery key and list of notebooks; `removals.rs`: taking a device
 //!   out, finished later if it was cut short.
 //! - [`find`]: a server of one's own, in the network of the house or at a typed address.
+//! - [`share`]: people in a notebook, by invitation; [`team`]: teams, which own notebooks.
 //! - [`space`]: what takes the account's space, and its backups.
 //! - [`secrets`]: where the secrets live (the system keychain; a file only in tests).
 //! - [`device`]: this device's id, Ed25519 key (keychain) and batch counter.
@@ -49,6 +50,7 @@ pub mod rt;
 pub mod secrets;
 pub mod share;
 pub mod space;
+pub mod team;
 pub mod transport;
 
 pub use account::{Account, AccountError, CodeChecked, NewAccount, Place, SignIn, SignedIn, Unlock};
@@ -58,6 +60,7 @@ pub use link::{LinkGuest, LinkHost};
 pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
 pub use share::{Invitation, Pending, Settled, Sharing, SharedWith, read_link};
 pub use space::CloudBackup;
+pub use team::{Access, Team, TeamDid, TeamEvent, TeamInvitation, TeamNotebook, TeamPending, TeamPerson, TeamRole, read_team_link};
 pub use passkey::page::Browser;
 pub use passkey::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};
 #[cfg(not(target_arch = "wasm32"))]

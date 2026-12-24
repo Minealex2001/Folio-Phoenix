@@ -31,6 +31,10 @@ pub(crate) struct Shared {
     /// Signed in with the recovery key: its proof, until there is a new password.
     pub(crate) recovery: Mutex<Option<Zeroizing<[u8; 32]>>>,
     pub(crate) owners: crate::engine::Owners,
+    /// Reading the teams, one at a time.
+    pub(crate) teams: tokio::sync::Mutex<()>,
+    /// [`Account::settle_teams`], one at a time.
+    pub(crate) settling: tokio::sync::Mutex<()>,
 }
 
 /// A removal not finished yet.

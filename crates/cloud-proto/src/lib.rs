@@ -21,6 +21,7 @@
 //! - [`link`]: the account key from a signed-in device to a new one with a short code (SPAKE2).
 //! - [`invite`]: inviting someone to a notebook, and accepting.
 //! - [`roster`]: notebook keys per epoch, envelopes, member keys, signed roster.
+//! - [`team`]: a team: its signed document, its identity and key, its invitations.
 //! - [`backup`]: a notebook's backup, sealed in pieces with the account key.
 //! - [`versions`]: a page's versions (its history), sealed with the notebook keys.
 //! - [`api`]: HTTP bodies of the account and key routes.
@@ -46,6 +47,7 @@ pub mod prf;
 pub mod recovery;
 pub mod roster;
 pub mod seal;
+pub mod team;
 pub mod versions;
 pub mod wire;
 

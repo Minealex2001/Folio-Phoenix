@@ -91,7 +91,8 @@ salido ninguno. «Cerca del límite» es a partir del 80 %; el disco avisa a par
 list: [{id, at, bytes, checked}]}, mail: {ok, last, dev}, errors: [{kind, count, first, last, accounts, detail}]}`. `progress` de 0 a 1.
 `system` es lo demás que ocupa el disco. `errors[].kind`: `mail`, `too_large`, `internal`, `backup`; la página pone el título y qué hacer.
 
-`Plan`: `{name: {es, en}, about: {es, en}, space, history_days, backups, backup_keep, backup_days}`; `space` nulo es el de `--quota-bytes`. Sin precio ni
+`Plan`: `{name: {es, en}, about: {es, en}, space, history_days, backups, backup_keep, backup_days, team}`; `team`: quien lo tiene paga equipos y
+`space` es por persona que edita; `space` nulo es el de `--quota-bytes`. Sin precio ni
 venta hasta la C9.
 
 Registro: `kind` es `acc`, `inv`, `srv` o `plan`. `action` y `args` (la página escribe la frase en su idioma): `invite {email}`,

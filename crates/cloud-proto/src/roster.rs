@@ -147,7 +147,7 @@ pub struct RoleSpan {
 pub struct RosterMember {
     pub account: Uuid,
     pub identity: IdentityPublic,
-    /// The member key's public half (own-password notebooks).
+    /// The member key's public half (own-password notebooks). A team that owns one has none.
     #[serde(default, with = "serde_bytes")]
     pub member_key: Option<[u8; 32]>,
     /// Ordered by `from_epoch`.
@@ -342,7 +342,8 @@ impl Roster {
             if m.roles.is_empty() || m.roles.windows(2).any(|w| w[0].from_epoch >= w[1].from_epoch) {
                 return Err(M("role spans"));
             }
-            if self.own_password && m.role_now(self).is_some() && m.member_key.is_none() {
+            // (a team that owns the notebook has no password: its envelopes are sealed to its identity)
+            if self.own_password && m.role_now(self).is_some() && m.member_key.is_none() && m.account != self.owner {
                 return Err(M("member key missing"));
             }
         }
@@ -393,11 +394,11 @@ impl Roster {
         let mut pin = match pin {
             Some(p) => {
                 // Follow handovers signed by the owner of the moment. Those this device is already past were
-                // signed by owners it no longer knows; the last may be the roster itself, checked below.
+                // signed by owners it no longer knows (so may be those from before the one it expects); the last may be the roster itself, checked below.
                 let mut pin = p.clone();
                 for h in handovers {
-                    let (_, old) = Roster::peek(h)?;
-                    if old.notebook != notebook || old.version <= pin.version || old.version >= unverified.version {
+                    let (by, old) = Roster::peek(h)?;
+                    if by != pin.account || old.notebook != notebook || old.version <= pin.version || old.version >= unverified.version {
                         continue;
                     }
                     let (by, r) = Roster::verify_with(h, &pin.ed25519)?;
@@ -458,8 +459,8 @@ pub fn envelopes_for(roster: &Roster, nk: &NotebookKey, epoch: u32) -> Result<BT
     for m in roster.members.iter().filter(|m| m.role_at(epoch).is_some()) {
         let (to, public) = match (roster.own_password, m.member_key) {
             (true, Some(k)) => (Recipient::Member, k),
-            (true, None) => return Err(KeyError::Malformed),
-            (false, _) => (Recipient::Identity, m.identity.x25519),
+            (true, None) if m.account != roster.owner => return Err(KeyError::Malformed),
+            _ => (Recipient::Identity, m.identity.x25519),
         };
         out.insert(m.account, seal_envelope(nk, roster.notebook, epoch, m.account, to, &public)?);
     }
@@ -561,6 +562,9 @@ mod tests {
         // The chain stays there: devices past it, and those that see the notebook for the first time.
         Roster::verify(&s4, nb(), Some(&pin3), std::slice::from_ref(&s3)).unwrap();
         assert_eq!(Roster::verify(&s4, nb(), None, std::slice::from_ref(&s3)).unwrap().1.account, b);
+        // And who only knows its owner of now, by an invitation.
+        let invited = OwnerPin { account: b, ed25519: ib.public().ed25519, version: 0, handed_by: None };
+        assert_eq!(Roster::verify(&s4, nb(), Some(&invited), std::slice::from_ref(&s3)).unwrap().1.version, 4);
         // The roster that hands it over, fetched again before there is another, and at first sight.
         let (_, again) = Roster::verify(&s3, nb(), Some(&pin3), std::slice::from_ref(&s3)).unwrap();
         assert_eq!(again, pin3);
@@ -597,9 +601,20 @@ mod tests {
         let check = r.epoch_info(1).unwrap().key_check;
         assert_eq!(open_envelope(&env[&a], &mk, nb(), 1, a, Recipient::Member, &check).unwrap().bytes(), nk.bytes());
         assert!(open_envelope(&env[&a], &ia.x25519, nb(), 1, a, Recipient::Identity, &check).is_err(), "the identity alone does not open it");
-        let mut bad = r.clone();
+        // Everybody but the owner, which may be a team: it has no password, and is sealed the keys to its identity.
+        let (team, it) = (Uuid::from_bytes([3; 16]), Identity::generate());
+        let mut moved = r.next();
+        moved.owner = team;
+        moved.set_role(team, it.public(), None, Some(Role::Owner));
+        moved.set_role(a, ia.public(), None, Some(Role::Editor));
+        Roster::peek(&moved.sign(a, &ia.ed25519)).unwrap();
+        let env = envelopes_for(&moved, &nk, 1).unwrap();
+        assert!(open_envelope(&env[&team], &it.x25519, nb(), 1, team, Recipient::Identity, &check).is_ok());
+        assert!(open_envelope(&env[&a], &mk, nb(), 1, a, Recipient::Member, &check).is_ok());
+        let mut bad = moved.clone();
         bad.members[0].member_key = None;
         assert!(Roster::peek(&bad.sign(a, &ia.ed25519)).is_err());
+        assert!(envelopes_for(&bad, &nk, 1).is_err());
     }
 
     proptest! {

@@ -37,7 +37,9 @@ pub const PROTO_MAJOR: u8 = 1;
 /// `/notebooks/{id}/history`), asked only of servers that say at least [`MINOR_PLANS`].
 /// 11: invitations and who is in a notebook ([`crate::api::People`], `/invites`), asked only of servers that say at least
 /// [`MINOR_SHARE`]; `InvitesChanged` and `Presence` are sent only to clients that say it.
-pub const PROTO_MINOR: u16 = 11;
+/// 12: teams ([`crate::team`], `/teams`), asked only of servers that say at least [`MINOR_TEAMS`]. `InvitesChanged` also
+/// says that something of a team changed.
+pub const PROTO_MINOR: u16 = 12;
 pub const MINOR_ACCOUNT: u16 = 1;
 pub const MINOR_UNSUBSCRIBE: u16 = 2;
 pub const MINOR_USED: u16 = 6;
@@ -46,6 +48,7 @@ pub const MINOR_PARTS: u16 = 8;
 pub const MINOR_REKEY: u16 = 9;
 pub const MINOR_PLANS: u16 = 10;
 pub const MINOR_SHARE: u16 = 11;
+pub const MINOR_TEAMS: u16 = 12;
 
 /// The snapshot document key that covers the whole notebook. Only a snapshot under this key lets
 /// the server drop the batches it covers (see `folio-cloud`'s compaction).

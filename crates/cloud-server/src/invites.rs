@@ -96,18 +96,23 @@ impl Db {
             sealed: s.sealed,
             owner: AccountCard { account: owner, identity },
             own_password: self.own_password(s.notebook)?,
-            members: self.member_count(s.notebook)? as u32,
+            // (a team that owns it is not somebody)
+            members: self.member_count(s.notebook)? as u32 - u32::from(self.team_of(owner)?.is_some()),
             bytes: self.notebook_bytes(s.notebook)?,
             waiting: s.accepted_by == Some(account),
         }))
     }
 
-    /// Owners that invited `email`: its account can be sealed the secrets now.
+    /// Who invited the account (to a notebook or a team): its account can be sealed the secrets now.
     pub(crate) fn inviters_of(&self, account: Uuid) -> Result<Vec<Uuid>> {
         let mut st = self.conn.prepare(
             "SELECT DISTINCT n.owner_id FROM shares s JOIN notebooks n ON n.id = s.notebook_id JOIN accounts a ON a.email = s.email WHERE a.id = ?1 AND s.sealed_for IS NULL AND n.deleted_at IS NULL",
         )?;
-        let v = st.query_map([account.to_string()], |r| uuid_of(r.get(0)?))?.collect::<rusqlite::Result<_>>()?;
+        let owners: Vec<Uuid> = st.query_map([account.to_string()], |r| uuid_of(r.get(0)?))?.collect::<rusqlite::Result<_>>()?;
+        let mut v = self.team_inviters_of(account)?;
+        for o in owners {
+            v.extend(self.leaders(o)?);
+        }
         Ok(v)
     }
 
@@ -117,7 +122,7 @@ impl Db {
         Ok(v)
     }
 
-    fn sent(&self, nb: Uuid) -> Result<Vec<InviteSent>> {
+    pub(crate) fn sent(&self, nb: Uuid) -> Result<Vec<InviteSent>> {
         type Row = (InviteSent, Option<String>, Option<String>);
         let mut st = self.conn.prepare("SELECT id, invite, kept, email, accepted, accepted_by, sealed_for FROM shares WHERE notebook_id = ?1 AND (accepted IS NOT NULL OR expires_at > ?2) ORDER BY at")?;
         let rows: Vec<Row> = st
@@ -139,7 +144,7 @@ impl Db {
         Ok(out)
     }
 
-    fn leaving(&self, nb: Uuid) -> Result<Vec<Uuid>> {
+    pub(crate) fn leaving(&self, nb: Uuid) -> Result<Vec<Uuid>> {
         let mut st = self.conn.prepare("SELECT account_id FROM departures WHERE notebook_id = ?1")?;
         let v = st.query_map([nb.to_string()], |r| uuid_of(r.get(0)?))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
@@ -170,7 +175,8 @@ impl Db {
                 }
                 // The password it has just registered to come back is not the one it had.
                 tx.execute(
-                    "DELETE FROM opaque_records WHERE owner = ?1 AND NOT EXISTS(SELECT 1 FROM shares WHERE notebook_id = ?2 AND accepted_by = ?3)",
+                    "DELETE FROM opaque_records WHERE owner = ?1 AND NOT EXISTS(SELECT 1 FROM shares WHERE notebook_id = ?2 AND accepted_by = ?3)
+                       AND NOT EXISTS(SELECT 1 FROM team_asks WHERE notebook_id = ?2 AND account_id = ?3)",
                     params![opaque::owner_notebook(id, m.account), nb, account],
                 )?;
             }
@@ -195,12 +201,12 @@ fn bad(what: &str) -> HttpErr {
     plain(StatusCode::BAD_REQUEST, what)
 }
 
-/// The notebook's owner, or why not.
-fn owned(db: &Db, nb: Uuid, account: Uuid) -> Result<Result<(), HttpErr>> {
-    Ok(match db.owner_of(nb)? {
-        None => Err(Reject::UnknownNotebook.into()),
-        Some(o) if o != account => Err(plain(StatusCode::FORBIDDEN, "only the owner invites")),
-        Some(_) => Ok(()),
+/// The notebook's owner, if `account` is it or administrates it; or why not.
+fn owned(db: &Db, nb: Uuid, account: Uuid) -> Result<Result<Uuid, HttpErr>> {
+    Ok(match db.leads(nb, account)? {
+        Some(o) => Ok(o),
+        None if db.owner_of(nb)?.is_none() => Err(Reject::UnknownNotebook.into()),
+        None => Err(plain(StatusCode::FORBIDDEN, "only the owner invites")),
     })
 }
 
@@ -208,11 +214,10 @@ pub async fn people(State(app): State<Arc<App>>, headers: HeaderMap, Path(nb): P
     let who = ready(&app, &headers).await?;
     let p = app
         .db(move |db| {
-            let role = match crate::check_member(db, nb, who.account) {
-                Ok(r) => r,
-                Err(r) => return Ok(Err(HttpErr::from(r))),
-            };
-            let owner = role == Role::Owner;
+            let owner = db.leads(nb, who.account)?.is_some();
+            if !owner && let Err(r) = crate::check_member(db, nb, who.account) {
+                return Ok(Err(HttpErr::from(r)));
+            }
             Ok(Ok(People { people: db.people(nb)?, invites: if owner { db.sent(nb)? } else { Vec::new() }, leaving: if owner { db.leaving(nb)? } else { Vec::new() } }))
         })
         .await??;
@@ -231,15 +236,16 @@ pub async fn create(State(app): State<Arc<App>>, headers: HeaderMap, Path(nb): P
         return Err(Reject::RateLimited { retry_after_ms: 3_600_000 }.into());
     }
     let dev = app.cfg.dev;
-    let (to, from) = app
+    let (to, from, leaders) = app
         .db(move |db| {
-            if let Err(e) = owned(db, nb, me)? {
-                return Ok(Err(e));
-            }
-            let Some(identity) = db.identity_of(me)? else { return Ok(Err(Reject::UnknownNotebook.into())) };
+            let owner = match owned(db, nb, me)? {
+                Ok(o) => o,
+                Err(e) => return Ok(Err(e)),
+            };
+            let Some(identity) = db.identity_of(owner)? else { return Ok(Err(Reject::UnknownNotebook.into())) };
             let now = now_ms();
             let i = match Invite::verify(&req.invite, &identity.ed25519) {
-                Ok(i) if i.notebook == nb && i.owner == me && i.expires_ms > now && i.expires_ms <= now + LASTS_MS + 3_600_000 => i,
+                Ok(i) if i.notebook == nb && i.owner == owner && i.expires_ms > now && i.expires_ms <= now + LASTS_MS + 3_600_000 => i,
                 _ => return Ok(Err(bad("the invitation does not check"))),
             };
             let account = email.as_deref().map(|e| db.account_by_email(e)).transpose()?.flatten();
@@ -268,11 +274,13 @@ pub async fn create(State(app): State<Arc<App>>, headers: HeaderMap, Path(nb): P
             if n == 0 {
                 return Ok(Err(plain(StatusCode::CONFLICT, "invitation id taken")));
             }
-            Ok(Ok((email.map(|e| (e, account)), db.email_of(me)?.unwrap_or_default())))
+            Ok(Ok((email.map(|e| (e, account)), db.email_of(me)?.unwrap_or_default(), db.leaders(owner)?)))
         })
         .await??;
     folio_log::info("cloud: invited to a notebook", &[("notebook", folio_log::text(nb.to_string())), ("by_link", to.is_none().into())]);
-    app.hub.notify(me, ServerMsg::InvitesChanged);
+    for a in leaders {
+        app.hub.notify(a, ServerMsg::InvitesChanged);
+    }
     if let Some((email, account)) = to {
         if let Some(a) = account {
             app.hub.notify(a, ServerMsg::InvitesChanged);
@@ -280,7 +288,7 @@ pub async fn create(State(app): State<Arc<App>>, headers: HeaderMap, Path(nb): P
         let server = app.cfg.public_url.clone().unwrap_or_default();
         let app = app.clone();
         // Its failure is noted by `App::mail`.
-        tokio::spawn(async move { drop(app.mail(&email, Mail::Share { from, server }, None).await) });
+        tokio::spawn(async move { drop(app.mail(&email, Mail::Share { from, server, team: false }, None).await) });
     }
     Ok(StatusCode::OK.into_response())
 }
@@ -316,16 +324,18 @@ pub async fn withdraw(State(app): State<Arc<App>>, headers: HeaderMap, Path((nb,
             if let Err(e) = owned(db, nb, me)? {
                 return Ok(Err(e));
             }
-            let Some(s) = db.share(id)?.filter(|s| s.notebook == nb) else { return Ok(Ok(None)) };
+            let mut told = db.owner_of(nb)?.map_or(Ok(Vec::new()), |o| db.leaders(o))?;
+            let Some(s) = db.share(id)?.filter(|s| s.notebook == nb) else { return Ok(Ok(told)) };
             db.conn.execute("DELETE FROM shares WHERE id = ?1", [id.to_string()])?;
-            Ok(Ok(match (s.accepted_by, s.email) {
+            told.extend(match (s.accepted_by, s.email) {
                 (Some(a), _) => Some(a),
                 (None, Some(e)) => db.account_by_email(&e)?,
                 _ => None,
-            }))
+            });
+            Ok(Ok(told))
         })
         .await??;
-    for a in told.into_iter().chain([me]) {
+    for a in told {
         app.hub.notify(a, ServerMsg::InvitesChanged);
     }
     Ok(StatusCode::OK.into_response())
@@ -389,11 +399,11 @@ pub async fn accept(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): P
                 "UPDATE shares SET accepted = ?2, accepted_by = ?3, slots = ?4 WHERE id = ?1",
                 params![id.to_string(), req.acceptance, me.to_string(), own.then(|| wire::encode(&req.slots))],
             )?;
-            Ok(Ok(owner))
+            Ok(Ok(db.leaders(owner)?))
         })
         .await??;
     folio_log::info("cloud: invitation accepted", &[("account", folio_log::text(me.to_string()))]);
-    for a in [owner, me] {
+    for a in owner.into_iter().chain([me]) {
         app.hub.notify(a, ServerMsg::InvitesChanged);
     }
     Ok(StatusCode::OK.into_response())
@@ -404,13 +414,13 @@ pub async fn decline(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): 
     let me = who.account;
     let owner = app
         .db(move |db| {
-            let Some(s) = db.share_for(id, me)? else { return Ok(None) };
+            let Some(s) = db.share_for(id, me)? else { return Ok(Vec::new()) };
             // A link may still be for somebody else.
             if s.email.is_none() && s.accepted_by.is_none() {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             db.conn.execute("DELETE FROM shares WHERE id = ?1", [id.to_string()])?;
-            db.owner_of(s.notebook)
+            db.owner_of(s.notebook)?.map_or(Ok(Vec::new()), |o| db.leaders(o))
         })
         .await?;
     for a in owner.into_iter().chain([me]) {
@@ -429,21 +439,23 @@ pub async fn leave(State(app): State<Arc<App>>, headers: HeaderMap, Path(nb): Pa
                 Ok(_) => {}
                 Err(r) => return Ok(Err(HttpErr::from(r))),
             }
-            let tx = db.conn.transaction()?;
-            let p = params![nb.to_string(), me.to_string()];
-            tx.execute("INSERT OR REPLACE INTO departures(notebook_id, account_id, at) VALUES (?1, ?2, ?3)", params![nb.to_string(), me.to_string(), now_ms()])?;
-            for t in ["members", "member_slots", "notebook_key_envelopes", "notebook_names"] {
-                tx.execute(&format!("DELETE FROM {t} WHERE notebook_id = ?1 AND account_id = ?2"), p)?;
+            let Some(owner) = db.owner_of(nb)? else { return Ok(Err(Reject::UnknownNotebook.into())) };
+            if let Some(t) = db.team_of(owner)?
+                && db.team_role(t, me)?.is_some()
+            {
+                return Ok(Err(plain(StatusCode::UNPROCESSABLE_ENTITY, "who is in the team leaves the team")));
             }
-            tx.execute("DELETE FROM opaque_records WHERE owner = ?1", [opaque::owner_notebook(nb, me)])?;
+            let tx = db.conn.transaction()?;
+            crate::teams::cut(&tx, nb, me)?;
             tx.commit()?;
-            Ok(Ok(db.owner_of(nb)?))
+            db.note_book(owner, me, folio_cloud_proto::api::team_log::UNSHARED, Some(me), nb, None)?;
+            Ok(Ok(db.leaders(owner)?))
         })
         .await??;
     folio_log::info("cloud: a member left", &[("notebook", folio_log::text(nb.to_string()))]);
     app.hub.drop_account(nb, me);
     app.hub.forward(nb, 0, Fwd::MemberChanged { notebook: nb });
-    if let Some(o) = owner {
+    for o in owner {
         app.hub.notify(o, ServerMsg::InvitesChanged);
     }
     Ok(StatusCode::OK.into_response())

@@ -174,6 +174,10 @@ pub enum Dest {
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuKind {
     Notebooks,
+    /// The «…» of a row of «Libretas»: its id here and in the account.
+    NotebookRow { local: Option<String>, cloud: Option<folio_cloud_proto::Uuid> },
+    /// «Importar» of «Libretas».
+    NotebookImport,
     /// Context menu of a tree row (page id).
     Tree(String),
     /// The «+» of the «Notas» header: a page or a folder at the root, or a section.

@@ -29,6 +29,7 @@ use folio_cloud_proto::api::{
     AccountCard, AccountKeys, AccountSetup, AccountState, CreateNotebook, DevCode, DeviceRevoked, Devices, EmailStart, EmailVerify, MemberChallenge, MemberKeys, MemberProof, Notebooks, PutName, OpaqueFinish, OpaqueReply, OpaqueScope,
     OpaqueStart, PutAccountSlots, PutDeviceList, PutRoster, PutSlots, RecoveryProof, RosterBundle, SessionInfo, SignedDevices, Slot, UsedBlobs, UsedReply, Purge, RekeyNotebook, SignedPurge,
 };
+use folio_cloud_proto::api::team_log;
 use folio_cloud_proto::crypto::{WRAP_OVERHEAD, ct_eq, hex};
 use folio_cloud_proto::opaque;
 use folio_cloud_proto::roster::{self, ENVELOPE_LEN, MAX_MEMBERS, OwnerPin, Roster};
@@ -666,20 +667,22 @@ pub async fn lookup(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Q
 
 // ------------------------------------------------------------------ notebooks: roster and keys
 
-fn envelopes_ok(r: &Roster, env: &[folio_cloud_proto::api::EnvelopePut], epoch: u32) -> Result<Vec<(Uuid, u32, Vec<u8>)>, HttpErr> {
-    if env.len() > MAX_MEMBERS {
+/// The envelopes of a new epoch. `owner` may get those of the earlier ones too: it may be new.
+fn envelopes_ok(r: &Roster, env: &[folio_cloud_proto::api::EnvelopePut], epoch: u32, owner: Uuid) -> Result<Vec<(Uuid, u32, Vec<u8>)>, HttpErr> {
+    if env.len() > MAX_MEMBERS + r.epochs.len() {
         return Err(plain(StatusCode::BAD_REQUEST, "too many envelopes"));
     }
     let mut out = Vec::new();
     for e in env {
-        if e.epoch != epoch || e.sealed.len() != ENVELOPE_LEN || r.member(&e.account).and_then(|m| m.role_at(epoch)).is_none() {
+        let earlier = e.account == owner && e.epoch >= 1 && e.epoch < epoch;
+        if !(e.epoch == epoch || earlier) || e.sealed.len() != ENVELOPE_LEN || r.member(&e.account).and_then(|m| m.role_at(epoch)).is_none() {
             return Err(plain(StatusCode::BAD_REQUEST, "envelope for a non-member, another epoch, or of the wrong size"));
         }
         out.push((e.account, e.epoch, e.sealed.clone()));
     }
     // A new epoch: every current member gets its key.
     for m in r.current_members() {
-        if !out.iter().any(|(a, _, _)| *a == m.account) {
+        if !out.iter().any(|(a, e, _)| *a == m.account && *e == epoch) {
             return Err(plain(StatusCode::BAD_REQUEST, "a member has no envelope for the epoch"));
         }
     }
@@ -709,7 +712,7 @@ pub async fn create_notebook(State(app): State<Arc<App>>, headers: HeaderMap, b:
             if r.own_password && db.opaque_record(&opaque::owner_notebook(id, acc))?.is_none() {
                 return Ok(Err(plain(StatusCode::BAD_REQUEST, "register the notebook's password first")));
             }
-            let env = match envelopes_ok(&r, &req.envelopes, 1) {
+            let env = match envelopes_ok(&r, &req.envelopes, 1, acc) {
                 Ok(e) => e,
                 Err(e) => return Ok(Err(e)),
             };
@@ -789,14 +792,15 @@ pub async fn delete_notebook(State(app): State<Arc<App>>, headers: HeaderMap, Pa
     let blobs = app.blobs.clone();
     let proven = has_reauth(&app, &who.token_hash, &opaque::owner_account(who.account));
     app.db(move |db| {
-        let Some(owner) = db.owner_of(id)? else { return Ok(Err(HttpErr::from(Reject::UnknownNotebook))) };
-        if owner != who.account {
-            return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner deletes a notebook")));
+        if db.owner_of(id)?.is_none() {
+            return Ok(Err(HttpErr::from(Reject::UnknownNotebook)));
         }
+        let Some(owner) = db.leads(id, who.account)? else { return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner deletes a notebook"))) };
         let empty = db.notebook(id)?.unwrap_or_default().head == 0 && db.snapshot(id, wire::WHOLE_NOTEBOOK)?.is_none();
         if !proven && !empty {
             return Ok(Err(needs_reauth()));
         }
+        db.note_book(owner, who.account, team_log::DELETED, None, id, None)?;
         db.delete_notebook(id)?;
         // A file that cannot be deleted now goes when the server next starts.
         if let Err(e) = crate::delete_files(&*blobs, id) {
@@ -856,7 +860,10 @@ pub async fn get_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
     let acc = who.account;
     let bundle = app
         .db(move |db| {
-            if let Err(r) = crate::check_member(db, id, acc) {
+            // (who administrates a team may not be in every notebook of it)
+            if db.leads(id, acc)?.is_none()
+                && let Err(r) = crate::check_member(db, id, acc)
+            {
                 return Ok(Err(HttpErr::from(r)));
             }
             let Some((roster, _, handovers)) = db.roster(id)? else { return Ok(Err(HttpErr::from(Reject::UnknownNotebook))) };
@@ -875,10 +882,10 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
     let acc = who.account;
     let proven = has_reauth(&app, &who.token_hash, &opaque::owner_account(acc));
     let quota = app.cfg.quota_bytes;
-    let (epoch_changed, epoch, came, went) = app
+    let (epoch_changed, epoch, came, went, admins) = app
         .db(move |db| {
             let Some(owner) = db.owner_of(id)? else { return Ok(Err(HttpErr::from(Reject::UnknownNotebook))) };
-            if owner != acc {
+            if db.leads(id, acc)?.is_none() {
                 return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner changes the roster")));
             }
             let (Some(identity), Some((_, version, _)), Some(nb)) = (db.identity_of(owner)?, db.roster(id)?, db.notebook(id)?) else {
@@ -892,8 +899,27 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
             if r.own_password != db.own_password(id)? {
                 return Ok(Err(plain(StatusCode::BAD_REQUEST, "a notebook does not change between own password and none")));
             }
+            let (from, to) = (db.team_of(owner)?, db.team_of(r.owner)?);
+            if to.is_some() && r.member(&r.owner).map(|m| m.identity) != db.identity_of(r.owner)? {
+                return Ok(Err(plain(StatusCode::BAD_REQUEST, "a team with another identity")));
+            }
+            if r.own_password && to.is_none() && r.member(&r.owner).is_none_or(|m| m.member_key.is_none()) {
+                return Ok(Err(plain(StatusCode::BAD_REQUEST, "the owner has no key for the notebook's password")));
+            }
+            // To a team, or to its next identity. It has to be able to open what it gets.
+            if r.owner != owner && to.is_some() {
+                if from != to && !proven {
+                    return Ok(Err(needs_reauth()));
+                }
+                if let Err(e) = db.may_hand(id, owner, r.owner, acc, quota)? {
+                    return Ok(Err(e));
+                }
+                if !req.envelopes.iter().any(|e| e.account == r.owner && e.epoch == r.epoch()) {
+                    return Ok(Err(plain(StatusCode::BAD_REQUEST, "the team has no envelope for the epoch")));
+                }
+            }
             // Handing it over cannot be undone by who does it, and its space is the new owner's from now on.
-            if r.owner != owner {
+            if r.owner != owner && to.is_none() {
                 if !proven {
                     return Ok(Err(needs_reauth()));
                 }
@@ -903,7 +929,7 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
             }
             let changed = r.epoch() != nb.epoch;
             let env = if changed {
-                match envelopes_ok(&r, &req.envelopes, r.epoch()) {
+                match envelopes_ok(&r, &req.envelopes, r.epoch(), r.owner) {
                     Ok(e) => e,
                     Err(e) => return Ok(Err(e)),
                 }
@@ -921,9 +947,29 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
             }
             let after = db.members_of(id)?;
             let not_in = |a: &[Uuid], b: &[Uuid]| a.iter().filter(|m| !b.contains(m)).copied().collect::<Vec<_>>();
-            Ok(Ok((changed, r.epoch(), not_in(&after, &before), not_in(&before, &after))))
+            let (came, went) = (not_in(&after, &before), not_in(&before, &after));
+            // What a team's activity says of it.
+            if let Some(t) = to.or(from) {
+                if from != to {
+                    db.note_book(if to.is_some() { r.owner } else { owner }, acc, if to.is_some() { team_log::MOVED } else { team_log::GIVEN }, None, id, None)?;
+                } else {
+                    for (list, what) in [(&came, team_log::SHARED), (&went, team_log::UNSHARED)] {
+                        for a in list.iter().filter(|a| db.email_of(**a).is_ok_and(|e| e.is_some())) {
+                            if db.team_role(t, *a)?.is_none() {
+                                db.note_book(owner, acc, what, Some(*a), id, r.member(a).and_then(|m| m.role_now(&r)).map(Role::as_str))?;
+                            }
+                        }
+                    }
+                }
+            }
+            // A team's notebook is for its admins to finish.
+            let admins = if to.is_some() && from != to { db.leaders(r.owner)? } else { Vec::new() };
+            Ok(Ok((changed, r.epoch(), came, went, admins)))
         })
         .await??;
+    for a in admins {
+        app.hub.notify(a, folio_cloud_proto::wire::ServerMsg::InvitesChanged);
+    }
     folio_log::info("cloud: roster updated", &[("notebook", folio_log::text(id.to_string())), ("epoch", (epoch as i64).into()), ("new_epoch", epoch_changed.into())]);
     for m in went {
         app.hub.drop_account(id, m);
@@ -1009,7 +1055,7 @@ pub async fn purge(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Pa
     let blobs = app.blobs.clone();
     let (batches, files) = app
         .db(move |db| {
-            if db.owner_of(id)? != Some(who.account) {
+            if db.leads(id, who.account)?.is_none() {
                 return Ok(Err(plain(StatusCode::FORBIDDEN, "only the owner deletes what a notebook held")));
             }
             let nb = db.notebook(id)?.unwrap_or_default();

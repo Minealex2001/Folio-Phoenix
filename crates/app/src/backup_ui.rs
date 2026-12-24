@@ -342,21 +342,6 @@ impl FolioApp {
             .on_cancel(cx.listener(|this, _, _, cx| this.cancel_purge(cx)));
             out.push(full(d));
         }
-        if self.bk.delete_presence.mounted() {
-            let name = self.bk.delete_target.as_ref().map(|t| t.1.clone()).unwrap_or_default();
-            let d = ConfirmDialog::new(
-                folio_i18n::tr!("data-backup-delete-title", name = name.as_str()),
-                folio_i18n::tr!("data-backup-delete-detail", days = crate::notebooks::TRASH_DAYS as i64),
-            )
-            .confirm_label(folio_i18n::tr!("data-backup-move-trash"))
-            .cancel_label(folio_i18n::tr!("common-cancel"))
-            .danger(true)
-            .leaving(!self.bk.delete_presence.is_open())
-            .epoch(self.bk.delete_presence.epoch())
-            .on_confirm(cx.listener(|this, _, _, cx| this.do_delete_notebook(cx)))
-            .on_cancel(cx.listener(|this, _, _, cx| this.cancel_delete_notebook(cx)));
-            out.push(full(d));
-        }
         out
     }
 

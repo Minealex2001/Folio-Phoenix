@@ -1,5 +1,7 @@
-//! «En Folio Cloud»: the account's notebooks, to bring them to this computer, open them or delete them from
-//! the cloud. Closing it does not stop a download: the dialog is kept until the last one ends.
+//! The account's notebooks: to bring them to this computer, open them or delete them from the cloud. Their list is in
+//! the «Libretas» tab (`notebooks_page.rs`), and here only what has to be answered first (a password, a deletion).
+//! During the first use there are no tabs: the list is a dialog, «En Folio Cloud». Closing either does not stop a
+//! download: this is kept until the last one ends.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -57,7 +59,7 @@ impl<T> Load<T> {
 }
 
 impl FolioApp {
-    /// «En Folio Cloud». Signed out it asks to sign in instead.
+    /// The account's notebooks. Signed out it asks to sign in instead.
     pub(crate) fn open_cloud_notebooks(&mut self, cx: &mut Context<Self>) {
         if self.is_locked() && self.sec.onboarding.is_none() {
             return;
@@ -66,9 +68,17 @@ impl FolioApp {
             self.open_cloud_account(AccountFlow::SignIn, cx);
             return;
         }
-        if let Some((v, _)) = &self.cloud_ui.notebooks.list {
-            v.update(cx, |v, cx| v.reopen(cx));
+        if self.sec.onboarding.is_none() && self.db.is_some() {
+            self.show_notebooks(cx);
             return;
+        }
+        let v = self.cloud_list(cx);
+        v.update(cx, |v, cx| v.reopen(cx));
+    }
+
+    fn cloud_list(&mut self, cx: &mut Context<Self>) -> Entity<CloudNotebooks> {
+        if let Some((v, _)) = &self.cloud_ui.notebooks.list {
+            return v.clone();
         }
         let (app, cloud) = (cx.weak_entity(), self.cloud.clone());
         let first_use = self.sec.onboarding.is_some() && self.db.is_none();
@@ -77,8 +87,40 @@ impl FolioApp {
             this.cloud_ui.notebooks.list = None;
             cx.notify();
         });
-        self.cloud_ui.notebooks.list = Some((v, sub));
+        self.cloud_ui.notebooks.list = Some((v.clone(), sub));
         cx.notify();
+        v
+    }
+
+    /// The list for the «Libretas» tab, read again.
+    pub(super) fn cloud_list_for_tab(&mut self, cx: &mut Context<Self>) -> Entity<CloudNotebooks> {
+        let v = self.cloud_list(cx);
+        v.update(cx, |v, cx| {
+            v.tab = true;
+            v.load(cx);
+        });
+        v
+    }
+
+    /// The tab closed.
+    pub(super) fn cloud_list_leave_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some((v, _)) = &self.cloud_ui.notebooks.list {
+            v.update(cx, |v, cx| {
+                v.tab = false;
+                v.close(cx);
+                v.end_if_idle(cx);
+            });
+        }
+    }
+
+    pub(super) fn cloud_listed(&self, id: Uuid, cx: &Context<Self>) -> Option<CloudNotebook> {
+        self.cloud_ui.notebooks.list.as_ref()?.0.read(cx).list.ready()?.iter().find(|n| n.id == id).cloned()
+    }
+
+    pub(super) fn cloud_list_delete(&mut self, nb: CloudNotebook, cx: &mut Context<Self>) {
+        if let Some((v, _)) = &self.cloud_ui.notebooks.list {
+            v.update(cx, |v, cx| v.go(Step::Delete(nb), cx));
+        }
     }
 
     /// «Sincronizar esta libreta» switched on or off (asks for the password of an encrypted one).
@@ -182,22 +224,28 @@ enum Step {
     Delete(CloudNotebook),
 }
 
-struct CloudNotebooks {
+pub(super) struct CloudNotebooks {
     app: WeakEntity<FolioApp>,
     /// Open over the first use: there is no notebook, and no Ajustes, yet.
     first_use: bool,
+    /// The «Libretas» tab shows the list: here, only the steps that ask something.
+    tab: bool,
     cloud: Entity<Cloud>,
     presence: Presence,
     focus: FocusHandle,
     focus_request: bool,
     step: Step,
+    /// What the dialog draws: the last step, while it leaves.
+    shown: Step,
     step_epoch: usize,
-    list: Load<Vec<CloudNotebook>>,
+    pub(super) list: Load<Vec<CloudNotebook>>,
     /// The copies on this computer: cloud id and notebook.
-    here: BTreeMap<Uuid, NotebookInfo>,
+    pub(super) here: BTreeMap<Uuid, NotebookInfo>,
+    /// The teams its notebooks are of, and their names.
+    pub(super) teams: Vec<(Uuid, String)>,
     downs: BTreeMap<Uuid, Down>,
     /// A row folding away after its notebook was deleted.
-    folding: Option<Uuid>,
+    pub(super) folding: Option<Uuid>,
     f_pw: Entity<TextField>,
     f_key: Entity<TextField>,
     f_new: Entity<TextField>,
@@ -235,19 +283,27 @@ impl CloudNotebooks {
             if matches!(ev, CloudEvent::Account) && !matches!(cloud.read(cx).session(), Session::In(_)) {
                 this.downs.clear();
                 this.close(cx);
+                if this.tab {
+                    this.load(cx);
+                }
+            } else if this.tab && matches!(ev, CloudEvent::Account) {
+                this.load(cx);
             }
         }));
-        let mut me = Self {
+        Self {
             app,
             first_use,
+            tab: false,
             cloud,
             presence: Presence::new(false),
             focus: cx.focus_handle(),
             focus_request: true,
             step: Step::List,
+            shown: Step::List,
             step_epoch: 0,
             list: Load::Waiting,
             here: BTreeMap::new(),
+            teams: Vec::new(),
             downs: BTreeMap::new(),
             folding: None,
             f_pw,
@@ -261,15 +317,14 @@ impl CloudNotebooks {
             tick: None,
             close_task: None,
             _subs: subs,
-        };
-        me.reopen(cx);
-        me
+        }
     }
 
     fn reopen(&mut self, cx: &mut Context<Self>) {
         self.close_task = None;
         self.focus_request = true;
         self.step = Step::List;
+        self.shown = Step::List;
         let hold = tokens(cx).motion_base;
         self.presence.set(true, hold, cx);
         self.load(cx);
@@ -291,7 +346,7 @@ impl CloudNotebooks {
     }
 
     fn end_if_idle(&mut self, cx: &mut Context<Self>) {
-        if !self.presence.is_open() && self.downs.is_empty() {
+        if !self.tab && !self.presence.is_open() && self.downs.is_empty() {
             cx.emit(ListClosed);
         }
     }
@@ -305,9 +360,18 @@ impl CloudNotebooks {
 
     fn go(&mut self, step: Step, cx: &mut Context<Self>) {
         self.wipe(cx);
+        // Over the tab there is a dialog only while there is something to answer.
+        let list = matches!(step, Step::List);
+        if self.tab {
+            let hold = tokens(cx).motion_base;
+            self.presence.set(!list, hold, cx);
+        }
+        if !(self.tab && list) {
+            self.shown = step.clone();
+            self.step_epoch += 1;
+            self.focus_request = true;
+        }
         self.step = step;
-        self.step_epoch += 1;
-        self.focus_request = true;
         cx.notify();
     }
 
@@ -322,17 +386,33 @@ impl CloudNotebooks {
         }
     }
 
-    fn load(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load(&mut self, cx: &mut Context<Self>) {
         if self.list.ready().is_none() {
             self.list = Load::Waiting;
         }
-        let (list, here) = self.cloud.update(cx, |c, cx| (c.with_account(|a| async move { a.notebooks().await }, cx), c.local_copies(cx)));
+        let (list, here) = self.cloud.update(cx, |c, cx| {
+            let list = c.account().is_some().then(|| {
+                c.with_account(
+                    |a| async move {
+                        let list = a.notebooks().await?;
+                        // Their names: only if there is one of a team.
+                        let teams = if list.iter().any(|n| n.team.is_some()) { a.teams().await?.into_iter().map(|t| (t.id, t.name)).collect() } else { Vec::new() };
+                        Ok((list, teams))
+                    },
+                    cx,
+                )
+            });
+            (list.unwrap_or_else(|| Task::ready(Ok((Vec::new(), Vec::new())))), c.local_copies(cx))
+        });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let (list, here) = (list.await, here.await);
             this.update(cx, |this, cx| {
                 this.here = here.into_iter().collect();
                 this.list = match list {
-                    Ok(l) => Load::Ready(l),
+                    Ok((l, teams)) => {
+                        this.teams = teams;
+                        Load::Ready(l)
+                    }
                     Err(e) => {
                         crate::diag::info("cloud: could not list the account's notebooks", &[("error", crate::diag::err(&e))]);
                         Load::Failed(error_text(&e))
@@ -433,7 +513,9 @@ impl CloudNotebooks {
                 if waiting {
                     self.go(Step::List, cx);
                 }
-                if !self.presence.is_open() {
+                if self.tab {
+                    self.app.update(cx, |a, cx| a.notebooks_refresh(cx)).ok();
+                } else if !self.presence.is_open() {
                     self.app.update(cx, |a, cx| a.toast_info(tr!("cloud-set-list-added", name = name.as_str()), cx)).ok();
                 }
             }
@@ -531,17 +613,11 @@ impl CloudNotebooks {
         cx.notify();
     }
 
-    fn row(&self, nb: &CloudNotebook, current: Option<&str>, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    /// The button that brings it here (`label`), or how much has come.
+    pub(super) fn bring(&self, nb: &CloudNotebook, label: String, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let id = nb.id;
         let key = |k: &str| SharedString::from(format!("cn-{k}-{id}"));
-        let mut facts = vec![super::sync_dialog::space_label(nb.bytes)];
-        if let Some(ms) = nb.changed_ms {
-            facts.push(crate::backups::date_time_label(ms, crate::clock::Clock::now().offset_ms));
-        }
-        if !nb.owned {
-            facts.push(tr!("cloud-set-list-shared"));
-        }
-        let control: AnyElement = if let Some(d) = self.downs.get(&id) {
+        if let Some(d) = self.downs.get(&id) {
             let (done, total) = (d.done.load(Ordering::Relaxed), d.total.load(Ordering::Relaxed).max(1));
             let bar = div().map(|d| if t.phone.is_some() { d.flex_1() } else { d.w(px(120.)) }).child(ProgressBar::new((done as f32 / total as f32).min(1.)).animated(key("bar")));
             fade_in(
@@ -556,6 +632,24 @@ impl CloudNotebooks {
                 t,
             )
             .into_any_element()
+        } else {
+            let n = nb.clone();
+            Button::new(key("add"), label).sm().outline().icon(IconName::Download).on_click(cx.listener(move |this, _, _, cx| this.add(n.clone(), cx))).into_any_element()
+        }
+    }
+
+    fn row(&self, nb: &CloudNotebook, current: Option<&str>, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let id = nb.id;
+        let key = |k: &str| SharedString::from(format!("cn-{k}-{id}"));
+        let mut facts = vec![super::sync_dialog::space_label(nb.bytes)];
+        if let Some(ms) = nb.changed_ms {
+            facts.push(crate::backups::date_time_label(ms, crate::clock::Clock::now().offset_ms));
+        }
+        if !nb.owned {
+            facts.push(tr!("cloud-set-list-shared"));
+        }
+        let control: AnyElement = if self.downs.contains_key(&id) {
+            self.bring(nb, tr!("common-add"), t, cx)
         } else if let Some(info) = self.here.get(&id).cloned() {
             let open = current == Some(info.id.as_str());
             fade_in(
@@ -570,8 +664,7 @@ impl CloudNotebooks {
             )
             .into_any_element()
         } else {
-            let n = nb.clone();
-            Button::new(key("add"), tr!("common-add")).sm().outline().icon(IconName::Download).on_click(cx.listener(move |this, _, _, cx| this.add(n.clone(), cx))).into_any_element()
+            self.bring(nb, tr!("common-add"), t, cx)
         };
         let bin = (nb.owned && !self.downs.contains_key(&id)).then(|| {
             let n = nb.clone();
@@ -718,7 +811,7 @@ impl Render for CloudNotebooks {
                 _ => window.focus(&self.focus, cx),
             }
         }
-        let d = match self.step.clone() {
+        let d = match self.shown.clone() {
             Step::List => self.list_dialog(&t, cx),
             Step::Password { nb, by_key } => self.password_dialog(&nb, by_key, &t, cx),
             Step::Delete(nb) => self.delete_dialog(&nb, &t, cx),

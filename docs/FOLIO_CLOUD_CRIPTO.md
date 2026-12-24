@@ -492,6 +492,35 @@ de la invitación (`invited-by`, en el llavero) y al unirse no se fía de otro.
 - **Abandonar**: el servidor corta el acceso al momento (`departures`; un roster anterior no lo devuelve) y el siguiente equipo
   del dueño que se conecta cambia las claves.
 
+## Equipos (C7)
+
+`cloud-proto/src/team.rs`, `sync/src/team.rs` y `cloud-server/src/teams.rs`; el porqué, en `docs/FOLIO_CLOUD_EQUIPOS.md`. Un equipo tiene
+una **identidad** (X25519 + Ed25519) como la de una cuenta, que es dueña de sus libretas, y una **clave de equipo** de 32 bytes.
+
+- **Documento** (`TeamDoc`), firmado por la identidad (`folio-cloud/team/v1\0`) y con versión: personas (cuenta, identidad, papel),
+  acceso de cada libreta, quién estuvo antes y las identidades anteriores. Se comprueba como un roster: cada equipo fija la
+  identidad que conoce (`folio-cloud/team/<cuenta>/<equipo>`, en el llavero; la primera, la de la invitación), sigue los traspasos firmados
+  y rechaza una versión anterior.
+- **Lo sellado va dentro del documento**, así que también va firmado. A cada persona, la clave del equipo (HPKE,
+  `folio-cloud/team-key/v1`); a quien administra, además, la parte privada de la identidad (`folio-cloud/team-identity/v1`). El AAD lleva equipo,
+  identidad del equipo, cuenta y clave pública de quien lo recibe.
+- **Cada identidad tiene su propio id** (`TeamDoc::owner`, distinto del id del equipo): un roster no cambia nunca la clave de un miembro que ya
+  tiene. Las anteriores van envueltas con la nueva, para poder traspasar las libretas que falten.
+- De la clave del equipo salen, con HKDF (`folio-cloud/team-keys/v1`), la del nombre y el icono (512 bytes fijos), la de los nombres de las
+  libretas y la que envuelve las claves anteriores. El nombre de una libreta a la que solo entran algunos se sella a cada uno
+  (`folio-cloud/team-notebook-name/v1`), no con la clave del equipo.
+- **Invitación** (`folio-cloud/team-invite/v1\0`) y **aceptación** (`folio-cloud/team-accept/v1\0`): como las de una libreta, firmadas por la
+  identidad del equipo. Enlace: `<servidor>/i#t.<id>.<secreto>`. El secreto se guarda para cualquiera que administre.
+- **Quitar a alguien**: clave de equipo nueva, y época nueva en cada libreta en la que estaba. **Si administraba** (o deja de administrar): además,
+  identidad nueva; la vieja firma el documento y el roster que traspasa cada libreta, y las épocas anteriores se sellan a la nueva.
+- **Libreta con contraseña**: el equipo no tiene MK; sus sobres van a su identidad. Quien quiere entrar elige su contraseña (OPAQUE y ranura,
+  como al aceptar una invitación) y firma una petición con la parte pública de su MK (`folio-cloud/team-ask/v1\0`); al verla, un equipo de quien
+  administra la mete en el roster. **Quien administra el equipo puede abrir esas libretas sin su contraseña**: tiene la identidad del equipo.
+
+El servidor comprueba firma y versión del documento, que quien entra haya aceptado y que al dejar alguien de administrar cambie la identidad.
+No puede añadir a nadie ni abrir nada. Lo que hace solo es quitar: en la misma transacción que guarda el documento, corta el acceso a las
+libretas y baja a lector a quien toque, sin esperar a los rosters.
+
 ## Presencia (C7)
 
 `cloud-proto/src/presence.rs` y `sync/src/engine/presence.rs`. Quién está en una libreta y dónde: página, bloque y selección, nunca
@@ -507,7 +536,7 @@ rosters y listas de dispositivos (firmados, en claro: quién es miembro de qué,
 (rellenados por tramos), horas y número de lotes; IP de las conexiones; si una libreta tiene contraseña propia; el
 tamaño en tres tramos del nombre de cada libreta y si tiene; espacio usado; etiqueta y último uso de cada equipo; el
 idioma de la cuenta; qué adjuntos son grabaciones de reuniones (C4, para poder decir cuánto ocupan y quitarlas); de cada versión y cada copia, su
-tamaño, su hora, el equipo que la mandó y su libreta (no la página); de cada invitación, quién invita, a qué dirección, a qué libreta y con qué papel ; quién está conectado y cada cuánto se mueve por una libreta (C7); los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
+tamaño, su hora, el equipo que la mandó y su libreta (no la página); de cada invitación, quién invita, a qué dirección, a qué libreta y con qué papel; de cada equipo, quién está en él, con qué papel, qué libretas tiene, quién entra en cada una y su actividad de un año (nunca su nombre ni su icono); quién está conectado y cada cuánto se mueve por una libreta (C7); los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
 ritmo de Argon2id).
 
 También ve las credenciales de las passkeys (clave pública, id, nombre, último uso y si tienen ranura) y, al usar un equipo con

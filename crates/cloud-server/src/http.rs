@@ -10,6 +10,7 @@
 //! | space, backups, pages' versions | `space.rs`, `copies.rs`, `versions.rs` |
 //! | account, OPAQUE, roster and key routes | `account.rs` (table in `folio_cloud_proto::api`) |
 //! | changing the address, the export, deleting the account | `own.rs` |
+//! | teams | `teams.rs` |
 //! | passkeys, the browser page, a new device's request | `passkey.rs`, `desktop.rs`, `link.rs` |
 //! | signing in to the website, and what it may read | `oauth/` |
 //! | `GET /dev/last-code?email=` | only with `--dev` (JSON) |
@@ -36,7 +37,7 @@ use serde::Deserialize;
 use crate::App;
 use crate::account as acct;
 use crate::mail::Lang;
-use crate::{copies, desktop, invites, link, oauth, own, passkey, space, versions};
+use crate::{copies, desktop, invites, link, oauth, own, passkey, space, teams, versions};
 use crate::db::Authed;
 
 pub struct HttpErr(pub StatusCode, pub ApiError);
@@ -183,6 +184,20 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/invites/{id}", get(invites::one))
         .route("/invites/{id}/accept", post(invites::accept))
         .route("/invites/{id}/decline", post(invites::decline))
+        .route("/teams", get(teams::list).post(teams::create))
+        .route("/teams/{id}", put(teams::update).delete(teams::dissolve))
+        .route("/teams/{id}/leave", post(teams::leave))
+        .route("/teams/{id}/log", get(teams::activity))
+        .route("/teams/{id}/invites", post(teams::invite))
+        .route("/teams/{id}/invites/{invite}", delete(teams::withdraw))
+        .route("/teams/{id}/invites/{invite}/secret", put(teams::put_secret))
+        .route("/team-invites", get(teams::invites))
+        .route("/team-invites/{id}", get(teams::invited))
+        .route("/team-invites/{id}/accept", post(teams::accept))
+        .route("/team-invites/{id}/decline", post(teams::decline))
+        .route("/notebooks/{id}/team", get(teams::book_keys))
+        .route("/notebooks/{id}/team/names", put(teams::put_names))
+        .route("/notebooks/{id}/team/ask", post(teams::ask))
         .route("/notebooks/{id}/batches", get(batches))
         .route("/notebooks/{id}/snapshots/{doc_key}", put(put_snapshot).get(get_snapshot))
         .route("/blobs/{notebook}/{blob}", put(put_blob).get(get_blob));
@@ -318,6 +333,22 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/invites/{id}", Proven),
         ("POST", "/invites/{id}/accept", Proven),
         ("POST", "/invites/{id}/decline", Proven),
+        ("GET", "/teams", Proven),
+        ("POST", "/teams", Proven),
+        ("PUT", "/teams/{id}", Proven),
+        ("DELETE", "/teams/{id}", Proven),
+        ("POST", "/teams/{id}/leave", Proven),
+        ("GET", "/teams/{id}/log", Proven),
+        ("POST", "/teams/{id}/invites", Proven),
+        ("DELETE", "/teams/{id}/invites/{invite}", Proven),
+        ("PUT", "/teams/{id}/invites/{invite}/secret", Proven),
+        ("GET", "/team-invites", Proven),
+        ("GET", "/team-invites/{id}", Proven),
+        ("POST", "/team-invites/{id}/accept", Proven),
+        ("POST", "/team-invites/{id}/decline", Proven),
+        ("GET", "/notebooks/{id}/team", Proven),
+        ("PUT", "/notebooks/{id}/team/names", Proven),
+        ("POST", "/notebooks/{id}/team/ask", Proven),
         ("GET", "/notebooks/{id}/batches", Proven),
         ("PUT", "/notebooks/{id}/snapshots/{doc_key}", Proven),
         ("GET", "/notebooks/{id}/snapshots/{doc_key}", Proven),
