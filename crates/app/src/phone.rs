@@ -335,7 +335,7 @@ impl FolioApp {
             root = root.child(scrim);
         }
         let tree = div().h_full().pt(covered.top).pb(covered.bottom).bg(t.bg_chrome).border_r_1().border_color(t.border_subtle).shadow(t.shadow_raised()).occlude().child(sidebar);
-        if let Some(tree) = present(&self.phone.tree, tree, "phone-tree", t, Edge::Left, t.sidebar_width, cx) {
+        if let Some(tree) = present(&self.phone.tree, tree, "phone-tree", t, Edge::Left, t.sidebar, cx) {
             root = root.child(div().absolute().top_0().bottom_0().left_0().child(tree));
         }
         if let Some(panel) = panel {
@@ -591,7 +591,7 @@ impl FolioApp {
 
     /// Outline, history, links and graph: the side rail of a wide window, lying down.
     fn render_phone_panel_tabs(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let mut row = div().flex_none().w(t.side_panel_width).h(px(TOP)).flex().items_center().gap(t.space_1).px(t.space_2).border_b_1().border_color(t.border_subtle);
+        let mut row = div().flex_none().w(t.side_panel).h(px(TOP)).flex().items_center().gap(t.space_1).px(t.space_2).border_b_1().border_color(t.border_subtle);
         let names = [
             ("pp-outline", IconName::List, folio_i18n::tr_static!("shell-chrome-outline")),
             ("pp-history", IconName::History, folio_i18n::tr_static!("shell-chrome-history")),

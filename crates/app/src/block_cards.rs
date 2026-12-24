@@ -193,7 +193,7 @@ fn button(id: (&'static str, usize), label: &'static str, icon: IconName, primar
         .when(!primary, |d| d.text_color(theme.text_muted).hover(|s| s.bg(theme.divider).text_color(theme.text)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(Icon::new(icon).size(theme.icon_size * 0.85).color(if primary { theme.link } else { theme.text_faint }))
-        .child(label)
+        .when(!label.is_empty(), |d| d.child(label))
 }
 
 fn icon_tile(icon: IconName, theme: &Theme) -> AnyElement {
@@ -366,7 +366,7 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
             d.child(button(("file-open", ix), open_label, open_icon, true, theme).on_click(move |_, _, cx| {
                 p1.update(cx, |p, cx| p.open_file_block(uid, cx)).ok();
             }))
-            .child(button(("file-save", ix), folio_i18n::tr_static!("editor-blocks-save-as"), IconName::Download, false, theme).on_click(move |_, _, cx| {
+            .child(button(("file-save", ix), if theme.phone { "" } else { folio_i18n::tr_static!("editor-blocks-save-as") }, IconName::Download, false, theme).on_click(move |_, _, cx| {
                 p2.update(cx, |p, cx| p.save_file_block(uid, cx)).ok();
             }))
         })

@@ -14,7 +14,7 @@ use super::service::{QuillHub, Surface};
 pub fn panel_column(open: bool, body: AnyElement, cx: &App) -> AnyElement {
     let t = tokens(cx).clone();
     let column = div()
-        .w(t.side_panel_width)
+        .w(t.side_panel)
         .h_full()
         .flex_none()
         .flex()
@@ -25,7 +25,7 @@ pub fn panel_column(open: bool, body: AnyElement, cx: &App) -> AnyElement {
         .text_color(t.text)
         .text_size(t.text_md)
         .child(div().flex_1().min_h_0().flex().flex_col().child(body));
-    let full = t.side_panel_width;
+    let full = t.side_panel;
     let clip = div().h_full().flex_none().flex().justify_end().overflow_hidden().child(column);
     tween_bool(clip, "side-panel-slide", &t, open, t.motion_slow, 0., move |e, v| e.w(full * v.clamp(0., 1.))).into_any_element()
 }

@@ -233,7 +233,7 @@ impl SidePanel {
         Self { id: "side-panel".into(), header: None, footer: None, slide: None, children: Vec::new() }
     }
     /// Slide the column open (`true`) or closed (`false`) by animating its outer width. The
-    /// content keeps its full `side_panel_width` (anchored to the right edge, clipped) so it
+    /// content keeps its full `side_panel` (anchored to the right edge, clipped) so it
     /// does not reflow. `id` must be stable per panel. While closed the panel is 0 px wide.
     pub fn animate_width(mut self, id: impl Into<ElementId>, open: bool) -> Self {
         self.slide = Some((id.into(), open));
@@ -262,7 +262,7 @@ impl RenderOnce for SidePanel {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let column = div()
-            .w(t.side_panel_width)
+            .w(t.side_panel)
             .h_full()
             .flex_none()
             .flex()
@@ -290,7 +290,7 @@ impl RenderOnce for SidePanel {
         match self.slide {
             None => column.into_any_element(),
             Some((id, open)) => {
-                let full = t.side_panel_width;
+                let full = t.side_panel;
                 let clip = div().h_full().flex_none().flex().justify_end().overflow_hidden().child(column);
                 tween_bool(clip, id, &t, open, t.motion_slow, 0., move |e, v| e.w(full * v.clamp(0., 1.)))
                     .into_any_element()
@@ -365,15 +365,17 @@ impl RenderOnce for PanelRail {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let on_select = self.on_select;
-        let size = t.control_md;
+        // (with names, each item is wider and has its name below)
+        let names = t.rail_names;
+        let (wide, size) = if names { (t.panel_rail_width - t.space_1 * 2., t.control_md + t.text_2xs * 1.4) } else { (t.control_md, t.control_md) };
         let rule = px(1.);
         // One mark for the whole rail, the sidebar's selection in mirror: a soft fill and a bar on the window edge.
         let state = window.use_keyed_state("panel-rail-glide", cx, |_, _| GlideState::default());
         let tops = rail_tops(self.items.len(), self.separate_after, f32::from(t.space_2), f32::from(size), f32::from(t.space_1), f32::from(rule + t.space_1 * 2.));
-        let edge = (t.panel_rail_width - size) / 2.;
+        let edge = (t.panel_rail_width - wide) / 2.;
         let mark = div()
             .left(edge - px(1.))
-            .w(size)
+            .w(wide)
             .rounded(t.radius_sm)
             .child(div().absolute().right(-edge).top(relative(0.25)).h(relative(0.5)).w(px(2.)).rounded(px(1.)).bg(t.accent));
         let mark = glide("panel-rail-mark".into(), &state, &t, self.active, t.accent_faint, mark, |ix| Some((*tops.get(ix)?, f32::from(size))), window, cx);
@@ -395,15 +397,28 @@ impl RenderOnce for PanelRail {
         for (ix, item) in self.items.into_iter().enumerate() {
             let active = self.active == Some(ix);
             let ink = glided_bool(("panel-rail-ink", ix), &t, active, t.motion_base, 0., window, cx);
-            let el = div().id(("panel-rail-item", ix)).relative().size(size).flex().flex_none().items_center().justify_center().rounded(t.radius_sm).tooltip(Tooltip::text(item.label.clone()));
+            let el = div()
+                .id(("panel-rail-item", ix))
+                .relative()
+                .w(wide)
+                .h(size)
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(t.space_0_5)
+                .items_center()
+                .justify_center()
+                .rounded(t.radius_sm)
+                .when(!names, |d| d.tooltip(Tooltip::text(item.label.clone())));
             let click = on_select.clone().map(|h| handler(move |_, w, cx| h(ix, w, cx)));
             let feel = if active { Feel::none() } else { Feel { active_bg: Some(t.chip), hover_bg: Some(t.surface_hover), ..Feel::none() } };
             let (el, live) = alive(el, &t, false, click, feel, window, cx);
             let quiet = blend(t.text_muted, t.text_strong, live.hover);
+            let name = div().max_w_full().truncate().text_size(t.text_2xs).line_height(relative(1.2)).text_color(crate::motion::fade(quiet, t.text_strong, ink)).child(item.label);
             let dot = item.dot.then(|| {
-                div().absolute().top(t.space_1_5).right(t.space_1_5).size(t.status_dot).rounded_full().bg(t.accent).border_1().border_color(t.bg_chrome)
+                div().absolute().top(t.space_1_5).right((wide - t.control_md) / 2. + t.space_1_5).size(t.status_dot).rounded_full().bg(t.accent).border_1().border_color(t.bg_chrome)
             });
-            col = col.child(el.child(lively(Icon::new(item.icon).size(t.icon_md).color(crate::motion::fade(quiet, t.accent, ink)), item.icon, live)).children(dot));
+            col = col.child(el.child(lively(Icon::new(item.icon).size(t.icon_md).color(crate::motion::fade(quiet, t.accent, ink)), item.icon, live)).when(names, |d| d.child(name)).children(dot));
             if self.separate_after == Some(ix) {
                 col = col.child(div().flex_none().w(t.space_5).h(rule).my(t.space_1).bg(t.border));
             }
@@ -744,10 +759,13 @@ impl OutlineList {
 }
 
 impl RenderOnce for OutlineList {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let rows = self.items.into_iter().enumerate().map(|(ix, item)| {
             let indent = t.tree_indent * (item.level - 1) as f32;
+            let weight = if item.current { FontWeight::MEDIUM } else { FontWeight::NORMAL };
+            let room = t.side_panel - px(3.) - t.space_3_5 * 2. - t.space_2 * 2. - indent;
+            let whole = crate::navigation::cut(&item.title, t.text_sm, weight, room, window);
             let row = div()
                 .id(ElementId::NamedInteger(self.id.clone(), ix as u64))
                 .h(t.tree_row)
@@ -761,6 +779,7 @@ impl RenderOnce for OutlineList {
                 .border_l_2()
                 .border_color(if item.current { t.accent } else { transparent_black() })
                 .text_size(t.text_sm)
+                .when(whole, |d| d.tooltip(Tooltip::text(item.title.clone())))
                 .overflow_hidden();
             let (row, feel) = if item.current {
                 (row.bg(t.accent_soft).text_color(t.text_strong).font_weight(FontWeight::MEDIUM), Feel::none())

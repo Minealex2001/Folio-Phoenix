@@ -276,6 +276,8 @@ pub struct FolioApp {
     /// Whether the window was too narrow for the side panel, the last time it was drawn.
     pub(crate) was_narrow: Option<bool>,
     pub(crate) phone: crate::phone::Phone,
+    /// The edge of a side column being dragged (`side_resize.rs`).
+    pub(crate) resize: Option<crate::side_resize::Resize>,
     pub(crate) current_heading: Option<usize>,
     pub(crate) settings: Settings,
     pub(crate) settings_dir: Option<PathBuf>,
@@ -538,6 +540,7 @@ impl FolioApp {
             panel_auto_closed: false,
             was_narrow: None,
             phone: crate::phone::Phone::new(),
+            resize: None,
             current_heading: None,
             settings,
             settings_dir,

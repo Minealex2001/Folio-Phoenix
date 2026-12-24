@@ -1857,3 +1857,13 @@ las tres maquetas («Me gustan todos»).
 - Linux: «Añadir a las aplicaciones», probado bajo Xvfb en español. Inglés, «Ahora no» y «Ya hay uno» sin probar en la app.
 - Pendiente: pedir que se cierre una copia antigua abierta en Aplicaciones antes de cambiarla, y refrescar
   `X-Folio-Version` del `.desktop` cuando el actualizador cambia el AppImage en su sitio.
+
+## Tamaño de la interfaz, nombres y barras que se ensanchan (2026-12-24)
+
+De una crítica de fuera sobre la web: densidad alta, títulos cortados e iconos sin nombre. Decidido por el dueño:
+
+- «Compacto» (lo de antes), «Normal» y «Grande» en Ajustes › Apariencia › Tamaño. Se empieza en «Normal» en todas partes.
+- Títulos del árbol con toda la fila (los botones salen encima al pasar el ratón), el nombre entero en un aviso si no cabe, y
+  barra lateral y panel derecho que se ensanchan por el borde (doble clic: el ancho de Folio).
+- Menú con nombres y nombres bajo los iconos del panel derecho: opcionales; de serie solo en la web, para quien empieza.
+- Probado en Linux bajo Xvfb a 1280, 1100 y 412 px. Sin probar en Windows ni macOS.

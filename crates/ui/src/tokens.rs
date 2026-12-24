@@ -198,9 +198,18 @@ pub struct Tokens {
     pub slider_track: Pixels, // 4
 
     // --- Layout ---
-    pub sidebar_width: Pixels,     // 256
-    pub side_panel_width: Pixels,  // 340
-    pub panel_rail_width: Pixels,  // 44  icon strip at the right edge
+    pub sidebar_width: Pixels,     // 256, a measure for anything that wide
+    pub side_panel_width: Pixels,  // 340, the same
+    /// What the sidebar takes now: its own width, or the one the user gave it.
+    pub sidebar: Pixels,
+    /// What the side panel takes now, open.
+    pub side_panel: Pixels,
+    /// The widths the user gave them (sidebar, side panel).
+    pub own_widths: (Option<f32>, Option<f32>),
+    pub panel_rail_width: Pixels,  // 44  icon strip at the right edge (72 with names)
+    /// The icons of the strip have their name below.
+    pub rail_names: bool,
+    pub density: Density,
     pub content_max_width: Pixels, // 760
     pub tab_strip_height: Pixels,  // 40
     pub toolbar_height: Pixels,    // 44
@@ -212,6 +221,31 @@ pub struct Tokens {
 }
 
 impl Global for Tokens {}
+
+/// How big the letters, the rows and the buttons are. Every size of the tokens follows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Density {
+    /// The sizes written in [`Tokens::new`]: small and close together.
+    Compact,
+    #[default]
+    Normal,
+    Large,
+}
+
+impl Density {
+    fn scale(self) -> f32 {
+        match self {
+            Density::Compact => 1.,
+            Density::Normal => 1.08,
+            Density::Large => 1.2,
+        }
+    }
+}
+
+/// How narrow and how wide the user can make the sidebar.
+pub const SIDEBAR_RANGE: (f32, f32) = (200., 480.);
+/// The same for the side panel.
+pub const PANEL_RANGE: (f32, f32) = (280., 640.);
 
 const SERIF: &[&str] = &["Source Serif 4", "Source Serif 4 Variable", "Literata", "Newsreader", "Charter", "Georgia", "Cambria"];
 const SANS: &[&str] = &["Inter Variable Text", "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Arial"];
@@ -249,15 +283,73 @@ impl Tokens {
     /// The sizes of what has a width of its own, for a phone `w` wide (`None`: those of a computer).
     pub fn set_phone(&mut self, w: Option<Pixels>) {
         self.phone = w;
-        let fit = |own: f32, gap: f32| w.map_or(px(own), |w| px(own).min(w - px(gap)));
-        self.sidebar_width = if w.is_some() { fit(320., 56.) } else { px(256.) };
+        let k = self.density.scale();
+        // The columns beside the page grow half as much as the letters: the page needs the room.
+        let half = 1. + (k - 1.) / 2.;
+        let fit = |own: f32, gap: f32| w.map_or(px(own.round()), |w| px(own.round()).min(w - px(gap)));
+        self.sidebar_width = if w.is_some() { fit(320., 56.) } else { fit(256. * half, 0.) };
         // A finger needs taller rows than a pointer.
-        self.tree_row = px(if w.is_some() { 40. } else { 28. });
-        self.nav_row = px(if w.is_some() { 42. } else { 32. });
-        self.side_panel_width = fit(340., 44.);
-        self.dialog_width = fit(476., 24.);
-        self.toast_width = fit(380., 24.);
-        self.palette_width = fit(608., 16.);
+        self.tree_row = px((if w.is_some() { 40. } else { 28. } * k).round());
+        self.nav_row = px((if w.is_some() { 42. } else { 32. } * k).round());
+        self.side_panel_width = fit(340. * half, 44.);
+        self.dialog_width = fit(476. * k, 24.);
+        self.toast_width = fit(380. * k, 24.);
+        self.palette_width = fit(608. * k, 16.);
+        let own = |own: Option<f32>, (min, max): (f32, f32), usual: Pixels| own.filter(|_| w.is_none()).map_or(usual, |o| px(o.clamp(min, max).round()));
+        // The sidebar grows more than its text: with the same letters per row, a bigger size would cut more titles.
+        let sidebar = match self.density {
+            _ if w.is_some() => self.sidebar_width,
+            Density::Compact => px(256.),
+            Density::Normal => px(288.),
+            Density::Large => px(320.),
+        };
+        self.sidebar = own(self.own_widths.0, SIDEBAR_RANGE, sidebar);
+        self.side_panel = own(self.own_widths.1, PANEL_RANGE, self.side_panel_width);
+        self.panel_rail_width = px((if self.rail_names { 72. } else { 44. } * k).round());
+    }
+
+    /// The widths the user gave the sidebar and the side panel (`None`: their own).
+    pub fn set_widths(&mut self, sidebar: Option<f32>, panel: Option<f32>) {
+        self.own_widths = (sidebar, panel);
+        self.set_phone(self.phone);
+    }
+
+    /// How wide a window this wide would be for the same room beside the sidebar, had everything its compact
+    /// size: what decides whether something fits compares this, not the window's width.
+    pub fn plain_width(&self, window: Pixels) -> f32 {
+        match self.phone {
+            Some(_) => f32::from(window),
+            None => f32::from(window - self.sidebar + px(256.)) / self.density.scale(),
+        }
+    }
+
+    /// Names below the icons of the strip at the right edge.
+    pub fn set_rail_names(&mut self, on: bool) {
+        self.rail_names = on;
+        self.set_phone(self.phone);
+    }
+
+    /// Scale the sizes. Only on tokens just made by [`Tokens::new`], which are those of [`Density::Compact`].
+    pub fn set_density(&mut self, density: Density) {
+        debug_assert_eq!(self.density, Density::Compact);
+        self.density = density;
+        let k = density.scale();
+        // Letters go in half pixels, everything else in whole ones.
+        for size in [
+            &mut self.text_2xs, &mut self.text_caption, &mut self.text_xs, &mut self.text_meta, &mut self.text_sm, &mut self.text_md,
+            &mut self.text_lg, &mut self.text_body, &mut self.text_xl, &mut self.text_brand, &mut self.text_h2, &mut self.text_title,
+        ] {
+            *size = px((f32::from(*size) * k * 2.).round() / 2.);
+        }
+        for size in [
+            &mut self.control_sm, &mut self.control_snug, &mut self.control_md, &mut self.control_field, &mut self.control_lg, &mut self.tree_indent,
+            &mut self.icon_xs, &mut self.icon_sm, &mut self.icon_md, &mut self.icon_lg, &mut self.icon_xl, &mut self.checkbox_size,
+            &mut self.artwork_size, &mut self.glyph_size, &mut self.content_max_width, &mut self.tab_strip_height, &mut self.toolbar_height,
+            &mut self.status_bar_height, &mut self.menu_width,
+        ] {
+            *size = px((f32::from(*size) * k).round());
+        }
+        self.set_phone(self.phone);
     }
 
     pub const DEFAULT_ACCENT_DARK: u32 = 0xa9c06a;
@@ -269,6 +361,10 @@ impl Tokens {
             let some: Vec<&String> = installed.iter().filter(|f| ["source", "inter", "georgia", "menlo", "helvetica"].iter().any(|k| f.to_lowercase().contains(k))).collect();
             eprintln!("[folio-ui] {} font families; matching: {some:?}", installed.len());
         }
+        Self::with_fonts(appearance, &installed)
+    }
+
+    fn with_fonts(appearance: Appearance, installed: &[String]) -> Self {
         let dark = appearance == Appearance::Dark;
         let p = |d: u32, l: u32| hex(if dark { d } else { l });
         let mut t = Self {
@@ -316,9 +412,9 @@ impl Tokens {
             success: p(0xa9c06a, 0x5f7a2e),
             violet: p(0xb9a5e6, 0x6b53b5),
 
-            sans: pick(&installed, SANS),
-            serif: pick(&installed, SERIF),
-            mono: pick(&installed, MONO),
+            sans: pick(installed, SANS),
+            serif: pick(installed, SERIF),
+            mono: pick(installed, MONO),
             title_font: TitleFont::Serif,
 
             disabled_opacity: 0.45,
@@ -400,7 +496,12 @@ impl Tokens {
 
             sidebar_width: px(256.),
             side_panel_width: px(340.),
+            sidebar: px(256.),
+            side_panel: px(340.),
+            own_widths: (None, None),
             panel_rail_width: px(44.),
+            rail_names: false,
+            density: Density::Compact,
             content_max_width: px(760.),
             tab_strip_height: px(40.),
             toolbar_height: px(44.),
@@ -466,11 +567,12 @@ pub fn init(cx: &mut App, appearance: Appearance) {
 /// Switch between dark and light, keeping the accent only if it was customised
 /// is the caller's business: this resets to that appearance's defaults.
 pub fn set_appearance(cx: &mut App, appearance: Appearance) {
-    let (title_font, reduce_motion) = {
+    let (title_font, reduce_motion, density) = {
         let old = cx.global::<Tokens>();
-        (old.title_font, old.reduce_motion)
+        (old.title_font, old.reduce_motion, old.density)
     };
     let mut t = Tokens::new(appearance, cx);
+    t.set_density(density);
     t.title_font = title_font;
     t.reduce_motion = reduce_motion;
     cx.set_global(t);
@@ -485,4 +587,37 @@ pub fn tokens(cx: &App) -> &Tokens {
 pub fn set_reduce_motion(cx: &mut App, reduce: bool) {
     cx.global_mut::<Tokens>().reduce_motion = reduce;
     cx.refresh_windows();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_grow_together() {
+        let with = |d: Density| {
+            let mut t = Tokens::with_fonts(Appearance::Light, &[]);
+            t.set_density(d);
+            t
+        };
+        let (small, normal, large) = (with(Density::Compact), with(Density::Normal), with(Density::Large));
+        for size in [|t: &Tokens| t.text_sm, |t: &Tokens| t.text_body, |t: &Tokens| t.tree_row, |t: &Tokens| t.control_md, |t: &Tokens| t.sidebar, |t: &Tokens| t.dialog_width] {
+            assert!(size(&small) < size(&normal) && size(&normal) < size(&large));
+        }
+        assert_eq!((small.text_sm, small.tree_row, small.sidebar), (px(13.), px(28.), px(256.)), "compact is what there was");
+        assert_eq!(normal.text_sm, px(14.));
+    }
+
+    #[test]
+    fn the_widths_of_the_user() {
+        let mut t = Tokens::with_fonts(Appearance::Light, &[]);
+        t.set_widths(Some(330.), Some(9000.));
+        assert_eq!((t.sidebar, t.side_panel), (px(330.), px(PANEL_RANGE.1)));
+        assert_eq!(t.sidebar_width, px(256.), "only the sidebar itself");
+        t.set_phone(Some(px(400.)));
+        assert!(t.sidebar <= px(344.) && t.side_panel <= px(356.), "a phone has its own");
+        t.set_phone(None);
+        t.set_widths(None, None);
+        assert_eq!((t.sidebar, t.side_panel), (t.sidebar_width, t.side_panel_width));
+    }
 }

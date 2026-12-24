@@ -109,11 +109,13 @@ impl RenderOnce for SidebarNav {
         let t = tokens(cx).clone();
         let t = &t;
         // (one px of the sidebar is its border)
-        let total = self.width.unwrap_or(f32::from(t.sidebar_width - t.space_3 * 2.) - 1.);
+        let total = self.width.unwrap_or(f32::from(t.sidebar - t.space_3 * 2.) - 1.);
         let gap = f32::from(t.space_0_5);
         let (closed, open, even) = row_widths(total, gap, self.items.len());
         let height = if row { t.control_field } else { t.nav_row };
         let any = self.active.is_some();
+        // What the open one has for its name.
+        let room = px(open) - t.icon_lg - px(8.) - t.space_2;
 
         let pill = div().absolute().h(height).rounded(t.radius_md).bg(t.accent_soft);
         let pill = if row {
@@ -150,7 +152,7 @@ impl RenderOnce for SidebarNav {
             let el = if row {
                 el.child(tween_bool(label, key("label", ix), t, on, t.motion_slow, 0., move |d, v| {
                     let v = v.clamp(0., 1.);
-                    d.max_w(px(90. * v)).ml(px(8. * v)).opacity(v).text_color(strong)
+                    d.max_w(room * v).ml(px(8. * v)).opacity(v).text_color(strong)
                 }))
             } else {
                 el.child(tween_bool(label.flex_1(), key("label", ix), t, on, t.motion_base, 0., move |d, v| d.text_color(blend(quiet, strong, v))))

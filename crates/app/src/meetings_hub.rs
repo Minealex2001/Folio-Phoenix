@@ -773,7 +773,7 @@ impl MonoSize for gpui::Div {
 impl Render for MeetingsHub {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
-        self.narrow = window.viewport_size().width < NARROW_BELOW;
+        self.narrow = px(folio_ui::tokens(cx).plain_width(window.viewport_size().width)) < NARROW_BELOW;
         let (n, total_ms) = totals(&self.entries);
         let subtitle = if !self.loaded {
             folio_i18n::tr!("meet-hub-searching")

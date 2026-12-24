@@ -1069,7 +1069,7 @@ impl BoardView {
         }
 
         // Tags and assignee.
-        let mut tags = div().flex().items_center().gap(t.space_1_5).pl(t.space_6 + t.space_0_5);
+        let mut tags = div().flex().flex_wrap().items_center().gap(t.space_1_5).pl(t.space_6 + t.space_0_5);
         let has_tags = !d.tags.is_empty() || d.assignee.is_some();
         for tag in d.tags.iter().take(3) {
             tags = tags.child(
@@ -1085,7 +1085,7 @@ impl BoardView {
             );
         }
         if let Some(a) = &d.assignee {
-            tags = tags.child(div().flex_1()).child(Avatar::new(a.clone()).size(ControlSize::Sm).diameter(px(20.)).ring(t.surface));
+            tags = tags.child(div().flex_none().ml_auto().child(Avatar::new(a.clone()).size(ControlSize::Sm).diameter(px(20.)).ring(t.surface)));
         }
 
         let settled = self.settled.as_ref().filter(|(k, _)| *k == key).map(|(_, e)| *e);

@@ -129,6 +129,11 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   menú (`app_menu.rs`): barra de menús y Dock en macOS, botón «≡» (y F10) en Windows y Linux. Entradas nuevas del menú
   van ahí, no en otro sitio. Sin probar en la app con ratón; macOS y Linux «solo compila».
 - Los controles que vayan abajo a la derecha dejan sitio a Quill (`Look::button_width`, `corner_height`).
+- **Tamaño** (dueño, 2026-12-24): «Compacto», «Normal» (de serie en todas partes) y «Grande», en Ajustes › Apariencia
+  (`folio_ui::Density`). Toda medida sale de los tokens; un `px()` fijo que contenga texto se queda corto en «Grande»: probarlo ahí.
+  Lo que decide si algo cabe mira `Tokens::plain_width`, no el ancho de la ventana. La barra lateral y el panel derecho se
+  ensanchan por el borde (`side_resize.rs`): su ancho es `t.sidebar` / `t.side_panel`; `sidebar_width` es solo una medida.
+  Menú y panel derecho con nombres, opcionales; de serie solo en la web. Un título que se corta lleva el entero en un `Tooltip`.
 - La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
   en curso (tira de pestañas), presencia y compartir, cuenta, sincronización y avisos (barra de estado),

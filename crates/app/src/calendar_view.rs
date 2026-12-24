@@ -46,8 +46,8 @@ use crate::clock::Clock;
 
 /// Height of one hour in the time grid.
 const HOUR_PX: f32 = 48.;
-/// Width of the side column.
-const SIDE_W: f32 = 276.;
+/// How much wider than the sidebar the side column is.
+const SIDE_MORE: f32 = 20.;
 /// Window width under which the side column folds away on its own.
 const NARROW: f32 = 900.;
 /// Pointer travel before a press becomes a drag.
@@ -1394,7 +1394,7 @@ impl CalendarScreen {
         )
     }
 
-    fn render_header(&self, t: &Tokens, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_header(&self, t: &Tokens, compact: bool, tight: bool, cx: &mut Context<Self>) -> AnyElement {
         let (main, small) = title(self.view, self.anchor, self.week_start);
         // Narrow, the agenda says what it is in one short word.
         let main = if self.narrow && self.view == View::Agenda { tr!("cal-view-agenda") } else { main };
@@ -1446,7 +1446,7 @@ impl CalendarScreen {
                             .gap(t.space_2)
                             .child(div().font_family(t.serif.clone()).text_size(if compact { t.text_xl } else { t.text_h2 }).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(main))
                             // The year after a week's long title does not fit beside the controls in a smaller window.
-                            .when(!self.narrow && !(compact && self.side_open && self.view != View::Month), |d| {
+                            .when(!self.narrow && !(compact && self.side_open && (tight || self.view != View::Month)), |d| {
                                 d.child(div().font_family(t.serif.clone()).text_size(t.text_md).text_color(t.text_faint).child(small))
                             }),
                     )
@@ -1590,7 +1590,7 @@ impl CalendarScreen {
         Some(c.into_any_element())
     }
 
-    fn render_side(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_side(&self, t: &Tokens, tight: bool, cx: &mut Context<Self>) -> AnyElement {
         let head = |s: String| div().px(t.space_2).pt(t.space_3).pb(t.space_1).text_size(t.text_2xs).font_weight(FontWeight::MEDIUM).text_color(t.text_faint).child(s.to_uppercase());
         let subs_label = tr!("cal-view-subscribed");
         // An account keeps its own spelling (an address is not shouted).
@@ -1649,7 +1649,7 @@ impl CalendarScreen {
         div()
             .id("cal-side")
             .flex_none()
-            .w(px(SIDE_W))
+            .w(t.sidebar_width + if tight { px(0.) } else { px(SIDE_MORE) })
             .h_full()
             .flex()
             .flex_col()
@@ -2464,7 +2464,7 @@ impl CalendarScreen {
             };
         }
         let items = self.visible_items();
-        let wide = f32::from(window.viewport_size().width) >= SPLIT_W;
+        let wide = t.plain_width(window.viewport_size().width) >= SPLIT_W;
         let v = self.view;
         let body = match v {
             View::Month => self.render_month(&items, t, cx),
@@ -2614,14 +2614,16 @@ impl Render for CalendarScreen {
         if matches!(self.view, View::Week | View::Day) && !self.scrolled && self.grid.get().size.height > px(1.) {
             self.scrolled = true;
         }
-        self.narrow = f32::from(window.viewport_size().width) < NARROW;
+        let room = t.plain_width(window.viewport_size().width);
+        self.narrow = room < NARROW;
+        let tight = room < 1060.;
         if !self.focus.contains_focused(window, cx) && !self.composer_presence.is_open() && !self.connect_presence.is_open() && !self.edit.busy() && window.focused(cx).is_none() {
             // Nothing has the keyboard: the calendar takes it, so its shortcuts work from the first moment.
             window.focus(&self.focus, cx);
         }
-        let side = (self.side_open && !self.narrow).then(|| self.render_side(&t, cx));
-        let compact = f32::from(window.viewport_size().width) < 1400.;
-        let header = self.render_header(&t, compact, cx);
+        let side = (self.side_open && !self.narrow).then(|| self.render_side(&t, tight, cx));
+        let compact = room < 1400.;
+        let header = self.render_header(&t, compact, tight, cx);
         let body = self.render_body(&t, window, cx);
         let conflict = self.render_conflict(&t, cx);
         let detail = self.render_detail(&t, cx);

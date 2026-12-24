@@ -416,7 +416,7 @@ impl QuillHub {
         let mut layer = div().absolute().top_0().left_0().size_full().child(button);
         if chat {
             // (in a narrow window it goes over the side panel rather than over the sidebar)
-            let room = f32::from(window.viewport_size().width - t.sidebar_width) - CHAT_W - f32::from(t.space_3);
+            let room = f32::from(window.viewport_size().width - t.sidebar) - CHAT_W - f32::from(t.space_3);
             let side = right.min(room.max(f32::from(t.space_3)));
             let chat = div().absolute().bottom(px(status)).w(px(CHAT_W)).h(px(CHAT_H)).child(self.render_corner_chat(&t, window, cx));
             layer = layer.child(tween(chat, "quill-corner-chat-x", &t, side, t.motion_slow, 0., |e, x| e.right(px(x))));

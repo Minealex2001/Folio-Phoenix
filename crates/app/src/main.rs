@@ -184,6 +184,7 @@ mod graph_preview;
 mod graph_view;
 mod links_view;
 mod maintenance;
+mod side_resize;
 mod side_screens;
 mod threads;
 mod toasts;

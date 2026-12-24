@@ -550,6 +550,13 @@ impl SettingsView {
             crate::prefs::NAV_LAYOUTS.iter().position(|(l, ..)| *l == s.nav).unwrap_or(0),
         )
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.nav = crate::prefs::NAV_LAYOUTS[i.min(1)].0, cx)));
+        let density = Segmented::new(
+            "set-density",
+            crate::prefs::DENSITIES.iter().map(|(d, _)| (crate::prefs::density_label(*d).into(), None)).collect(),
+            crate::prefs::DENSITIES.iter().position(|(d, _)| *d == s.density).unwrap_or(1),
+        )
+        .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.density = crate::prefs::DENSITIES[i.min(2)].0, cx)));
+        let names = Switch::new("set-rail-names", s.rail_names).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.rail_names = v, cx)));
         // Interface language: the system's (named, so the user sees what it resolves to) or a fixed one.
         let mut langs: Vec<(SharedString, Option<IconName>)> =
             vec![(folio_i18n::tr!("language-system", name = folio_i18n::system_lang().native_name()).into(), Some(IconName::Monitor))];
@@ -567,14 +574,17 @@ impl SettingsView {
         }));
         // (a phone has its own frame: where the sidebar's sections go is not its business)
         let nav = tokens(cx).phone.is_none().then(|| SettingsRow::new(folio_i18n::tr_static!("shell-settings-nav")).description(folio_i18n::tr_static!("shell-settings-nav-detail")).control(nav));
+        let names = tokens(cx).phone.is_none().then(|| SettingsRow::new(folio_i18n::tr_static!("shell-settings-rail-names")).description(folio_i18n::tr_static!("shell-settings-rail-names-detail")).control(names));
         let look = SettingsSection::new(folio_i18n::tr_static!("shell-settings-appearance"))
             .child(
                 SettingsGroup::new()
                     .row(SettingsRow::new(folio_i18n::tr!("language-title")).description(folio_i18n::tr!("language-detail")).control(language))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-theme")).description(crate::wording::theme_setting_note()).control(theme))
+                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-density")).description(folio_i18n::tr_static!("shell-settings-density-detail")).control(density))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-accent")).description(folio_i18n::tr_static!("shell-settings-accent-detail")).control(swatches))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-title-font")).description(folio_i18n::tr_static!("shell-settings-title-font-detail")).control(font))
                     .rows(nav)
+                    .rows(names)
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-home-header")).description(folio_i18n::tr_static!("shell-settings-home-header-detail")).control(home))
                     .row(
                         SettingsRow::new(folio_i18n::tr_static!("shell-settings-reduce-motion"))

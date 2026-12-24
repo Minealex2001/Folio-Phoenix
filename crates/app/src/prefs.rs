@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use folio_ui::sidebar_nav::NavLayout;
-use folio_ui::{Appearance, TitleFont, Tokens};
+use folio_ui::{Appearance, Density, TitleFont, Tokens};
 use gpui::{App, Global, Hsla};
 use serde_json::{Value, json};
 
@@ -158,6 +158,17 @@ pub fn nav_layout_label(layout: NavLayout) -> &'static str {
     }
 }
 
+/// The sizes of the interface, as offered in Ajustes and as the file names them.
+pub const DENSITIES: [(Density, &str); 3] = [(Density::Compact, "compact"), (Density::Normal, "normal"), (Density::Large, "large")];
+
+pub fn density_label(density: Density) -> &'static str {
+    match density {
+        Density::Compact => folio_i18n::tr_static!("data-prefs-density-compact"),
+        Density::Normal => folio_i18n::tr_static!("data-prefs-density-normal"),
+        Density::Large => folio_i18n::tr_static!("data-prefs-density-large"),
+    }
+}
+
 /// The layout in force (from the app's settings).
 pub fn nav_layout(cx: &App) -> NavLayout {
     cx.try_global::<PrefsGlobal>().map(|g| g.0.nav).unwrap_or_default()
@@ -251,6 +262,13 @@ pub struct Settings {
     pub page_embeds_as_link: bool,
     /// The sidebar's navigation: a row of icons (default) or a short list.
     pub nav: NavLayout,
+    /// Names below the icons at the right edge of a page.
+    pub rail_names: bool,
+    /// How big letters, rows and buttons are.
+    pub density: Density,
+    /// Widths dragged by the user (`None`: Folio's own).
+    pub sidebar_width: Option<u32>,
+    pub panel_width: Option<u32>,
     /// The bar at the bottom of a phone, and what pulling its screen down does.
     pub phone_bar: Vec<PhoneTool>,
     pub phone_pull: PhonePull,
@@ -349,7 +367,12 @@ impl Default for Settings {
             drive_delete_originals: false,
             format_bar: FormatBar::Float,
             page_embeds_as_link: false,
-            nav: NavLayout::Row,
+            // Who opens Folio in a browser may not know it: names, not only icons.
+            nav: if cfg!(target_arch = "wasm32") { NavLayout::List } else { NavLayout::Row },
+            rail_names: cfg!(target_arch = "wasm32"),
+            density: Density::default(),
+            sidebar_width: None,
+            panel_width: None,
             phone_bar: PhoneTool::BAR.to_vec(),
             phone_pull: PhonePull::Search,
             home: Default::default(),
@@ -391,6 +414,10 @@ impl Settings {
             "phoneBar": self.phone_bar.iter().map(|t| t.key()).collect::<Vec<_>>(),
             "phonePull": PhonePull::ALL.iter().find(|(p, _)| *p == self.phone_pull).map(|(_, k)| *k),
             "sidebarNav": NAV_LAYOUTS.iter().find(|(l, ..)| *l == self.nav).map(|(_, k, _)| *k),
+            "railNames": self.rail_names,
+            "density": DENSITIES.iter().find(|(d, _)| *d == self.density).map(|(_, k)| *k),
+            "sidebarWidth": self.sidebar_width,
+            "panelWidth": self.panel_width,
             "homeHeader": self.home.to_json(),
             "browserSearch": self.browser_search,
             "browserSearchServer": self.browser_search_server,
@@ -439,6 +466,15 @@ impl Settings {
         if let Some((l, ..)) = v.get("sidebarNav").and_then(Value::as_str).and_then(|k| NAV_LAYOUTS.into_iter().find(|(_, key, _)| *key == k)) {
             s.nav = l;
         }
+        if let Some(b) = v.get("railNames").and_then(Value::as_bool) {
+            s.rail_names = b;
+        }
+        if let Some((d, _)) = v.get("density").and_then(Value::as_str).and_then(|k| DENSITIES.into_iter().find(|(_, key)| *key == k)) {
+            s.density = d;
+        }
+        let width = |key: &str, (min, max): (f32, f32)| v.get(key).and_then(Value::as_f64).map(|w| (w as f32).clamp(min, max).round() as u32);
+        s.sidebar_width = width("sidebarWidth", folio_ui::SIDEBAR_RANGE);
+        s.panel_width = width("panelWidth", folio_ui::PANEL_RANGE);
         if let Some(bar) = v.get("phoneBar").and_then(Value::as_array) {
             // Whatever the file says: «+» is there, nothing twice and no more than what fits.
             let mut tools: Vec<PhoneTool> = Vec::new();
@@ -516,6 +552,9 @@ impl Settings {
         let mut t = Tokens::new(self.resolved(system), cx);
         t.title_font = self.title_font;
         t.reduce_motion = self.reduce_motion;
+        t.set_density(self.density);
+        t.set_widths(self.sidebar_width.map(|w| w as f32), self.panel_width.map(|w| w as f32));
+        t.set_rail_names(self.rail_names);
         t.set_phone(cx.try_global::<Tokens>().and_then(|t| t.phone));
         let accent = self.accent.color(&t);
         t.set_accent(accent);
@@ -637,6 +676,18 @@ mod tests {
         assert_eq!(Settings::from_json(&json!({"formatBar": "top"})).format_bar, FormatBar::Top);
         assert!(FormatBar::Top.top() && !FormatBar::Top.floating());
         assert!(!FormatBar::Float.top() && FormatBar::Float.floating());
+    }
+
+    #[test]
+    fn sizes_and_widths_round_trip() {
+        let old = Settings::from_json(&json!({"sidebarNav": "row"}));
+        assert_eq!((old.density, old.rail_names, old.sidebar_width, old.panel_width), (Density::Normal, false, None, None));
+        for (density, _) in DENSITIES {
+            let s = Settings { density, rail_names: true, sidebar_width: Some(310), panel_width: Some(420), ..Settings::default() };
+            assert_eq!(Settings::from_json(&s.to_json()), s);
+        }
+        let odd = Settings::from_json(&json!({"density": "huge", "sidebarWidth": 5, "panelWidth": "wide"}));
+        assert_eq!((odd.density, odd.sidebar_width, odd.panel_width), (Density::Normal, Some(200), None));
     }
 
     #[test]

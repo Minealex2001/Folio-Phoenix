@@ -273,7 +273,7 @@ impl FolioApp {
             .gap(t.space_1_5)
             .h(t.tree_row)
             .px(t.space_2_5)
-            .max_w(t.sidebar_width - t.space_6)
+            .max_w(t.sidebar - t.space_6)
             .rounded(t.radius_sm)
             .bg(t.surface_raised)
             .border_1()
@@ -813,7 +813,7 @@ impl FolioApp {
     /// What the side panel and its rail take from the right edge: what floats at the bottom right stays left of it.
     pub(crate) fn side_inset(&self, cx: &gpui::App) -> f32 {
         let t = tokens(cx);
-        let column = if self.panel.is_open() && self.side_panel_shown() { f32::from(t.side_panel_width) } else { 0. };
+        let column = if self.panel.is_open() && self.side_panel_shown() { f32::from(t.side_panel) } else { 0. };
         let rail = if self.page_chrome() { f32::from(t.panel_rail_width) } else { 0. };
         if self.zen.is_some() || t.phone.is_some() { 0. } else { column + rail }
     }
@@ -1381,7 +1381,7 @@ impl Render for FolioApp {
             crate::web::bars(t.bg_chrome, t.bg_chrome);
         }
         // Below this width the side panel folds away by itself.
-        let narrow = window.viewport_size().width < t.sidebar_width + t.side_panel_width + t.content_max_width * 0.7;
+        let narrow = window.viewport_size().width < t.sidebar + t.side_panel + t.content_max_width * 0.7;
         self.follow_window_width(narrow, cx);
         if !self.search_presence.mounted() {
             self.search = None;
@@ -1409,7 +1409,7 @@ impl Render for FolioApp {
 
         self.tree_frame(window, cx);
         let sidebar = self.render_sidebar(&t, cx);
-        let sidebar = if phone { Some(sidebar) } else { fold(sidebar, Some(t.sidebar_width), None) };
+        let sidebar = if phone { Some(sidebar) } else { fold(sidebar, Some(t.sidebar), None) };
         let mut main = div()
             .flex_1()
             .min_w_0()
@@ -1425,7 +1425,7 @@ impl Render for FolioApp {
             let covered = Self::phone_insets(window);
             gpui::size(view.width, view.height - covered.top - covered.bottom)
         } else {
-            gpui::size(view.width - t.sidebar_width, view.height - t.tab_strip_height - t.status_bar_height)
+            gpui::size(view.width - t.sidebar, view.height - t.tab_strip_height - t.status_bar_height)
         };
         main = match self.render_screen(area, cx) {
             Some(screen) => main.child(screen),
@@ -1452,7 +1452,7 @@ impl Render for FolioApp {
             }
         });
         let inset = {
-            let column = if self.panel.is_open() { t.side_panel_width } else { px(0.) };
+            let column = if self.panel.is_open() { t.side_panel } else { px(0.) };
             column + if self.page_chrome() { t.panel_rail_width } else { px(0.) }
         };
         let panel = if phone { panel } else { panel.and_then(|p| fold(p, Some(inset), None)) };
@@ -1461,7 +1461,8 @@ impl Render for FolioApp {
             let status = status.unwrap_or_else(|| div().into_any_element());
             (None, self.render_phone(main.w_full().into_any_element(), sidebar, panel, status, &t, window, cx))
         } else {
-            (title, div().flex_1().min_h_0().w_full().flex().flex_row().children(sidebar).child(main).children(panel).into_any_element())
+            let grips = self.render_side_grips(&t, if self.page_chrome() { t.panel_rail_width } else { px(0.) }, cx);
+            (title, div().relative().flex_1().min_h_0().w_full().flex().flex_row().children(sidebar).child(main).children(panel).children(grips).into_any_element())
         };
 
         let mut root = div()
@@ -1555,6 +1556,7 @@ impl Render for FolioApp {
         if let Some(ghost) = self.render_tree_ghost(&t) {
             root = root.child(ghost);
         }
+        root = root.children(self.render_side_drag(cx));
         self.register_window_hooks(window, cx);
         self.meet_window_hooks(window, cx);
         // The meeting cards from the calendar (`cal_meet.rs`) and the toasts share the bottom-right
