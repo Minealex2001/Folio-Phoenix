@@ -35,6 +35,8 @@ impl Listener for Quiet {
     fn files(&self) {}
     fn sync(&self, _: SyncNow) {}
     fn signed_out(&self) {}
+    fn invitations(&self, _: Vec<String>) {}
+    fn people(&self) {}
 }
 
 #[derive(Default)]

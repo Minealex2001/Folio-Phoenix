@@ -60,7 +60,7 @@ import app.folio.Touched
 import app.folio.said
 import kotlinx.coroutines.launch
 
-private const val SHORTEST = 10
+const val SHORTEST = 10
 /** Digits of the code that is mailed (`new_code` in crates/cloud-server). */
 private const val CODE = 8
 
@@ -301,6 +301,7 @@ fun Notebooks(phone: Phone) {
     }
 
     Screen(tr("mobile-notebooks"), if (phone.canGoBack) phone::goBack else null) {
+        Invitations(phone, true)
         val (here, cloud) = phone.notebooks.partition { it.here }
         for ((title, list) in listOf(tr("mobile-notebook-here") to here, tr("mobile-notebook-cloud") to cloud)) {
             if (list.isEmpty()) continue
@@ -320,7 +321,7 @@ fun Notebooks(phone: Phone) {
         if (phone.email == null) {
             Spacer(Modifier.height(10.dp))
             Btn(tr("mobile-welcome-in"), Modifier.fillMaxWidth(), "cloud", primary = false) { phone.go(Place.SignIn) }
-        }
+        } else TextBtn(tr("cloud-share-paste"), Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)) { phone.people.wrong = null; phone.people.pasting = true }
     }
     if (naming) NewNotebook(phone) { naming = false }
     asking?.let { n ->

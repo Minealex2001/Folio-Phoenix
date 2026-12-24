@@ -48,6 +48,16 @@ pantalla se enseña con su nombre y no se puede cambiar.
 **Sin hacer:** passkeys. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
 
+## Compartir
+
+- Como en el escritorio (maqueta `crates/ui/mockup/compartir/`): `crates/mobile/src/share.rs`, `People.kt`, `ui/People.kt`. Invitar por correo o con enlace,
+  permisos, comprobar el código, pasar la propiedad, quitar, abandonar, aceptar (con contraseña propia si la libreta la tiene) y rechazar. Un enlace se
+  pega en Libretas › «Tengo un enlace»: abrirlo directamente en la app necesita `assetlinks.json`, como las passkeys.
+- El teléfono del propietario también deja entrar a quien ha aceptado (`Inner::settle`), con la app abierta o en su sincronización de fondo.
+- Una libreta aceptada aparece en la lista y se baja al tocarla. Una abandonada se queda en el teléfono y no vuelve a subir sola (fichero `alone` en
+  su carpeta; Ajustes › «Sincronizar esta libreta»).
+- De los demás se ven las caras, no los cursores; el teléfono sí dice dónde escribe. Pruebas: `--test two_phones sharing` y `Pictures.people`.
+
 ## Libretas con contraseña
 
 - **Crear** una con contraseña enseña una vez su clave de recuperación (`Folio::create_locked`); se abre con la contraseña, la clave o la huella.

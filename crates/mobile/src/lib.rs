@@ -18,7 +18,10 @@ mod quick;
 mod quill;
 mod kanban;
 mod rich;
+mod share;
 mod undo;
+
+pub use share::{Face, Invited, Part, Person, Sent, Shared};
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -100,6 +103,10 @@ pub trait Listener: Send + Sync {
     fn sync(&self, state: SyncNow);
     /// The server no longer takes this phone: sign in again.
     fn signed_out(&self);
+    /// Somebody invites this account, or answered. `said`: what there is to tell of it.
+    fn invitations(&self, said: Vec<String>);
+    /// Who is in the open notebook, or who has it open now, changed.
+    fn people(&self);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -190,6 +197,7 @@ pub(crate) struct Inner {
     open: Mutex<Option<Arc<Notebook>>>,
     nano: Mutex<Option<Arc<dyn Nano>>>,
     pub(crate) hearing: meeting::Hearing,
+    pub(crate) sharing: share::Sharing,
     /// Who is changing Quill's settings.
     quill_prefs: Mutex<()>,
 }
@@ -267,7 +275,7 @@ impl Folio {
         folio_quill::actions::set_local_offset(calendar::offset_at);
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build().map_err(anyhow::Error::from)?;
         let place = Place { data_dir: data.clone(), secrets: Arc::new(Secrets(vault)) };
-        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), quill_prefs: Mutex::new(()) };
+        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), sharing: Default::default(), quill_prefs: Mutex::new(()) };
         Ok(Arc::new(Folio(Arc::new(inner))))
     }
 
@@ -543,6 +551,8 @@ impl Inner {
                 match ev {
                     Ok(SyncEvent::Applied { notebook, pages, tree, .. }) if open() == Some(notebook) => me.listener.changed(pages.into_iter().collect(), tree),
                     Ok(SyncEvent::Attachments { notebook }) if open() == Some(notebook) => me.listener.files(),
+                    Ok(SyncEvent::InvitesChanged) => me.invites(),
+                    Ok(SyncEvent::Presence { notebook, account, device, here }) if open() == Some(notebook) => me.presence(account, device, here),
                     Ok(SyncEvent::SessionEnded) => {
                         let gone = lock(&me.signed).take();
                         let open = lock(&me.open).clone();
@@ -566,8 +576,26 @@ impl Inner {
         let me = Arc::downgrade(self);
         self.rt.spawn(async move {
             let mut last = None;
+            let mut of = None;
             while status.changed().await.is_ok() {
                 let Some(me) = me.upgrade() else { return };
+                let open = lock(&me.open).clone();
+                let who = open.as_ref().and_then(|n| {
+                    let id = n.cloud()?;
+                    let st = status.borrow();
+                    let s = st.notebooks.get(&id)?;
+                    Some((id, s.members, s.role))
+                });
+                if who != of {
+                    of = who;
+                    if let (Some((id, ..)), Some(n)) = (who, open) {
+                        // What this person may do is known by who writes too.
+                        if n.see_role() {
+                            me.listener.changed(Vec::new(), true);
+                        }
+                        me.members(id).await;
+                    }
+                }
                 let now = me.look();
                 if last.as_ref() != Some(&now) {
                     last = Some(now.clone());
@@ -674,6 +702,7 @@ impl Inner {
 
     fn close(&self) {
         let Some(n) = lock(&self.open).take() else { return };
+        self.nobody_here();
         let engine = lock(&self.signed).as_ref().map(|s| s.engine.clone());
         if let Some(e) = engine {
             self.rt.block_on(n.let_go(&e));

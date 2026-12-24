@@ -32,7 +32,7 @@ impl Certificates for Nobody {
 }
 
 #[derive(Default)]
-struct Ears(Mutex<Vec<String>>);
+struct Ears(Mutex<Vec<String>>, Mutex<Vec<String>>);
 
 impl Listener for Ears {
     fn changed(&self, pages: Vec<String>, _: bool) {
@@ -41,6 +41,10 @@ impl Listener for Ears {
     fn files(&self) {}
     fn sync(&self, _: SyncNow) {}
     fn signed_out(&self) {}
+    fn invitations(&self, said: Vec<String>) {
+        self.1.lock().unwrap().extend(said);
+    }
+    fn people(&self) {}
 }
 
 struct Phone {
@@ -206,7 +210,6 @@ fn an_account_a_notebook_and_another_phone() {
     // Closed and opened with no server: everything is there, and goes up when it is back.
     let at = base.strip_prefix("http://").unwrap().to_string();
     drop(srv);
-    drop(there);
     let two = two.again();
     assert_eq!(two.folio.resume().unwrap().as_deref(), Some(mail.as_str()));
     let there = two.folio.open_last().unwrap().expect("the last one opens");
@@ -545,4 +548,93 @@ fn it_says_when_everything_is_up() {
     nb.trash_page(t.page).unwrap();
     nb.trash_page(other).unwrap();
     done("the trash");
+}
+
+fn with_account(base: &str, name: &str) -> Phone {
+    let (p, mail) = (Phone::new(name), format!("{}@example.com", name.to_lowercase()));
+    p.folio.find_server(base.into()).unwrap();
+    p.folio.send_code(base.into(), mail.clone()).unwrap();
+    p.folio.check_code(base.into(), mail.clone(), code(base, &mail)).unwrap();
+    let key = p.folio.new_recovery_key();
+    p.folio.create_account(id(), key).unwrap();
+    p
+}
+
+#[test]
+fn sharing_a_notebook() {
+    use folio_mobile::Part;
+    let data = tempfile::tempdir().unwrap();
+    let srv = Server::start(data.path(), "127.0.0.1:0");
+    let base = srv.1.clone();
+    let (ana, leo) = (with_account(&base, "Ana"), with_account(&base, "Leo"));
+    let secret = id();
+    let nb = ana.folio.create_locked("Casa".into(), secret).unwrap().notebook;
+    let page = nb.create_page(None, "Compra".into()).unwrap();
+    wait("it goes up", || ana.folio.state().look == SyncLook::Done);
+    // It is still hers to write.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(nb.writable());
+    nb.create_page(None, "Otra".into()).unwrap();
+
+    // By mail: it is seen, and the notebook is not there until it is accepted.
+    ana.folio.invite(Some("leo@example.com".into()), Part::Reader).unwrap();
+    wait("the invitation comes", || leo.folio.invitations().len() == 1);
+    let i = leo.folio.invitations().remove(0);
+    assert_eq!((i.name.as_str(), i.who.as_str(), i.part, i.password, i.waiting), ("Casa", "Ana", Part::Reader, true, false));
+    assert_eq!(Some(i.code.clone()), ana.folio.my_code());
+    assert!(leo.folio.notebooks().is_empty());
+    // With a password of his own.
+    let his = id();
+    leo.folio.accept(i.id, Some(his.clone())).unwrap();
+    wait("he is let in", || leo.folio.notebooks().iter().any(|n| n.name == "Casa" && n.locked));
+    wait("it is said", || leo.ears.1.lock().unwrap().iter().any(|s| s.contains("Casa")) && ana.ears.1.lock().unwrap().iter().any(|s| s.contains("Leo")));
+    assert!(leo.folio.invitations().is_empty());
+    let there = leo.folio.join(leo.folio.notebooks()[0].id.clone(), Some(his)).unwrap();
+    assert!(there.tree().unwrap().iter().any(|p| p.id == page));
+    wait("he has it all", || leo.folio.state().look == SyncLook::Done);
+    assert!(!there.writable());
+    assert!(there.create_page(None, "No".into()).is_err());
+
+    // Who has it open.
+    wait("both are known", || {
+        leo.folio.here(true, Some(page.clone()), None, String::new(), 0);
+        ana.folio.faces().iter().any(|f| f.name == "Leo" && f.page.as_ref() == Some(&page))
+    });
+
+    // Now he may write.
+    let s = ana.folio.sharing().unwrap();
+    assert!(s.owned && s.sent.is_empty() && s.people.len() == 2 && s.people[0].me);
+    let who = s.people[1].account.clone();
+    ana.folio.set_part(who.clone(), Part::Editor).unwrap();
+    wait("he may write", || there.writable());
+    let his_page = there.create_page(None, "De Leo".into()).unwrap();
+    wait("she sees it", || nb.tree().unwrap().iter().any(|p| p.id == his_page));
+
+    // A link, taken back.
+    let link = ana.folio.invite(None, Part::Editor).unwrap();
+    assert!(leo.folio.invitation_of("https://example.com/i#x".into()).is_err());
+    let sent = ana.folio.sharing().unwrap().sent;
+    assert_eq!((sent.len(), sent[0].link.clone()), (1, Some(link.clone())));
+    ana.folio.withdraw(sent[0].id.clone()).unwrap();
+    let eva = with_account(&base, "Eva");
+    assert!(eva.folio.invitation_of(link).is_err());
+    let link = ana.folio.invite(None, Part::Editor).unwrap();
+    let i = eva.folio.invitation_of(link).unwrap();
+    eva.folio.decline(i.id).unwrap();
+    assert!(eva.folio.invitations().is_empty());
+
+    // He leaves: the copy stays with him, does not go up by itself, and can.
+    leo.folio.leave_shared().unwrap();
+    assert!(leo.folio.stays_out() && there.writable());
+    there.create_page(None, "Solo mía".into()).unwrap();
+    wait("he is out", || ana.folio.sharing().is_ok_and(|s| s.people.len() == 1));
+    assert_eq!(leo.folio.state().look, SyncLook::Local);
+    let id = leo.folio.notebooks()[0].id.clone();
+    assert!(!leo.folio.notebooks()[0].synced);
+    leo.folio.put_up();
+    wait("it goes up as his", || leo.folio.state().look == SyncLook::Done);
+    assert!(leo.folio.notebooks().iter().any(|n| n.id == id && n.synced));
+    assert!(leo.folio.sharing().unwrap().owned);
+    there.create_page(None, "Otra mía".into()).unwrap();
+    assert!(!nb.tree().unwrap().iter().any(|p| p.title == "Solo mía"));
 }

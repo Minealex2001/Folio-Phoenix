@@ -167,6 +167,10 @@ class Phone(app: Application) : AndroidViewModel(app) {
     private class Wanted(val notebook: String, val page: String, val day: String?)
     private var wanted: Wanted? = null
 
+    val people = People(this)
+    /** The open notebook is only of this phone because this person left it. */
+    var out by mutableStateOf(false)
+
     private var looking: Job? = null
 
     /** How many times the core said how the sync goes. */
@@ -185,7 +189,10 @@ class Phone(app: Application) : AndroidViewModel(app) {
                     Said.Files -> files++
                     is Said.Sync -> { heard++; sync = it.now }
                     is Said.Ticked -> change { if (it.real) setStatus(it.page, it.block, "done") else setDone(it.page, it.block, true) }
+                    is Said.Invitations -> people.heard(it.said)
+                    Said.People -> people.changed()
                     Said.SignedOut -> {
+                        people.signedOut()
                         email = null
                         notice = tr("mobile-signed-out")
                     }
@@ -394,6 +401,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** Out of sight. */
     fun left() {
         page?.flush()
+        if (people.faces.isNotEmpty() || people.read > 0) tellHere(false)
         leftAt = SystemClock.elapsedRealtime()
         val n = notebook ?: return
         // The setting may have come from another device.
@@ -405,6 +413,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         if (notebook == null) return
         page?.flush()
         quill.leave()
+        people.leave()
         catching = false
         treeOpen = false
         palette = false
@@ -537,7 +546,22 @@ class Phone(app: Application) : AndroidViewModel(app) {
         then()
     }
 
-    fun signOut() = call(f = { signOut() }, then = { email = null })
+    fun signOut() = call(f = { signOut() }, then = { email = null; people.signedOut() })
+
+    /** Read again the list, if it is on the screen. */
+    fun relist() { if (place == Place.Notebooks) viewModelScope.launch { listNotebooks() } }
+
+    /** It goes to the cloud again, as one of this account. */
+    fun putUp() = call(f = { putUp() }, then = { out = false; look() })
+
+    /** Tell the others where this person is. */
+    fun tellHere(on: Boolean) {
+        val at = page?.takeIf { place is Place.Page }
+        val l = at?.current
+        val (text, cursor) = l?.text.orEmpty() to (l?.cursor ?: 0)
+        val (id, block) = at?.id to l?.id
+        call({}, { here(on, id, block, text, cursor.toUInt()) })
+    }
 
     suspend fun listNotebooks() {
         notebooks = withContext(calls) { phone.folio.notebooks() }
@@ -564,6 +588,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
         if (secret) call(f = { n.quick() }, then = { if (notebook === n) quick = it?.takeIf(finger::has) })
         show(Place.Home)
         quill.leave()
+        people.leave()
+        call(f = { staysOut() }, then = { out = it })
+        people.see()
         arrive()
         answer()
         viewModelScope.launch(calls) { phone.today.shortcuts() }

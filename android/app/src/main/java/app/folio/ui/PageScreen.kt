@@ -137,6 +137,7 @@ fun PageScreen(phone: Phone, page: PageState) {
                     Trail(phone, page, Modifier.weight(1f))
                     if (page.focus != null) IconBtn("check", tr("mobile-keyboard-hide"), on = true) { rest() }
                     else if (!page.gone) {
+                        Faces(phone)
                         IconBtn("panel-right", tr("mobile-panel")) { page.panel = true }
                         IconBtn("ellipsis", tr("mobile-more")) { over = Over.Menu }
                     }

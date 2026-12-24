@@ -140,10 +140,58 @@ impl Notebook {
     }
 
     fn engine_store(&self) -> Res<Store> {
+        self.open_store("folio-sync")
+    }
+
+    fn open_store(&self, by: &str) -> Res<Store> {
         match &self.key {
-            Some(k) => Store::open_with_dek(&self.info.db, opts("folio-sync"), k),
-            None => Store::open(&self.info.db, opts("folio-sync")),
+            Some(k) => Store::open_with_dek(&self.info.db, opts(by), k),
+            None => Store::open(&self.info.db, opts(by)),
         }
+    }
+
+    fn out_file(&self) -> std::path::PathBuf {
+        self.info.dir.join("alone")
+    }
+
+    /// Its person left the notebook it was of: it does not go up again by itself.
+    pub(crate) fn stay_out(&self) {
+        if let Err(e) = std::fs::write(self.out_file(), "") {
+            folio_log::warn("phone: could not note that a notebook stays here", &[("error", folio_log::err(&e))]);
+        }
+    }
+
+    pub(crate) fn come_in(&self) {
+        let _ = std::fs::remove_file(self.out_file());
+    }
+
+    pub(crate) fn is_out(&self) -> bool {
+        self.out_file().exists()
+    }
+
+    /// It is of nobody's cloud any more. The engine does not have it.
+    pub(crate) async fn unlink(&self, account: &folio_sync::Account) -> Res<()> {
+        account.unlink(Arc::new(Mutex::new(self.engine_store()?))).await?;
+        *lock(&self.cloud) = None;
+        *lock(&self.trouble) = None;
+        let _ = std::fs::remove_file(self.info.dir.join("cloud.json"));
+        self.see_role();
+        Ok(())
+    }
+
+    /// Read again who this person is in it and what they may do: both change under a store that was open already.
+    /// Whether what they may do changed.
+    pub(crate) fn see_role(&self) -> bool {
+        let new = match self.open_store("folio-phone") {
+            Ok(s) => s,
+            Err(e) => {
+                folio_log::warn("phone: could not read the role", &[("error", folio_log::err(&e))]);
+                return false;
+            }
+        };
+        let mut s = lock(&self.store);
+        let was = std::mem::replace(&mut *s, new);
+        s.role() != was.role()
     }
 
     /// Give it to the engine, putting it in the cloud first if it is not there. With no connection it is tried again.
@@ -151,7 +199,7 @@ impl Notebook {
         let Some(folio) = self.folio.upgrade() else { return };
         let Some((account, engine)) = lock(&folio.signed).as_ref().map(|s| (s.account.clone(), s.engine.clone())) else { return };
         let mut going = lock(&self.going);
-        if going.is_some() {
+        if going.is_some() || self.is_out() {
             return;
         }
         let me = self.clone();

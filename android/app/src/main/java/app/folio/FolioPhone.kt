@@ -36,6 +36,8 @@ sealed interface Said {
     data object Files : Said
     data class Sync(val now: SyncNow) : Said
     data object SignedOut : Said
+    data class Invitations(val said: List<String>) : Said
+    data object People : Said
     data class Ticked(val page: String, val block: String, val real: Boolean) : Said
 }
 
@@ -87,6 +89,8 @@ private class Ears(private val said: MutableSharedFlow<Said>) : Listener {
     override fun files() { said.tryEmit(Said.Files) }
     override fun sync(state: SyncNow) { said.tryEmit(Said.Sync(state)) }
     override fun signedOut() { said.tryEmit(Said.SignedOut) }
+    override fun invitations(said: List<String>) { this.said.tryEmit(Said.Invitations(said)) }
+    override fun people() { said.tryEmit(Said.People) }
 }
 
 /** Android's own answer about a server's certificates, those the person added included. Its name is looked at by the core. */

@@ -26,6 +26,8 @@ impl Listener for Nobody {
     fn files(&self) {}
     fn sync(&self, _: SyncNow) {}
     fn signed_out(&self) {}
+    fn invitations(&self, _: Vec<String>) {}
+    fn people(&self) {}
 }
 
 fn folio(at: &std::path::Path) -> Arc<Folio> {

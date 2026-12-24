@@ -77,6 +77,11 @@ impl From<anyhow::Error> for Problem {
                 AppTooOld => other(tr!("cloud-set-err-app-old")),
                 ServerTooOld => other(tr!("cloud-set-err-server-old")),
                 Deleting { .. } => Problem::Deleting { text: tr!("mobile-err-deleting") },
+                InvitationGone => other(tr!("cloud-share-err-gone")),
+                BadInvitation => other(tr!("cloud-share-err-bad")),
+                CannotInvite => other(tr!("cloud-share-err-cannot")),
+                AlreadyMember => other(tr!("cloud-share-err-member")),
+                CannotTakeNotebook => other(tr!("mobile-share-cannot-take")),
                 SharesNotebooks => other(tr!("cloud-yours-shared-sub")),
                 _ => other(tr!("cloud-acct-err-other")),
             };

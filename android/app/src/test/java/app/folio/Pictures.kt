@@ -39,6 +39,13 @@ import app.folio.core.KanbanAct
 import app.folio.core.TaskAct
 import app.folio.core.Notebook
 import app.folio.core.RecordLook
+import app.folio.core.Face
+import app.folio.core.Invited
+import app.folio.core.Part
+import app.folio.core.Person
+import app.folio.core.Sent as Pending
+import app.folio.core.Shared
+import app.folio.core.trWith
 import app.folio.core.tr
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -275,6 +282,50 @@ class Pictures {
     }
 
     /** Quill, with the provider of the tests: a question, a change it asks for, its settings. */
+    /** Sharing, as if there were an account: what the server says is put by hand. */
+    @Test
+    fun people() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { it to fill(it).first } } }
+        screen.runOnUiThread { phone.opened(nb) }
+        rest(1500)
+        val code = "3f9a12c07be45d81"
+        fun who(n: String, part: Part, me: Boolean = false) = Person(n, n, "${n.lowercase()}@example.com", part, me, code)
+        val mine = Shared(listOf(who("Ana", Part.OWNER, true), who("Leo", Part.EDITOR), who("Eva", Part.READER)), listOf(Pending("1", "nora@example.com", Part.EDITOR, "x", false), Pending("2", null, Part.READER, "x", false)), true)
+        val invited = Invited("9", "Viaje a Lisboa", "Leo", "leo@example.com", Part.EDITOR, true, 3u, false, code)
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        fun tap(t: String) { screen.onAllNodesWithText(t).onLast().performClick(); rest(1200) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.people.invitations = listOf(invited); phone.people.faces = listOf(Face("Leo", 1u, page), Face("Eva", 2u, null)) }
+            snap("people-home")
+            ui { phone.people.show() }
+            ui { phone.people.now = mine; phone.people.failed = null }
+            snap("people-share")
+            tap("Leo")
+            snap("people-one")
+            tap(trWith("cloud-share-check", "name", "Leo"))
+            snap("people-check")
+            tap(tr("mobile-back"))
+            tap("Leo")
+            tap(tr("cloud-share-remove"))
+            snap("people-remove")
+            ui { phone.people.close() }
+            ui { phone.people.show() }
+            ui { phone.people.now = mine.copy(owned = false, sent = emptyList(), people = mine.people.map { it.copy(me = it.name == "Eva") }); phone.people.failed = null }
+            snap("people-guest")
+            ui { phone.people.close(); phone.people.answer(invited) }
+            snap("people-invited")
+            ui { phone.people.answering = invited.copy(waiting = true) }
+            snap("people-waiting")
+            ui { phone.people.answering = null; phone.go(Place.Page(page)) }
+            snap("people-page")
+            ui { phone.home() }
+        }
+    }
+
     @Test
     fun quill() {
         val app = screen.activity.application as FolioPhone

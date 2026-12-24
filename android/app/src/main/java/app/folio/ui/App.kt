@@ -91,9 +91,19 @@ fun App(phone: Phone) {
         Going(phone, Modifier.align(Alignment.BottomCenter))
         if (phone.quill.open) QuillSheet(phone)
         SharedSheet(phone)
+        PeopleSheets(phone)
+        Here(phone)
         AskNotices(phone)
         Notice(phone, Modifier.align(Alignment.BottomCenter))
     }
+}
+
+/** The others see on which page this person is, and where they write. */
+@Composable
+private fun Here(phone: Phone) {
+    if (phone.notebook == null || phone.people.read == 0) return
+    val l = phone.page?.current
+    LaunchedEffect(phone.place, l?.id, l?.cursor, phone.people.read, phone.noticesLooked) { delay(300); phone.tellHere(true) }
 }
 
 /** Android's own question, the first time there is a task to tell of. */

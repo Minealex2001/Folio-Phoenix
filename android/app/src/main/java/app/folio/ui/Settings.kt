@@ -71,6 +71,10 @@ fun SettingsScreen(phone: Phone) {
             if (who == null) Item(tr("mobile-welcome-in"), onClick = { phone.go(Place.SignIn) }, lead = { Lead("log-in") })
             else {
                 Item(who, phone.sync.text.ifEmpty { null }, lead = { Lead("user") })
+                var code by remember { mutableStateOf<String?>(null) }
+                code?.let { MyCode(it) { code = null } }
+                Divide()
+                Item(tr("cloud-share-code"), tr("cloud-share-code-sub"), { phone.call(f = { myCode() }, then = { code = it }) }, lead = { Lead("shield-check") }) { more() }
                 Divide()
                 Item(tr("mobile-sign-out"), tr("mobile-sign-out-sub"), { phone.signOut() }, lead = { Lead("log-out") })
                 Divide()
@@ -114,6 +118,11 @@ fun SettingsScreen(phone: Phone) {
         Heading(tr("mobile-notebook"))
         Card {
             Item(phone.notebook?.name() ?: tr("mobile-notebooks"), onClick = { phone.go(Place.Notebooks) }, lead = { Lead("book-open") }) { more() }
+            if (phone.notebook != null && phone.email != null) {
+                Divide()
+                if (phone.out) Item(tr("mobile-share-up"), tr("mobile-share-up-sub"), { phone.putUp() }, lead = { Lead("cloud") })
+                else Item(tr("cloud-share-menu"), onClick = { phone.people.show() }, lead = { Lead("users") }) { more() }
+            }
             if (phone.secret && phone.finger.can) {
                 Divide()
                 Item(tr("mobile-finger"), lead = { Lead("fingerprint") }) { Toggle(phone.quick != null, tr("mobile-finger")) { if (it) proving = true else phone.fingerOff() } }

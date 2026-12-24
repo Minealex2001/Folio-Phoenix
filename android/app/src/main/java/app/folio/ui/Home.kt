@@ -89,6 +89,7 @@ fun HomeScreen(phone: Phone) {
 private fun Head(phone: Phone) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         NotebookName(phone, Modifier.weight(1f))
+        Faces(phone)
         Me(phone)
     }
 }
@@ -160,6 +161,7 @@ private fun Home(phone: Phone) {
     val all = open + done
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Hero()
+        Invitations(phone, false)
         Heading(tr("mobile-today"), if (all.isEmpty()) null else trOf("mobile-today-count", "done" to all.count { it.done }, "all" to all.size))
         Card {
             if (all.isEmpty()) Text(tr("mobile-today-none"), Modifier.padding(16.dp), colors.faint, style = MaterialTheme.typography.bodyMedium)
