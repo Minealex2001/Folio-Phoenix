@@ -136,8 +136,12 @@ pub(crate) fn tags(extra: &Map<String, Value>) -> Vec<String> {
     extra.get("tags").and_then(Value::as_array).map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
-fn prefs(s: &Store) -> Res<Map<String, Value>> {
+pub(crate) fn prefs(s: &Store) -> Res<Map<String, Value>> {
     Ok(s.kv_get(PREFS)?.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+}
+
+pub(crate) fn set_prefs(s: &mut Store, p: &Map<String, Value>) -> Res<()> {
+    s.kv_set(PREFS, &serde_json::to_vec(p)?)
 }
 
 pub(crate) fn favorites(s: &Store) -> Res<Vec<String>> {
@@ -221,8 +225,7 @@ impl Notebook {
             }
             let mut p = prefs(s)?;
             p.insert(FAVORITES.into(), json!(f));
-            s.kv_set(PREFS, &serde_json::to_vec(&p)?)?;
-            Ok(())
+            set_prefs(s, &p)
         })
     }
 

@@ -25,6 +25,7 @@ use super::backend::{self, ProviderSetup};
 use super::engine_impl::{self, DlView, Verdict};
 use super::keys::{self, KeyPlace, KeyRef};
 use super::service::{AfterConsent, QuillEvent, QuillHub, needs_consent};
+use folio_quill::providers::chat_models;
 use super::view::run_blocking;
 
 /// The three ways (and the test provider in debug builds with `FOLIO_QUILL_FAKE`).
@@ -528,10 +529,10 @@ impl QuillHub {
                     Err(e) => crate::diag::warn("quill: model list with that key failed", &[("provider", kind.id().into()), ("kind", "list".into()), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("refused_by_region", this.setup.eu_refused.into())]),
                 }
                 let picker = match res {
-                    Ok(list) => super::models::picker(kind, Some(&chat_models(kind, list)), &this.setup.model),
+                    Ok(list) => folio_quill::providers::picker(kind, Some(&chat_models(kind, list)), &this.setup.model),
                     Err(e) => {
                         this.setup.models_error = Some(e.message);
-                        super::models::picker(kind, None, &this.setup.model)
+                        folio_quill::providers::picker(kind, None, &this.setup.model)
                     }
                 };
                 this.setup.models = picker.all().cloned().collect();
@@ -1426,30 +1427,6 @@ pub(crate) fn model_download_row(t: &folio_ui::Tokens, m: &engine_impl::ModelCho
         )
         .children(progress)
         .into_any_element()
-}
-
-/// Only the chat models of a provider's list (OpenAI lists embeddings, audio and images too).
-pub fn chat_models(kind: ProviderKind, list: Vec<String>) -> Vec<String> {
-    let keep = |m: &str| {
-        let m = m.to_lowercase();
-        match kind {
-            ProviderKind::OpenAi => (m.starts_with("gpt-") || m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || m.starts_with("chatgpt"))
-                && !["audio", "realtime", "transcribe", "tts", "image", "search", "embedding"].iter().any(|x| m.contains(x)),
-            ProviderKind::Anthropic => m.starts_with("claude"),
-            ProviderKind::Mistral => !["embed", "moderation", "ocr", "transcribe"].iter().any(|x| m.contains(x)),
-            // Meta lists Muse Image, Voice Transcribe and SAM with the chat models (dev.meta.ai/docs/models).
-            ProviderKind::Meta => !["image", "voice", "transcribe", "sam-"].iter().any(|x| m.contains(x)),
-            ProviderKind::Gemini => {
-                let m = m.trim_start_matches("models/");
-                m.starts_with("gemini") && !["embedding", "image", "tts", "audio", "live"].iter().any(|x| m.contains(x))
-            }
-            _ => true,
-        }
-    };
-    let mut out: Vec<String> = list.into_iter().filter(|m| keep(m)).map(|m| m.trim_start_matches("models/").to_string()).collect();
-    out.sort();
-    out.dedup();
-    out
 }
 
 pub(crate) fn busy_line(t: &folio_ui::Tokens, text: &str) -> gpui::Div {

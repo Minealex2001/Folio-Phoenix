@@ -31,6 +31,33 @@ pub use gemini::GeminiProvider;
 pub use ollama::OllamaNative;
 pub use openai::OpenAiCompat;
 
+/// Gemini Nano asked for away from the app of a phone, which brings its own way to it.
+struct NotHere;
+
+impl NotHere {
+    fn error() -> LlmError {
+        LlmError::new(ErrorKind::Engine, ProviderKind::Nano.label()).with_detail("Gemini Nano is only on a phone")
+    }
+}
+
+impl ChatProvider for NotHere {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Nano
+    }
+    fn egress(&self) -> Egress {
+        Egress::Local
+    }
+    fn model(&self) -> &str {
+        ""
+    }
+    fn chat(&self, _: &ChatRequest, _: &CancelToken, _: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
+        Err(Self::error())
+    }
+    fn list_models(&self) -> Result<Vec<String>, LlmError> {
+        Err(Self::error())
+    }
+}
+
 /// The chat provider for a configuration: the embedded engine, LM Studio, OpenAI, Mistral, Meta and DeepSeek speak Chat
 /// Completions ([`OpenAiCompat`]); Ollama uses its native API ([`OllamaNative`], the only one that sets the context); Anthropic and Gemini have their own clients; `Fake` is deterministic.
 pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
@@ -48,6 +75,7 @@ pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
         ProviderKind::Anthropic => Box::new(AnthropicProvider::new(cfg)),
         ProviderKind::Gemini => Box::new(GeminiProvider::new(cfg)),
         ProviderKind::Copilot => Box::new(acp::CopilotAcp::new(cfg)),
+        ProviderKind::Nano => return Box::new(NotHere),
         ProviderKind::Fake => return Box::new(FakeProvider::from_config(&cfg)),
     };
     Box::new(logged::Logged::new(inner, kind, &base_url))

@@ -26,6 +26,9 @@ pub enum ProviderKind {
     /// their sign-in and their licence's credits; Folio never handles the token. `base_url` is the CLI's path when
     /// set (empty: looked up).
     Copilot,
+    /// Gemini Nano, the model Android itself keeps on some phones (AICore, through ML Kit): only the phone's app can
+    /// ask it, so its [`ChatProvider`] is in `crates/mobile`. A computer only finds its name in chats made there.
+    Nano,
     /// Deterministic provider for tests and CI (never offered in release builds' UI).
     Fake,
 }
@@ -44,6 +47,7 @@ impl ProviderKind {
             Self::Meta => "meta",
             Self::DeepSeek => "deepseek",
             Self::Copilot => "copilot",
+            Self::Nano => "gemini-nano",
             Self::Fake => "fake",
         }
     }
@@ -59,6 +63,7 @@ impl ProviderKind {
             "meta" => Self::Meta,
             "deepseek" => Self::DeepSeek,
             "copilot" => Self::Copilot,
+            "gemini-nano" => Self::Nano,
             "fake" => Self::Fake,
             _ => return None,
         })
@@ -76,6 +81,7 @@ impl ProviderKind {
             Self::Meta => "Meta (Muse)",
             Self::DeepSeek => "DeepSeek",
             Self::Copilot => "GitHub Copilot",
+            Self::Nano => "Gemini Nano",
             Self::Fake => folio_i18n::tr_static!("net-llm-provider-fake"),
         }
     }
@@ -96,8 +102,8 @@ impl ProviderKind {
     /// - Folio's engine: llama-server with the model's `mmproj` (<https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md>);
     ///   whether the chosen model has one is `catalog::vision_for`.
     pub fn sees_images(self) -> bool {
-        // Copilot: Folio sends it text only for now (ACP image blocks not wired).
-        !matches!(self, Self::DeepSeek | Self::Copilot)
+        // Copilot (ACP image blocks) and Gemini Nano: Folio sends them text only for now.
+        !matches!(self, Self::DeepSeek | Self::Copilot | Self::Nano)
     }
     /// The provider's own web search, when Folio can use it with the API it speaks to that provider
     /// ([`ChatRequest::native_web_search`]): the engine's name for the user. Read in the docs (2026-12-16):
@@ -133,7 +139,7 @@ impl ProviderKind {
     /// Shown with a «Recomendada» badge: the local providers keep everything on this computer (Folio's engine,
     /// Ollama, LM Studio) and Mistral AI is a cloud provider based in the EU.
     pub fn recommended(self) -> bool {
-        matches!(self, Self::Embedded | Self::Ollama | Self::LmStudio | Self::Mistral)
+        matches!(self, Self::Embedded | Self::Ollama | Self::LmStudio | Self::Mistral | Self::Nano)
     }
     pub fn default_base_url(self) -> &'static str {
         match self {
@@ -151,7 +157,7 @@ impl ProviderKind {
             // https://api-docs.deepseek.com/ («base_url: https://api.deepseek.com», OpenAI format; `/chat/completions`,
             // `/models` hang directly from it).
             Self::DeepSeek => "https://api.deepseek.com",
-            Self::Copilot => "",
+            Self::Copilot | Self::Nano => "",
             Self::Fake => "",
         }
     }

@@ -765,6 +765,7 @@ impl FolioApp {
                 self.expanded = n.expanded.iter().cloned().collect();
                 self.expanded_stored = Some(n.expanded.clone());
                 self.rows_changed();
+                crate::capture_into::opened(n.tasks_into, n.writer.clone(), cx);
                 self.push_directory(cx);
                 self.sidebar_message =
                     if self.rows.is_empty() { Some((folio_i18n::tr!("shell-app-no-pages", shortcut = crate::wording::shortcut("Mod+N")).into(), false)) } else { None };
@@ -877,6 +878,7 @@ impl FolioApp {
     pub(crate) fn push_directory(&mut self, cx: &mut Context<Self>) {
         let pages: Vec<(String, String, Option<String>)> =
             self.rows.iter().map(|r| (r.id.clone(), r.title.to_string(), r.emoji.as_ref().map(|e| e.to_string()))).collect();
+        let sections = self.rows.iter().filter(|r| r.section).map(|r| r.id.clone()).collect();
         let page = self.page.clone();
         self.dir_task = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(Duration::from_millis(200)).await;
@@ -885,6 +887,8 @@ impl FolioApp {
                     crate::mention::Directory::new(pages.into_iter().map(|(i, t, e)| crate::mention::Entry::new(i, t, e)).collect())
                 })
                 .await;
+            let dir = Arc::new(dir);
+            cx.update(|cx| crate::capture_into::directory(dir.clone(), sections, cx));
             page.update(cx, |p, cx| p.set_directory(dir, cx));
         }));
     }

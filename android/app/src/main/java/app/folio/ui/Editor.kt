@@ -231,6 +231,7 @@ fun BlockMenu(phone: Phone, page: PageState, l: Line, onClose: () -> Unit) {
                 onClose()
                 c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", "folio://open/${page.id}#${l.id}"))
             }
+            if (l.text.isNotBlank()) Ask(tr("mobile-quill-block"), "quill") { onClose(); phone.quill.show("«${l.text.trim()}»\n") }
             Ask(tr("mobile-choose"), "square-check") { onClose(); page.choose(l.id) }
             if (words && l.row.kind != "code") Row(Modifier.padding(12.dp, 8.dp), Arrangement.spacedBy(6.dp)) {
                 for ((id, tint) in MARKER) {

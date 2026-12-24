@@ -151,6 +151,8 @@ dependencies {
     implementation(libs.lifecycle)
     implementation(libs.coroutines)
     implementation(libs.work)
+    // Gemini Nano, on the phones that have it.
+    implementation(libs.nano)
     // How UniFFI calls the core.
     implementation(variantOf(libs.jna) { artifactType("aar") })
     testImplementation(libs.jna)

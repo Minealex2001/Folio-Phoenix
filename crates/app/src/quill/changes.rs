@@ -19,6 +19,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, px, relative};
 use serde_json::{Value, json};
 
+use folio_quill::permits::{res_from, res_id};
+
 use super::host::{ExtAsk, ExtPermAsk, HostMsg, PermAsk};
 use super::permission_card::{self, CardOpts, Resolution};
 use super::service::{QuillEvent, QuillHub, UiTurn};
@@ -342,31 +344,6 @@ impl TurnActs {
         }
         out
     }
-}
-
-fn res_id(r: Resolution) -> &'static str {
-    match r {
-        Resolution::Decided(Decision::AllowAlways) => "always",
-        Resolution::Decided(Decision::AllowOnce) => "once",
-        Resolution::Decided(Decision::Never) => "never",
-        Resolution::Decided(Decision::No) => "no",
-        Resolution::Cancelled => "cancelled",
-        Resolution::AutoAlways => "auto_always",
-        Resolution::AutoNever => "auto_never",
-    }
-}
-
-fn res_from(s: &str) -> Option<Resolution> {
-    Some(match s {
-        "always" => Resolution::Decided(Decision::AllowAlways),
-        "once" => Resolution::Decided(Decision::AllowOnce),
-        "never" => Resolution::Decided(Decision::Never),
-        "no" => Resolution::Decided(Decision::No),
-        "cancelled" => Resolution::Cancelled,
-        "auto_always" => Resolution::AutoAlways,
-        "auto_never" => Resolution::AutoNever,
-        _ => return None,
-    })
 }
 
 /// The stored state of a change as the list shows it.

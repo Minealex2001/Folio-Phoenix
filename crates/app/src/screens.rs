@@ -674,16 +674,20 @@ impl FolioApp {
         self.open_row(ix, None, false, scroll, cx);
     }
 
-    /// Append a to-do (or `task` block) to the "Bandeja de entrada" page, creating it on first use.
+    /// Append a to-do (or `task` block) to its page, or to the "Bandeja de entrada", creating it on first use.
     fn quick_add_task(&mut self, task: crate::capture::NewTask, cx: &mut Context<Self>) {
-        let crate::capture::NewTask { kind, text } = task;
+        let crate::capture::NewTask { kind, text, page } = task;
+        // Gone since it was chosen: the inbox.
+        let page = page.filter(|p| self.rows.iter().any(|r| r.id == *p));
         let checked = (kind == "todo").then_some(false);
         let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
         self.screens.local_gen += 1;
         self.screens.refresh = Some(cx.spawn(async move |this, cx| {
             let result: Result<(String, bool), String> = cx
                 .background_spawn(async move {
-                    let found = open_reader(&db)
+                    let found = match page {
+                        Some(p) => Some(p),
+                        None => open_reader(&db)
                         .and_then(|s| {
                             for t in inbox_titles() {
                                 if let Some(p) = s.find_root_page_by_title(&t)? {
@@ -692,7 +696,8 @@ impl FolioApp {
                             }
                             Ok(None)
                         })
-                        .map_err(|e| format!("{e:#}"))?;
+                        .map_err(|e| format!("{e:#}"))?,
+                    };
                     let (page, first_block) = match found {
                         Some(p) => (p, None),
                         None => {

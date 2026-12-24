@@ -49,6 +49,7 @@ open class FolioPhone : Application() {
     val today by lazy { Today(this) }
 
     val likes by lazy { Likes(this) }
+    val gemini by lazy { Gemini() }
 
     private val language get() = likes.language.ifEmpty { Locale.getDefault().toLanguageTag() }
 
@@ -62,7 +63,7 @@ open class FolioPhone : Application() {
 
     /** Opened by whoever asks first, away from the interface's thread. */
     val folio: Folio by lazy {
-        Folio(filesDir.path, language, deviceName(), Keystore(File(noBackupFilesDir, "vault")), Trust(), Ears(said)).also(::watchNetwork)
+        Folio(filesDir.path, language, deviceName(), Keystore(File(noBackupFilesDir, "vault")), Trust(), Ears(said)).also { it.setNano(gemini); watchNetwork(it) }
     }
 
     private fun deviceName(): String =

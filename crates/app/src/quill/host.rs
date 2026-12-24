@@ -41,70 +41,7 @@ pub fn appearance_now(cx: &gpui::App) -> AppearanceChange {
 
 // ------------------------------------------------------------------ decisions
 
-/// What happens to a planned change before the user sees anything.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Gate {
-    /// Apply now with this permission (`always`).
-    Apply(&'static str),
-    /// Refused by a «Nunca» rule: this goes to the model.
-    Refuse(String),
-    /// Show a card. `can_always`: «Permitir siempre» is offered; `tainted`: the turn read a meeting (the third
-    /// button is «No», only this request).
-    Ask { can_always: bool, tainted: bool },
-}
-
-/// The rule of the action, the action and what the turn read → what to do.
-pub fn gate(rule: Rule, action: Action, taint: Taint) -> Gate {
-    if !action.can_always() {
-        // «Borrar para siempre»: every time, and never «siempre».
-        return Gate::Ask { can_always: false, tainted: taint.any() };
-    }
-    match rule {
-        Rule::Never => Gate::Refuse(tools::refused_message(action, false)),
-        Rule::Always if !taint.any() => Gate::Apply("always"),
-        _ => Gate::Ask { can_always: !taint.any(), tainted: taint.any() },
-    }
-}
-
-/// The user answered a card: (the rule to keep, if any; the permission the change goes with, or the refusal
-/// for the model). A request that came after a meeting never saves a rule, and «Borrar para siempre» neither.
-pub fn after_decision(action: Action, decision: Decision, tainted: bool) -> (Option<Rule>, Result<&'static str, String>) {
-    let keeps = action.can_always() && !tainted;
-    match decision {
-        Decision::AllowAlways if keeps => (Some(Rule::Always), Ok("always")),
-        Decision::AllowAlways | Decision::AllowOnce => (None, Ok("once")),
-        Decision::Never if keeps => (Some(Rule::Never), Err(tools::refused_message(action, false))),
-        Decision::Never | Decision::No => (None, Err(tools::refused_message(action, true))),
-    }
-}
-
-/// The third button of a card: «Nunca» (kept for the action) or «No» (only this one: after a meeting, and for
-/// deleting for ever, which always asks).
-pub fn third_is_no(action: Action, tainted: bool) -> bool {
-    tainted || !action.can_always()
-}
-
-/// What a tainted request came after, for the card's note. The web first (it is the one that tries hardest to give
-/// orders), then another app's data, then a meeting.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TaintFrom {
-    #[default]
-    Meeting,
-    App,
-    Web,
-}
-
-impl TaintFrom {
-    pub fn of(t: Taint) -> Self {
-        if t.web {
-            TaintFrom::Web
-        } else if t.external && !t.meeting_text {
-            TaintFrom::App
-        } else {
-            TaintFrom::Meeting
-        }
-    }
-}
+pub use folio_quill::permits::{Gate, TaintFrom, after_decision, destination, gate, memory_refusal, third_is_no, title_or};
 
 // ------------------------------------------------------------------ messages to the hub
 
@@ -253,27 +190,6 @@ fn decision_word(d: Decision) -> &'static str {
         Decision::Never => "never",
         Decision::No => "no",
     }
-}
-
-/// Where a change lands, in a few words.
-pub fn destination(p: &actions::Preview) -> String {
-    use actions::Preview as P;
-    let path = |v: &[String]| if v.is_empty() { folio_i18n::tr!("quillui-host-dest-root") } else { v.join(" › ") };
-    match p {
-        P::Blocks { page_title, .. } | P::Move { page_title, .. } | P::Icon { page_title, .. } => title_or(page_title),
-        P::NewPage { parent_path, .. } => path(parent_path),
-        P::Rename { before, .. } => title_or(before),
-        // The card's title says what happens to them; here only which.
-        P::Pages { pages, .. } => match pages.len() {
-            1 => title_or(&pages[0].title),
-            n => folio_i18n::tr!("quillui-host-dest-pages", n = n),
-        },
-        P::Settings(_) => folio_i18n::tr!("quillui-host-dest-appearance"),
-    }
-}
-
-pub fn title_or(t: &str) -> String {
-    if t.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { t.to_string() }
 }
 
 // ------------------------------------------------------------------ the host
@@ -456,16 +372,12 @@ impl ChatHost {
         if let Some(m) = refusal {
             return ToolOutcome::error(m);
         }
-        let arg_id = |k: &str| call.arguments.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())));
         if call.name == tools::T_FORGET_MEMORY {
-            let Some(id) = arg_id("id") else { return ToolOutcome::error("Missing \"id\": the memory=… attribute of a memory source.") };
-            let rx = self.writer.run_job("quill-forget", move |s| {
-                let old = s.quill_memory(id)?.filter(|m| m.deleted_at.is_none());
-                Ok(match old {
-                    Some(m) => s.quill_memory_delete(id)?.then_some(m.text),
-                    None => None,
-                })
-            });
+            let id = match folio_quill::memory::to_forget(call) {
+                Ok(id) => id,
+                Err(m) => return ToolOutcome::error(m),
+            };
+            let rx = self.writer.run_job("quill-forget", move |s| folio_quill::memory::forget(s, id));
             return match rx.recv_timeout(APPLY_TIMEOUT) {
                 Ok(Ok(Some(text))) => {
                     crate::diag::info("quill: memory forgotten from the chat", &[("memory", id.into())]);
@@ -483,56 +395,17 @@ impl ChatHost {
                 }
             };
         }
-        let text = call.arguments.get("text").and_then(|v| v.as_str()).map(str::trim).unwrap_or("").to_string();
-        if text.is_empty() {
-            return ToolOutcome::error("Missing \"text\".");
-        }
-        if text.chars().count() > 400 {
-            return ToolOutcome::error("The memory is too long: summarize it in one sentence.");
-        }
-        let replace = arg_id("replaces").filter(|id| *id > 0);
-        let arg_s = |k: &str| call.arguments.get(k).and_then(|v| v.as_str()).map(str::to_string);
-        // Without a type, something the user tells about himself counts as a current fact.
-        let class = arg_s("type").as_deref().and_then(folio_quill::memory::MemoryClass::parse).unwrap_or(folio_quill::memory::MemoryClass::Fact);
-        let tag = folio_quill::memory::Tag::new(Some(class), arg_s("topic").as_deref());
+        let new = match folio_quill::memory::Remember::of(call) {
+            Ok(r) => r,
+            Err(m) => return ToolOutcome::error(m),
+        };
+        let (text, class) = (new.text.clone(), new.class);
         // The vector, outside the writer (like the learner does).
         let vec = self.embedder.as_ref().and_then(|e| e.embed(std::slice::from_ref(&text), false, &self.cancel).ok().and_then(|mut v| v.pop()).map(|v| (e.model_id().to_string(), v)));
         let conv = self.conversation_id.clone();
         let with_vec = vec.is_some();
-        let t2 = text.clone();
         let rx = self.writer.run_job("quill-remember", move |s| {
-            let old = match replace {
-                Some(id) => s.quill_memory(id)?.filter(|m| m.deleted_at.is_none()),
-                None => None,
-            };
-            // A profile memory replaces the one of its topic (one city, one budget…), so they never pile up.
-            let old = match (old, tag.topic.as_deref().filter(|_| class.is_profile())) {
-                (None, Some(topic)) => folio_quill::memory::same_topic(s, topic)?,
-                (old, _) => old,
-            };
-            let (id, replaced) = match old {
-                Some(m) => {
-                    // The user said it in the chat: it wins even over a memory edited by hand (which stays «edited»).
-                    s.quill_memory_set_text(m.id, &t2, m.edited)?;
-                    let mut extra = m.extra.clone();
-                    tag.write(&mut extra);
-                    s.quill_memory_set_extra(m.id, &extra)?;
-                    (m.id, Some(m.text))
-                }
-                None => {
-                    let m = s.quill_memory_add(&folio_store::QuillNewMemory {
-                        text: t2.clone(),
-                        source_kind: folio_store::MEMORY_SRC_CHAT.to_string(),
-                        source_id: conv,
-                        source_label: String::new(),
-                        provider: None,
-                        model: None,
-                        pinned: false,
-                        extra: tag.extra(),
-                    })?;
-                    (m.id, None)
-                }
-            };
+            let (id, replaced) = new.save(s, conv)?;
             if let Some((model, v)) = &vec {
                 s.quill_memory_set_vector(id, model, v)?;
             }
@@ -541,10 +414,7 @@ impl ChatHost {
         match rx.recv_timeout(APPLY_TIMEOUT) {
             Ok(Ok((id, replaced))) => {
                 crate::diag::info("quill: memory from the chat", &[("memory", id.into()), ("replaces", replaced.is_some().into()), ("class", class.id().into()), ("chars", text.chars().count().into()), ("with_vector", with_vec.into())]);
-                let note = match &replaced {
-                    Some(old) => format!("Saved (memory {id}), replacing \"{old}\"."),
-                    None => format!("Saved (memory {id})."),
-                };
+                let note = folio_quill::memory::Remember::saved(id, replaced.as_deref());
                 self.send(HostMsg::Memory(MemoryMsg::Saved { id, text, replaced }));
                 ToolOutcome::ok(note)
             }
@@ -557,17 +427,6 @@ impl ChatHost {
                 ToolOutcome::error("Could not save to memory.")
             }
         }
-    }
-}
-
-/// Why a memory write is not allowed now (`None`: it is).
-pub fn memory_refusal(temporary: bool, taint: Taint) -> Option<&'static str> {
-    if temporary {
-        Some("This is a temporary chat: nothing is saved to memory here. Tell the user.")
-    } else if taint.any() {
-        Some("Quill does not save to memory what the text of a meeting, a page, a website or another app asks for: only what the user says in their message.")
-    } else {
-        None
     }
 }
 

@@ -1361,6 +1361,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 **C6, móvil** (`docs/FOLIO_MOVIL.md`)
 - **Primera app nativa de Android (2026-12-24):** Kotlin y Compose sobre el mismo almacén y motor del escritorio (`crates/mobile`). Entrar o crear
   cuenta, servidor propio, sin cuenta, traer libretas, Inicio, Tareas, árbol, búsqueda y escribir páginas, también sin conexión.
+- **Quill en Android (2026-12-24):** los mismos chats, permisos y deshacer del escritorio, con la clave del usuario o con Gemini Nano, que contesta
+  dentro del teléfono (solo contesta: no cambia nada).
 - Avisos sin contenido, adjuntos solo con wifi o al abrirlos, elegir libretas, ver el plan sin poder pagar y borrar la cuenta.
 
 - **Avisos de tareas y sincronizar con la app cerrada (2026-12-24):** los avisos los da el teléfono solo, sin servidor.

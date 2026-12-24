@@ -14,6 +14,8 @@ folio-store = { path = "../store" }
 folio-sync = { path = "../sync" }
 folio-cloud-proto = { path = "../cloud-proto" }
 folio-secrets = { path = "../secrets" }
+folio-llm = { path = "../llm" }
+folio-quill = { path = "../quill" }
 folio-i18n.workspace = true
 folio-log.workspace = true
 serde_json.workspace = true

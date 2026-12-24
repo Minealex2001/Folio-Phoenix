@@ -82,6 +82,7 @@ mod model_source;
 mod model_source_ui;
 mod meetings_glue;
 mod capture;
+mod capture_into;
 mod acct_secrets;
 mod cal_account_dialog;
 mod cal_accounts;

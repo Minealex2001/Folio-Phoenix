@@ -988,47 +988,20 @@ impl QuillHub {
         Some(card.into_any_element())
     }
 }
-
 /// What a question takes, part by part, for the plan (`folio_quill::budget`): the system prompt with its tools and the
 /// profile, the question with its images, each source, the summary and each earlier turn.
 #[allow(clippy::too_many_arguments)]
 pub fn need_for(context: usize, question: &str, sources: &[folio_quill::Source], images: usize, kind: ProviderKind, profile: &[folio_quill::memory::ProfileFact], summary: Option<&str>, history: &[Turn], tools: bool) -> Need {
-    let mut fixed = instructions_tokens(tools, context);
-    if !profile.is_empty() {
-        fixed += budget::tokens(&folio_quill::prompt::profile_block(profile)) + budget::tokens(&folio_quill::prompt::reminder());
-    }
-    fixed += budget::tokens(question) + budget::tokens(&format!("<sources>\n</sources>\n\n{}: ", folio_quill::prompt::QUESTION_LABEL)) + budget::MESSAGE_OVERHEAD;
     let kind = if kind == ProviderKind::Fake { backend::fake_as().unwrap_or(kind) } else { kind };
-    fixed += images * budget::image_tokens(kind);
-    Need {
-        context,
-        reserve: folio_quill::ask::AskOptions::for_context(context).max_tokens as usize,
-        fixed,
-        sources: sources.iter().map(|s| budget::tokens(&folio_quill::prompt::source_element(s, true))).collect(),
-        summary: summary.map(budget::summary_tokens).unwrap_or(0),
-        turns: history.iter().map(budget::turn_tokens).collect(),
-    }
+    budget::need_for(context, question, sources, images, kind, profile, summary, history, tools, crate::clock::Clock::now().today())
 }
 
-/// The system prompt (with the descriptions of the tools a turn offers at this context, or without tools) in tokens.
-/// The tools are those of `folio_quill::tools::specs_for_context`: a small context gets the compact set.
+/// [`budget::instructions_tokens`] today.
 pub fn instructions_tokens(tools: bool, context: usize) -> usize {
-    let today = crate::clock::Clock::now().today();
-    if tools {
-        budget::tokens(&folio_quill::prompt::system_prompt_tools(today)) + budget::tools_tokens(&folio_quill::tools::specs_for_context(context)) + budget::MESSAGE_OVERHEAD
-    } else {
-        budget::tokens(&folio_quill::prompt::system_prompt(today)) + budget::MESSAGE_OVERHEAD
-    }
+    budget::instructions_tokens(tools, context, crate::clock::Clock::now().today())
 }
 
-/// What must stay for sources and the conversation for the tools to be worth their room.
-pub const TOOLS_MIN_FREE: usize = 1500;
-
-/// Whether the tools fit: with them, at least [`TOOLS_MIN_FREE`] tokens stay for sources and conversation. In a
-/// small context (Bajo, 4K) Quill answers without them (it cannot change anything then; the level says so).
-pub fn tools_fit(need: &Need) -> bool {
-    need.fixed + need.reserve + TOOLS_MIN_FREE <= need.context
-}
+pub use folio_quill::budget::{TOOLS_MIN_FREE, tools_fit};
 
 /// A provider's «context too long» said like the meter says it (the provider's own words are technical).
 pub fn too_long_message(message: &str, _question: &str) -> String {

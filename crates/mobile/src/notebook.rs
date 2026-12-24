@@ -131,6 +131,10 @@ impl Notebook {
         lock(&self.trouble).clone()
     }
 
+    pub(crate) fn folio(&self) -> Option<Arc<Inner>> {
+        self.folio.upgrade()
+    }
+
     fn engine_store(&self) -> Res<Store> {
         match &self.key {
             Some(k) => Store::open_with_dek(&self.info.db, opts("folio-sync"), k),
@@ -233,6 +237,11 @@ impl Notebook {
 
     pub(crate) fn read<T>(&self, f: impl FnOnce(&Store) -> Res<T>) -> Result<T> {
         Ok(f(&lock(&self.store))?)
+    }
+
+    /// To write what is only of this phone: there is nothing to synchronise.
+    pub(crate) fn here<T>(&self, f: impl FnOnce(&mut Store) -> Res<T>) -> Result<T> {
+        Ok(f(&mut lock(&self.store))?)
     }
 
     pub(crate) fn write<T>(&self, f: impl FnOnce(&mut Store) -> Res<T>) -> Result<T> {

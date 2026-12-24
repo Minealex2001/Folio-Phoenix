@@ -153,6 +153,7 @@ fun Glyph(name: String, label: String?, modifier: Modifier = Modifier, size: Dp 
 private fun glyph(assets: AssetManager, name: String): ImageVector {
     val out = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
     assets.open("icons/$name.svg").use { file ->
+        var pen = 1.75f
         val x = Xml.newPullParser().apply { setInput(file, null) }
         fun n(k: String) = x.getAttributeValue(null, k)?.toFloatOrNull() ?: 0f
         while (x.next() != XmlPullParser.END_DOCUMENT) {
@@ -167,9 +168,23 @@ private fun glyph(assets: AssetManager, name: String): ImageVector {
                     "M${n("x") + r} ${n("y")}h${w - 2 * r}a$r $r 0 0 1 $r ${r}v${h - 2 * r}a$r $r 0 0 1 ${-r} ${r}h${-(w - 2 * r)}a$r $r 0 0 1 ${-r} ${-r}v${-(h - 2 * r)}a$r $r 0 0 1 $r ${-r}z"
                 }
                 "polyline" -> "M" + x.getAttributeValue(null, "points")
+                // Folio's own (quill.svg): one group, moved and scaled about a point.
+                "g" -> {
+                    val (tx, ty, k, px, py) = Regex("-?[0-9.]+").findAll(x.getAttributeValue(null, "transform")).map { it.value.toFloat() }.toList()
+                    out.addGroup("g", 0f, -px, -py, k, k, tx + px, ty + py)
+                    pen = n("stroke-width")
+                    null
+                }
+                "ellipse" -> {
+                    val (rx, ry) = n("rx") to n("ry")
+                    out.addGroup("e", 18f, n("cx"), n("cy"))
+                    out.addPath(PathParser().parsePathString("M${n("cx") - rx} ${n("cy")}a$rx $ry 0 1 0 ${2 * rx} 0a$rx $ry 0 1 0 ${-2 * rx} 0z").toNodes(), fill = SolidColor(Color.Black))
+                    out.clearGroup()
+                    null
+                }
                 else -> null
             } ?: continue
-            out.addPath(PathParser().parsePathString(d).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+            out.addPath(PathParser().parsePathString(d).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = pen, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
         }
     }
     return out.build()

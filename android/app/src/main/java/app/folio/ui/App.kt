@@ -77,10 +77,12 @@ fun App(phone: Phone) {
                 Place.Settings -> SettingsScreen(phone)
                 Place.Bars -> BarsScreen(phone)
                 Place.Trash -> TrashScreen(phone)
+                Place.Quill -> QuillSettings(phone)
                 is Place.Canvas -> BoardScreen(phone, p)
                 else -> Frame(phone)
             }
         }
+        if (phone.quill.open) QuillSheet(phone)
         SharedSheet(phone)
         AskNotices(phone)
         Notice(phone, Modifier.align(Alignment.BottomCenter))

@@ -55,6 +55,8 @@ pub struct OpenedNotebook {
     pub expanded: Vec<String>,
     /// The notebook's own settings (`notebook_prefs.rs`), as stored.
     pub notebook_prefs: Option<Vec<u8>>,
+    /// The page of the quick tasks (`capture_into.rs`).
+    pub tasks_into: Option<String>,
 }
 
 /// Open the store at `db` for reading (a separate connection from the writer's).
@@ -355,6 +357,7 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
     // Lenient: a notebook that cannot say which rows were open opens with them closed.
     let expanded = reader.kv_get(crate::tree_state::KEY).ok().flatten().map(|b| crate::tree_state::decode(&b)).unwrap_or_default();
     let notebook_prefs = reader.kv_get(crate::notebook_prefs::KEY).ok().flatten();
+    let tasks_into = reader.kv_get(crate::capture_into::KEY).ok().flatten().and_then(|b| String::from_utf8(b).ok());
     let writer = WriterHandle::spawn(&info.db, WriterOptions::default()).inspect_err(|e| {
         crate::diag::error("notebook: could not start the writer", &[("id", crate::diag::text(&info.id)), ("error", crate::diag::err(e))]);
     })?;
@@ -371,6 +374,7 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
         panel_open,
         expanded,
         notebook_prefs,
+        tasks_into,
     })
 }
 

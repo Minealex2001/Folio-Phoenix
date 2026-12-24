@@ -593,12 +593,12 @@ impl HomeView {
     }
 
     /// The field of a quick task or event, under whatever opened it.
-    fn quick_line(&self, slot: Slot, t: &Tokens) -> Option<AnyElement> {
+    fn quick_line(&self, slot: Slot, t: &Tokens, cx: &gpui::App) -> Option<AnyElement> {
         if self.slot != slot {
             return None;
         }
         let (field, name, hint) = if self.adding {
-            let hint = folio_i18n::tr!("shell-home-task-hint", inbox = crate::screens::inbox_title(), shortcut = crate::wording::shortcut("Mod+Mayús+T"));
+            let hint = folio_i18n::tr!("shell-home-task-hint", inbox = crate::capture_into::name(cx), shortcut = crate::wording::shortcut("Mod+Mayús+T"));
             (self.quick.clone()?, "home-line-task", hint)
         } else if self.adding_event {
             (self.quick_event.clone()?, "home-line-event", folio_i18n::tr!("shell-home-event-hint"))
@@ -629,7 +629,7 @@ impl HomeView {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::ShowCalendar))),
                 ),
         );
-        col = col.children(self.quick_line(Slot::Today, t));
+        col = col.children(self.quick_line(Slot::Today, t, cx));
         let Some(plan) = plan else {
             // Reading takes a few milliseconds: this only shows up when it does not.
             let wait = div().py(t.space_3).text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr!("shell-home-loading"));
@@ -811,7 +811,7 @@ impl HomeView {
             .gap(t.space_2)
             .child(self.heading(folio_i18n::tr!("shell-home-quick-capture"), t))
             .child(div().flex().flex_wrap().gap(t.space_1_5).child(note).child(task).child(event))
-            .children(self.quick_line(Slot::Capture, t));
+            .children(self.quick_line(Slot::Capture, t, cx));
         let capture = if crate::peers::reader(cx) { div() } else { capture };
         if t.phone.is_some() {
             // (what is asked for the most, nearer the top)

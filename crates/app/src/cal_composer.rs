@@ -398,7 +398,7 @@ pub fn make_task(raw: &str, today: i64, skip: &[String], day: i64, slot_min: Opt
         }
     }
     let title = if p.title.is_empty() { raw.to_string() } else { p.title.clone() };
-    Some(NewTask { kind: "task", text: p.task_json(&title) })
+    Some(NewTask { kind: "task", text: p.task_json(&title), page: None })
 }
 
 #[cfg(test)]

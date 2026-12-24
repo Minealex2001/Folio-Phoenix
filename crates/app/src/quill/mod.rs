@@ -56,7 +56,6 @@ pub mod settings_ext_mcp;
 // Quill and the web: `buscar_web` / `leer_web` and Ajustes › Quill › Web.
 pub mod web_tools;
 pub mod settings_web;
-mod models;
 mod panel;
 pub mod prefs;
 mod screen;

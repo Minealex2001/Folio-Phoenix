@@ -264,6 +264,54 @@ class Pictures {
         assertEquals(1, phone.page!!.chosen.size)
     }
 
+    /** Quill, with the provider of the tests: a question, a change it asks for, its settings. */
+    @Test
+    fun quill() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { it to fill(it).first } } }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(1500)
+        press("mobile-quill")
+        rest(1200)
+        screen.runOnUiThread { phone.quill.gemini.state = Within.Here }
+        snap("quill-pick")
+        fun model(m: String) { runBlocking { withContext(app.calls) { app.folio.quillUse("fake", null, m, null) } }; screen.runOnUiThread { phone.quill.look() }; rest(900) }
+        fun until(what: String, f: () -> Boolean) { repeat(80) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        model("fake")
+        snap("quill-empty")
+        screen.onNodeWithContentDescription(tr("mobile-quill-hint")).performTextInput("¿Dónde van las tomateras?")
+        press("mobile-quill-send")
+        until("it answers") { phone.quill.talk.run { turns.isNotEmpty() && !busy } }
+        assertEquals("${phone.quill.talk.turns}", true, phone.quill.talk.turns[0].cites.isNotEmpty())
+        assertEquals("", phone.quill.draft)
+        snap("quill-answer")
+        model("fake-tool:rename_page:{\"page\":\"$page\",\"title\":\"El huerto de casa\"}")
+        screen.runOnUiThread { phone.quill.ask("Ponle otro nombre a esta página") }
+        until("it asks") { phone.quill.talk.turns.lastOrNull()?.card != null }
+        snap("quill-ask")
+        screen.onNodeWithText(tr("quillset-perm-once")).performClick()
+        until("it ends") { !phone.quill.talk.busy }
+        until("the page has its new name") { phone.page?.title == "El huerto de casa" }
+        snap("quill-done")
+        screen.onAllNodesWithText(tr("mobile-undo")).onLast().performClick()
+        until("the page has its name") { phone.page?.title == "Huerto" }
+        // Of a cloud, it is asked before anything goes. (No key: these tests have no Keystore.)
+        runBlocking { withContext(app.calls) { app.folio.quillUse("mistral", null, "mistral-small-latest", null) } }
+        screen.runOnUiThread { phone.quill.look(); phone.quill.ask("¿Qué hay antes de abril?") }
+        until("it waits") { phone.quill.waiting != null && phone.quill.now?.provider == "mistral" }
+        snap("quill-consent")
+        press("mobile-quill-chats")
+        snap("quill-chats")
+        screen.runOnUiThread { phone.quill.hide(); phone.go(Place.Quill) }
+        rest(1200)
+        snap("quill-settings")
+        screen.onNodeWithText("OpenAI").performClick()
+        rest(900)
+        snap("quill-key")
+    }
+
     /** With a pen: how hard it is pressed, its button held down (as Samsung says it), and the fingers beside it. */
     @Test
     fun drawing() {

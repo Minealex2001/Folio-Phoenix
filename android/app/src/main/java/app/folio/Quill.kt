@@ -1,0 +1,167 @@
+package app.folio
+
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.folio.core.Notebook
+import app.folio.core.Problem
+import app.folio.core.QuillAnswer
+import app.folio.core.QuillChat
+import app.folio.core.QuillChatRow
+import app.folio.core.QuillEars
+import app.folio.core.QuillNow
+import app.folio.core.QuillTurn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** A conversation as the screen has it. What the core says of another one does not reach it. */
+class Talk(val temporary: Boolean) : QuillEars {
+    val turns = mutableStateListOf<QuillTurn>()
+    var chat: QuillChat? = null
+    /** From when it is asked until it ended. */
+    var busy by mutableStateOf(false)
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun turn(at: UInt, turn: QuillTurn) {
+        main.post { put(at.toInt(), turn) }
+    }
+
+    private fun put(at: Int, turn: QuillTurn) {
+        if (at < turns.size) turns[at] = turn else if (at == turns.size) turns.add(turn)
+        if (at == turns.lastIndex) busy = turn.working != null
+    }
+}
+
+/** Quill, over any screen: always the same conversation until another is chosen. */
+class QuillState(private val phone: Phone, private val app: FolioPhone, private val scope: CoroutineScope) {
+    var open by mutableStateOf(false)
+        private set
+    /** What it answers with. `null`: nothing was chosen. */
+    var now: QuillNow? by mutableStateOf(null)
+        private set
+    /** This notebook's words may go where [now] is. */
+    var allowed by mutableStateOf(false)
+        private set
+    var talk by mutableStateOf(Talk(false))
+        private set
+    var draft by mutableStateOf("")
+    /** The page behind goes with the question. */
+    var withPage by mutableStateOf(true)
+    /** Asked before the notebook said yes. */
+    var waiting: String? by mutableStateOf(null)
+    var chats: List<QuillChatRow> by mutableStateOf(emptyList())
+        private set
+    val gemini = app.gemini
+
+    val page get() = phone.page?.takeIf { withPage }
+
+    /** Another notebook has other conversations. */
+    fun leave() {
+        talk.chat?.stop()
+        talk = Talk(false)
+        waiting = null
+        draft = ""
+        open = false
+        look()
+    }
+
+    fun look() {
+        val n = phone.notebook ?: return
+        scope.launch {
+            val r = withContext(phone.calls) { runCatching { Triple(app.folio.quillNow(), n.quillAllowed(), n.quillChats()) } }.getOrNull() ?: return@launch
+            now = r.first
+            allowed = r.second
+            chats = r.third
+        }
+        scope.launch { gemini.look() }
+    }
+
+    /** With something written already, or asked at once. */
+    fun show(text: String = "", ask: Boolean = false) {
+        open = true
+        withPage = true
+        look()
+        if (ask) ask(text) else if (text.isNotEmpty()) draft = text
+    }
+
+    fun hide() { open = false }
+
+    fun fresh(temporary: Boolean) {
+        talk.chat?.stop()
+        talk = Talk(temporary)
+        waiting = null
+    }
+
+    fun read(id: String) {
+        val n = phone.notebook ?: return
+        if (talk.chat?.id() == id) return
+        val t = Talk(false)
+        phone.call(f = { n.quillOpen(id, false, t).let { it to it.turns() } }, then = { (c, turns) ->
+            talk.chat?.stop()
+            t.chat = c
+            t.turns.addAll(turns)
+            talk = t
+        })
+    }
+
+    fun forget(id: String) {
+        val n = phone.notebook ?: return
+        if (talk.chat?.id() == id) fresh(false)
+        phone.call(f = { n.quillDeleteChat(id); n.quillChats() }, then = { chats = it })
+    }
+
+    fun rename(id: String, name: String) {
+        val n = phone.notebook ?: return
+        phone.call(f = { n.quillRenameChat(id, name); n.quillChats() }, then = { chats = it })
+    }
+
+    fun ask(text: String) {
+        val n = phone.notebook ?: return
+        val said = text.trim()
+        val t = talk
+        if (said.isEmpty() || t.busy) return
+        // What was just written in the page is there to be read.
+        phone.page?.flush()
+        val about = page?.id
+        phone.call(failed = { t.busy = false; phone.notice = it.said }, f = {
+            if (quillNow() == null || !n.quillAllowed()) return@call false
+            val c = t.chat ?: n.quillOpen(null, t.temporary, t).also { t.chat = it }
+            c.ask(said, about)
+        }, then = { went ->
+            if (went) { draft = ""; waiting = null } else if (!t.busy) { draft = said; waiting = said; look() }
+        })
+    }
+
+    /** The notebook says yes, and what waited is asked. */
+    fun allow() {
+        val n = phone.notebook ?: return
+        phone.call(f = { n.quillAllow() }, then = { allowed = true; waiting?.let(::ask) })
+    }
+
+    fun again() {
+        val c = talk.chat ?: return
+        phone.call(f = { c.again() })
+    }
+
+    // Not behind what the core is doing: they are for now.
+    private fun act(f: (QuillChat) -> Unit) { talk.chat?.let { scope.launch(Dispatchers.IO) { f(it) } } }
+
+    fun stop() = act { it.stop() }
+    fun decide(call: String, a: QuillAnswer) = act { it.decide(call, a) }
+
+    fun undo(change: Long, again: Boolean) {
+        val c = talk.chat ?: return
+        phone.page?.flush()
+        phone.call(f = { c.undo(change, again) }, then = { phone.look(); phone.page?.reload() })
+    }
+
+    fun use(provider: String, region: String?, model: String, key: String?, then: (Problem?) -> Unit = {}) =
+        phone.call(failed = then, f = { quillUse(provider, region, model, key) }, then = { look(); then(null) })
+
+    fun drop(provider: String) = phone.call(f = { quillDrop(provider) }, then = { look() })
+}

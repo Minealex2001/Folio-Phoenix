@@ -1766,42 +1766,12 @@ pub fn needs_consent(kind: ProviderKind) -> bool {
     kind.is_cloud()
 }
 
-/// The cloud providers, in the order Quill offers them: Mistral (European, recommended) first.
-pub fn cloud_kinds() -> Vec<ProviderKind> {
-    vec![ProviderKind::Mistral, ProviderKind::OpenAi, ProviderKind::Anthropic, ProviderKind::Gemini, ProviderKind::Meta, ProviderKind::DeepSeek]
-}
+pub use folio_quill::providers::{cloud_kinds, no_eu_notice, provider_note, region_suffix, short_label, title_from};
+pub(crate) use folio_quill::providers::{error_from_word, error_word};
 
 /// Marked «Recomendada» (owner, 2026-12-14): the local options and Mistral.
 pub fn recommended(kind: ProviderKind) -> bool {
     kind.recommended()
-}
-
-/// What is true about where a cloud provider processes what Quill sends, for the chosen region (only what each
-/// provider's docs promise; sources in `folio_llm::Region`). `None` for local providers.
-pub fn provider_note(kind: ProviderKind, region: Option<Region>) -> Option<&'static str> {
-    Some(match (kind, region) {
-        // https://docs.mistral.ai/studio-api/regional-inference (regional inference billed at 1.1×)
-        (ProviderKind::Mistral, Some(Region::Eu)) => folio_i18n::tr_static!("quillset-note-mistral-eu"),
-        (ProviderKind::Mistral, _) => folio_i18n::tr_static!("quillset-note-mistral-global"),
-        // https://developers.openai.com/api/docs/guides/data-residency
-        (ProviderKind::OpenAi, Some(Region::Eu)) => folio_i18n::tr_static!("quillset-note-openai-eu"),
-        (ProviderKind::OpenAi, _) => folio_i18n::tr_static!("quillset-note-openai-global"),
-        // https://platform.claude.com/docs/en/manage-claude/data-residency; Gemini API terms; dev.meta.ai: no EU
-        // option, and no promise of where it is processed.
-        (ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Meta, _) => folio_i18n::tr_static!("quillset-note-no-eu-may"),
-        // https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html: «we directly collect, process and
-        // store your Personal Data in People's Republic of China».
-        (ProviderKind::DeepSeek, _) => folio_i18n::tr_static!("quillset-note-no-eu-china"),
-        // https://docs.github.com/en/copilot/how-tos/copilot-cli: the questions go to GitHub, with the user's licence;
-        // `copilot help billing`: each one uses AI credits or premium requests.
-        (ProviderKind::Copilot, _) => folio_i18n::tr_static!("quillset-note-copilot"),
-        _ => return None,
-    })
-}
-
-/// The visible notice for a cloud provider with no EU option (shown in the set-up flow and Ajustes).
-pub fn no_eu_notice(kind: ProviderKind) -> Option<&'static str> {
-    (kind.needs_key() && kind.regions().is_empty()).then(|| provider_note(kind, None)).flatten()
 }
 
 /// OpenAI's EU endpoint only takes keys of projects created with European data residency
@@ -1831,14 +1801,6 @@ pub fn endpoint_of(kind: ProviderKind, url: &str) -> (Option<Region>, Option<Str
     }
 }
 
-/// « (UE)» after a provider's name when the endpoint promised a region; nothing for global or unknown.
-pub fn region_suffix(region: Option<Region>) -> String {
-    match region {
-        Some(r @ (Region::Eu | Region::Us)) => format!(" ({})", r.label()),
-        _ => String::new(),
-    }
-}
-
 /// Short name for pickers («Claude» rather than «Anthropic»).
 /// A model as people read it: the catalogue's name for Folio's engine («Qwen3.5 0.8B»), the id otherwise.
 pub fn model_display(kind: ProviderKind, model: &str) -> String {
@@ -1847,63 +1809,6 @@ pub fn model_display(kind: ProviderKind, model: &str) -> String {
         ProviderKind::Copilot if model == folio_llm::acp::DEFAULT_MODEL => tr!("quillset-service-copilot-default-model"),
         _ => model.to_string(),
     }
-}
-
-pub fn short_label(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::Anthropic => "Claude",
-        ProviderKind::Gemini => "Gemini",
-        ProviderKind::OpenAi => "OpenAI",
-        ProviderKind::Mistral => "Mistral",
-        ProviderKind::Meta => "Meta",
-        ProviderKind::DeepSeek => "DeepSeek",
-        ProviderKind::Copilot => "Copilot",
-        k => k.label(),
-    }
-}
-
-pub(crate) fn error_word(k: ErrorKind) -> &'static str {
-    match k {
-        ErrorKind::Auth => "auth",
-        ErrorKind::RateLimit => "rate",
-        ErrorKind::Network => "network",
-        ErrorKind::ModelNotFound => "model",
-        ErrorKind::ContextTooLong => "context",
-        ErrorKind::Server => "server",
-        ErrorKind::BadRequest => "bad_request",
-        ErrorKind::Cancelled => "cancelled",
-        ErrorKind::Engine => "engine",
-        ErrorKind::ToolsUnsupported => "tools",
-    }
-}
-
-/// [`error_word`] read back (a stored failed answer).
-pub(crate) fn error_from_word(w: &str) -> Option<ErrorKind> {
-    [
-        ErrorKind::Auth,
-        ErrorKind::RateLimit,
-        ErrorKind::Network,
-        ErrorKind::ModelNotFound,
-        ErrorKind::ContextTooLong,
-        ErrorKind::Server,
-        ErrorKind::BadRequest,
-        ErrorKind::Cancelled,
-        ErrorKind::Engine,
-        ErrorKind::ToolsUnsupported,
-    ]
-    .into_iter()
-    .find(|k| error_word(*k) == w)
-}
-
-/// A conversation's first title: the start of its first question.
-pub fn title_from(q: &str) -> String {
-    let one = q.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one.chars().count() <= 60 {
-        return one;
-    }
-    let cut: String = one.chars().take(58).collect();
-    let cut = cut.rsplit_once(' ').map(|(a, _)| a.to_string()).filter(|a| a.chars().count() > 30).unwrap_or(cut);
-    format!("{cut}…")
 }
 
 fn fold(s: &str) -> String {

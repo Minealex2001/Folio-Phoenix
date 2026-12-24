@@ -1076,8 +1076,8 @@ impl PageView {
 
     /// The notebook's pages changed (opened, renamed, created, trashed): chips and the `@`
     /// menu use the new list from the next frame.
-    pub fn set_directory(&mut self, dir: Directory, cx: &mut Context<Self>) {
-        self.ext.dir = Some(Arc::new(dir));
+    pub fn set_directory(&mut self, dir: Arc<Directory>, cx: &mut Context<Self>) {
+        self.ext.dir = Some(dir);
         self.canvas_context(cx);
         cx.notify();
     }

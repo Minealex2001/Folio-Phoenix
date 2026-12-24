@@ -11,6 +11,7 @@ mod draw;
 mod more;
 mod notebook;
 mod page;
+mod quill;
 mod undo;
 
 use std::path::PathBuf;
@@ -31,6 +32,7 @@ pub use error::Problem;
 pub use calendar::{CalEvent, CalendarRow, EventDraft, Moment, Reach, RepeatChoice, calendar_colors, repeat_choices};
 pub use draw::CanvasAct;
 pub use notebook::Notebook;
+pub use quill::{Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
 pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};
 
 uniffi::setup_scaffolding!("folio");
@@ -155,6 +157,9 @@ pub(crate) struct Inner {
     going: Mutex<Going>,
     signed: Mutex<Option<Signed>>,
     open: Mutex<Option<Arc<Notebook>>>,
+    nano: Mutex<Option<Arc<dyn Nano>>>,
+    /// Who is changing Quill's settings.
+    quill_prefs: Mutex<()>,
 }
 
 #[derive(uniffi::Object)]
@@ -227,9 +232,10 @@ impl Folio {
         }
         // What a download left behind when the app was closed.
         let _ = std::fs::remove_dir_all(joining(&data));
+        folio_quill::actions::set_local_offset(calendar::offset_at);
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build().map_err(anyhow::Error::from)?;
         let place = Place { data_dir: data.clone(), secrets: Arc::new(Secrets(vault)) };
-        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None) };
+        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), quill_prefs: Mutex::new(()) };
         Ok(Arc::new(Folio(Arc::new(inner))))
     }
 

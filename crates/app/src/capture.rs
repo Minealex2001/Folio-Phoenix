@@ -40,6 +40,8 @@ pub struct NewTask {
     pub kind: &'static str,
     /// Block text: the title, or the task JSON.
     pub text: String,
+    /// The page it goes to. `None`: the inbox.
+    pub page: Option<String>,
 }
 
 impl NewTask {
@@ -52,9 +54,9 @@ impl NewTask {
         let parsed = parse(line, today, skip);
         // Only a date, a time, or the like and no words: keep the line as the title.
         if parsed.is_plain() || parsed.title.is_empty() {
-            return Some(NewTask { kind: "task", text: parse("", today, &[]).task_json(line) });
+            return Some(NewTask { kind: "task", text: parse("", today, &[]).task_json(line), page: None });
         }
-        Some(NewTask { kind: "task", text: parsed.task_json(&parsed.title) })
+        Some(NewTask { kind: "task", text: parsed.task_json(&parsed.title), page: None })
     }
 }
 
@@ -78,7 +80,7 @@ pub fn event_from_line(line: &str, today: i64, skip: &[String]) -> Option<crate:
 
 /// The field with its chips.
 pub struct CaptureField {
-    id: SharedString,
+    pub(crate) id: SharedString,
     editor: Entity<TextEditor>,
     /// What was parsed from the current text.
     parsed: Parsed,
@@ -88,6 +90,8 @@ pub struct CaptureField {
     placeholder: SharedString,
     /// The line makes a calendar event, not a task.
     events: bool,
+    /// The page of its tasks is being chosen (`capture_into.rs`).
+    pub(crate) choosing: Option<crate::capture_into::Choosing>,
     _sub: Subscription,
 }
 
@@ -115,7 +119,8 @@ impl CaptureField {
                         this.clear(window, cx);
                     }
                 } else if let Some(task) = NewTask::from_line(&text, this.clock.today(), &this.skip) {
-                    cx.emit(CaptureEvent::Submit(task));
+                    let page = crate::capture_into::chosen(cx).map(|(id, _)| id);
+                    cx.emit(CaptureEvent::Submit(NewTask { page, ..task }));
                     this.clear(window, cx);
                 }
             }
@@ -130,6 +135,7 @@ impl CaptureField {
             clock: Clock::now(),
             placeholder,
             events: false,
+            choosing: None,
             _sub: sub,
         }
     }
@@ -240,17 +246,19 @@ impl Render for CaptureField {
             .filter(|p| !events || matches!(p.kind, PartKind::Date(_) | PartKind::Time(..)))
             .map(|p| self.chip(p, cx))
             .collect();
+        let mut shell = InputShell::new(SharedString::from(format!("{}-input", self.id)))
+            .icon(IconName::Plus)
+            .placeholder(self.placeholder.clone())
+            .content(self.editor.clone())
+            .focused(focused);
+        if !events {
+            shell = shell.trailing(self.into_chip(cx));
+        }
         div()
             .flex()
             .flex_col()
             .gap(t.space_1_5)
-            .child(
-                InputShell::new(SharedString::from(format!("{}-input", self.id)))
-                    .icon(IconName::Plus)
-                    .placeholder(self.placeholder.clone())
-                    .content(self.editor.clone())
-                    .focused(focused),
-            )
+            .child(div().relative().child(shell).children(self.into_list(cx)))
             .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().items_center().gap(t.space_1_5).px(t.space_1).children(chips)))
     }
 }
@@ -282,7 +290,7 @@ mod tests {
     #[test]
     fn a_plain_line_is_a_task_with_only_a_title() {
         let t = NewTask::from_line("  Comprar pan  ", today(), &[]).unwrap();
-        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"Comprar pan","status":"todo"}"#.into() });
+        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"Comprar pan","status":"todo"}"#.into(), page: None });
         assert_eq!(NewTask::from_line("   ", today(), &[]), None);
     }
 
@@ -305,7 +313,7 @@ mod tests {
         let keys: Vec<String> = parse(line, today(), &[]).parts.iter().map(Part::key).collect();
         assert_eq!(keys.len(), 2);
         let t = NewTask::from_line(line, today(), &keys).unwrap();
-        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"Llamar mañana p1","status":"todo"}"#.into() });
+        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"Llamar mañana p1","status":"todo"}"#.into(), page: None });
         // removing only the date keeps the rest and the date words in the title
         let t = NewTask::from_line(line, today(), &keys[..1]).unwrap();
         let v: serde_json::Value = serde_json::from_str(&t.text).unwrap();
@@ -317,7 +325,7 @@ mod tests {
     #[test]
     fn a_line_with_only_a_date_keeps_it_as_the_title() {
         let t = NewTask::from_line("mañana", today(), &[]).unwrap();
-        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"mañana","status":"todo"}"#.into() });
+        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"mañana","status":"todo"}"#.into(), page: None });
     }
 
     #[test]

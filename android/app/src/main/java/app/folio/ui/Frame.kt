@@ -178,6 +178,7 @@ fun Bar(phone: Phone, fan: Boolean, shown: Boolean = false, onNew: () -> Unit) {
                     else -> IconBtn(tool.icon, tr(tool.label), size = 48.dp) {
                         if (!shown) when (tool) {
                             Tool.Tree -> phone.treeOpen = true
+                            Tool.Quill -> phone.quill.show()
                             else -> phone.palette = true
                         }
                     }

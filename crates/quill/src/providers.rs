@@ -19,7 +19,10 @@
 //!   $0.60 off-peak, cache miss), `deepseek-v4-pro` (DeepSeek-V4-Pro, $0.66 / $1.98 off-peak). The retired
 //!   `deepseek-v4-flash` is still accepted and served by the Flash model.
 
-use folio_llm::ProviderKind;
+//!
+//! And what Quill says of each provider, the same on a computer and on a phone.
+
+use folio_llm::{ErrorKind, ProviderKind, Region};
 
 /// One recommended model: the ids it may be listed as (preferred first: a documented alias, then the pinned id)
 /// and a short note.
@@ -94,6 +97,128 @@ pub fn picker(kind: ProviderKind, live: Option<&[String]>, current: &str) -> Pic
     p
 }
 
+/// The cloud providers, in the order Quill offers them: Mistral (European, recommended) first.
+pub fn cloud_kinds() -> Vec<ProviderKind> {
+    vec![ProviderKind::Mistral, ProviderKind::OpenAi, ProviderKind::Anthropic, ProviderKind::Gemini, ProviderKind::Meta, ProviderKind::DeepSeek]
+}
+
+/// What is true about where a cloud provider processes what Quill sends, for the chosen region (only what each
+/// provider's docs promise; sources in `folio_llm::Region`). `None` for local providers.
+pub fn provider_note(kind: ProviderKind, region: Option<Region>) -> Option<&'static str> {
+    Some(match (kind, region) {
+        // https://docs.mistral.ai/studio-api/regional-inference (regional inference billed at 1.1×)
+        (ProviderKind::Mistral, Some(Region::Eu)) => folio_i18n::tr_static!("quillset-note-mistral-eu"),
+        (ProviderKind::Mistral, _) => folio_i18n::tr_static!("quillset-note-mistral-global"),
+        // https://developers.openai.com/api/docs/guides/data-residency
+        (ProviderKind::OpenAi, Some(Region::Eu)) => folio_i18n::tr_static!("quillset-note-openai-eu"),
+        (ProviderKind::OpenAi, _) => folio_i18n::tr_static!("quillset-note-openai-global"),
+        // https://platform.claude.com/docs/en/manage-claude/data-residency; Gemini API terms; dev.meta.ai: no EU
+        // option, and no promise of where it is processed.
+        (ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Meta, _) => folio_i18n::tr_static!("quillset-note-no-eu-may"),
+        // https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html: «we directly collect, process and
+        // store your Personal Data in People's Republic of China».
+        (ProviderKind::DeepSeek, _) => folio_i18n::tr_static!("quillset-note-no-eu-china"),
+        // https://docs.github.com/en/copilot/how-tos/copilot-cli: the questions go to GitHub, with the user's licence;
+        // `copilot help billing`: each one uses AI credits or premium requests.
+        (ProviderKind::Copilot, _) => folio_i18n::tr_static!("quillset-note-copilot"),
+        _ => return None,
+    })
+}
+
+/// The visible notice for a cloud provider with no EU option (shown in the set-up flow and Ajustes).
+pub fn no_eu_notice(kind: ProviderKind) -> Option<&'static str> {
+    (kind.needs_key() && kind.regions().is_empty()).then(|| provider_note(kind, None)).flatten()
+}
+
+/// « (UE)» after a provider's name when the endpoint promised a region; nothing for global or unknown.
+pub fn region_suffix(region: Option<Region>) -> String {
+    match region {
+        Some(r @ (Region::Eu | Region::Us)) => format!(" ({})", r.label()),
+        _ => String::new(),
+    }
+}
+
+pub fn short_label(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::Anthropic => "Claude",
+        ProviderKind::Gemini => "Gemini",
+        ProviderKind::OpenAi => "OpenAI",
+        ProviderKind::Mistral => "Mistral",
+        ProviderKind::Meta => "Meta",
+        ProviderKind::DeepSeek => "DeepSeek",
+        ProviderKind::Copilot => "Copilot",
+        k => k.label(),
+    }
+}
+
+pub fn error_word(k: ErrorKind) -> &'static str {
+    match k {
+        ErrorKind::Auth => "auth",
+        ErrorKind::RateLimit => "rate",
+        ErrorKind::Network => "network",
+        ErrorKind::ModelNotFound => "model",
+        ErrorKind::ContextTooLong => "context",
+        ErrorKind::Server => "server",
+        ErrorKind::BadRequest => "bad_request",
+        ErrorKind::Cancelled => "cancelled",
+        ErrorKind::Engine => "engine",
+        ErrorKind::ToolsUnsupported => "tools",
+    }
+}
+
+/// [`error_word`] read back (a stored failed answer).
+pub fn error_from_word(w: &str) -> Option<ErrorKind> {
+    [
+        ErrorKind::Auth,
+        ErrorKind::RateLimit,
+        ErrorKind::Network,
+        ErrorKind::ModelNotFound,
+        ErrorKind::ContextTooLong,
+        ErrorKind::Server,
+        ErrorKind::BadRequest,
+        ErrorKind::Cancelled,
+        ErrorKind::Engine,
+        ErrorKind::ToolsUnsupported,
+    ]
+    .into_iter()
+    .find(|k| error_word(*k) == w)
+}
+
+/// A conversation's first title: the start of its first question.
+pub fn title_from(q: &str) -> String {
+    let one = q.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= 60 {
+        return one;
+    }
+    let cut: String = one.chars().take(58).collect();
+    let cut = cut.rsplit_once(' ').map(|(a, _)| a.to_string()).filter(|a| a.chars().count() > 30).unwrap_or(cut);
+    format!("{cut}…")
+}
+
+/// Only the chat models of a provider's list (OpenAI lists embeddings, audio and images too).
+pub fn chat_models(kind: ProviderKind, list: Vec<String>) -> Vec<String> {
+    let keep = |m: &str| {
+        let m = m.to_lowercase();
+        match kind {
+            ProviderKind::OpenAi => (m.starts_with("gpt-") || m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || m.starts_with("chatgpt"))
+                && !["audio", "realtime", "transcribe", "tts", "image", "search", "embedding"].iter().any(|x| m.contains(x)),
+            ProviderKind::Anthropic => m.starts_with("claude"),
+            ProviderKind::Mistral => !["embed", "moderation", "ocr", "transcribe"].iter().any(|x| m.contains(x)),
+            // Meta lists Muse Image, Voice Transcribe and SAM with the chat models (dev.meta.ai/docs/models).
+            ProviderKind::Meta => !["image", "voice", "transcribe", "sam-"].iter().any(|x| m.contains(x)),
+            ProviderKind::Gemini => {
+                let m = m.trim_start_matches("models/");
+                m.starts_with("gemini") && !["embedding", "image", "tts", "audio", "live"].iter().any(|x| m.contains(x))
+            }
+            _ => true,
+        }
+    };
+    let mut out: Vec<String> = list.into_iter().filter(|m| keep(m)).map(|m| m.trim_start_matches("models/").to_string()).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,7 +229,7 @@ mod tests {
 
     #[test]
     fn every_key_provider_recommends_a_fast_model_first() {
-        for k in super::super::service::cloud_kinds() {
+        for k in cloud_kinds() {
             let c = curated(k);
             assert!(c.len() >= 2, "{k:?}");
             assert_eq!(c[0].note, FAST);

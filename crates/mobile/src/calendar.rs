@@ -111,7 +111,7 @@ pub struct RepeatChoice {
 }
 
 /// The local offset in milliseconds at that instant, summer time included.
-fn offset_at(utc_ms: i64) -> i64 {
+pub(crate) fn offset_at(utc_ms: i64) -> i64 {
     let t = utc_ms.div_euclid(1000) as libc::time_t;
     // SAFETY: an all-zero `tm` is valid; localtime_r only writes the `tm` it is given.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };

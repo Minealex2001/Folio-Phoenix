@@ -41,9 +41,28 @@ configurable, «+» que se abre en Nota, Tarea y Página, paleta al tirar hacia 
 Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo demás (tablas, bases de datos,
 tableros…) se enseña con su nombre y no se puede cambiar.
 
-**Sin hacer:** Reuniones, Quill, hacer fotos con la cámara, adjuntar otros archivos, passkeys, desbloqueo con huella,
+**Sin hacer:** Reuniones, adjuntar otros archivos, passkeys, desbloqueo con huella,
 grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
+
+## Quill
+
+`crates/mobile/src/quill.rs` (proveedores, permisos, consentimiento), `quill/chat.rs` (la conversación), `quill/run.rs` (una pregunta), `quill/nano.rs`;
+en Kotlin, `Quill.kt`, `ui/Quill.kt` y `Gemini.kt`. Es el mismo Quill del ordenador (`folio-quill`): citas, herramientas, tarjeta de permiso con tres
+opciones, deshacer por cambio, chat temporal y memoria. Los chats se guardan igual que en el ordenador (`crates/app/src/quill/backend.rs`): **quien
+cambie el formato en un sitio lo cambia en el otro**.
+
+- **Con qué contesta:** la clave del usuario (Mistral, OpenAI, Claude, Gemini…), que solo está en el Keystore, o **Gemini Nano**.
+- **Gemini Nano** (ML Kit GenAI Prompt API, <https://developers.google.com/ml-kit/genai/prompt/android>): lo guarda y ejecuta Android, sin conexión.
+  Entran unos 4.000 tokens con la respuesta incluida, así que solo contesta: sin herramientas, no cambia nada. Solo con Folio delante. Folio cuenta
+  con el recuento del propio modelo y recorta la respuesta si hace falta. Si el teléfono no lo tiene, se dice.
+- **Condiciones de Google** para usarlo: la app no puede estar dirigida a menores de 18 ni ser probable que la usen, y hay que decir que ML Kit envía
+  a Google datos de uso (nunca el contenido). Lo segundo se dice en Ajustes › Quill; lo primero lo decide el dueño antes de publicar.
+- **Buscar en la libreta** es por palabras: el teléfono no hace vectores.
+- **Antes de enviar nada a la nube**, cada libreta lo permite una vez por proveedor (`settings.notebook`, viaja con la libreta).
+- **No está:** buscar en la web, Copilot, servidores MCP, imágenes, «@», aprender recuerdos por su cuenta (usa los que ya hay y guarda los que se le piden).
+- **Pruebas:** `cargo test -p folio-mobile --test quill` (sin red) y `Pictures.quill` (pantallas). Gemini Nano de verdad solo se puede probar en un
+  teléfono que lo tenga: **sin probar**.
 
 ## Dibujar con el lápiz
 

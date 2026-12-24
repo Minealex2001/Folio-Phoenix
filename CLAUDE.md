@@ -231,7 +231,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   añaden y cambian tarjetas (`CanvasAct`), con paletas y color a medida. Sin «Nota» en el «+»: solo Página y Tarea (dueño, 2026-12-24).
   En un campo de texto nada propio dentro de lo que se escribe: descoloca la escritura a mano de Samsung (`Pictures.handwriting`).
   Calendario en Android (2026-12-24, `ui/Calendar.kt`, `crates/mobile/src/calendar.rs`): eventos propios completos; los de cuentas solo se ven. La bandeja de entrada
-  es solo el sitio por defecto de una tarea, sin botón propio; se elige página y se recuerda (`Likes.into`).
+  es solo el sitio por defecto de una tarea, sin botón propio; se elige página y se recuerda (`Likes.into`; en el PC, `capture_into.rs`).
+  Quill en Android (2026-12-24, `crates/mobile/src/quill/`, `ui/Quill.kt`, `Gemini.kt`): mismos chats y permisos que en el PC (lo común vive en `folio-quill`: `permits.rs`,
+  `providers.rs`, `budget.rs`), con clave propia o **Gemini Nano** en el teléfono, que solo contesta (sin herramientas). Los chats guardados tienen el formato del escritorio.
   Compartir hacia Folio (`Shared.kt`), cámara, widget «Tareas de hoy» y accesos del icono (`Today.kt`); de una libreta con contraseña, el widget solo dice cuántas.
   **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta

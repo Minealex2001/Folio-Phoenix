@@ -87,6 +87,7 @@ fun Palette(phone: Phone, pull: Pull) {
     val commands = listOf(
         Command("file-plus", tr("mobile-cmd-page")) { phone.palette = false; phone.newPage(null) },
         Command("circle-check", tr("mobile-cmd-task")) { phone.palette = false; phone.catching = true },
+        Command("quill", tr("mobile-quill-ask")) { phone.palette = false; phone.quill.show() },
         Command("square-stack", tr("mobile-tabs")) { phone.go(Place.Tabs); phone.palette = false },
         Command(if (dark) "sun" else "moon", tr(if (dark) "mobile-cmd-light" else "mobile-cmd-dark")) { phone.likes.theme(if (dark) "light" else "dark") },
         Command("trash-2", tr("mobile-trash")) { phone.go(Place.Trash) },
@@ -138,6 +139,7 @@ fun Palette(phone: Phone, pull: Pull) {
                         item { Said(tr("mobile-commands")) }
                         items(does.size) { Row0(does[it].icon, marked(does[it].name, ask)) { does[it].does() } }
                     }
+                    if (only == 0 && phone.notebook != null) item { Row0("quill", AnnotatedString(trOf("mobile-quill-ask-about", "what" to ask))) { phone.palette = false; phone.quill.show(ask, true) } }
                     if (pages.isEmpty() && tasks.isEmpty() && inside.isEmpty() && does.isEmpty()) item { Text(tr("mobile-search-none"), Modifier.padding(6.dp, 18.dp), colors.faint) }
                 }
             }

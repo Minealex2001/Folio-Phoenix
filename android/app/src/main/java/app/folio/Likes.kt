@@ -11,6 +11,7 @@ enum class Tool(val icon: String, val label: String) {
     Search("search", "mobile-search"),
     New("plus", "mobile-new"),
     Tabs("square", "mobile-tabs"),
+    Quill("quill", "mobile-quill"),
     Back("chevron-left", "mobile-back-next"),
 }
 

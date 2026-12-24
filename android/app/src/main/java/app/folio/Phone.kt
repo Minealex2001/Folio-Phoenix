@@ -41,6 +41,7 @@ sealed interface Place {
     data object Tabs : Place
     data object Settings : Place
     data object Bars : Place
+    data object Quill : Place
     data object Trash : Place
 
     /** With the bar at the bottom, the tree at the side and the palette above. */
@@ -123,6 +124,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** Where each page was left. */
     val spots = HashMap<String, Pair<Int, Int>>()
     val likes = phone.likes
+    val quill = QuillState(this, phone, viewModelScope)
 
     var page: PageState? by mutableStateOf(null)
         private set
@@ -397,6 +399,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         soon = null
         tabs = likes.tabs(n.id())
         show(Place.Home)
+        quill.leave()
         arrive()
         answer()
         viewModelScope.launch(calls) { phone.today.shortcuts() }
