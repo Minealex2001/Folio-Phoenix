@@ -196,6 +196,33 @@ class Pictures {
         snap("drawing-again")
     }
 
+    /** A link and a photograph from other apps, and where they go. */
+    @Test
+    fun sharing() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun share(f: android.content.Intent.() -> Unit): Sent? {
+            val i = android.content.Intent(android.content.Intent.ACTION_SEND).setClass(app, SharedActivity::class.java).apply(f)
+            org.robolectric.Robolectric.buildActivity(SharedActivity::class.java, i).create()
+            val next = org.robolectric.Shadows.shadowOf(app).nextStartedActivity ?: return null
+            return sentIn(next)
+        }
+        val link = share { type = "text/plain"; putExtra("android.intent.extra.TEXT", "https://example.org/pan"); putExtra("android.intent.extra.SUBJECT", "Pan de masa madre") }!!
+        assertEquals("[Pan de masa madre](https://example.org/pan)", link.text)
+        // A file by its path, or one of Folio's own, is not somebody else's to share.
+        for (u in listOf("file:///data/data/app.folio/files/x.jpg", "content://${app.packageName}.camera/camera/photo.jpg", "content://0@${app.packageName}.camera/camera/photo.jpg"))
+            assertEquals(null, share { type = "image/jpeg"; putExtra("android.intent.extra.STREAM", android.net.Uri.parse(u)) })
+        val (nb, garden) = runBlocking { withContext(app.calls) { val n = app.folio.createNotebook("Casa"); n to fill(n).first } }
+        screen.runOnUiThread { phone.sent = link; phone.opened(nb) }
+        rest(1500)
+        snap("sharing")
+        screen.runOnUiThread { phone.keep(link, garden) }
+        rest(1200)
+        assertEquals(link.text, runBlocking { withContext(app.calls) { nb.page(garden).rows.last().text } })
+        assertEquals(null, phone.sent)
+    }
+
     @Test
     fun all() {
         val app = screen.activity.application as FolioPhone

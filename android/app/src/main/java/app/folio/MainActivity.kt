@@ -25,8 +25,9 @@ class MainActivity : ComponentActivity() {
         follow(intent)
     }
 
-    /** A notice was touched. */
+    /** A notice was touched, or another app shared something. */
     private fun follow(intent: Intent) {
+        sentIn(intent)?.let { phone.sent = it; return }
         phone.goTo(intent.getStringExtra(Reminders.NOTEBOOK) ?: return, intent.getStringExtra(Reminders.PAGE) ?: return)
     }
 

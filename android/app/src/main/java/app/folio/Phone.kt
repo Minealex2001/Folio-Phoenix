@@ -95,6 +95,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** What is chosen in the palette goes in another tab. */
     var elsewhere = false
     var catching: Catch? by mutableStateOf(null)
+    /** Shared from another app: it is asked where it goes as soon as there is a notebook open. */
+    var sent: Sent? by mutableStateOf(null)
     /** Where each page was left. */
     val spots = HashMap<String, Pair<Int, Int>>()
     val likes = phone.likes
@@ -432,6 +434,27 @@ class Phone(app: Application) : AndroidViewModel(app) {
         val today = LocalDate.now().toString()
         change { if (what == Catch.Task) catchTask(line, today, null) else catchNote(line) }
         notice = tr("mobile-caught")
+    }
+
+    /** What another app shared, to the end of [to] or to the inbox. */
+    fun keep(s: Sent, to: String?) {
+        val n = notebook ?: return
+        sent = null
+        val c = getApplication<FolioPhone>()
+        viewModelScope.launch {
+            try {
+                page?.takeIf { it.id == to }?.flush()
+                val lost = withContext(calls) {
+                    if (s.text.isNotEmpty()) n.keepText(to, s.text)
+                    s.pictures.count { u -> readPicture(c, u)?.let { (b, name) -> n.keepPicture(to, b, name) } == null }
+                }
+                notice = if (lost > 0) tr("mobile-share-lost") else tr("mobile-caught")
+            } catch (e: Problem) {
+                notice = e.said
+            }
+            page?.takeIf { to == null || it.id == to }?.reload()
+            look()
+        }
     }
 
     fun language(l: String) {

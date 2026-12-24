@@ -287,6 +287,27 @@ impl Notebook {
         })
     }
 
+    /// What another app shares: a block for each paragraph at the end of `page`, or of the inbox. Says which page.
+    pub fn keep_text(&self, page: Option<String>, text: String) -> Result<String> {
+        let page = page.map_or_else(|| self.inbox_page(), Ok)?;
+        self.change(&page, None, |s| {
+            for l in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                page::append(s, &page, "paragraph", l)?;
+            }
+            Ok(())
+        })?;
+        Ok(page)
+    }
+
+    pub fn keep_picture(&self, page: Option<String>, bytes: Vec<u8>, name: String) -> Result<String> {
+        let page = page.map_or_else(|| self.inbox_page(), Ok)?;
+        self.change(&page, None, |s| {
+            let path = store_picture(s, &bytes, &name)?;
+            page::append(s, &page, "image", &path)
+        })?;
+        Ok(page)
+    }
+
     /// The page for what is caught.
     pub fn inbox_page(&self) -> Result<String> {
         self.write(inbox)

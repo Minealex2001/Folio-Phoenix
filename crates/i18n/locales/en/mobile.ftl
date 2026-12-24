@@ -264,3 +264,11 @@ mobile-canvas-thin = Thin
 mobile-canvas-medium = Medium
 mobile-canvas-thick = Thick
 mobile-canvas-finger = Draw with a finger
+mobile-take-photo = Take a photo
+mobile-no-camera = There is no camera
+mobile-share-where = Save to…
+mobile-share-lost = Some photo could not be read
+mobile-share-pictures = { $n ->
+    [one] 1 photo
+   *[other] { $n } photos
+}

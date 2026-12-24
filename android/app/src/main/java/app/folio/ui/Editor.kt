@@ -2,8 +2,6 @@ package app.folio.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,6 +57,11 @@ import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
+import androidx.core.content.FileProvider
+import app.folio.readPicture
+import java.io.File
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import app.folio.core.PageRow
 import app.folio.core.tr
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +88,7 @@ private val MORE = listOf(
     Triple("task", "circle-check", "mobile-new-task"),
     Triple("canvas", "pencil", "mobile-kind-canvas"),
     Triple("image", "image", "mobile-kind-image"),
+    Triple("camera", "camera", "mobile-take-photo"),
     Triple("divider", "minus", "shell-ext-block-divider-label"),
 )
 
@@ -102,18 +106,29 @@ fun photo(onPick: (ByteArray, String) -> Unit): () -> Unit {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { c.contentResolver.openInputStream(uri)!!.use { it.readBytes() } to named(c, uri) }.getOrNull() }
-            if (r != null) onPick(r.first, r.second)
-        }
+        if (uri != null) scope.launch { withContext(Dispatchers.IO) { readPicture(c, uri) }?.let { onPick(it.first, it.second) } }
     }
     return { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }
 
-private fun named(c: android.content.Context, uri: Uri): String {
-    val said = c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-    if (said != null && '.' in said) return said
-    return "${said ?: "image"}.${c.contentResolver.getType(uri)?.substringAfter('/')?.replace("jpeg", "jpg") ?: "jpg"}"
+/** Takes one with the camera of the phone, which leaves it in a file of ours that goes afterwards. */
+@Composable
+fun camera(phone: Phone, onPick: (ByteArray, String) -> Unit): () -> Unit {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val file = File(c.cacheDir, "camera/photo.jpg")
+    val uri = remember { FileProvider.getUriForFile(c, "${c.packageName}.camera", file) }
+    val take = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { (if (ok && file.length() > 0) readPicture(c, uri) else null).also { file.delete() } }
+            if (r != null) onPick(r.first, LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss")) + ".jpg")
+        }
+    }
+    val none = tr("mobile-no-camera")
+    return {
+        file.parentFile!!.mkdirs()
+        try { take.launch(uri) } catch (_: android.content.ActivityNotFoundException) { phone.notice = none }
+    }
 }
 
 private val LISTS = setOf("bullet", "numbered", "todo", "toggle")
@@ -169,9 +184,11 @@ private fun Between() = Box(Modifier.padding(horizontal = 4.dp).size(1.dp, 22.dp
 fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
     var ask by remember { mutableStateOf("") }
     val picture = photo { b, n -> page.picture(b, n); onClose() }
+    val take = camera(phone) { b, n -> page.picture(b, n); onClose() }
     fun put(kind: String) {
         phone.likes.used(kind)
         if (kind == "image") return picture()
+        if (kind == "camera") return take()
         onClose()
         page.add(kind) { if (kind == "canvas") phone.go(Place.Canvas(page.id, it, true)) }
     }

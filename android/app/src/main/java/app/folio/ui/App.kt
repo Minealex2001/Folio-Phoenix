@@ -81,6 +81,7 @@ fun App(phone: Phone) {
                 else -> Frame(phone)
             }
         }
+        SharedSheet(phone)
         AskNotices(phone)
         Notice(phone, Modifier.align(Alignment.BottomCenter))
     }

@@ -37,7 +37,7 @@ Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y 
 tableros…) se enseña con su nombre y no se puede cambiar.
 
 **Sin hacer:** Calendario, Reuniones, Quill, hacer fotos con la cámara, adjuntar otros archivos, avisos de eventos, passkeys, desbloqueo con huella,
-compartir hacia Folio, widgets, grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
+widgets, grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
 
 ## Dibujar con el lápiz
@@ -48,6 +48,12 @@ botón del lápiz apretado, o con su goma, se borra; los móviles de Samsung lo 
 `PenButton` traduce antes de que lleguen a nadie. La primera vez que se usa un lápiz, los dedos pasan a mover el lienzo («Dibujar con
 el dedo» lo cambia). Las tarjetas y las flechas se ven, pero solo se cambian en el escritorio. Probado con un lápiz simulado
 (`Pictures.drawing`), no con uno de verdad.
+
+## Compartir hacia Folio y fotos
+
+`SharedActivity` recibe texto, enlaces e imágenes de otras apps y se los pasa a la única ventana de Folio (una segunda abriría la libreta dos
+veces); `SharedSheet` pregunta si van a la bandeja de entrada o a una página. No lee rutas de fichero ni direcciones del propio Folio. «Hacer
+una foto» usa la cámara del teléfono, sin permiso propio. Las fotos giradas por EXIF, y las HEIC, se guardan derechas y en JPEG.
 
 ## Ver las pantallas sin teléfono
 

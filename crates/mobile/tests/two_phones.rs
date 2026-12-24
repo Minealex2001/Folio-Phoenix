@@ -337,3 +337,18 @@ fn a_drawing() {
     assert!(nb.undo(page.clone()).unwrap());
     assert_eq!(nb.canvas(page, c).unwrap().inks.len(), 1);
 }
+
+/// Shared from another app: to the inbox, or to a page.
+#[test]
+fn what_is_shared() {
+    let one = Phone::new("Uno");
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    let inbox = nb.keep_text(None, "Una receta\n\n[Pan](https://example.org/pan)\n".into()).unwrap();
+    assert_eq!(texts(&nb, &inbox), ["Una receta", "[Pan](https://example.org/pan)"]);
+    assert_eq!(nb.keep_picture(None, vec![1, 2, 3], "pan.jpg".into()).unwrap(), inbox);
+    let last = nb.page(inbox).unwrap().rows.pop().unwrap();
+    assert_eq!((last.kind.as_str(), nb.picture(last.picture.unwrap()).unwrap()), ("image", Some(vec![1, 2, 3])));
+    let page = nb.create_page(None, "Pan".into()).unwrap();
+    assert_eq!(nb.keep_text(Some(page.clone()), "Harina".into()).unwrap(), page);
+    assert_eq!(texts(&nb, &page), ["Harina"]);
+}
