@@ -423,7 +423,18 @@ jobs:
           echo no | "$m/avdmanager" create avd -n folio -k "system-images;android-35;google_apis;x86_64" -d pixel_7
       - name: Folio for a phone and for the emulator
         working-directory: android
-        run: ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest -Pfolio.abis=arm64-v8a,x86_64
+        env:
+          KEY: ${{ secrets.FOLIO_ANDROID_KEY }}
+          FOLIO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.FOLIO_ANDROID_KEY_PASSWORD }}
+        # With the owner's key a new version goes over the one installed; without it, Android asks to remove that one first.
+        run: |
+          if [ -n "$KEY" ]; then
+            printf %s "$KEY" | base64 -d > "$RUNNER_TEMP/folio.p12"
+            export FOLIO_ANDROID_KEYSTORE="$RUNNER_TEMP/folio.p12"
+          fi
+          unset KEY
+          ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest -Pfolio.abis=arm64-v8a,x86_64
+          rm -f "$RUNNER_TEMP/folio.p12"
       - name: Folio Cloud
         run: cargo build --locked -p folio-cloud
       - name: The whole way, on the emulator

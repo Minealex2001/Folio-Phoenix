@@ -36,6 +36,16 @@ Sin los secretos no se sube nada; la página queda como artefacto de la ejecuci�
 - «Descargar Folio», fijo en la barra lateral. «Acerca de», sin actualizaciones: la web es siempre la última.
 - **Instalable** (`folio.webmanifest`, `worker.js`): desde el propio navegador o, donde lo permite, menú › «Instalar como aplicación…».
   Abre sin conexión con la última versión que arrancó; con red, siempre la del servidor.
+- **Ordenador ajeno** (`cloud/away.rs`): «Este ordenador no es mío» al entrar. La base de datos del navegador se borra y desde ahí todo vive en
+  memoria; al cerrar o recargar la pestaña termina la sesión y el dispositivo se borra de la cuenta. Si la página muere sin avisar, el
+  servidor lo hace al caducar esa sesión corta. No pasa por «Hazlo tuyo»: nada de lo elegido se guardaría.
+
+## Que la página sea la que es
+
+- **Integridad:** `tools/web/build.sh` pone el SHA-256 de cada fichero en `index.html`. El navegador (o `page.js`, para los trozos del
+  programa) no carga uno que no cuadre. Un fichero nuevo de la página tiene que llevar su suma.
+- **Firma:** la web de `master` lleva `folio-web.json`, firmado con la clave de las versiones (`folio-sign web`). El Folio de escritorio lo
+  comprueba en Ajustes, «Folio en el navegador». La de otra rama y la de una imagen de Docker van sin firmar, y ahí lo dice.
 
 ## Al programar
 

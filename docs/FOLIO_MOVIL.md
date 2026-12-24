@@ -49,3 +49,13 @@ La de depuración es **Folio Nightly** (`app.folio.nightly`): otra app, con sus 
 La clave de las versiones es una y para siempre: Android no actualiza una app firmada con otra. La crea el dueño y vive solo en los secretos de
 Actions, nunca en el repositorio. Gradle la toma de `FOLIO_ANDROID_KEYSTORE` (ruta del fichero, alias `folio`) y `FOLIO_ANDROID_KEYSTORE_PASSWORD`.
 Sin ella, solo se puede instalar la de depuración, que se firma con una clave de cada máquina: para poner encima la de otra hay que desinstalar antes.
+
+Crearla, una sola vez, en el PC del dueño (`keytool` viene con cualquier Java; pide la contraseña, que no se escribe en la orden):
+
+```
+keytool -genkeypair -storetype PKCS12 -keystore folio.p12 -alias folio -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Folio"
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\folio.p12")) | Set-Clipboard
+```
+
+En GitHub, Settings › Secrets and variables › Actions: `FOLIO_ANDROID_KEY` (lo copiado) y `FOLIO_ANDROID_KEY_PASSWORD`. Con los dos, la CI
+firma con ella también la de desarrollo. **Guardar `folio.p12` y su contraseña en dos sitios**: sin ellos no se puede volver a actualizar la app.
