@@ -25,10 +25,12 @@ use crate::screens::MainView;
 actions!(folio_capture, [QuickTask]);
 
 /// Ctrl+Shift+T, as in the old app: focus the quick-capture field of the Tasks screen.
-pub const QUICK_TASK_KEY: &str = crate::keys::cmd!("shift-t");
+pub fn quick_task_key() -> &'static str {
+    crate::keys::cmd!("shift-t")
+}
 
 pub fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([KeyBinding::new(QUICK_TASK_KEY, QuickTask, Some(ROOT_CONTEXT))]);
+    cx.bind_keys([KeyBinding::new(quick_task_key(), QuickTask, Some(ROOT_CONTEXT))]);
 }
 
 /// A block to append to the Inbox.
@@ -332,10 +334,10 @@ mod tests {
 
     #[test]
     fn ctrl_shift_t_is_bound_to_the_quick_task_action() {
-        let ks = Keystroke::parse(QUICK_TASK_KEY).unwrap();
+        let ks = Keystroke::parse(quick_task_key()).unwrap();
         assert!((ks.modifiers.control || ks.modifiers.platform) && ks.modifiers.shift && !ks.modifiers.alt);
         assert_eq!(ks.key, "t");
-        let b = KeyBinding::new(QUICK_TASK_KEY, QuickTask, Some(ROOT_CONTEXT));
+        let b = KeyBinding::new(quick_task_key(), QuickTask, Some(ROOT_CONTEXT));
         assert!(b.match_keystrokes(&[Keystroke::parse(crate::keys::cmd!("shift-t")).unwrap()]).is_some());
         assert!(b.match_keystrokes(&[Keystroke::parse(crate::keys::cmd!("t")).unwrap()]).is_none());
         assert_eq!(b.action().name(), "folio_capture::QuickTask");

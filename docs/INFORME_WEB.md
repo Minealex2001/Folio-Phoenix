@@ -99,7 +99,7 @@ Los mismos `folio-store` y `folio-sync` del escritorio, compilados para el naveg
 | Un bloque nuevo, escrito suelto | 16 a 26 ms |
 | Descarga del almacén y la sincronización | 14,3 MB sin comprimir ni pasar `wasm-opt` |
 
-Sin probar: Firefox, Safari, libretas grandes, y quedarse sin espacio en el navegador.
+Sin probar entonces: Firefox y Safari (hecho el 2026-12-24, ver `docs/PLAN_FOLIO_CLOUD.md`), libretas grandes, y quedarse sin espacio en el navegador.
 
 ## Hecho después: C5c, Folio entero en el navegador (2026-12-23)
 

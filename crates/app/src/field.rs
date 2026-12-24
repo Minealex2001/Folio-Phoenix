@@ -353,7 +353,7 @@ impl TextField {
 
     fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let m = ev.keystroke.modifiers;
-        let mac = cfg!(target_os = "macos");
+        let mac = crate::keys::mac();
         // The command key: ⌘ on macOS, Ctrl elsewhere. Word jumps: ⌥ on macOS, Ctrl elsewhere.
         let cmd = if mac { m.platform } else { m.control };
         let word = if mac { m.alt } else { m.control };

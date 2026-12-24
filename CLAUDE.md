@@ -197,7 +197,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   modelo va con `threads::job` y las funciones `_later`, nunca bloqueando un hilo. Al sincronizar, lo escrito sale cada 0,5 s (`WriterHandle::set_live`).
   Los eventos de cuentas y suscripciones viajan en un fichero cifrado por calendario (`store/src/calendar/shared.rs`, migración 19); la web solo los enseña.
   Los del calendario del sistema, solo si el usuario lo enciende («Ver también en mis otros equipos», apagado; `cal_account_share`); allí son `system-far`.
-  Passkeys en la web (2026-12-24, `sync/src/passkey/web.rs`): solo donde `folio_sync::passkey::usable(base)`; falta Firefox, Safari y móvil.
+  Passkeys en la web (2026-12-24, `sync/src/passkey/web.rs`): solo donde `folio_sync::passkey::usable(base)`; Firefox y WebKitGTK (motor de Safari) probados; tablet emulada también (pulsación larga = botón derecho, en `web/page.js`); falta móvil.
+  Lo que dependa de las teclas de un Mac, con `keys::mac()`, nunca `cfg!(target_os = "macos")`: en la web lo dice el navegador.
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:

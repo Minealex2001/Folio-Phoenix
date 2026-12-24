@@ -1030,7 +1030,7 @@ impl EventSheet {
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = ev.keystroke.modifiers;
-        let cmd = if cfg!(target_os = "macos") { m.platform } else { m.control };
+        let cmd = if crate::keys::mac() { m.platform } else { m.control };
         match ev.keystroke.key.as_str() {
             "escape" => {
                 cx.stop_propagation();

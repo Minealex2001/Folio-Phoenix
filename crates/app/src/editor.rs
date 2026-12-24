@@ -50,6 +50,9 @@ actions!(
         WordRight,
         SelectWordLeft,
         SelectWordRight,
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteToHome,
         SelectAll,
         Home,
         End,
@@ -97,10 +100,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-right", SelectRight, Some(CONTEXT)),
         KeyBinding::new("shift-up", SelectUp, Some(CONTEXT)),
         KeyBinding::new("shift-down", SelectDown, Some(CONTEXT)),
-        KeyBinding::new(if cfg!(target_os = "macos") { "alt-left" } else { "ctrl-left" }, WordLeft, Some(CONTEXT)),
-        KeyBinding::new(if cfg!(target_os = "macos") { "alt-right" } else { "ctrl-right" }, WordRight, Some(CONTEXT)),
-        KeyBinding::new(if cfg!(target_os = "macos") { "alt-shift-left" } else { "ctrl-shift-left" }, SelectWordLeft, Some(CONTEXT)),
-        KeyBinding::new(if cfg!(target_os = "macos") { "alt-shift-right" } else { "ctrl-shift-right" }, SelectWordRight, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-left" } else { "ctrl-left" }, WordLeft, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-right" } else { "ctrl-right" }, WordRight, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-shift-left" } else { "ctrl-shift-left" }, SelectWordLeft, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-shift-right" } else { "ctrl-shift-right" }, SelectWordRight, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-backspace" } else { "ctrl-backspace" }, DeleteWordLeft, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-delete" } else { "ctrl-delete" }, DeleteWordRight, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("a"), SelectAll, Some(CONTEXT)),
         KeyBinding::new("home", Home, Some(CONTEXT)),
         KeyBinding::new("end", End, Some(CONTEXT)),
@@ -121,6 +126,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("v"), Paste, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("d"), DuplicateBlock, Some(CONTEXT)),
     ]);
+    if crate::keys::mac() {
+        cx.bind_keys([
+            KeyBinding::new("cmd-left", Home, Some(CONTEXT)),
+            KeyBinding::new("cmd-right", End, Some(CONTEXT)),
+            KeyBinding::new("cmd-shift-left", SelectHome, Some(CONTEXT)),
+            KeyBinding::new("cmd-shift-right", SelectEnd, Some(CONTEXT)),
+            KeyBinding::new("cmd-backspace", DeleteToHome, Some(CONTEXT)),
+        ]);
+    }
 }
 
 /// Where the caret should go in a neighbouring block.
@@ -905,6 +919,30 @@ impl TextEditor {
         self.moved(cx);
     }
 
+    /// Delete from the caret to `to`. With a selection, at an edge of the block or next to a folded link, what the plain
+    /// key does.
+    fn delete_until(&mut self, to: usize, left: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let c = self.cursor_offset();
+        let link = if left { self.fold().ending_at(c).is_some() } else { self.fold().starting_at(c).is_some() };
+        if self.selected_range.is_empty() && !self.read_only && to != c && !link {
+            self.select_to(to, window, cx);
+        }
+        if left { self.backspace(&Backspace, window, cx) } else { self.delete(&Delete, window, cx) }
+    }
+
+    fn delete_word_left(&mut self, _: &DeleteWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_until(self.word_target(true), true, window, cx);
+    }
+
+    fn delete_word_right(&mut self, _: &DeleteWordRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_until(self.word_target(false), false, window, cx);
+    }
+
+    fn delete_to_home(&mut self, _: &DeleteToHome, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.fold().snap_out(text::line_start(&self.content, self.cursor_offset()), -1);
+        self.delete_until(to, true, window, cx);
+    }
+
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
         // Ctrl+A twice: the first selects the text of the block, the second every block.
         if self.selected_range == (0..self.content.len()) && !self.menu_open && self.marked_range.is_none() {
@@ -1537,6 +1575,9 @@ impl Render for TextEditor {
             .on_action(cx.listener(Self::select_word_left))
             .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::delete_to_home))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::select_home))

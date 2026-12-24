@@ -1317,14 +1317,20 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   enseña; copias en la nube apagadas al principio; el servidor puede saber qué fichero es una grabación; varios administradores en el panel.
 - **Calendarios en la web (2026-12-23):** cada equipo que lee un calendario comparte lo que trajo, un fichero cifrado por calendario y para su
   dueño (`crates/store/src/calendar/shared.rs`, migración 19); los demás lo enseñan hasta que lo lean ellos. En la web, solo lectura. Los calendarios
-  del sistema no salen de su equipo (`docs/CALENDARIO_SISTEMA.md`).
+  del sistema, solo si el usuario enciende «Ver también en mis otros equipos» (dueño, 2026-12-24; `docs/CALENDARIO_SISTEMA.md`).
 - **Entrar en la web sin crear una libreta (2026-12-23):** «Ya tengo cuenta» en la bienvenida; con la sesión abierta, la libreta
   que se crea sube al terminar.
 - **Passkeys en la web, hecho (2026-12-24):** crearla al abrir la cuenta o en Ajustes y entrar solo con ella, con el diálogo del
   navegador. Un navegador solo las usa en una página de su mismo dominio: `app.folio.com.es` con el servidor de Folio y la web que
   lleva cada Folio Cloud con el suyo; en los demás casos no se ofrecen y se entra con el correo. Probado en Chromium con un
   autenticador virtual, no con uno real.
-- C5d, pendiente: Firefox, Safari y móvil.
+- **Firefox y Safari (2026-12-24):** probada en Firefox 162 y en WebKitGTK 2.52, que es el motor de Safari en Linux: entrar, abrir la
+  libreta, escribir a la vez en los dos, copiar y pegar, recargar, y escribir sin conexión y que se junte al volver. En un Mac las
+  teclas son las suyas (⌘ y ⌥; `keys::mac()` lo pregunta al navegador). El Safari de verdad, sin probar.
+- **Tablet (2026-12-24):** con un iPad emulado en Chromium: tocar, escribir, desplazar, doble toque para seleccionar una palabra y pulsación
+  larga como botón derecho (`held` en `crates/app/web/page.js`). En vertical el panel derecho se recoge solo. Sin una tablet de verdad.
+  Falta, sin teclado físico: copiar, cortar, pegar y deshacer con el dedo, y arrastrar bloques y páginas.
+- C5d, pendiente: eso y el móvil.
 - **Cloudflare solo (2026-12-23):** al escribir el nombre del servidor, el panel mira si está en Cloudflare y lo prepara con un token, con
   túnel o directo a casa (`cloud-server/src/home/{cloudflare,tunnel}.rs`, `docs/FOLIO_CLOUD_PROPIO.md`). Probado contra un Cloudflare de
   imitación, no con una cuenta de verdad.

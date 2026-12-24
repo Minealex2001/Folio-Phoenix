@@ -597,11 +597,22 @@ mod tests {
     }
 }
 
+/// Whether the keys are a Mac's: Cmd for commands, Option to move by words. In a browser, the computer it runs on says.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const fn mac() -> bool {
+    cfg!(target_os = "macos")
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn mac() -> bool {
+    static MAC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MAC.get_or_init(crate::web::apple)
+}
+
 /// A shortcut with the system's command key: Cmd on macOS, Ctrl elsewhere (`cmd!("shift-z")`). gpui
 /// 0.3.0's `KeyBinding::new` does not accept its own `secondary-` alias, so it is chosen here.
 macro_rules! cmd {
     ($k:literal) => {
-        if cfg!(target_os = "macos") { concat!("cmd-", $k) } else { concat!("ctrl-", $k) }
+        if $crate::keys::mac() { concat!("cmd-", $k) } else { concat!("ctrl-", $k) }
     };
 }
 pub(crate) use cmd;

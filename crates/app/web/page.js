@@ -51,6 +51,27 @@ function clipboard() {
   }, true);
 }
 
+// A finger has no right button, and what opens with it would be out of reach: held still for a while, it is one.
+function held() {
+  let from, timer;
+  const over = () => clearTimeout(timer);
+  addEventListener('pointerdown', (e) => {
+    if (!e.isTrusted) return;
+    over();
+    if (e.pointerType !== 'touch' || !e.isPrimary) return;
+    from = e;
+    timer = setTimeout(() => {
+      const say = (type, more) => e.target.dispatchEvent(new PointerEvent(type, { clientX: e.clientX, clientY: e.clientY, bubbles: true, cancelable: true, ...more }));
+      say('pointercancel', { pointerId: e.pointerId, pointerType: 'touch' });
+      const right = { pointerId: 1, pointerType: 'mouse', button: 2 };
+      say('pointerdown', { ...right, buttons: 2 });
+      say('pointerup', right);
+    }, 500);
+  }, true);
+  addEventListener('pointermove', (e) => { if (from && e.pointerId === from.pointerId && Math.hypot(e.clientX - from.clientX, e.clientY - from.clientY) > 10) over(); }, true);
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => { if (e.isTrusted) over(); }, true);
+}
+
 // Folio as an app of its own: the browser says when it can be (never on an iPhone, where it is «Share › Add to Home Screen»),
 // and Folio's menu offers it (crates/app/src/web.rs).
 addEventListener('beforeinstallprompt', (e) => {
@@ -72,11 +93,13 @@ try {
   await init({ module_or_path: download() });
   clipboard();
   await start();
+  held();
   // The browser's own Tab leaves Folio, and what is typed next is lost. Folio is what has the keys, from the start.
   addEventListener('keydown', (e) => { if (e.key === 'Tab') e.preventDefault(); });
-  const keys = document.querySelector('textarea');
-  addEventListener('focus', () => keys?.focus());
-  keys?.focus();
+  // (Its canvas and its text field are made a little later: ask for them when they are needed.)
+  const keys = () => document.querySelector('textarea')?.focus();
+  addEventListener('focus', keys);
+  keys();
   keep().catch((e) => console.warn(e));
 } catch (e) {
   console.error(e);

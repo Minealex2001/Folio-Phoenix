@@ -26,6 +26,11 @@ pub const OS: Os = if cfg!(windows) {
     Os::Linux
 };
 
+/// The system whose keys are pressed: a browser on a Mac has a Mac's.
+fn keys_os() -> Os {
+    if crate::keys::mac() { Os::MacOs } else { OS }
+}
+
 /// «la bandeja» / «la barra de menús» (“the tray” / “the menu bar”): where Folio's icon lives, for the
 /// middle of a sentence.
 pub fn tray_for(os: Os) -> &'static str {
@@ -180,7 +185,7 @@ pub fn open_in_file_manager_for(os: Os) -> &'static str {
 /// separators: Human Interface Guidelines › Keyboards). Key names are written in Spanish at the call
 /// site (`Mayús`, `Supr`, `Intro`, `clic`) and shown in the interface language («Shift», «Del»…).
 pub fn shortcut(keys: &str) -> String {
-    shortcut_for(OS, keys)
+    shortcut_for(keys_os(), keys)
 }
 
 pub fn shortcut_for(os: Os, keys: &str) -> String {
@@ -190,7 +195,7 @@ pub fn shortcut_for(os: Os, keys: &str) -> String {
 
 /// The same shortcut as separate key caps (for `Kbd` chips): `["Ctrl", "Mayús", "B"]` / `["⌘", "⇧", "B"]`.
 pub fn key_caps(keys: &str) -> Vec<&'static str> {
-    key_caps_for(OS, keys)
+    key_caps_for(keys_os(), keys)
 }
 
 pub fn key_caps_for(os: Os, keys: &str) -> Vec<&'static str> {
@@ -408,7 +413,7 @@ pub fn no_devices_for(os: Os) -> String {
 
 /// The checklist item that teaches search.
 pub fn search_hint() -> &'static str {
-    match OS {
+    match keys_os() {
         Os::MacOs => tr_static!("shell-wording-search-hint-macos"),
         Os::Windows | Os::Linux => tr_static!("shell-wording-search-hint-other"),
     }
@@ -416,7 +421,7 @@ pub fn search_hint() -> &'static str {
 
 /// The task the first-week page seeds about search.
 pub fn search_task() -> &'static str {
-    match OS {
+    match keys_os() {
         Os::MacOs => tr_static!("shell-wording-search-task-macos"),
         Os::Windows | Os::Linux => tr_static!("shell-wording-search-task-other"),
     }

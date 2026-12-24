@@ -606,7 +606,7 @@ impl TextArea {
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = ev.keystroke.modifiers;
-        let mac = cfg!(target_os = "macos");
+        let mac = crate::keys::mac();
         let cmd = if mac { m.platform } else { m.control };
         let word = if mac { m.alt } else { m.control };
         let len = self.value.len();

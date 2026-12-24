@@ -540,7 +540,7 @@ impl FolioApp {
 
     /// ← → in the title bar, over the sidebar: back and forward through what was shown (`nav_history.rs`).
     pub(crate) fn render_nav_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (back, fwd) = crate::nav_history::keys(cfg!(target_os = "macos"));
+        let (back, fwd) = crate::nav_history::keys(crate::keys::mac());
         let caps = |k: &str| crate::wording::shortcut(&k.replace("cmd-", "Mod+").replace("alt-", "Alt+").replace("left", "←").replace("right", "→"));
         div()
             .flex()

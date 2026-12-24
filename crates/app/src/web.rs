@@ -43,6 +43,11 @@ pub fn browser() -> Option<String> {
     known.iter().find(|(k, _)| agent.contains(k)).map(|(_, n)| (*n).to_string())
 }
 
+/// Whether this is a Mac (or an iPhone or an iPad, that say so too).
+pub fn apple() -> bool {
+    web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|a| a.contains("Mac"))
+}
+
 /// The first language of the browser (`es-ES`).
 pub fn language() -> Option<String> {
     web_sys::window()?.navigator().language()
