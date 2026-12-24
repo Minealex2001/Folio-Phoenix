@@ -527,7 +527,6 @@ mobile-kanban-less = Fewer
 mobile-kanban-more = More
 mobile-kanban-no-limit = No limit
 mobile-kanban-stay = Its cards go to another column
-mobile-graph-all = The whole graph
 mobile-graph-look = Graph options
 mobile-column = Column { $n }
 mobile-column-add = Add column

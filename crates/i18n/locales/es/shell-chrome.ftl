@@ -33,7 +33,6 @@ shell-chrome-unsaved-changes = Cambios sin guardar
 shell-chrome-outline = Esquema
 shell-chrome-history = Historial
 shell-chrome-links = Enlaces
-shell-chrome-graph = Grafo
 shell-chrome-this-page-has-no-headings-yet-start-a-bl = Esta página aún no tiene títulos. Empieza un bloque con # o ## para crear uno.
 shell-chrome-notebooks = Libretas
 shell-chrome-new-notebook = Nueva libreta

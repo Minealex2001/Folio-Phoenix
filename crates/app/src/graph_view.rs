@@ -19,7 +19,7 @@ use gpui::{
 };
 
 use crate::field::{FieldEvent, TextField};
-use crate::graph_canvas::{CanvasEvent, GraphCanvas, Mode, Scene, SceneEdge, SceneNode, section_colour};
+use crate::graph_canvas::{CanvasEvent, GraphCanvas, Scene, SceneEdge, SceneNode, section_colour};
 use crate::graph_layout::{Params, scatter, section_anchors};
 use crate::graph_model::{self, GraphModel, fold};
 use crate::graph_preview::{PagePreview, PreviewEvent, preview_width};
@@ -114,7 +114,7 @@ pub fn full_scene(m: &GraphModel, hier_on: bool, on: Vec<bool>) -> Scene {
 impl GraphScreen {
     pub fn new(db: PathBuf, cx: &mut Context<Self>) -> Self {
         let canvas = cx.new(|cx| {
-            let mut c = GraphCanvas::new(Mode::Full, cx);
+            let mut c = GraphCanvas::new(cx);
             // The search bar and the corner panels sit over the top and left of the drawing.
             c.set_inset([64., 40., 40., 250.]);
             c

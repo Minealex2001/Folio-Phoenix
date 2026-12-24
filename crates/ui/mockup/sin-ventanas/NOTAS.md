@@ -1,11 +1,11 @@
 # Sin ventanas que tapan la app: notas de la maqueta (2026-12-24)
 
-**Pendiente de aprobar.** El dueño (2026-12-24): «estamos sobreusando ya estos pop-ups… como que bloquea el uso de la aplicación». Sobre capturas de la
+**Aprobada por el dueño el 2026-12-24** («me gusta muchísimo más»); de Ajustes duda si dejarlo en ventana. El dueño (2026-12-24): «estamos sobreusando ya estos pop-ups… como que bloquea el uso de la aplicación». Sobre capturas de la
 app de ese día. Sirve para todo lo nuevo y para ir cambiando lo que ya hay (unas 80 ventanas).
 
 | Qué es | Dónde va |
 |---|---|
-| Un sitio al que se va: Libretas, Ajustes, el equipo | Una **pestaña**, como una página. En el teléfono, una pantalla con «atrás» |
+| Un sitio al que se va: Libretas (y Ajustes, si se decide) | Una **pestaña**, como una página. En el teléfono, una pantalla con «atrás» |
 | Algo de la libreta o la página abierta: Compartir | El **panel derecho**, donde Esquema e Historial |
 | Añadir algo a una lista | Una **fila** en la misma lista |
 | Se puede deshacer: eliminar una libreta | Se hace, y un aviso con **«Deshacer»** |

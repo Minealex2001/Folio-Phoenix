@@ -16,7 +16,6 @@ use serde_json::Value;
 use crate::app::{Dest, FolioApp};
 use crate::clock::Clock;
 use crate::edit::BlockOp;
-use crate::graph_panel::{GraphPanel, GraphPanelEvent};
 use crate::graph_view::{GraphEvent, GraphScreen};
 use crate::calendar_view::{CalEvent, CalUndo, CalendarScreen};
 use crate::home::{HomeEvent, HomeView};
@@ -80,7 +79,6 @@ pub struct Screens {
     /// Keeps the calendars of accounts and subscriptions up to date while a notebook is open.
     pub cal_sync: Entity<crate::cal_sync::CalSync>,
     /// The "Grafo" tab of the right panel.
-    pub graph_panel: Entity<GraphPanel>,
     /// Open tasks for the sidebar counter (None until first loaded).
     pub open_tasks: Option<i64>,
     refresh: Option<Task<()>>,
@@ -113,7 +111,6 @@ impl Screens {
         let home = cx.new(HomeView::new);
         home.update(cx, |h, _| h.start_week_on(week_start));
         let tasks = cx.new(TasksView::new);
-        let graph_panel = cx.new(GraphPanel::new);
         let cal_sync = cx.new(crate::cal_sync::CalSync::new);
         // `FOLIO_START_VIEW=home|tasks` opens that screen first (handy for tests).
         let start = match std::env::var("FOLIO_START_VIEW").as_deref() {
@@ -128,7 +125,6 @@ impl Screens {
         let subs = vec![
             cx.subscribe(&home, |this, _, ev: &HomeEvent, cx| this.on_home_event(ev, cx)),
             cx.subscribe(&tasks, |this, _, ev: &TasksEvent, cx| this.on_tasks_event(ev, cx)),
-            cx.subscribe(&graph_panel, |this, _, ev: &GraphPanelEvent, cx| this.on_graph_panel_event(ev, cx)),
             cx.subscribe(&cal_sync, |this, _, ev: &crate::cal_sync::CalSyncEvent, cx| match ev {
                 crate::cal_sync::CalSyncEvent::Report { ok: true, message } => this.toast_info(message.clone(), cx),
                 crate::cal_sync::CalSyncEvent::Report { ok: false, message } => this.toast_error(message.clone(), cx),
@@ -140,7 +136,7 @@ impl Screens {
                 }
             }),
         ];
-        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, cal_sync, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, closing: Vec::new(), _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, cal_sync, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, closing: Vec::new(), _subs: subs }
     }
 }
 
@@ -170,6 +166,8 @@ impl FolioApp {
     // -- which screen ----------------------------------------------------------------------
 
     pub(crate) fn show_main(&mut self, view: MainView, cx: &mut Context<Self>) {
+        // There is no page to go back to: Home, never an empty page.
+        let view = if view == MainView::Page && self.db.is_some() && self.tabs.active().is_none() { MainView::Home } else { view };
         if self.screens.main == view {
             return;
         }
@@ -313,7 +311,6 @@ impl FolioApp {
         self.screens.open_tasks = None;
         self.screens.home.update(cx, |h, cx| h.reset(cx));
         self.screens.tasks.update(cx, |t, cx| t.reset(cx));
-        self.screens.graph_panel.update(cx, |g, cx| g.reset(cx));
         self.screens.calendar = None;
         self.screens.calendar_sub = None;
         self.screens.cal_sync.update(cx, |s, cx| s.stop(cx));

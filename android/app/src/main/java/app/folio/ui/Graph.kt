@@ -130,37 +130,6 @@ private fun GraphBoard(look: GraphLook, on: String?, modifier: Modifier, fade: B
     }
 }
 
-/** Around a page, in its panel. */
-@Composable
-fun GraphPart(phone: Phone, page: PageState) {
-    val nb = phone.notebook
-    var depth by rememberSaveable { mutableIntStateOf(2) }
-    var folders by rememberSaveable { mutableStateOf(false) }
-    val look by produceState<GraphLook?>(null, page.id, page.edited, depth, folders, phone.edits) { value = withContext(phone.calls) { runCatching { nb?.graph(page.id, depth.toUByte(), folders, false, 1f) }.getOrNull() } ?: value }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { Label(tr("views-graph-title")) }
-        IconBtn("maximize-2", tr("mobile-graph-all"), size = 40.dp) { phone.go(Place.Graph) }
-    }
-    val g = look ?: return
-    val near = g.spots.drop(1)
-    GraphBoard(g, page.id, Modifier.fillMaxWidth().height(288.dp).clip(RoundedCornerShape(14.dp)).background(colors.sunken)) { s -> if (s != null && s.page != page.id) phone.go(Place.Page(s.page)) }
-    Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-        Text(tr("views-graph-depth"), Modifier.weight(1f), colors.muted, style = MaterialTheme.typography.bodySmall)
-        for (d in 1..3) Chip("$d", on = depth == d) { depth = d }
-    }
-    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(tr("views-graph-folder-hier"), Modifier.weight(1f), colors.muted, style = MaterialTheme.typography.bodySmall)
-        Toggle(folders, tr("views-graph-folder-hier")) { folders = it }
-    }
-    if (near.isEmpty()) return Text(tr("views-graph-no-connections"), Modifier.padding(2.dp, 12.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
-    if (g.total.toInt() > g.spots.size) Text(trOf("views-graph-showing", "shown" to g.spots.size, "total" to g.total), Modifier.padding(top = 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
-    for (s in near) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { phone.go(Place.Page(s.page)) }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        PageIcon(s.icon, 18.dp)
-        Text(s.title, Modifier.weight(1f).padding(start = 8.dp), colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-        if (s.hop > 1u) Text("${s.hop}", color = colors.faint, style = MaterialTheme.typography.bodySmall)
-    }
-}
-
 /** The whole notebook. */
 @Composable
 fun GraphScreen(phone: Phone) {

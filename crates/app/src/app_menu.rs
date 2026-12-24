@@ -38,7 +38,6 @@ actions!(
         PanelOutline,
         PanelHistory,
         PanelLinks,
-        PanelGraph,
         ThemeSystem,
         ThemeLight,
         ThemeDark,
@@ -237,7 +236,6 @@ pub fn menus(s: &State) -> Vec<Top> {
                 panel(folio_i18n::tr_static!("shell-menu-outline"), 0, Box::new(PanelOutline)),
                 panel(folio_i18n::tr_static!("shell-menu-history"), crate::side_screens::TAB_HISTORY, Box::new(PanelHistory)),
                 panel(folio_i18n::tr_static!("shell-menu-links"), crate::links_view::TAB_LINKS, Box::new(PanelLinks)),
-                panel(folio_i18n::tr_static!("shell-menu-graph"), crate::graph_panel::TAB_GRAPH, Box::new(PanelGraph)),
             ],
         ),
         Entry::Sep,
@@ -654,8 +652,6 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         panel(app, crate::side_screens::TAB_HISTORY, cx);
     } else if on!(PanelLinks) {
         panel(app, crate::links_view::TAB_LINKS, cx);
-    } else if on!(PanelGraph) {
-        panel(app, crate::graph_panel::TAB_GRAPH, cx);
     } else if on!(ThemeSystem) {
         theme(app, AppearancePref::System, window, cx);
     } else if on!(ThemeLight) {
@@ -756,7 +752,7 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
 macro_rules! window_actions {
     ($m:ident) => {
         $m!(SwitchNotebook, NewNotebook, ImportPages, ImportNotebook, RestoreBackup, ExportPage, BackupNow, PanelOutline,
-            PanelHistory, PanelLinks, PanelGraph, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, GoHome, GoTasks,
+            PanelHistory, PanelLinks, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, GoHome, GoTasks,
             GoCalendar, GoMeetings, RecordMeeting, PauseMeeting, ResumeMeeting, ToggleMicMute, ShowMeetingPopup,
             OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, InstallWeb, CheckUpdates, Minimize,
             Zoom, ToggleAppMenu)

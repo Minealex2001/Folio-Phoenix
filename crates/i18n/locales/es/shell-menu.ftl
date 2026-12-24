@@ -2,7 +2,6 @@ shell-menu-right-panel = Panel derecho
 shell-menu-outline = Esquema
 shell-menu-history = Historial
 shell-menu-links = Enlaces
-shell-menu-graph = Grafo
 shell-menu-theme = Tema
 shell-menu-like-the-system = Como el sistema
 shell-menu-light = Claro

@@ -30,7 +30,7 @@ configurable, «+» que se abre en Tarea y Página, paleta al tirar hacia abajo 
   escritorio (`folio_store::dateparse`).
 - **Páginas:** icono, portada, etiquetas, ruta, esquema, historial con restaurar, enlaces, favoritas (viajan con la libreta) y papelera. Se escriben
   texto, títulos, listas, casillas, tareas, citas, avisos, desplegables, código, separadores e imágenes del teléfono, con deshacer y rehacer.
-- **Grafo** (`graph.rs`, `ui/Graph.kt`): alrededor de la página, en su panel, y el de toda la libreta, desde ahí o desde la paleta. Las posiciones las calcula el núcleo
+- **Grafo** (`graph.rs`, `ui/Graph.kt`): el de toda la libreta, desde la paleta. Las posiciones las calcula el núcleo
   con el mismo código que el escritorio (`folio_store::{graph_layout, graph_model}`).
 - **El árbol** sale al deslizar hacia la derecha desde cualquier sitio de Inicio o de una página (`Drawer.kt`), no solo desde el borde, que es del «atrás» de Android.
 - **Escribir a mano (S Pen):** el campo guarda solo lo escrito, sin letras escondidas, y no se toca mientras el teclado compone; el Retroceso al

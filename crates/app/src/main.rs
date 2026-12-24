@@ -180,7 +180,6 @@ mod history_model;
 mod history_view;
 mod graph_canvas;
 use folio_store::{graph_layout, graph_model};
-mod graph_panel;
 mod graph_preview;
 mod graph_view;
 mod links_view;

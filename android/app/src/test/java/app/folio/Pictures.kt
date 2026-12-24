@@ -819,7 +819,7 @@ class Pictures {
         assertEquals(listOf("A favor", "Ahorra agua", "Y tiempo"), with { nb.inside(page, "cols") }.lists[0].map { it.text })
     }
 
-    /** What joins the pages: in the panel of one, and all of them. */
+    /** What joins the pages of a notebook. */
     @Test
     fun graph() {
         val app = screen.activity.application as FolioPhone
@@ -837,12 +837,7 @@ class Pictures {
         }
         screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(ids[0])) }
         rest(3000)
-        press("mobile-panel")
-        rest(1200)
-        press("views-graph-title")
-        rest(2500)
-        snap("graph-panel")
-        press("mobile-graph-all")
+        screen.runOnUiThread { phone.go(Place.Graph) }
         rest(3000)
         snap("graph-all")
         // Touched where it is drawn: its page, with a card.

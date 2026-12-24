@@ -655,7 +655,6 @@ impl FolioApp {
         self.history_tick(cx);
         self.security_tick(cx);
         self.links_tick(cx);
-        self.graph_panel_tick(cx);
         self.backup_tick(cx);
         self.update_tick(cx);
         self.crash_tick(cx);
@@ -683,7 +682,6 @@ impl FolioApp {
             if st == SaveState::Saved {
                 self.screens_dirty(cx);
                 self.links.update(cx, |l, _| l.mark_dirty());
-                self.screens.graph_panel.update(cx, |g, _| g.mark_dirty());
             }
             self.save_state = st;
             cx.notify();
@@ -774,7 +772,6 @@ impl FolioApp {
                 self.backup_notebook_opened(cx);
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
                 self.links.update(cx, |l, cx| l.set_context(Some(n.info.db.clone()), Some(n.writer.clone()), cx));
-                self.screens.graph_panel.update(cx, |g, cx| g.set_db(Some(n.info.db.clone()), cx));
                 self.refresh_trash_count(cx);
                 self.refresh_screens(Duration::ZERO, cx);
                 self.reader = Some(n.reader);
@@ -789,7 +786,7 @@ impl FolioApp {
                 if let Some(open) = n.panel_open {
                     self.panel = Presence::new(open);
                 }
-                self.page.update(cx, |p, cx| p.set_empty(folio_i18n::tr!("shell-app-select-page"), cx));
+                self.page.update(cx, |p, cx| p.set_empty("", cx));
                 if self.open_largest {
                     match n.largest_page.and_then(|id| self.rows.iter().position(|r| r.id == id)) {
                         Some(ix) => {
@@ -1127,18 +1124,20 @@ impl FolioApp {
         }
     }
 
-    /// No tab is open: the page area shows its empty state.
+    /// No tab is open: Home.
     pub(crate) fn show_no_page(&mut self, cx: &mut Context<Self>) {
         self.leave_screens(cx);
         self.history.update(cx, |h, cx| h.show_page(None, cx));
         self.links.update(cx, |l, cx| l.show_page(None, cx));
-        self.screens.graph_panel.update(cx, |g, cx| g.show_page(None, cx));
         self.selected = None;
         self.load_task = None;
         self.page.update(cx, |p, cx| {
             p.set_loading("".into(), None, None, cx);
-            p.set_empty(folio_i18n::tr!("shell-app-select-page"), cx);
+            p.set_empty("", cx);
         });
+        if self.screens.main == crate::screens::MainView::Page {
+            self.show_main(crate::screens::MainView::Home, cx);
+        }
         cx.notify();
     }
 
@@ -1164,7 +1163,6 @@ impl FolioApp {
         self.leave_screens(cx);
         self.history.update(cx, |h, cx| h.show_page(Some(id.clone()), cx));
         self.links.update(cx, |l, cx| l.show_page(Some(id.clone()), cx));
-        self.screens.graph_panel.update(cx, |g, cx| g.show_page(Some(id.clone()), cx));
         self.selected = Some(ix);
         self.reveal(ix, false);
         self.scroll_to_row(ix);

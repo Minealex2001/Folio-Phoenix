@@ -590,14 +590,13 @@ impl FolioApp {
             .into_any_element()
     }
 
-    /// Outline, history, links and graph: the side rail of a wide window, lying down.
+    /// Outline, history and links: the side rail of a wide window, lying down.
     fn render_phone_panel_tabs(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let mut row = div().flex_none().w(t.side_panel).h(px(TOP)).flex().items_center().gap(t.space_1).px(t.space_2).border_b_1().border_color(t.border_subtle);
         let names = [
             ("pp-outline", IconName::List, folio_i18n::tr_static!("shell-chrome-outline")),
             ("pp-history", IconName::History, folio_i18n::tr_static!("shell-chrome-history")),
             ("pp-links", IconName::Link, folio_i18n::tr_static!("shell-chrome-links")),
-            ("pp-graph", IconName::GitBranch, folio_i18n::tr_static!("shell-chrome-graph")),
         ];
         for (i, (id, icon, name)) in names.into_iter().enumerate() {
             let on = self.panel_tab == i;

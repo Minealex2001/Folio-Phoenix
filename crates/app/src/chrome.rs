@@ -800,7 +800,6 @@ impl FolioApp {
             RailItem::new(IconName::List, folio_i18n::tr_static!("shell-chrome-outline")),
             RailItem::new(IconName::History, folio_i18n::tr_static!("shell-chrome-history")),
             RailItem::new(IconName::Link, folio_i18n::tr_static!("shell-chrome-links")).dot(link_count > 0),
-            RailItem::new(IconName::GitBranch, folio_i18n::tr_static!("shell-chrome-graph")),
         ])
         .active((open && !quill).then_some(self.panel_tab))
         .on_select(move |ix, _, cx| me.update(cx, |this, cx| this.rail_select(ix, cx)));
@@ -832,7 +831,6 @@ impl FolioApp {
         let title = match self.panel_tab {
             crate::side_screens::TAB_HISTORY => folio_i18n::tr_static!("shell-chrome-history"),
             crate::links_view::TAB_LINKS => folio_i18n::tr_static!("shell-chrome-links"),
-            crate::graph_panel::TAB_GRAPH => folio_i18n::tr_static!("shell-chrome-graph"),
             _ => folio_i18n::tr_static!("shell-chrome-outline"),
         };
         let mut header = PanelHeader::new(title).on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
@@ -855,9 +853,6 @@ impl FolioApp {
         } else if self.panel.mounted() && self.panel_tab == crate::links_view::TAB_LINKS {
             let body = div().w_full().child(self.links.clone());
             panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-links", self.panel_tab_epoch), t));
-        } else if self.panel.mounted() && self.panel_tab == crate::graph_panel::TAB_GRAPH {
-            let body = div().w_full().child(self.screens.graph_panel.clone());
-            panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-graph", self.panel_tab_epoch), t));
         } else if self.panel.mounted() {
             let page = self.page.read(cx);
             let outline = page.outline();

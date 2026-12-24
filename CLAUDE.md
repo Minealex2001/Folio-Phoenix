@@ -107,7 +107,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `reuniones`).
 - Aspecto aprobado: superficies casi negras, acento verde musgo (elegible), títulos de página con serifa
   (opción serif/sans), barra lateral densa, tira de pestañas, propiedades de página en una línea, panel
-  derecho con barra de iconos en el borde (Esquema / Historial / Enlaces / Grafo), barra de estado inferior.
+  derecho con barra de iconos en el borde (Esquema / Historial / Enlaces; el grafo es solo el de la libreta, dueño, 2026-12-24), barra de estado inferior.
 - **Ventana** (maqueta `crates/ui/mockup/ventana/`, aprobada entera el 2026-12-15; detalle en el plan): menú de cuatro
   (Inicio, Tareas, Calendario, Reuniones), sin «Notas» ni «Quill», en iconos (por defecto) o en lista, a elegir en
   Ajustes › Apariencia y en el primer uso (`folio_ui::sidebar_nav`). **Quill, en un solo sitio** (`quill/corner.rs`):
@@ -135,7 +135,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   ensanchan por el borde (`side_resize.rs`): su ancho es `t.sidebar` / `t.side_panel`; `sidebar_width` es solo una medida.
   Menú y panel derecho con nombres, opcionales; de serie solo en la web. Un título que se corta lleva el entero en un `Tooltip`.
 - **Menos ventanas emergentes** (dueño, 2026-12-24: «como que bloquea el uso de la aplicación»): lo nuevo va en una pestaña, en el panel derecho o en su propia
-  fila; maqueta `crates/ui/mockup/sin-ventanas/`, pendiente de aprobar.
+  fila; maqueta aprobada: `crates/ui/mockup/sin-ventanas/`. Sin páginas abiertas se ve Inicio, nunca una página vacía (`show_main`).
 - **Estado abajo, una sola palabra** (dueño, 2026-12-24): «Sincronizado» si la libreta está en la nube, «Guardado» si solo está en el equipo; nunca las dos.
 - La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
