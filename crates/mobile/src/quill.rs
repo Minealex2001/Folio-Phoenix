@@ -334,6 +334,31 @@ fn keep_rule(me: &Inner, a: Action, r: Rule) -> Res<()> {
     })
 }
 
+/// Summarise a meeting with what is chosen. `read` gives it and the name of its page.
+pub(crate) fn sum_up(me: &Inner, nb: &Notebook, read: impl FnOnce(&folio_store::Store) -> Res<(folio_core::meeting::Meeting, String)>, cancel: &folio_llm::CancelToken, progress: &mut dyn FnMut(usize, usize)) -> Result<(folio_quill::meeting_ai::SummaryOut, folio_core::meeting::SummaryBy)> {
+    use folio_quill::meeting_ai::{input_for, summarize};
+    /// Kept for the answer, in pieces of words.
+    const ANSWER: usize = 1400;
+    let told = |e: LlmError, kind: ProviderKind, region| {
+        let (title, body) = said(&e, kind, region);
+        Problem::Other { text: format!("{title}. {body}") }
+    };
+    let set = setup(me).map_err(|e| told(e, Prefs::read(me).provider.unwrap_or(ProviderKind::Nano), None))?;
+    if !nb.read(|s| allowed(s, set.kind))? {
+        return Err(Problem::Other { text: tr!("mobile-meet-not-allowed", name = set.kind.label()) });
+    }
+    let (m, page) = nb.read(read)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    let offset = crate::calendar::offset_at(now);
+    let today = folio_store::queries::iso_date((now + offset).div_euclid(86_400_000));
+    let input = input_for(&m, &page, Vec::new(), offset, today);
+    let chars = set.context.saturating_sub(ANSWER).max(1024) * 3;
+    let out = summarize(set.provider.as_ref(), &input, chars, cancel, progress).map_err(|e| told(e, set.kind, set.region))?;
+    let local = !set.kind.is_cloud();
+    let label = if local { set.kind.label().to_string() } else { place_of(set.kind, set.region) };
+    Ok((out, folio_core::meeting::SummaryBy { provider: set.kind.id().into(), label, local, at_ms: now }))
+}
+
 const CONSENT: &str = "consent";
 
 /// Whether this notebook's words may go to `kind` (each notebook says it once per provider, for all the person's devices).

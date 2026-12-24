@@ -138,9 +138,9 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
     }
 
     /** The notebook says yes, and what waited is asked. */
-    fun allow() {
+    fun allow(then: () -> Unit = { waiting?.let(::ask) }) {
         val n = phone.notebook ?: return
-        phone.call(f = { n.quillAllow() }, then = { allowed = true; waiting?.let(::ask) })
+        phone.call(f = { n.quillAllow() }, then = { allowed = true; then() })
     }
 
     fun again() {

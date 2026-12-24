@@ -45,6 +45,9 @@ open class FolioPhone : Application() {
     val calls = Dispatchers.IO.limitedParallelism(1)
     /** The screens are there: the notebook that is open is theirs. */
     @Volatile var watched = false
+    /** Somebody is looking at it. */
+    @Volatile var front = false
+    val meets by lazy { Meets(this) }
     val reminders by lazy { Reminders(this) }
     val today by lazy { Today(this) }
 

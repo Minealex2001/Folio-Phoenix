@@ -50,6 +50,9 @@ pub struct Config {
     pub system: bool,
     /// Speaker separation at the end (`None`: off).
     pub speakers: Option<DiarLoader>,
+    /// The source can wait (audio recorded before): take no more while the transcription is behind, instead of holding
+    /// it all in memory.
+    pub patient: bool,
 }
 
 /// Below this much free disk the warning is shown; below [`DISK_STOP`] recording stops.
@@ -458,7 +461,7 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
                 }
             }
         }
-        let mut pulled = source.pull();
+        let mut pulled = if cfg.patient && core.queue.pending_finals() > 6 { Default::default() } else { source.pull() };
         // a muted track records silence: zeroed here, before anything keeps, measures or transcribes it
         // (the muted microphone is only measured first, for "you are talking muted")
         if muted[0] && !paused {

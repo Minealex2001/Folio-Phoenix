@@ -266,4 +266,33 @@ class WholeTest {
         find(By.text("Plantas"))
         snap("11-from-notice")
     }
+
+    /** The microphone, with the app out of the way: Android's own notice goes on and stops it, and the audio is in the notebook. */
+    @Test
+    fun a_meeting_is_recorded() {
+        for (p in listOfNotNull(android.Manifest.permission.RECORD_AUDIO, if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else null)) inst.uiAutomation.grantRuntimePermission(app.packageName, p)
+        val folio = app.applicationContext as FolioPhone
+        val nb = runBlocking { withContext(folio.calls) { folio.folio.openLast() ?: folio.folio.createNotebook("Reuniones") } }
+        open()
+        tap(tr("mobile-meetings"))
+        tap(tr("mobile-record"))
+        val going = System.currentTimeMillis() + 20_000
+        while ((folio.meets.now?.elapsedMs ?: 0) < 2000) { if (System.currentTimeMillis() > going) failed("it does not record: ${folio.meets.now}"); Thread.sleep(100) }
+        snap("12-recording")
+        phone.pressHome()
+        val left = folio.meets.now!!.elapsedMs
+        Thread.sleep(4000)
+        assertTrue("it goes on: $left ${folio.meets.now}", folio.meets.now!!.elapsedMs > left + 2500)
+        phone.openNotification()
+        find(By.text(tr("mobile-recording")))
+        snap("13-recording-notice")
+        phone.pressBack()
+        app.startActivity(Intent(MainActivity.MEETING).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        press(tr("mobile-record-stop"))
+        find(By.text(tr("mobile-meeting")))
+        press(tr("mobile-meet-play"))
+        snap("14-meeting")
+        val m = runBlocking { withContext(folio.calls) { nb.meetings() } }.first()
+        assertTrue("$m", m.durationMs > 5000)
+    }
 }

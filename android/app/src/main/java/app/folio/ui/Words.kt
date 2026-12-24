@@ -31,6 +31,9 @@ fun dayText(day: String): String {
     }
 }
 
+/** «24 dic». */
+fun dayShort(d: LocalDate): String = d.format(DateTimeFormatter.ofPattern("d MMM", tongue()))
+
 /** «Jueves, 24 de diciembre». */
 fun longDay(d: LocalDate): String = d.format(DateTimeFormatter.ofPattern(if (tr("common-weekday-1") == "lunes") "EEEE, d 'de' MMMM" else "EEEE, d MMMM", tongue())).replaceFirstChar(Char::uppercase)
 

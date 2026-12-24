@@ -6,8 +6,9 @@
 //! theirs already.
 
 mod calendar;
-mod error;
 mod draw;
+mod error;
+mod meeting;
 mod more;
 mod notebook;
 mod page;
@@ -32,6 +33,7 @@ use zeroize::Zeroizing;
 pub use error::Problem;
 pub use calendar::{CalEvent, CalendarRow, EventDraft, Moment, Reach, RepeatChoice, calendar_colors, repeat_choices};
 pub use draw::CanvasAct;
+pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetingAction, MeetingAudio, MeetingItem, MeetingLook, MeetingMark, MeetingPoint, MeetingSeen, RecordLook, RecordNow, Recording, Summing, Turn};
 pub use notebook::Notebook;
 pub use quill::{Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
 pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};
@@ -168,6 +170,7 @@ pub(crate) struct Inner {
     signed: Mutex<Option<Signed>>,
     open: Mutex<Option<Arc<Notebook>>>,
     nano: Mutex<Option<Arc<dyn Nano>>>,
+    pub(crate) hearing: meeting::Hearing,
     /// Who is changing Quill's settings.
     quill_prefs: Mutex<()>,
 }
@@ -245,7 +248,7 @@ impl Folio {
         folio_quill::actions::set_local_offset(calendar::offset_at);
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build().map_err(anyhow::Error::from)?;
         let place = Place { data_dir: data.clone(), secrets: Arc::new(Secrets(vault)) };
-        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), quill_prefs: Mutex::new(()) };
+        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), quill_prefs: Mutex::new(()) };
         Ok(Arc::new(Folio(Arc::new(inner))))
     }
 

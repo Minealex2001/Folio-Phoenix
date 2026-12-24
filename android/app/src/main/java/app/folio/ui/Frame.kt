@@ -143,6 +143,7 @@ fun Frame(phone: Phone) {
 fun Bar(phone: Phone, fan: Boolean, shown: Boolean = false, onNew: () -> Unit) {
     val likes = phone.likes
     val view = LocalView.current
+    val record = recorder(phone)
     var slid by remember { mutableFloatStateOf(0f) }
     Column(Modifier.background(colors.content).then(if (shown) Modifier else Modifier.navigationBarsPadding())) {
         HorizontalDivider(color = colors.line)
@@ -179,6 +180,7 @@ fun Bar(phone: Phone, fan: Boolean, shown: Boolean = false, onNew: () -> Unit) {
                         if (!shown) when (tool) {
                             Tool.Tree -> phone.treeOpen = true
                             Tool.Quill -> phone.quill.show()
+                            Tool.Record -> record()
                             else -> phone.palette = true
                         }
                     }

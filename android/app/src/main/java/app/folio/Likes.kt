@@ -13,6 +13,7 @@ enum class Tool(val icon: String, val label: String) {
     Tabs("square", "mobile-tabs"),
     Quill("quill", "mobile-quill"),
     Back("chevron-left", "mobile-back-next"),
+    Record("mic", "mobile-record"),
 }
 
 /** How this phone is liked: it stays on it. */
@@ -55,7 +56,7 @@ class Likes(c: Context) {
     private fun read(): List<Pair<Tool, Boolean>> {
         val said = kept.getString("tools", null)?.split(' ')?.mapNotNull { t -> Tool.entries.firstOrNull { it.name == t.drop(1) }?.let { it to t.startsWith('+') } }.orEmpty()
         // Those of a newer Folio go after.
-        return said + Tool.entries.filter { t -> said.none { it.first == t } }.map { it to (it != Tool.Back) }
+        return said + Tool.entries.filter { t -> said.none { it.first == t } }.map { it to (it != Tool.Back && it != Tool.Record) }
     }
 
     private fun keep(k: String, v: String) = kept.edit().putString(k, v).apply()

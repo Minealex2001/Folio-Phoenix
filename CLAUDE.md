@@ -236,6 +236,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `providers.rs`, `budget.rs`), con clave propia o **Gemini Nano** en el teléfono, que solo contesta (sin herramientas). Los chats guardados tienen el formato del escritorio.
   Libretas con contraseña en Android (2026-12-24): crear, clave de recuperación, huella (`crates/mobile/src/quick.rs`, `Finger.kt`, sin probar en un teléfono) y cierre automático al volver.
   Compartir hacia Folio (`Shared.kt`), cámara, widget «Tareas de hoy» y accesos del icono (`Today.kt`); de una libreta con contraseña, el widget solo dice cuántas.
+  Reuniones en Android (2026-12-24, `crates/mobile/src/meeting.rs`, `Meetings.kt`, `ui/Meetings.kt`): solo el micrófono, con el motor de `crates/meeting` y Whisper en el
+  teléfono (`whisper.rs`), sin separar hablantes. El modelo de la reunión vive en `folio-core::meeting`. Sin probar en un teléfono.
   **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
   desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Faltan los equipos (Teams).

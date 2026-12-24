@@ -11,6 +11,7 @@ pub mod database;
 pub mod canvas;
 pub mod extensions;
 mod inline;
+pub mod meeting;
 mod queue;
 mod vault;
 mod write;

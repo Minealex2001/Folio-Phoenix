@@ -46,10 +46,17 @@ abstract class Core @Inject constructor(private val exec: ExecOperations) : Defa
                 environment("RANLIB_$low", "$bin/llvm-ranlib$exe")
                 environment("CARGO_TARGET_${low.uppercase()}_LINKER", "$bin/${target}28-clang$cmd")
                 environment("PATH", "$bin${File.pathSeparator}${System.getenv("PATH")}")
+                // whisper.cpp, through CMake. The processors of a phone have had `dotprod` since 2018; an older one does not
+                // transcribe (`folio_mobile::meeting::hears`). An emulator may have nothing beyond SSE4.2.
+                environment("CMAKE_TOOLCHAIN_FILE", "${root.get()}/android/cmake/android.toolchain.cmake")
+                environment("FOLIO_ANDROID_ABI", abi)
+                if (abi == "arm64-v8a") environment("GGML_CPU_ARM_ARCH", "armv8.2-a+dotprod+fp16")
+                else for (x in listOf("AVX", "AVX2", "FMA", "F16C", "BMI2")) environment("GGML_$x", "OFF")
                 commandLine("cargo", "build", "--locked", "--lib", "-p", "folio-mobile", "--profile", "phone", "--target", target)
             }
             val made = File(System.getenv("CARGO_TARGET_DIR") ?: "${root.get()}/target", "$target/phone/libfolio_mobile.so")
             made.copyTo(libs.file("$abi/libfolio_mobile.so").get().asFile, overwrite = true)
+            File(bin.parentFile, "sysroot/usr/lib/$target/libc++_shared.so").copyTo(libs.file("$abi/libc++_shared.so").get().asFile, overwrite = true)
             one = made
         }
         exec.exec {

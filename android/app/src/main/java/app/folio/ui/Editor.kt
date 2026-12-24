@@ -89,6 +89,7 @@ private val MORE = listOf(
     Triple("canvas", "pencil", "mobile-kind-canvas"),
     Triple("image", "image", "mobile-kind-image"),
     Triple("camera", "camera", "mobile-take-photo"),
+    Triple("record", "mic", "mobile-record"),
     Triple("divider", "minus", "shell-ext-block-divider-label"),
 )
 
@@ -185,8 +186,10 @@ fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
     var ask by remember { mutableStateOf("") }
     val picture = photo { b, n -> page.picture(b, n); onClose() }
     val take = camera(phone) { b, n -> page.picture(b, n); onClose() }
+    val record = recorder(phone, page.id)
     fun put(kind: String) {
         phone.likes.used(kind)
+        if (kind == "record") { onClose(); return record() }
         if (kind == "image") return picture()
         if (kind == "camera") return take()
         onClose()

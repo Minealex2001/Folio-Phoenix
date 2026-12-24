@@ -96,6 +96,8 @@ fun SettingsScreen(phone: Phone) {
             Divide()
             Item(tr("mobile-quill"), phone.quill.now?.let { it.place } ?: tr("mobile-quill-none"), { phone.go(Place.Quill) }, lead = { Lead("quill") }) { more() }
             Divide()
+            Item(tr("mobile-meetings"), tr("mobile-ears-sub"), { phone.go(Place.Ears) }, lead = { Lead("mic") }) { more() }
+            Divide()
             val app = LocalContext.current
             val on = remember(phone.noticesLooked) { phone.noticesAllowed }
             Item(tr("mobile-notices"), tr(if (on) "mobile-notices-on" else "mobile-notices-off"), {

@@ -31,7 +31,9 @@ import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import app.folio.ui.BoardView
 import app.folio.core.EventDraft
+import app.folio.core.MeetingLook
 import app.folio.core.Notebook
+import app.folio.core.RecordLook
 import app.folio.core.tr
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -372,6 +374,81 @@ class Pictures {
         tap("mobile-open")
         until("it opens again") { phone.notebook != null }
         assertEquals("Diario", phone.notebook!!.name())
+    }
+
+    /** A meeting, with what the microphone would give and the words a stand-in hears (`ears.txt`). */
+    @Test
+    fun meetings() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val words = app.filesDir.resolve("ears.txt")
+        words.writeText("Vale, entonces las tomateras van al fondo, donde da el sol.\nSí, pero falta decidir quién riega en agosto.\nLo apunto como tarea para el lunes.\n")
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        screen.runOnUiThread { phone.opened(nb); phone.section = 3 }
+        rest(1500)
+        snap("meet-empty")
+        fun loud(ms: Int, by: Int) = ByteArray(ms * 32).also { b -> for (i in 0 until ms * 16) { val v = (kotlin.math.sin(i * .17) * by * (.4 + .6 * kotlin.math.abs(kotlin.math.sin(i / 2600.0)))).toInt(); b[i * 2] = v.toByte(); b[i * 2 + 1] = (v shr 8).toByte() } }
+        screen.onAllNodesWithText(tr("mobile-record")).onFirst().performClick()
+        until("it records") { phone.place == Place.Recording && phone.meets.going != null }
+        val r = phone.meets.going!!
+        for (i in 0 until 2) { r.feed(loud(1600, 12000)); r.feed(loud(900, 0)); rest(500) }
+        repeat(30) { r.feed(loud(100, 2000 + it % 7 * 3500)); Thread.sleep(60); screen.waitForIdle() }
+        until("it hears") { phone.meets.lines.size >= 2 }
+        press("mobile-record-mark")
+        snap("meet-recording")
+        screen.onNodeWithContentDescription(tr("mobile-record-mark")).performTouchInput { longClick() }
+        rest()
+        snap("meet-mark")
+        screen.onNodeWithText(tr("mobile-mark-decision")).performClick()
+        rest()
+        screen.onNodeWithText(tr("mobile-record-hide")).performClick()
+        rest()
+        snap("meet-pill")
+        screen.onAllNodesWithText(tr("mobile-recording")).onLast().performClick()
+        rest()
+        press("mobile-record-pause")
+        rest()
+        assertEquals(RecordLook.PAUSED, phone.meets.now?.look)
+        // Android's own notice of it. (Not before: this Android's microphone gives everything at once.)
+        val service = org.robolectric.Robolectric.buildService(Recorder::class.java).create().startCommand(0, 1)
+        val told = org.robolectric.Shadows.shadowOf(service.get()).lastForegroundNotification
+        assertEquals(tr("mobile-record-paused"), told.extras.getString(android.app.Notification.EXTRA_TITLE))
+        assertEquals(2, told.actions.size)
+        press("mobile-record-stop")
+        until("its page opens") { phone.place is Place.Meeting }
+        until("it is in the list") { phone.meetings.size == 1 }
+        rest(1500)
+        snap("meet-heard")
+        val at = phone.place as Place.Meeting
+        screen.onAllNodesWithText("Vale, entonces las tomateras van al fondo, donde da el sol.").onFirst().performTouchInput { longClick() }
+        rest()
+        snap("meet-edit")
+        screen.onNodeWithContentDescription(tr("mobile-meet-edit")).performTextReplacement("Las tomateras, al fondo.")
+        screen.onNodeWithText(tr("common-save")).performClick()
+        until("it is corrected") { runBlocking { withContext(app.calls) { nb.meeting(at.page, at.block).turns[0].text } } == "Las tomateras, al fondo." }
+        val said = "{\"summary\":\"Se ha repartido el huerto: las tomateras van al fondo. Queda por decidir quién riega en agosto.\",\"points\":[\"Donde da el sol hasta las seis\",\"En agosto no hay nadie en casa\"],\"decisions\":[{\"text\":\"Tomateras al fondo\",\"time\":\"0:01\"}],\"actions\":[{\"title\":\"Buscar quien riegue\",\"assignee\":\"Marta\"}]}"
+        runBlocking { withContext(app.calls) { app.folio.quillUse("fake", null, "fake-say:$said", null) } }
+        screen.runOnUiThread { phone.quill.look() }
+        rest()
+        screen.onNodeWithText(tr("mobile-meet-sum")).performClick()
+        until("it is summed up") { phone.meetings[0].look == MeetingLook.SUMMED }
+        rest()
+        snap("meet-summary")
+        screen.onNodeWithText(tr("mobile-meet-make-task")).performClick()
+        until("it is a task") { phone.open.any { it.text == "Buscar quien riegue" } }
+        press("mobile-meet-page")
+        rest(1200)
+        snap("meet-card")
+        screen.runOnUiThread { phone.home(); phone.section = 3 }
+        rest(1200)
+        snap("meet-list")
+        screen.runOnUiThread { phone.go(Place.Ears) }
+        rest(1200)
+        snap("meet-ears")
+        service.destroy()
     }
 
     /** With a pen: how hard it is pressed, its button held down (as Samsung says it), and the fingers beside it. */

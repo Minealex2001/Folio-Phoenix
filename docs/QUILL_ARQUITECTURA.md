@@ -651,3 +651,8 @@ elegir un modelo si quieres y si no, un botón de aplicar todo a todos… Memori
   reunión quedan desactivados con «Desactivado en Ajustes › Quill».
 - Lo que no usa modelo (el servidor MCP: las apps traen el suyo) no aparece en la lista.
 
+
+## Lo común con el móvil (2026-12-24)
+
+Permisos (`permits.rs`), proveedores (`providers.rs`), presupuesto (`budget.rs`) y el resumen de reuniones (`meeting_ai.rs`, `input_for`, `summary_of`)
+viven en `folio-quill`, y el modelo de la reunión en `folio-core::meeting`: los usan el escritorio y Android.

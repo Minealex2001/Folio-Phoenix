@@ -84,9 +84,11 @@ fun Palette(phone: Phone, pull: Pull) {
         phone.notebook?.let { n -> phone.call(f = { n.search(ask) }, then = { if (ask == text.trim()) found = it }) }
     }
     val dark = colors.content.red < .5f
+    val record = recorder(phone)
     val commands = listOf(
         Command("file-plus", tr("mobile-cmd-page")) { phone.palette = false; phone.newPage(null) },
         Command("circle-check", tr("mobile-cmd-task")) { phone.palette = false; phone.catching = true },
+        Command("mic", tr("mobile-record")) { phone.palette = false; record() },
         Command("quill", tr("mobile-quill-ask")) { phone.palette = false; phone.quill.show() },
         Command("square-stack", tr("mobile-tabs")) { phone.go(Place.Tabs); phone.palette = false },
         Command(if (dark) "sun" else "moon", tr(if (dark) "mobile-cmd-light" else "mobile-cmd-dark")) { phone.likes.theme(if (dark) "light" else "dark") },

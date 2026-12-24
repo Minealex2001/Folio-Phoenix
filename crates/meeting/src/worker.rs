@@ -157,6 +157,7 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                     mic: mic && names.0.is_some(),
                     system: system && names.1.is_some(),
                     speakers: diar(&backend, a.speakers.clone()),
+                    patient: false,
                 };
                 let loader = (backend.loader)(a.model.clone(), a.gpu);
                 let (tx, rx) = std::sync::mpsc::channel();

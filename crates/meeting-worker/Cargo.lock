@@ -656,6 +656,7 @@ dependencies = [
  "speakrs",
  "ureq 3.6.0",
  "web-time",
+ "whisper-rs",
  "windows",
  "windows-sys 0.61.2",
 ]

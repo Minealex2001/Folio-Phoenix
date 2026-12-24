@@ -46,11 +46,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        (application as FolioPhone).front = false
         phone.left()
     }
 
     override fun onStart() {
         super.onStart()
+        (application as FolioPhone).front = true
         phone.back()
     }
 
@@ -59,6 +61,7 @@ class MainActivity : ComponentActivity() {
         const val PAGE = "app.folio.PAGE"
         const val SEARCH = "app.folio.SEARCH"
         const val TASKS = "app.folio.TASKS"
-        private val ASKED = setOf(TASK, PAGE, SEARCH, TASKS)
+        const val MEETING = "app.folio.MEETING"
+        private val ASKED = setOf(TASK, PAGE, SEARCH, TASKS, MEETING)
     }
 }

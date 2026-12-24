@@ -15,6 +15,7 @@
 //! | `fake-tool-badjson:<name>` | like `fake-tool:<name>` but the arguments are not valid JSON (`ToolCall::valid_json` false) |
 //! | `fake-tool-loop:<name>[:<json>]` | [`FakeScript::ToolLoop`]: calls the tool in every round and never answers (to test the round limit) |
 //! | (any, compaction)      | a request whose last user message has `<conversation>` gets [`FakeProvider::summary_for`] |
+//! | `fake-say:<text>`      | [`FakeScript::Say`]: exactly that |
 //! | `fake-notools`         | [`FakeScript::NoTools`]: with tools offered fails with [`ErrorKind::ToolsUnsupported`]; without them, like `fake` |
 //!
 //! In the app (debug builds only) the model comes from `FOLIO_QUILL_FAKE_MODEL`, e.g.
@@ -64,6 +65,7 @@ pub enum FakeScript {
     ToolLoop(Vec<FakeCall>),
     /// Rejects requests with tools ([`ErrorKind::ToolsUnsupported`]); answers like `Cite` without them.
     NoTools,
+    Say(String),
 }
 
 /// One scripted tool call: the tool's name and its arguments as the model would write them (any text, valid
@@ -110,6 +112,9 @@ impl FakeScript {
         }
         if let Some(spec) = strip_prefix_ci(original, "fake-tool:") {
             return Self::Tools(parse_calls(spec));
+        }
+        if let Some(text) = strip_prefix_ci(original, "fake-say:") {
+            return Self::Say(text.into());
         }
         let m = original.to_ascii_lowercase();
         match m.as_str() {
@@ -339,6 +344,7 @@ impl ChatProvider for FakeProvider {
             FakeScript::Cite | FakeScript::Truncated | FakeScript::NoTools | FakeScript::ToolLoop(_) => {
                 self.stream(&Self::answer_for(&req.messages), cancel, started, &mut ttft, on_event)?
             }
+            FakeScript::Say(text) => self.stream(text, cancel, started, &mut ttft, on_event)?,
             FakeScript::Tools(_) => self.stream(&Self::answer_after_tools(&req.messages), cancel, started, &mut ttft, on_event)?,
         };
         let searched = req.native_web_search && ProviderKind::Fake.native_web_search().is_some();

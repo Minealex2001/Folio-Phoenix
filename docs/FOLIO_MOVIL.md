@@ -22,8 +22,8 @@ Android primero (C6 de `PLAN_FOLIO_CLOUD.md`); iOS después, con el mismo núcle
 ## Qué hace hoy
 
 Entrar o crear la cuenta (con clave de recuperación y servidor propio), usarla sin cuenta, traer y abrir libretas (también con contraseña).
-El marco es el de la maqueta: secciones arriba que se deslizan (Inicio y Tareas), árbol y panel de página como cajones, barra de abajo
-configurable, «+» que se abre en Nota, Tarea y Página, paleta al tirar hacia abajo y pestañas.
+El marco es el de la maqueta: secciones arriba que se deslizan (Inicio, Tareas, Calendario y Reuniones), árbol y panel de página como cajones, barra de abajo
+configurable, «+» que se abre en Tarea y Página, paleta al tirar hacia abajo y pestañas.
 
 - **Inicio y Tareas:** paisaje, tareas de hoy, recientes; Hoy, Próximas, Todas y Tablero. Una tarea se desliza (Mañana, Hecha), se arrastra en el
   tablero y se toca para cambiar día, hora, prioridad y estado. La captura entiende la línea («Llamar mañana a las 10») con el mismo código que el
@@ -41,7 +41,7 @@ configurable, «+» que se abre en Nota, Tarea y Página, paleta al tirar hacia 
 Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo demás (tablas, bases de datos,
 tableros…) se enseña con su nombre y no se puede cambiar.
 
-**Sin hacer:** Reuniones, adjuntar otros archivos, passkeys,
+**Sin hacer:** adjuntar otros archivos, passkeys,
 grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
 
@@ -116,9 +116,26 @@ cd android
 - `crates/mobile/src/calendar.rs` y `ui/Calendar.kt` / `ui/EventSheets.kt`. Semana (o mes, tocando el nombre) y día por horas, con las tareas
   de ese día. Tocar una hora vacía enseña dónde iría el evento; tocarlo otra vez lo crea. Mantener pulsado y arrastrar lo cambia de hora.
 - Se crean y cambian los eventos de los calendarios de la libreta, con repetición (este, este y los siguientes, todos) y avisos. Los de cuentas y
-  suscripciones llegan de los otros equipos y aquí solo se ven. «Unirse» abre Teams, Zoom, Meet… Grabar llegará con Reuniones.
+  suscripciones llegan de los otros equipos y aquí solo se ven. «Unirse» abre Teams, Zoom, Meet… «Unirse y grabar» no está: el micrófono de una llamada es de la otra app.
 - Repeticiones: las habituales; una hecha a medida en el escritorio se respeta, pero aquí no se edita por partes.
 - Prueba: `two_phones::a_calendar` y `Pictures.calendar`.
+
+## Reuniones
+
+- `crates/mobile/src/meeting.rs`, `Meetings.kt` (servicio, reproductor) y `ui/Meetings.kt`. Es el motor del escritorio (`crates/meeting`: diario en disco,
+  frases, marcadores, recuperar) con otra fuente de audio (`source::fed`) y Whisper dentro de la app (`whisper.rs`, función `whisper`), sin worker. El modelo
+  de la reunión vive en `folio-core::meeting`; el resumen, en `folio_quill::meeting_ai`.
+- **Solo el micrófono**, 16 kHz mono. `Recorder` es un servicio en primer plano de tipo `microphone` (`dataSync` si solo transcribe): sigue con la pantalla
+  apagada, con pausa y parar en su aviso, que nunca dice el título. En pausa suelta el micrófono. Si otra app lo tiene, Android da silencio y se dice.
+- **Modelos** Base (81 MB), Small (190 MB) y Tiny (77 MB) en Ajustes › Reuniones, los oficiales y comprobados por SHA-256. Sin modelo se graba igual y se
+  transcribe después. Procesadores sin `dotprod` y `fp16` solo graban. No separa hablantes (sherpa-onnx no está en el móvil).
+- El audio y el texto se guardan en la libreta al acabar; mientras, en `<datos>/meetings/<id>`. **Ese audio en curso no va cifrado** (como en el escritorio):
+  se borra al guardarse. Una libreta con contraseña no se cierra sola mientras se graba.
+- El resumen es siempre con el botón, con el modelo que use Quill en el teléfono.
+- Whisper para Android se compila con `android/cmake/android.toolchain.cmake`: la caja `cmake` no pasa las variables `ANDROID_*`.
+- Pruebas: `--test meetings` (las palabras salen de `<datos>/ears.txt`), `Pictures.meetings` y, con Whisper de verdad,
+  `FOLIO_EAR_SAMPLE=<wav de 16 kHz mono> cargo test -p folio-mobile --features whisper --test meetings whisper`. **Sin probar en un teléfono:** el micrófono,
+  la velocidad y la batería.
 
 ## Bandeja de entrada
 

@@ -69,8 +69,8 @@ import java.time.LocalTime
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** The sections, one beside the other. Meetings come when they work here. */
-private val SECTIONS = listOf("house" to "mobile-home", "square-check" to "mobile-tasks", "calendar" to "mobile-calendar")
+/** The sections, one beside the other. */
+private val SECTIONS = listOf("house" to "mobile-home", "square-check" to "mobile-tasks", "calendar" to "mobile-calendar", "mic" to "mobile-meetings")
 
 @Composable
 fun HomeScreen(phone: Phone) {
@@ -81,7 +81,7 @@ fun HomeScreen(phone: Phone) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Head(phone)
         Sections(pager)
-        HorizontalPager(pager, Modifier.weight(1f)) { when (it) { 0 -> Home(phone); 1 -> Tasks(phone); else -> Calendar(phone) } }
+        HorizontalPager(pager, Modifier.weight(1f)) { when (it) { 0 -> Home(phone); 1 -> Tasks(phone); 2 -> Calendar(phone); else -> Meetings(phone) } }
     }
 }
 

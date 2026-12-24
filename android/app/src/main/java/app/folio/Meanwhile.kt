@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as FolioPhone
-        if (app.watched) return Result.success()
+        if (app.watched || app.meets.going != null) return Result.success()
         val notebook = withContext(app.calls) {
             if (app.watched || app.folio.resume() == null) null else app.folio.openLast()
         } ?: return Result.success()

@@ -11,6 +11,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.folio.core.Reach
 import app.folio.core.Moment
+import app.folio.core.Lost
+import app.folio.core.MeetingItem
+import app.folio.core.RecordLook
+import app.folio.core.Recording
 import app.folio.core.EventDraft
 import app.folio.core.CalendarRow
 import app.folio.core.CalEvent
@@ -45,6 +49,9 @@ sealed interface Place {
     data object Bars : Place
     data object Quill : Place
     data object Trash : Place
+    data object Recording : Place
+    data class Meeting(val page: String, val block: String) : Place
+    data object Ears : Place
 
     /** With the bar at the bottom, the tree at the side and the palette above. */
     val framed get() = this == Home || this == Tabs || this is Page
@@ -95,6 +102,12 @@ class Phone(app: Application) : AndroidViewModel(app) {
         private set
     var calendars: List<CalendarRow> by mutableStateOf(emptyList())
         private set
+    var meetings: List<MeetingItem> by mutableStateOf(emptyList())
+        private set
+    /** Recordings that never ended. */
+    var lost: List<Lost> by mutableStateOf(emptyList())
+        private set
+    val meets = phone.meets
     /** What comes next, this week. */
     var soon: CalEvent? by mutableStateOf(null)
         private set
@@ -223,6 +236,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
             MainActivity.PAGE -> newPage(null)
             MainActivity.SEARCH -> palette = true
             MainActivity.TASKS -> section = 1
+            MainActivity.MEETING -> if (meets.now != null) go(Place.Recording) else section = 3
         }
     }
 
@@ -390,12 +404,64 @@ class Phone(app: Application) : AndroidViewModel(app) {
         open = emptyList()
         done = emptyList()
         events = emptyList()
+        meetings = emptyList()
+        lost = emptyList()
         soon = null
         show(Place.Notebooks)
         viewModelScope.launch {
             withContext(calls) { phone.folio.closeNotebook() }
             listNotebooks()
         }
+    }
+
+    // -- meetings
+
+    /** With the microphone allowed already. */
+    fun record(on: String?) {
+        val n = notebook ?: return
+        if (meets.now?.look?.over == false) return go(Place.Recording)
+        page?.flush()
+        val title = app.folio.ui.trOf("mobile-meet-default", "day" to app.folio.ui.dayShort(LocalDate.now()))
+        call(f = { n.meetingRecord(title, on) }, then = ::recording)
+    }
+
+    fun hear(page: String, block: String) {
+        val n = notebook ?: return
+        call(f = { n.meetingHear(page, block) }, then = ::recording)
+    }
+
+    fun recover(l: Lost) {
+        val n = notebook ?: return
+        call(f = { n.meetingRecover(l.id) }, then = ::recording)
+    }
+
+    fun forget(l: Lost) {
+        lost = lost - l
+        change { meetingForget(l.id) }
+    }
+
+    private fun recording(r: Recording) {
+        meets.follow(r)
+        go(Place.Recording)
+    }
+
+    /** It ended: its page takes the place of the recording. */
+    fun recorded() {
+        val r = meets.now ?: return
+        if (!r.look.over) return
+        val here = place == Place.Recording
+        meets.seen()
+        look()
+        page?.reload()
+        if (r.look == RecordLook.FAILED) {
+            notice = r.trouble
+            if (here) goBack()
+            return
+        }
+        if (here && r.notebook == notebook?.id()) {
+            forward = true
+            enter(Place.Meeting(r.page, r.block))
+        } else if (here) goBack() else notice = tr("mobile-meet-ready")
     }
 
     /** From now on the finger opens [n]. */
@@ -426,7 +492,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         noticesLooked++
         val after = shutsAfter
         shutsAfter = null
-        if (after != null && SystemClock.elapsedRealtime() - leftAt >= after.toLong() * 60_000) return shut()
+        if (after != null && meets.going == null && SystemClock.elapsedRealtime() - leftAt >= after.toLong() * 60_000) return shut()
         if (notebook != null) {
             viewModelScope.launch(Dispatchers.IO) { phone.folio.online(true) }
             look()
@@ -469,6 +535,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
         day = LocalDate.now()
         around = null
         events = emptyList()
+        meetings = emptyList()
+        lost = emptyList()
         soon = null
         tabs = likes.tabs(n.id())
         secret = n.hasPassword()
@@ -490,6 +558,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
         looking = viewModelScope.launch {
             val today = LocalDate.now().toString()
             val r = withContext(calls) { runCatching { Lists(n.tree(), n.favorites(), n.recent(12u), n.tasks(false, today), n.tasks(true, today), phone.folio.state()) } }
+            val met = withContext(calls) { runCatching { n.meetings() to n.meetingsLost() } }.getOrNull()
+            if (met != null && notebook === n) { meetings = met.first; lost = met.second }
             readEvents(n)
             r.getOrNull()?.let {
                 tree = it.tree

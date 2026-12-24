@@ -6,6 +6,7 @@
 //! participant says can make Quill act. A long meeting is summarised in parts that fit the model's context and
 //! the parts are then joined (map, then reduce).
 
+use folio_core::meeting::{Meeting, SpeakerHint, Summary};
 use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, ErrorKind, LlmError, Message, now};
 use serde_json::{Value, json};
 
@@ -633,6 +634,72 @@ pub fn canned_answer(input: &MeetingInput) -> String {
         }
     }
     v.to_string()
+}
+
+// ------------------------------------------------------------------ the block
+
+/// What Quill reads of a meeting: title, when, the turns, the notes prepared, the bookmarks, the event's guests.
+pub fn input_for(m: &Meeting, page_title: &str, attendees: Vec<String>, offset_ms: i64, today: String) -> MeetingInput {
+    const DAY_MS: i64 = 86_400_000;
+    let title = m.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| page_title.trim().to_string());
+    let when = m
+        .started_at_ms
+        .map(|ms| {
+            let local = ms + offset_ms;
+            let day = local.div_euclid(DAY_MS);
+            let mins = local.rem_euclid(DAY_MS) / 60_000;
+            // for the model: English, like the rest of the prompt
+            format!("{} at {:02}:{:02}", crate::chunk::day_en(day), mins / 60, mins % 60)
+        })
+        .unwrap_or_default();
+    MeetingInput {
+        title,
+        when,
+        lines: m.segments.iter().filter(|s| !s.text.trim().is_empty()).map(|s| Line { start_ms: s.start_ms.unwrap_or(0), speaker: s.speaker.clone(), text: s.text.clone() }).collect(),
+        attendees,
+        prep_notes: m.prep_notes.clone().unwrap_or_default(),
+        bookmarks: m.bookmarks.iter().map(|b| (b.at_ms, bookmark_kind_en(b.kind).to_string(), b.label.clone())).collect(),
+        today: today,
+    }
+}
+
+/// A bookmark's type as the model reads it (English, like the prompt).
+fn bookmark_kind_en(k: folio_core::meeting::BookmarkType) -> &'static str {
+    use folio_core::meeting::BookmarkType as B;
+    match k {
+        B::Important => "Important",
+        B::Decision => "Decision",
+        B::ActionItem => "Action item",
+        B::Question => "Question",
+        B::Note => "Note",
+    }
+}
+
+/// The summary as the block keeps it, and the guesses for generic speakers still in the transcript.
+pub fn summary_of(out: &SummaryOut) -> Summary {
+    Summary {
+        narrative: out.narrative.trim().to_string(),
+        key_points: out.key_points.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect(),
+        decisions: out.decisions.iter().filter(|d| !d.text.trim().is_empty()).map(|d| folio_core::meeting::Decision { text: d.text.trim().to_string(), at_ms: d.at_ms }).collect(),
+        actions: out
+            .actions
+            .iter()
+            .filter(|a| !a.title.trim().is_empty())
+            .map(|a| folio_core::meeting::ActionItem { title: a.title.trim().to_string(), task_block_id: None, assignee: a.assignee.clone(), due: a.due.clone(), at_ms: a.at_ms })
+            .collect(),
+    }
+}
+
+pub fn hints_of(out: &SummaryOut, m: &Meeting) -> Vec<SpeakerHint> {
+    let speakers = m.speakers();
+    let mut v: Vec<SpeakerHint> = Vec::new();
+    for g in &out.speakers {
+        let (label, name) = (g.label.trim(), g.name.trim());
+        if is_generic_speaker(label) && speakers.iter().any(|s| s == label) && !name.is_empty() && !is_generic_speaker(name) && !v.iter().any(|h| h.label == label) {
+            v.push(SpeakerHint { label: label.to_string(), name: name.to_string(), why: g.why.trim().to_string() });
+        }
+    }
+    v
 }
 
 #[cfg(test)]
