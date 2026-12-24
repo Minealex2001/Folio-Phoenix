@@ -639,7 +639,7 @@ Ampliado por el dueño el 2026-12-20: «memoria sí, los chats también, el índ
 | Grabaciones de reuniones (audio) | Como adjuntos, con el interruptor «Subir el audio de las reuniones» (por libreta, **apagado por defecto**, decidido por el dueño). La transcripción y la página sí se sincronizan siempre |
 | Eventos de calendarios propios (`cal_events`, `cal_calendars`) | Documento CRDT (4.3) |
 | Suscripciones ICS y eventos bajados de cuentas (`cal_sources`, `cal_source_items`) | La suscripción sí, cifrada para su dueño (decidido el 2026-12-23); los eventos bajados no, cada dispositivo los vuelve a bajar |
-| Cuentas de calendario y sus secretos (`cal_accounts`, `secrets`) | La cuenta sí, sin el secreto, cifrada para su dueño (decidido el 2026-12-23); cada dispositivo inicia sesión. El calendario del sistema no: es de cada equipo |
+| Cuentas de calendario y sus secretos (`cal_accounts`, `secrets`) | La cuenta sí, sin el secreto, cifrada para su dueño (decidido el 2026-12-23); cada dispositivo inicia sesión. El calendario del sistema, solo si el usuario lo enciende (2026-12-24): los demás equipos lo ven, no lo leen |
 | Huellas de voz («Voces conocidas», `voices`) | Sí, cifradas para su dueño (decidido el 2026-12-23): son datos biométricos y ningún otro miembro las puede leer |
 | Deshacer de Quill (`quill_changes`) | No: es del dispositivo |
 | **Historial de cada página** | Hoy no: cada equipo guarda el suyo y uno nuevo empieza de cero. Con la C4, en la nube con los días de cada plan (7.4) |

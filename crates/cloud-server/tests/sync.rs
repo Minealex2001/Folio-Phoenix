@@ -842,6 +842,23 @@ async fn a_calendar_read_on_one_device_is_seen_on_the_others() {
     read(&a2, "work", &["dentist"], 14 * HOUR);
     wait_until(T, "the later one", || is(&a, &["dentist"], 14 * HOUR)).await;
 
+    // The calendars of the system are seen there only while the person wants.
+    a.edit(|s| {
+        s.cal_put_account(&folio_core::calendar::Account { id: "sys".into(), provider: "system".into(), display: "The system's".into(), config: serde_json::json!({}) }, 1).unwrap();
+        s.cal_put_account_source(&source("trips", "system"), "sys", "x").unwrap();
+    });
+    read(&a, "trips", &["train"], 14 * HOUR);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let there = |c: &Client| c.read(|s| s.cal_sources().unwrap().iter().any(|s| s.id == "trips"));
+    assert!(!there(&a2));
+    for _ in 0..2 {
+        a.edit(|s| s.cal_account_share("sys", true).unwrap());
+        wait_until(T, "the system's events", || shows(&a2, "trips") == (vec!["train".to_string()], Some(14 * HOUR))).await;
+        a.edit(|s| s.cal_account_share("sys", false).unwrap());
+        wait_until(T, "the system's calendar to go", || !there(&a2)).await;
+    }
+    assert_eq!(shows(&a, "trips"), (vec!["train".to_string()], Some(14 * HOUR)));
+
     a.edit(|s| s.cal_delete_source("work").unwrap());
     wait_until(T, "deleted", || shows(&a2, "work") == (vec![], None)).await;
     converge(&[&a, &b, &a2], nb, T).await;

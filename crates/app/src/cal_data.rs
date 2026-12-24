@@ -149,7 +149,7 @@ pub fn load_store(store: &folio_store::Store, from: i64, to: i64, clock: &Clock,
 
 /// How the side list names an account: «ana@icloud.com · iCloud».
 pub fn account_heading(provider: &str, display: &str) -> String {
-    if crate::syscal::is_system(provider) {
+    if crate::syscal::is_system(provider) || crate::syscal::is_far(provider) {
         // Its display is the service already («Calendario de macOS»).
         return display.to_string();
     }

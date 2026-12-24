@@ -2,7 +2,7 @@
 //!
 //! **Accounts** go without their password or token, and without where this computer keeps it (`config.secret`): on
 //! another computer the account is there and asks to sign in. The calendars of the operating system stay on their
-//! computer. How the last fetch went is of each device. The events it brought travel as a file (`calendar/shared.rs`):
+//! computer unless the person says otherwise ([`Store::cal_account_share`]); then the others only show them. How the last fetch went is of each device. The events it brought travel as a file (`calendar/shared.rs`):
 //! `events` says which one, and when the calendar was read.
 //!
 //! **Voices** are numbered on each device; their `uid` is the same on all. What a speaker says of a voice names it by
@@ -19,6 +19,8 @@ use crate::crdt::remote::CrdtImportReport;
 
 /// The provider of the operating system's own calendars (`syscal.rs` in the app).
 const SYSTEM: &str = "system";
+/// Those of another computer of the person. In the document they are of the system too; who reads them, no other does.
+const FAR: &str = crate::CAL_SYSTEM_FAR;
 /// In an account's config: where this computer keeps its password or token.
 const SECRET: &str = "secret";
 
@@ -67,6 +69,25 @@ fn id_of(conn: &Connection, uid: &str) -> Result<Option<i64>> {
     Ok(conn.prepare_cached("SELECT id FROM voices WHERE uid = ?1")?.query_row([uid], |r| r.get(0)).optional()?)
 }
 
+/// The provider as the document says it.
+fn said(provider: &str) -> &str {
+    if provider == FAR { SYSTEM } else { provider }
+}
+
+/// The provider as this computer keeps it: `have` is what the row says, if there is one.
+fn kept<'a>(provider: &'a str, have: Option<String>) -> &'a str {
+    if provider == SYSTEM && have.as_deref() != Some(SYSTEM) { FAR } else { provider }
+}
+
+/// A calendar of this computer's system that the person does not share.
+fn private(conn: &Connection, source: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(&format!("SELECT NOT {} FROM cal_sources s WHERE s.id = ?1", crate::calendar::MAY_SHARE))?
+        .query_row([source], |r| r.get(0))
+        .optional()?
+        .unwrap_or(false))
+}
+
 pub(super) fn row(conn: &Connection, kind: &str, id: &str) -> Result<Row> {
     let f = match kind {
         "account" => {
@@ -75,15 +96,15 @@ pub(super) fn row(conn: &Connection, kind: &str, id: &str) -> Result<Row> {
                 .query_row([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?)))
                 .optional()?;
             let Some((provider, display, config, sort, created)) = a else { return Ok(Row::Gone) };
-            if provider == SYSTEM {
-                return Ok(Row::NotYet);
-            }
             let mut config = text_json(Some(config));
+            if provider == SYSTEM && config[crate::calendar::SHARE] != json!(true) {
+                return Ok(Row::Private);
+            }
             if let Some(o) = config.as_object_mut() {
                 o.remove(SECRET);
             }
             Fields::from([
-                ("made".into(), json!([provider, created])),
+                ("made".into(), json!([said(&provider), created])),
                 ("display".into(), json!(display)),
                 ("config".into(), config),
                 ("sort".into(), json!(sort)),
@@ -94,7 +115,7 @@ pub(super) fn row(conn: &Connection, kind: &str, id: &str) -> Result<Row> {
                 .prepare_cached("SELECT provider, created_at, name, config, color, visible, interval_min, sort, account_id, remote_id FROM cal_sources WHERE id = ?1")?
                 .query_row([id], |r| {
                     Ok(Fields::from([
-                        ("made".into(), json!([r.get::<_, String>(0)?, r.get::<_, i64>(1)?])),
+                        ("made".into(), json!([said(&r.get::<_, String>(0)?), r.get::<_, i64>(1)?])),
                         ("name".into(), json!(r.get::<_, String>(2)?)),
                         ("config".into(), text_json(r.get(3)?)),
                         ("color".into(), json!(r.get::<_, String>(4)?)),
@@ -107,11 +128,14 @@ pub(super) fn row(conn: &Connection, kind: &str, id: &str) -> Result<Row> {
                 .optional()?;
             match f {
                 None => return Ok(Row::Gone),
-                Some(f) if f["made"][0] == SYSTEM => return Ok(Row::NotYet),
+                Some(_) if private(conn, id)? => return Ok(Row::Private),
                 Some(f) => f,
             }
         }
         "events" => {
+            if private(conn, id)? {
+                return Ok(Row::Private);
+            }
             let f = conn
                 .prepare_cached("SELECT digest, at FROM cal_shared WHERE source_id = ?1 AND digest IS NOT NULL")?
                 .query_row([id], |r| Ok(Fields::from([("is".into(), json!([r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?]))])))
@@ -188,7 +212,9 @@ pub(super) fn row(conn: &Connection, kind: &str, id: &str) -> Result<Row> {
 
 fn put_account(conn: &Connection, id: &str, f: &Fields) -> Result<bool> {
     let g = |k: &str| f.get(k).unwrap_or(&Value::Null);
-    let (Some(provider), Some(display), Some(config)) = (g("made")[0].as_str().filter(|p| *p != SYSTEM), g("display").as_str(), g("config").as_object()) else { return Ok(false) };
+    let (Some(provider), Some(display), Some(config)) = (g("made")[0].as_str(), g("display").as_str(), g("config").as_object()) else { return Ok(false) };
+    let have = conn.prepare_cached("SELECT provider FROM cal_accounts WHERE id = ?1")?.query_row([id], |r| r.get(0)).optional()?;
+    let provider = kept(provider, have);
     // Where the password is, only this computer knows.
     let mut config = config.clone();
     config.remove(SECRET);
@@ -197,7 +223,7 @@ fn put_account(conn: &Connection, id: &str, f: &Fields) -> Result<bool> {
         config.insert(SECRET.into(), s.clone());
     }
     conn.prepare_cached(
-        "INSERT INTO cal_accounts(id, provider, display, config, status, sort, created_at) VALUES (?1, ?2, ?3, ?4, 'reauth', ?5, ?6)
+        "INSERT INTO cal_accounts(id, provider, display, config, status, sort, created_at) VALUES (?1, ?2, ?3, ?4, CASE WHEN ?2 = 'system-far' THEN 'ok' ELSE 'reauth' END, ?5, ?6)
          ON CONFLICT(id) DO UPDATE SET provider = ?2, display = ?3, config = ?4, sort = ?5, created_at = ?6",
     )?
     .execute(params![id, provider, display, Value::Object(config).to_string(), g("sort").as_i64().unwrap_or(0), g("made")[1].as_i64().unwrap_or(0)])?;
@@ -206,7 +232,9 @@ fn put_account(conn: &Connection, id: &str, f: &Fields) -> Result<bool> {
 
 fn put_source(conn: &Connection, id: &str, f: &Fields) -> Result<bool> {
     let g = |k: &str| f.get(k).unwrap_or(&Value::Null);
-    let (Some(provider), Some(name), Some(color)) = (g("made")[0].as_str().filter(|p| *p != SYSTEM), g("name").as_str(), g("color").as_str()) else { return Ok(false) };
+    let (Some(provider), Some(name), Some(color)) = (g("made")[0].as_str(), g("name").as_str(), g("color").as_str()) else { return Ok(false) };
+    let have = conn.prepare_cached("SELECT provider FROM cal_sources WHERE id = ?1")?.query_row([id], |r| r.get(0)).optional()?;
+    let provider = kept(provider, have);
     // Another address or calendar: what was read of the one before does not count.
     conn.prepare_cached(
         "INSERT INTO cal_sources(id, provider, created_at, name, config, color, visible, interval_min, sort, account_id, remote_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
@@ -351,7 +379,7 @@ pub(super) fn materialize(conn: &Connection, key: &Key, part: &str, recs: &BTree
                 continue;
             }
             let before = match row(conn, kind, &id)? {
-                Row::NotYet => continue,
+                Row::NotYet | Row::Private => continue,
                 Row::Gone if r.dead => continue,
                 Row::Gone => None,
                 Row::Is(f) => Some(f),
@@ -480,6 +508,45 @@ mod tests {
         give(&mut a, &mut b);
         assert_eq!(b.cal_accounts().unwrap().len(), 1);
         assert!(!give(&mut a, &mut b).calendar, "nothing new");
+        same(&a, &b);
+    }
+
+    #[test]
+    fn the_systems_calendars_are_shared_only_while_the_person_wants() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = (device(&dir, "a", "ana", ANA), device(&dir, "b", "ana", ANA));
+        a.cal_put_account(&account("sys", "system"), 1).unwrap();
+        a.cal_put_account_source(&source("Work", "system", ""), "sys", "x").unwrap();
+        a.cal_put_source(&source("Football", "ics", "https://ics.test/")).unwrap();
+        give(&mut a, &mut b);
+        assert_eq!((sources(&b), b.cal_accounts().unwrap().len()), (vec!["Cal Football".to_string()], 0));
+
+        a.cal_account_share("sys", true).unwrap();
+        give(&mut a, &mut b);
+        let (acc, src) = (b.cal_accounts().unwrap().remove(0), b.cal_sources().unwrap());
+        assert_eq!((acc.account.provider.as_str(), acc.status), (crate::CAL_SYSTEM_FAR, AccountStatus::Ok));
+        assert!(src.iter().any(|s| s.name == "Cal Work" && s.provider == crate::CAL_SYSTEM_FAR));
+        // Each keeps its own word for it, whoever changes something.
+        let mut w = src.into_iter().find(|s| s.name == "Cal Work").unwrap();
+        w.color = "danger".into();
+        b.cal_put_source(&w).unwrap();
+        give(&mut b, &mut a);
+        let w = a.cal_sources().unwrap().into_iter().find(|s| s.name == "Cal Work").unwrap();
+        assert_eq!((w.color.as_str(), w.provider.as_str(), a.cal_account("sys").unwrap().unwrap().account.provider.as_str()), ("danger", "system", "system"));
+        same(&a, &b);
+
+        // No more: gone from there, still here.
+        a.cal_account_share("sys", false).unwrap();
+        give(&mut a, &mut b);
+        assert_eq!((sources(&b), b.cal_accounts().unwrap().len()), (vec!["Cal Football".to_string()], 0));
+        assert_eq!((sources(&a), a.cal_accounts().unwrap().len()), (vec!["Cal Football".to_string(), "Cal Work".to_string()], 1));
+        give(&mut b, &mut a);
+        assert_eq!(sources(&a).len(), 2);
+        same(&a, &b);
+        // And again.
+        a.cal_account_share("sys", true).unwrap();
+        give(&mut a, &mut b);
+        assert_eq!(sources(&b).len(), 2);
         same(&a, &b);
     }
 

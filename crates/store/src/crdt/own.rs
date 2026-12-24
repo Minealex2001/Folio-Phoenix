@@ -217,8 +217,10 @@ fn entry(kind: &str, id: &str, field: &str) -> String {
 
 enum Row {
     Gone,
-    /// Not for the document: an answer still being written (it goes when it ends), or what only this computer has.
+    /// Not for the document yet: an answer still being written (it goes when it ends).
     NotYet,
+    /// Only for this computer: taken out of the document if it was there, and kept here.
+    Private,
     Is(Fields),
 }
 
@@ -348,6 +350,11 @@ pub(crate) fn flush(conn: &Connection, st: &mut CrdtState, done: &mut Vec<Loaded
                         }
                     }
                     Row::NotYet => {}
+                    Row::Private => {
+                        if own.read().get(&(kind.clone(), eid.clone())).is_some_and(|r| !r.dead) {
+                            own.delete(kind, &eid, false)?;
+                        }
+                    }
                     // Made and deleted before it ever went out.
                     Row::Gone if l.new => {}
                     // Messages go with their conversation.

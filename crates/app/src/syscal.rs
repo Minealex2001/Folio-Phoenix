@@ -39,10 +39,23 @@ mod sys;
 /// The provider id stored with the account and its sources.
 pub const PROVIDER: &str = "system";
 
+/// The same calendars, read on another computer of the person, who chose to see them here too.
+pub const FAR: &str = folio_store::CAL_SYSTEM_FAR;
+
 /// How far back and ahead events are read at each sync, in days. Systems that expand repeating events
 /// themselves (EventKit, Windows) need a finite window; EventKit refuses spans over four years.
 pub const PAST_DAYS: i64 = 180;
 pub const AHEAD_DAYS: i64 = 400;
+
+/// Whether `provider` is the system calendar of another computer: shown, never read here.
+pub fn is_far(provider: &str) -> bool {
+    provider == FAR
+}
+
+/// The provider an event is known by everywhere, so that its meeting is the same on every computer.
+pub fn everywhere(provider: &str) -> &str {
+    if is_far(provider) { PROVIDER } else { provider }
+}
 
 /// Whether `provider` is the system calendar.
 pub fn is_system(provider: &str) -> bool {

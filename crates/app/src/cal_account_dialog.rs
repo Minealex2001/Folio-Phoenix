@@ -62,6 +62,7 @@ pub fn provider_name(p: &str) -> &'static str {
         "google" => "Google",
         "ics" => folio_i18n::tr_static!("cal-acct-name-ics"),
         crate::syscal::PROVIDER => crate::wording::system_calendar_name(),
+        crate::syscal::FAR => folio_i18n::tr_static!("cal-acct-far-name"),
         _ => folio_i18n::tr_static!("cal-acct-name-default"),
     }
 }
@@ -73,6 +74,7 @@ pub fn provider_where(p: &str) -> &'static str {
         "microsoft" => "Microsoft",
         "google" => "Google",
         crate::syscal::PROVIDER => folio_i18n::tr_static!("cal-acct-where-system"),
+        crate::syscal::FAR => folio_i18n::tr_static!("cal-acct-where-far"),
         _ => folio_i18n::tr_static!("cal-acct-where-server"),
     }
 }
@@ -85,7 +87,7 @@ pub fn provider_icon(p: &str) -> IconName {
         "microsoft" => IconName::BrandMicrosoft,
         "google" => IconName::BrandGoogle,
         "ics" => IconName::Link,
-        crate::syscal::PROVIDER => IconName::Monitor,
+        crate::syscal::PROVIDER | crate::syscal::FAR => IconName::Monitor,
         _ => IconName::Calendar,
     }
 }
@@ -97,7 +99,7 @@ pub fn provider_tint(t: &Tokens, p: &str) -> Hsla {
         "caldav" => t.success,
         "google" => t.danger,
         "ics" => t.warning,
-        crate::syscal::PROVIDER => t.violet,
+        crate::syscal::PROVIDER | crate::syscal::FAR => t.violet,
         _ => t.text_muted,
     }
 }
@@ -264,6 +266,8 @@ pub fn account_health(row: &AccountRow, syncing: bool, now: i64) -> (AcctHealth,
     }
     match last_ok {
         Some(ok) => (AcctHealth::Ok, tr!("cal-acct-up-to-date", age = age_text(now - ok)), None),
+        // Its computer has to be on to read it.
+        None if crate::syscal::is_far(row.provider()) => (AcctHealth::Never, tr!("cal-view-web-waits"), None),
         None => (AcctHealth::Never, tr!("cal-acct-never"), None),
     }
 }
@@ -812,6 +816,10 @@ impl CalAccountDialog {
         crate::syscal::is_system(&self.provider)
     }
 
+    fn is_far(&self) -> bool {
+        crate::syscal::is_far(&self.provider)
+    }
+
     /// «Dar acceso» / «Volver a comprobar»: ask the system for the permission (it may show its own
     /// prompt; this waits for the answer in the background) and list its calendars.
     fn sys_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1157,6 +1165,17 @@ impl CalAccountDialog {
         }
         let (account, sort) = (row.stored.account.clone(), row.stored.sort);
         self.store(move |st| st.cal_put_account(&account, sort), cx);
+        cx.notify();
+    }
+
+    /// «Ver también en mis otros equipos» of the system's calendar.
+    fn set_share(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(row) = self.account.as_mut() else { return };
+        if let Some(obj) = row.stored.account.config.as_object_mut() {
+            obj.insert("share".into(), serde_json::json!(on));
+        }
+        let id = row.stored.account.id.clone();
+        self.store(move |st| st.cal_account_share(&id, on), cx);
         cx.notify();
     }
 
@@ -1791,6 +1810,8 @@ impl CalAccountDialog {
                     .icon(IconName::LogIn)
                     .on_click(cx.listener(|this, _, window, cx| this.sign_in_again(window, cx)))
                     .into_any_element()
+            } else if self.is_far() {
+                div().into_any_element()
             } else {
                 sync.into_any_element()
             });
@@ -1899,6 +1920,12 @@ impl CalAccountDialog {
             // Read-only calendars only (the system's): new events cannot go to any of them.
             .when(any_writable, |d| d.child(setting(folio_i18n::tr_static!("cal-acct-new-events"), folio_i18n::tr_static!("cal-acct-new-events-desc"), select)).child(div().h(px(1.)).bg(t.border_subtle)))
             .child(setting(folio_i18n::tr_static!("cal-acct-sync-every"), every_desc, seg.into_any_element()))
+            .when(self.is_system(), |d| {
+                let on = row.stored.account.config.get("share").and_then(|v| v.as_bool()) == Some(true);
+                let me = cx.entity();
+                let sw = Switch::new("acct-share", on).on_change(move |v, _, cx| me.update(cx, |this, cx| this.set_share(v, cx)));
+                d.child(div().h(px(1.)).bg(t.border_subtle)).child(setting(folio_i18n::tr_static!("cal-acct-share"), folio_i18n::tr_static!("cal-acct-share-desc"), sw.into_any_element()))
+            })
             .when(self.provider == "microsoft", |d| {
                 let on = teams_on(&row.stored.account);
                 let me = cx.entity();
@@ -1911,8 +1938,9 @@ impl CalAccountDialog {
             });
 
         let place = cal_accounts::account_place(&row.stored.account);
+        let shared = row.stored.account.config.get("share").and_then(|v| v.as_bool()) == Some(true);
         let (ptitle, ptext) = if self.is_system() {
-            (tr!("cal-acct-no-password"), tr!("cal-acct-no-password-text"))
+            (tr!("cal-acct-no-password"), if shared { tr!("cal-acct-no-password-shared") } else { tr!("cal-acct-no-password-text") })
         } else {
             let (a, b) = acct_secrets::place_text(place);
             (a.to_string(), b.to_string())
@@ -1948,7 +1976,7 @@ impl CalAccountDialog {
                     .flex()
                     .flex_col()
                     .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-acct-disconnect")))
-                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(tr!("cal-acct-disconnect-desc", r#where = where_))),
+                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(if self.is_far() { tr!("cal-acct-far-disconnect") } else { tr!("cal-acct-disconnect-desc", r#where = where_) })),
             )
             .child(Button::new("acct-disconnect", folio_i18n::tr_static!("cal-acct-disconnect")).danger().sm().icon(IconName::Unlink).on_click(cx.listener(|this, _, _, cx| {
                 let hold = tokens(cx).motion_base;
@@ -1963,10 +1991,13 @@ impl CalAccountDialog {
             .child(section(SharedString::from("CALENDARIOS"), Some(Counter::new(row.sources.len()).into_any_element())))
             .child(list)
             .child(hint(t, tr!("cal-acct-local-only", r#where = where_)))
-            .child(section(tr!("cal-acct-sec-settings").into(), None))
-            .child(settings)
-            .child(section(if self.is_system() { tr!("cal-acct-sec-access").into() } else { tr!("cal-acct-sec-access-where").into() }, None))
-            .child(store)
+            // Of another computer: how it is read is said there.
+            .when(!self.is_far(), |d| {
+                d.child(section(tr!("cal-acct-sec-settings").into(), None))
+                    .child(settings)
+                    .child(section(if self.is_system() { tr!("cal-acct-sec-access").into() } else { tr!("cal-acct-sec-access-where").into() }, None))
+                    .child(store)
+            })
             .child(section(tr!("cal-acct-sec-danger").into(), None))
             .child(danger)
             .children(self.save_error.clone().map(|e| div().text_size(t.text_xs).text_color(t.danger_text).child(e)))

@@ -500,11 +500,12 @@ impl IntegrationsView {
         let now = Clock::now().now_ms;
         let id = row.id().to_string();
         let (health, text, detail) = account_health(row, self.syncing.contains(&id), now);
+        let far = crate::syscal::is_far(row.provider());
         let system = crate::syscal::is_system(row.provider());
         let no_access = health == AcctHealth::NoAccess;
         let warn = health == AcctHealth::Reauth || no_access;
         // The system calendar's card already names it: its row says what it shows.
-        let title = if system { calendars_text(row.sources.iter().filter(|s| s.visible).count()) } else { row.display().to_string() };
+        let title = if far { folio_i18n::tr!("cal-integ-far", name = row.display()) } else if system { calendars_text(row.sources.iter().filter(|s| s.visible).count()) } else { row.display().to_string() };
         let bad = health == AcctHealth::Error;
         let cid = id.clone();
         let mut r = div()
@@ -520,7 +521,7 @@ impl IntegrationsView {
                     .items_center()
                     .gap(t.space_2)
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(title))
-                    .children(system.then(|| {
+                    .children((system || far).then(|| {
                         div().flex().flex_none().items_center().gap(t.space_1).text_size(t.text_xs).text_color(t.text_muted).child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)).child(folio_i18n::tr_static!("cal-acct-readonly"))
                     }))
                     .child(
@@ -612,9 +613,21 @@ impl IntegrationsView {
             _ => (folio_i18n::tr_static!("cal-acct-name-ics"), folio_i18n::tr_static!("cal-integ-ics-desc")),
         };
         let pending = self.pending.as_ref().map(|p| p.stored.account.id.clone());
-        let accounts: Vec<&AccountRow> = self.rows.iter().filter(|r| r.provider() == provider && Some(r.id()) != pending.as_deref()).collect();
+        let accounts: Vec<&AccountRow> = self.rows.iter().filter(|r| crate::syscal::everywhere(r.provider()) == provider && Some(r.id()) != pending.as_deref()).collect();
         let bad = accounts.iter().any(|r| r.stored.status != AccountStatus::Ok || matches!(account_health(r, false, 0).0, AcctHealth::Error | AcctHealth::NoAccess));
         let system = crate::syscal::is_system(provider);
+        let connect = |cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .justify_end()
+                .child(
+                    Button::new(SharedString::from(format!("integ-conn-{provider}")), folio_i18n::tr_static!("cal-acct-connect"))
+                        .primary()
+                        .sm()
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_connect(provider, window, cx))),
+                )
+                .into_any_element()
+        };
         let (chip, mid, foot): (Option<gpui::Div>, Option<AnyElement>, AnyElement) = if soon {
             let note = if provider == "google" { folio_i18n::tr_static!("cal-integ-google-soon") } else { folio_i18n::tr_static!("cal-integ-ms-soon") };
             (
@@ -657,7 +670,9 @@ impl IntegrationsView {
             }
             let chip = if system { Self::chip(t, folio_i18n::tr_static!("cal-integ-connected"), Some(t.accent_text)) } else { Self::chip(t, folio_i18n::tr!("cal-integ-accounts", n = n), None) };
             // There is one system calendar: nothing to add once it is connected.
-            let foot = if system {
+            let foot = if system && !accounts.iter().any(|r| r.provider() == provider) {
+                connect(cx)
+            } else if system {
                 div().into_any_element()
             } else {
                 div()
@@ -675,16 +690,7 @@ impl IntegrationsView {
             (
                 Some(Self::chip(t, folio_i18n::tr_static!("cal-integ-not-connected"), None)),
                 None,
-                div()
-                    .flex()
-                    .justify_end()
-                    .child(
-                        Button::new(SharedString::from(format!("integ-conn-{provider}")), folio_i18n::tr_static!("cal-acct-connect"))
-                            .primary()
-                            .sm()
-                            .on_click(cx.listener(move |this, _, window, cx| this.open_connect(provider, window, cx))),
-                    )
-                    .into_any_element(),
+                connect(cx),
             )
         };
         let top = div()

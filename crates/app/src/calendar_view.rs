@@ -465,7 +465,7 @@ impl CalendarScreen {
             Origin::Event => (crate::cal_meet::PROVIDER_OWN.to_string(), d.calendars.iter().find(|c| c.id == it.group).map(|c| c.name.clone()).unwrap_or_default()),
             Origin::External => {
                 let s = d.sources.iter().find(|s| s.id == it.group)?;
-                (s.provider.clone(), s.name.clone())
+                (crate::syscal::everywhere(&s.provider).to_string(), s.name.clone())
             }
         };
         Some(crate::cal_meet::EventRef {
@@ -1162,7 +1162,7 @@ fn source_status(s: &Source, count: i64, now: i64, account: bool) -> (String, bo
         }
         (None, Some(ok)) if account => (tr!("cal-view-synced", age = age_text(now - ok)), false),
         (None, Some(ok)) => (tr!("cal-view-items-age", count = count, age = age_text(now - ok)), false),
-        (None, None) if cfg!(target_arch = "wasm32") => (tr!("cal-view-web-waits"), false),
+        (None, None) if cfg!(target_arch = "wasm32") || crate::syscal::is_far(&s.provider) => (tr!("cal-view-web-waits"), false),
         (None, None) => (tr!("cal-view-never-synced"), false),
     }
 }
@@ -1367,7 +1367,7 @@ impl CalendarScreen {
     /// «Sincronizar»: every account and subscription shown, now. Only when there is any; it turns
     /// while that sync runs.
     fn sync_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let any = self.data.as_ref().is_some_and(|d| d.sources.iter().any(|s| s.visible));
+        let any = self.data.as_ref().is_some_and(|d| d.sources.iter().any(|s| s.visible && !crate::syscal::is_far(&s.provider)));
         if !any || cfg!(target_arch = "wasm32") {
             return None;
         }

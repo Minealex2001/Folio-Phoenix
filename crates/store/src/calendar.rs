@@ -20,7 +20,8 @@ mod shared;
 pub(crate) use accounts::delete_account;
 pub use accounts::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 
-pub use shared::{EVENTS_MAX, SharedEvents};
+pub use shared::{CAL_SYSTEM_FAR, EVENTS_MAX, SharedEvents};
+pub(crate) use shared::{MAY_SHARE, SHARE};
 use crate::crdt::rec::KV_SEEDED as SEEDED_KEY;
 
 /// Write the row of an own event.

@@ -68,7 +68,7 @@
 //! **ManageNotebookSettings** (owner): calendar sources and accounts and their sync bookkeeping
 //! (the account secrets live in the owner's keyring, so only the owner's devices sync them):
 //! - calendar.rs: `cal_put_source`, `cal_delete_source`, `cal_set_source_status`, `cal_replace_items`
-//! - calendar/accounts.rs: `cal_put_account`, `cal_set_account_status`, `cal_delete_account`,
+//! - calendar/accounts.rs: `cal_put_account`, `cal_set_account_status`, `cal_delete_account`, `cal_account_share` (shared.rs),
 //!   `cal_put_account_source`, `cal_reset_sync_state`, `cal_apply_delta`, `cal_outbox_done`,
 //!   `cal_outbox_failed`, `cal_outbox_conflict`
 //! - secrets.rs: `secret_put`, `secret_delete`

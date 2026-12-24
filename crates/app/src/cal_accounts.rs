@@ -46,6 +46,7 @@ pub fn provider_word(p: &str) -> &'static str {
         "microsoft" => "microsoft",
         "google" => "google",
         "system" | "syscal" => "system",
+        crate::syscal::FAR => "system of another computer",
         _ if crate::syscal::is_system(p) => "system",
         _ => "other",
     }
@@ -187,7 +188,7 @@ pub fn is_oauth(provider: &str) -> bool {
 /// Whether an account keeps a secret at all. The system calendar has none: the system's permission
 /// is its only key.
 pub fn has_secret(provider: &str) -> bool {
-    !crate::syscal::is_system(provider)
+    !crate::syscal::is_system(provider) && !crate::syscal::is_far(provider)
 }
 
 /// «Sincronizar cada» for the calendars of a new account, in minutes: the system calendar is local

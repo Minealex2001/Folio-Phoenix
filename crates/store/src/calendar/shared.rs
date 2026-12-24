@@ -10,7 +10,8 @@
 //! - What a device read by itself is only replaced by something read an hour later: it has no way in any more, or it
 //!   was off. Then its next read is a whole one (`sync_state`).
 //! - With changes waiting to be sent, or in conflict, a calendar is neither shared nor replaced.
-//! - The calendars of the operating system stay on their computer.
+//! - The calendars of the operating system stay on their computer unless the person shares them
+//!   ([`Store::cal_account_share`]).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -31,6 +32,12 @@ const AGE_MS: i64 = 3_600_000;
 /// More than this is not shared.
 pub const EVENTS_MAX: usize = 24 << 20;
 const VERSION: u32 = 1;
+/// In the config of the system's account: its calendars are seen on the person's other devices.
+pub(crate) const SHARE: &str = "share";
+/// Whether the calendar `s` may leave this computer.
+pub(crate) const MAY_SHARE: &str = "(s.provider <> 'system' OR EXISTS (SELECT 1 FROM cal_accounts a WHERE a.id = s.account_id AND json_extract(a.config, '$.share') = 1))";
+/// The provider of the system's calendars of another computer: they are shown, never read.
+pub const CAL_SYSTEM_FAR: &str = "system-far";
 
 #[derive(Serialize, Deserialize)]
 struct File {
@@ -65,6 +72,20 @@ fn digest(b: &[u8]) -> String {
 }
 
 impl Store {
+    /// Show the calendars of this computer's system on the person's other devices, or stop: then they go from there.
+    pub fn cal_account_share(&mut self, account: &str, on: bool) -> Result<()> {
+        self.require(Action::ManageNotebookSettings)?;
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE cal_accounts SET config = json_set(config, '$.share', json(?2)) WHERE id = ?1", params![account, if on { "true" } else { "false" }])?;
+        // Its calendars go, or are taken back, with it.
+        tx.execute("INSERT INTO crdt_dirty_own SELECT 'c', 'source', id FROM cal_sources WHERE account_id = ?1 ON CONFLICT DO NOTHING", [account])?;
+        if !on {
+            tx.execute("DELETE FROM cal_shared WHERE source_id IN (SELECT id FROM cal_sources WHERE account_id = ?1)", [account])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn shared_items(&self, source: &str) -> Result<Vec<Item>> {
         let mut st = self.conn.prepare_cached("SELECT external_id, kind, editable, etag, data FROM cal_source_items WHERE source_id = ?1 ORDER BY external_id")?;
         let rows = st.query_map([source], |r| Ok(Item { id: r.get(0)?, task: r.get::<_, String>(1)? == "task", editable: r.get::<_, i64>(2)? != 0, etag: r.get(3)?, data: r.get(4)? }))?;
@@ -80,11 +101,11 @@ impl Store {
         #[allow(clippy::type_complexity)]
         let rows: Vec<(String, i64, Option<String>, Option<i64>, Option<String>, Option<i64>, Option<i64>)> = self
             .conn
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT s.id, s.last_ok_ms, c.digest, c.at, c.sent, c.took, c.seen FROM cal_sources s LEFT JOIN cal_shared c ON c.source_id = s.id
-                  WHERE s.provider <> 'system' AND s.last_ok_ms IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cal_outbox o WHERE o.source_id = s.id)
+                  WHERE {MAY_SHARE} AND s.last_ok_ms IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cal_outbox o WHERE o.source_id = s.id)
                   ORDER BY s.id",
-            )?
+            ))?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (source, ok, says, at, sent, took, seen) in rows {
@@ -124,8 +145,11 @@ impl Store {
         self.require(Action::DerivedIndex)?;
         // `seen`: not if the calendar was read again meanwhile.
         self.conn.execute(
-            "INSERT INTO cal_shared(source_id, digest, at, sent, seen) SELECT ?1, ?2, ?3, ?2, ?3 WHERE EXISTS (SELECT 1 FROM cal_sources WHERE id = ?1)
-             ON CONFLICT(source_id) DO UPDATE SET digest = ?2, at = ?3, sent = ?2, seen = ?3",
+            // (nor if it is gone, or no longer shared)
+            &format!(
+                "INSERT INTO cal_shared(source_id, digest, at, sent, seen) SELECT ?1, ?2, ?3, ?2, ?3 WHERE EXISTS (SELECT 1 FROM cal_sources s WHERE s.id = ?1 AND {MAY_SHARE})
+                 ON CONFLICT(source_id) DO UPDATE SET digest = ?2, at = ?3, sent = ?2, seen = ?3"
+            ),
             params![e.source, e.digest, e.at],
         )?;
         Ok(())

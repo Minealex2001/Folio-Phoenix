@@ -548,7 +548,7 @@ fn read(db: &Path, today: i64, offset_at: &dyn Fn(i64) -> i64) -> Result<Look> {
             continue;
         }
         if let Some(s) = sources.iter().find(|s| s.id == sid && s.visible) {
-            items.push((s.provider.clone(), s.id.clone(), s.name.clone(), it.external_id, it.data));
+            items.push((crate::syscal::everywhere(&s.provider).to_string(), s.id.clone(), s.name.clone(), it.external_id, it.data));
         }
     }
     let mut upcoming = Vec::new();

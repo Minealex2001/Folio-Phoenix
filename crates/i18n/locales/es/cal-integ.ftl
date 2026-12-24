@@ -21,6 +21,7 @@ cal-integ-subs = { $n ->
     }
 cal-integ-manage = Gestionar
 cal-integ-connected = Conectado
+cal-integ-far = { $name }, de otro equipo
 cal-integ-accounts = { $n ->
     [one] 1 cuenta
    *[other] { $n } cuentas

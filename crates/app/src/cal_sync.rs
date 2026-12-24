@@ -280,6 +280,9 @@ pub fn may_edit(it: &folio_core::calendar::ExternalItem) -> bool {
 
 /// Whether `which` takes `s` at `now`. Hidden calendars only sync when asked by name.
 fn pick(which: &Which, s: &Source, now: i64) -> bool {
+    if crate::syscal::is_far(&s.provider) {
+        return false;
+    }
     match which {
         // A subscription refreshed only by hand is left alone once it has been read.
         Which::Opening => s.visible && (s.interval_min > 0 || s.last_attempt_ms.is_none()),
