@@ -99,3 +99,4 @@ meet-glue-trim-failed = Couldn’t trim the audio: { $error }
 meet-glue-export-failed = Couldn’t save the audio: { $error }
 meet-glue-no-notebook = No notebook is open.
 meet-glue-kept-until = The audio was kept up to { $time }.
+meet-glue-again-failed = Could not transcribe again: { $error }

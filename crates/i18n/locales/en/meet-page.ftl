@@ -171,3 +171,4 @@ meet-page-keep = Keeping { $keep } of { $dur }
 meet-page-sum-send = Click “Write the summary” when it ends: it is sent to { $to }.
 meet-page-done = done
 meet-page-done-detail = { $detail } · done
+meet-page-again = Transcribe again

@@ -644,6 +644,7 @@ impl FolioApp {
                 self.meet_ask_delete(&id, *audio_only, cx);
             }
             MeetingEvent::TrimAudio { from_ms, to_ms } => self.meet_trim_audio(*from_ms, *to_ms, cx),
+            MeetingEvent::Again => self.meet_again(cx),
             MeetingEvent::ExportAudio { name } => self.meet_export_audio(name.clone(), cx),
             MeetingEvent::Ask(q) => self.quill_ask_meeting(q.clone(), cx),
             MeetingEvent::Summarize => self.quill_summarize_shown(cx),
@@ -715,6 +716,58 @@ impl FolioApp {
                 Err(e) => {
                     crate::diag::warn("meetings: could not trim the audio", &[("page", crate::diag::text(&page_id)), ("error", crate::diag::err(&e))]);
                     this.toast(folio_i18n::tr!("meet-glue-trim-failed", error = format!("{e:#}")), folio_ui::overlays::ToastTone::Danger, None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Transcribe the shown meeting again from its kept audio (one recorded on a phone, say): it goes to the engine
+    /// as a recording left to finish, and is followed like one. The page's history keeps what it replaces.
+    fn meet_again(&mut self, cx: &mut Context<Self>) {
+        let page_id = self.meet.page.read(cx).page_id().to_string();
+        let (Some(db), Some(writer), Some(root)) = (self.db.clone(), self.writer.clone(), self.meet.engine.sessions()) else { return };
+        if self.meet.busy() {
+            return self.toast(folio_i18n::tr!("meet-engine-another-running"), folio_ui::overlays::ToastTone::Neutral, None, cx);
+        }
+        let title = self.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default();
+        let language = Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto");
+        let id = format!("{}{}", folio_meeting::journal::STAGED, crate::ids::uuid_v4());
+        let (dir, p2, t2) = (root.join(&id), page_id.clone(), title.clone());
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async move {
+                    let b = open_reader(&db)?.load_blocks(&p2)?.into_iter().find(|b| b.kind == "meeting_note").ok_or_else(|| anyhow::anyhow!(folio_i18n::tr!("meet-glue-err-meeting-gone")))?;
+                    let m = Meeting::from_block(&b);
+                    let started = m.as_ref().and_then(|m| m.started_at_ms);
+                    let url = m.and_then(|m| m.audio).ok_or_else(|| anyhow::anyhow!(folio_i18n::tr!("meet-glue-err-no-audio")))?;
+                    let src = crate::image::classify(&url);
+                    let reader = crate::attach::on_writer(&writer, move |s| s.open_attachment_seekable(&crate::attach::resolve_hash(s, &src)?))?;
+                    let meta = serde_json::json!({ "pageId": p2, "blockId": b.id, "title": t2, "startedMs": started });
+                    let kept_ms = folio_meeting::journal::stage(&dir, reader, language, meta).inspect_err(|_| {
+                        let _ = folio_store::fs::remove_dir_all(&dir);
+                    })?;
+                    anyhow::Ok(Recoverable { session_id: id, title: t2, kept_ms, page_id: Some(p2), block_id: Some(b.id), started_ms: started })
+                })
+                .await;
+            this.update(cx, |this, cx| match r {
+                Ok(r) => {
+                    let id = r.session_id.clone();
+                    crate::diag::info("meetings: transcribing again", &[("page", crate::diag::text(&page_id)), ("ms", r.kept_ms.into())]);
+                    this.meet.recoverable.push(r);
+                    this.meet_recover(&id, cx);
+                    // it did not start (no model yet): the meeting has its audio, so nothing is left behind
+                    if this.meet.recoverable.iter().any(|x| x.session_id == id) {
+                        this.meet.recoverable.retain(|x| x.session_id != id);
+                        this.meet.engine.discard(&id);
+                        let why = this.meet.problems.pop().map(|e| crate::meetings_ui::problem_text(&e).body.to_string()).unwrap_or_else(|| folio_i18n::tr!("meet-engine-another-running"));
+                        this.toast(why, folio_ui::overlays::ToastTone::Danger, None, cx);
+                    }
+                }
+                Err(e) => {
+                    crate::diag::warn("meetings: could not transcribe again", &[("page", crate::diag::text(&page_id)), ("error", crate::diag::err(&e))]);
+                    this.toast(folio_i18n::tr!("meet-glue-again-failed", error = format!("{e:#}")), folio_ui::overlays::ToastTone::Danger, None, cx);
                 }
             })
             .ok();
@@ -1598,7 +1651,11 @@ impl FolioApp {
                 crate::diag::error("meetings: meeting block is gone at save time", &[("page", crate::diag::text(&page_id)), ("block", crate::diag::text(&block_id)), ("lines", segs.len().into())]);
                 return;
             };
-            meeting::store_recording(&mut b, &segs, started, dur, &model);
+            // Transcribed again: nothing heard does not empty what there was, nor is its summary written over.
+            let summed = Meeting::from_block(&b).is_some_and(|m| !m.summary.is_empty());
+            if !segs.is_empty() || b.text.trim().is_empty() {
+                meeting::store_recording(&mut b, &segs, started, dur, &model);
+            }
             // «Voces conocidas»: the recognised speakers' names go on their lines
             let voices_arrived = match &l.voices {
                 crate::meeting_live::VoicesStep::Done(a) => {
@@ -1655,7 +1712,9 @@ impl FolioApp {
                 this.meet.hub.update(cx, |h, cx| h.set_live(None, cx));
                 this.meet_load(cx);
                 // Quill writes the summary now, if its provider is on this computer (never to the cloud unasked)
-                this.quill_after_recording(&page_id, &b, cx);
+                if !summed {
+                    this.quill_after_recording(&page_id, &b, cx);
+                }
             })
             .ok();
         })

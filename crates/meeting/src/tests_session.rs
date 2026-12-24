@@ -466,3 +466,20 @@ fn speakers_are_named_and_a_line_with_two_voices_is_cut() {
     assert!(lines.iter().all(|l| l.speaker.is_none()));
     h.close();
 }
+/// «Transcribir otra vez»: a meeting's kept audio alone gives lines with their speakers, and the same audio.
+#[test]
+fn kept_audio_is_transcribed_again() {
+    let root = tempfile::tempdir().unwrap();
+    let model = fake_model(root.path());
+    let kept = file(root.path(), "kept.wav", 12_000, &[(1_000, 2_000), (7_000, 2_000)]);
+    let dir = root.path().join("again-1");
+    assert_eq!(journal::stage(&dir, std::fs::File::open(&kept).unwrap(), None, serde_json::Value::Null).unwrap(), 12_000);
+    let mut h = Harness::new();
+    let speakers = Some(crate::proto::SpeakerModels { segmentation: model.clone(), embedding: model.clone(), community1: None });
+    h.send(&Command::Recover(RecoverArgs { dir, model, model_name: "echo".into(), gpu: false, language: None, speakers }));
+    let Event::Finished { lines, audio, duration_ms, .. } = h.until(30, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. })) else { panic!("failed: {:?}", h.seen) };
+    assert_eq!((lines.len(), duration_ms), (2, 12_000));
+    assert!(lines.iter().all(|l| l.lane == Lane::System && l.speaker.is_some()), "{lines:?}");
+    assert_eq!(std::fs::read(audio.unwrap()).unwrap(), std::fs::read(kept).unwrap(), "the same file: the notebook keeps one");
+    h.close();
+}

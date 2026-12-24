@@ -186,6 +186,10 @@ pub trait MeetingEngine {
     fn recoverable(&mut self) -> Vec<Recoverable>;
     /// Resume processing a recovered recording.
     fn recover(&mut self, session_id: &str) -> Result<(), EngineError>;
+    /// Where the sessions are, when a meeting's kept audio can be put there to be transcribed again.
+    fn sessions(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     /// Forget a recovered recording the user does not want.
     fn discard(&mut self, session_id: &str);
     /// The model and devices chosen in Settings (before `status` and `start`).

@@ -78,6 +78,8 @@ pub enum MeetingEvent {
     Delete { audio_only: bool },
     /// Keep only `from_ms..to_ms` of the recording (the transcript and bookmarks follow).
     TrimAudio { from_ms: i64, to_ms: i64 },
+    /// Transcribe the kept audio again, telling the voices apart.
+    Again,
     /// Save a copy of the recording as a WAV file (named after `name`).
     ExportAudio { name: String },
     /// «Preguntar» (Quill, about this meeting).
@@ -1890,6 +1892,14 @@ impl MeetingPage {
                     p = p.child(self.menu_item(t, "more-trim".into(), folio_i18n::tr_static!("meet-page-trim-menu"), Some(IconName::Scissors), |this, cx| {
                         this.pop = Pop::None;
                         this.start_trim(cx);
+                    }, cx));
+                }
+                // With several names the lines say who spoke, and the kept audio is one track: they would be lost.
+                if has_audio && self.live.is_none() && !cfg!(target_family = "wasm") && self.meeting.as_ref().is_some_and(|m| m.speakers().len() < 2) {
+                    p = p.child(self.menu_item(t, "more-again".into(), folio_i18n::tr_static!("meet-page-again"), Some(IconName::RefreshCw), |this, cx| {
+                        this.pop = Pop::None;
+                        cx.emit(MeetingEvent::Again);
+                        cx.notify();
                     }, cx));
                 }
                 if has_audio {

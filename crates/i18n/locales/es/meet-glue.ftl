@@ -99,3 +99,4 @@ meet-glue-trim-failed = No se pudo recortar el audio: { $error }
 meet-glue-export-failed = No se pudo guardar el audio: { $error }
 meet-glue-no-notebook = No hay ninguna libreta abierta.
 meet-glue-kept-until = Se ha conservado el audio hasta las { $time }.
+meet-glue-again-failed = No se pudo transcribir otra vez: { $error }

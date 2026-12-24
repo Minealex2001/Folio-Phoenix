@@ -299,6 +299,7 @@ impl WorkerEngine {
     pub fn new(exe: PathBuf, data_dir: &Path) -> Self {
         meeting_models::init(data_dir);
         let sessions = data_dir.join("meetings").join("sessions");
+        journal::sweep(&sessions);
         Self {
             exe,
             sessions,
@@ -655,6 +656,10 @@ impl MeetingEngine for WorkerEngine {
 
     fn recoverable(&mut self) -> Vec<Recoverable> {
         self.list_recoverable()
+    }
+
+    fn sessions(&self) -> Option<PathBuf> {
+        Some(self.sessions.clone())
     }
 
     fn recover(&mut self, session_id: &str) -> Result<(), EngineError> {
