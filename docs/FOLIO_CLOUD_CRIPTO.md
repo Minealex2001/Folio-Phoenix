@@ -205,7 +205,8 @@ El kv `local.sync.own_password` de la libreta (`0` o `1`) dice, también sin con
 ## Passkeys (C3b)
 
 - **RP ID y origen:** `--public-url` (origen exacto) y `--rp-id` (su host o un dominio padre; por defecto, el host). Con `--dev`,
-  `http://localhost:<puerto>`. Sin dirección pública no hay passkeys (501). **El RP ID no se puede cambiar después**: las
+  `http://localhost:<puerto>`. Sin dirección pública no hay passkeys (501). La app de Android es otro
+  origen, `android:apk-key-hash:<SHA-256 de su firma>`, que solo se acepta si la huella está en `android-cert.txt` (`src/android.rs`). **El RP ID no se puede cambiar después**: las
   passkeys quedan atadas a él. Para producción se propone `folio.com.es`, que sirve a la vez para `api.folio.com.es` y para la
   web; lo confirma el dueño antes de C3d.
 - **Entrar** (`POST /auth/passkey/login/start|finish`): credencial descubrible, sin correo. Las opciones son iguales para todos
