@@ -12,26 +12,32 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use super::{Call, Frame, MAX_HTTP_BODY, PROBE, Unreachable};
 use crate::account::AccountError;
 
-/// `GET /status`: is there a server, and is it the one of the address?
+/// `GET /status`: is there a server, and is it the one of the address? More than 64 KiB is not a status (and what it is
+/// does not matter).
 pub(crate) async fn probe(base: &str) -> Result<(u16, Vec<u8>)> {
+    let (status, body) = public(base, "/status", 64 * 1024, PROBE).await?;
+    Ok((status, body.unwrap_or_default()))
+}
+
+/// Something the server at `base` gives to anyone. No body: it is bigger than `limit`, or it was cut off.
+pub async fn public(base: &str, path: &str, limit: u64, wait: Duration) -> Result<(u16, Option<Vec<u8>>)> {
     let (base, print) = crate::pinned::split(base);
-    let base = base.to_string();
-    tokio::task::spawn_blocking(move || -> Result<(u16, Vec<u8>)> {
+    let (base, path) = (base.trim_end_matches('/').to_string(), path.to_string());
+    tokio::task::spawn_blocking(move || -> Result<(u16, Option<Vec<u8>>)> {
         let config = ureq::Agent::config_builder()
             .tls_config(system_tls())
             .http_status_as_error(false)
             .proxy(None)
             .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")))
-            .timeout_global(Some(PROBE))
+            .timeout_global(Some(wait))
             .build();
         let agent = crate::pinned::agent(config, print.as_deref(), provider());
-        let r = agent.get(&format!("{base}/status")).call().map_err(|e| match crate::pinned::unproven(&e) {
+        let r = agent.get(&format!("{base}{path}")).call().map_err(|e| match crate::pinned::unproven(&e) {
             true => anyhow::Error::from(AccountError::Unproven),
-            false => Unreachable(format!("GET /status: {e}")).into(),
+            false => Unreachable(format!("GET {path}: {e}")).into(),
         })?;
         let status = r.status().as_u16();
-        // More than this is not a status (and what it is does not matter).
-        Ok((status, r.into_body().into_with_config().limit(64 * 1024).read_to_vec().unwrap_or_default()))
+        Ok((status, r.into_body().into_with_config().limit(limit).read_to_vec().ok()))
     })
     .await
     .context("HTTP task")?
@@ -111,12 +117,25 @@ pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     P.get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider())).clone()
 }
 
+#[cfg(target_os = "android")]
+fn system_tls() -> ureq::tls::TlsConfig {
+    // Never used: `pinned::agent` brings its own.
+    ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(provider()).build()
+}
+
 /// TLS for HTTP, with the certificates this system trusts. Every agent needs it: without a provider, ureq panics at `https`.
+#[cfg(not(target_os = "android"))]
 fn system_tls() -> ureq::tls::TlsConfig {
     ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).unversioned_rustls_crypto_provider(provider()).build()
 }
 
+#[cfg(target_os = "android")]
+fn tls() -> Result<Arc<rustls::ClientConfig>> {
+    crate::vouch::tls(provider())
+}
+
 /// TLS for the WebSocket (made once: on Linux it reads every certificate of the system).
+#[cfg(not(target_os = "android"))]
 fn tls() -> Result<Arc<rustls::ClientConfig>> {
     use rustls_platform_verifier::BuilderVerifierExt as _;
     static C: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();

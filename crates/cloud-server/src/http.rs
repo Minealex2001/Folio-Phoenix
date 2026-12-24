@@ -92,6 +92,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/auth/email/start", post(acct::email_start))
         .route("/auth/email/verify", post(acct::email_verify))
         .route("/auth/logout", post(acct::logout))
+        .route("/auth/brief", post(acct::brief))
         .route("/opaque/register/start", post(acct::register_start))
         .route("/opaque/register/finish", post(acct::register_finish))
         .route("/opaque/login/start", post(acct::login_start))
@@ -208,6 +209,7 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/auth/email/start", Public),
         ("POST", "/auth/email/verify", Public),
         ("POST", "/auth/logout", Any),
+        ("POST", "/auth/brief", Proven),
         ("POST", "/opaque/register/start", Unproven),
         ("POST", "/opaque/register/finish", Unproven),
         ("POST", "/opaque/login/start", Returning),

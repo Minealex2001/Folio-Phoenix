@@ -14,6 +14,9 @@ cloud-acct-signin-sub = Con tu passkey o con tu correo.
 cloud-acct-email = Correo
 cloud-acct-email-hint = tu@correo.com
 cloud-acct-use-passkey = Usar passkey
+cloud-acct-away = Este ordenador no es mío
+cloud-acct-away-detail = Al cerrar la pestaña se cierra la sesión y no queda nada aquí.
+cloud-acct-away-failed = No se ha podido vaciar este navegador. Borra los datos del sitio al terminar.
 
 ## Código del correo
 cloud-acct-code-title = Revisa tu correo

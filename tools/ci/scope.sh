@@ -4,8 +4,8 @@
 #   - Actions > CI > Run workflow: "paquetes" and "sistemas".
 #   - Or in the message of the commit pushed (not on master, which always gets the whole run):
 #       [ci: core store]           only those packages ("folio-" may be left out; "app" is folio-app)
-#       [ci-sistemas: linux]       only those systems (windows, macos, linux)
-# Writes to $GITHUB_OUTPUT: all, cargo_args, pure_args, app, windows, macos, linux.
+#       [ci-sistemas: linux]       only those systems (windows, macos, linux, android)
+# Writes to $GITHUB_OUTPUT: all, cargo_args, pure_args, app, windows, macos, linux, android.
 # Inputs (environment): PAQUETES, SISTEMAS, MSG (head commit message), REF (github.ref).
 set -euo pipefail
 
@@ -34,7 +34,7 @@ known=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sy
 # Folio Cloud (folio-cloud-proto, folio-cloud and folio-sync: the server binary on 127.0.0.1) too.
 # Names that are not a package of the workspace are dropped, so this list may run ahead of the code.
 pure=""
-for p in folio-core folio-store folio-update folio-sign folio-secrets folio-llm folio-llm-worker folio-quill folio-setup folio-cloud-proto folio-cloud folio-sync; do
+for p in folio-core folio-store folio-update folio-sign folio-secrets folio-llm folio-llm-worker folio-quill folio-setup folio-cloud-proto folio-cloud folio-sync folio-mobile; do
   if printf ' %s ' "$known" | grep -q " $p "; then pure="$pure $p"; fi
 done
 
@@ -52,21 +52,24 @@ else
     fi
     cargo_args="$cargo_args -p $p"
     chosen="$chosen $p"
+    # Its tests start the server.
+    if [ "$p" = folio-mobile ]; then cargo_args="$cargo_args -p folio-cloud"; pure_args="$pure_args -p folio-cloud"; fi
     if [ "$p" = folio-app ]; then app=true
     elif printf ' %s ' "$pure" | grep -q " $p "; then pure_args="$pure_args -p $p"; fi
   done
 fi
 
-win=false; mac=false; lin=false
+win=false; mac=false; lin=false; droid=false
 if [ -z "$systems" ]; then
-  win=true; mac=true; lin=true
+  win=true; mac=true; lin=true; droid=true
 else
   for s in $systems; do
     case "$s" in
       windows|win) win=true ;;
       macos|mac) mac=true ;;
       linux) lin=true ;;
-      *) echo "::error::«$s» no es un sistema: windows, macos o linux"; exit 1 ;;
+      android) droid=true ;;
+      *) echo "::error::«$s» no es un sistema: windows, macos, linux o android"; exit 1 ;;
     esac
   done
 fi
@@ -79,6 +82,7 @@ fi
   echo "windows=$win"
   echo "macos=$mac"
   echo "linux=$lin"
+  echo "android=$droid"
 } >> "$out"
 
 {
@@ -87,7 +91,7 @@ fi
   else
     echo "### Ejecución parcial (según $from)"
     echo "- Paquetes: $(norm "$chosen")"
-    echo "- Sistemas: $( [ $win = true ] && printf 'Windows ')$( [ $mac = true ] && printf 'macOS ')$( [ $lin = true ] && printf 'Linux')"
+    echo "- Sistemas: $( [ $win = true ] && printf 'Windows ')$( [ $mac = true ] && printf 'macOS ')$( [ $lin = true ] && printf 'Linux ')$( [ $droid = true ] && printf 'Android')"
     if [ "$all" = false ]; then
       ran="$(norm "${pure_args//-p /} $( [ $app = true ] && printf 'folio-app (piezas del sistema)')")"
       echo "- En macOS y Linux solo se ejecutan las pruebas de: ${ran:-ninguno (solo se compila)}"

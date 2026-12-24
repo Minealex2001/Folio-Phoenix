@@ -890,6 +890,10 @@ impl AccountDialog {
         match self.step {
             Step::Email => {
                 dlg = dlg.child(parts::label(tr!("cloud-acct-email"), cx)).child(self.email.clone()).children(error);
+                if self.cloud.read(cx).may_be_away() {
+                    let cloud = self.cloud.clone();
+                    dlg = dlg.child(CheckRow::new("acct-away", self.cloud.read(cx).wants_away(), tr!("cloud-acct-away")).detail(tr!("cloud-acct-away-detail")).on_change(move |v, _, cx| cloud.update(cx, |c, cx| c.set_away(v, cx))));
+                }
                 if creating {
                     dlg = dlg.action(parts::step_note(1, steps, cx));
                 } else if self.passkeys(cx) {

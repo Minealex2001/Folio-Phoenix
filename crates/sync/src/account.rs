@@ -770,6 +770,15 @@ impl Account {
         Arc::new(self).sign_out_shared().await
     }
 
+    /// This is somebody else's computer: the session is to end by itself soon after nobody uses it. A server that knows
+    /// nothing of this leaves it as any other.
+    pub async fn brief(&self) -> Result<()> {
+        match self.t.cbor::<(), ()>("POST", "/auth/brief", None, true).await {
+            Err(e) if http_status(&e) != Some(404) => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     /// [`Account::sign_out`] for an account others still hold (they can do nothing more with it).
     pub async fn sign_out_shared(self: Arc<Self>) -> Result<()> {
         let _ = self.t.cbor::<(), ()>("POST", "/auth/logout", None, true).await;

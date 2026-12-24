@@ -1,0 +1,322 @@
+//! A page as the phone shows and edits it.
+
+use anyhow::{Context as _, Result, ensure};
+use folio_core::{Block, Highlight};
+use folio_store::merge::{map_offset, merge_block_text, text_edits};
+use folio_store::{BlockPatch, Store};
+use serde_json::{Map, Value};
+
+/// What can be written on the phone; the rest is only shown.
+const TEXTS: &[&str] = &["paragraph", "h1", "h2", "h3", "bullet", "numbered", "todo", "quote", "callout", "toggle", "code"];
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct BlockRow {
+    pub id: String,
+    pub kind: String,
+    /// The text to write in: Folio's inline Markdown, or the title of a task.
+    pub text: String,
+    pub depth: u32,
+    pub done: bool,
+    /// Whether [`BlockRow::text`] is written here.
+    pub writable: bool,
+    /// The number of a numbered item.
+    pub number: u32,
+    pub icon: Option<String>,
+    pub task: Option<TaskLook>,
+    /// The attachment of a picture.
+    pub picture: Option<String>,
+    /// Of what is only shown: its kind and what can be read in it.
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TaskLook {
+    pub due: Option<String>,
+    pub priority: Option<String>,
+}
+
+/// A run of text with one look.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Piece {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub code: bool,
+    pub strike: bool,
+    pub underline: bool,
+    /// `yellow`, `green`…
+    pub highlight: Option<String>,
+    pub link: Option<String>,
+}
+
+pub fn pieces(text: &str) -> Vec<Piece> {
+    folio_core::parse_inline(text)
+        .into_iter()
+        .map(|s| Piece {
+            text: s.text,
+            bold: s.marks.bold,
+            italic: s.marks.italic,
+            code: s.marks.code || s.marks.math,
+            strike: s.marks.strike,
+            underline: s.marks.underline,
+            highlight: s.marks.highlight.map(|h: Highlight| h.id().to_string()),
+            link: s.link,
+        })
+        .collect()
+}
+
+pub fn plain(text: &str) -> String {
+    folio_core::parse_inline(text).into_iter().map(|s| s.text).collect()
+}
+
+fn json(text: &str) -> Option<Map<String, Value>> {
+    serde_json::from_str(text).ok()
+}
+
+fn str_of(m: &Map<String, Value>, k: &str) -> Option<String> {
+    m.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// The words of a block that is only shown.
+fn label(b: &Block) -> String {
+    let id = format!("mobile-kind-{}", b.kind.to_lowercase());
+    let kind = if folio_i18n::has(&id) { folio_i18n::tr(&id) } else { folio_i18n::tr!("editor-blocks-kind-other") };
+    let words = match b.kind.as_str() {
+        "database" | "canvas" => folio_store::readable::readable_text(&b.kind, &b.text).and_then(|t| t.lines().next().map(str::to_string)),
+        "bookmark" | "embed" => ["title", "url"].iter().find_map(|k| str_of(&b.extra, k)),
+        "file" | "audio" | "video" => ["name", "fileName", "title"].iter().find_map(|k| str_of(&b.extra, k)),
+        "equation" => Some(b.text.clone()),
+        _ => json(&b.text).and_then(|m| str_of(&m, "title")),
+    };
+    match words.filter(|w| !w.trim().is_empty()) {
+        Some(w) => format!("{kind} · {}", w.trim()),
+        None => kind,
+    }
+}
+
+pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
+    // The number of the next numbered item at each depth.
+    let mut next: Vec<u32> = Vec::new();
+    blocks
+        .iter()
+        .map(|b| {
+            next.truncate(b.depth as usize + 1);
+            next.resize(b.depth as usize + 1, 0);
+            let n = &mut next[b.depth as usize];
+            *n = if b.kind == "numbered" { *n + 1 } else { 0 };
+            let number = *n;
+            let task = (b.kind == "task").then(|| json(&b.text)).flatten();
+            let text = match &task {
+                Some(m) => str_of(m, "title").unwrap_or_default(),
+                None if TEXTS.contains(&b.kind.as_str()) => b.text.clone(),
+                None => String::new(),
+            };
+            let done = b.checked == Some(true) || task.as_ref().is_some_and(|m| m.get("status").and_then(Value::as_str) == Some("done"));
+            let known = task.is_some() || TEXTS.contains(&b.kind.as_str());
+            BlockRow {
+                id: b.id.clone(),
+                kind: b.kind.clone(),
+                text,
+                depth: b.depth,
+                done,
+                writable: writes && known,
+                number,
+                icon: (b.kind == "callout").then(|| str_of(&b.extra, "icon")).flatten(),
+                task: task.as_ref().map(|m| TaskLook { due: str_of(m, "dueDate"), priority: str_of(m, "priority") }),
+                picture: (b.kind == "image").then(|| str_of(&b.extra, "src").or_else(|| Some(b.text.clone())).and_then(|s| folio_store::attachments::attachment_hash_from_path(&s))).flatten(),
+                label: if known || b.kind == "divider" { String::new() } else { label(b) },
+            }
+        })
+        .collect()
+}
+
+fn find(s: &Store, page: &str, block: &str) -> Result<Block> {
+    s.load_blocks(page)?.into_iter().find(|b| b.id == block).context("the block is gone")
+}
+
+/// A task's JSON with `f` done to it, saved so that what others changed in it stays.
+fn edit_task(s: &mut Store, page: &str, b: &Block, f: impl FnOnce(&mut Map<String, Value>)) -> Result<()> {
+    let mut m = json(&b.text).context("the task cannot be read")?;
+    f(&mut m);
+    s.edit_block_text(page, &b.id, &b.text, &serde_json::to_string(&m)?)?;
+    Ok(())
+}
+
+/// Save a text edited from `base`. Nothing happens if the block went away meanwhile.
+pub fn write(s: &mut Store, page: &str, block: &str, base: &str, text: &str) -> Result<()> {
+    let Ok(b) = find(s, page, block) else { return Ok(()) };
+    if b.kind == "task" {
+        return edit_task(s, page, &b, |m| {
+            let now = m.get("title").and_then(Value::as_str).unwrap_or_default().to_string();
+            m.insert("title".into(), merge_block_text("paragraph", base, &now, text).into());
+        });
+    }
+    s.edit_block_text(page, block, base, text)?;
+    Ok(())
+}
+
+/// What is shown of a text once somebody else changed it, and where the cursor is then (UTF-16, as Kotlin counts).
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Merged {
+    pub text: String,
+    pub cursor: u32,
+}
+
+/// `shown` was written from `base`, and the block now says `now`.
+pub fn merged(base: &str, shown: &str, now: &str, cursor: u32) -> Merged {
+    let text = merge_block_text("paragraph", base, now, shown);
+    let mut left = cursor as usize;
+    let at = shown.char_indices().find_map(|(i, c)| if left == 0 { Some(i) } else { left = left.saturating_sub(c.len_utf16()); None }).unwrap_or(shown.len());
+    let at = map_offset(&text_edits(shown, &text), at, false).min(text.len());
+    let cursor = text.get(..at).unwrap_or(&text).encode_utf16().count() as u32;
+    Merged { text, cursor }
+}
+
+pub fn set_done(s: &mut Store, page: &str, block: &str, done: bool) -> Result<()> {
+    let b = find(s, page, block)?;
+    if b.kind == "task" {
+        return edit_task(s, page, &b, |m| {
+            m.insert("status".into(), if done { "done" } else { "todo" }.into());
+            // The columns of a board follow, when they are the usual ones.
+            if m.get("columnId").and_then(Value::as_str).is_some_and(|c| matches!(c, "col_todo" | "col_doing" | "col_done")) {
+                m.insert("columnId".into(), if done { "col_done" } else { "col_todo" }.into());
+            }
+        });
+    }
+    s.update_block_fields(page, block, &BlockPatch { checked: Some(Some(done)), ..Default::default() })?;
+    Ok(())
+}
+
+pub fn set_kind(s: &mut Store, page: &str, block: &str, kind: &str) -> Result<()> {
+    ensure!(TEXTS.contains(&kind), "not a kind of text");
+    let b = find(s, page, block)?;
+    ensure!(TEXTS.contains(&b.kind.as_str()), "not a block of text");
+    s.update_block_fields(page, block, &BlockPatch { kind: Some(kind.into()), checked: Some((kind == "todo").then_some(b.checked == Some(true))), ..Default::default() })?;
+    Ok(())
+}
+
+fn new_block(id: &str, kind: &str, text: &str, depth: u32) -> Block {
+    Block { id: id.into(), kind: kind.into(), text: text.into(), depth, checked: (kind == "todo").then_some(false), extra: Map::new() }
+}
+
+/// What a new block after one of `kind` is.
+fn after(kind: &str) -> &str {
+    if matches!(kind, "bullet" | "numbered" | "todo") { kind } else { "paragraph" }
+}
+
+/// Enter: `base` becomes `before`, and `rest` a block after it, called `id`.
+pub fn split(s: &mut Store, page: &str, block: &str, base: &str, before: &str, rest: &str, id: &str) -> Result<()> {
+    let b = find(s, page, block)?;
+    write(s, page, block, base, before)?;
+    let n = new_block(id, after(&b.kind), rest, b.depth);
+    s.insert_block_between(page, Some(block), None, &n)?;
+    Ok(())
+}
+
+/// Backspace at the start: a list item becomes a paragraph, one further in comes out, and a paragraph joins the text
+/// before it. Where the cursor goes: the block, and how far in it (UTF-16).
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Spot {
+    pub block: String,
+    pub cursor: u32,
+}
+
+pub fn back(s: &mut Store, page: &str, block: &str, text: &str) -> Result<Spot> {
+    let blocks = s.load_blocks(page)?;
+    let i = blocks.iter().position(|b| b.id == block).context("the block is gone")?;
+    let b = &blocks[i];
+    let here = Spot { block: block.into(), cursor: 0 };
+    if b.kind != "paragraph" && TEXTS.contains(&b.kind.as_str()) {
+        set_kind(s, page, block, "paragraph")?;
+        return Ok(here);
+    }
+    if b.depth > 0 {
+        s.update_block_fields(page, block, &BlockPatch { depth: Some(b.depth - 1), ..Default::default() })?;
+        return Ok(here);
+    }
+    let Some(p) = i.checked_sub(1).map(|i| &blocks[i]) else { return Ok(here) };
+    if TEXTS.contains(&p.kind.as_str()) {
+        let cursor = p.text.encode_utf16().count() as u32;
+        s.edit_block_text(page, &p.id, &p.text, &format!("{}{text}", p.text))?;
+        s.delete_block(page, block)?;
+        return Ok(Spot { block: p.id.clone(), cursor });
+    }
+    // Something that is not text: an empty paragraph after it goes, one with text stays.
+    if text.is_empty() {
+        s.delete_block(page, block)?;
+        return Ok(Spot { block: p.id.clone(), cursor: 0 });
+    }
+    Ok(here)
+}
+
+/// One more level in (`by` 1) or out (-1); never deeper than one below the block before.
+pub fn indent(s: &mut Store, page: &str, block: &str, by: i32) -> Result<()> {
+    let blocks = s.load_blocks(page)?;
+    let i = blocks.iter().position(|b| b.id == block).context("the block is gone")?;
+    let most = i.checked_sub(1).map_or(0, |i| blocks[i].depth + 1);
+    let depth = blocks[i].depth.saturating_add_signed(by).min(most);
+    if depth != blocks[i].depth {
+        s.update_block_fields(page, block, &BlockPatch { depth: Some(depth), ..Default::default() })?;
+    }
+    Ok(())
+}
+
+/// One place up (`by` -1) or down (1).
+pub fn shift(s: &mut Store, page: &str, block: &str, by: i32) -> Result<()> {
+    let blocks = s.load_blocks(page)?;
+    let i = blocks.iter().position(|b| b.id == block).context("the block is gone")?;
+    let id = |i: Option<usize>| i.and_then(|i| blocks.get(i)).map(|b| b.id.as_str());
+    if by < 0 && i > 0 {
+        s.move_block(page, block, id(i.checked_sub(2)), id(Some(i - 1)))?;
+    } else if by > 0 && i + 1 < blocks.len() {
+        s.move_block(page, block, id(Some(i + 1)), id(Some(i + 2)))?;
+    }
+    Ok(())
+}
+
+/// A block called `id` after `after` (`None`: at the end). `task`: a real task, with its title.
+pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &str, due: Option<&str>, id: &str) -> Result<()> {
+    let mut b = new_block(id, kind, text, 0);
+    match kind {
+        "task" => {
+            let mut m = Map::new();
+            m.insert("v".into(), 4.into());
+            m.insert("title".into(), text.into());
+            m.insert("status".into(), "todo".into());
+            if let Some(d) = due {
+                m.insert("dueDate".into(), d.into());
+            }
+            b.text = serde_json::to_string(&m)?;
+        }
+        "divider" => {}
+        k => ensure!(TEXTS.contains(&k), "not a kind of text"),
+    }
+    let last = s.load_blocks(page)?.last().map(|b| b.id.clone());
+    s.insert_block_between(page, after.or(last.as_deref()), None, &b)?;
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Task {
+    pub page: String,
+    pub page_title: String,
+    pub block: String,
+    pub text: String,
+    pub done: bool,
+    pub due: Option<String>,
+    pub priority: Option<String>,
+}
+
+impl Task {
+    pub fn of(t: folio_store::queries::TaskItem) -> Task {
+        Task {
+            page: t.page_id,
+            page_title: t.page_title,
+            block: t.block_id,
+            text: plain(&t.text),
+            done: t.done,
+            due: t.due,
+            priority: t.priority.map(|p| format!("{p:?}").to_lowercase()),
+        }
+    }
+}

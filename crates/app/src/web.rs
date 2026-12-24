@@ -71,6 +71,11 @@ extern "C" {
     /// So that the finger feels that it has lifted something (an iPhone does not let a page do it).
     pub fn vibrate();
     fn frame(top: &str, bottom: &str);
+    fn away(asks: &Closure<dyn Fn() -> bool>);
+    /// The session to end when the page goes away; none with nothing.
+    fn ends(url: &str, token: &str);
+    /// Load the page again.
+    pub fn again();
 }
 
 /// Where the chosen files are copied and the ones to download are written.
@@ -273,6 +278,39 @@ pub fn pen() {
 #[wasm_bindgen]
 pub fn back() -> bool {
     tell(|app, window, cx| app.phone_back(window, cx)).unwrap_or(false)
+}
+
+// ------------------------------------------------------------------ somebody else's computer
+
+thread_local! {
+    static AWAY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Nothing is kept in this browser ([`leave_nothing`]).
+pub fn is_away() -> bool {
+    AWAY.get()
+}
+
+/// This is somebody else's computer: nothing stays in it, and `token`, the session on the server `base`, ends with the tab.
+pub fn leave_nothing(base: &str, token: &str) {
+    ends(&format!("{base}/auth/logout"), token);
+    if AWAY.replace(true) {
+        return;
+    }
+    let asks = Closure::<dyn Fn() -> bool>::new(|| tell(|app, _, cx| app.cloud_would_lose(cx)).unwrap_or(false));
+    away(&asks);
+    asks.forget();
+    wasm_bindgen_futures::spawn_local(async {
+        if let Err(e) = folio_store::web::forget().await {
+            folio_log::error("web: the browser's storage could not be emptied", &[("error", folio_log::err(&e))]);
+            tell(|app, _, cx| app.toast_error(folio_i18n::tr_static!("cloud-acct-away-failed"), cx));
+        }
+    });
+}
+
+/// The session is over already.
+pub fn ended() {
+    ends("", "");
 }
 
 // ------------------------------------------------------------------ the start

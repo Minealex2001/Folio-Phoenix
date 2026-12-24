@@ -175,7 +175,7 @@ fn the_macro_takes_named_arguments() {
 fn workspace_sources() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut out = Vec::new();
-    let mut stack = vec![root.join("crates"), root.join("tools")];
+    let mut stack = vec![root.join("crates"), root.join("tools"), root.join("android/app/src")];
     while let Some(d) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
@@ -185,7 +185,7 @@ fn workspace_sources() -> Vec<PathBuf> {
                 if name != "target" && !name.starts_with('.') && name != "vendor" {
                     stack.push(p);
                 }
-            } else if name.ends_with(".rs") {
+            } else if name.ends_with(".rs") || name.ends_with(".kt") {
                 out.push(p);
             }
         }
@@ -225,6 +225,8 @@ fn every_id_used_in_the_code_exists() {
             continue;
         }
         let Ok(src) = std::fs::read_to_string(&f) else { continue };
+        // In the phone's app the function is called `tr`.
+        let src = if f.extension().is_some_and(|e| e == "kt") { src.replace("tr(\"", "tr!(\"") } else { src };
         for (line, id) in used_ids(&src) {
             if !es.contains_key(&id) {
                 missing.push(format!("{}:{line}: «{id}»", f.display()));

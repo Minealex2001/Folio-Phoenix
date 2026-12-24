@@ -192,7 +192,7 @@ mod trash_view;
 mod ids;
 mod markup;
 mod model;
-mod notebooks;
+use folio_store::notebooks;
 mod ops;
 mod opener;
 mod page;

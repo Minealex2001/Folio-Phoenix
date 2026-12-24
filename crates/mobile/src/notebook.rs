@@ -1,0 +1,365 @@
+//! The open notebook: a connection for the person, and another for the engine.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result as Res};
+use folio_cloud_proto::Uuid;
+use folio_store::notebooks::NotebookInfo;
+use folio_store::{Dek, Store, StoreOptions, Synchronous};
+use folio_sync::{Engine, account};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use zeroize::Zeroizing;
+
+use crate::page::{self, BlockRow, Spot, Task};
+use crate::{Inner, Problem, Result, lock};
+
+pub(crate) fn opts(actor: &str) -> StoreOptions {
+    StoreOptions { synchronous: Synchronous::Normal, actor: actor.into(), cache_kib: 8 * 1024, ..Default::default() }
+}
+
+/// What the desktop writes too (`crates/app/src/cloud/notebooks.rs`): which of the cloud's a notebook is, readable
+/// without opening it.
+pub(crate) fn read_link(dir: &Path) -> Option<Uuid> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("cloud.json")).ok()?).ok()?;
+    v.get("notebook")?.as_str()?.parse().ok()
+}
+
+pub(crate) fn write_link(dir: &Path, id: Uuid) {
+    if read_link(dir) != Some(id)
+        && let Err(e) = std::fs::write(dir.join("cloud.json"), serde_json::json!({ "notebook": id.to_string() }).to_string())
+    {
+        folio_log::warn("phone: could not note which notebook this is", &[("error", folio_log::err(&e))]);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PageRow {
+    pub id: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub parent: Option<String>,
+    pub depth: u32,
+    pub section: bool,
+    pub children: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Recent {
+    pub page: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Found {
+    pub page: String,
+    pub title: String,
+    pub icon: Option<String>,
+    /// `None`: the title matched.
+    pub block: Option<String>,
+    pub around: String,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PageView {
+    pub title: String,
+    pub icon: Option<String>,
+    /// It can be written in: it is not locked, and this person may.
+    pub writable: bool,
+    pub rows: Vec<BlockRow>,
+}
+
+/// The engine's part, running.
+struct Going {
+    stop: oneshot::Sender<()>,
+    done: JoinHandle<()>,
+}
+
+#[derive(uniffi::Object)]
+pub struct Notebook {
+    folio: Weak<Inner>,
+    info: NotebookInfo,
+    store: Mutex<Store>,
+    key: Option<Dek>,
+    /// The password just given: the cloud's keys of this notebook may need it once.
+    typed: Mutex<Option<Zeroizing<String>>>,
+    cloud: Mutex<Option<Uuid>>,
+    trouble: Mutex<Option<Problem>>,
+    going: Mutex<Option<Going>>,
+}
+
+impl Notebook {
+    pub(crate) fn open(folio: &Arc<Inner>, info: NotebookInfo, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
+        let store = match &password {
+            Some(p) => Store::open_with_password(&info.db, opts("folio-phone"), p)?,
+            None => Store::open(&info.db, opts("folio-phone"))?,
+        };
+        let key = store.is_encrypted().then(|| store.data_key()).transpose()?;
+        let cloud = account::linked_notebook(&store)?;
+        folio_store::notebooks::touch(&info);
+        Ok(Arc::new(Notebook {
+            folio: Arc::downgrade(folio),
+            info,
+            store: Mutex::new(store),
+            key,
+            typed: Mutex::new(password),
+            cloud: Mutex::new(cloud),
+            trouble: Mutex::new(None),
+            going: Mutex::new(None),
+        }))
+    }
+
+    pub(crate) fn cloud(&self) -> Option<Uuid> {
+        *lock(&self.cloud)
+    }
+
+    pub(crate) fn trouble(&self) -> Option<Problem> {
+        lock(&self.trouble).clone()
+    }
+
+    fn engine_store(&self) -> Res<Store> {
+        match &self.key {
+            Some(k) => Store::open_with_dek(&self.info.db, opts("folio-sync"), k),
+            None => Store::open(&self.info.db, opts("folio-sync")),
+        }
+    }
+
+    /// Give it to the engine, putting it in the cloud first if it is not there. With no connection it is tried again.
+    pub(crate) fn sync(self: &Arc<Self>) {
+        let Some(folio) = self.folio.upgrade() else { return };
+        let Some((account, engine)) = lock(&folio.signed).as_ref().map(|s| (s.account.clone(), s.engine.clone())) else { return };
+        let mut going = lock(&self.going);
+        if going.is_some() {
+            return;
+        }
+        let me = self.clone();
+        let (stop, mut stopped) = oneshot::channel();
+        let weak = Arc::downgrade(&folio);
+        let done = folio.rt.spawn(async move {
+            let store = match me.engine_store() {
+                Ok(s) => Arc::new(Mutex::new(s)),
+                Err(e) => return folio_log::error("phone: could not open the notebook to sync it", &[("error", folio_log::err(&e))]),
+            };
+            loop {
+                let t = engine.ticket();
+                let r = tokio::select! {
+                    biased;
+                    _ = &mut stopped => {
+                        if let Some(id) = me.cloud() {
+                            let _ = engine.detach_as(id, t).await;
+                        }
+                        break;
+                    }
+                    r = me.give(&account, &engine, t, &store) => r,
+                };
+                let again = match r {
+                    Ok(id) => {
+                        *lock(&me.cloud) = Some(id);
+                        *lock(&me.trouble) = None;
+                        write_link(&me.info.dir, id);
+                        engine.set_open(Some(id));
+                        None
+                    }
+                    Err(e) => {
+                        let p = Problem::from(e);
+                        let again = p.is_offline();
+                        *lock(&me.trouble) = Some(p);
+                        again.then_some(Duration::from_secs(10))
+                    }
+                };
+                if let Some(f) = weak.upgrade() {
+                    f.listener.sync(f.look());
+                }
+                let Some(wait) = again else {
+                    let _ = stopped.await;
+                    if let Some(id) = me.cloud() {
+                        engine.set_open(None);
+                        let _ = engine.detach_as(id, t).await;
+                    }
+                    break;
+                };
+                tokio::select! {
+                    _ = &mut stopped => break,
+                    _ = tokio::time::sleep(wait) => {}
+                }
+            }
+            // Whatever was reading it on another thread ends by itself.
+            while Arc::strong_count(&store) > 1 {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        });
+        *going = Some(Going { stop, done });
+    }
+
+    async fn give(&self, account: &folio_sync::Account, engine: &Engine, t: folio_sync::Ticket, store: &Arc<Mutex<Store>>) -> Res<Uuid> {
+        if self.cloud().is_none() {
+            // The cloud learns of the password of its own that it has here.
+            let typed = lock(&self.typed).clone();
+            let (id, _, _) = account.publish(store.clone(), typed.as_ref().map(|p| p.as_bytes()), false).await?;
+            *lock(&self.cloud) = Some(id);
+            account.name_notebook(id, &self.info.name).await?;
+        }
+        match account.attach_as(engine, t, store.clone(), None).await {
+            // The keys of this one were never opened on this phone.
+            Err(e) if matches!(e.downcast_ref(), Some(folio_sync::AccountError::NeedsNotebookPassword | folio_sync::AccountError::OpensAnotherWay)) => {
+                let typed = lock(&self.typed).clone().ok_or(e)?;
+                account.attach_as(engine, engine.ticket(), store.clone(), Some(folio_sync::Unlock::Password(typed.as_bytes()))).await
+            }
+            r => r,
+        }
+    }
+
+    /// When it returns, the engine does not have the notebook.
+    pub(crate) async fn let_go(&self, engine: &Engine) {
+        let Some(g) = lock(&self.going).take() else { return };
+        let _ = g.stop.send(());
+        let _ = g.done.await;
+        engine.set_open(None);
+    }
+
+    fn read<T>(&self, f: impl FnOnce(&Store) -> Res<T>) -> Result<T> {
+        Ok(f(&lock(&self.store))?)
+    }
+
+    fn write<T>(&self, f: impl FnOnce(&mut Store) -> Res<T>) -> Result<T> {
+        let r = f(&mut lock(&self.store))?;
+        if let Some(folio) = self.folio.upgrade()
+            && let Some(s) = &*lock(&folio.signed)
+        {
+            s.engine.nudge();
+        }
+        Ok(r)
+    }
+}
+
+#[uniffi::export]
+impl Notebook {
+    pub fn id(&self) -> String {
+        self.info.id.clone()
+    }
+
+    pub fn name(&self) -> String {
+        self.info.name.clone()
+    }
+
+    pub fn tree(&self) -> Result<Vec<PageRow>> {
+        self.read(|s| {
+            let t = s.page_tree()?;
+            Ok(t.iter()
+                .enumerate()
+                .map(|(i, e)| PageRow {
+                    id: e.meta.id.clone(),
+                    title: page::plain(&e.meta.title),
+                    icon: e.meta.emoji.clone().filter(|i| !i.is_empty()),
+                    parent: e.meta.parent_id.clone(),
+                    depth: e.depth,
+                    section: e.meta.extra.get("isSection").and_then(serde_json::Value::as_bool) == Some(true),
+                    children: t.get(i + 1).is_some_and(|n| n.depth > e.depth),
+                })
+                .collect())
+        })
+    }
+
+    pub fn page(&self, id: String) -> Result<PageView> {
+        self.read(|s| {
+            let m = s.page_tree()?.into_iter().find(|p| p.meta.id == id).context("the page is gone")?.meta;
+            let writable = s.may(folio_store::roles::Action::Edit) && m.extra.get("locked").and_then(serde_json::Value::as_bool) != Some(true);
+            Ok(PageView { title: m.title, icon: m.emoji.filter(|i| !i.is_empty()), writable, rows: page::rows(&s.load_blocks(&id)?, writable) })
+        })
+    }
+
+    pub fn recent(&self, limit: u32) -> Result<Vec<Recent>> {
+        self.read(|s| Ok(s.recent_pages(limit as usize)?.into_iter().map(|r| Recent { page: r.page_id, title: page::plain(&r.title), icon: r.emoji.filter(|i| !i.is_empty()), at_ms: r.last_edit_ms }).collect()))
+    }
+
+    /// Tasks still to do (or done), those with a date first. `today`: `YYYY-MM-DD`.
+    pub fn tasks(&self, done: bool, today: String) -> Result<Vec<Task>> {
+        use folio_store::queries::TaskFilter;
+        self.read(|s| Ok(s.tasks(if done { TaskFilter::Done } else { TaskFilter::Open }, &today, Some(500))?.into_iter().map(Task::of).collect()))
+    }
+
+    pub fn search(&self, text: String) -> Result<Vec<Found>> {
+        self.read(|s| {
+            let tree = s.page_tree()?;
+            Ok(s.search(&folio_store::search::as_you_type(&text), 60)?
+                .into_iter()
+                .filter_map(|h| {
+                    let p = tree.iter().find(|p| p.meta.id == h.page_id)?;
+                    let around = if h.block_id.is_some() { page::plain(&folio_store::search::split_hits(&h.snippet).0) } else { String::new() };
+                    Some(Found { page: h.page_id, title: page::plain(&p.meta.title), icon: p.meta.emoji.clone().filter(|i| !i.is_empty()), block: h.block_id, around })
+                })
+                .collect())
+        })
+    }
+
+    /// The bytes of a picture. `None`: it has not come from the cloud yet.
+    pub fn picture(&self, hash: String) -> Result<Option<Vec<u8>>> {
+        self.read(|s| match s.attachment_info(&hash)? {
+            Some(_) => Ok(s.read_attachment(&hash).ok()),
+            None => Ok(None),
+        })
+    }
+
+    pub fn create_page(&self, parent: Option<String>, title: String) -> Result<String> {
+        self.write(|s| {
+            let id = s.create_page(parent.as_deref(), &title)?.id;
+            if s.load_blocks(&id)?.is_empty() {
+                page::add(s, &id, None, "paragraph", "", None, &Uuid::new_v4().to_string())?;
+            }
+            Ok(id)
+        })
+    }
+
+    pub fn rename_page(&self, id: String, title: String) -> Result<()> {
+        self.write(|s| s.rename_page(&id, title.trim()).map(|_| ()))
+    }
+
+    /// To the notebook's trash, with the pages in it.
+    pub fn trash_page(&self, id: String) -> Result<()> {
+        self.write(|s| s.trash_page(&id).map(|_| ()))
+    }
+
+    /// Save what was written in a block from `base`: what others changed in it meanwhile stays.
+    pub fn write_text(&self, page: String, block: String, base: String, text: String) -> Result<()> {
+        self.write(|s| page::write(s, &page, &block, &base, &text))
+    }
+
+    /// Enter in a block. `id`: what the new one is called (a UUID made by the app, which shows it already).
+    pub fn split(&self, page: String, block: String, base: String, before: String, rest: String, id: String) -> Result<()> {
+        self.write(|s| page::split(s, &page, &block, &base, &before, &rest, &id))
+    }
+
+    /// Backspace at the start of a block, whose text is saved already. Where the cursor goes.
+    pub fn back(&self, page: String, block: String, text: String) -> Result<Spot> {
+        self.write(|s| page::back(s, &page, &block, &text))
+    }
+
+    pub fn set_done(&self, page: String, block: String, done: bool) -> Result<()> {
+        self.write(|s| page::set_done(s, &page, &block, done))
+    }
+
+    pub fn set_kind(&self, page: String, block: String, kind: String) -> Result<()> {
+        self.write(|s| page::set_kind(s, &page, &block, &kind))
+    }
+
+    pub fn indent(&self, page: String, block: String, by: i32) -> Result<()> {
+        self.write(|s| page::indent(s, &page, &block, by))
+    }
+
+    pub fn shift(&self, page: String, block: String, by: i32) -> Result<()> {
+        self.write(|s| page::shift(s, &page, &block, by))
+    }
+
+    pub fn delete_block(&self, page: String, block: String) -> Result<()> {
+        self.write(|s| s.delete_block(&page, &block).map(|_| ()))
+    }
+
+    /// A block called `id` after `after`, or at the end.
+    pub fn add(&self, page: String, after: Option<String>, kind: String, text: String, due: Option<String>, id: String) -> Result<()> {
+        self.write(|s| page::add(s, &page, after.as_deref(), &kind, &text, due.as_deref(), &id))
+    }
+}

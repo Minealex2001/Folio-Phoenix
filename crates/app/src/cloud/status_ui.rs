@@ -179,7 +179,8 @@ impl FolioApp {
             item = item.color(c);
         }
         let ruler = canvas(move |b, _, _| cell.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full();
-        Some(div().relative().flex_none().child(ruler).child(item).into_any_element())
+        let away = self.cloud.read(cx).is_away().then(|| StatusItem::new(tr!("cloud-set-st-away")).icon(IconName::EyeOff));
+        Some(div().flex().flex_none().child(div().relative().flex_none().child(ruler).child(item)).children(away).into_any_element())
     }
 
     fn toggle_cloud_status(&mut self, cx: &mut Context<Self>) {

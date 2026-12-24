@@ -14,6 +14,9 @@ cloud-acct-signin-sub = With your passkey or your email.
 cloud-acct-email = Email
 cloud-acct-email-hint = you@email.com
 cloud-acct-use-passkey = Use passkey
+cloud-acct-away = This is not my computer
+cloud-acct-away-detail = Closing the tab signs you out and leaves nothing here.
+cloud-acct-away-failed = This browser could not be emptied. Clear the site’s data when you finish.
 
 ## Mailed code
 cloud-acct-code-title = Check your email

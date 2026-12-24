@@ -286,6 +286,13 @@ pub async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
     Ok(StatusCode::OK.into_response())
 }
 
+/// This session is on somebody else's computer.
+pub async fn brief(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
+    let who = auth(&app, &headers).await?;
+    app.db(move |db| db.make_brief(&who.token_hash)).await?;
+    Ok(StatusCode::OK.into_response())
+}
+
 pub async fn dev_last_code(State(app): State<Arc<App>>, Query(q): Query<EmailQuery>) -> Res {
     let email = normalize_email(&q.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;
     match app.mailer().last_code(&email) {

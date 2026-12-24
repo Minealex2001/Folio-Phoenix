@@ -1,0 +1,142 @@
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
+
+plugins {
+    alias(libs.plugins.android)
+    alias(libs.plugins.compose)
+}
+
+val folio: Directory = layout.projectDirectory.dir("../..")
+
+/** Which processors: `-Pfolio.abis=arm64-v8a,x86_64`. A phone has the first, an emulator on a PC the second. */
+val processors = providers.gradleProperty("folio.abis").getOrElse("arm64-v8a").split(",")
+val folioVersion = providers.environmentVariable("FOLIO_VERSION").orElse(
+    providers.fileContents(folio.file("Cargo.toml")).asText.map { Regex("(?m)^version = \"(.*)\"").find(it)!!.groupValues[1] },
+)
+
+/** The core (crates/mobile) for one processor, and what Kotlin needs to call it. */
+abstract class Core @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:Input abstract val abis: ListProperty<String>
+    @get:Input abstract val ndk: Property<String>
+    @get:Internal abstract val root: DirectoryProperty
+    @get:OutputDirectory abstract val libs: DirectoryProperty
+    @get:OutputDirectory abstract val calls: DirectoryProperty
+
+    // Cargo knows what has changed.
+    init { outputs.upToDateWhen { false } }
+
+    @TaskAction
+    fun build() {
+        val host = if (System.getProperty("os.name").startsWith("Mac")) "darwin-x86_64" else if (System.getProperty("os.name").startsWith("Windows")) "windows-x86_64" else "linux-x86_64"
+        val bin = File(ndk.get(), "toolchains/llvm/prebuilt/$host/bin")
+        val cmd = if (host.startsWith("windows")) ".cmd" else ""
+        val exe = if (host.startsWith("windows")) ".exe" else ""
+        libs.get().asFile.deleteRecursively()
+        var one: File? = null
+        for (abi in abis.get()) {
+            val target = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android").getValue(abi)
+            val low = target.replace('-', '_')
+            exec.exec {
+                workingDir = root.get().asFile
+                environment("ANDROID_NDK_ROOT", ndk.get())
+                environment("ANDROID_NDK_HOME", ndk.get())
+                environment("CC_$low", "$bin/${target}28-clang$cmd")
+                environment("CXX_$low", "$bin/${target}28-clang++$cmd")
+                environment("AR_$low", "$bin/llvm-ar$exe")
+                environment("RANLIB_$low", "$bin/llvm-ranlib$exe")
+                environment("CARGO_TARGET_${low.uppercase()}_LINKER", "$bin/${target}28-clang$cmd")
+                environment("PATH", "$bin${File.pathSeparator}${System.getenv("PATH")}")
+                commandLine("cargo", "build", "--locked", "--lib", "-p", "folio-mobile", "--profile", "phone", "--target", target)
+            }
+            val made = File(System.getenv("CARGO_TARGET_DIR") ?: "${root.get()}/target", "$target/phone/libfolio_mobile.so")
+            made.copyTo(libs.file("$abi/libfolio_mobile.so").get().asFile, overwrite = true)
+            one = made
+        }
+        exec.exec {
+            workingDir = root.get().asFile
+            commandLine("cargo", "run", "--locked", "-q", "-p", "folio-calls", "--", "generate", "--language", "kotlin", "--no-format", "--out-dir", calls.get().asFile.path, one!!.path)
+        }
+    }
+}
+
+val core = tasks.register<Core>("core") {
+    abis = processors
+    root = folio
+    libs = layout.buildDirectory.dir("core/libs")
+    calls = layout.buildDirectory.dir("core/kotlin")
+}
+
+android {
+    namespace = "app.folio"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        applicationId = "app.folio"
+        minSdk = 28
+        targetSdk = 36
+        versionCode = providers.environmentVariable("FOLIO_VERSION_CODE").getOrElse("1").toInt()
+        versionName = folioVersion.get()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += processors }
+    }
+
+    // The key of the releases is only in GitHub's secrets (docs/FOLIO_MOVIL.md).
+    val key = System.getenv("FOLIO_ANDROID_KEYSTORE")
+    if (key != null) {
+        signingConfigs.create("folio") {
+            storeFile = file(key)
+            storePassword = System.getenv("FOLIO_ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = "folio"
+            keyPassword = System.getenv("FOLIO_ANDROID_KEYSTORE_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        // Like the Nightly of a computer: another app, with its own data and its own server.
+        debug {
+            applicationIdSuffix = ".nightly"
+            versionNameSuffix = "-nightly"
+            resValue("string", "app_name", "Folio Nightly")
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            resValue("string", "app_name", "Folio")
+            if (key != null) signingConfig = signingConfigs.getByName("folio")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+        resValues = true
+    }
+    // The icons and the letters are those of the desktop.
+    sourceSets.getByName("main").assets.directories.add(folio.dir("crates/ui/assets").asFile.path)
+    androidResources.ignoreAssetsPattern = "!search-engines:!brand-*:!JetBrainsMono-Bold*"
+}
+
+androidComponents {
+    onVariants { v ->
+        v.sources.jniLibs?.addGeneratedSourceDirectory(core, Core::libs)
+        v.sources.kotlin?.addGeneratedSourceDirectory(core, Core::calls)
+    }
+    core.configure { ndk = sdkComponents.ndkDirectory.map { it.asFile.path } }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.material3)
+    implementation(libs.activity)
+    implementation(libs.lifecycle)
+    implementation(libs.coroutines)
+    // How UniFFI calls the core.
+    implementation(variantOf(libs.jna) { artifactType("aar") })
+    androidTestImplementation(libs.test.runner)
+    androidTestImplementation(libs.test.junit)
+    androidTestImplementation(libs.test.uiautomator)
+}

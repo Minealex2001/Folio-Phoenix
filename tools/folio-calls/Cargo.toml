@@ -1,0 +1,11 @@
+[package]
+name = "folio-calls"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "UNLICENSED"
+description = "Build tool: writes the Kotlin side of the calls of crates/mobile (android/app/build.gradle.kts). Apart, so that the core is not compiled for the computer too. Not shipped."
+
+[dependencies]
+# The same version as in crates/mobile.
+uniffi = { version = "0.33", features = ["cli"] }

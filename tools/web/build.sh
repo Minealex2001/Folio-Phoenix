@@ -23,5 +23,12 @@ name="folio-$(sha256sum "$whole" | cut -c1-12)"
 split -b 8M -d -a 2 --additional-suffix=.bin "$whole" "$out/$name-"
 rm "$whole"
 parts=$(find "$out" -name "$name-*.bin" | wc -l)
-sed -i "s/<html /<html data-program=\"$name\" data-parts=\"$parts\" data-size=\"$size\" /" "$out/index.html"
+# What each file must be: the page checks the program (page.js), and the browser the rest.
+sums=$(cd "$out" && sha256sum "$name"-*.bin | cut -c1-64 | paste -sd,)
+sed -i "s/<html /<html data-program=\"$name\" data-parts=\"$parts\" data-size=\"$size\" data-sums=\"$sums\" /" "$out/index.html"
+sri() { printf 'sha256-%s' "$(printf "$(sha256sum "$1" | cut -c1-64 | sed 's/../\\x&/g')" | base64 -w0)"; }
+sed -i "s#href=\"page.css\"#& integrity=\"$(sri "$out/page.css")\"#; s#src=\"page.js\"#& integrity=\"$(sri "$out/page.js")\"#" "$out/index.html"
+links=$(cd "$out" && find folio.js snippets -name '*.js' | sort | while read -r f; do printf '<link rel="modulepreload" href="%s" integrity="%s">' "$f" "$(sri "$f")"; done)
+sed -i "s#</head>#$links\n</head>#" "$out/index.html"
+grep -q 'page.js" integrity' "$out/index.html" && grep -q 'folio.js" integrity' "$out/index.html"
 echo "Folio: $((size / 1024)) KiB in $parts parts"

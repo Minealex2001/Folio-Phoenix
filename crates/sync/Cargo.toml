@@ -30,10 +30,14 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"
 # The WebSocket client (plain ws:// to the dev server; TLS is C3d). MIT.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "__rustls-tls"] }
 # HTTP calls, blocking on a helper thread: the same ureq the rest of Folio uses.
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
 # TLS for both, checked with the certificates the system trusts, so that a company's or a family's own server
 # with its own authority works too. MIT or Apache-2.0. https://docs.rs/rustls-platform-verifier
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+
+# Android has its own way (src/vouch.rs).
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["platform-verifier"] }
 rustls-platform-verifier = "0.7"
 
 # In a browser, its own network and clock. MIT OR Apache-2.0.
@@ -58,6 +62,7 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 folio-core = { path = "../core" }
 tempfile = "3"
+rcgen = { version = "0.14", default-features = false, features = ["pem", "aws_lc_rs"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 # The window the passkey dialog belongs to, in `examples/passkey.rs`.

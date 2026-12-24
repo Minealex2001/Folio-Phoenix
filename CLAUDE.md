@@ -219,6 +219,11 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   hace de ellos el mismo `ExternalPaths` del escritorio; en la página caen donde marca la línea (`PageView::add_files`). Un archivo que la libreta no
   tiene todavía y viene de otro equipo no es un error: `attach::awaited` / `ImgState::Awaited`, «Pendiente de sincronizar».
   Ecuaciones y Mermaid en la web: sin hilos (`folio_formula::guard::run_here`) y con `vendor/mermaid-rs-renderer` (0.3.1 con `web_time`).
+  «Ordenador ajeno», integridad y versión firmada de la web (2026-12-24): `cloud/away.rs`, `tools/web/build.sh` (`data-sums`), `update/src/page.rs`,
+  `cloud/web_page.rs`. Un fichero nuevo de la página lleva su suma o el navegador no lo carga.
+  **C6, Android nativo** (2026-12-24, `docs/FOLIO_MOVIL.md`): `crates/mobile` (núcleo, UniFFI), `android/` (Kotlin y Compose), `tools/folio-calls`. Solo Inicio,
+  Tareas, árbol, búsqueda y páginas; lo demás no se enseña hasta que funcione. Textos en `mobile.ftl` (`tr("…")` en los `.kt`, comprobado por
+  `folio-i18n`). CI: «Sistemas» `android` (emulador contra un servidor real). Los accesos de una libreta (`notebooks.rs`) están ahora en `folio-store`.
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:
@@ -423,7 +428,7 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
 - Nightly local de Windows: `tools\windows\nightly.ps1 [-Instalar] [-Abrir]` (instalador hecho con `folio-setup --pack`
   en `target\nightly`, sin firmar; ver `docs/ACTUALIZACIONES.md`).
 - CI parcial (tools/ci/scope.sh): a mano, Actions › CI › Run workflow con «paquetes» (`core store app`…) y «sistemas»
-  (`windows macos linux`); o en el mensaje de un commit fuera de `master`, `[ci: core store]` y
+  (`windows macos linux android`); o en el mensaje de un commit fuera de `master`, `[ci: core store]` y
   `[ci-sistemas: linux]`. En `master` siempre corre entera; una ejecución parcial no guarda caché.
 - Máquinas Mac de GitHub (2026-12-14): son pocas a la vez y a veces no hay. Por eso la Release no espera a
   nadie (dueño, 2026-12-15): cada sistema se publica, con su entrada del índice, en cuanto termina

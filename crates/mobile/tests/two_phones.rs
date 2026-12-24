@@ -1,0 +1,222 @@
+//! What the app does, with the calls it makes, against a real server: two phones of one person.
+
+use std::collections::HashMap;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use folio_mobile::{Certificates, Folio, Listener, Next, Notebook, Problem, SyncLook, SyncNow, Vault};
+
+#[derive(Default)]
+struct Memory(Mutex<HashMap<String, Vec<u8>>>);
+
+impl Vault for Memory {
+    fn get(&self, key: String) -> Option<Vec<u8>> {
+        self.0.lock().unwrap().get(&key).cloned()
+    }
+    fn put(&self, key: String, value: Vec<u8>) -> bool {
+        self.0.lock().unwrap().insert(key, value);
+        true
+    }
+    fn delete(&self, key: String) {
+        self.0.lock().unwrap().remove(&key);
+    }
+}
+
+struct Nobody;
+
+impl Certificates for Nobody {
+    fn trusted(&self, _: Vec<Vec<u8>>, _: String) -> bool {
+        false
+    }
+}
+
+#[derive(Default)]
+struct Ears(Mutex<Vec<String>>);
+
+impl Listener for Ears {
+    fn changed(&self, pages: Vec<String>, _: bool) {
+        self.0.lock().unwrap().extend(pages);
+    }
+    fn files(&self) {}
+    fn sync(&self, _: SyncNow) {}
+    fn signed_out(&self) {}
+}
+
+struct Phone {
+    dir: tempfile::TempDir,
+    vault: Arc<Memory>,
+    ears: Arc<Ears>,
+    folio: Arc<Folio>,
+}
+
+impl Phone {
+    fn new(name: &str) -> Phone {
+        let (dir, vault, ears) = (tempfile::tempdir().unwrap(), Arc::new(Memory::default()), Arc::new(Ears::default()));
+        let folio = Folio::new(dir.path().to_str().unwrap().into(), "es-ES".into(), name.into(), vault.clone(), Arc::new(Nobody), ears.clone()).unwrap();
+        Phone { dir, vault, ears, folio }
+    }
+
+    /// The app closed by the system and opened again.
+    fn again(self) -> Phone {
+        let Phone { dir, vault, ears, folio } = self;
+        folio.close_notebook();
+        drop(folio);
+        let folio = Folio::new(dir.path().to_str().unwrap().into(), "es-ES".into(), "x".into(), vault.clone(), Arc::new(Nobody), ears.clone()).unwrap();
+        Phone { dir, vault, ears, folio }
+    }
+}
+
+struct Server(Child, String);
+
+impl Server {
+    /// The program of the workspace, started like a developer does (docs/FOLIO_CLOUD_DESARROLLO.md).
+    fn start(dir: &std::path::Path, listen: &str) -> Server {
+        use std::io::BufRead as _;
+        let mut child = Command::new(program())
+            .args(["--dev", "--listen", listen, "--data-dir"])
+            .arg(dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let at = loop {
+            if let Some(a) = lines.next().unwrap().unwrap().strip_prefix("listening on ") {
+                break a.trim().to_string();
+            }
+        };
+        std::thread::spawn(move || for _ in lines {});
+        Server(child, format!("http://{at}"))
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// `folio-cloud`, in the folder these tests are built in. Cargo builds it with its own tests: `cargo build -p folio-cloud`.
+fn program() -> std::path::PathBuf {
+    let name = format!("folio-cloud{}", std::env::consts::EXE_SUFFIX);
+    let me = std::env::current_exe().unwrap();
+    me.ancestors().map(|d| d.join(&name)).find(|p| p.is_file()).expect("build it first: cargo build -p folio-cloud")
+}
+
+fn code(base: &str, email: &str) -> String {
+    tokio::runtime::Runtime::new().unwrap().block_on(folio_sync::dev::last_code(base, email)).unwrap()
+}
+
+fn wait(what: &str, f: impl Fn() -> bool) {
+    let t = Instant::now();
+    while !f() {
+        assert!(t.elapsed() < Duration::from_secs(40), "waited too long: {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn texts(n: &Notebook, page: &str) -> Vec<String> {
+    n.page(page.into()).map(|v| v.rows.into_iter().map(|r| r.text).collect()).unwrap_or_default()
+}
+
+fn id() -> String {
+    folio_cloud_proto::Uuid::new_v4().to_string()
+}
+
+#[test]
+fn an_account_a_notebook_and_another_phone() {
+    let data = tempfile::tempdir().unwrap();
+    let srv = Server::start(data.path(), "127.0.0.1:0");
+    let base = srv.1.clone();
+    let mut random = [0u8; 12];
+    getrandom::fill(&mut random).unwrap();
+    let password: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let mail = "ana@example.com".to_string();
+
+    // The first phone starts with no account, writes, and then makes one.
+    let one = Phone::new("Uno");
+    assert_eq!(one.folio.resume().unwrap(), None);
+    assert!(one.folio.open_last().unwrap().is_none());
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Compra".into()).unwrap();
+    let first = nb.page(page.clone()).unwrap().rows[0].id.clone();
+    nb.write_text(page.clone(), first.clone(), String::new(), "leche".into()).unwrap();
+    assert_eq!(one.folio.state().look, SyncLook::Local);
+
+    let found = one.folio.find_server(base.clone()).unwrap();
+    assert_eq!(found.confirm, None);
+    one.folio.send_code(found.base.clone(), mail.clone()).unwrap();
+    assert!(matches!(one.folio.check_code(base.clone(), mail.clone(), "000000".into()), Err(Problem::WrongSecret { .. })));
+    assert_eq!(one.folio.check_code(base.clone(), mail.clone(), code(&base, &mail)).unwrap(), Next::Create);
+    let key = one.folio.new_recovery_key();
+    one.folio.create_account(password.clone(), key.clone()).unwrap();
+    assert_eq!(one.folio.email().as_deref(), Some(mail.as_str()));
+    wait("the notebook goes up", || one.folio.state().look == SyncLook::Done);
+
+    // The second signs in, and brings it.
+    let two = Phone::new("Dos");
+    two.folio.send_code(base.clone(), mail.clone()).unwrap();
+    assert_eq!(two.folio.check_code(base.clone(), mail.clone(), code(&base, &mail)).unwrap(), Next::Unlock);
+    assert!(matches!(two.folio.unlock("not it at all".into(), false), Err(Problem::WrongSecret { .. })));
+    two.folio.unlock(key, true).unwrap();
+    let list = two.folio.notebooks();
+    assert_eq!(list.len(), 1);
+    assert!(!list[0].here && list[0].name == "Casa");
+    let there = two.folio.join(list[0].id.clone(), None).unwrap();
+    wait("the page comes", || texts(&there, &page) == ["leche"]);
+
+    // Both write in the same line at the same time: neither is lost.
+    two.folio.online(false);
+    nb.write_text(page.clone(), first.clone(), "leche".into(), "leche entera".into()).unwrap();
+    there.write_text(page.clone(), first.clone(), "leche".into(), "2 leche".into()).unwrap();
+    two.folio.online(true);
+    for n in [&nb, &there] {
+        wait("both", || texts(n, &page) == ["2 leche entera"]);
+    }
+    assert!(one.ears.0.lock().unwrap().contains(&page), "the screen is told");
+
+    // Enter, a task, and Backspace.
+    let (next, task) = (id(), id());
+    there.split(page.clone(), first.clone(), "2 leche entera".into(), "2 leche".into(), " entera".into(), next.clone()).unwrap();
+    there.add(page.clone(), None, "task".into(), "Pan".into(), Some("2026-12-24".into()), task.clone()).unwrap();
+    wait("three lines", || texts(&nb, &page) == ["2 leche", " entera", "Pan"]);
+    assert_eq!(nb.tasks(false, "2026-12-24".into()).unwrap().len(), 1);
+    nb.set_done(page.clone(), task.clone(), true).unwrap();
+    wait("done there too", || there.tasks(true, "2026-12-24".into()).unwrap().len() == 1);
+    let spot = nb.back(page.clone(), next, " entera".into()).unwrap();
+    assert_eq!((spot.block, spot.cursor), (first, 7));
+    wait("together again", || texts(&there, &page) == ["2 leche entera", "Pan"]);
+    assert_eq!(there.search("entera".into()).unwrap()[0].page, page);
+
+    // Closed and opened with no server: everything is there, and goes up when it is back.
+    let at = base.strip_prefix("http://").unwrap().to_string();
+    drop(srv);
+    drop(there);
+    let two = two.again();
+    assert_eq!(two.folio.resume().unwrap().as_deref(), Some(mail.as_str()));
+    let there = two.folio.open_last().unwrap().expect("the last one opens");
+    assert_eq!(texts(&there, &page), ["2 leche entera", "Pan"]);
+    let offline = there.create_page(None, "Sin conexión".into()).unwrap();
+    wait("it says so", || two.folio.state().look == SyncLook::Offline);
+    let _srv = Server::start(data.path(), &at);
+    one.folio.online(true);
+    two.folio.online(true);
+    wait("what was written offline", || nb.tree().unwrap().iter().any(|p| p.id == offline && p.title == "Sin conexión"));
+
+    // Signed out, the notebook stays.
+    two.folio.sign_out().unwrap();
+    assert_eq!(two.folio.email(), None);
+    assert_eq!(texts(&there, &page), ["2 leche entera", "Pan"]);
+    let two = two.again();
+    assert_eq!(two.folio.resume().unwrap(), None);
+}
+
+#[test]
+fn a_server_that_is_not_there() {
+    let p = Phone::new("Uno");
+    for a in ["", "http://127.0.0.1:1", "no es una dirección"] {
+        assert!(p.folio.find_server(a.into()).is_err(), "{a}");
+    }
+}

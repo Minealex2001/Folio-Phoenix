@@ -9,12 +9,12 @@ document.documentElement.lang = es ? 'es' : 'en';
 // It travels compressed and in parts (tools/web/build.sh), and both are undone here: the places that serve it limit how big
 // a file can be, and this way none has to know how to compress it.
 async function download() {
-  const { program, parts, size } = document.documentElement.dataset;
+  const { program, parts, size, sums } = document.documentElement.dataset;
   const got = Array(Number(parts)).fill(0);
   const show = () => wait.style.setProperty('--done', `${Math.min(100, got.reduce((a, b) => a + b) * 100 / size)}%`);
   // All are read as they come. One left for later fills what the browser keeps for the connection, and the others stop.
-  const read = async (i) => {
-    const name = `${program}-${String(i).padStart(2, '0')}.bin`, r = await fetch(new URL(name, import.meta.url));
+  const read = async (i, cache) => {
+    const name = `${program}-${String(i).padStart(2, '0')}.bin`, r = await fetch(new URL(name, import.meta.url), { cache });
     if (!r.ok) throw new Error(`${name}: ${r.status}`);
     const pieces = [], reader = r.body.getReader();
     got[i] = 0;
@@ -23,9 +23,11 @@ async function download() {
       got[i] += p.value.length;
       show();
     }
-    return new Blob(pieces);
+    const part = new Blob(pieces), sum = new Uint8Array(await crypto.subtle.digest('SHA-256', await part.arrayBuffer()));
+    if ([...sum].map((b) => b.toString(16).padStart(2, '0')).join('') !== sums.split(',')[i]) throw new Error(`${name}: it is not what it should be`);
+    return part;
   };
-  const all = await Promise.all(got.map((_, i) => read(i).catch(() => read(i))));
+  const all = await Promise.all(got.map((_, i) => read(i, 'default').catch(() => read(i, 'reload'))));
   const whole = new Blob(all).stream().pipeThrough(new DecompressionStream('gzip'));
   return new Response(whole, { headers: { 'content-type': 'application/wasm' } });
 }

@@ -7,6 +7,7 @@
 //!     --published-ms 1781150400000 --date 2026-12-11T04:00:00Z \
 //!     --asset windows-x86_64=dist/Folio-setup.exe=https://github.com/.../Folio-setup.exe --out index.json
 //! FOLIO_UPDATE_SIGNING_KEY=<base64> folio-sign sign --index index.json --out folio-update-nightly.json
+//! FOLIO_UPDATE_SIGNING_KEY=<base64> folio-sign web --channel nightly --version 0.1.0 <folder of tools/web/build.sh>
 //! folio-sign verify --public-key <base64> folio-update-nightly.json
 //! ```
 //!
@@ -19,6 +20,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use folio_update::channel::Channel;
 use folio_update::download::hash_file;
+use folio_update::page;
 use folio_update::index::{
     Asset, INDEX_FORMAT, INDEX_FORMAT_VERSION, PublicKey, ReleaseIndex, SecretKey, TrustedKeys, sign, verify,
 };
@@ -52,6 +54,7 @@ fn run(args: &[String]) -> Result<()> {
             &["--channel", "--version", "--notes-file", "--notebook-format", "--published-ms", "--date", "--asset", "--out"],
         )?),
         "sign" => sign_cmd(&Opts::parse(rest, &["--index", "--out", "--secret-file"])?),
+        "web" => web_cmd(&Opts::parse(rest, &["--channel", "--version", "--secret-file"])?),
         "verify" => verify_cmd(&Opts::parse(rest, &["--public-key"])?),
         _ => bail!("{USAGE}"),
     }
@@ -59,7 +62,7 @@ fn run(args: &[String]) -> Result<()> {
 
 const USAGE: &str = "uso: folio-sign keygen --secret-out <fichero> | notebook-format | index --channel .. --version .. \
 --notes-file .. --published-ms .. --date .. --asset <plataforma>=<fichero>=<url> --out .. | sign --index .. --out .. \
-[--secret-file ..] (o FOLIO_UPDATE_SIGNING_KEY) | verify --public-key <base64> <firmado.json>";
+[--secret-file ..] (o FOLIO_UPDATE_SIGNING_KEY) | web --channel .. --version .. <carpeta> | verify --public-key <base64> <firmado.json>";
 
 /// `--name value` pairs (repeatable) plus positional arguments.
 struct Opts {
@@ -205,6 +208,33 @@ fn sign_cmd(o: &Opts) -> Result<()> {
     let index = std::fs::read(o.req("--index")?).context("no se pudo leer --index")?;
     let signed = sign(&index, &secret).map_err(|e| anyhow::anyhow!("{e}"))?;
     std::fs::write(o.req("--out")?, signed)?;
+    Ok(())
+}
+
+/// The list of the page's files, signed, among them.
+fn web_cmd(o: &Opts) -> Result<()> {
+    let [dir] = o.positional.as_slice() else { bail!("se espera la carpeta de la página") };
+    let dir = Path::new(dir);
+    let mut files = BTreeMap::new();
+    let mut left = vec![dir.to_path_buf()];
+    while let Some(d) = left.pop() {
+        for e in std::fs::read_dir(&d).with_context(|| format!("no se pudo leer {}", d.display()))? {
+            let p = e?.path();
+            if p.is_dir() {
+                left.push(p);
+                continue;
+            }
+            let name = p.strip_prefix(dir)?.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+            // Cloudflare's options are not served.
+            if name != "_headers" && name != page::FILE {
+                files.insert(name, hash_file(&p)?.0);
+            }
+        }
+    }
+    let p = page::Page { version: o.req("--version")?.to_string(), channel: Channel::parse(o.req("--channel")?).context("canal: stable, beta o nightly")?, files };
+    let signed = page::sign(&p, &read_secret(o)?).map_err(|e| anyhow::anyhow!("{e}"))?;
+    std::fs::write(dir.join(page::FILE), signed)?;
+    println!("{} ficheros firmados", p.files.len());
     Ok(())
 }
 

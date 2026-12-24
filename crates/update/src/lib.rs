@@ -11,6 +11,7 @@ pub mod download;
 pub mod error;
 pub mod gate;
 pub mod index;
+pub mod page;
 pub mod policy;
 pub mod state;
 pub mod updater;

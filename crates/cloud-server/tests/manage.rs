@@ -929,3 +929,27 @@ async fn a_removal_the_server_never_took_is_asked_again() {
     wait_until(T, "given up", || !a.acct.removals_pending()).await;
     assert_eq!(a.acct.devices().await.unwrap().len(), 2);
 }
+
+/// A browser on somebody else's computer: its session is short, and once it leaves there is nothing to remove.
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_elses_computer_leaves_nothing_behind() {
+    let srv = Server::start(&[]);
+    let a = Client::signup(&srv, "away@example.test", "a").await;
+    let b = Client::another_device(&srv, &a, "b").await;
+    b.acct.brief().await.unwrap();
+    let left = |c: &Client| {
+        let id = c.device.id().to_string();
+        srv.db().conn().query_row("SELECT MAX(expires_at) FROM sessions WHERE device_id = ?1", [id], |r| r.get::<_, i64>(0)).unwrap() - folio_cloud::db::now_ms()
+    };
+    assert!(left(&b) <= folio_cloud::db::BRIEF_TTL_MS);
+    assert!(left(&a) > folio_cloud::db::BRIEF_TTL_MS, "only that one");
+    // Used, it is renewed for as short a time.
+    srv.db().conn().execute("UPDATE sessions SET expires_at = expires_at - 7200000 WHERE device_id = ?1", [b.device.id().to_string()]).unwrap();
+    let ids = |d: Vec<manage::DeviceInfo>| d.into_iter().map(|d| d.id).collect::<Vec<_>>();
+    assert_eq!(ids(b.acct.devices().await.unwrap()), [b.device.id(), a.device.id()]);
+    let now = left(&b);
+    assert!(now <= folio_cloud::db::BRIEF_TTL_MS && now > folio_cloud::db::BRIEF_TTL_MS - 60_000, "{now}");
+    assert_eq!(a.acct.devices().await.unwrap().len(), 2, "while it is there it can be removed");
+    b.acct.clone().sign_out().await.unwrap();
+    assert_eq!(ids(a.acct.devices().await.unwrap()), [a.device.id()]);
+}

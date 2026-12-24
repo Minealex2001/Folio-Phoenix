@@ -1,0 +1,155 @@
+package app.folio.ui
+
+import android.content.res.AssetManager
+import android.util.Xml
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.xmlpull.v1.XmlPullParser
+import java.util.concurrent.ConcurrentHashMap
+
+/** The colours of Folio (`crates/ui/src/tokens.rs`). */
+@Immutable
+class Colors(
+    val chrome: Color, val content: Color, val sunken: Color, val surface: Color, val raised: Color, val chip: Color,
+    val line: Color, val lineStrong: Color,
+    val strong: Color, val text: Color, val second: Color, val muted: Color, val faint: Color,
+    val accent: Color, val onAccent: Color, val accentText: Color, val danger: Color, val warning: Color, val info: Color,
+) {
+    val accentSoft = accent.copy(alpha = .16f)
+}
+
+private val Moss = Color(0xFFA9C06A)
+
+private val Dark = Colors(
+    Color(0xFF141513), Color(0xFF181917), Color(0xFF1B1C19), Color(0xFF1E1F1C), Color(0xFF232421), Color(0xFF262724),
+    Color(0xFF222320), Color(0xFF33342F),
+    Color(0xFFF4F3ED), Color(0xFFECEBE5), Color(0xFFB4B5AB), Color(0xFFA3A49B), Color(0xFF8A8B82),
+    Moss, Color(0xFF161A0C), lerp(Color.White, Moss, .45f), Color(0xFFE5735F), Color(0xFFE0B25C), Color(0xFF8FB6D9),
+)
+
+private val Light = Colors(
+    Color(0xFFF1F0EA), Color(0xFFFBFAF6), Color(0xFFF3F2EC), Color.White, Color.White, Color(0xFFE9E8E0),
+    Color(0xFFE2E1D9), Color(0xFFC4C3B9),
+    Color(0xFF191A16), Color(0xFF23241F), Color(0xFF4B4C45), Color(0xFF5C5D55), Color(0xFF6C6D64),
+    lerp(Color.Black, Moss, .58f), Color.White, lerp(Color.Black, Moss, .5f), Color(0xFFB4412E), Color(0xFF8A6417), Color(0xFF3A6A94),
+)
+
+private val LocalColors = staticCompositionLocalOf { Dark }
+private val LocalSerif = staticCompositionLocalOf<FontFamily> { FontFamily.Serif }
+private val LocalMono = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }
+
+val colors: Colors @Composable get() = LocalColors.current
+val serif: FontFamily @Composable get() = LocalSerif.current
+val mono: FontFamily @Composable get() = LocalMono.current
+
+@OptIn(ExperimentalTextApi::class)
+private fun family(a: AssetManager, upright: String, slanted: String?): FontFamily {
+    val weights = listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
+    fun of(file: String, style: FontStyle) = weights.map { Font("fonts/$file.ttf", a, it, style, FontVariation.Settings(it, style)) }
+    return FontFamily(of(upright, FontStyle.Normal) + slanted?.let { of(it, FontStyle.Italic) }.orEmpty())
+}
+
+@Composable
+fun FolioTheme(content: @Composable () -> Unit) {
+    val dark = isSystemInDarkTheme()
+    val c = if (dark) Dark else Light
+    val assets = LocalContext.current.assets
+    val sans = remember { family(assets, "InterVariable", "InterVariable-Italic") }
+    val serif = remember { family(assets, "SourceSerif4Variable-Roman", "SourceSerif4Variable-Italic") }
+    val mono = remember { FontFamily(Font("fonts/JetBrainsMono-Regular.ttf", assets)) }
+    CompositionLocalProvider(LocalColors provides c, LocalSerif provides serif, LocalMono provides mono) {
+        MaterialTheme(colorScheme = scheme(c, dark), typography = type(sans)) {
+            CompositionLocalProvider(LocalContentColor provides c.text, content = content)
+        }
+    }
+}
+
+private fun scheme(c: Colors, dark: Boolean): ColorScheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
+    primary = c.accent, onPrimary = c.onAccent, primaryContainer = c.accentSoft, onPrimaryContainer = c.accentText,
+    secondary = c.accent, onSecondary = c.onAccent, secondaryContainer = c.accentSoft, onSecondaryContainer = c.accentText,
+    background = c.content, onBackground = c.text, surface = c.content, onSurface = c.text, onSurfaceVariant = c.second,
+    surfaceContainerLowest = c.content, surfaceContainerLow = c.raised, surfaceContainer = c.raised, surfaceContainerHigh = c.raised, surfaceContainerHighest = c.chip,
+    outline = c.lineStrong, outlineVariant = c.line, error = c.danger, onError = c.onAccent,
+)
+
+private fun type(f: FontFamily): Typography {
+    val t = Typography()
+    fun TextStyle.of(size: Float, line: Float, w: FontWeight = FontWeight.Normal) = copy(fontFamily = f, fontSize = size.sp, lineHeight = line.sp, fontWeight = w, letterSpacing = 0.sp)
+    return Typography(
+        headlineMedium = t.headlineMedium.of(26f, 32f, FontWeight.SemiBold),
+        titleLarge = t.titleLarge.of(19f, 25f, FontWeight.SemiBold),
+        titleMedium = t.titleMedium.of(16f, 22f, FontWeight.SemiBold),
+        titleSmall = t.titleSmall.of(15f, 20f, FontWeight.SemiBold),
+        bodyLarge = t.bodyLarge.of(16f, 24.8f),
+        bodyMedium = t.bodyMedium.of(15f, 21f),
+        bodySmall = t.bodySmall.of(12.5f, 17f),
+        labelLarge = t.labelLarge.of(15f, 20f, FontWeight.SemiBold),
+        labelMedium = t.labelMedium.of(13f, 18f, FontWeight.Medium),
+        labelSmall = t.labelSmall.of(12f, 16f, FontWeight.Medium),
+    )
+}
+
+private val icons = ConcurrentHashMap<String, ImageVector>()
+
+/** An icon of the desktop (`crates/ui/assets/icons`), drawn the same. */
+@Composable
+fun Glyph(name: String, label: String?, modifier: Modifier = Modifier, size: Dp = 21.dp, tint: Color = LocalContentColor.current) {
+    val assets = LocalContext.current.assets
+    Icon(remember(name) { icons.getOrPut(name) { glyph(assets, name) } }, label, modifier.then(Modifier.sizeOf(size)), tint)
+}
+
+/** Lucide's SVG: paths, circles, rectangles and lines, 24 by 24, drawn with a round pen. */
+private fun glyph(assets: AssetManager, name: String): ImageVector {
+    val out = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+    assets.open("icons/$name.svg").use { file ->
+        val x = Xml.newPullParser().apply { setInput(file, null) }
+        fun n(k: String) = x.getAttributeValue(null, k)?.toFloatOrNull() ?: 0f
+        while (x.next() != XmlPullParser.END_DOCUMENT) {
+            if (x.eventType != XmlPullParser.START_TAG) continue
+            val d = when (x.name) {
+                "path" -> x.getAttributeValue(null, "d")
+                "circle" -> n("r").let { r -> "M${n("cx") - r} ${n("cy")}a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0z" }
+                "line" -> "M${n("x1")} ${n("y1")}L${n("x2")} ${n("y2")}"
+                "rect" -> {
+                    val (w, h) = n("width") to n("height")
+                    val r = maxOf(n("rx"), n("ry"))
+                    "M${n("x") + r} ${n("y")}h${w - 2 * r}a$r $r 0 0 1 $r ${r}v${h - 2 * r}a$r $r 0 0 1 ${-r} ${r}h${-(w - 2 * r)}a$r $r 0 0 1 ${-r} ${-r}v${-(h - 2 * r)}a$r $r 0 0 1 $r ${-r}z"
+                }
+                "polyline" -> "M" + x.getAttributeValue(null, "points")
+                else -> null
+            } ?: continue
+            out.addPath(PathParser().parsePathString(d).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+        }
+    }
+    return out.build()
+}

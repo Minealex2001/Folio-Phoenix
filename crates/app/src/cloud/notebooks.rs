@@ -246,7 +246,7 @@ pub(super) fn note_password_due(dir: &Path, due: Option<Due>) {
     }
 }
 
-fn read_link(dir: &Path) -> Option<Uuid> {
+pub(super) fn read_link(dir: &Path) -> Option<Uuid> {
     let v: serde_json::Value = serde_json::from_slice(&folio_store::fs::read(link_file(dir)).ok()?).ok()?;
     v.get("notebook")?.as_str()?.parse().ok()
 }

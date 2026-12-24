@@ -50,6 +50,17 @@ jobs:
       - run: tools/web/build.sh "$RUNNER_TEMP/folio-web" site
         env:
           WASM_BINDGEN: ${{ runner.temp }}/wb/bin/wasm-bindgen
+      # So that Folio on a computer can tell that the page is Folio's (crates/update/src/page.rs). Only master's: what a branch
+      # puts to be tried says it is not signed.
+      - name: Sign
+        if: github.ref == 'refs/heads/master'
+        env:
+          KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::notice::FOLIO_UPDATE_SIGNING_KEY is not set: the page is not signed."; exit 0; fi
+          cargo build --locked -q -p folio-sign
+          ws=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          FOLIO_UPDATE_SIGNING_KEY="$KEY" target/debug/folio-sign web --channel "$FOLIO_CHANNEL" --version "${FOLIO_VERSION:-$ws}" "$RUNNER_TEMP/folio-web"
       - uses: actions/upload-artifact@v7
         with:
           name: folio-web

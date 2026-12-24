@@ -30,6 +30,7 @@ export async function parts(id) {
 
 // All of it or nothing. `files`: [id, name, size]; `parts`: [id, n, bytes]; `cut`: [id, parts it keeps]; `gone`: ids.
 export function commit(files, parts, cut, gone) {
+  if (!db) return Promise.resolve();
   return new Promise((ok, no) => {
     const tx = db.transaction(['files', 'parts'], 'readwrite', { durability: 'strict' });
     tx.oncomplete = () => ok();
@@ -62,9 +63,25 @@ export async function secrets() {
 }
 
 export async function keep(bytes) {
+  if (!db) return;
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key(), bytes);
   await done(db.transaction('keys', 'readwrite').objectStore('keys').put({ iv, data }, 'secrets'));
+}
+
+// Everything goes, and from now on nothing is written: somebody else's computer.
+export async function erase() {
+  if (!db) return;
+  const old = db, name = old.name;
+  db = undefined;
+  await new Promise((ok, no) => {
+    const all = ['files', 'parts', 'keys'], tx = old.transaction(all, 'readwrite', { durability: 'strict' });
+    tx.oncomplete = () => ok();
+    tx.onabort = () => no(tx.error);
+    for (const s of all) tx.objectStore(s).clear();
+  });
+  old.close();
+  indexedDB.deleteDatabase(name);
 }
 
 export const soon = (f) => { setTimeout(f, 0); };

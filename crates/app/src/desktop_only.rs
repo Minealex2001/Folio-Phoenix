@@ -29,7 +29,7 @@ pub(crate) fn download_url() -> &'static str {
 /// The browser can make an app of this page now (`crates/app/web/page.js`).
 pub(crate) fn can_install() -> bool {
     #[cfg(target_arch = "wasm32")]
-    return crate::web::installer().is_some();
+    return !crate::web::is_away() && crate::web::installer().is_some();
     #[cfg(not(target_arch = "wasm32"))]
     false
 }

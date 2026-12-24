@@ -25,6 +25,7 @@ mod encrypted;
 mod meetings;
 mod members;
 pub mod merge;
+pub mod notebooks;
 mod pagemeta;
 mod quill;
 mod quill_memory;

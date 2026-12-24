@@ -1,0 +1,51 @@
+# Folio en el teléfono
+
+Android primero (C6 de `PLAN_FOLIO_CLOUD.md`); iOS después, con el mismo núcleo. Maqueta: `crates/ui/mockup/movil/index.html`.
+
+## Piezas
+
+| Dónde | Qué es |
+|---|---|
+| `crates/mobile` (`folio-mobile`) | El núcleo del teléfono: libretas, cuenta y sincronización detrás de llamadas que Kotlin puede hacer. Sin interfaz. Es el mismo `folio-store` y `folio-sync` del escritorio |
+| `tools/folio-calls` | Escribe el lado de Kotlin de esas llamadas (UniFFI). No se versiona: lo hace Gradle al compilar |
+| `android/` | La app: Kotlin y Compose, nativa. Iconos y letras salen de `crates/ui/assets`; los textos, de `crates/i18n` (`mobile.ftl` y los que ya había) |
+| `tools/ci/android.sh` | Recorre la app entera en un emulador contra un Folio Cloud de verdad |
+
+- Todas las llamadas del núcleo bloquean: en la app van por `Phone.calls`, una detrás de otra, nunca en el hilo de la interfaz.
+- Un texto nuevo de la app va en `mobile.ftl`, en los dos idiomas, y se pide con `tr("mobile-…")`; la prueba de `folio-i18n` lee también los `.kt`.
+- **Escribir:** lo que se escribe se guarda con el texto del que se partía (`write_text(base, text)`), y lo que llega de otro equipo en la misma
+  línea se junta con lo que aún no se ha guardado (`merge`). Un bloque nuevo lleva el identificador que le da la app.
+- **Secretos:** cada uno en un fichero cifrado con una clave del Keystore del teléfono, que no sale de él. Nada va a las copias de Google.
+- **Certificados:** los comprueba Android (`crates/sync/src/vouch.rs`), con los que haya añadido la persona; el nombre, el núcleo. Un servidor de
+  casa se acepta por su código, comparándolo con el del panel, igual que en el escritorio.
+
+## Qué hace hoy
+
+Entrar o crear la cuenta (con clave de recuperación y servidor propio), usarla sin cuenta, traer y abrir libretas (también con contraseña),
+Inicio, Tareas, árbol, búsqueda, y leer y escribir páginas: texto, títulos, listas, casillas, tareas, citas, avisos, desplegables y código.
+Las imágenes se ven. Lo demás (tablas, bases de datos, tableros, lienzos…) se enseña con su nombre y no se puede cambiar.
+
+**Sin hacer:** Calendario, Reuniones, Quill, adjuntar y hacer fotos, sincronizar con la app cerrada y avisos, passkeys, desbloqueo con huella,
+compartir hacia Folio, pestañas, elegir la barra de abajo, historial, borrar la cuenta. iOS entero.
+
+## Compilar
+
+Hace falta Rust con `aarch64-linux-android` (y `x86_64-linux-android` para el emulador de un PC), Java 21 y el SDK de Android con el
+NDK 28.2.13676358 (Android Studio los instala).
+
+```
+cd android
+./gradlew :app:assembleDebug                      # app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:assembleDebug -Pfolio.abis=x86_64  # para el emulador
+```
+
+La de depuración es **Folio Nightly** (`app.folio.nightly`): otra app, con sus datos y el servidor de pruebas. `release` es `app.folio`.
+
+- Pruebas del núcleo: `cargo build -p folio-cloud` y `cargo test -p folio-mobile` (dos teléfonos contra un servidor de verdad).
+- CI: Actions › CI con «Sistemas» `android`. Deja el APK (`folio-android`) y las capturas (`android-pictures`).
+
+## Firma
+
+La clave de las versiones es una y para siempre: Android no actualiza una app firmada con otra. La crea el dueño y vive solo en los secretos de
+Actions, nunca en el repositorio. Gradle la toma de `FOLIO_ANDROID_KEYSTORE` (ruta del fichero, alias `folio`) y `FOLIO_ANDROID_KEYSTORE_PASSWORD`.
+Sin ella, solo se puede instalar la de depuración, que se firma con una clave de cada máquina: para poner encima la de otra hay que desinstalar antes.

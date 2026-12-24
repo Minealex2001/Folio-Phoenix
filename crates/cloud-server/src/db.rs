@@ -26,8 +26,11 @@ use sha2::{Digest, Sha256};
 /// 5: sessions that must prove themselves, and the recovery key's proof. 6: C3d (the admin panel,
 /// `admin/db.rs`; suspended and deleted accounts). 7: deletion by the account's owner, the language to write to
 /// each account in, and which devices it was told about. 8: attachments nobody uses. 9: the website
-/// (`oauth/db.rs`).
-const SCHEMA_VERSION: i64 = 10;
+/// (`oauth/db.rs`). 10: plans, backups and versions (`plans.rs`). 11: sessions on somebody else's computer.
+const SCHEMA_VERSION: i64 = 11;
+
+/// Added in 11. `brief`: a browser on somebody else's computer ([`Db::make_brief`]).
+const SCHEMA_11: &str = "ALTER TABLE devices ADD COLUMN brief INTEGER NOT NULL DEFAULT 0;";
 
 /// Added in 7. `delete_own`: its owner asked for the deletion (`delete_after`) and may take it back; an
 /// administrator's is not theirs to undo. `lang`: `es` or `en`, NULL until a client says. `known`: the device has
@@ -151,6 +154,8 @@ CREATE TABLE blobs (notebook_id TEXT, blob_id TEXT, bytes INTEGER NOT NULL, crea
 
 /// Sessions last this long without use (renewed when used).
 pub const SESSION_TTL_MS: i64 = 90 * 24 * 3600 * 1000;
+/// Of a session on somebody else's computer: it ends when its tab is closed, and if nobody says so, after this long unused.
+pub const BRIEF_TTL_MS: i64 = 12 * 3600 * 1000;
 
 /// How exact a device's `last_seen` is.
 const SEEN_EVERY_MS: i64 = 5 * 60 * 1000;
@@ -259,7 +264,7 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // What each older schema still needs: all that came after it.
-        const STEPS: [&str; 9] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10];
+        const STEPS: [&str; 10] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11];
         let steps: Option<&[&str]> = match v {
             0 => Some(&STEPS),
             2..SCHEMA_VERSION => Some(&STEPS[v as usize - 1..]),
@@ -380,29 +385,42 @@ impl Db {
     /// one it opens later can only try to prove itself.
     pub fn session(&self, token: &str) -> Result<Option<Authed>> {
         let h = token_hash(token);
-        let row: Option<(String, String, Vec<u8>, i64, bool, Option<i64>, bool, bool, Option<i64>, Option<String>)> = self
+        let row: Option<(String, String, Vec<u8>, i64, bool, Option<i64>, bool, bool, Option<i64>, Option<String>, bool)> = self
             .conn
             .query_row(
-                "SELECT d.id, d.account_id, d.ed25519, s.expires_at, a.sealed_identity IS NOT NULL, d.last_seen, s.proven, a.suspended_at IS NOT NULL OR (a.delete_after IS NOT NULL AND a.delete_own = 0), a.delete_after, a.lang FROM sessions s JOIN devices d ON d.id = s.device_id
+                "SELECT d.id, d.account_id, d.ed25519, s.expires_at, a.sealed_identity IS NOT NULL, d.last_seen, s.proven, a.suspended_at IS NOT NULL OR (a.delete_after IS NOT NULL AND a.delete_own = 0), a.delete_after, a.lang, d.brief FROM sessions s JOIN devices d ON d.id = s.device_id
                  JOIN accounts a ON a.id = d.account_id WHERE s.token_hash = ?1 AND (d.revoked_at IS NULL OR s.proven = 0)",
                 [&h],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?)),
             )
             .optional()?;
-        let Some((dev, acc, key, exp, ready, seen, proven, suspended, leaving, lang)) = row else { return Ok(None) };
+        let Some((dev, acc, key, exp, ready, seen, proven, suspended, leaving, lang, brief)) = row else { return Ok(None) };
         let now = now_ms();
         if exp < now {
             return Ok(None);
         }
         // Renew at most once an hour (a write per request is not needed).
-        if exp - now < SESSION_TTL_MS - 3600 * 1000 {
-            self.conn.execute("UPDATE sessions SET expires_at = ?2 WHERE token_hash = ?1", params![h, now + SESSION_TTL_MS])?;
+        let ttl = if brief { BRIEF_TTL_MS } else { SESSION_TTL_MS };
+        if exp - now < ttl - 3600 * 1000 {
+            self.conn.execute("UPDATE sessions SET expires_at = ?2 WHERE token_hash = ?1", params![h, now + ttl])?;
         }
         if !suspended && seen.is_none_or(|s| now - s > SEEN_EVERY_MS) {
             self.conn.execute("UPDATE devices SET last_seen = ?2 WHERE id = ?1", params![dev, now])?;
         }
         let Ok(key) = <[u8; 32]>::try_from(key.as_slice()) else { return Ok(None) };
         Ok(Some(Authed { account: acc.parse()?, device: dev.parse()?, device_key: key, ready, proven, suspended, leaving, lang: lang.as_deref().and_then(Lang::parse), token_hash: h }))
+    }
+
+    /// The device of `token_hash` is on somebody else's computer: its sessions last [`BRIEF_TTL_MS`] unused, and once
+    /// none is left nobody has to remove it.
+    pub fn make_brief(&mut self, token_hash: &[u8]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE devices SET brief = 1 WHERE id = (SELECT device_id FROM sessions WHERE token_hash = ?1)", [token_hash])?;
+        tx.execute(
+            "UPDATE sessions SET expires_at = MIN(expires_at, ?2) WHERE device_id = (SELECT device_id FROM sessions WHERE token_hash = ?1)",
+            params![token_hash, now_ms() + BRIEF_TTL_MS],
+        )?;
+        Ok(tx.commit()?)
     }
 
     pub fn delete_session(&self, token_hash: &[u8]) -> Result<()> {
@@ -430,9 +448,13 @@ impl Db {
     }
 
     pub fn devices_of(&self, account: Uuid) -> Result<Vec<DeviceRow>> {
-        let mut st = self.conn.prepare("SELECT id, COALESCE(label, ''), created_at, last_seen, revoked_at IS NOT NULL FROM devices WHERE account_id = ?1 ORDER BY created_at, id")?;
+        let mut st = self.conn.prepare(
+            "SELECT id, COALESCE(label, ''), created_at, last_seen, revoked_at IS NOT NULL,
+               brief = 1 AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.device_id = devices.id AND s.expires_at > ?2)
+             FROM devices WHERE account_id = ?1 ORDER BY created_at, id",
+        )?;
         let v = st
-            .query_map([account.to_string()], |r| Ok(DeviceRow { id: uuid_of(r.get(0)?)?, label: r.get(1)?, added_ms: r.get(2)?, last_seen_ms: r.get(3)?, revoked: r.get(4)? }))?
+            .query_map(params![account.to_string(), now_ms()], |r| Ok(DeviceRow { id: uuid_of(r.get(0)?)?, label: r.get(1)?, added_ms: r.get(2)?, last_seen_ms: r.get(3)?, revoked: r.get(4)?, left: r.get(5)? }))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
@@ -1214,9 +1236,9 @@ impl Db {
 mod tests {
     use super::*;
 
-    /// A database of an earlier version (schema 2 to 9) opens, keeps what it had and gets what is new.
+    /// A database of an earlier version (schema 2 to 10) opens, keeps what it had and gets what is new.
     #[test]
-    fn schemas_2_to_9_are_migrated() {
+    fn schemas_2_to_10_are_migrated() {
         migrated(2, SCHEMA);
         migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
         migrated(4, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4}"));
@@ -1224,6 +1246,7 @@ mod tests {
         migrated(6, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6}"));
         migrated(7, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7}"));
         migrated(9, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} INSERT INTO settings VALUES ('default_limit', '9');"));
+        migrated(10, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10}"));
     }
 
     fn migrated(from: i64, schema: &str) {

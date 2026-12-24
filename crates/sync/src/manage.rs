@@ -89,12 +89,13 @@ impl Account {
         let me = self.device.id();
         // A device with a session that never opened the keys is not in the signed list; one whose removal was
         // cut short is still there. Both can be removed.
+        let gone: Vec<Uuid> = rows.iter().filter(|r| r.left && r.id != me).map(|r| r.id).collect();
         let mut out: Vec<DeviceInfo> = rows
             .into_iter()
-            .filter(|r| !r.revoked || list.device(&r.id).is_some())
+            .filter(|r| !gone.contains(&r.id) && (!r.revoked || list.device(&r.id).is_some()))
             .map(|r| DeviceInfo { id: r.id, label: r.label, added_ms: list.device(&r.id).map_or(r.added_ms, |d| d.added_ms), last_seen_ms: r.last_seen_ms, this_device: r.id == me })
             .collect();
-        for d in list.devices.iter().filter(|d| !out.iter().any(|o| o.id == d.id)).collect::<Vec<_>>() {
+        for d in list.devices.iter().filter(|d| !gone.contains(&d.id) && !out.iter().any(|o| o.id == d.id)).collect::<Vec<_>>() {
             // Signed, but the server says nothing of it.
             out.push(DeviceInfo { id: d.id, label: String::new(), added_ms: d.added_ms, last_seen_ms: None, this_device: d.id == me });
         }

@@ -87,6 +87,10 @@ pub struct CloudSettings {
     devices: Load<Vec<DeviceInfo>>,
     notebooks: Load<usize>,
     gone: Option<Gone>,
+    /// «Folio en el navegador»: what was found, or why it could not be looked at. `None`: not asked.
+    #[cfg(not(target_arch = "wasm32"))]
+    web: Option<Result<super::web_page::Verdict, String>>,
+    web_task: Option<Task<()>>,
     load_task: Option<Task<()>>,
     gone_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
@@ -151,6 +155,9 @@ impl CloudSettings {
             devices: Load::Waiting,
             notebooks: Load::Waiting,
             gone: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            web: None,
+            web_task: None,
             load_task: None,
             gone_task: None,
             _subs: subs,
@@ -219,6 +226,11 @@ impl CloudSettings {
     // ---------------------------------------------------------------- the server
 
     fn choose_server(&mut self, own: bool, cx: &mut Context<Self>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.web = None;
+        }
+        self.web_task = None;
         if own == self.own {
             return;
         }
@@ -332,7 +344,59 @@ impl CloudSettings {
                 g = g.row(div().flex().items_center().gap(t.space_2).px(t.space_4).py(t.space_3).child(div().flex_1().min_w_0().child(self.f_server.clone())).child(button));
             }
         }
+        if !self.server_pending() {
+            g = g.rows(self.web_row(cx));
+        }
         SettingsSection::new(tr!("cloud-set-page-server")).child(g).into_any_element()
+    }
+
+    /// Whether the web page of the server is Folio's (`web_page.rs`). A page has nothing to say of itself.
+    #[cfg(target_arch = "wasm32")]
+    fn web_row(&self, _: &mut Context<Self>) -> Option<SettingsRow> {
+        None
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn web_row(&self, cx: &mut Context<Self>) -> Option<SettingsRow> {
+        use super::web_page::Verdict;
+        let at = find::shown(super::web_page::address(self.cloud.read(cx).server())).to_string();
+        let said = match &self.web {
+            None => at,
+            Some(Ok(Verdict::Good { version })) => tr!("cloud-set-web-good", version = version.as_str()),
+            Some(Ok(Verdict::Unsigned)) => tr!("cloud-set-web-unsigned"),
+            Some(Ok(Verdict::Altered)) => tr!("cloud-set-web-altered"),
+            Some(Ok(Verdict::NoPage)) => tr!("cloud-set-web-none"),
+            Some(Err(e)) => e.clone(),
+        };
+        let mut row = SettingsRow::new(tr!("cloud-set-web")).description(said).control(
+            Button::new("cset-web", tr!("cloud-set-web-check")).outline().busy(self.web_task.is_some()).disabled(self.web_task.is_some()).on_click(cx.listener(|this, _, _, cx| this.check_web(cx))),
+        );
+        match &self.web {
+            Some(Ok(Verdict::Good { .. })) => row = row.badge(Chip::new(tr!("cloud-set-web-original")).selected(true)),
+            Some(Ok(Verdict::Altered)) => row = row.danger(true),
+            _ => {}
+        }
+        Some(row)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_web(&mut self, cx: &mut Context<Self>) {
+        let base = super::web_page::address(self.cloud.read(cx).server()).to_string();
+        let t = self.cloud.update(cx, |c, cx| c.run(async move { super::web_page::check(&base, &folio_update::TrustedKeys::release()?).await }, cx));
+        self.web = None;
+        self.web_task = Some(cx.spawn(async move |this, cx| {
+            let r = t.await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = &r {
+                    crate::diag::info("cloud: the web page could not be looked at", &[("error", crate::diag::err(e))]);
+                }
+                this.web = Some(r.map_err(|e| error_text(&e)));
+                this.web_task = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     /// Where it is, under «Propio».
@@ -511,6 +575,7 @@ impl CloudSettings {
             .py(t.space_3_5)
             .child(Avatar::new(email.clone()).soft())
             .child(div().flex_1().min_w_0().truncate().text_size(t.text_md).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(email.clone()))
+            .when(self.cloud.read(cx).is_away(), |d| d.child(div().flex_none().text_size(t.text_sm).text_color(t.text_muted).child(tr!("cloud-set-st-away"))))
             .child(Button::new("cset-out", tr!("cloud-set-sign-out")).on_click(cx.listener(|this, _, _, cx| this.ask_sign_out(cx))));
         let mut g = SettingsGroup::new().row(head);
         let mut full = matches!(open_state(self.cloud.read(cx)), Some(OpenState::Full));
@@ -748,7 +813,7 @@ impl CloudSettings {
             _ => tr!("cloud-set-no-session"),
         };
         SettingsSection::new(tr!("cloud-set-page-server"))
-            .child(SettingsGroup::new().row(SettingsRow::new(title).description(state)).row(SettingsRow::new(tr!("cloud-set-server-change")).description(tr!("cloud-set-server-change-sub"))))
+            .child(SettingsGroup::new().row(SettingsRow::new(title).description(state)).row(SettingsRow::new(tr!("cloud-set-server-change")).description(tr!("cloud-set-server-change-sub"))).rows(self.web_row(cx)))
             .into_any_element()
     }
 

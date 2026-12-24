@@ -1,0 +1,143 @@
+package app.folio
+
+import android.content.Context
+import android.content.Intent
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import app.folio.core.tr
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.net.Socket
+import java.util.UUID
+
+/**
+ * The whole way, touching the screen: an account on a real server, a notebook, a page, a task, and the app closed and
+ * opened again. tools/ci/android.sh starts the server and brings the pictures.
+ */
+@RunWith(AndroidJUnit4::class)
+class WholeTest {
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private val app: Context = inst.targetContext
+    private val phone = UiDevice.getInstance(inst)
+    private val server = "127.0.0.1:8787"
+
+    private fun find(s: BySelector, ms: Long = 20_000): UiObject2 {
+        val o = phone.wait(Until.findObject(s), ms)
+        if (o == null) snap("fail")
+        assertNotNull("not on the screen: $s", o)
+        return o
+    }
+
+    private fun tap(text: String) = find(By.text(text)).click()
+    private fun press(label: String) = find(By.desc(label)).click()
+
+    private fun type(label: String, text: String) {
+        val f = find(By.clazz("android.widget.EditText").desc(label))
+        f.click()
+        f.text = text
+    }
+
+    private fun snap(name: String) {
+        phone.waitForIdle(1500)
+        phone.takeScreenshot(File(app.getExternalFilesDir(null), "$name.png"))
+    }
+
+    private fun open() {
+        app.startActivity(app.packageManager.getLaunchIntentForPackage(app.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK))
+        phone.wait(Until.hasObject(By.pkg(app.packageName)), 20_000)
+    }
+
+    /** What the server would have mailed. By hand: Android does not let the app speak plain HTTP. */
+    private fun code(mail: String): String = Socket("127.0.0.1", 8787).use { s ->
+        s.getOutputStream().write("GET /dev/last-code?email=$mail HTTP/1.0\r\nHost: $server\r\n\r\n".toByteArray())
+        val all = s.getInputStream().readBytes().decodeToString()
+        Regex("\"code\":\"(\\d{6})\"").find(all)!!.groupValues[1]
+    }
+
+    @Test
+    fun an_account_a_page_a_task_and_back() {
+        val mail = "ana-${UUID.randomUUID().toString().take(8)}@example.com"
+        val password = UUID.randomUUID().toString()
+        open()
+        // The core's words, once the app has set the language.
+        find(By.text("Folio"))
+        snap("1-welcome")
+
+        tap(tr("mobile-welcome-in"))
+        type(tr("mobile-email"), mail)
+        tap(tr("mobile-server-own"))
+        type(tr("mobile-server-address"), "http://$server")
+        snap("2-sign-in")
+        tap(tr("mobile-continue"))
+        find(By.text(tr("mobile-code-title")))
+        type(tr("mobile-code"), code(mail))
+        find(By.text(tr("mobile-create-title")))
+        type(tr("mobile-password"), password)
+        type(tr("mobile-password-again"), password)
+        tap(tr("mobile-continue"))
+        find(By.text(tr("mobile-key-title")))
+        tap(tr("mobile-key-saved"))
+
+        tap(tr("mobile-notebook-new"))
+        type(tr("mobile-notebook-name"), "Casa")
+        tap(tr("mobile-welcome-new"))
+        find(By.text(tr("mobile-recent-none")))
+        snap("3-home")
+
+        press(tr("mobile-new"))
+        tap(tr("mobile-new-page"))
+        type(tr("mobile-title-hint"), "Compra")
+        press(tr("mobile-block-add"))
+        type(tr("mobile-write-hint"), "# Fruta")
+        // The keyboard itself: Enter makes another line, Backspace joins them again.
+        phone.pressEnter()
+        find(By.clazz("android.widget.EditText").desc(tr("mobile-write-hint")))
+        inst.sendStringSync("- manzanas")
+        phone.pressEnter()
+        inst.sendStringSync("peras")
+        snap("4-page")
+        find(By.text("peras"))
+        press(tr("mobile-keyboard-hide"))
+        // The marks are gone, and what is left is a list.
+        find(By.text("manzanas"))
+        press(tr("mobile-back"))
+        find(By.text("Compra"))
+
+        press(tr("mobile-new"))
+        tap(tr("mobile-new-task"))
+        type(tr("mobile-new-task"), "Llamar")
+        tap(tr("mobile-add"))
+        find(By.text("Llamar"))
+        snap("5-home")
+        tap(tr("mobile-tasks"))
+        find(By.text(tr("mobile-done-tasks")))
+        snap("6-tasks")
+        press("Llamar")
+        assertTrue("a done task leaves", phone.wait(Until.gone(By.text("Llamar")), 10_000))
+        find(By.desc(tr("mobile-sync-done")), 40_000)
+
+        press(tr("mobile-search"))
+        type(tr("mobile-search"), "manzanas")
+        find(By.textContains("manzanas").clazz("android.widget.TextView"))
+        snap("7-search")
+        press(tr("mobile-back"))
+
+        press(tr("mobile-pages"))
+        find(By.text("Compra"))
+        snap("8-pages")
+        phone.pressBack()
+
+        open()
+        tap("Compra")
+        find(By.text("peras"))
+        snap("9-again")
+    }
+}

@@ -61,7 +61,7 @@ pub(crate) fn agent_for_anyone(config: ureq::config::Config, provider: Arc<Crypt
     Ok(with(config, Arc::new(ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions()?.dangerous().with_custom_certificate_verifier(v).with_no_client_auth())))
 }
 
-fn with(config: ureq::config::Config, c: Arc<ClientConfig>) -> ureq::Agent {
+pub(crate) fn with(config: ureq::config::Config, c: Arc<ClientConfig>) -> ureq::Agent {
     use ureq::unversioned::transport::TcpConnector;
     ureq::Agent::with_parts(config, ().chain(TcpConnector::default()).chain(Tls(c)), ureq::unversioned::resolver::DefaultResolver::default())
 }
@@ -160,7 +160,12 @@ impl Transport for Wrapped {
 
 /// An agent for `base`, whatever vouches for it.
 pub(crate) fn agent(config: ureq::config::Config, print: Option<&str>, provider: Arc<CryptoProvider>) -> ureq::Agent {
-    match print.map(|p| tls(p, provider)) {
+    let ours = match print {
+        Some(p) => Some(tls(p, provider)),
+        None if cfg!(target_os = "android") => Some(crate::vouch::tls(provider)),
+        None => None,
+    };
+    match ours {
         None => config.new_agent(),
         Some(Ok(c)) => with(config, c),
         // The provider has no version of TLS: every call says so.

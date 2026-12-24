@@ -41,6 +41,8 @@ pub mod manage;
 pub mod passkey;
 #[cfg(not(target_arch = "wasm32"))]
 mod pinned;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod vouch;
 mod removals;
 #[doc(hidden)] // the app's own tasks go with it
 pub mod rt;
@@ -56,4 +58,7 @@ pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
 pub use space::CloudBackup;
 pub use passkey::page::Browser;
 pub use passkey::{PasskeyAnswer, PasskeyError, PasskeyProvider, PasskeyRequest};
+#[cfg(not(target_arch = "wasm32"))]
+pub use transport::public;
+pub use engine::Ticket;
 pub use transport::{HttpError, MemoryHub, MemoryTransport, Rejected, Transport, Unreachable, WsTransport, http_status};

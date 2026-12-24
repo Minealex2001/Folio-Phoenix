@@ -40,6 +40,8 @@ extern "C" {
     async fn secrets() -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch)]
     async fn keep(bytes: &[u8]) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
+    async fn erase() -> Result<JsValue, JsValue>;
     fn soon(f: &JsValue);
     fn guard(busy: &Closure<dyn Fn() -> bool>);
 }
@@ -84,6 +86,8 @@ struct Files {
 }
 
 thread_local! {
+    /// Nothing is kept ([`forget`]).
+    static AWAY: Cell<bool> = const { Cell::new(false) };
     static FILES_HERE: RefCell<Option<Rc<Files>>> = const { RefCell::new(None) };
     static SECRETS: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
 }
@@ -104,7 +108,7 @@ impl Files {
 
     /// Everything written goes to the browser once this turn ends.
     fn ask(self: &Rc<Self>) {
-        if self.saving.get() || self.asked.replace(true) {
+        if AWAY.get() || self.saving.get() || self.asked.replace(true) {
             return;
         }
         let me = self.clone();
@@ -117,6 +121,9 @@ impl Files {
             return;
         }
         loop {
+            if AWAY.get() {
+                break;
+            }
             let (files, bytes, cut) = (Array::new(), Array::new(), Array::new());
             let mut taken: Vec<(Rc<RefCell<Base>>, BTreeSet<usize>, usize)> = Vec::new();
             let renamed = std::mem::take(&mut *self.renamed.borrow_mut());
@@ -176,7 +183,7 @@ impl Files {
     }
 
     fn busy(&self) -> bool {
-        self.asked.get() || self.saving.get() || self.failed.borrow().is_some()
+        !AWAY.get() && (self.asked.get() || self.saving.get() || self.failed.borrow().is_some())
     }
 }
 
@@ -541,6 +548,15 @@ pub async fn saved() -> Result<()> {
     Ok(())
 }
 
+/// This is somebody else's computer: what this site has in the browser is deleted, and from now on everything lives
+/// only in this tab.
+pub async fn forget() -> Result<()> {
+    AWAY.set(true);
+    // A transaction already on its way goes first: they are made one after another.
+    erase().await.map_err(why)?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------- secrets
 
 /// What a computer has in its keychain: here, encrypted with a key of the browser's own that no script can read.
@@ -558,6 +574,9 @@ pub fn set_secret(name: &str, value: Option<&[u8]>) {
         }
         serde_json::to_vec(&*s).unwrap_or_default()
     });
+    if AWAY.get() {
+        return;
+    }
     spawn_local(async move {
         if let Err(e) = keep(&all).await {
             folio_log::error("store: the browser did not keep a key", &[("error", folio_log::err(&why(e)))]);

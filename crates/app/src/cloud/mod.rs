@@ -19,6 +19,7 @@
 //! Development and tests: `docs/FOLIO_CLOUD_DESARROLLO.md`.
 
 pub mod account_dialog;
+mod away;
 pub mod boxes;
 pub mod conflict_ui;
 pub mod conflicts;
@@ -35,6 +36,8 @@ pub(crate) mod space_dialog;
 pub mod status_ui;
 pub mod sync_dialog;
 pub mod ui;
+#[cfg(not(target_arch = "wasm32"))]
+mod web_page;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -214,6 +217,8 @@ pub enum CloudEvent {
 
 pub struct Cloud {
     data: PathBuf,
+    /// «Este ordenador no es mío» was marked for the next account (`away.rs`).
+    wants_away: bool,
     notes: Notes,
     /// The account is being deleted from here; true once the server ended the session, which it does before it
     /// answers.
@@ -422,7 +427,7 @@ impl Cloud {
         let server = Server::load(&data);
         notebooks::clear_unfinished(&data);
         let notes = Notes::load(&data);
-        let mut me = Self { data, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), typed: None, password_waits: false, generation: 0, _watch: None, _task: None };
+        let mut me = Self { data, wants_away: false, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), typed: None, password_waits: false, generation: 0, _watch: None, _task: None };
         match folio_sync::account::saved_account(&me.data) {
             Ok(Some((base, email))) => {
                 // The account says which server it is on.
@@ -538,6 +543,7 @@ impl Cloud {
     /// The account just created, signed in to, recovered or opened from this computer: start syncing.
     pub fn signed_in(&mut self, a: Account, cx: &mut Context<Self>) {
         let a = Arc::new(a);
+        self.away_in(&a, cx);
         let mut cfg = a.engine_config();
         // The writer already waits after typing: the engine waits less before sending.
         cfg.batch_delay = Duration::from_millis(150);
@@ -579,7 +585,9 @@ impl Cloud {
             return;
         }
         crate::diag::warn("cloud: this device's session is over", &[]);
+        let lost = self.unsent();
         self.stop_engine();
+        self.away_out(lost);
         self.session = Session::Ended { email };
         cx.emit(CloudEvent::Account);
         cx.notify();
@@ -597,7 +605,17 @@ impl Cloud {
         cx.emit(CloudEvent::Account);
         cx.notify();
         match was {
-            Session::In(a) => self.run(async move { a.sign_out_shared().await }, cx),
+            Session::In(a) => {
+                let t = self.run(async move { a.sign_out_shared().await }, cx);
+                if !self.is_away() {
+                    return t;
+                }
+                cx.spawn(async move |this, cx| {
+                    let r = t.await;
+                    this.update(cx, |this, _| this.away_out(false)).ok();
+                    r
+                })
+            }
             _ => {
                 let place = self.place();
                 self.run(async move { folio_sync::account::forget(&place) }, cx)

@@ -6,6 +6,7 @@
 //! | `POST /auth/email/start` | [`EmailStart`] | nothing (always 200) |
 //! | `POST /auth/email/verify` | [`EmailVerify`] | [`SessionInfo`] |
 //! | `POST /auth/logout` | – | – |
+//! | `POST /auth/brief` | – | – |
 //! | `POST /opaque/register/start` | [`OpaqueStart`] | [`OpaqueReply`] |
 //! | `POST /opaque/register/finish` | [`OpaqueFinish`] | – |
 //! | `POST /opaque/login/start` | [`OpaqueStart`] | [`OpaqueReply`] |
@@ -531,6 +532,9 @@ pub struct DeviceRow {
     pub added_ms: i64,
     pub last_seen_ms: Option<i64>,
     pub revoked: bool,
+    /// It was on somebody else's computer and has gone: there is nothing to remove.
+    #[serde(default)]
+    pub left: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

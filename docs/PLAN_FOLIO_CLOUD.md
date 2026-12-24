@@ -1353,9 +1353,14 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - **Cloudflare solo (2026-12-23):** al escribir el nombre del servidor, el panel mira si está en Cloudflare y lo prepara con un token, con
   túnel o directo a casa (`cloud-server/src/home/{cloudflare,tunnel}.rs`, `docs/FOLIO_CLOUD_PROPIO.md`). Probado contra un Cloudflare de
   imitación, no con una cuenta de verdad.
-- Modo «ordenador ajeno», integridad de los ficheros y versión firmada (8.2).
+- **Hecho (2026-12-24), lo último de 8.2:** «ordenador ajeno» (casilla al entrar en la web: nada queda en el navegador y, al cerrar la pestaña, el
+  servidor cierra la sesión y quita el dispositivo), integridad (cada fichero de la página lleva su SHA-256 y el navegador no ejecuta otro) y
+  versión firmada (`folio-web.json`, con la clave de las actualizaciones; el escritorio la comprueba en Ajustes › Folio Cloud › «Folio en el
+  navegador»). Solo se firma desde `master`: las ramas y las imágenes de Docker salen sin firmar, y así se dice.
 
-**C6, móvil**
+**C6, móvil** (`docs/FOLIO_MOVIL.md`)
+- **Primera app nativa de Android (2026-12-24):** Kotlin y Compose sobre el mismo almacén y motor del escritorio (`crates/mobile`). Entrar o crear
+  cuenta, servidor propio, sin cuenta, traer libretas, Inicio, Tareas, árbol, búsqueda y escribir páginas, también sin conexión.
 - Avisos sin contenido, adjuntos solo con wifi o al abrirlos, elegir libretas, ver el plan sin poder pagar y borrar la cuenta.
 
 **C7, compartir y equipos**

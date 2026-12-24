@@ -1,0 +1,545 @@
+//! Folio's core for a phone (Folio Cloud C6; docs/FOLIO_MOVIL.md): the same notebooks (`folio-store`) and the same
+//! synchronisation (`folio-sync`) as on a computer, behind calls the app of each system can make through UniFFI.
+//!
+//! Every call blocks: the app makes them away from its interface's thread. What changes on its own (another device
+//! wrote, the connection came back) is told to a [`Listener`]. All texts come from `folio-i18n` ([`tr`]); errors say
+//! theirs already.
+
+mod error;
+mod notebook;
+mod page;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result as Res};
+use folio_cloud_proto::Uuid;
+use folio_cloud_proto::recovery::RecoveryKey;
+use folio_secrets::{Place as Where, SecretError, SecretErrorKind, SecretStore};
+use folio_store::notebooks;
+use folio_sync::account::{self, CodeChecked};
+use folio_sync::{Account, Engine, Place, SyncEvent, SyncState, Unlock};
+use tokio::runtime::Runtime;
+use zeroize::Zeroizing;
+
+pub use error::Problem;
+pub use notebook::Notebook;
+pub use page::{BlockRow, Merged, Piece, Spot, Task, TaskLook};
+
+uniffi::setup_scaffolding!("folio");
+
+type Result<T, E = Problem> = std::result::Result<T, E>;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Where the system keeps secrets (Android: files encrypted with a key of its Keystore).
+#[uniffi::export(with_foreign)]
+pub trait Vault: Send + Sync {
+    /// `None`: there is none, or it can no longer be read.
+    fn get(&self, key: String) -> Option<Vec<u8>>;
+    fn put(&self, key: String, value: Vec<u8>) -> bool;
+    fn delete(&self, key: String);
+}
+
+/// Whether the system trusts the certificates of a server (DER, its own first) for this host. Its name is looked at here.
+#[uniffi::export(with_foreign)]
+pub trait Certificates: Send + Sync {
+    fn trusted(&self, chain: Vec<Vec<u8>>, host: String) -> bool;
+}
+
+struct Secrets(Arc<dyn Vault>);
+
+impl SecretStore for Secrets {
+    fn place(&self) -> Where {
+        Where::Keyring
+    }
+
+    fn get(&self, key: &str) -> std::result::Result<Option<Zeroizing<Vec<u8>>>, SecretError> {
+        Ok(self.0.get(key.into()).map(Zeroizing::new))
+    }
+
+    fn put(&self, key: &str, value: &[u8]) -> std::result::Result<(), SecretError> {
+        self.0.put(key.into(), value.to_vec()).then_some(()).ok_or_else(|| SecretError::new(SecretErrorKind::Unavailable, "the phone did not keep the secret"))
+    }
+
+    fn delete(&self, key: &str) -> std::result::Result<(), SecretError> {
+        self.0.delete(key.into());
+        Ok(())
+    }
+}
+
+/// Told from other threads.
+#[uniffi::export(with_foreign)]
+pub trait Listener: Send + Sync {
+    /// Other devices changed the open notebook. `tree`: also which pages there are.
+    fn changed(&self, pages: Vec<String>, tree: bool);
+    /// Pictures and files arrived.
+    fn files(&self);
+    fn sync(&self, state: SyncNow);
+    /// The server no longer takes this phone: sign in again.
+    fn signed_out(&self);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SyncLook {
+    /// Not in the cloud.
+    Local,
+    Working,
+    Done,
+    Offline,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SyncNow {
+    pub look: SyncLook,
+    pub text: String,
+}
+
+/// A server somebody typed the address of.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ServerFound {
+    /// What the other calls are given.
+    pub base: String,
+    pub address: String,
+    /// The code to compare with the one its panel shows, before trusting it.
+    pub confirm: Option<String>,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct NotebookRow {
+    /// Of the copy on this phone, or of the cloud's while there is none.
+    pub id: String,
+    pub name: String,
+    /// It is on this phone.
+    pub here: bool,
+    /// It asks for its password.
+    pub locked: bool,
+    pub synced: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Next {
+    /// The address has an account: [`Folio::unlock`].
+    Unlock,
+    /// It has none: [`Folio::create_account`].
+    Create,
+}
+
+enum Going {
+    None,
+    New(account::NewAccount),
+    Ready(account::SignedIn),
+}
+
+struct Signed {
+    account: Arc<Account>,
+    engine: Arc<Engine>,
+}
+
+pub(crate) struct Inner {
+    data: PathBuf,
+    place: Place,
+    device: String,
+    rt: Runtime,
+    listener: Arc<dyn Listener>,
+    going: Mutex<Going>,
+    signed: Mutex<Option<Signed>>,
+    open: Mutex<Option<Arc<Notebook>>>,
+}
+
+#[derive(uniffi::Object)]
+pub struct Folio(Arc<Inner>);
+
+/// The text called `id` in the language of the phone (`crates/i18n`).
+#[uniffi::export]
+pub fn tr(id: String) -> String {
+    folio_i18n::tr(&id)
+}
+
+/// The same with one number or word in it.
+#[uniffi::export]
+pub fn tr_with(id: String, name: String, value: String) -> String {
+    let mut a = folio_i18n::__FluentArgs::new();
+    match value.parse::<i64>() {
+        Ok(n) => a.set(name, n),
+        Err(_) => a.set(name, value),
+    }
+    folio_i18n::tr_args(&id, &a)
+}
+
+/// The looks of a text, without the marks that say them.
+#[uniffi::export]
+pub fn pieces(text: String) -> Vec<Piece> {
+    page::pieces(&text)
+}
+
+/// `shown` was being written from `base` when the block became `now`: both, and where the cursor is.
+#[uniffi::export]
+pub fn merge(base: String, shown: String, now: String, cursor: u32) -> Merged {
+    page::merged(&base, &shown, &now, cursor)
+}
+
+/// Folio's server for this kind of version.
+#[uniffi::export]
+pub fn default_server(released: bool) -> String {
+    if released { "https://api.folio.com.es" } else { "https://cloud-dev.folio.com.es" }.into()
+}
+
+#[uniffi::export]
+impl Folio {
+    /// `data`: the folder of the app. `lang`: the language of the phone (`es-ES`). `device`: what the phone is called.
+    #[uniffi::constructor]
+    pub fn new(data: String, lang: String, device: String, vault: Arc<dyn Vault>, certificates: Arc<dyn Certificates>, listener: Arc<dyn Listener>) -> Result<Arc<Folio>> {
+        folio_sync::vouch::set_system(Arc::new(move |chain, host| certificates.trusted(chain, host)));
+        let data = PathBuf::from(data);
+        folio_i18n::set_lang(folio_i18n::Lang::from_code(&lang).unwrap_or(folio_i18n::Lang::En));
+        if let Err(e) = folio_log::init(&data.join("logs")) {
+            eprintln!("folio: no log: {e}");
+        }
+        // What a download left behind when the app was closed.
+        let _ = std::fs::remove_dir_all(joining(&data));
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build().map_err(anyhow::Error::from)?;
+        let place = Place { data_dir: data.clone(), secrets: Arc::new(Secrets(vault)) };
+        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None) };
+        Ok(Arc::new(Folio(Arc::new(inner))))
+    }
+
+    /// The account of this phone, with no connection too. Its address, or `None`.
+    pub fn resume(&self) -> Result<Option<String>> {
+        let me = &self.0;
+        match me.rt.block_on(Account::resume_local(&me.place))? {
+            Some(a) => Ok(Some(me.start(a))),
+            None => Ok(None),
+        }
+    }
+
+    pub fn email(&self) -> Option<String> {
+        lock(&self.0.signed).as_ref().map(|s| s.account.email.clone())
+    }
+
+    /// Who is at the address the person typed (`192.168.1.10` is enough at home).
+    pub fn find_server(&self, address: String) -> Result<ServerFound> {
+        let rt = &self.0.rt;
+        let a = address.trim().trim_end_matches('/');
+        // The phone itself: only the tests have a server there.
+        if a.starts_with("http://127.0.0.1:") {
+            rt.block_on(folio_sync::manage::probe_server(a))?;
+            return Ok(ServerFound { base: a.into(), address: a.into(), confirm: None });
+        }
+        match rt.block_on(folio_sync::find::look(a)) {
+            Ok(f) => Ok(ServerFound { base: f.base, address: f.address, confirm: f.confirm }),
+            Err(e) => Err(Problem::server(e, a)),
+        }
+    }
+
+    /// Mail a code to `email`.
+    pub fn send_code(&self, server: String, email: String) -> Result<()> {
+        Ok(self.0.rt.block_on(account::request_code(&server, &email))?)
+    }
+
+    pub fn check_code(&self, server: String, email: String, code: String) -> Result<Next> {
+        let me = &self.0;
+        let r = me.rt.block_on(account::check_code(&server, &email, code.trim(), &me.place, &me.device))?;
+        let (going, next) = match r {
+            CodeChecked::New(n) => (Going::New(n), Next::Create),
+            CodeChecked::Ready(s) => (Going::Ready(s), Next::Unlock),
+        };
+        *lock(&me.going) = going;
+        Ok(next)
+    }
+
+    /// Open the account just checked with its password (or, with `by_key`, its recovery key).
+    pub fn unlock(&self, secret: String, by_key: bool) -> Result<()> {
+        let me = &self.0;
+        let secret = Zeroizing::new(secret);
+        // Not held while it works: `start` takes it too.
+        let s = match &*lock(&me.going) {
+            Going::Ready(s) => s.clone(),
+            _ => return Err(Problem::again()),
+        };
+        let a = if by_key {
+            let k = RecoveryKey::parse(&secret).map_err(|_| folio_sync::AccountError::WrongRecoveryKey).map_err(anyhow::Error::from)?;
+            me.rt.block_on(s.unlock(Unlock::Recovery(&k)))?
+        } else {
+            me.rt.block_on(s.unlock(Unlock::Password(secret.as_bytes())))?
+        };
+        me.start(a);
+        Ok(())
+    }
+
+    /// A recovery key to show before [`Folio::create_account`].
+    pub fn new_recovery_key(&self) -> String {
+        (*RecoveryKey::generate().to_text()).clone()
+    }
+
+    pub fn create_account(&self, password: String, recovery: String) -> Result<()> {
+        let me = &self.0;
+        let (password, recovery) = (Zeroizing::new(password), Zeroizing::new(recovery));
+        let k = RecoveryKey::parse(&recovery).map_err(|_| folio_sync::AccountError::WrongRecoveryKey).map_err(anyhow::Error::from)?;
+        let going = lock(&me.going);
+        let Going::New(n) = &*going else { return Err(Problem::again()) };
+        let a = me.rt.block_on(n.create(password.as_bytes(), Some(&k)))?;
+        drop(going);
+        me.start(a);
+        Ok(())
+    }
+
+    /// Close the session. The notebooks stay on the phone.
+    pub fn sign_out(&self) -> Result<()> {
+        let me = &self.0;
+        let Some(s) = lock(&me.signed).take() else { return Ok(()) };
+        let open = lock(&me.open).clone();
+        me.rt.block_on(async {
+            if let Some(n) = &open {
+                n.let_go(&s.engine).await;
+            }
+            s.engine.shutdown().await;
+            s.account.sign_out_shared().await
+        })?;
+        me.listener.sync(me.look());
+        Ok(())
+    }
+
+    /// The notebooks on this phone, last opened first, then those only in the cloud (when it answers).
+    pub fn notebooks(&self) -> Vec<NotebookRow> {
+        let me = &self.0;
+        let here = me.here();
+        let cloud = me.account().and_then(|a| me.rt.block_on(a.notebooks()).ok()).unwrap_or_default();
+        let mut out: Vec<NotebookRow> = here
+            .iter()
+            .map(|(link, n)| NotebookRow {
+                id: n.id.clone(),
+                name: link.and_then(|l| cloud.iter().find(|c| c.id == l)).and_then(|c| c.name.clone()).unwrap_or_else(|| n.name.clone()),
+                here: true,
+                locked: is_encrypted(&n.db),
+                synced: link.is_some(),
+            })
+            .collect();
+        out.extend(cloud.into_iter().filter(|c| !here.iter().any(|(l, _)| *l == Some(c.id))).map(|c| NotebookRow {
+            id: c.id.to_string(),
+            name: c.name.unwrap_or_else(|| folio_i18n::tr!("data-notebooks-synced-name")),
+            here: false,
+            locked: c.own_password,
+            synced: true,
+        }));
+        out
+    }
+
+    /// A new notebook on this phone, in the cloud too if there is an account and a connection.
+    pub fn create_notebook(&self, name: String) -> Result<Arc<Notebook>> {
+        let me = &self.0;
+        let n = notebooks::create(&me.data, name.trim()).map_err(anyhow::Error::from)?;
+        let made = folio_store::Store::create(&n.db, notebook::opts("folio-phone")).and_then(|mut s| {
+            s.create_page(None, &folio_i18n::tr!("shell-misc-welcome-page"))?;
+            Ok(())
+        });
+        if let Err(e) = made {
+            let _ = std::fs::remove_dir_all(&n.dir);
+            return Err(e.into());
+        }
+        me.open(n, None)
+    }
+
+    /// Bring a notebook of the cloud to this phone and open it.
+    pub fn join(&self, id: String, password: Option<String>) -> Result<Arc<Notebook>> {
+        let me = &self.0;
+        let account = me.account().ok_or_else(Problem::again)?;
+        let id: Uuid = id.parse().context("not a notebook")?;
+        let password = password.map(Zeroizing::new);
+        let n = me.bring(&account, id, password.as_ref())?;
+        me.open(n, password)
+    }
+
+    /// Open a notebook that is on this phone.
+    pub fn open(&self, id: String, password: Option<String>) -> Result<Arc<Notebook>> {
+        let n = notebooks::list(&self.0.data).into_iter().find(|n| n.id == id).context("the notebook is not here")?;
+        self.0.open(n, password.map(Zeroizing::new))
+    }
+
+    /// The notebook that was open last, unless it has a password.
+    pub fn open_last(&self) -> Result<Option<Arc<Notebook>>> {
+        match notebooks::list(&self.0.data).into_iter().next() {
+            Some(n) if n.last_opened_ms > 0 && !is_encrypted(&n.db) => self.0.open(n, None).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn close_notebook(&self) {
+        self.0.close();
+    }
+
+    pub fn state(&self) -> SyncNow {
+        self.0.look()
+    }
+
+    /// The phone has a connection again, or none; or the app came back to the front.
+    pub fn online(&self, on: bool) {
+        if let Some(s) = &*lock(&self.0.signed) {
+            s.engine.set_online(on);
+            if on {
+                s.engine.nudge();
+            }
+        }
+    }
+}
+
+fn is_encrypted(db: &std::path::Path) -> bool {
+    !matches!(folio_store::Store::notebook_kind(db), Ok(folio_store::NotebookKind::Plain))
+}
+
+/// Where a notebook is made while it comes down: out of the list until it is whole.
+fn joining(data: &std::path::Path) -> PathBuf {
+    data.join("cloud").join("joining")
+}
+
+impl Inner {
+    fn account(&self) -> Option<Arc<Account>> {
+        lock(&self.signed).as_ref().map(|s| s.account.clone())
+    }
+
+    /// The notebooks on this phone and which of the cloud's each one is.
+    fn here(&self) -> Vec<(Option<Uuid>, notebooks::NotebookInfo)> {
+        notebooks::list(&self.data).into_iter().map(|n| (notebook::read_link(&n.dir), n)).collect()
+    }
+
+    /// Start syncing with `a`. Its address.
+    fn start(self: &Arc<Self>, a: Account) -> String {
+        *lock(&self.going) = Going::None;
+        let mut cfg = a.engine_config();
+        cfg.batch_delay = Duration::from_millis(150);
+        cfg.device_name = self.device.clone();
+        let a = Arc::new(a);
+        let engine = {
+            let _in = self.rt.enter();
+            Arc::new(a.start_engine(cfg))
+        };
+        self.watch(&engine);
+        let email = a.email.clone();
+        *lock(&self.signed) = Some(Signed { account: a, engine });
+        let open = lock(&self.open).clone();
+        if let Some(n) = open {
+            n.sync();
+        }
+        email
+    }
+
+    fn watch(self: &Arc<Self>, engine: &Engine) {
+        let (mut events, mut status) = (engine.events(), engine.status());
+        let me = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            loop {
+                let ev = events.recv().await;
+                let Some(me) = me.upgrade() else { return };
+                let open = || lock(&me.open).as_ref().and_then(|n| n.cloud());
+                match ev {
+                    Ok(SyncEvent::Applied { notebook, pages, tree, .. }) if open() == Some(notebook) => me.listener.changed(pages.into_iter().collect(), tree),
+                    Ok(SyncEvent::Attachments { notebook }) if open() == Some(notebook) => me.listener.files(),
+                    Ok(SyncEvent::SessionEnded) => {
+                        let gone = lock(&me.signed).take();
+                        let open = lock(&me.open).clone();
+                        if let (Some(s), Some(n)) = (&gone, open) {
+                            n.let_go(&s.engine).await;
+                        }
+                        let _ = account::forget(&me.place);
+                        me.listener.signed_out();
+                        return;
+                    }
+                    Ok(_) => {}
+                    // Too many at once: everything is read again.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        me.listener.changed(Vec::new(), true);
+                        me.listener.files();
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+        let me = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            let mut last = None;
+            while status.changed().await.is_ok() {
+                let Some(me) = me.upgrade() else { return };
+                let now = me.look();
+                if last.as_ref() != Some(&now) {
+                    last = Some(now.clone());
+                    me.listener.sync(now);
+                }
+                drop(me);
+                // A change of every letter written is more than anybody reads.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+    }
+
+    fn look(&self) -> SyncNow {
+        let say = |look, text: String| SyncNow { look, text };
+        let open = lock(&self.open).clone();
+        let signed = lock(&self.signed);
+        let (Some(s), Some(n)) = (&*signed, &open) else { return say(SyncLook::Local, folio_i18n::tr!("mobile-sync-local")) };
+        if let Some(e) = n.trouble() {
+            return if e.is_offline() { say(SyncLook::Offline, folio_i18n::tr!("mobile-sync-offline")) } else { say(SyncLook::Failed, e.to_string()) };
+        }
+        let Some(id) = n.cloud() else { return say(SyncLook::Local, folio_i18n::tr!("mobile-sync-local")) };
+        let st = s.engine.status().borrow().clone();
+        let of = st.notebooks.get(&id);
+        if let Some(p) = of.and_then(|n| n.error.as_ref().map(|_| n.problem.clone())) {
+            return say(SyncLook::Failed, error::problem_text(p.as_ref()));
+        }
+        match &st.state {
+            SyncState::Offline { .. } => say(SyncLook::Offline, folio_i18n::tr!("mobile-sync-offline")),
+            SyncState::Error { problem, .. } => say(SyncLook::Failed, error::problem_text(Some(problem))),
+            _ if of.is_some_and(|n| n.caught_up && n.pending_changes == 0) => say(SyncLook::Done, folio_i18n::tr!("mobile-sync-done")),
+            _ => say(SyncLook::Working, folio_i18n::tr!("mobile-sync-working")),
+        }
+    }
+
+    fn bring(&self, account: &Account, id: Uuid, password: Option<&Zeroizing<String>>) -> Result<notebooks::NotebookInfo> {
+        if let Some((_, n)) = self.here().into_iter().find(|(l, _)| *l == Some(id)) {
+            return Ok(n);
+        }
+        let row = self.rt.block_on(account.notebooks())?.into_iter().find(|c| c.id == id).context("the notebook is gone")?;
+        let name = row.name.unwrap_or_else(|| folio_i18n::tr!("data-notebooks-synced-name"));
+        let made = notebooks::create(&joining(&self.data), &name).map_err(anyhow::Error::from)?;
+        let r = (|| -> Res<notebooks::NotebookInfo> {
+            let unlock = password.map(|p| Unlock::Password(p.as_bytes()));
+            let store = self.rt.block_on(account.join(id, unlock, &made.db, notebook::opts("folio-sync")))?;
+            // Nobody else has it once it is down.
+            let mut store = Arc::try_unwrap(store).map_err(|_| anyhow::anyhow!("the notebook is still in use"))?.into_inner().unwrap_or_else(PoisonError::into_inner);
+            if let (true, Some(p)) = (row.own_password, password) {
+                store = store.encrypt_notebook(p)?;
+            }
+            store.checkpoint()?;
+            drop(store);
+            notebook::write_link(&made.dir, id);
+            let dir = notebooks::notebooks_dir(&self.data).join(&made.id);
+            std::fs::create_dir_all(notebooks::notebooks_dir(&self.data))?;
+            std::fs::rename(&made.dir, &dir)?;
+            Ok(notebooks::NotebookInfo { db: dir.join("notebook.db"), dir, ..made.clone() })
+        })();
+        if r.is_err() {
+            let _ = std::fs::remove_dir_all(&made.dir);
+        }
+        Ok(r?)
+    }
+
+    fn open(self: &Arc<Self>, n: notebooks::NotebookInfo, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
+        self.close();
+        let n = Notebook::open(self, n, password)?;
+        *lock(&self.open) = Some(n.clone());
+        n.sync();
+        self.listener.sync(self.look());
+        Ok(n)
+    }
+
+    fn close(&self) {
+        let Some(n) = lock(&self.open).take() else { return };
+        let engine = lock(&self.signed).as_ref().map(|s| s.engine.clone());
+        if let Some(e) = engine {
+            self.rt.block_on(n.let_go(&e));
+        }
+    }
+}

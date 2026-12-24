@@ -1,0 +1,98 @@
+package app.folio.ui
+
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import app.folio.Phone
+import app.folio.Place
+import kotlinx.coroutines.delay
+
+val Ease = CubicBezierEasing(.2f, .8f, .2f, 1f)
+
+/** «Remove animations» of Android: things change, they do not move. */
+@Composable
+fun still(): Boolean {
+    val c = LocalContext.current
+    return remember { Settings.Global.getFloat(c.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+}
+
+@Composable
+fun App(phone: Phone) {
+    BackHandler(phone.canGoBack) { phone.goBack() }
+    val still = still()
+    Box(Modifier.fillMaxSize().background(colors.content)) {
+        AnimatedContent(
+            phone.place,
+            transitionSpec = {
+                val way = if (phone.forward) 1 else -1
+                if (still) fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                else (slideInHorizontally(tween(300, easing = Ease)) { it / 4 * way } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(300, easing = Ease)) { -it / 8 * way } + fadeOut(tween(120)))
+            },
+            label = "place",
+        ) { p ->
+            when (p) {
+                Place.Opening -> Box(Modifier.fillMaxSize(), Alignment.Center) { Glyph("leaf", null, size = 44.dp, tint = colors.accent) }
+                Place.Welcome -> Welcome(phone)
+                Place.SignIn -> SignIn(phone)
+                Place.Notebooks -> Notebooks(phone)
+                Place.Home -> HomeScreen(phone)
+                is Place.Page -> {
+                    // The page that leaves keeps its own while it goes.
+                    val state = remember { phone.page }
+                    if (state != null) PageScreen(phone, state)
+                }
+                Place.Search -> Search(phone)
+                Place.Settings -> SettingsScreen(phone)
+            }
+        }
+        Notice(phone, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+@Composable
+private fun Notice(phone: Phone, modifier: Modifier) {
+    val said = phone.notice
+    var last by remember { mutableStateOf("") }
+    if (said != null) last = said
+    LaunchedEffect(said) {
+        if (said != null) {
+            delay(4500)
+            phone.notice = null
+        }
+    }
+    AnimatedVisibility(said != null, modifier.navigationBarsPadding().imePadding().padding(bottom = 96.dp, start = 20.dp, end = 20.dp), slideInVertically { it / 2 } + fadeIn(), slideOutVertically { it / 2 } + fadeOut()) {
+        val shape = RoundedCornerShape(16.dp)
+        Text(last, Modifier.clip(shape).background(colors.raised).border(1.dp, colors.lineStrong, shape).padding(horizontal = 16.dp, vertical = 12.dp), colors.strong, style = MaterialTheme.typography.labelMedium)
+    }
+}
