@@ -24,4 +24,5 @@ shell-phone-pull = Pull down
 shell-phone-pull-nothing = Nothing
 shell-phone-new-task = New task
 shell-phone-home = Home
+shell-phone-drop-on-a-page = Drop the files inside a page
 shell-phone-no-paste = The browser does not allow pasting here. Allow the clipboard for this page.

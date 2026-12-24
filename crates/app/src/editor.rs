@@ -174,6 +174,8 @@ pub enum EditorEvent {
     MenuKey(MenuKey),
     /// Ctrl+V with a picture (and no text) on the clipboard.
     PasteImage { bytes: Vec<u8> },
+    /// Ctrl+V with files copied from a folder.
+    PasteFiles { paths: Vec<std::path::PathBuf> },
     /// Ctrl+D: duplicate the block being edited.
     DuplicateBlock,
     /// Ctrl+V of a bare URL in an empty block: the page offers what to make of it.
@@ -1243,6 +1245,13 @@ impl TextEditor {
             return;
         }
         let Some(item) = crate::selection::port(cx).read(cx) else { return };
+        if self.smart_paste && self.code.is_none() {
+            let paths: Vec<_> = item.entries().iter().filter_map(|e| if let gpui::ClipboardEntry::ExternalPaths(p) = e { Some(p.paths().to_vec()) } else { None }).flatten().collect();
+            if !paths.is_empty() {
+                cx.emit(EditorEvent::PasteFiles { paths });
+                return;
+            }
+        }
         if let Some(text) = item.text() {
             let text = text.replace("\r\n", "\n");
             // Blocks copied inside Folio come back as blocks, not as their Markdown text.

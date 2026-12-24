@@ -60,6 +60,7 @@ views-drive-folder-color = Color de carpeta
 views-drive-folder-color-ellipsis = Color de carpeta…
 views-drive-folder-del-note = Sus archivos pasan a la raíz.
 views-drive-from-notebook = Desde la libreta
+views-drive-awaited = «{ $name }» aún no ha llegado a este equipo
 views-drive-gone = «{ $name }» ya no está en la libreta
 views-drive-hist-added = añadidos { $names }
 views-drive-hist-and-more = { $list } y { $count } más

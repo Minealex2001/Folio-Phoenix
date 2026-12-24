@@ -45,6 +45,8 @@ pub(crate) enum CoverImg {
     Loading,
     Ready(Arc<gpui::Image>),
     Broken,
+    /// Not here yet: it comes from another device.
+    Awaited,
     /// A remote picture that is not downloaded (remote pictures are off and nobody asked).
     RemoteOff,
 }
@@ -852,6 +854,7 @@ impl PageView {
         match st {
             ImgState::Ready { image, .. } => CoverImg::Ready(image.clone()),
             ImgState::Loading => CoverImg::Loading,
+            ImgState::Awaited => CoverImg::Awaited,
             ImgState::Broken(_) => CoverImg::Broken,
             ImgState::RemoteOff if wait => CoverImg::RemoteOff,
             ImgState::RemoteOff => {
@@ -1226,6 +1229,7 @@ impl PageView {
             }
             Cover::Color(id) => band.bg(cover_fill(id, tk)),
             Cover::Image(src) => match self.cover_image(src) {
+                CoverImg::Awaited => band.bg(tk.surface_sunken).flex().items_center().justify_center().child(div().text_size(tk.text_sm).text_color(tk.text_faint).child(tr!("editor-blocks-awaited"))),
                 // GPUI clips children to a rectangle and rounds a cropped image's whole fitted size, so
                 // the corners are masked with a page-coloured ring whose inner edge is the band's outline.
                 CoverImg::Ready(img) => band

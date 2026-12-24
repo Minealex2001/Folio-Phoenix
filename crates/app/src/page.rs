@@ -1520,6 +1520,7 @@ impl PageView {
             EditorEvent::PasteImage { bytes } => {
                 self.insert_image(crate::attach::Incoming::Bytes { bytes: bytes.clone(), name: None }, window, cx)
             }
+            EditorEvent::PasteFiles { paths } => self.add_files(paths.clone(), None, window, cx),
             EditorEvent::DuplicateBlock => self.duplicate_current_block(window, cx),
             EditorEvent::PasteUrl { url } => self.offer_url(url.clone(), cx),
             EditorEvent::SelectAllBlocks => self.select_all_blocks(window, cx),
@@ -2344,6 +2345,13 @@ impl Render for PageView {
                     .children(self.render_db_full(cx))
                     .children(self.render_canvas_full(cx))
                     .children(self.render_formula_full(cx))
+                    .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                        let at = e.bounds.contains(&e.event.position).then_some(e.event.position);
+                        if at.is_some() || this.ext.tree_drop.is_some() {
+                            this.set_tree_drop(at, "", cx);
+                        }
+                    }))
+                    .on_file_drop_exit(cx.listener(|this, _, _, cx| this.set_tree_drop(None, "", cx)))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
                     .when_some(probe, |d, t0| {
                         d.child(

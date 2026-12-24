@@ -210,6 +210,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `touch::hidden` / `touch::faint`; lo que sigue al dedo sin esperar, `touch::direct()`. GPUI no lee los dedos en Windows ni en Linux: los lee
   `crates/app/src/fingers/` (X11 y Wayland probados con pantalla simulada; Windows solo compila). Barra y gestos del teléfono: `prefs::PhoneTool`.
   Lo que dependa de las teclas de un Mac, con `keys::mac()`, nunca `cfg!(target_os = "macos")`: en la web lo dice el navegador.
+  Archivos que se arrastran o se pegan en la web (2026-12-24): `web/page.js` se los da a Folio (`web::dragged`, `web::dropped`, `web::pasted`), que
+  hace de ellos el mismo `ExternalPaths` del escritorio; en la página caen donde marca la línea (`PageView::add_files`). Un archivo que la libreta no
+  tiene todavía y viene de otro equipo no es un error: `attach::awaited` / `ImgState::Awaited`, «Pendiente de sincronizar».
+  Ecuaciones y Mermaid en la web: sin hilos (`folio_formula::guard::run_here`) y con `vendor/mermaid-rs-renderer` (0.3.1 con `web_time`).
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:

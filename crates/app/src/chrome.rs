@@ -195,7 +195,8 @@ impl FolioApp {
                 let m = me.clone();
                 window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Bubble {
-                        let held = ev.pressed_button == Some(gpui::MouseButton::Left);
+                        // Files dragged from another app come as a held button too: they are not the page pressed last.
+                        let held = ev.pressed_button == Some(gpui::MouseButton::Left) && !cx.has_active_drag();
                         m.update(cx, |this, cx| this.tree_pointer_move(ev.position, held, cx));
                     }
                 });
@@ -1372,6 +1373,7 @@ impl Render for FolioApp {
         crate::page_ext::clear_page_zones();
         let perf = self.perf.clone();
         crate::phone::follow(window, cx);
+        crate::attach::set_synced(self.cloud.read(cx).syncs_open());
         let t = tokens(cx).clone();
         let phone = t.phone.is_some();
         #[cfg(target_arch = "wasm32")]
@@ -1503,6 +1505,8 @@ impl Render for FolioApp {
                 this.sec.touch();
                 this.zen_mouse_moved(cx);
             }))
+            // Files let go where nothing takes them: say where they go.
+            .on_drop(cx.listener(|this, _: &gpui::ExternalPaths, _, cx| this.toast_info(folio_i18n::tr_static!("shell-phone-drop-on-a-page"), cx)))
             .on_action(cx.listener(|this, _: &crate::app::ToggleZen, window, cx| this.zen_toggle(window, cx)))
             .on_action(cx.listener(|this, _: &crate::app::NavBack, window, cx| this.nav_step(-1, window, cx)))
             .on_action(cx.listener(|this, _: &crate::app::NavForward, window, cx| this.nav_step(1, window, cx)))

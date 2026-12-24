@@ -458,6 +458,7 @@ impl DriveView {
                 Source::Remote(u) => tr!("views-drive-loc-url", url = u.as_str()),
                 Source::File(p) => tr!("views-drive-loc-file", path = p.as_str()),
                 _ => match self.present.get(&e.url) {
+                    Some(false) if crate::attach::awaited(&e.url) => folio_i18n::tr!("editor-blocks-awaited").into(),
                     Some(false) => folio_i18n::tr!("views-drive-loc-missing").into(),
                     Some(true) => folio_i18n::tr!("views-drive-loc-saved").into(),
                     None => folio_i18n::tr!("views-drive-loc-checking").into(),

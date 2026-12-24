@@ -7,7 +7,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use web_time::Duration;
 
 use anyhow::{Result, anyhow, bail};
@@ -25,6 +25,34 @@ static ARRIVALS: AtomicU64 = AtomicU64::new(0);
 pub fn arrived() {
     ARRIVALS.fetch_add(1, Ordering::Relaxed);
 }
+
+/// Whether the open notebook is synced: what it lacks may still be on its way from another device.
+static SYNCED: AtomicBool = AtomicBool::new(false);
+
+/// Said by the window in every frame.
+pub fn set_synced(yes: bool) {
+    if SYNCED.swap(yes, Ordering::Relaxed) != yes {
+        arrived();
+    }
+}
+
+/// Whether the file at `addr`, that is not here, is expected from another device. (One of this computer's own folders
+/// never is.)
+pub fn awaited(addr: &str) -> bool {
+    SYNCED.load(Ordering::Relaxed) && matches!(image::classify(addr), Source::Attachment(_) | Source::V1Path(_))
+}
+
+/// The notebook does not have the attachment: not here yet, or lost. Unlike one that is here and cannot be shown.
+#[derive(Debug)]
+pub struct Absent;
+
+impl std::fmt::Display for Absent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the attachment is not in the notebook")
+    }
+}
+
+impl std::error::Error for Absent {}
 
 /// What a view has seen of [`arrived`]. A block often arrives before its file, so a view that keeps «not found»
 /// must forget it when [`Arrivals::news`] says so.
@@ -130,7 +158,7 @@ pub fn resolve_hash(store: &Store, source: &Source) -> Result<String> {
                 .into_iter()
                 .find(|a| a.original_name.as_deref() == Some(name) || a.v1_relative_path() == *p)
                 .map(|a| a.hash)
-                .ok_or_else(|| anyhow!("attachment {p} is not in the notebook"))
+                .ok_or_else(|| Absent.into())
         }
         _ => bail!("not an attachment"),
     }
@@ -139,7 +167,7 @@ pub fn resolve_hash(store: &Store, source: &Source) -> Result<String> {
 /// Bytes of the attachment `hash`, or of the one a v1 path (`attachments/<uuid>.png`) names.
 pub fn read_source(store: &Store, source: &Source) -> Result<Vec<u8>> {
     let hash = resolve_hash(store, source)?;
-    if store.attachment_info(&hash)?.is_some_and(|i| i.size > MAX_BYTES) {
+    if store.attachment_info(&hash)?.ok_or(Absent)?.size > MAX_BYTES {
         bail!("the picture is too large to show");
     }
     store.read_attachment(&hash)
@@ -217,7 +245,11 @@ pub fn on_writer<T: Send + 'static>(
     writer: &WriterHandle,
     f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let rx = writer.run_job_now("attachment", f);
+    // What goes wrong comes back as text: that it is not here goes apart, so that who asked can tell.
+    let rx = writer.run_job_now("attachment", move |s| match f(s) {
+        Err(e) if e.is::<Absent>() => Ok(None),
+        r => r.map(Some),
+    });
     rx.recv_timeout(WAIT)
         .map_err(|_| {
             crate::diag::error("attachments: the store did not respond in time", &[("wait_ms", crate::diag::ms(WAIT))]);
@@ -226,7 +258,8 @@ pub fn on_writer<T: Send + 'static>(
         .map_err(|e| {
             crate::diag::warn("attachments: the store returned an error", &[("error", crate::diag::text(&e))]);
             anyhow!(e)
-        })
+        })?
+        .ok_or_else(|| Absent.into())
 }
 
 /// Get the picture a block points at. Blocking: run it off the UI thread.
@@ -439,6 +472,16 @@ mod tests {
         assert!(since.stale());
         assert!(seen.news());
         assert!(!seen.news());
+
+        // Here too, because the tests share the counter: only what a synced notebook lacks is on its way.
+        let hash = "a".repeat(64);
+        assert!(!awaited(&format!("attachments/{hash}.png")), "a notebook that is only here waits for nobody");
+        set_synced(true);
+        assert!(seen.news(), "what was not found is looked at again");
+        assert!(awaited(&format!("attachments/{hash}.png")));
+        assert!(!awaited("/tmp/a.png"));
+        assert!(!awaited("https://x.org/a.png"));
+        set_synced(false);
     }
 
     #[test]

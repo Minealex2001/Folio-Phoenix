@@ -1,5 +1,5 @@
 // Folio's page: it downloads Folio, says how it goes and starts it. Everything else is Folio itself (crates/app).
-import init, { back, pasted, pen, pinched, start } from './folio.js';
+import init, { back, dragged, dropped, pasted, pen, pinched, start } from './folio.js';
 
 const es = (navigator.language || '').toLowerCase().startsWith('es');
 const wait = document.getElementById('wait'), say = document.getElementById('say');
@@ -41,13 +41,50 @@ function clipboard() {
   }, true);
   addEventListener('paste', async (e) => {
     if (!keys) return;
-    const k = keys, f = [...e.clipboardData.files].find((f) => f.type.startsWith('image/'));
+    // A lone picture is a copied picture (or a screenshot), and goes as such. The rest are files of a folder.
+    const all = [...e.clipboardData.files], k = keys, f = all.length === 1 && all[0].type.startsWith('image/') ? all[0] : undefined;
     keys = undefined;
     e.preventDefault();
     e.stopImmediatePropagation();
     const text = e.clipboardData.getData('text/plain');
-    pasted(text, f?.type, f && new Uint8Array(await f.arrayBuffer()));
+    pasted(text, f?.type, f && new Uint8Array(await f.arrayBuffer()), f ? [] : await read(all.map((f) => [f.name, f])));
     k.target.dispatchEvent(new KeyboardEvent('keydown', { key: k.key, code: k.code, ctrlKey: k.ctrlKey, metaKey: k.metaKey, shiftKey: k.shiftKey, bubbles: true, cancelable: true }));
+  }, true);
+}
+
+const read = (files) => Promise.all(files.map(async ([name, f]) => [name, new Uint8Array(await f.arrayBuffer())]));
+
+// Files dragged from a folder: gpui does not take them in a browser, so Folio is told from here where they are and, when
+// they are let go, what they hold.
+function drag() {
+  const has = (e) => e.dataTransfer?.types.includes('Files');
+  addEventListener('dragover', (e) => {
+    if (!has(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    dragged(true, e.clientX, e.clientY);
+  }, true);
+  addEventListener('dragleave', (e) => { if (!e.relatedTarget) dragged(false, 0, 0); }, true);
+  addEventListener('drop', async (e) => {
+    if (!has(e)) return;
+    e.preventDefault();
+    const { clientX: x, clientY: y } = e;
+    // The browser forgets them as soon as this turn ends: ask for all before waiting for any.
+    const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()), plain = [...e.dataTransfer.files];
+    const files = [];
+    const walk = async (d, at) => {
+      if (d.isFile) return files.push([at + d.name, await new Promise((ok, no) => d.file(ok, no))]);
+      const r = d.createReader();
+      for (let some; (some = await new Promise((ok, no) => r.readEntries(ok, no))).length;) for (const c of some) await walk(c, `${at}${d.name}/`);
+    };
+    try {
+      if (entries.some((d) => d?.isDirectory)) for (const d of entries) { if (d) await walk(d, ''); }
+      else files.push(...plain.map((f) => [f.name, f]));
+      dropped(await read(files), x, y);
+    } catch (err) {
+      console.warn(err);
+      dragged(false, 0, 0);
+    }
   }, true);
 }
 
@@ -133,6 +170,7 @@ try {
   await init({ module_or_path: download() });
   clipboard();
   await start();
+  drag();
   two();
   phone();
   // The browser's own Tab leaves Folio, and what is typed next is lost. Folio is what has the keys, from the start.

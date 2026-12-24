@@ -1227,7 +1227,9 @@ mod tests {
         assert!(n1 >= 2, "snapshots should have been taken while typing, got {n1}");
         assert!(w1 < 10.0, "the UI thread must never wait for a snapshot: {w1} ms");
         // a snapshot runs between two saves; the save after it may pay for the WAL growth, once
-        assert!(s1.max_ms < 60.0, "a save is delayed by at most one snapshot-sized hiccup: {} ms", s1.max_ms);
+        // (a busy CI machine took 66 ms without any snapshot: there the limit follows its own pace)
+        let limit = f64::max(60.0, s0.max_ms * 5.0);
+        assert!(s1.max_ms < limit, "a save is delayed by at most one snapshot-sized hiccup: {} ms, limit {limit}", s1.max_ms);
     }
 
     #[test]

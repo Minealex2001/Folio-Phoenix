@@ -732,6 +732,7 @@ fn image_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
             .justify_center()
             .child(Icon::new(IconName::LoaderCircle).size(theme.icon_size * 1.4).color(theme.text_faint).spin(true))
             .into_any_element(),
+        (_, ImgState::Awaited) => image_card(theme, IconName::RefreshCw, folio_i18n::tr_static!("editor-blocks-awaited"), Some(folio_i18n::tr_static!("editor-blocks-awaited-hint").into()), 56.),
         (_, ImgState::Broken(_)) => image_card(theme, IconName::TriangleAlert, folio_i18n::tr_static!("editor-blocks-image-failed"), None, 56.),
         (_, ImgState::Ready { image, size }) => {
             let (nw, nh) = size.map(|(w, h)| (w as f32, h as f32)).unwrap_or((16., 9.));

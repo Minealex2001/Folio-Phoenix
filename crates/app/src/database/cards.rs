@@ -150,6 +150,7 @@ impl DatabaseView {
                             .into_any_element()
                     }
                     Some((_, ImgState::Loading)) => placeholder(Some(IconName::Image), Some(&tr!("editor-db-ui-loading"))).into_any_element(),
+                    Some((_, ImgState::Awaited)) => placeholder(Some(IconName::RefreshCw), Some(&tr!("editor-blocks-awaited"))).into_any_element(),
                     Some((_, ImgState::Broken(_))) => placeholder(Some(IconName::TriangleAlert), Some(&tr!("editor-db-ui-couldnt-load"))).into_any_element(),
                     Some((addr, ImgState::RemoteOff)) => {
                         let url = addr.clone();

@@ -560,6 +560,7 @@ impl CompositeView {
             // No nesting, pictures, menus or block selection inside these blocks.
             EditorEvent::Indent { .. }
             | EditorEvent::PasteImage { .. }
+            | EditorEvent::PasteFiles { .. }
             | EditorEvent::SelectBlocks { .. }
             | EditorEvent::DragOutOfText(_) => {}
             EditorEvent::ReadOnly => cx.emit(CompositeEvent::ReadOnly),

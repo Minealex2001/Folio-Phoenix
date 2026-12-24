@@ -3,12 +3,12 @@
 //!
 //! The page (`crates/app/web/index.html`) calls [`start`] and gets back why it could not, if so.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use folio_store::fs;
 use futures::channel::oneshot::{Receiver, channel};
-use gpui::{App, ClipboardEntry, ClipboardItem, ClipboardString, Image, ImageFormat, PathPromptOptions, point, px};
+use gpui::{App, ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths, FileDropEvent, Image, ImageFormat, PathPromptOptions, PlatformInput, point, px};
 use wasm_bindgen::prelude::*;
 use web_time::Duration;
 
@@ -84,21 +84,7 @@ pub fn paths(_: &App, options: PathPromptOptions) -> Receiver<anyhow::Result<Opt
     wasm_bindgen_futures::spawn_local(async move {
         let kept = async {
             let files = chosen.await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
-            let to = passing().join(format!("{:x}", js_sys::Date::now() as u64));
-            let mut out = Vec::new();
-            for f in js_sys::Array::from(&files).iter() {
-                let f = js_sys::Array::from(&f);
-                let name = f.get(0).as_string().unwrap_or_default();
-                let p = name.split('/').filter(|c| !matches!(*c, "" | "." | "..")).fold(to.clone(), |p, c| p.join(c));
-                fs::create_dir_all(p.parent().unwrap_or(&to))?;
-                fs::write(&p, js_sys::Uint8Array::new(&f.get(1)).to_vec())?;
-                out.push(p);
-            }
-            if options.directories && !options.files && !out.is_empty() {
-                // The folder itself: the first part of every name.
-                let top = out[0].strip_prefix(&to).ok().and_then(|p| p.components().next().map(|c| to.join(c)));
-                out = top.into_iter().collect();
-            }
+            let out = keep_files(&files)?;
             anyhow::Ok((!out.is_empty()).then_some(out))
         };
         let _ = tx.send(kept.await);
@@ -131,6 +117,8 @@ fn wait_for(p: PathBuf, size: u64, times: u32) {
 }
 
 thread_local! {
+    /// Files are being dragged over the page.
+    static DRAGGED: Cell<bool> = const { Cell::new(false) };
     /// What was last copied here, with what only Folio understands of it.
     static COPIED: RefCell<Option<ClipboardItem>> = const { RefCell::new(None) };
     /// What the browser gave with the last Ctrl+V.
@@ -141,10 +129,73 @@ pub fn copied(item: &ClipboardItem) {
     COPIED.set(Some(item.clone()));
 }
 
+/// Files dragged over the page: `over`, where they are; without it they left. What they are is only known when they are
+/// let go.
+#[wasm_bindgen]
+pub fn dragged(over: bool, x: f32, y: f32) {
+    let at = point(px(x), px(y));
+    let events = match (over, DRAGGED.replace(over)) {
+        (true, true) => vec![FileDropEvent::Pending { position: at }],
+        (true, false) => vec![FileDropEvent::Entered { position: at, paths: ExternalPaths::default() }],
+        (false, true) => vec![FileDropEvent::Exited],
+        (false, false) => return,
+    };
+    drop_events(events);
+}
+
+/// The files (`[name, bytes]`; a folder is its files, with their path in it) were let go there.
+#[wasm_bindgen]
+pub fn dropped(files: JsValue, x: f32, y: f32) {
+    dragged(false, x, y);
+    let position = point(px(x), px(y));
+    match keep_files(&files) {
+        Ok(paths) if paths.is_empty() => {}
+        Ok(paths) => {
+            let paths = ExternalPaths(paths.into_iter().collect());
+            drop_events(vec![FileDropEvent::Entered { position, paths }, FileDropEvent::Submit { position }, FileDropEvent::Ended]);
+        }
+        Err(e) => folio_log::warn("web: could not take the files", &[("error", folio_log::err(&e))]),
+    }
+}
+
+fn drop_events(events: Vec<FileDropEvent>) {
+    tell(|_, window, cx| {
+        window.defer(cx, move |window, cx| {
+            for e in events {
+                window.dispatch_event(PlatformInput::FileDrop(e), cx);
+            }
+        })
+    });
+}
+
+/// Copy what the browser gave into Folio's files. Each file or folder at its top.
+fn keep_files(files: &JsValue) -> anyhow::Result<Vec<PathBuf>> {
+    let to = passing().join(format!("{:x}-{:x}", js_sys::Date::now() as u64, (js_sys::Math::random() * 1e9) as u64));
+    let mut top = Vec::new();
+    for f in js_sys::Array::from(files).iter() {
+        let f = js_sys::Array::from(&f);
+        let name = f.get(0).as_string().unwrap_or_default();
+        let parts: Vec<&str> = name.split('/').filter(|c| !matches!(*c, "" | "." | "..")).collect();
+        let Some(first) = parts.first().map(|c| to.join(c)) else { continue };
+        let p = parts.iter().fold(to.clone(), |p, c| p.join(c));
+        fs::create_dir_all(p.parent().unwrap_or(&to))?;
+        fs::write(&p, js_sys::Uint8Array::new(&f.get(1)).to_vec())?;
+        if !top.contains(&first) {
+            top.push(first);
+        }
+    }
+    Ok(top)
+}
+
 /// From the page, just before it lets Folio know of the Ctrl+V.
 #[wasm_bindgen]
-pub fn pasted(text: Option<String>, kind: Option<String>, image: Option<Vec<u8>>) {
+pub fn pasted(text: Option<String>, kind: Option<String>, image: Option<Vec<u8>>, files: JsValue) {
     let mut entries = Vec::new();
+    match keep_files(&files) {
+        Ok(paths) if paths.is_empty() => {}
+        Ok(paths) => entries.push(ClipboardEntry::ExternalPaths(ExternalPaths(paths.into_iter().collect()))),
+        Err(e) => folio_log::warn("web: could not take the files", &[("error", folio_log::err(&e))]),
+    }
     if let Some(t) = text.filter(|t| !t.is_empty()) {
         entries.push(ClipboardEntry::String(ClipboardString::new(t)));
     }

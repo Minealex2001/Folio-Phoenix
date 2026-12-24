@@ -24,4 +24,5 @@ shell-phone-pull = Tirar hacia abajo
 shell-phone-pull-nothing = Nada
 shell-phone-new-task = Nueva tarea
 shell-phone-home = Inicio
+shell-phone-drop-on-a-page = Suelta los archivos dentro de una página
 shell-phone-no-paste = El navegador no deja pegar aquí. Permite el portapapeles para esta página.

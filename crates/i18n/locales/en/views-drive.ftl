@@ -60,6 +60,7 @@ views-drive-folder-color = Folder color
 views-drive-folder-color-ellipsis = Folder color…
 views-drive-folder-del-note = Its files move to the root.
 views-drive-from-notebook = From notebook
+views-drive-awaited = “{ $name }” has not reached this device yet
 views-drive-gone = “{ $name }” is no longer in the notebook
 views-drive-hist-added = added { $names }
 views-drive-hist-and-more = { $list } and { $count } more

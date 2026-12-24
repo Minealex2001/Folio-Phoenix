@@ -42,6 +42,8 @@ pub enum ImgState {
     Loading,
     Ready { image: Arc<gpui::Image>, size: Option<(u32, u32)> },
     Broken(SharedString),
+    /// The notebook is synced and the picture has not come yet from the device that has it.
+    Awaited,
     /// A remote picture that is not downloaded (the setting is off and nobody asked for it).
     RemoteOff,
 }
@@ -445,6 +447,7 @@ impl PageView {
             | EditorEvent::DeleteAtEnd
             | EditorEvent::MenuKey(_)
             | EditorEvent::PasteImage { .. }
+            | EditorEvent::PasteFiles { .. }
             | EditorEvent::PasteUrl { .. }
             | EditorEvent::SelectBlocks { .. }
             | EditorEvent::DragOutOfText(_)
@@ -794,7 +797,6 @@ impl PageView {
                             Source::Remote(url) => attach::fetch_remote(url, cache.as_deref()),
                             _ => attach::fetch(&src, writer.as_ref()),
                         }
-                        .map_err(|e| format!("{e:#}"))
                     })
                     .await;
                 this.update(cx, |p, cx| {
@@ -812,16 +814,17 @@ impl PageView {
     /// Forget the attachments not found (all, or only `key`): the next frame looks for them again.
     pub(crate) fn forget_missing(&mut self, key: Option<&str>) {
         let other = |k: &str| key.is_some_and(|key| key != k) || attach::is_http_url(k);
-        self.ext.images.borrow_mut().retain(|k, st| other(k) || !matches!(st, ImgState::Broken(_)));
+        self.ext.images.borrow_mut().retain(|k, st| other(k) || !matches!(st, ImgState::Broken(_) | ImgState::Awaited));
         self.ext.k.files.borrow_mut().retain(|k, st| other(k) || !matches!(st, crate::kinds::FileState::Missing));
         self.rows_dirty = true;
     }
 
-    pub(crate) fn image_loaded(&mut self, key: String, result: Result<Loaded, String>, cx: &mut Context<Self>) {
+    pub(crate) fn image_loaded(&mut self, key: String, result: anyhow::Result<Loaded>, cx: &mut Context<Self>) {
         let state = match result {
             Ok(l) => ImgState::Ready { image: l.image, size: l.size },
+            Err(e) if e.is::<attach::Absent>() && attach::awaited(&format!("attachments/{key}")) => ImgState::Awaited,
             Err(e) => {
-                crate::trace!("image {key}: {e}");
+                crate::trace!("image {key}: {e:#}");
                 ImgState::Broken(folio_i18n::tr_static!("editor-blocks-image-failed").into())
             }
         };
@@ -896,14 +899,128 @@ impl PageView {
         attach::record_ref(writer, stored.hash, page, new_id);
     }
 
-    /// Drop of files onto the page: the pictures among them become image blocks.
+    /// Files let go over the page: they go where the line was (`set_tree_drop`).
     pub(crate) fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        for p in paths.paths() {
-            if p.file_name().and_then(|n| n.to_str()).is_some_and(image::is_image_name) {
-                self.insert_image(Incoming::File(p.clone()), window, cx);
+        let at = self.ext.tree_drop.take();
+        cx.notify();
+        self.add_files(paths.paths().to_vec(), at, window, cx);
+    }
+
+    /// Store `paths` and show them on the page, in their order and as one change: pictures as pictures, everything else as
+    /// a file. `at`: where; without it, after the block being edited (in it, if it is empty) or at the end.
+    pub(crate) fn add_files(&mut self, paths: Vec<std::path::PathBuf>, at: Option<DropTarget>, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(writer), Some(page)) = (self.writer.clone(), self.page_id.clone()) else { return };
+        if !matches!(self.state, PageState::Ready) {
+            return;
+        }
+        if self.hdr.locked {
+            return self.locked_notice(cx);
+        }
+        // The page can change while the files are read: remember the block above, not its number.
+        let above = match at {
+            Some(t) => t.to.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map(|b| b.uid),
+            None => self.editing_ix().or(self.doc.blocks.len().checked_sub(1)).map(|i| self.doc.blocks[i].uid),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let w = writer.clone();
+            let (added, failed) = cx
+                .background_spawn(async move {
+                    let (mut added, mut failed) = (Vec::new(), 0);
+                    for p in paths {
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                        if !folio_store::fs::is_file(&p) {
+                            failed += 1;
+                            continue;
+                        }
+                        // One that says it is a picture and cannot be shown is still a file.
+                        let picture = image::is_image_name(&name).then(|| attach::store_incoming(&w, Incoming::File(p.clone())).ok()).flatten();
+                        let r = match picture {
+                            Some((stored, loaded)) => Ok((stored, Ok(loaded))),
+                            None => attach::on_writer(&w, move |s| attach::add_any_file(s, &p)).map(|(stored, info)| (stored, Err(info))),
+                        };
+                        match r {
+                            Ok(a) => added.push(a),
+                            Err(e) => {
+                                failed += 1;
+                                crate::diag::warn("attachments: could not add a file to the page", &[("error", crate::diag::err(&e))]);
+                            }
+                        }
+                    }
+                    (added, failed)
+                })
+                .await;
+            this.update_in(cx, |p, window, cx| {
+                if failed > 0 {
+                    cx.emit(PageEvent::Notice { message: folio_i18n::tr!("editor-blocks-files-failed", count = failed), error: true, open: None });
+                }
+                if p.page_id.as_deref() == Some(page.as_str()) {
+                    p.place_files(added, above, at, &writer, page, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn place_files(
+        &mut self,
+        added: Vec<(attach::Stored, Result<Loaded, attach::FileInfo>)>,
+        above: Option<u64>,
+        at: Option<DropTarget>,
+        writer: &crate::writer::WriterHandle,
+        page: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if added.is_empty() {
+            return;
+        }
+        let mut blocks = Vec::new();
+        for (stored, what) in added {
+            match what {
+                Ok(l) => {
+                    self.ext.images.borrow_mut().insert(stored.hash.clone(), ImgState::Ready { image: l.image, size: l.size });
+                    blocks.push((stored, Kind::Image, None));
+                }
+                Err(info) => {
+                    self.ext.k.files.borrow_mut().insert(stored.path.clone(), crate::kinds::FileState::Ready(info.clone()));
+                    blocks.push((stored, Kind::Other(crate::file_block::kind_for_name(&info.name).into()), Some(info.name)));
+                }
             }
         }
-        self.drop_non_images(paths, window, cx);
+        // The block above may have been deleted meanwhile: at the end.
+        let above = match above {
+            Some(uid) => self.doc.index_of(uid).or(self.doc.blocks.len().checked_sub(1)),
+            None => None,
+        };
+        let mut refs = Vec::new();
+        self.structural(window, cx, |doc, now| {
+            let depth = at.map_or_else(|| above.and_then(|i| doc.blocks.get(i)).map_or(0, |b| b.depth), |t| t.depth);
+            let mut last = above;
+            for (stored, kind, name) in blocks {
+                let blank_here = at.is_none() && refs.is_empty() && kind == Kind::Image && last.and_then(|i| doc.blocks.get(i)).is_some_and(|b| b.kind.is_text() && text::is_blank(&b.source));
+                let j = if let (true, Some(i)) = (blank_here, last) {
+                    doc.convert_to(i, Kind::Image, stored.path.clone(), now)?;
+                    i
+                } else {
+                    let mut b = doc.new_block(kind, depth, name.clone().unwrap_or_else(|| stored.path.clone()));
+                    if name.is_some() {
+                        b.extra.insert("url".into(), Value::from(stored.path.clone()));
+                        b.refresh();
+                    }
+                    let j = last.map_or(0, |i| i + 1);
+                    doc.insert_after(last, b, now)?;
+                    j
+                };
+                refs.push((stored.hash, doc.blocks[j].id.clone()));
+                last = Some(j);
+            }
+            Some(trailing_paragraph(doc, last?, now))
+        });
+        for (hash, id) in refs {
+            attach::record_ref(writer, hash, page.clone(), id);
+        }
     }
 
     /// Set an image block's width share (menu, resize drop). One undo step.

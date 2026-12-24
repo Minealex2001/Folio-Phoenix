@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use web_time::Duration;
 
-use gpui::{AnyElement, App, Context, ExternalPaths, MouseButton, Pixels, PathPromptOptions, Point, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Pixels, PathPromptOptions, Point, Window, div, prelude::*, px};
 use serde_json::{Map, Value};
 
 use folio_ui::overlays::{MenuItem, MenuLabel, MenuSeparator, Popover, floating_presence};
@@ -430,17 +430,6 @@ impl PageView {
             this.update_in(cx, |p, window, cx| p.attach_file(name, uid, path, window, cx)).ok();
         })
         .detach();
-    }
-
-    /// Files dropped on the page: pictures become image blocks, everything else file blocks.
-    pub(crate) fn drop_non_images(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        for p in paths.paths() {
-            let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if n.is_empty() || image::is_image_name(n) || !folio_store::fs::is_file(&p) {
-                continue;
-            }
-            self.attach_file(crate::file_block::kind_for_name(n), None, p.clone(), window, cx);
-        }
     }
 
     /// Choosing an entry of the slash menu for one of the new kinds: `ix` is the block the

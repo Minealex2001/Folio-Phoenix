@@ -145,7 +145,7 @@ impl DatabaseView {
             return None;
         }
         if self.media.arrivals.news() {
-            self.media.images.retain(|k, s| attach::is_http_url(k) || !matches!(s, ImgState::Broken(_)));
+            self.media.images.retain(|k, s| attach::is_http_url(k) || !matches!(s, ImgState::Broken(_) | ImgState::Awaited));
         }
         if let Some(st) = self.media.images.get(addr) {
             return Some(st.clone());
@@ -165,18 +165,18 @@ impl DatabaseView {
                         Source::Remote(url) => attach::fetch_remote(url, cache.as_deref()),
                         _ => attach::fetch(&src, writer.as_ref()),
                     }
-                    .map_err(|e| format!("{e:#}"))
                 })
                 .await;
             this.update(cx, |v, cx| {
                 let st = match result {
                     Ok(l) => ImgState::Ready { image: l.image, size: l.size },
+                    Err(e) if e.is::<attach::Absent>() && attach::awaited(&key) => ImgState::Awaited,
                     Err(e) => {
-                        crate::trace!("database picture: {e}");
+                        crate::trace!("database picture: {e:#}");
                         ImgState::Broken(folio_i18n::tr_static!("editor-db-ui-couldnt-load-the-image").into())
                     }
                 };
-                if matches!(st, ImgState::Broken(_)) && !attach::is_http_url(&key) && since.stale() {
+                if matches!(st, ImgState::Broken(_) | ImgState::Awaited) && !attach::is_http_url(&key) && since.stale() {
                     v.media.images.remove(&key);
                 } else {
                     v.media.images.insert(key, st);

@@ -164,6 +164,8 @@ struct Row {
     place: String,
     /// The file is gone from the notebook (or the computer).
     missing: bool,
+    /// Missing, but on its way from another device.
+    awaited: bool,
 }
 
 pub struct DriveView {
@@ -906,7 +908,8 @@ impl DriveView {
     pub(crate) fn open_with_system(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some((src, name)) = self.source_of(id) else { return };
         if self.is_missing(id) {
-            self.say(tr!("views-drive-gone", name = name.as_str()), None, cx);
+            let awaited = matches!(src, Source::Attachment(_) | Source::V1Path(_)) && self.data.as_ref().and_then(|d| d.entry(id)).is_some_and(|e| attach::awaited(&e.url));
+            self.say(if awaited { tr!("views-drive-awaited", name = name.as_str()) } else { tr!("views-drive-gone", name = name.as_str()) }, None, cx);
             return;
         }
         match src {
@@ -1180,6 +1183,7 @@ impl DriveView {
                 when: String::new(),
                 place: if searching { d.path_label(f.parent.as_deref()) } else { String::new() },
                 missing: false,
+                awaited: false,
             });
         }
         for e in l.entries {
@@ -1200,6 +1204,7 @@ impl DriveView {
                 when: e.added_ms.map(|ms| clock::relative(clock, ms)).unwrap_or_default(),
                 place: if searching { d.path_label(d.entry_folder(e)) } else { String::new() },
                 missing,
+                awaited: missing && attach::awaited(&e.url),
             });
         }
         (rows, searching)
@@ -1471,10 +1476,10 @@ impl DriveView {
             .items_center()
             .justify_center()
             .rounded(t.radius_sm)
-            .when(!row.folder && !row.missing, |d| d.bg(t.chip))
-            .when(row.missing, |d| d.bg(t.danger_soft).border_1().border_dashed().border_color(t.danger))
-            .child(Icon::new(icon).size(px(size)).color(if row.missing { t.danger } else { color }))
-            .when(row.missing && size > 20., |d| {
+            .when(!row.folder && (!row.missing || row.awaited), |d| d.bg(t.chip))
+            .when(row.missing && !row.awaited, |d| d.bg(t.danger_soft).border_1().border_dashed().border_color(t.danger))
+            .child(Icon::new(icon).size(px(size)).color(if row.missing && !row.awaited { t.danger } else { color }))
+            .when(row.missing && !row.awaited && size > 20., |d| {
                 d.child(div().absolute().top(px(4.)).right(px(4.)).child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(t.danger)))
             })
             .into_any_element()
@@ -1533,8 +1538,8 @@ impl DriveView {
                         .truncate()
                         .text_center()
                         .text_size(t.text_xs)
-                        .text_color(if row.missing { t.danger_text } else { t.text_faint })
-                        .child(SharedString::from(if row.missing { folio_i18n::tr!("views-drive-row-missing").to_string() } else if sub.is_empty() { " ".to_string() } else { sub })),
+                        .text_color(if row.missing && !row.awaited { t.danger_text } else { t.text_faint })
+                        .child(SharedString::from(if row.awaited { folio_i18n::tr!("editor-blocks-awaited").to_string() } else if row.missing { folio_i18n::tr!("views-drive-row-missing").to_string() } else if sub.is_empty() { " ".to_string() } else { sub })),
                 )
                 .child(
                     div()
@@ -1642,8 +1647,8 @@ impl DriveView {
                         .flex_none()
                         .truncate()
                         .text_size(t.text_xs)
-                        .text_color(if row.missing { t.danger_text } else { t.text_secondary })
-                        .child(if row.missing { folio_i18n::tr_static!("views-drive-row-lacks") } else { row.kind }),
+                        .text_color(if row.missing && !row.awaited { t.danger_text } else { t.text_secondary })
+                        .child(if row.awaited { folio_i18n::tr_static!("editor-blocks-awaited") } else if row.missing { folio_i18n::tr_static!("views-drive-row-lacks") } else { row.kind }),
                 )
                 .child(div().w(px(84.)).flex_none().truncate().text_size(t.text_xs).text_color(t.text_secondary).child(SharedString::from(if row.folder { row.size.clone() } else { row.size.clone() })))
                 .child(div().w(px(110.)).flex_none().truncate().text_size(t.text_xs).text_color(t.text_secondary).child(SharedString::from(row.when.clone())))
