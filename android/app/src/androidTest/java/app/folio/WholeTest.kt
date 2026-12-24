@@ -89,6 +89,8 @@ class WholeTest {
 
     @Test
     fun an_account_a_page_a_task_and_back() {
+        // Android's question would come over the tasks as soon as there is one at a time.
+        if (Build.VERSION.SDK_INT >= 33) inst.uiAutomation.grantRuntimePermission(app.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
         val mail = "ana-${UUID.randomUUID().toString().take(8)}@example.com"
         val password = UUID.randomUUID().toString()
         open()
@@ -185,6 +187,20 @@ class WholeTest {
         find(By.text(tr("mobile-copy-link")))
         snap("8-menu")
         phone.pressBack()
+
+        // A canvas drawn on with a finger.
+        press(tr("mobile-block-add"))
+        press(tr("mobile-insert"))
+        type(tr("mobile-insert"), tr("mobile-kind-canvas"))
+        find(By.text(tr("mobile-kind-canvas")).clazz("android.widget.TextView")).click()
+        val canvas = find(By.desc(tr("mobile-canvas-fit"))).let { phone.displayWidth to phone.displayHeight }
+        phone.waitForIdle(1000)
+        phone.swipe(canvas.first / 4, canvas.second / 3, canvas.first * 3 / 4, canvas.second / 2, 20)
+        assertTrue(phone.wait(Until.hasObject(By.desc(tr("mobile-undo")).enabled(true)), 10_000))
+        snap("8-canvas")
+        press(tr("mobile-back"))
+        find(By.desc(tr("mobile-canvas-open")))
+        snap("8-canvas-page")
 
         open()
         tap("Compra")
