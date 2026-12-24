@@ -245,3 +245,9 @@ fn names_follow_the_installation_not_the_interface() {
     assert_eq!(crate::tr_in(Lang::En, "names-before-update", Some(&args)), "Before updating to 1.2.0");
     assert_eq!(crate::tr_in(Lang::Es, "names-before-update", Some(&args)), "Antes de actualizar a 1.2.0");
 }
+
+#[test]
+fn a_variable_named_like_a_keyword_is_filled() {
+    let s = crate::tr!("cal-acct-local-only", r#where = "iCloud");
+    assert!(s.contains("iCloud") && !s.contains('$'), "{s}");
+}

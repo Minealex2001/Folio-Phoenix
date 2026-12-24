@@ -294,7 +294,7 @@ macro_rules! tr {
     };
     ($id:literal, $($name:ident = $value:expr),+ $(,)?) => {{
         let mut args = $crate::__FluentArgs::new();
-        $( args.set(stringify!($name), $crate::__arg($value)); )+
+        $( args.set(stringify!($name).trim_start_matches("r#"), $crate::__arg($value)); )+
         $crate::tr_args($id, &args)
     }};
 }
@@ -315,7 +315,7 @@ macro_rules! tr_name {
     };
     ($id:literal, $($name:ident = $value:expr),+ $(,)?) => {{
         let mut args = $crate::__FluentArgs::new();
-        $( args.set(stringify!($name), $crate::__arg($value)); )+
+        $( args.set(stringify!($name).trim_start_matches("r#"), $crate::__arg($value)); )+
         $crate::tr_name($id, Some(&args))
     }};
 }
