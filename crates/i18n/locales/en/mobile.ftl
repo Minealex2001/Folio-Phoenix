@@ -252,3 +252,15 @@ mobile-links-count = { $n ->
     [one] Links to this page · 1
    *[other] Links to this page · { $n }
 }
+mobile-canvas-open = Open the canvas
+mobile-canvas-empty = Touch to draw
+mobile-canvas-fit = See everything
+mobile-canvas-pen = Pen
+mobile-canvas-marker = Marker
+mobile-canvas-eraser = Eraser
+mobile-canvas-hand = Move
+mobile-canvas-color = Colour
+mobile-canvas-thin = Thin
+mobile-canvas-medium = Medium
+mobile-canvas-thick = Thick
+mobile-canvas-finger = Draw with a finger

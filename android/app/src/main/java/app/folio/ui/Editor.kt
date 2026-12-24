@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
+import app.folio.Place
 import app.folio.core.PageRow
 import app.folio.core.tr
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,7 @@ val KINDS = listOf(
 /** And what is put but not turned into. */
 private val MORE = listOf(
     Triple("task", "circle-check", "mobile-new-task"),
+    Triple("canvas", "pencil", "mobile-kind-canvas"),
     Triple("image", "image", "mobile-kind-image"),
     Triple("divider", "minus", "shell-ext-block-divider-label"),
 )
@@ -171,7 +173,7 @@ fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
         phone.likes.used(kind)
         if (kind == "image") return picture()
         onClose()
-        page.add(kind)
+        page.add(kind) { if (kind == "canvas") phone.go(Place.Canvas(page.id, it, true)) }
     }
     Sheet(onClose) {
         Field(ask, tr("mobile-insert"), hint = tr("mobile-insert-hint")) { ask = it }

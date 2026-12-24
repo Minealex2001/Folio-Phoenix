@@ -227,6 +227,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Android con el marco de la maqueta (2026-12-24): secciones, árbol, paleta, pestañas, panel, editor y gestos; ajustes del teléfono en `Likes.kt`. Las pantallas se ven sin
   emulador con `Pictures.kt` (`docs/FOLIO_MOVIL.md`). `dateparse` vive ahora en `folio-store`; las favoritas, en los ajustes de la libreta (`notebook_prefs::favorites`).
   Avisos de tareas y sincronizar en segundo plano: `Reminders.kt` y `Meanwhile.kt`.
+  Lienzo con lápiz (2026-12-24, `BoardView.kt`, `crates/mobile/src/draw.rs`): presión, goma, botón del S Pen; el grosor sale de `Stroke::widths`. Sin probar con un lápiz de verdad.
   **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
   desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Faltan los equipos (Teams).

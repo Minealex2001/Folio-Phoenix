@@ -116,6 +116,7 @@ fun Block(phone: Phone, page: PageState, l: Line) {
                 Words(phone, page, l)
             }
             "code" -> Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp, 8.dp)) { Words(phone, page, l) }
+            "canvas" -> BoardCard(phone, page, l.id)
             else -> if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Row(
                 Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
             ) {

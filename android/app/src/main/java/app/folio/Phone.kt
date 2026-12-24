@@ -32,6 +32,7 @@ sealed interface Place {
     data object Notebooks : Place
     data object Home : Place
     data class Page(val id: String) : Place
+    data class Canvas(val page: String, val block: String, val writable: Boolean) : Place
     data object Tabs : Place
     data object Settings : Place
     data object Bars : Place

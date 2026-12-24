@@ -381,6 +381,7 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
             b.text = serde_json::to_string(&m)?;
         }
         "divider" => {}
+        "canvas" => b.text = folio_core::canvas::CanvasData::default().encode(),
         k => ensure!(TEXTS.contains(&k), "not a kind of text"),
     }
     let last = s.load_blocks(page)?.last().map(|b| b.id.clone());

@@ -30,6 +30,11 @@ class MainActivity : ComponentActivity() {
         phone.goTo(intent.getStringExtra(Reminders.NOTEBOOK) ?: return, intent.getStringExtra(Reminders.PAGE) ?: return)
     }
 
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        app.folio.ui.PenButton.right(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onStop() {
         super.onStop()
         phone.page?.flush()

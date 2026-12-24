@@ -39,6 +39,12 @@ class Likes(c: Context) {
         private set
     var slideBlock by mutableStateOf(kept.getBoolean("slide-block", true))
         private set
+    /** Whether a finger draws on a canvas, or only moves it. */
+    var fingers by mutableStateOf(kept.getBoolean("fingers", true))
+        private set
+    /** There is a pen: from then on the fingers move the canvas, unless the person says something else. */
+    var penSeen by mutableStateOf(kept.getBoolean("pen", false))
+        private set
     /** The kinds of block put last, the newest first. */
     var kinds by mutableStateOf(kept.getString("kinds", "")!!.split(' ').filter { it.isNotEmpty() })
         private set
@@ -59,6 +65,8 @@ class Likes(c: Context) {
     fun pull(v: Boolean) { pull = v; keep("pull", v) }
     fun slideBar(v: Boolean) { slideBar = v; keep("slide-bar", v) }
     fun slideBlock(v: Boolean) { slideBlock = v; keep("slide-block", v) }
+    fun fingers(v: Boolean) { fingers = v; keep("fingers", v) }
+    fun pen() { penSeen = true; keep("pen", true); fingers(false) }
     fun tools(v: List<Pair<Tool, Boolean>>) { tools = v; keep("tools", v.joinToString(" ") { (t, on) -> (if (on) "+" else "-") + t.name }) }
     fun used(kind: String) { kinds = (listOf(kind) + (kinds - kind)).take(4); keep("kinds", kinds.joinToString(" ")) }
 

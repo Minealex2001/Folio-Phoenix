@@ -34,11 +34,20 @@ configurable, «+» que se abre en Nota, Tarea y Página, paleta al tirar hacia 
 - **Ajustes** (de este teléfono): tema, acento, títulos, idioma, barra y gestos. Se guardan en `Likes.kt`.
 
 Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo demás (tablas, bases de datos,
-tableros, lienzos…) se enseña con su nombre y no se puede cambiar.
+tableros…) se enseña con su nombre y no se puede cambiar.
 
 **Sin hacer:** Calendario, Reuniones, Quill, hacer fotos con la cámara, adjuntar otros archivos, avisos de eventos, passkeys, desbloqueo con huella,
 compartir hacia Folio, widgets, grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado: Folio no tiene color de bloque.
+
+## Dibujar con el lápiz
+
+El lienzo se ve entero en su página (`BoardCard`) y se abre al tocarlo (`BoardScreen`, `BoardView`): bolígrafo, marcador, goma y mover. El
+lápiz guarda la presión en `pressures` del trazo, y el grosor sale de `Stroke::widths` en `folio-core`, igual en todos los equipos. Con el
+botón del lápiz apretado, o con su goma, se borra; los móviles de Samsung lo dicen con acciones propias (211, 212 y 213), que
+`PenButton` traduce antes de que lleguen a nadie. La primera vez que se usa un lápiz, los dedos pasan a mover el lienzo («Dibujar con
+el dedo» lo cambia). Las tarjetas y las flechas se ven, pero solo se cambian en el escritorio. Probado con un lápiz simulado
+(`Pictures.drawing`), no con uno de verdad.
 
 ## Ver las pantallas sin teléfono
 

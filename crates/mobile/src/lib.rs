@@ -6,6 +6,7 @@
 //! theirs already.
 
 mod error;
+mod draw;
 mod more;
 mod notebook;
 mod page;

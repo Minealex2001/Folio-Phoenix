@@ -143,12 +143,13 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     }
 
     /** Something done to the notebook, in its order. The page is read again after the last one. */
-    private fun act(f: () -> Unit) {
+    private fun act(then: () -> Unit = {}, f: () -> Unit) {
         made++
         onTheirWay++
         scope.launch {
             try {
                 withContext(phone.calls) { f() }
+                then()
             } catch (e: Problem) {
                 phone.notice = e.said
                 again = true
@@ -414,14 +415,14 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     }
 
     /** A block of [kind] after the one with the cursor, or at the end. */
-    fun add(kind: String) {
+    fun add(kind: String, then: (String) -> Unit = {}) {
         val at = current
         val next = UUID.randomUUID().toString()
-        if (kind != "divider") focus = next
+        focus = if (kind == "divider" || kind == "canvas") null else next
         again = true
         val after = at?.id ?: lines.lastOrNull()?.id
         at?.let(::write)
-        act { nb.add(id, after, kind, "", null, next) }
+        act({ then(next) }) { nb.add(id, after, kind, "", null, next) }
     }
 
     /** Below the last block: an empty paragraph to write in. */

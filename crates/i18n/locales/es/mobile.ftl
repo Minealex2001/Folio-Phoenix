@@ -252,3 +252,15 @@ mobile-links-count = { $n ->
     [one] Enlaces a esta página · 1
    *[other] Enlaces a esta página · { $n }
 }
+mobile-canvas-open = Abrir el lienzo
+mobile-canvas-empty = Toca para dibujar
+mobile-canvas-fit = Ver todo
+mobile-canvas-pen = Bolígrafo
+mobile-canvas-marker = Marcador
+mobile-canvas-eraser = Goma
+mobile-canvas-hand = Mover
+mobile-canvas-color = Color
+mobile-canvas-thin = Fino
+mobile-canvas-medium = Medio
+mobile-canvas-thick = Grueso
+mobile-canvas-finger = Dibujar con el dedo

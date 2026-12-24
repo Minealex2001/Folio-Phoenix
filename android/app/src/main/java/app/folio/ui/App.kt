@@ -77,6 +77,7 @@ fun App(phone: Phone) {
                 Place.Settings -> SettingsScreen(phone)
                 Place.Bars -> BarsScreen(phone)
                 Place.Trash -> TrashScreen(phone)
+                is Place.Canvas -> BoardScreen(phone, p)
                 else -> Frame(phone)
             }
         }

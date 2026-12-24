@@ -254,7 +254,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 1 | Windows | Hecho | Se desarrolla y se prueba aquí | |
 | 1 | macOS | Hecho | «Probado en CI»; sin ver en un Mac | |
 | 1 | Linux | Hecho | «Probado en CI» y a mano bajo Xvfb | |
-| 1 | Android | A medias | App nativa (Kotlin y Compose) con el núcleo de Folio: cuenta, libretas, Inicio, Tareas, árbol, búsqueda y páginas de texto. Sin Calendario, Reuniones, Quill ni adjuntar; tablas, tableros y lienzos solo se nombran. `docs/FOLIO_MOVIL.md` | 1.0 (C6) |
+| 1 | Android | A medias | App nativa (Kotlin y Compose) con el núcleo de Folio: cuenta, libretas, Inicio, Tareas, árbol, búsqueda, páginas de texto con fotos y dibujo en el lienzo con lápiz o dedo. Sin Calendario, Reuniones ni Quill; tablas y tableros solo se nombran. `docs/FOLIO_MOVIL.md` | 1.0 (C6) |
 | 1 | iOS | Falta | Después de Android, con el mismo núcleo | 1.0 (C6) |
 | 1 | Web | A medias | La misma app en el navegador (C5). No graba reuniones ni conecta calendarios; Quill solo con clave propia. `docs/FOLIO_WEB.md` | 1.0 (C5) |
 | 1 | Local primero: los datos en disco, la nube opcional | Hecho | | |

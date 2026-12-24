@@ -2,6 +2,7 @@ package app.folio
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.view.MotionEvent
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isRoot
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
+import app.folio.ui.BoardView
 import app.folio.core.Notebook
 import app.folio.core.tr
 import kotlinx.coroutines.runBlocking
@@ -140,6 +142,58 @@ class Pictures {
         screen.runOnUiThread { phone.page!!.undo(false) }
         rest(1200)
         snap("writing")
+    }
+
+    /** With a pen: how hard it is pressed, its button held down (as Samsung says it), and the fingers beside it. */
+    @Test
+    fun drawing() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val block = UUID.randomUUID().toString()
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { nb -> nb to nb.createPage(null, "Bocetos").also { nb.add(it, null, "canvas", "", null, block) } } } }
+        fun inks() = runBlocking { withContext(app.calls) { nb.canvas(page, block).inks } }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Canvas(page, block, true)) }
+        rest(1500)
+        fun board(v: android.view.View): BoardView? = v as? BoardView ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { board(g.getChildAt(it)) } }
+        val at = IntArray(2)
+        screen.runOnUiThread { board(screen.activity.window.decorView)!!.getLocationInWindow(at) }
+        fun touch(tool: Int, actions: List<Int> = listOf(0, 2, 1), way: (Float) -> Triple<Float, Float, Float>) {
+            val t0 = android.os.SystemClock.uptimeMillis()
+            for (i in 0..40) {
+                val (x, y, p) = way(i / 40f)
+                val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
+                val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = at[0] + x; this.y = at[1] + y; pressure = p; size = 1f })
+                val action = actions[if (i == 0) 0 else if (i == 40) 2 else 1]
+                screen.runOnUiThread { screen.activity.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + i * 8, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_STYLUS, 0)) }
+            }
+            rest(900)
+        }
+        // Before there is a pen, a finger draws.
+        touch(MotionEvent.TOOL_TYPE_FINGER) { Triple(100 + 500 * it, 900f, 1f) }
+        assertEquals(listOf(1), inks().map { it.widths.size })
+        for (row in 0..2) touch(MotionEvent.TOOL_TYPE_STYLUS) { Triple(120 + 800 * it, 300 + 150 * row + 60 * kotlin.math.sin(it * 18), .1f + .9f * it) }
+        assertEquals(4, inks().size)
+        val w = inks()[1].widths
+        assertEquals(true, w.first() < w.last())
+        // From then on it only moves it.
+        assertEquals(false, phone.likes.fingers)
+        touch(MotionEvent.TOOL_TYPE_FINGER) { Triple(300f, 300 + 100 * it, 1f) }
+        assertEquals(4, inks().size)
+        snap("drawing")
+        // The button: across the second one only, which the finger left 100 lower.
+        touch(MotionEvent.TOOL_TYPE_STYLUS, listOf(211, 213, 212)) { Triple(500f, 540 + 100 * it, .5f) }
+        assertEquals(3, inks().size)
+        press("mobile-undo")
+        rest(900)
+        assertEquals(4, inks().size)
+        screen.runOnUiThread { phone.goBack(); phone.go(Place.Page(page)) }
+        rest(1500)
+        snap("drawing-page")
+        // Opened again, all of it is seen.
+        screen.runOnUiThread { phone.go(Place.Canvas(page, block, true)) }
+        rest(1500)
+        snap("drawing-again")
     }
 
     @Test

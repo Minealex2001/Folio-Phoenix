@@ -314,3 +314,26 @@ fn what_a_page_has_and_undoing() {
     nb.untrash(page.clone()).unwrap();
     assert!(nb.trash().unwrap().is_empty());
 }
+
+/// Drawn with a pen: it stays, with how hard it was pressed, and the other things of the canvas too.
+#[test]
+fn a_drawing() {
+    let one = Phone::new("Uno");
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Dibujos".into()).unwrap();
+    let c = id();
+    nb.add(page.clone(), None, "canvas".into(), String::new(), None, c.clone()).unwrap();
+    assert!(nb.canvas(page.clone(), c.clone()).unwrap().around.is_empty());
+    let (a, b) = (id(), id());
+    nb.draw(page.clone(), c.clone(), a.clone(), vec![0., 0., 10., 0., 20., 5.], vec![0.2, 0.5, 1.], "#000000".into(), 2.5, false).unwrap();
+    nb.draw(page.clone(), c.clone(), b.clone(), vec![0., 30., 40., 30.], vec![], "#FFEB3B".into(), 14., true).unwrap();
+    let look = nb.canvas(page.clone(), c.clone()).unwrap();
+    assert_eq!(look.inks.iter().map(|i| (i.id.as_str(), i.widths.len(), i.marker)).collect::<Vec<_>>(), [(a.as_str(), 3, false), (b.as_str(), 1, true)]);
+    assert!(look.inks[0].widths[0] < look.inks[0].widths[1] && look.inks[0].widths[1] < look.inks[0].widths[2]);
+    nb.rub_out(page.clone(), c.clone(), vec![a.clone()]).unwrap();
+    assert_eq!(nb.canvas(page.clone(), c.clone()).unwrap().inks.len(), 1);
+    assert!(nb.undo(page.clone()).unwrap());
+    assert_eq!(nb.canvas(page.clone(), c.clone()).unwrap().inks.len(), 2);
+    assert!(nb.undo(page.clone()).unwrap());
+    assert_eq!(nb.canvas(page, c).unwrap().inks.len(), 1);
+}
