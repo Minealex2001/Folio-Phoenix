@@ -146,7 +146,7 @@ impl DatabaseView {
             .child(body);
         // The animation makes its element `relative`: the placing is the wrapper's.
         let moving = present(&self.sheet_presence, panel, "db-sheet", t, Edge::Right, px(24.), cx)?;
-        Some(div().absolute().top_0().right_0().bottom_0().w(px(SHEET_W)).child(moving).into_any_element())
+        Some(div().absolute().top_0().right_0().bottom_0().w(t.phone.unwrap_or(px(SHEET_W)).min(px(SHEET_W))).child(moving).into_any_element())
     }
 }
 

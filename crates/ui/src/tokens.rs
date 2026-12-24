@@ -108,6 +108,8 @@ pub struct Tokens {
     /// When true, every animation collapses to an instant change; only opacity fades
     /// (at `motion_fast`) remain. Use [`crate::set_reduce_motion`] to change it.
     pub reduce_motion: bool,
+    /// On a phone (a window this wide, and too narrow for the sidebar beside the page): see [`Tokens::set_phone`].
+    pub phone: Option<Pixels>,
     /// Hover and press feedback.
     pub motion_fast: Duration,
     /// A control lighting up under the pointer.
@@ -244,6 +246,20 @@ pub fn mix(a: Hsla, base: Hsla, t: f32) -> Hsla {
 }
 
 impl Tokens {
+    /// The sizes of what has a width of its own, for a phone `w` wide (`None`: those of a computer).
+    pub fn set_phone(&mut self, w: Option<Pixels>) {
+        self.phone = w;
+        let fit = |own: f32, gap: f32| w.map_or(px(own), |w| px(own).min(w - px(gap)));
+        self.sidebar_width = if w.is_some() { fit(320., 56.) } else { px(256.) };
+        // A finger needs taller rows than a pointer.
+        self.tree_row = px(if w.is_some() { 40. } else { 28. });
+        self.nav_row = px(if w.is_some() { 42. } else { 32. });
+        self.side_panel_width = fit(340., 44.);
+        self.dialog_width = fit(476., 24.);
+        self.toast_width = fit(380., 24.);
+        self.palette_width = fit(608., 16.);
+    }
+
     pub const DEFAULT_ACCENT_DARK: u32 = 0xa9c06a;
     pub const DEFAULT_ACCENT_LIGHT: u32 = 0x5f7a2e;
 
@@ -309,6 +325,7 @@ impl Tokens {
             focus_ring: hex(0),
             focus_ring_width: px(2.),
             reduce_motion: false,
+            phone: None,
             motion_fast: Duration::from_millis(90),
             motion_hover: Duration::from_millis(120),
             motion_leave: Duration::from_millis(200),

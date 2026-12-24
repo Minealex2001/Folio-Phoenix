@@ -172,6 +172,8 @@ pub struct SettingsView {
     system: Appearance,
     cat: Cat,
     cat_epoch: usize,
+    /// On a phone, where the list and the page do not fit together: the page is shown.
+    in_page: bool,
     query: Entity<TextField>,
     presence: Presence,
     focus_request: bool,
@@ -230,6 +232,7 @@ impl SettingsView {
             system: Appearance::Light,
             cat: Cat::General,
             cat_epoch: 0,
+            in_page: false,
             query,
             presence: Presence::new(false),
             focus_request: true,
@@ -308,6 +311,8 @@ impl SettingsView {
     }
 
     fn select(&mut self, c: Cat, cx: &mut Context<Self>) {
+        self.in_page = true;
+        cx.notify();
         if self.cat != c {
             self.cat = c;
             self.about.sub = false;
@@ -345,6 +350,8 @@ impl SettingsView {
                     .hover(|s| if on { s } else { s.bg(t.surface_hover).text_color(t.text) })
                     .child(page.label())
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.in_page = true;
+                        cx.notify();
                         let Some((v, _)) = this.cloud.as_ref().filter(|_| !on) else { return };
                         v.update(cx, |v, cx| v.set_page(page, cx));
                         this.cat_epoch += 1;
@@ -398,6 +405,8 @@ impl SettingsView {
     }
 
     fn select_quill_page(&mut self, page: crate::quill::SettingsPage, cx: &mut Context<Self>) {
+        self.in_page = true;
+        cx.notify();
         if crate::quill::settings_page(cx) != page {
             crate::quill::set_settings_page(page, cx);
             self.cat_epoch += 1;
@@ -442,6 +451,8 @@ impl SettingsView {
     }
 
     fn select_meetings_page(&mut self, page: crate::meeting_settings::MeetingsPage, cx: &mut Context<Self>) {
+        self.in_page = true;
+        cx.notify();
         if crate::meeting_settings::settings_page(cx) != page {
             crate::meeting_settings::set_settings_page(page, cx);
             self.cat_epoch += 1;
@@ -453,6 +464,16 @@ impl SettingsView {
     pub(crate) fn open_quill(&mut self, cx: &mut Context<Self>) {
         self.select(Cat::Quill, cx);
         self.select_quill_page(crate::quill::SettingsPage::Model, cx);
+    }
+
+    /// On a phone, «back»: from a page to the list, and from the list out.
+    pub(crate) fn step_back(&mut self, cx: &mut Context<Self>) {
+        if self.in_page {
+            self.in_page = false;
+            cx.notify();
+        } else {
+            self.close(cx);
+        }
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -544,6 +565,8 @@ impl SettingsView {
             cx.emit(SettingsEvent::CustomiseHome);
             this.close(cx);
         }));
+        // (a phone has its own frame: where the sidebar's sections go is not its business)
+        let nav = tokens(cx).phone.is_none().then(|| SettingsRow::new(folio_i18n::tr_static!("shell-settings-nav")).description(folio_i18n::tr_static!("shell-settings-nav-detail")).control(nav));
         SettingsSection::new(folio_i18n::tr_static!("shell-settings-appearance"))
             .child(
                 SettingsGroup::new()
@@ -551,11 +574,7 @@ impl SettingsView {
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-theme")).description(crate::wording::theme_setting_note()).control(theme))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-accent")).description(folio_i18n::tr_static!("shell-settings-accent-detail")).control(swatches))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-title-font")).description(folio_i18n::tr_static!("shell-settings-title-font-detail")).control(font))
-                    .row(
-                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-nav"))
-                            .description(folio_i18n::tr_static!("shell-settings-nav-detail"))
-                            .control(nav),
-                    )
+                    .rows(nav)
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-home-header")).description(folio_i18n::tr_static!("shell-settings-home-header-detail")).control(home))
                     .row(
                         SettingsRow::new(folio_i18n::tr_static!("shell-settings-reduce-motion"))
@@ -849,8 +868,11 @@ impl Render for SettingsView {
         self.system = crate::prefs::system_appearance(window.appearance());
         if self.focus_request {
             self.focus_request = false;
-            self.query.update(cx, |f, cx| f.focus(window, cx));
+            if t.phone.is_none() {
+                self.query.update(cx, |f, cx| f.focus(window, cx)); // (on a phone it would bring the keyboard)
+            }
         }
+        let phone = t.phone.is_some();
         let hits = filter_categories(self.query.read(cx).value());
         let mut list = div().flex().flex_col().gap(t.space_0_5);
         for &i in &hits {
@@ -893,15 +915,21 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(240.))
+            .map(|d| if phone { d.w_full() } else { d.w(px(240.)) })
             .h_full()
             .p(t.space_4)
             .gap(t.space_3)
-            .rounded_l(t.radius_lg)
+            .when(!phone, |d| d.rounded_l(t.radius_lg).border_r_1())
             .bg(t.bg_chrome)
-            .border_r_1()
             .border_color(t.border_subtle)
-            .child(div().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("shell-settings-title")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("shell-settings-title")))
+                    .children(phone.then(|| IconButton::new("set-close-list", IconName::X).tooltip(folio_i18n::tr_static!("shell-settings-close")).on_click(cx.listener(|this, _, _, cx| this.close(cx))))),
+            )
             .child(self.query.clone())
             // the list scrolls when the window is short (a column, its child keeping its height)
             .child(div().id("set-side-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().child(list.flex_none()));
@@ -917,7 +945,20 @@ impl Render for SettingsView {
             .min_w_0()
             .h_full()
             .child(
-                div().flex().items_center().justify_end().h(px(48.)).px(t.space_4).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .h(px(48.))
+                    .px(t.space_4)
+                    .when(phone, |d| {
+                        d.child(IconButton::new("set-back", IconName::ArrowLeft).tooltip(folio_i18n::tr_static!("shell-phone-back")).on_click(cx.listener(|this, _, _, cx| {
+                            this.in_page = false;
+                            cx.notify();
+                        })))
+                        .child(div().flex_1())
+                    })
+                    .child(
                     IconButton::new("set-close", IconName::X).tooltip(folio_i18n::tr_static!("shell-settings-close")).on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 ),
             )
@@ -933,7 +974,7 @@ impl Render for SettingsView {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .px(t.space_6)
+                    .px(if phone { t.space_4 } else { t.space_6 })
                     .pb(t.space_8)
                     .child(div().w_full().max_w(px(680.)).map(|d| if own_scroll { d.flex_1().min_h_0() } else { d.flex_none() }).child(pane)),
             );
@@ -942,19 +983,20 @@ impl Render for SettingsView {
         let card = div()
             .flex()
             .flex_row()
-            .w(px(980.))
-            .max_w(gpui::relative(0.94))
-            .h(px(700.))
-            .max_h(gpui::relative(0.9))
             .overflow_hidden()
-            .rounded(t.radius_lg)
-            .border_1()
-            .border_color(t.border)
+            .map(|d| {
+                if phone {
+                    // The whole screen, without what the system covers.
+                    let covered = window.insets().effective();
+                    return d.size_full().pt(covered.top).pb(covered.bottom);
+                }
+                d.w(px(980.)).max_w(gpui::relative(0.94)).h(px(700.)).max_h(gpui::relative(0.9)).rounded(t.radius_lg).border_1().border_color(t.border)
+            })
             .bg(t.bg_content)
             .shadow(t.shadow_raised())
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(side)
-            .child(main);
+            .children((!phone || !self.in_page).then_some(side))
+            .children((!phone || self.in_page).then_some(main));
         let card = if self.presence.is_open() {
             folio_ui::motion::pop_in(card, replay_id("set-card-in", self.presence.epoch()), &t).into_any_element()
         } else {

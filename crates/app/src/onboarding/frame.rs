@@ -55,7 +55,7 @@ impl Onboarding {
 
     /// The room inside the card.
     pub(super) fn inner_w(&self) -> Pixels {
-        px(if self.narrow { 396. } else { 430. } - 2. * PAD_X - 2.)
+        px(if let Some(w) = self.phone { w - 24. } else if self.narrow { 396. } else { 430. } - 2. * PAD_X - 2.)
     }
 
     /// Where the old content leaves to and the new one comes from.
@@ -141,7 +141,7 @@ impl Onboarding {
                 _ => self.done_body(t, cx),
             };
         }
-        let names = tab_names(step, self.bk.is_some(), self.encrypted);
+        let names = self.tabs_of(step);
         let title = match step {
             Step::Look => folio_i18n::tr_static!("onb-title-look"),
             Step::Device => folio_i18n::tr_static!("onb-title-device"),
@@ -156,7 +156,7 @@ impl Onboarding {
         }
         let shown = if let Turn::Out(old) = turn { old } else { tab };
         let pane = match step {
-            Step::Look => self.look_pane(shown, t, cx),
+            Step::Look => self.look_pane(self.look_page(shown), t, cx),
             Step::Device => self.device_body(shown, t, cx),
             Step::Cloud => self.cloud_body(t, cx),
             Step::Meet => self.meet_body(shown, t, cx),

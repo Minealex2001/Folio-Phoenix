@@ -1,5 +1,5 @@
 // Folio's page: it downloads Folio, says how it goes and starts it. Everything else is Folio itself (crates/app).
-import init, { pasted, start } from './folio.js';
+import init, { back, pasted, start, swiped } from './folio.js';
 
 const es = (navigator.language || '').toLowerCase().startsWith('es');
 const wait = document.getElementById('wait'), say = document.getElementById('say');
@@ -72,6 +72,24 @@ function held() {
   for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => { if (e.isTrusted) over(); }, true);
 }
 
+// What a phone has and a computer does not: the finger that goes sideways (Folio knows what that means where it started) and
+// the system's own «back», which must not leave Folio while there is somewhere to go back to in it.
+function phone() {
+  let from;
+  addEventListener('pointerdown', (e) => { from = e.pointerType === 'touch' && e.isPrimary && e.isTrusted ? e : undefined; }, true);
+  addEventListener('pointercancel', (e) => { if (e.isTrusted) from = undefined; }, true);
+  addEventListener('pointerup', (e) => {
+    if (!from || e.pointerId !== from.pointerId) return;
+    const { clientX: x, clientY: y, timeStamp } = from, dx = e.clientX - x, dy = e.clientY - y;
+    from = undefined;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy) && e.timeStamp - timeStamp < 600) setTimeout(() => swiped(x, y, dx));
+  }, true);
+  if (innerWidth >= 600) return;
+  const stay = () => history.pushState('folio', '');
+  stay();
+  addEventListener('popstate', () => { if (back()) stay(); else history.back(); });
+}
+
 // Folio as an app of its own: the browser says when it can be (never on an iPhone, where it is «Share › Add to Home Screen»),
 // and Folio's menu offers it (crates/app/src/web.rs).
 addEventListener('beforeinstallprompt', (e) => {
@@ -94,6 +112,7 @@ try {
   clipboard();
   await start();
   held();
+  phone();
   // The browser's own Tab leaves Folio, and what is typed next is lost. Folio is what has the keys, from the start.
   addEventListener('keydown', (e) => { if (e.key === 'Tab') e.preventDefault(); });
   // (Its canvas and its text field are made a little later: ask for them when they are needed.)

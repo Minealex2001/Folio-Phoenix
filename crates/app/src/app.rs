@@ -275,6 +275,7 @@ pub struct FolioApp {
     pub(crate) panel_auto_closed: bool,
     /// Whether the window was too narrow for the side panel, the last time it was drawn.
     pub(crate) was_narrow: Option<bool>,
+    pub(crate) phone: crate::phone::Phone,
     pub(crate) current_heading: Option<usize>,
     pub(crate) settings: Settings,
     pub(crate) settings_dir: Option<PathBuf>,
@@ -534,6 +535,7 @@ impl FolioApp {
             panel: Presence::new(true),
             panel_auto_closed: false,
             was_narrow: None,
+            phone: crate::phone::Phone::new(),
             current_heading: None,
             settings,
             settings_dir,
@@ -1372,7 +1374,7 @@ impl FolioApp {
         cx.notify();
     }
 
-    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.is_some() && self.search_presence.is_open() {
             if let Some(v) = &self.search {
                 v.update(cx, |v, cx| v.set_leaving(cx));

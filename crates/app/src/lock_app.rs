@@ -529,6 +529,9 @@ impl FolioApp {
         if self.is_locked() || self.sec.onboarding.is_some() {
             return;
         }
+        if folio_ui::tokens(cx).phone.is_some() {
+            self.phone_put_away(cx);
+        }
         // The registry is the truth for autostart (it may have been changed outside Folio).
         let autostart = crate::autostart::is_enabled(self.data_dir.as_deref());
         let integ = self.integrations(cx);

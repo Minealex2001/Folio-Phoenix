@@ -46,4 +46,7 @@ Sin los secretos no se sube nada; la página queda como artefacto de la ejecuci�
 - Lo que habla con un modelo es `async`: `threads::job` / `job_for` y las funciones `_later` de `folio-llm` y `folio-quill`. El navegador
   tiene un solo hilo: esperar bloqueando lo para todo. En escritorio esas mismas funciones corren en su hilo.
 - Lo que un navegador no tiene no se enseña: `cfg!(target_arch = "wasm32")` donde se ofrece.
+- **Teléfono** (`phone.rs`): `tokens(cx).phone` es `Some(ancho)` por debajo de 600 px. Un ancho fijo de más de 340 px necesita ahí su
+  límite. Lo que solo tiene sentido en una ventana ancha (atajos, dónde va la barra lateral) no se enseña. En escritorio se ve con
+  `FOLIO_TEST_WINDOW=390x760` (debug).
 - Comprobarlo: `cargo check --target wasm32-unknown-unknown -p folio-app`.

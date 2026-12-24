@@ -237,8 +237,15 @@ struct Layout {
     obj_w: f32,
 }
 
+/// Narrower than this the scene is a phone's.
+const PHONE: f32 = 600.;
+
 impl Layout {
     fn new(w: f32, h: f32) -> Self {
+        // On a phone the card takes the width, and there is no room for the object: `beside` is false.
+        if w < PHONE {
+            return Self { w, h, x0: 0., bw: w, card_x: 12., card_w: w - 24., card_max: (h - GUIDE - 30.).max(120.), obj_x: w, obj_w: 200. };
+        }
         let small = w < 1100.;
         let card_w = if small { 396. } else { 430. };
         let bw = w.min(WIDEST);
@@ -247,6 +254,11 @@ impl Layout {
         let gap = if small { 24. } else { 48. };
         let obj_x = card_x + card_w + gap;
         Self { w, h, x0, bw, card_x, card_w, card_max: (h - GUIDE - 30.).max(120.), obj_x, obj_w: (x0 + bw - obj_x - gap).max(200.) }
+    }
+
+    /// There is room for the object beside the card.
+    fn beside(&self) -> bool {
+        self.obj_x < self.w
     }
 
     fn card_y(&self, card_h: f32) -> f32 {
@@ -261,6 +273,9 @@ impl Layout {
 
     fn guide(&self, part: Part, scene: hero::Scene, card_h: f32) -> [f32; 3] {
         match part {
+            // (under the buttons, beside the last line)
+            Part::Welcome if !self.beside() => self.on_the_hill(scene, 0.8, (self.h * 0.13).min(110.)),
+            Part::Hello if !self.beside() => self.on_the_hill(scene, 0.5, (self.h * 0.2).min(170.)),
             Part::Welcome => self.on_the_hill(scene, 0.8, if self.h < 660. { 112. } else { (self.h * 0.2).min(170.) }),
             Part::Hello => self.on_the_hill(scene, 0.2, 330f32.min(self.h * 0.42).min(self.bw * 0.28)),
             _ => [self.card_x + 10., self.card_y(card_h) - GUIDE * 0.9, GUIDE],
@@ -598,8 +613,10 @@ impl Scene {
         if !part.has_card() {
             root = root.children(content.take().map(|c| self.free(&at, part, c, t)));
         }
-        root = root.children(self.desk(&at, t, now, window, cx)).children(self.sample(&at, t, now));
-        let app = self.small(grown, t, now, window, cx);
+        if at.beside() {
+            root = root.children(self.desk(&at, t, now, window, cx)).children(self.sample(&at, t, now));
+        }
+        let app = if at.beside() { self.small(grown, t, now, window, cx) } else { None };
         let card = content.map(|c| self.card(&at, c, t, now));
         if self.leaving.is_none() {
             root = root.children(app).children(card).children(self.bubble(&at, t, now));
@@ -631,6 +648,13 @@ impl Scene {
     /// Text without a card: in the middle for the welcome, at the right for Quill's introduction.
     fn free(&self, at: &Layout, part: Part, content: AnyElement, t: &Tokens) -> AnyElement {
         let id = replay_id("onb-free", self.free_epoch);
+        if !at.beside() {
+            // From the top (under the language, on the welcome), and it scrolls if it does not fit.
+            let top = if part == Part::Welcome { 72. } else { 40. };
+            let col = div().flex_none().w_full().flex().flex_col().items_center().pt(px(top)).pb(px(24.)).px(px(20.)).child(content);
+            let col = div().id("onb-free-scroll").size_full().flex().flex_col().overflow_y_scroll().child(col);
+            return div().absolute().top_0().left_0().size_full().child(fade_in(col, id, t)).into_any_element();
+        }
         if part == Part::Welcome {
             let top = if at.h < 660. { 40. } else if at.h < 860. { at.w * 0.055 } else { at.w * 0.11 };
             let col = div().w_full().flex().flex_col().items_center().child(content);

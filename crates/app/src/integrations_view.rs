@@ -442,8 +442,8 @@ impl IntegrationsView {
                     .flex_col()
                     .items_center()
                     .gap(t.space_2)
-                    .children(notice.map(|n| div().w(px(460.)).occlude().child(n)))
-                    .children(undo.map(|u| div().w(px(460.)).occlude().child(u)))
+                    .children(notice.map(|n| div().w(px(460.)).max_w_full().occlude().child(n)))
+                    .children(undo.map(|u| div().w(px(460.)).max_w_full().occlude().child(u)))
                     .into_any_element(),
             );
         }

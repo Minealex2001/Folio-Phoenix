@@ -104,6 +104,11 @@ pub struct ClosingTab {
 }
 
 impl Screens {
+    /// Another number each time another screen is shown.
+    pub(crate) fn epoch(&self) -> usize {
+        self.epoch
+    }
+
     pub fn new(cx: &mut Context<FolioApp>, week_start: u32) -> Self {
         let home = cx.new(HomeView::new);
         home.update(cx, |h, _| h.start_week_on(week_start));
@@ -261,7 +266,8 @@ impl FolioApp {
             MainView::Meeting => (self.meet.page.clone().into_any_element(), "meeting"),
             MainView::Quill => (self.quill.full.clone().into_any_element(), "quill"),
         };
-        if self.screens.main == MainView::Quill {
+        // (on a phone it has no corner to grow from)
+        if self.screens.main == MainView::Quill && t.phone.is_none() {
             // The same conversation growing from its corner until it fills the area (laid out at its final
             // size from the start: only the frame around it grows).
             let (w, h) = (area.width, area.height);

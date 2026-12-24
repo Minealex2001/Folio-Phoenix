@@ -168,6 +168,34 @@ pub fn installer() -> Option<js_sys::Function> {
     js_sys::Reflect::get(&js_sys::global(), &"folioInstall".into()).ok()?.dyn_into().ok()
 }
 
+// ------------------------------------------------------------------ a phone's gestures
+
+thread_local! {
+    static SHOWN: RefCell<Option<(gpui::AsyncApp, gpui::WindowHandle<crate::app::FolioApp>)>> = const { RefCell::new(None) };
+}
+
+/// Folio's window, for what the browser says outside it.
+pub fn shown(window: gpui::WindowHandle<crate::app::FolioApp>, cx: &App) {
+    SHOWN.set(Some((cx.to_async(), window)));
+}
+
+fn tell<R>(f: impl FnOnce(&mut crate::app::FolioApp, &mut gpui::Window, &mut gpui::Context<crate::app::FolioApp>) -> R) -> Option<R> {
+    let (mut cx, window) = SHOWN.with_borrow(Clone::clone)?;
+    window.update(&mut cx, f).ok()
+}
+
+/// A finger that started at `x`, `y` went `dx` sideways.
+#[wasm_bindgen]
+pub fn swiped(x: f32, y: f32, dx: f32) {
+    tell(|app, window, cx| app.phone_swipe(x, y, dx, window, cx));
+}
+
+/// The browser's «back». `false`: there is nowhere to go back to in Folio.
+#[wasm_bindgen]
+pub fn back() -> bool {
+    tell(|app, window, cx| app.phone_back(window, cx)).unwrap_or(false)
+}
+
 // ------------------------------------------------------------------ the start
 
 /// `"tab"`: Folio is open in another tab. Anything else: what went wrong, in English, for the console.

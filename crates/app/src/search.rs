@@ -287,8 +287,10 @@ impl Render for SearchView {
         let empty_query = self.editor.read(cx).text().trim().is_empty();
         let mut palette = CommandPalette::new(folio_i18n::tr!("shell-search-placeholder"))
             .input(self.editor.clone())
-            .footer(folio_i18n::tr!("shell-search-footer"))
             .still();
+        if t.phone.is_none() {
+            palette = palette.footer(folio_i18n::tr!("shell-search-footer"));
+        }
         if empty_query {
             palette = palette.message(folio_i18n::tr!("shell-search-type-to-search"));
         } else if let Some(m) = self.message.clone() {

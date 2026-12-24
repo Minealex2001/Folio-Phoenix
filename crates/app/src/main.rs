@@ -197,6 +197,7 @@ mod opener;
 mod page;
 mod paths;
 mod perf;
+mod phone;
 mod search;
 mod selection;
 mod shortcuts;
@@ -547,6 +548,12 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
         crate::app_menu::install(cx);
 
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        // Test hook (debug builds only): `FOLIO_TEST_WINDOW=390x760`, the size of a phone (`phone.rs`).
+        let test: Option<(f32, f32)> = std::env::var("FOLIO_TEST_WINDOW").ok().filter(|_| cfg!(debug_assertions)).and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        });
+        let bounds = test.map_or(bounds, |(w, h)| Bounds::new(gpui::point(px(0.), px(0.)), size(px(w), px(h))));
         let row = folio_ui::tokens(cx).tab_strip_height;
         let perf = Rc::new(RefCell::new(perf::Perf::default()));
         let opened = cx.open_window(
@@ -565,7 +572,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                 show: !background,
                 // Below this the chrome (sidebar, tabs, right panel) leaves the screens too little
                 // room; the old Flutter app's minimum was 1280x720, this one tolerates a little less.
-                window_min_size: Some(size(px(960.), px(600.))),
+                window_min_size: test.is_none().then_some(size(px(960.), px(600.))),
                 ..Default::default()
             },
             move |window, cx| {
@@ -611,7 +618,10 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
             Ok(main) => cx.update(|cx| {
                 diag::info("startup: window open", &[("since_start_ms", since_start())]);
                 #[cfg(target_arch = "wasm32")]
-                web::painted();
+                {
+                    web::painted();
+                    web::shown(main, cx);
+                }
                 if let Ok(c) = main.read(cx).map(|a| a.cloud.clone()) {
                     cx.set_global(cloud::boxes::CloudGlobal(c));
                 }

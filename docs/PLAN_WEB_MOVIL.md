@@ -14,6 +14,9 @@ Maquetas (se abren en el navegador, sin red):
 Las dos tienen tema claro y oscuro, los cuatro acentos, serifa o sans y «Reducir movimiento». Las notas de cada maqueta
 explican lo que se ve.
 
+**2026-12-24:** la web en un teléfono ya usa este diseño (`crates/app/src/phone.rs`); lo que falta, en `docs/PLAN_FOLIO_CLOUD.md`, C5d.
+Las apps nativas de Android e iOS siguen sin empezar.
+
 ---
 
 ## 1. Qué hay hoy

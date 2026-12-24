@@ -25,17 +25,18 @@ impl Onboarding {
     // -- welcome -----------------------------------------------------------------------------------
 
     pub(super) fn welcome_body(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let phone = self.phone.is_some();
         let feature = |icon: IconName, name: &'static str, text: &'static str| {
             parts::plate(t)
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .px(t.space_4)
+                .map(|d| if phone { d.items_center().text_center().px(t.space_1) } else { d.px(t.space_4) })
                 .py(t.space_3)
                 .child(Icon::new(icon).size(t.icon_lg).color(t.accent_text))
                 .child(div().pt(t.space_2).text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(name))
-                .child(div().text_size(t.text_sm).line_height(relative(t.line_normal)).text_color(t.text_secondary).child(text))
+                .children((!phone).then(|| div().text_size(t.text_sm).line_height(relative(t.line_normal)).text_color(t.text_secondary).child(text)))
         };
         let ep = self.entry;
         let rise = |el: gpui::Div, id: &'static str, i: usize| stagger(el.w_full(), replay_id(id, ep), t, i, STAGGER, RISE);
@@ -64,6 +65,7 @@ impl Onboarding {
         let buttons = div()
             .flex()
             .justify_center()
+            .when(phone, |d| d.flex_col().items_center())
             .gap(t.space_2)
             .child(Button::new("onb-w-new", folio_i18n::tr_static!("onb-welcome-start")).primary().size(ControlSize::Xl).trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.start(false, cx))))
             .children(account)
@@ -79,7 +81,7 @@ impl Onboarding {
                 div()
                     .text_center()
                     .font_family(t.title_family())
-                    .text_size(px(if self.short { 46. } else { 54. }))
+                    .text_size(px(if phone { 40. } else if self.short { 46. } else { 54. }))
                     .line_height(relative(1.1))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_strong)
@@ -138,7 +140,7 @@ impl Onboarding {
                 .flex_col()
                 .items_center()
                 .gap(t.space_1_5)
-                .px(t.space_2_5)
+                .px(if self.phone.is_some() { t.space_1 } else { t.space_2_5 })
                 .py(t.space_3)
                 .rounded(t.radius_lg)
                 .border_1()
@@ -166,7 +168,7 @@ impl Onboarding {
             .w_full()
             .flex()
             .flex_col()
-            .child(parts::title(t, folio_i18n::tr_static!("onb-hello-title")).text_size(px(if self.short { 40. } else { 48. })))
+            .child(parts::title(t, folio_i18n::tr_static!("onb-hello-title")).text_size(px(if self.phone.is_some() { 34. } else if self.short { 40. } else { 48. })))
             .child(div().pt(t.space_2).max_w(px(460.)).text_size(t.text_xl).line_height(relative(1.5)).text_color(t.text).child(folio_i18n::tr_static!("onb-hello-sub")))
             .child(div().pt(t.space_5).flex().gap(t.space_2).children(cards))
             .child(parts::plate(t).mt(t.space_2_5).min_h(px(66.)).px(t.space_4).py(t.space_3).flex().items_center().child(text))
@@ -190,7 +192,7 @@ impl Onboarding {
             let seg = Segmented::new("onb-newimp", vec![(folio_i18n::tr_static!("onb-seg-new").into(), Some(IconName::Plus)), (folio_i18n::tr_static!("onb-seg-import").into(), Some(IconName::Download))], usize::from(self.import_tab)).on_select(parts::select(cx, |this, i, cx| {
                 this.import_tab = i == 1;
                 this.error = None;
-                this.say(lines::step(if this.import_tab { Step::Import } else { Step::Name }), None, cx);
+                this.say(this.entry_line(if this.import_tab { Step::Import } else { Step::Name }), None, cx);
                 cx.notify();
             }));
             div().flex().pb(t.space_4).child(seg).into_any_element()

@@ -409,6 +409,7 @@ impl Settings {
         let mut t = Tokens::new(self.resolved(system), cx);
         t.title_font = self.title_font;
         t.reduce_motion = self.reduce_motion;
+        t.set_phone(cx.try_global::<Tokens>().and_then(|t| t.phone));
         let accent = self.accent.color(&t);
         t.set_accent(accent);
         cx.set_global(t);

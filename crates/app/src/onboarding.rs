@@ -365,6 +365,8 @@ pub struct Onboarding {
     /// The consent sheet was over the flow when it was last drawn.
     covered: bool,
     narrow: bool,
+    /// The width of a phone (`onb_scene::PHONE`).
+    phone: Option<f32>,
     short: bool,
     /// The small Folio fills the window: the hand-off only fades.
     grown: bool,
@@ -484,6 +486,7 @@ impl Onboarding {
             password_ok: false,
             covered: false,
             narrow: false,
+            phone: None,
             short: false,
             grown: false,
             skill_over: None,
@@ -693,7 +696,26 @@ impl Onboarding {
     }
 
     fn tabs(&self) -> Vec<&'static str> {
-        tab_names(self.step, self.bk.is_some(), self.encrypted)
+        self.tabs_of(self.step)
+    }
+
+    fn tabs_of(&self, step: Step) -> Vec<&'static str> {
+        let mut names = tab_names(step, self.bk.is_some(), self.encrypted);
+        if step == Step::Look && self.phone.is_some() {
+            names.remove(1);
+        }
+        names
+    }
+
+    /// The page of «Hazlo tuyo» at `tab`: a phone has no «Forma», which places what only a wide window has.
+    fn look_page(&self, tab: usize) -> usize {
+        if self.phone.is_some() && tab > 0 { tab + 1 } else { tab }
+    }
+
+    /// What Quill says on entering a step.
+    fn entry_line(&self, step: Step) -> &'static str {
+        // (on a phone the notebook with its name on the cover does not fit)
+        if step == Step::Name && self.phone.is_some() { folio_i18n::tr_static!("onb-lines-003-phone") } else { lines::step(step) }
     }
 
     /// The pane of «En tu equipo» at `tab`.
@@ -717,7 +739,7 @@ impl Onboarding {
             self.quick = None;
             self.ask_quick(true, cx);
         }
-        self.say(lines::step(self.step), (self.step == Step::Look).then_some(Gesture::Happy), cx);
+        self.say(self.entry_line(self.step), (self.step == Step::Look).then_some(Gesture::Happy), cx);
     }
 
     fn go(&mut self, to: Step, cx: &mut Context<Self>) {
@@ -738,7 +760,7 @@ impl Onboarding {
             self.entered(cx);
         } else {
             let gesture = matches!(was, Step::Welcome | Step::Hello).then_some(Gesture::Hello);
-            self.say(lines::step(to), gesture, cx);
+            self.say(self.entry_line(to), gesture, cx);
         }
         self.save_mark(cx);
         cx.notify();
@@ -771,7 +793,8 @@ impl Onboarding {
         self.tab = tab;
         self.error = None;
         self.focus_request = Some(9);
-        let line = lines::tab(self.step, tab, self.device_pane(tab));
+        let page = if self.step == Step::Look { self.look_page(tab) } else { tab };
+        let line = lines::tab(self.step, page, self.device_pane(tab));
         self.say(line, None, cx);
         cx.notify();
     }
@@ -1152,7 +1175,7 @@ impl Onboarding {
             Step::Password => Part::Password,
             Step::Key => Part::Key,
             Step::Done => Part::Done,
-            Step::Look => Part::Look(self.tab),
+            Step::Look => Part::Look(self.look_page(self.tab)),
             Step::Device => Part::Device(self.device_pane(self.tab)),
             Step::Cloud => Part::Cloud,
             Step::Meet => Part::Meet(self.tab),
@@ -1291,6 +1314,7 @@ impl Render for Onboarding {
         }
         self.system = crate::prefs::system_appearance(window.appearance());
         let view = window.viewport_size();
+        self.phone = t.phone.map(f32::from);
         self.narrow = view.width < px(1100.);
         self.short = view.height < px(660.);
         // The keyboard comes back when a sheet that had it goes (the consent of a provider).

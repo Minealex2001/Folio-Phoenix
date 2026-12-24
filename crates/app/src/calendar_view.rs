@@ -175,6 +175,8 @@ pub struct CalendarScreen {
     show_tasks: bool,
     side_open: bool,
     locked: bool,
+    /// A new event asked for before the calendars were read: it opens once they are.
+    pending_compose: Option<(i64, Option<u32>, Point<Pixels>, Mode)>,
     /// The notebook is locked: the busy slots come from this in-memory snapshot, never from the disk.
     snapshot: Option<Arc<crate::cal_snapshot::BusySnapshot>>,
     composer: Option<Entity<Composer>>,
@@ -259,6 +261,7 @@ impl CalendarScreen {
             show_tasks: true,
             side_open: true,
             locked: snapshot.is_some(),
+            pending_compose: None,
             snapshot,
             composer: None,
             composer_sub: None,
@@ -400,6 +403,9 @@ impl CalendarScreen {
                         this.data = Some(d);
                         this.error = None;
                         this.open_pending(cx);
+                        if let Some((day, slot, at, mode)) = this.pending_compose.take() {
+                            this.open_composer(day, slot, at, mode, cx);
+                        }
                     }
                     Err(e) => this.error = Some(format!("{e:#}")),
                 }
@@ -670,8 +676,18 @@ impl CalendarScreen {
 
     // ---------------------------------------------------------------- overlays
 
+    /// A new event, from outside the calendar.
+    pub(crate) fn compose_event(&mut self, cx: &mut Context<Self>) {
+        self.open_composer(self.anchor, None, point(px(12.), px(180.)), Mode::Event, cx);
+    }
+
     fn open_composer(&mut self, day: i64, slot: Option<u32>, at: Point<Pixels>, mode: Mode, cx: &mut Context<Self>) {
         if self.locked {
+            return;
+        }
+        if self.data.is_none() {
+            // Without its calendar the event would be saved where nothing shows it.
+            self.pending_compose = Some((day, slot, at, mode));
             return;
         }
         let calendars: Vec<Calendar> = self.target_calendars();
@@ -1386,20 +1402,18 @@ impl CalendarScreen {
         let (main, small) = title(self.eff_view(), self.anchor, self.week_start);
         // Narrow, the folded month says what it is in one short word.
         let main = if self.narrow && self.eff_view() == View::Agenda { tr!("cal-view-agenda") } else { main };
-        let sel = match self.view {
-            View::Month => 0,
-            View::Week => 1,
-            View::Day => 2,
-            View::Agenda => 3,
-        };
-        let seg = Segmented::new(
-            "cal-view",
-            vec![(tr!("cal-view-month").into(), None), (tr!("cal-view-week").into(), None), (tr!("cal-view-day").into(), None), (tr!("cal-view-agenda").into(), None)],
-            sel,
-        )
+        let phone = t.phone.is_some();
+        let mut views = vec![(View::Month, tr!("cal-view-month")), (View::Week, tr!("cal-view-week")), (View::Day, tr!("cal-view-day")), (View::Agenda, tr!("cal-view-agenda"))];
+        if phone {
+            views.remove(0); // there the month is the agenda
+        }
+        let shown = if phone { self.eff_view() } else { self.view };
+        let sel = views.iter().position(|(v, _)| *v == shown).unwrap_or(0);
+        let kinds: Vec<View> = views.iter().map(|(v, _)| *v).collect();
+        let seg = Segmented::new("cal-view", views.into_iter().map(|(_, l)| (l.into(), None)).collect::<Vec<_>>(), sel)
         .on_select({
             let me = cx.entity();
-            move |i, _, cx| me.update(cx, |this, cx| this.set_view([View::Month, View::Week, View::Day, View::Agenda][i], cx))
+            move |i, _, cx| me.update(cx, |this, cx| this.set_view(kinds[i], cx))
         });
         div()
             .flex()
@@ -1409,6 +1423,8 @@ impl CalendarScreen {
             .py(t.space_2)
             .px(if compact { t.space_3 } else { t.space_4 })
             .flex_none()
+            // On a phone the views go under the title, and «+» is the one of the bar.
+            .when(phone, |d| d.flex_wrap().gap_y(t.space_2))
             // A narrow window has no room for the side column: no button for it either.
             .when(!self.narrow, |d| {
                 d.child(
@@ -1456,7 +1472,7 @@ impl CalendarScreen {
             .child(div().flex_1().min_w_0())
             .children(self.sync_button(cx))
             .child(seg)
-            .child(if compact {
+            .children((!phone).then(|| if compact {
                 IconButton::new("cal-new", IconName::Plus)
                     .filled()
                     .tooltip(tr!("cal-view-new-tip"))
@@ -1476,7 +1492,7 @@ impl CalendarScreen {
                         this.open_composer(this.anchor, None, at, Mode::Event, cx)
                     }))
                     .into_any_element()
-            })
+            }))
             .into_any_element()
     }
 

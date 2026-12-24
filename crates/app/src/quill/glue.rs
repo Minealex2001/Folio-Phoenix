@@ -197,6 +197,9 @@ impl FolioApp {
         if !self.quill_available(cx) || self.screens.main == MainView::Quill {
             return;
         }
+        if folio_ui::tokens(cx).phone.is_some() {
+            return self.quill.hub.update(cx, |h, cx| h.go_full(cx));
+        }
         if !self.quill.hub.read(cx).look.corner_mounted() {
             self.quill_show_tab(cx);
         } else {
@@ -289,7 +292,7 @@ impl FolioApp {
             let panel_quill = self.panel.is_open() && self.panel_tab == super::TAB_QUILL;
             let page_id = page.as_ref().map(|p| p.page_id.as_str());
             // (modo zen leaves only the page)
-            self.quill_available(cx) && !full && !panel_quill && self.zen.is_none() && h.prefs.corner.shown_on(page_id)
+            self.quill_available(cx) && !full && !panel_quill && self.zen.is_none() && folio_ui::tokens(cx).phone.is_none() && h.prefs.corner.shown_on(page_id)
         };
         let inset = self.side_inset(cx);
         let docked = self.page_chrome() && self.quill.hub.read(cx).prefs.corner.in_rail;

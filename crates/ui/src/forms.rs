@@ -693,7 +693,7 @@ impl RenderOnce for Segmented {
             .iter()
             .map(|(label, icon)| text_width(label, t.text_sm, FontWeight::MEDIUM, &t, window) + icon.map_or(0., |_| f32::from(t.icon_sm + t.space_1_5)))
             .collect();
-        let places = match self.width {
+        let mut places: Vec<(f32, f32)> = match self.width {
             Some(w) => {
                 // (its own border and padding are outside)
                 let each = (f32::from(w - t.space_0_5 * 2.) - 2.) / n as f32;
@@ -702,6 +702,11 @@ impl RenderOnce for Segmented {
             None => segments(&contents, f32::from(t.space_3), f32::from(t.control_lg + t.space_5)),
         };
         let total: f32 = places.iter().map(|p| p.1).sum();
+        // On a phone it gives up room around its words before it goes out of the screen.
+        let room = t.phone.map_or(total, |w| f32::from(w) - 48.);
+        let k = (room / total.max(1.)).min(1.);
+        places.iter_mut().for_each(|p| *p = (p.0 * k, p.1 * k));
+        let total = total * k;
         let (x, w) = places.get(sel).copied().unwrap_or((0., 0.));
         let x = glided(sub(&self.id, "thumb-x"), &t, x, t.motion_slow, 0.12, window, cx);
         let w = glided(sub(&self.id, "thumb-w"), &t, w, t.motion_slow, 0., window, cx);
@@ -871,7 +876,9 @@ impl RenderOnce for SettingsRow {
             .flex()
             .items_center()
             .gap(t.space_5)
-            .child(texts)
+            // On a phone what does not fit beside the text goes under it.
+            .when(t.phone.is_some(), |d| d.flex_wrap().gap_x(t.space_3).gap_y(t.space_2))
+            .child(texts.when(t.phone.is_some(), |d| d.min_w(px(150.))))
             .children(self.control.map(|c| div().flex().flex_none().items_center().gap(t.space_2).child(c)));
         div()
             .flex()
@@ -901,6 +908,10 @@ impl SettingsGroup {
     pub fn row(mut self, el: impl IntoElement) -> Self {
         self.rows.push(el.into_any_element());
         self
+    }
+    /// Append the rows there are.
+    pub fn rows(self, rows: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        rows.into_iter().fold(self, Self::row)
     }
     /// Use the destructive look (red border and wash): the danger zone.
     pub fn danger(mut self, danger: bool) -> Self {

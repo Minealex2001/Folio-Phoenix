@@ -1025,7 +1025,7 @@ impl RenderOnce for Menu {
                         .text_color(fg)
                         .children(item.icon.map(|i| lively(Icon::new(i).size(t.icon_md).color(icon_fg), i, live)))
                         .child(div().flex_1().truncate().child(item.label))
-                        .children(item.shortcut.map(|s| div().text_size(t.text_caption).text_color(t.text_faint).child(s)))
+                        .children(item.shortcut.filter(|_| t.phone.is_none()).map(|s| div().text_size(t.text_caption).text_color(t.text_faint).child(s)))
                         .children(item.checked.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)))
                         .children(item.submenu.then(|| Icon::new(IconName::ChevronRight).size(t.icon_sm).color(icon_fg)));
                     let feel = Feel { active_bg: Some(if item.danger { mix(t.danger, base, 0.22) } else { t.chip }), ..Feel::none() };
@@ -1064,7 +1064,13 @@ impl RenderOnce for Menu {
             .flex()
             .flex_col()
             .children(mark)
-            .children(rows);
+            .children(rows)
+            .id(key("menu"))
+            // Its taller rows may not fit in a phone: then it scrolls.
+            .when(t.phone.is_some(), |d| {
+                let covered = window.insets().effective();
+                d.max_h(window.viewport_size().height - covered.top - covered.bottom - t.space_4).overflow_y_scroll()
+            });
         match self.animate {
             Some(id) => pop_in(menu, id, &t).into_any_element(),
             None => menu.into_any_element(),

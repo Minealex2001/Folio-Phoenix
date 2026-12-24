@@ -26,7 +26,7 @@ use crate::writer::SaveState;
 
 /// Primary destinations. Notes have no entry: they are the tree below, which is always there. Quill has none
 /// either: it lives in its corner on every screen.
-fn nav() -> [(&'static str, IconName, MainView); 4] {
+pub(crate) fn nav() -> [(&'static str, IconName, MainView); 4] {
     [
         (folio_i18n::tr_static!("shell-menu-home"), IconName::House, MainView::Home),
         (folio_i18n::tr_static!("shell-menu-tasks"), IconName::CircleCheck, MainView::Tasks),
@@ -90,7 +90,7 @@ impl FolioApp {
             None => self.render_tree_list(t, cx),
         };
         // In a browser, always in sight: the Folio that does everything (owner, 2026-12-23).
-        let tree = if cfg!(target_arch = "wasm32") {
+        let tree = if cfg!(target_arch = "wasm32") && t.phone.is_none() {
             let get = folio_ui::primitives::Button::new("sidebar-download", folio_i18n::tr_static!("shell-app-desktop-download"))
                 .sm()
                 .outline()
@@ -104,15 +104,19 @@ impl FolioApp {
             .in_trash(self.screens.main == MainView::Trash)
             .on_trash(cx.listener(|this, _, window, cx| this.open_trash(window, cx)))
             .on_settings(cx.listener(|this, _, _, cx| this.open_settings(cx)));
+        // On a phone (`phone.rs`) the four sections are at the top of the screen, and there are no shortcuts to tell.
+        let phone = t.phone.is_some();
+        let search = SearchButton::new("search", folio_i18n::tr_static!("shell-chrome-search-or-create"));
+        let search = if phone { search } else { search.hint(crate::wording::shortcut("Mod+K")) };
         let shell = SidebarShell::new()
             .header(NotebookSwitcher::new("notebook", name).encrypted(self.current_is_encrypted()).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                 let at = point(ev.position().x - px(24.), ev.position().y + px(16.));
                 this.open_menu(MenuKind::Notebooks, at, cx);
             })))
-            .header(SearchButton::new("search", folio_i18n::tr_static!("shell-chrome-search-or-create")).hint(crate::wording::shortcut("Mod+K")).on_click(cx.listener(
+            .header(search.on_click(cx.listener(
                 |this, _, window, cx| this.open_search(window, cx),
             )))
-            .header(nav)
+            .header(if phone { div().into_any_element() } else { nav.into_any_element() })
             .header(SectionHeader::new(folio_i18n::tr_static!("shell-chrome-notes")).action(
                 "new-space",
                 cx.listener(|this, ev: &ClickEvent, _, cx| {
@@ -779,7 +783,7 @@ impl FolioApp {
         let open = self.panel.is_open();
         let quill = self.panel_tab == crate::quill::TAB_QUILL;
         let panel = self.render_panel_column(t, link_count, cx);
-        if !self.page_chrome() {
+        if !self.page_chrome() || t.phone.is_some() {
             return panel; // Quill beside another screen: just the column
         }
         let rail = PanelRail::new([
@@ -810,7 +814,7 @@ impl FolioApp {
         let t = tokens(cx);
         let column = if self.panel.is_open() && self.side_panel_shown() { f32::from(t.side_panel_width) } else { 0. };
         let rail = if self.page_chrome() { f32::from(t.panel_rail_width) } else { 0. };
-        if self.zen.is_some() { 0. } else { column + rail }
+        if self.zen.is_some() || t.phone.is_some() { 0. } else { column + rail }
     }
 
     fn render_panel_column(&self, t: &Tokens, link_count: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1367,7 +1371,9 @@ impl Render for FolioApp {
         crate::canvas_cards::clear_drop_zones();
         crate::page_ext::clear_page_zones();
         let perf = self.perf.clone();
+        crate::phone::follow(window, cx);
         let t = tokens(cx).clone();
+        let phone = t.phone.is_some();
         // Below this width the side panel folds away by itself.
         let narrow = window.viewport_size().width < t.sidebar_width + t.side_panel_width + t.content_max_width * 0.7;
         self.follow_window_width(narrow, cx);
@@ -1397,7 +1403,7 @@ impl Render for FolioApp {
 
         self.tree_frame(window, cx);
         let sidebar = self.render_sidebar(&t, cx);
-        let sidebar = fold(sidebar, Some(t.sidebar_width), None);
+        let sidebar = if phone { Some(sidebar) } else { fold(sidebar, Some(t.sidebar_width), None) };
         let mut main = div()
             .flex_1()
             .min_w_0()
@@ -1409,23 +1415,30 @@ impl Render for FolioApp {
         let title = self.render_title_row(tabs, &t, window, cx);
         let title = fold(title, None, Some(t.tab_strip_height));
         let view = window.viewport_size() - crate::window_frame::taken(window);
-        let area = gpui::size(view.width - t.sidebar_width, view.height - t.tab_strip_height - t.status_bar_height);
+        let area = if phone {
+            let covered = Self::phone_insets(window);
+            gpui::size(view.width, view.height - covered.top - covered.bottom)
+        } else {
+            gpui::size(view.width - t.sidebar_width, view.height - t.tab_strip_height - t.status_bar_height)
+        };
         main = match self.render_screen(area, cx) {
             Some(screen) => main.child(screen),
             None => match self.render_open_error(cx) {
                 // The notebook could not be opened: say why and offer a way out (a backup, another notebook).
                 Some(e) => main.child(e),
+                None if phone => main.child(self.page.clone()),
                 None => {
                     let top = if crate::prefs::FormatBar::current(cx).top() { self.render_toolbar(cx) } else { self.render_path(&t, cx) };
                     main.children(fold(top, None, Some(t.toolbar_height + px(1.)))).child(self.page.clone())
                 }
             },
         };
-        let main = main.children(fold(self.render_status(&t, cx), None, Some(t.status_bar_height)));
+        let status = self.render_status(&t, cx);
+        let (main, status) = if phone { (main, Some(status)) } else { (main.children(fold(status, None, Some(t.status_bar_height))), None) };
         // In a narrow window the column goes over the page instead of squeezing it.
         let panel = self.side_panel_shown().then(|| self.render_panel(&t, cx));
         let panel = panel.map(|p| {
-            if narrow && self.panel.mounted() {
+            if narrow && !phone && self.panel.mounted() {
                 let gutter = if self.page_chrome() { t.panel_rail_width } else { px(0.) };
                 div().relative().h_full().flex_none().w(gutter).child(div().absolute().top_0().right_0().h_full().shadow(t.shadow_raised()).occlude().child(p)).into_any_element()
             } else {
@@ -1436,7 +1449,14 @@ impl Render for FolioApp {
             let column = if self.panel.is_open() { t.side_panel_width } else { px(0.) };
             column + if self.page_chrome() { t.panel_rail_width } else { px(0.) }
         };
-        let panel = panel.and_then(|p| fold(p, Some(inset), None));
+        let panel = if phone { panel } else { panel.and_then(|p| fold(p, Some(inset), None)) };
+        let (title, body) = if phone {
+            let sidebar = sidebar.unwrap_or_else(|| div().into_any_element());
+            let status = status.unwrap_or_else(|| div().into_any_element());
+            (None, self.render_phone(main.w_full().into_any_element(), sidebar, panel, status, &t, window, cx))
+        } else {
+            (title, div().flex_1().min_h_0().w_full().flex().flex_row().children(sidebar).child(main).children(panel).into_any_element())
+        };
 
         let mut root = div()
             .key_context(ROOT_CONTEXT)
@@ -1496,7 +1516,7 @@ impl Render for FolioApp {
             .text_size(t.text_md)
             // The title row over everything (`titlebar.rs`), then sidebar | main | side panel.
             .children(title)
-            .child(div().flex_1().min_h_0().w_full().flex().flex_row().children(sidebar).child(main).children(panel));
+            .child(body);
         root = crate::app_menu::bind(root, cx);
         if cfg!(debug_assertions) {
             root = root.on_key_down(cx.listener(Self::debug_key));
@@ -1530,7 +1550,7 @@ impl Render for FolioApp {
         // The meeting cards from the calendar (`cal_meet.rs`) and the toasts share the bottom-right
         // corner, the cards above: at the top they covered the calendar's «+» and view switcher.
         // Quill's corner (quill/corner.rs) is under them: they stack over its button or its chat.
-        let quill_h = self.quill.hub.read(cx).look.corner_height(f32::from(t.status_bar_height));
+        let quill_h = if phone { crate::phone::TOOLS + f32::from(Self::phone_insets(window).bottom) } else { self.quill.hub.read(cx).look.corner_height(f32::from(t.status_bar_height)) };
         // With Ajustes open the toasts go over it (painted after the security overlays below): a toast from a
         // switch in Ajustes was half hidden behind the dialog.
         let settings_open = self.sec.settings.is_some();
