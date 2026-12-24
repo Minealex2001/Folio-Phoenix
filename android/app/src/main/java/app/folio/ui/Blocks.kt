@@ -44,10 +44,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.foundation.text.input.InputTransformation
-import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import android.view.inputmethod.InputConnectionWrapper
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,7 +95,6 @@ import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
-import app.folio.START
 import app.folio.core.pieces
 import app.folio.core.tr
 import kotlinx.coroutines.withContext
@@ -143,8 +150,22 @@ private fun style(l: Line): TextStyle {
     return if (l.row.done) base.copy(color = colors.faint, textDecoration = TextDecoration.LineThrough) else base
 }
 
-/** Hides [START]. */
-private val Hidden = OutputTransformation { if (length >= START.length) replace(0, START.length, "") }
+/** Hears the Backspace of the keyboard at the start of a block, where there is nothing for the field to delete. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Backspace(page: PageState, l: Line, content: @Composable () -> Unit) {
+    val hear = remember(l) {
+        PlatformTextInputInterceptor { request, next ->
+            next.startInputMethod { attrs ->
+                object : InputConnectionWrapper(request.createInputConnection(attrs), false) {
+                    override fun deleteSurroundingText(before: Int, after: Int) = before > 0 && after == 0 && page.backspace(l) || super.deleteSurroundingText(before, after)
+                    override fun deleteSurroundingTextInCodePoints(before: Int, after: Int) = before > 0 && after == 0 && page.backspace(l) || super.deleteSurroundingTextInCodePoints(before, after)
+                }
+            }
+        }
+    }
+    InterceptPlatformTextInput(hear, content)
+}
 
 /** The text of a block: as it looks, or as it is written once it is touched. */
 @Composable
@@ -159,7 +180,7 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
         val write = { at: Offset? ->
             if (l.row.writable) {
                 val n = at?.let { laid[0]?.getOffsetForPosition(it) } ?: shown.length
-                val raw = START.length + rawOffset(l.text, shown.text, n)
+                val raw = rawOffset(l.text, shown.text, n)
                 l.field = l.field.copy(selection = TextRange(raw.coerceAtMost(l.field.text.length)))
                 page.focus = l.id
             }
@@ -173,19 +194,13 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
     val r = remember { FocusRequester() }
     LaunchedEffect(Unit) { r.requestFocus() }
     val changed = remember(l) { InputTransformation { page.typed(l, this) } }
-    // The cursor never stays before the space nobody sees, or Backspace would find nothing.
-    LaunchedEffect(l) {
-        snapshotFlow { l.state.selection }.collect { at ->
-            if (at.min < START.length) l.state.edit { selection = TextRange(at.start.coerceIn(minOf(START.length, length), length), at.end.coerceIn(minOf(START.length, length), length)) }
-        }
-    }
     val say = tr("mobile-write-hint")
-    BasicTextField(
-        l.state, around.focusRequester(r).onFocusChanged { if (!it.isFocused) page.flush() }.semantics { contentDescription = say },
-        inputTransformation = changed, outputTransformation = Hidden, textStyle = style, cursorBrush = SolidColor(colors.accent),
+    Backspace(page, l) { BasicTextField(
+        l.state, around.onPreviewKeyEvent { it.key == Key.Backspace && it.type == KeyEventType.KeyDown && page.backspace(l) }.focusRequester(r).onFocusChanged { if (!it.isFocused) page.flush() }.semantics { contentDescription = say },
+        inputTransformation = changed, textStyle = style, cursorBrush = SolidColor(colors.accent),
         keyboardOptions = KeyboardOptions(if (l.row.kind == "code") KeyboardCapitalization.None else KeyboardCapitalization.Sentences, autoCorrectEnabled = l.row.kind != "code"),
         decorator = { inner -> Box { if (l.text.isEmpty()) Text(say, style = style.copy(color = colors.faint, textDecoration = null)); inner() } },
-    )
+    ) }
 }
 
 /** Where the [n]th letter of [shown] is in [raw], which has the marks too. */
@@ -200,7 +215,7 @@ internal fun rawOffset(raw: String, shown: String, n: Int): Int {
     return i
 }
 
-private fun open(phone: Phone, link: String) {
+internal fun open(phone: Phone, link: String) {
     val page = link.removePrefix("folio://open/")
     if (page != link) return phone.go(Place.Page(page.substringBefore('#')))
     // Only what a browser or the mail opens: a link in a note cannot start any other app.

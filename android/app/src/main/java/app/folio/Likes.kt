@@ -45,6 +45,9 @@ class Likes(c: Context) {
     /** There is a pen: from then on the fingers move the canvas, unless the person says something else. */
     var penSeen by mutableStateOf(kept.getBoolean("pen", false))
         private set
+    /** The colours chosen last beside those that are always there, the newest first. */
+    var inks by mutableStateOf(kept.getString("inks", "")!!.split(' ').filter { it.isNotEmpty() })
+        private set
     /** The kinds of block put last, the newest first. */
     var kinds by mutableStateOf(kept.getString("kinds", "")!!.split(' ').filter { it.isNotEmpty() })
         private set
@@ -68,6 +71,7 @@ class Likes(c: Context) {
     fun fingers(v: Boolean) { fingers = v; keep("fingers", v) }
     fun pen() { penSeen = true; keep("pen", true); fingers(false) }
     fun tools(v: List<Pair<Tool, Boolean>>) { tools = v; keep("tools", v.joinToString(" ") { (t, on) -> (if (on) "+" else "-") + t.name }) }
+    fun ink(hex: String) { inks = (listOf(hex) + (inks - hex)).take(6); keep("inks", inks.joinToString(" ")) }
     fun used(kind: String) { kinds = (listOf(kind) + (kinds - kind)).take(4); keep("kinds", kinds.joinToString(" ")) }
 
     /** The pages open in a notebook. */

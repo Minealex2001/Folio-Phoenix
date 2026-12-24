@@ -30,7 +30,10 @@ configurable, «+» que se abre en Nota, Tarea y Página, paleta al tirar hacia 
   escritorio (`folio_store::dateparse`).
 - **Páginas:** icono, portada, etiquetas, ruta, esquema, historial con restaurar, enlaces, favoritas (viajan con la libreta) y papelera. Se escriben
   texto, títulos, listas, casillas, tareas, citas, avisos, desplegables, código, separadores e imágenes del teléfono, con deshacer y rehacer.
-- **Gestos sobre un bloque:** deslizar lo selecciona (con el cursor dentro, lo sangra); mantener pulsado abre su menú y, si se mueve, lo arrastra.
+- **El árbol** sale al deslizar hacia la derecha desde cualquier sitio de Inicio o de una página (`Drawer.kt`), no solo desde el borde, que es del «atrás» de Android.
+- **Escribir a mano (S Pen):** el campo guarda solo lo escrito, sin letras escondidas, y no se toca mientras el teclado compone; el Retroceso al
+  principio de un bloque se oye en la `InputConnection` (`Blocks.kt`, `Backspace`). Prueba: `Pictures.handwriting`.
+- **Gestos sobre un bloque:** deslizar a la izquierda lo selecciona (con el cursor dentro, a los dos lados, lo sangra); mantener pulsado abre su menú y, si se mueve, lo arrastra.
 - **Ajustes** (de este teléfono): tema, acento, títulos, idioma, barra y gestos. Se guardan en `Likes.kt`.
 
 Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo demás (tablas, bases de datos,
@@ -42,11 +45,15 @@ los del resaltado: Folio no tiene color de bloque.
 
 ## Dibujar con el lápiz
 
-El lienzo se ve entero en su página (`BoardCard`) y se abre al tocarlo (`BoardScreen`, `BoardView`): bolígrafo, marcador, goma y mover. El
+El lienzo se ve entero en su página (`BoardCard`) y se abre al tocarlo (`BoardScreen`, `BoardView`): bolígrafo, marcador, goma, seleccionar, mover
+y «+» (texto, página, imagen, foto, formas y grupo). Lo seleccionado se arrastra, se estira por su esquina, se duplica, se une con una flecha,
+cambia de color o de orden y se borra; con el dedo en vacío, un rectángulo elige varios. Cada acción es un `CanvasAct` (`draw.rs`) y un paso de
+deshacer. Colores: los del tema, como en el escritorio, los últimos usados, cuatro paletas y uno a medida (`ColorSheet.kt`). «Pantalla completa»
+esconde también las barras del teléfono; «Ocupar toda la página» es la misma opción del escritorio (`fullPage`). El
 lápiz guarda la presión en `pressures` del trazo, y el grosor sale de `Stroke::widths` en `folio-core`, igual en todos los equipos. Con el
 botón del lápiz apretado, o con su goma, se borra; los móviles de Samsung lo dicen con acciones propias (211, 212 y 213), que
 `PenButton` traduce antes de que lleguen a nadie. La primera vez que se usa un lápiz, los dedos pasan a mover el lienzo («Dibujar con
-el dedo» lo cambia). Las tarjetas y las flechas se ven, pero solo se cambian en el escritorio. Probado con un lápiz simulado
+el dedo» lo cambia). Falta: girar, estilos de flecha, plantillas, agrupar, bloquear y tarjetas de enlace o archivo nuevas. Probado con un lápiz simulado
 (`Pictures.drawing`), no con uno de verdad.
 
 ## Compartir hacia Folio y fotos

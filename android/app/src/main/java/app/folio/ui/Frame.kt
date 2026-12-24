@@ -32,15 +32,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +44,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +51,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -70,13 +63,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import app.folio.Catch
 import app.folio.Phone
 import app.folio.Place
 import app.folio.Tool
 import app.folio.core.tr
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /** How far down the palette is: 0 away, 1 there. It follows the finger that pulls the screen. */
@@ -109,7 +100,6 @@ class Pull(private val scope: CoroutineScope, private val whole: Float, private 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Frame(phone: Phone) {
-    val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val still = still()
     val keyboard = WindowInsets.isImeVisible
@@ -117,17 +107,13 @@ fun Frame(phone: Phone) {
     val whole = with(LocalDensity.current) { 460.dp.toPx() }
     val pull = remember { Pull(scope, whole, { phone.likes.pull && phone.place != Place.Tabs && phone.page?.busy != true }) { phone.palette = true } }
     LaunchedEffect(phone.palette) { pull.there = phone.palette; pull.to(if (phone.palette) 1f else 0f) }
-    LaunchedEffect(phone.treeOpen) { if (phone.treeOpen != drawer.isOpen) { if (phone.treeOpen) drawer.open() else drawer.close() } }
-    LaunchedEffect(drawer) { snapshotFlow { drawer.currentValue }.drop(1).collect { phone.treeOpen = it == DrawerValue.Open } }
     BackHandler(phone.treeOpen) { phone.treeOpen = false }
     BackHandler(phone.palette) { phone.palette = false }
     BackHandler(fan) { fan = false }
-    ModalNavigationDrawer(
-        { ModalDrawerSheet(Modifier.widthIn(max = 330.dp), drawerShape = RectangleShape, drawerContainerColor = colors.chrome, drawerContentColor = colors.text) { Tree(phone) } },
-        drawerState = drawer, scrimColor = Color.Black.copy(alpha = .55f),
-        // Across the other sections one goes from one to another, and across a block it is chosen.
-        gesturesEnabled = drawer.isOpen || (phone.place == Place.Home && phone.section == 0 && !phone.palette && !fan),
-    ) {
+    val page = phone.page
+    // While something is written or chosen, sliding a block is for that.
+    val can = !phone.palette && !fan && (phone.place != Place.Tabs) && page?.busy != true
+    Drawer(phone.treeOpen, { phone.treeOpen = it }, can, { Tree(phone) }) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().nestedScroll(pull)) {
                 AnimatedContent(phone.place, Modifier.weight(1f), transitionSpec = { step(phone.forward, still) }, label = "in") { p ->
@@ -143,14 +129,14 @@ fun Frame(phone: Phone) {
                 }
                 AnimatedVisibility(!keyboard && phone.page?.busy != true, enter = expandVertically(), exit = shrinkVertically()) { Bar(phone, fan) { fan = !fan } }
             }
-            Fan(fan, { fan = false }) { what ->
+            Fan(fan, { fan = false }) { task ->
                 fan = false
-                if (what == null) phone.newPage(null) else phone.catching = what
+                if (task) phone.catching = true else phone.newPage(null)
             }
             Palette(phone, pull)
         }
     }
-    phone.catching?.let { CatchSheet(phone, it) }
+    if (phone.catching) CatchSheet(phone)
 }
 
 @Composable
@@ -204,19 +190,19 @@ fun Bar(phone: Phone, fan: Boolean, shown: Boolean = false, onNew: () -> Unit) {
 
 /** What can be made, opening upwards from the «+». */
 @Composable
-private fun Fan(open: Boolean, onClose: () -> Unit, onPick: (Catch?) -> Unit) {
+private fun Fan(open: Boolean, onClose: () -> Unit, onPick: (Boolean) -> Unit) {
     val dim by animateFloatAsState(if (open) .6f else 0f, tween(180), label = "dim")
     if (dim > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }.background(Color.Black).pointerInput(Unit) { detectTapGestures { onClose() } })
-    val what = listOf(Triple("file-text", "mobile-new-note", Catch.Note), Triple("circle-check", "mobile-new-task", Catch.Task), Triple("file-plus", "mobile-new-page", null))
+    val what = listOf("circle-check" to "mobile-new-task", "file-plus" to "mobile-new-page")
     Box(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 82.dp), Alignment.BottomCenter) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            what.forEachIndexed { i, (icon, name, make) ->
+            what.forEachIndexed { i, (icon, name) ->
                 // The nearest to the button first.
                 val p by animateFloatAsState(if (open) 1f else 0f, spring(.68f, if (open) 420f + 130f * i else 900f), label = "fan")
                 if (p > .01f) Row(
                     Modifier.graphicsLayer { alpha = p.coerceIn(0f, 1f); translationY = (1 - p) * 60.dp.toPx() * (what.size - i) * .6f; scaleX = .8f + .2f * p; scaleY = scaleX }
                         .shadow(10.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(colors.raised).border(1.dp, colors.lineStrong, RoundedCornerShape(24.dp))
-                        .clickable(role = Role.Button) { onPick(make) }.padding(horizontal = 17.dp, vertical = 12.dp),
+                        .clickable(role = Role.Button) { onPick(i == 0) }.padding(horizontal = 17.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Glyph(icon, null, size = 18.dp, tint = colors.accent)

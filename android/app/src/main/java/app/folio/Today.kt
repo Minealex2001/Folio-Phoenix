@@ -119,7 +119,7 @@ class Today(private val app: FolioPhone) {
     fun shortcuts() {
         val s = app.getSystemService(ShortcutManager::class.java)
         fun one(action: String, name: String, icon: Int) = ShortcutInfo.Builder(app, action).setShortLabel(tr(name)).setIcon(Icon.createWithResource(app, icon)).setIntent(Intent(action).setClass(app, MainActivity::class.java)).build()
-        runCatching { s.dynamicShortcuts = listOf(one(MainActivity.TASK, "mobile-shortcut-task", R.drawable.s_task), one(MainActivity.NOTE, "mobile-shortcut-note", R.drawable.s_note), one(MainActivity.SEARCH, "mobile-search", R.drawable.s_search)) }
+        runCatching { s.dynamicShortcuts = listOf(one(MainActivity.TASK, "mobile-shortcut-task", R.drawable.s_task), one(MainActivity.PAGE, "mobile-cmd-page", R.drawable.s_note), one(MainActivity.SEARCH, "mobile-search", R.drawable.s_search)) }
     }
 }
 

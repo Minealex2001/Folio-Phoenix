@@ -56,7 +56,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import app.folio.Catch
 import app.folio.Phone
 import app.folio.Place
 import app.folio.core.Found
@@ -87,8 +86,7 @@ fun Palette(phone: Phone, pull: Pull) {
     val dark = colors.content.red < .5f
     val commands = listOf(
         Command("file-plus", tr("mobile-cmd-page")) { phone.palette = false; phone.newPage(null) },
-        Command("circle-check", tr("mobile-cmd-task")) { phone.palette = false; phone.catching = Catch.Task },
-        Command("file-text", tr("mobile-cmd-note")) { phone.palette = false; phone.catching = Catch.Note },
+        Command("circle-check", tr("mobile-cmd-task")) { phone.palette = false; phone.catching = true },
         Command("inbox", tr("mobile-inbox")) { phone.inbox() },
         Command("square-stack", tr("mobile-tabs")) { phone.go(Place.Tabs); phone.palette = false },
         Command(if (dark) "sun" else "moon", tr(if (dark) "mobile-cmd-light" else "mobile-cmd-dark")) { phone.likes.theme(if (dark) "light" else "dark") },

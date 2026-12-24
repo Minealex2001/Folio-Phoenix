@@ -76,6 +76,8 @@ pub struct PageView {
     pub properties: Vec<String>,
     pub edited_ms: Option<i64>,
     pub favorite: bool,
+    /// The canvas that is the whole page when it opens.
+    pub whole: Option<String>,
     pub rows: Vec<BlockRow>,
 }
 
@@ -277,7 +279,8 @@ impl Notebook {
             let m = s.page_tree()?.into_iter().find(|p| p.meta.id == id).context("the page is gone")?.meta;
             let writable = s.may(folio_store::roles::Action::Edit) && m.extra.get("locked").and_then(serde_json::Value::as_bool) != Some(true);
             let favorite = crate::more::favorites(s)?.contains(&id);
-            Ok(PageView { cover: crate::more::cover(&m.extra), tags: crate::more::tags(&m.extra), properties: crate::more::properties(&m.extra), edited_ms: s.page_last_edit_ms(&id)?, favorite, title: m.title, icon: m.emoji.filter(|i| !i.is_empty()), writable, rows: page::rows(&s.load_blocks(&id)?, writable) })
+            let blocks = s.load_blocks(&id)?;
+            Ok(PageView { whole: blocks.iter().find(|b| crate::draw::whole(b)).map(|b| b.id.clone()), cover: crate::more::cover(&m.extra), tags: crate::more::tags(&m.extra), properties: crate::more::properties(&m.extra), edited_ms: s.page_last_edit_ms(&id)?, favorite, title: m.title, icon: m.emoji.filter(|i| !i.is_empty()), writable, rows: page::rows(&blocks, writable) })
         })
     }
 

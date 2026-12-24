@@ -23,15 +23,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-/** Backspace at the start of a field is only seen if there is something to delete: a space nobody sees. */
-const val START = " "
-
 /** A block on the screen. */
 class Line(row: BlockRow) {
     val id: String = row.id
     var row by mutableStateOf(row)
-    /** What is being written, after [START]. The keyboard and Folio write on the same one: there is no copy to fall behind. */
-    val state = TextFieldState(START + row.text)
+    /** What is being written, and nothing else: a keyboard that writes by hand counts its letters. The keyboard and Folio write on the same one: there is no copy to fall behind. */
+    val state = TextFieldState(row.text)
     var field: TextFieldValue
         get() = TextFieldValue(state.text.toString(), state.selection)
         set(v) = state.edit {
@@ -42,10 +39,11 @@ class Line(row: BlockRow) {
     var base: String = row.text
     var saving: Job? = null
 
-    val text get() = field.text.removePrefix(START)
+    val text get() = state.text.toString()
+    val cursor get() = state.selection.end
 
     fun put(text: String, cursor: Int) {
-        field = TextFieldValue(START + text, TextRange((START.length + cursor).coerceIn(START.length, START.length + text.length)))
+        field = TextFieldValue(text, TextRange(cursor.coerceIn(0, text.length)))
     }
 }
 
@@ -72,6 +70,9 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         private set
     var favorite by mutableStateOf(false)
         private set
+    /** The canvas that is the whole page when it opens; `null` once it was. */
+    var whole: String? by mutableStateOf(null)
+    var entered = false
     var can by mutableStateOf(UndoLook(false, false))
         private set
     val lines = mutableStateListOf<Line>()
@@ -123,12 +124,13 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         properties = v.properties
         edited = v.editedMs
         favorite = v.favorite
+        if (!entered) { entered = true; whole = v.whole }
         if (chosen.isNotEmpty()) chosen = chosen.intersect(v.rows.map { it.id }.toSet())
         val old = lines.associateBy { it.id }
         val new = v.rows.map { r ->
             val l = old[r.id] ?: return@map Line(r)
             if (l.base != r.text) {
-                val m = merge(l.base, l.text, r.text, (l.field.selection.start - START.length).coerceAtLeast(0).toUInt())
+                val m = merge(l.base, l.text, r.text, l.state.selection.start.toUInt())
                 if (m.text != l.text) l.put(m.text, m.cursor.toInt())
                 l.base = r.text
                 if (l.text != r.text) save(l)
@@ -209,24 +211,13 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     // -- writing
 
     /**
-     * What was just typed in [l], before anybody sees it: Enter, a `# ` at the start or a Backspace where nothing is left are
-     * something else than text. The text is right at once; what they do to the page comes right after.
+     * What was just typed in [l], before anybody sees it: Enter or a `# ` at the start are something else than text. The
+     * text is right at once; what they do to the page comes right after. Anything else is left as the keyboard says it: a
+     * change of ours would make it lose the word it is in the middle of.
      */
     fun typed(l: Line, b: TextFieldBuffer) {
         val old = l.text
-        var all = b.asCharSequence().toString()
-        if (!all.startsWith(START)) {
-            // Backspace at the start: the space nobody sees is what was deleted.
-            if (all == old) {
-                b.revertAllChanges()
-                b.selection = TextRange(START.length)
-                return after { back(l) }
-            }
-            // Everything at once, as handwriting and some keyboards do.
-            b.replace(0, 0, START)
-            all = b.asCharSequence().toString()
-        }
-        if (b.selection.min < START.length) b.selection = TextRange(b.selection.start.coerceAtLeast(START.length), b.selection.end.coerceAtLeast(START.length))
+        val all = b.asCharSequence().toString()
         if (l.row.kind != "code") {
             val enter = all.indexOf('\n')
             if (enter >= 0) {
@@ -236,12 +227,12 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
                 return after { split(l, rest) }
             }
         }
-        val text = all.substring(START.length)
+        val text = all
         if (text == old) return
         // `# `, `- `, `[] `… at the start of a paragraph.
         val mark = if (l.row.kind == "paragraph") SHORTCUTS.firstOrNull { text.startsWith(it.first) && !old.startsWith(it.first) } else null
         if (mark != null) {
-            b.replace(START.length, START.length + mark.first.length, "")
+            b.replace(0, mark.first.length, "")
             return after { if (l.row.kind == "paragraph") kind(l, mark.second) }
         }
         after { save(l) }
@@ -270,6 +261,13 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         focus = next
         again = true
         act { nb.split(id, l.id, base, before, rest, next) }
+    }
+
+    /** Backspace where there is nothing before. `false`: there is, and it is the field's. */
+    fun backspace(l: Line): Boolean {
+        if (l.state.selection != TextRange(0)) return false
+        back(l)
+        return true
     }
 
     private fun back(l: Line) {

@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.MotionEvent
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -144,6 +147,113 @@ class Pictures {
         snap("writing")
     }
 
+    /** Words written by hand: the keyboard corrects the word in the making, puts the cursor where it likes and goes on. */
+    @Test
+    fun handwriting() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { it to it.createPage(null, "A mano") } } }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(1500)
+        screen.runOnUiThread { phone.page!!.tail() }
+        rest()
+        lateinit var k: android.view.inputmethod.InputConnection
+        fun hand(f: android.view.inputmethod.InputConnection.() -> Unit) { screen.runOnUiThread { k.f() }; rest(150) }
+        fun at() = phone.page!!.current!!.let { it.text to it.cursor }
+        screen.runOnUiThread { k = screen.activity.window.decorView.findFocus().onCreateInputConnection(android.view.inputmethod.EditorInfo())!! }
+        val log = StringBuilder()
+        // The word grows, and each time the whole of it is said again.
+        for (w in listOf("h", "ho", "hola")) { hand { setComposingText(w, 1) }; log.append("${at()} ") }
+        hand { finishComposingText() }
+        // Written fast: the place, the region and the text in one go.
+        hand { beginBatchEdit(); setSelection(4, 4); commitText(" ", 1); setComposingText("que", 1); endBatchEdit() }
+        log.append("${at()} ")
+        hand { beginBatchEdit(); setComposingRegion(0, 8); setComposingText("hola qué", 1); endBatchEdit() }
+        log.append("${at()} ")
+        hand { commitText("hola qué tal", 1) }
+        log.append("${at()} ")
+        // Again from the start, as when it reads all the line at once.
+        hand { beginBatchEdit(); setSelection(0, 0); setComposingRegion(0, 12); commitText("hola, qué tal", 1); endBatchEdit() }
+        log.append("${at()} ")
+        hand { commitText(" estás", 1) }
+        assertEquals("$log", "hola, qué tal estás" to 19, at())
+        // The title and the other fields hear the same.
+        fun again(name: String, said: () -> String) {
+            screen.runOnUiThread { k = screen.activity.window.decorView.findFocus().onCreateInputConnection(android.view.inputmethod.EditorInfo())!! }
+            hand { setComposingText("ho", 1) }
+            hand { setComposingText("hola", 1); finishComposingText() }
+            hand { beginBatchEdit(); setSelection(4, 4); commitText(" ", 1); setComposingText("que", 1); endBatchEdit() }
+            hand { setComposingRegion(0, 8); commitText("hola qué tal", 1); commitText(" estás", 1) }
+            assertEquals(name, "hola qué tal estás", said())
+            assertEquals(name, 18, k.getTextBeforeCursor(99, 0)!!.length)
+        }
+        screen.runOnUiThread { phone.page!!.rename("") }
+        rest()
+        screen.onNodeWithContentDescription(tr("mobile-title-hint")).performClick()
+        rest()
+        again("title") { phone.page!!.title!! }
+        screen.runOnUiThread { phone.catching = true }
+        rest(1200)
+        val task = androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(tr("mobile-new-task"))
+        val roots = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        screen.runOnUiThread { k = roots.window!!.decorView.findFocus().onCreateInputConnection(android.view.inputmethod.EditorInfo())!! }
+        hand { setComposingText("ho", 1) }
+        hand { setComposingText("hola", 1); finishComposingText(); commitText(" ", 1); setComposingText("que", 1); setComposingRegion(0, 8); commitText("hola qué tal", 1) }
+        screen.onNode(task).assert(androidx.compose.ui.test.hasText("hola qué tal"))
+        screen.runOnUiThread { phone.catching = false; phone.page!!.let { p -> p.focus = p.lines.first { it.text.isNotEmpty() }.id } }
+        rest(900)
+        screen.runOnUiThread { k = screen.activity.window.decorView.findFocus().onCreateInputConnection(android.view.inputmethod.EditorInfo())!! }
+        // A Backspace of the keyboard at the start, where there is nothing to delete.
+        hand { setSelection(0, 0); deleteSurroundingText(1, 0) }
+        rest(1200)
+        assertEquals(listOf("hola, qué tal estás"), phone.page!!.lines.map { it.text }.filter { it.isNotEmpty() })
+    }
+
+    /** The tree comes with the finger from anywhere: over a block, over the title, over the first section. */
+    @Test
+    fun tree() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { it to fill(it).first } } }
+        screen.runOnUiThread { phone.opened(nb) }
+        rest(1500)
+        fun slide(from: Float, to: Float, y: Float, on: Int = 0) {
+            screen.onAllNodes(androidx.compose.ui.test.isRoot())[on].performTouchInput { down(androidx.compose.ui.geometry.Offset(width * from, height * y)); for (i in 1..12) moveTo(androidx.compose.ui.geometry.Offset(width * (from + (to - from) * i / 12), height * y), 16); up() }
+            rest(900)
+        }
+        // What is said of the box of a task: that it is one, and how it is.
+        fun boxes(v: android.view.View): List<String> {
+            val from = v.accessibilityNodeProvider ?: return (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { boxes(g.getChildAt(it)) } }.orEmpty()
+            return screen.onAllNodes(androidx.compose.ui.test.isToggleable()).fetchSemanticsNodes().mapNotNull { from.createAccessibilityNodeInfo(it.id) }.map { "${it.className} ${it.isCheckable} ${it.isChecked}" }
+        }
+        val said = mutableListOf<String>()
+        screen.runOnUiThread { said += boxes(screen.activity.window.decorView) }
+        assertEquals("$said", true, said.isNotEmpty() && said.all { it.contains(" true ") })
+        slide(.3f, .9f, .5f)
+        assertEquals("at home", true, phone.treeOpen)
+        snap("tree-slid")
+        slide(.7f, .1f, .5f)
+        assertEquals("back", false, phone.treeOpen)
+        // To the other side, the sections.
+        slide(.9f, .2f, .8f)
+        assertEquals(false to 1, phone.treeOpen to phone.section)
+        slide(.3f, .9f, .8f)
+        assertEquals(false to 0, phone.treeOpen to phone.section)
+        screen.runOnUiThread { phone.go(Place.Page(page)) }
+        rest(1500)
+        for (y in listOf(.17f, .4f, .9f)) {
+            slide(.2f, .8f, y)
+            assertEquals("page $y", true, phone.treeOpen)
+            slide(.7f, .1f, .5f)
+            assertEquals("page $y back", false, phone.treeOpen)
+        }
+        // To the left a block is chosen, as before.
+        slide(.8f, .3f, .4f)
+        assertEquals(1, phone.page!!.chosen.size)
+    }
+
     /** With a pen: how hard it is pressed, its button held down (as Samsung says it), and the fingers beside it. */
     @Test
     fun drawing() {
@@ -187,6 +297,39 @@ class Pictures {
         press("mobile-undo")
         rest(900)
         assertEquals(4, inks().size)
+        // A card, chosen as soon as it is there: taken by the middle, moved; pulled by its corner, made larger.
+        fun look() = runBlocking { withContext(app.calls) { nb.canvas(page, block) } }
+        press("mobile-canvas-add"); rest(900); snap("canvas-add")
+        screen.onNodeWithText(tr("mobile-canvas-ellipse")).performClick()
+        rest(1200)
+        val v = board(screen.activity.window.decorView)!!
+        val (cx, cy) = v.width / 2f to v.height / 2f
+        val was = look().nodes.single()
+        touch(MotionEvent.TOOL_TYPE_FINGER) { Triple(cx + 200 * it, cy + 260 * it, 1f) }
+        val moved = look().nodes.single()
+        assertEquals(true, moved.x > was.x + 20 && moved.y > was.y + 20 && moved.width == was.width)
+        snap("canvas-chosen")
+        val half = v.width / 2f to v.height / 2f
+        val k = 200 / (moved.x - was.x)
+        val corner = half.first + 200 + moved.width * k / 2 to half.second + 260 + moved.height * k / 2
+        touch(MotionEvent.TOOL_TYPE_FINGER) { Triple(corner.first + 120 * it, corner.second + 60 * it, 1f) }
+        look().nodes.single().let { assertEquals(true, it.width > moved.width + 10 && it.height > moved.height + 5 && it.x == moved.x) }
+        press("mobile-canvas-colors"); rest(900); snap("canvas-colors")
+        screen.onNodeWithText(tr("mobile-canvas-custom")).performClick(); rest(700); snap("canvas-custom")
+        screen.onNodeWithText(tr("mobile-done")).performClick()
+        rest(1200)
+        assertEquals(false, look().nodes.single().dark == null)
+        press("mobile-canvas-full"); rest(900); snap("canvas-full")
+        press("mobile-canvas-full-exit"); rest(600)
+        press("mobile-canvas-remove"); rest(900)
+        assertEquals(0, look().nodes.size)
+        // Everything, with a rectangle around it.
+        press("mobile-canvas-pick"); rest()
+        touch(MotionEvent.TOOL_TYPE_FINGER) { Triple(5 + (v.width - 10) * it, 5 + (v.height - 10) * it, 1f) }
+        press("mobile-canvas-remove"); rest(900)
+        assertEquals(0, look().inks.size)
+        press("mobile-undo"); rest(900)
+        assertEquals(4, look().inks.size)
         screen.runOnUiThread { phone.goBack(); phone.go(Place.Page(page)) }
         rest(1500)
         snap("drawing-page")
@@ -253,7 +396,7 @@ class Pictures {
         // From the button of the widget.
         screen.runOnUiThread { phone.ask(MainActivity.TASK) }
         rest()
-        assertEquals(Catch.Task, phone.catching)
+        assertEquals(true, phone.catching)
     }
 
     @Test
@@ -276,9 +419,9 @@ class Pictures {
             snap("04-tree")
             ui { phone.treeOpen = false; phone.palette = true }
             snap("05-palette")
-            ui { phone.palette = false; phone.catching = Catch.Task }
+            ui { phone.palette = false; phone.catching = true }
             snap("06-catch")
-            ui { phone.catching = null; phone.go(Place.Page(trip)) }
+            ui { phone.catching = false; phone.go(Place.Page(trip)) }
             snap("07-trip")
             ui { phone.go(Place.Page(garden), true) }
             snap("08-page")

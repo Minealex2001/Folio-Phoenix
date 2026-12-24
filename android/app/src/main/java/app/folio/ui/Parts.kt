@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -57,7 +58,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -159,8 +159,8 @@ fun Tick(done: Boolean, label: String, modifier: Modifier = Modifier, round: Boo
     val pen = colors.onAccent
     val shape: Shape = RoundedCornerShape(if (round) 11.dp else 6.dp)
     Box(
-        modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).clickable(s, null, enabled, null, Role.Checkbox, onClick)
-            .semantics { contentDescription = label; toggleableState = if (done) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off },
+        modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).toggleable(done, s, null, enabled, Role.Checkbox) { onClick() }
+            .semantics { contentDescription = label },
         Alignment.Center,
     ) {
         Box(Modifier.size(22.dp).scale(pressed(s)).clip(shape).background(fill).border(1.75.dp, line, shape).drawBehind {

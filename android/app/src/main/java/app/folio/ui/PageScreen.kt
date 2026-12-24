@@ -119,6 +119,7 @@ fun PageScreen(phone: Phone, page: PageState) {
         seen = keyboard
     }
     BackHandler(page.chosen.isNotEmpty()) { page.chosen = emptySet() }
+    LaunchedEffect(page.whole) { page.whole?.let { page.whole = null; phone.go(Place.Canvas(page.id, it, page.writable)) } }
     BackHandler(page.panel) { page.panel = false }
     val choosing = page.chosen.isNotEmpty()
     Box(Modifier.fillMaxSize()) {
@@ -296,6 +297,8 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                         if (still == false) return@awaitEachGesture
                         if (still == true) {
                             if (abs(move.x) < abs(move.y) * 1.4f || !phone.likes.slideBlock) return@awaitEachGesture
+                            // To the right it is the tree that comes, unless there is something to do to the block.
+                            if (move.x > 0 && !writing && page.chosen.isEmpty()) return@awaitEachGesture
                             while (true) {
                                 val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == start.id } ?: break
                                 move += c.positionChange()

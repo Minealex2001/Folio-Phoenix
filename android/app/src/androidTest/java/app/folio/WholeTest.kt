@@ -154,7 +154,8 @@ class WholeTest {
         find(By.text(tr("mobile-tasks-board")))
         snap("6-tasks")
         press("Llamar")
-        find(By.desc("Llamar").checked(true))
+        // Compose gives its name to a child of the box.
+        find(By.checked(true).hasDescendant(By.desc("Llamar")))
 
         // Up to date with the server, as the settings say.
         press(tr("mobile-settings"))
@@ -179,7 +180,12 @@ class WholeTest {
 
         // A block slid is chosen; held, it has its menu.
         val line = find(By.text("peras")).visibleBounds
-        phone.swipe(line.left + 40, line.centerY(), line.left + 420, line.centerY(), 12)
+        phone.swipe(line.left + 40, line.centerY(), line.left + 700, line.centerY(), 12)
+        find(By.text(tr("mobile-search-hint")))
+        snap("8-tree")
+        phone.pressBack()
+        assertTrue(phone.wait(Until.gone(By.text(tr("mobile-search-hint"))), 10_000))
+        phone.swipe(line.left + 600, line.centerY(), line.left + 180, line.centerY(), 12)
         find(By.text(tr("mobile-choose-all")))
         snap("8-chosen")
         tap(tr("mobile-done"))
@@ -193,11 +199,16 @@ class WholeTest {
         press(tr("mobile-insert"))
         type(tr("mobile-insert"), tr("mobile-kind-canvas"))
         find(By.text(tr("mobile-kind-canvas")).clazz("android.widget.TextView")).click()
-        val canvas = find(By.desc(tr("mobile-canvas-fit"))).let { phone.displayWidth to phone.displayHeight }
+        val canvas = find(By.desc(tr("mobile-canvas-full"))).let { phone.displayWidth to phone.displayHeight }
         phone.waitForIdle(1000)
         phone.swipe(canvas.first / 4, canvas.second / 3, canvas.first * 3 / 4, canvas.second / 2, 20)
-        assertTrue(phone.wait(Until.hasObject(By.desc(tr("mobile-undo")).enabled(true)), 10_000))
+        assertTrue(phone.wait(Until.hasObject(By.enabled(true).clickable(true).hasDescendant(By.desc(tr("mobile-undo")))), 10_000))
         snap("8-canvas")
+        press(tr("mobile-canvas-full"))
+        find(By.desc(tr("mobile-canvas-full-exit")))
+        snap("8-canvas-full")
+        press(tr("mobile-canvas-full-exit"))
+        find(By.desc(tr("mobile-canvas-full")))
         press(tr("mobile-back"))
         find(By.desc(tr("mobile-canvas-open")))
         snap("8-canvas-page")

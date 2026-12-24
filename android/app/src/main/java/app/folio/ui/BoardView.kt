@@ -26,7 +26,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** What the finger or the pen does. */
-enum class Hold { Pen, Marker, Eraser, Hand }
+enum class Hold { Pen, Marker, Eraser, Hand, Pick }
 
 /**
  * The button of the pen. Samsung's phones say what the pen does with it held down with numbers of their own instead of
@@ -49,7 +49,7 @@ object PenButton {
 }
 
 /** The colours it is drawn with. */
-class Inks(val back: Int, val dots: Int, val card: Int, val line: Int, val edge: Int, val text: Int, val dark: Boolean)
+class Inks(val back: Int, val dots: Int, val card: Int, val line: Int, val edge: Int, val text: Int, val pick: Int, val dark: Boolean)
 
 /** A canvas: drawn whole, moved with the fingers and drawn on with the pen (or with a finger, if there is none). */
 @SuppressLint("ViewConstructor")
@@ -65,17 +65,26 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
     private var shown = false
     private var framed = false
 
-    var paints = Inks(0, 0, 0, 0, 0, 0, false)
+    var paints = Inks(0, 0, 0, 0, 0, 0, 0, false)
         set(v) { field = v; invalidate() }
     var hold = Hold.Pen
     var color = "#000000"
     var thick = 2.5f
+    var wide = 16f
+    /** Cards, strokes and arrows, whichever they are. */
+    var chosen = emptySet<String>()
+        set(v) { if (field != v) { field = v; invalidate() } }
     /** With a pen at hand, the fingers only move the canvas. */
     var fingers = true
     var picture: (String) -> Bitmap? = { null }
     var onInk: (Ink, List<Float>) -> Unit = { _, _ -> }
     var onRub: (List<String>) -> Unit = {}
     var onPen: () -> Unit = {}
+    var onChoose: (Set<String>) -> Unit = {}
+    var onMove: (Set<String>, Float, Float) -> Unit = { _, _, _ -> }
+    var onSize: (String, Float, Float) -> Unit = { _, _, _ -> }
+    /** Touched twice, or once if nothing is done with it here. */
+    var onOpen: (BoardNode) -> Unit = {}
 
     // Where the canvas is seen from: a point of it is at `p * scale + (dx, dy)`.
     private var scale = 1f
@@ -91,6 +100,7 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
         inks = b.inks.map { i -> had[i.id]?.takeIf { it.ink == i } ?: drawn(i) }
         around = b.around.takeIf { it.size == 4 }?.let { RectF(it[0], it[1], it[2], it[3]) }
         shown = true
+        if (take != Take.Move && take != Take.Size) settle()
         if (!framed || still) fit()
         invalidate()
     }
@@ -113,6 +123,9 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
         }
         invalidate()
     }
+
+    /** Where the middle of the screen is on the canvas. */
+    fun middle() = (width / 2f - dx) / scale to (height / 2f - dy) / scale
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         if (!framed || still) fit()
@@ -163,11 +176,14 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
         c.translate(dx, dy)
         c.scale(scale, scale)
         val seen = RectF(-dx / scale, -dy / scale, (width - dx) / scale, (height - dy) / scale)
-        for (n in frames) if (seen.intersects(n.x, n.y, n.x + n.width, n.y + n.height)) node(c, n, true)
-        for (i in inks) if (i.ink.id !in rubbed && RectF.intersects(seen, i.box)) ink(c, i)
+        for (n in frames) if (seen.intersects(n.x, n.y, n.x + n.width, n.y + n.height)) node(c, now(n), true)
+        for (i in inks) if (i.ink.id !in rubbed && (i.ink.id in carried || RectF.intersects(seen, i.box))) {
+            if (i.ink.id in carried) { c.save(); c.translate(byX, byY); ink(c, i); c.restore() } else ink(c, i)
+        }
         live?.let { ink(c, drawn(it)) }
         for (l in lines) line(c, l)
-        for (n in nodes) node(c, n, false)
+        for (n in nodes) node(c, now(n), false)
+        picked(c)
         c.restore()
         if (rubbing) {
             pen.color = paints.edge
@@ -191,10 +207,43 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
         for ((w, p) in i.runs) { pen.strokeWidth = max(w, .6f * dp / scale); c.drawPath(p, pen) }
     }
 
+    /** A card where the finger has it. */
+    private fun now(n: BoardNode) = if (n.id !in carried) n else if (take == Take.Size || sized) n.copy(width = max(40f, n.width + byX), height = max(30f, n.height + byY)) else n.copy(x = n.x + byX, y = n.y + byY)
+
+    /** What is chosen, and the rectangle that chooses. */
+    private fun picked(c: Canvas) {
+        pen.color = paints.pick
+        pen.strokeWidth = 2f * dp / scale
+        val out = 4 * dp / scale
+        for (n in frames + nodes) if (n.id in chosen) now(n).let { m ->
+            c.save()
+            if (m.turned != 0f) c.rotate(m.turned, m.x + m.width / 2, m.y + m.height / 2)
+            c.drawRoundRect(m.x - out, m.y - out, m.x + m.width + out, m.y + m.height + out, 2 * out, 2 * out, pen)
+            c.restore()
+            if (corner() == n) { fill.color = paints.pick; c.drawCircle(m.x + m.width + out, m.y + m.height + out, 7 * dp / scale, fill) }
+        }
+        for (i in inks) if (i.ink.id in chosen) {
+            val by = i.ink.id in carried
+            val b = RectF(i.box).apply { inset(-out, -out); if (by) offset(byX, byY) }
+            c.drawRoundRect(b, 2 * out, 2 * out, pen)
+        }
+        if (take == Take.Lasso) {
+            val r = lasso()
+            c.drawRect(r, pen)
+            fill.color = paints.pick
+            fill.alpha = 30
+            c.drawRect(r, fill)
+        }
+    }
+
     private fun line(c: Canvas, l: BoardLine) {
-        val p = l.points
+        val p = if (sized || take == Take.Size || (l.from !in carried && l.to !in carried)) l.points else {
+            // Its ends go with their cards, and what is between them, as far as it is near.
+            val last = max(1, l.points.size / 2 - 1).toFloat()
+            l.points.mapIndexed { i, v -> val t = i / 2 / last; v + (if (i % 2 == 0) byX else byY) * ((if (l.from in carried) 1 - t else 0f) + if (l.to in carried) t else 0f) }
+        }
         if (p.size < 4) return
-        val color = l.color?.let(::shown) ?: paints.edge
+        val color = if (l.id in chosen) paints.pick else l.color?.let(::shown) ?: paints.edge
         pen.color = color
         pen.strokeWidth = 1.8f
         c.drawPath(Path().apply { moveTo(p[0], p[1]); for (k in 1 until p.size / 2) lineTo(p[2 * k], p[2 * k + 1]) }, pen)
@@ -258,6 +307,95 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
         c.restore()
     }
 
+    // -- choosing and moving
+
+    private enum class Take { None, Wait, Move, Size, Lasso }
+    private var take = Take.None
+    private var hit: String? = null
+    private val from = FloatArray(4)
+    private var byX = 0f
+    private var byY = 0f
+    private var carried = emptySet<String>()
+    /** What is carried was made larger, not moved, and the notebook does not have it yet. */
+    private var sized = false
+    private var tapped: String? = null
+    private var tappedAt = 0L
+
+    private fun settle() { carried = emptySet(); byX = 0f; byY = 0f; sized = false }
+    private fun lasso() = RectF(min(from[0], from[2]), min(from[1], from[3]), max(from[0], from[2]), max(from[1], from[3]))
+
+    /** The card whose corner can be pulled: the only one chosen. */
+    private fun corner() = chosen.singleOrNull()?.let { id -> (nodes + frames).firstOrNull { it.id == id && !it.locked && it.turned == 0f } }
+
+    private fun inside(n: BoardNode, x: Float, y: Float): Boolean {
+        val a = Math.toRadians(-n.turned.toDouble())
+        val (cx, cy) = n.x + n.width / 2 to n.y + n.height / 2
+        val u = (x - cx) * cos(a) - (y - cy) * sin(a)
+        val v = (x - cx) * sin(a) + (y - cy) * cos(a)
+        return Math.abs(u) <= n.width / 2 && Math.abs(v) <= n.height / 2
+    }
+
+    /** What is under a finger. A frame, only if it is chosen or by its edge or name: what is inside goes first. */
+    private fun under(x: Float, y: Float): String? {
+        val r = 14 * dp / scale
+        nodes.lastOrNull { inside(it, x, y) }?.let { return it.id }
+        inks.lastOrNull { near(it.ink, x, y, x, y, r) }?.let { return it.ink.id }
+        lines.firstOrNull { l -> l.points.size >= 4 && near(Ink("", l.points, listOf(2f), "", false), x, y, x, y, r) }?.let { return it.id }
+        return frames.lastOrNull { inside(it, x, y) && (it.id in chosen || y < it.y + 30 || min(min(x - it.x, it.x + it.width - x), it.y + it.height - y) < r) }?.id
+    }
+
+    private fun pick(sx: Float, sy: Float) {
+        val (x, y) = (sx - dx) / scale to (sy - dy) / scale
+        settle()
+        from[0] = x; from[1] = y; from[2] = x; from[3] = y
+        val c = corner()
+        take = if (c != null && hypot(x - c.x - c.width, y - c.y - c.height) < 26 * dp / scale) { carried = setOf(c.id); Take.Size } else Take.Wait
+        hit = if (take == Take.Size) null else under(x, y)
+    }
+
+    private fun drag(sx: Float, sy: Float) {
+        from[2] = (sx - dx) / scale
+        from[3] = (sy - dy) / scale
+        val (bx, by) = from[2] - from[0] to from[3] - from[1]
+        if (take == Take.Wait && hypot(bx, by) * scale > 8 * dp) {
+            val h = hit
+            take = if (h == null) Take.Lasso else Take.Move
+            if (h != null) {
+                if (h !in chosen) { chosen = setOf(h); onChoose(chosen) }
+                val boxes = frames.filter { it.id in chosen && !it.locked }.map { RectF(it.x, it.y, it.x + it.width, it.y + it.height) }
+                val within = (nodes + frames).filter { n -> n.id in chosen || boxes.any { it.contains(n.x, n.y, n.x + n.width, n.y + n.height) } }
+                carried = within.filter { !it.locked }.map { it.id }.toSet() + inks.map { it.ink.id }.filter { it in chosen }
+            }
+        }
+        if (take == Take.Move || take == Take.Size) { byX = bx; byY = by }
+        invalidate()
+    }
+
+    private fun let() {
+        when (take) {
+            Take.Wait -> {
+                val now = android.os.SystemClock.uptimeMillis()
+                // A frame, by its empty inside too when it is only touched.
+                val h = hit ?: frames.lastOrNull { inside(it, from[0], from[1]) }?.id
+                val twice = h != null && h == tapped && now - tappedAt < 350
+                tapped = h
+                tappedAt = now
+                if (twice) (nodes + frames).firstOrNull { it.id == h }?.let(onOpen) else onChoose(setOfNotNull(h))
+            }
+            Take.Move -> if (carried.isNotEmpty()) onMove(chosen, byX, byY)
+            Take.Size -> corner()?.let { n -> sized = true; val m = now(n); if (byX != 0f || byY != 0f) onSize(n.id, m.width, m.height) else settle() }
+            Take.Lasso -> {
+                val r = lasso()
+                onChoose(
+                    (nodes.filter { RectF.intersects(r, RectF(it.x, it.y, it.x + it.width, it.y + it.height)) } + frames.filter { r.contains(it.x, it.y, it.x + it.width, it.y + it.height) }).map { it.id }.toSet() +
+                        inks.map { it.ink }.filter { i -> (0 until i.points.size / 2).any { r.contains(i.points[2 * it], i.points[2 * it + 1]) } }.map { it.id },
+                )
+            }
+            Take.None -> {}
+        }
+        take = Take.None
+    }
+
     // -- touching it
 
     private var live: Ink? = null
@@ -270,6 +408,8 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
     private var hand = -1
     private var penDown = false
     private var last: FloatArray? = null
+    /** With the hand: one finger that has not moved yet. */
+    private var touch: Pair<Float, Float>? = null
 
     private fun stylus(e: MotionEvent, i: Int) = e.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS || e.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER
 
@@ -287,20 +427,22 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
                     penDown = true
                     last = null
                     onPen()
-                    if (hold == Hold.Hand) last = middle(e) else start(e, i, e.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER || PenButton.down || hold == Hold.Eraser)
+                    if (hold == Hold.Hand) { last = middle(e); touch = e.getX(i) to e.getY(i) } else start(e, i, e.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER || PenButton.down || hold == Hold.Eraser)
                 } else if (!penDown) {
-                    if (e.pointerCount == 1 && fingers && hold != Hold.Hand) start(e, i, hold == Hold.Eraser)
-                    else { drop(); last = middle(e) }
+                    if (e.pointerCount == 1 && (hold == Hold.Pick || fingers && hold != Hold.Hand)) start(e, i, hold == Hold.Eraser)
+                    else { drop(); last = middle(e); touch = (e.getX(i) to e.getY(i)).takeIf { e.pointerCount == 1 && hold == Hold.Hand } }
                 }
             }
             MotionEvent.ACTION_MOVE -> {
                 val i = if (hand >= 0) e.findPointerIndex(hand) else -1
-                if (i >= 0) {
+                if (i >= 0 && take != Take.None) drag(e.getX(i), e.getY(i))
+                else if (i >= 0) {
                     for (h in 0 until e.historySize) more(e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalPressure(i, h))
                     more(e.getX(i), e.getY(i), e.getPressure(i))
                     seen()
                 } else last?.let { a ->
                     val b = middle(e)
+                    touch?.let { if (hypot(b[0] - it.first, b[1] - it.second) > 8 * dp) touch = null else return true }
                     if (a[3] == b[3]) {
                         val k = if (a[2] > 0 && b[2] > 0) (scale * b[2] / a[2]).coerceIn(.05f * dp, 8f * dp) / scale else 1f
                         dx = b[0] - (a[0] - dx) * k
@@ -316,8 +458,12 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
                 else if (last != null) last = middle(e, e.actionIndex)
                 if (stylus(e, e.actionIndex)) penDown = false
             }
-            MotionEvent.ACTION_UP -> { finish(); last = null; penDown = false }
-            MotionEvent.ACTION_CANCEL -> { drop(); last = null; penDown = false }
+            MotionEvent.ACTION_UP -> {
+                touch?.let { (x, y) -> val id = under((x - dx) / scale, (y - dy) / scale); nodes.firstOrNull { it.id == id }?.let(onOpen) }
+                touch = null
+                finish(); last = null; penDown = false
+            }
+            MotionEvent.ACTION_CANCEL -> { touch = null; drop(); last = null; penDown = false }
         }
         return true
     }
@@ -332,6 +478,7 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
 
     private fun start(e: MotionEvent, i: Int, rub: Boolean) {
         hand = e.getPointerId(i)
+        if (hold == Hold.Pick && !rub) return pick(e.getX(i), e.getY(i))
         rubbing = rub
         line.clear()
         press.clear()
@@ -390,14 +537,15 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
         val marker = hold == Hold.Marker
         val n = line.size / 2
         // As the core does (`Stroke::widths`).
-        val w = if (knows && !marker && n > 1) press.map { thick * (.4f + Math.round(it * 8) / 8f * 1.2f) } else listOf(if (marker) MARKER else thick)
+        val w = if (knows && !marker && n > 1) press.map { thick * (.4f + Math.round(it * 8) / 8f * 1.2f) } else listOf(if (marker) wide else thick)
         return Ink(id, line.toList(), w, color, marker)
     }
 
     private fun finish() {
         if (hand < 0) return
         hand = -1
-        if (rubbing) {
+        if (take != Take.None) let()
+        else if (rubbing) {
             rubbing = false
             if (rubbed.isNotEmpty()) {
                 val ids = rubbed.toList()
@@ -416,6 +564,7 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
 
     private fun drop() {
         hand = -1
+        if (take != Take.None) { take = Take.None; settle() }
         live = null
         rubbing = false
         rubbed.clear()
@@ -423,8 +572,6 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
     }
 
     private companion object {
-        /** As wide as the marker of the desktop. */
-        const val MARKER = 16f
         const val RUB = 12f
     }
 }

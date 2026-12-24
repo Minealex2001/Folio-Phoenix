@@ -42,8 +42,6 @@ sealed interface Place {
     val framed get() = this == Home || this == Tabs || this is Page
 }
 
-/** What is being caught in a line. */
-enum class Catch { Note, Task }
 
 val Problem.said: String
     get() = when (this) {
@@ -94,7 +92,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
     var palette by mutableStateOf(false)
     /** What is chosen in the palette goes in another tab. */
     var elsewhere = false
-    var catching: Catch? by mutableStateOf(null)
+    /** A task is being caught in a line. */
+    var catching by mutableStateOf(false)
     /** Shared from another app: it is asked where it goes as soon as there is a notebook open. */
     var sent: Sent? by mutableStateOf(null)
     /** Where each page was left. */
@@ -187,11 +186,11 @@ class Phone(app: Application) : AndroidViewModel(app) {
         asked = null
         treeOpen = false
         palette = false
-        catching = null
+        catching = false
         if (what == MainActivity.TASKS || !place.framed) go(Place.Home)
         when (what) {
-            MainActivity.TASK -> catching = Catch.Task
-            MainActivity.NOTE -> catching = Catch.Note
+            MainActivity.TASK -> catching = true
+            MainActivity.PAGE -> newPage(null)
             MainActivity.SEARCH -> palette = true
             MainActivity.TASKS -> section = 1
         }
@@ -309,7 +308,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
     }
 
     private fun enter(p: Place) {
-        if (p is Place.Page) page = notebook?.let { PageState(this, it, p.id, viewModelScope) }
+        // Back from a canvas of the page, the page is what is wanted.
+        val from = (place as? Place.Canvas)?.page
+        if (p is Place.Page) page = notebook?.let { PageState(this, it, p.id, viewModelScope).apply { entered = from == p.id } }
         place = p
     }
 
@@ -457,9 +458,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
     }
 
     /** What was written in a line, to the inbox. */
-    fun caught(line: String, what: Catch) {
+    fun caught(line: String) {
         val today = LocalDate.now().toString()
-        change { if (what == Catch.Task) catchTask(line, today, null) else catchNote(line) }
+        change { catchTask(line, today, null) }
         notice = tr("mobile-caught")
     }
 

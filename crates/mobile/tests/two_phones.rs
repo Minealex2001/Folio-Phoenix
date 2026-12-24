@@ -352,3 +352,46 @@ fn what_is_shared() {
     assert_eq!(nb.keep_text(Some(page.clone()), "Harina".into()).unwrap(), page);
     assert_eq!(texts(&nb, &page), ["Harina"]);
 }
+
+/// What is done to a canvas besides drawing.
+#[test]
+fn a_canvas() {
+    use folio_mobile::CanvasAct as Do;
+    let one = Phone::new("Uno");
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Plano".into()).unwrap();
+    let c = id();
+    nb.add(page.clone(), None, "canvas".into(), String::new(), None, c.clone()).unwrap();
+    let act = |a: Do| nb.canvas_do(page.clone(), c.clone(), a).unwrap();
+    let look = || nb.canvas(page.clone(), c.clone()).unwrap();
+    let (a, b, ink) = (id(), id(), id());
+    assert_eq!(act(Do::Add { id: a.clone(), kind: "text".into(), text: "**Idea**".into(), x: 0., y: 0., color: None }), [a.clone()]);
+    act(Do::Add { id: b.clone(), kind: "ellipse".into(), text: String::new(), x: 400., y: 0., color: Some("#8FBF6A".into()) });
+    nb.draw(page.clone(), c.clone(), ink.clone(), vec![0., 0., 5., 5.], vec![], "#000000".into(), 2.5, false).unwrap();
+    act(Do::Join { from: a.clone(), to: b.clone() });
+    act(Do::Move { ids: vec![b.clone(), ink.clone()], dx: 10., dy: 20. });
+    act(Do::Paint { ids: vec![a.clone(), ink.clone()], color: Some("#E5735F".into()) });
+    act(Do::Write { id: b.clone(), text: "Dos".into() });
+    act(Do::Size { id: a.clone(), width: 300., height: 10. });
+    let l = look();
+    let n = |i: &str| l.nodes.iter().find(|n| n.id == i).unwrap();
+    assert_eq!((n(&a).text.as_str(), n(&a).words.as_deref(), n(&a).dark.as_deref(), n(&a).width, n(&a).height), ("Idea", Some("**Idea**"), Some("#E5735F"), 300., 30.));
+    assert_eq!((n(&b).look.as_str(), n(&b).text.as_str(), n(&b).x, n(&b).y), ("ellipse", "Dos", 330., -35.));
+    assert_eq!((l.inks[0].points[..2].to_vec(), l.inks[0].color.as_str(), l.lines.len()), (vec![10., 20.], "#E5735F", 1));
+    // The copies are chosen; without them, all as before.
+    let two = act(Do::Copy { ids: vec![b.clone(), ink.clone()] });
+    assert_eq!((two.len(), look().nodes.len(), look().inks.len()), (2, 3, 2));
+    act(Do::Remove { ids: two });
+    assert_eq!(look(), l);
+    // Its arrow goes with it.
+    act(Do::Remove { ids: vec![b] });
+    assert_eq!((look().nodes.len(), look().lines.len()), (1, 0));
+    nb.canvas_picture(page.clone(), c.clone(), id(), vec![1, 2, 3], "a.jpg".into(), 0., 0., 100., 50.).unwrap();
+    assert!(look().nodes.iter().any(|n| n.picture.is_some()));
+
+    assert_eq!(nb.page(page.clone()).unwrap().whole, None);
+    nb.canvas_whole(page.clone(), c.clone(), true).unwrap();
+    assert_eq!(nb.page(page.clone()).unwrap().whole, Some(c.clone()));
+    nb.canvas_whole(page.clone(), c.clone(), false).unwrap();
+    assert_eq!(nb.page(page).unwrap().whole, None);
+}

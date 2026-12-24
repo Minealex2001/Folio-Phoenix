@@ -27,6 +27,7 @@ use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
 
 pub use error::Problem;
+pub use draw::CanvasAct;
 pub use notebook::Notebook;
 pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};
 

@@ -49,9 +49,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val TASK = "app.folio.TASK"
-        const val NOTE = "app.folio.NOTE"
+        const val PAGE = "app.folio.PAGE"
         const val SEARCH = "app.folio.SEARCH"
         const val TASKS = "app.folio.TASKS"
-        private val ASKED = setOf(TASK, NOTE, SEARCH, TASKS)
+        private val ASKED = setOf(TASK, PAGE, SEARCH, TASKS)
     }
 }

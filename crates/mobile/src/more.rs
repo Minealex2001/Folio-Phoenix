@@ -430,7 +430,7 @@ impl Notebook {
 }
 
 /// Where the blocks say it is.
-fn store_picture(s: &mut Store, bytes: &[u8], name: &str) -> Res<String> {
+pub(crate) fn store_picture(s: &mut Store, bytes: &[u8], name: &str) -> Res<String> {
     let a = s.add_attachment_bytes(bytes, Some(name), None)?;
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or_else(|| "jpg".into());
     Ok(format!("attachments/{}.{ext}", a.hash))
