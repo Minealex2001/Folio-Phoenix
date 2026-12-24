@@ -2,7 +2,8 @@
 //!
 //! **Accounts** go without their password or token, and without where this computer keeps it (`config.secret`): on
 //! another computer the account is there and asks to sign in. The calendars of the operating system stay on their
-//! computer. How the last fetch went and the events it brought are of each device.
+//! computer. How the last fetch went is of each device. The events it brought travel as a file (`calendar/shared.rs`):
+//! `events` says which one, and when the calendar was read.
 //!
 //! **Voices** are numbered on each device; their `uid` is the same on all. What a speaker says of a voice names it by
 //! `uid`. The undo of a speaker's last change is of the device that made it, and ends when another changes it.
@@ -23,7 +24,27 @@ const SECRET: &str = "secret";
 
 /// Kinds whose records may come back after they were deleted.
 pub(super) fn comes_back(kind: &str) -> bool {
-    matches!(kind, "account" | "source" | "voice" | "speaker")
+    matches!(kind, "account" | "source" | "events" | "voice" | "speaker")
+}
+
+/// Name the files the calendars' events are in, and no others, so that the other members' devices tell the server
+/// they are in use.
+pub(super) fn name_files(own: &super::Own) -> Result<()> {
+    let recs = own.read();
+    let files: BTreeSet<String> = recs
+        .iter()
+        .filter(|((k, _), r)| k == "events" && !r.dead)
+        .filter_map(|(_, r)| Some(super::entry("file", &super::file_id(own.key, r.fields.get("is")?[0].as_str()?), "")))
+        .collect();
+    let map = own.doc.get_map("r");
+    let there: BTreeSet<String> = own.entries().into_iter().filter(|e| e.starts_with("file")).collect();
+    for e in there.difference(&files) {
+        map.delete(e)?;
+    }
+    for e in files.difference(&there) {
+        map.insert(e, true)?;
+    }
+    Ok(())
 }
 
 fn hex(b: &[u8]) -> String {
@@ -89,6 +110,13 @@ pub(super) fn row(conn: &Connection, kind: &str, id: &str) -> Result<Row> {
                 Some(f) if f["made"][0] == SYSTEM => return Ok(Row::NotYet),
                 Some(f) => f,
             }
+        }
+        "events" => {
+            let f = conn
+                .prepare_cached("SELECT digest, at FROM cal_shared WHERE source_id = ?1 AND digest IS NOT NULL")?
+                .query_row([id], |r| Ok(Fields::from([("is".into(), json!([r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?]))])))
+                .optional()?;
+            return Ok(f.map_or(Row::Gone, Row::Is));
         }
         "voice" => {
             let f = conn
@@ -204,6 +232,13 @@ fn put_source(conn: &Connection, id: &str, f: &Fields) -> Result<bool> {
     Ok(true)
 }
 
+fn put_events(conn: &Connection, source: &str, f: &Fields) -> Result<bool> {
+    let is = f.get("is").unwrap_or(&Value::Null);
+    let (Some(digest), Some(at)) = (is[0].as_str().filter(|d| crate::attachments::valid_hash(d)), is[1].as_i64()) else { return Ok(false) };
+    conn.prepare_cached("INSERT INTO cal_shared(source_id, digest, at) VALUES (?1, ?2, ?3) ON CONFLICT(source_id) DO UPDATE SET digest = ?2, at = ?3")?.execute(params![source, digest, at])?;
+    Ok(true)
+}
+
 fn put_voice(conn: &Connection, uid: &str, f: &Fields) -> Result<bool> {
     let g = |k: &str| f.get(k).unwrap_or(&Value::Null);
     let (p, h) = (g("print"), g("heard"));
@@ -270,6 +305,9 @@ fn delete(conn: &Connection, kind: &str, id: &str, rep: &mut CrdtImportReport) -
             crate::calendar::delete_account(conn, id)?;
         }
         "source" => crate::calendar::delete_source(conn, id)?,
+        "events" => {
+            conn.execute("DELETE FROM cal_shared WHERE source_id = ?1", [id])?;
+        }
         "voice" => {
             let n = id_of(conn, id)?;
             conn.execute("DELETE FROM voices WHERE uid = ?1", [id])?;
@@ -291,7 +329,7 @@ pub(super) fn materialize(conn: &Connection, key: &Key, part: &str, recs: &BTree
     let gone: BTreeSet<&str> = of("voice").filter(|(_, r)| r.dead).map(|(id, _)| id).collect();
     let mut n = 0;
     // What others refer to, first.
-    for kind in if calendars { ["account", "source"] } else { ["voice", "speaker"] } {
+    for kind in if calendars { &["account", "source", "events"][..] } else { &["voice", "speaker"] }.iter().copied() {
         // Speakers' ids say nothing of the row: which of those here is each deleted one?
         let mut here: HashMap<String, String> = HashMap::new();
         if kind == "speaker" && of(kind).any(|(_, r)| r.dead) {
@@ -329,6 +367,7 @@ pub(super) fn materialize(conn: &Connection, key: &Key, part: &str, recs: &BTree
             let put = match kind {
                 "account" => put_account(conn, &id, &r.fields)?,
                 "source" => put_source(conn, &id, &r.fields)?,
+                "events" => put_events(conn, &id, &r.fields)?,
                 "voice" => put_voice(conn, &id, &r.fields)?,
                 _ => put_speaker(conn, r.fields.get("is").unwrap_or(&Value::Null), &gone)?,
             };

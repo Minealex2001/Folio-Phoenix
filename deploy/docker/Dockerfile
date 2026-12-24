@@ -45,7 +45,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends clang && rustup
 WORKDIR /src
 COPY . .
 ARG FOLIO_VERSION
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target,id=folio-web \
+# Caches of its own: this stage is built at the same time as the first one, and what keeps two cargos apart is outside them.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=folio-web-crates --mount=type=cache,target=/src/target,id=folio-web \
     v=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock) && \
     cargo install wasm-bindgen-cli --version "$v" --locked --target-dir /tmp/wb && tools/web/build.sh /out/web
 

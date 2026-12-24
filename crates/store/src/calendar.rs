@@ -16,9 +16,11 @@ use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 use crate::store::{Store, now_ms};
 
 mod accounts;
+mod shared;
 pub(crate) use accounts::delete_account;
 pub use accounts::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 
+pub use shared::{EVENTS_MAX, SharedEvents};
 use crate::crdt::rec::KV_SEEDED as SEEDED_KEY;
 
 /// Write the row of an own event.
@@ -76,6 +78,7 @@ const SOURCE_COLS: &str = "id, provider, name, config, color, visible, interval_
 pub(crate) fn delete_source(conn: &rusqlite::Connection, id: &str) -> Result<()> {
     conn.execute("DELETE FROM cal_outbox WHERE source_id = ?1", [id])?;
     conn.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [id])?;
+    conn.execute("DELETE FROM cal_shared WHERE source_id = ?1", [id])?;
     conn.execute("DELETE FROM cal_sources WHERE id = ?1", [id])?;
     Ok(())
 }

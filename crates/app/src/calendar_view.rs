@@ -1162,6 +1162,7 @@ fn source_status(s: &Source, count: i64, now: i64, account: bool) -> (String, bo
         }
         (None, Some(ok)) if account => (tr!("cal-view-synced", age = age_text(now - ok)), false),
         (None, Some(ok)) => (tr!("cal-view-items-age", count = count, age = age_text(now - ok)), false),
+        (None, None) if cfg!(target_arch = "wasm32") => (tr!("cal-view-web-waits"), false),
         (None, None) => (tr!("cal-view-never-synced"), false),
     }
 }
@@ -1367,7 +1368,7 @@ impl CalendarScreen {
     /// while that sync runs.
     fn sync_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let any = self.data.as_ref().is_some_and(|d| d.sources.iter().any(|s| s.visible));
-        if !any {
+        if !any || cfg!(target_arch = "wasm32") {
             return None;
         }
         let busy = self.sync.read(cx).busy();

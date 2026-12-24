@@ -71,7 +71,8 @@ impl FolioApp {
             return;
         }
         let (app, cloud) = (cx.weak_entity(), self.cloud.clone());
-        let v = cx.new(|cx| CloudNotebooks::new(app, cloud, cx));
+        let first_use = self.sec.onboarding.is_some() && self.db.is_none();
+        let v = cx.new(|cx| CloudNotebooks::new(app, cloud, first_use, cx));
         let sub = cx.subscribe(&v, |this, _, _: &ListClosed, cx| {
             this.cloud_ui.notebooks.list = None;
             cx.notify();
@@ -182,6 +183,8 @@ enum Step {
 
 struct CloudNotebooks {
     app: WeakEntity<FolioApp>,
+    /// Open over the first use: there is no notebook, and no Ajustes, yet.
+    first_use: bool,
     cloud: Entity<Cloud>,
     presence: Presence,
     focus: FocusHandle,
@@ -210,7 +213,7 @@ struct CloudNotebooks {
 impl EventEmitter<ListClosed> for CloudNotebooks {}
 
 impl CloudNotebooks {
-    fn new(app: WeakEntity<FolioApp>, cloud: Entity<Cloud>, cx: &mut Context<Self>) -> Self {
+    fn new(app: WeakEntity<FolioApp>, cloud: Entity<Cloud>, first_use: bool, cx: &mut Context<Self>) -> Self {
         let f_pw = cx.new(|cx| TextField::secret("cn-pw", "", cx));
         let f_key = cx.new(|cx| TextField::plain("cn-key", "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", cx).key_style());
         let f_new = cx.new(|cx| TextField::secret("cn-new", &tr!("data-security-dlg-min-chars"), cx));
@@ -235,6 +238,7 @@ impl CloudNotebooks {
         }));
         let mut me = Self {
             app,
+            first_use,
             cloud,
             presence: Presence::new(false),
             focus: cx.focus_handle(),
@@ -627,7 +631,7 @@ impl CloudNotebooks {
             )
             .into_any_element(),
             Load::Ready(l) if l.is_empty() => {
-                fade_in(div().child(EmptyState::new(IconName::Cloud, tr!("cloud-set-list-empty")).description(tr!("cloud-set-list-empty-sub"))), "cn-empty", t).into_any_element()
+                fade_in(div().child(EmptyState::new(IconName::Cloud, tr!("cloud-set-list-empty")).description(if self.first_use { tr!("cloud-set-list-empty-first") } else { tr!("cloud-set-list-empty-sub") })), "cn-empty", t).into_any_element()
             }
             Load::Ready(l) => {
                 let mut g = SettingsGroup::new();

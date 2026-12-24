@@ -134,6 +134,7 @@ cloud-set-list-menu = In Folio Cloud…
 cloud-set-list-title = In Folio Cloud
 cloud-set-list-empty = No notebooks yet
 cloud-set-list-empty-sub = Turn on “Sync this notebook” in Settings › Notebook & security.
+cloud-set-list-empty-first = Press “Get started” and your first one will be here.
 cloud-set-list-here = On this computer
 cloud-set-list-shared = Shared with you
 cloud-set-list-unnamed = Unnamed notebook

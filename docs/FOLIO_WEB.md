@@ -31,6 +31,7 @@ Sin los secretos no se sube nada; la página queda como artefacto de la ejecuci�
   permiten). La clave se queda en el almacén de ese navegador. Sin modelos locales, MCP, Copilot, índice por significado, aprender ni
   precios estimados: los proveedores no dejan que un navegador lea sus páginas de precios.
 - **Solo en el escritorio**, con un diálogo que lleva a la página de descargas (`desktop_only.rs`): grabar reuniones y conectar calendarios.
+  Los calendarios conectados en el escritorio sí se ven, en solo lectura y con lo que leyó la última vez.
 - «Descargar Folio», fijo en la barra lateral. «Acerca de», sin actualizaciones: la web es siempre la última.
 - **Instalable** (`folio.webmanifest`, `worker.js`): desde el propio navegador o, donde lo permite, menú › «Instalar como aplicación…».
   Abre sin conexión con la última versión que arrancó; con red, siempre la del servidor.

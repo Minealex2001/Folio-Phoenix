@@ -271,7 +271,8 @@ pub fn default_source(a: &Account) -> Option<String> {
 /// Whether new events can be made in this source from Folio: a calendar of an account that the
 /// server lets the user write (stored when the account was connected).
 pub fn writable(s: &Source) -> bool {
-    s.config.get("writable").and_then(Value::as_bool) == Some(true)
+    // A browser cannot send anything to an account.
+    !cfg!(target_arch = "wasm32") && s.config.get("writable").and_then(Value::as_bool) == Some(true)
 }
 
 /// Words a sign-in error the way the dialogs say it.

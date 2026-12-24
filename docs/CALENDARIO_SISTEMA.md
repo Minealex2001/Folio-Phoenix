@@ -6,7 +6,8 @@ las cuentas que haya en él, en los tres sistemas («quiero que en todos se perm
 sistema», aunque en Windows no lo alimente Outlook).
 
 **Solo lectura.** Folio nunca crea, cambia ni borra nada en los calendarios del sistema. Nada sale del
-equipo: se lee en local y se guarda en la libreta (cifrada si la libreta lo está), como las demás cuentas.
+equipo: se lee en local y se guarda en la libreta (cifrada si la libreta lo está), como las demás cuentas. Con Folio Cloud tampoco: los eventos de otras cuentas se
+ven en los demás equipos y en la web; los de estos calendarios, no.
 
 ## Cómo está hecho
 

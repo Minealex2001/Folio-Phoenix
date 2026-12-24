@@ -87,7 +87,8 @@ impl CalSync {
     /// A notebook is open: sync now and keep it up to date.
     pub fn start(&mut self, db: PathBuf, writer: WriterHandle, cx: &mut Context<Self>) {
         self.stop(cx);
-        if std::env::var_os("FOLIO_NO_CAL_SYNC").is_some() {
+        // A browser is not let into them: it shows what Folio read on a computer (`calendar/shared.rs` in the store).
+        if cfg!(target_arch = "wasm32") || std::env::var_os("FOLIO_NO_CAL_SYNC").is_some() {
             return;
         }
         self.ctx = Some(Ctx {
@@ -270,6 +271,11 @@ impl CalSync {
         })
         .detach();
     }
+}
+
+/// Can this event of an account be changed here? A browser has no way to send the change.
+pub fn may_edit(it: &folio_core::calendar::ExternalItem) -> bool {
+    it.editable && !cfg!(target_arch = "wasm32")
 }
 
 /// Whether `which` takes `s` at `now`. Hidden calendars only sync when asked by name.

@@ -347,6 +347,12 @@ pub const MAX_PURGE: usize = 4096;
 
 // ------------------------------------------------------------------ the account's space, devices and notebooks
 
+/// Of an account's space, the part backups leave free (one in five): notes must not stop syncing because of
+/// backups nobody can delete yet. The app shows it as reserved.
+pub fn kept_for_sync(quota: u64) -> u64 {
+    quota / 5
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountSpace {
     pub email: String,

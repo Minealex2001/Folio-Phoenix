@@ -89,6 +89,7 @@
 //! - quill.rs: `quill_meta_set`, `quill_mark_dirty`, `quill_mark_all_dirty`, `quill_replace_source`,
 //!   `quill_delete_source`, `quill_clear_index`, `quill_put_vectors`, `quill_mark_unembeddable`,
 //!   `quill_drop_other_vectors`
+//! - calendar/shared.rs: `sync_events_send`, `sync_events_sent`, `sync_events_take`, `sync_events_gone`
 //! - links.rs: `links_sync`, `links_build_step`, `rebuild_link_index`
 //!
 //! **LocalDevice** (everyone: this file on this device, not notebook content):

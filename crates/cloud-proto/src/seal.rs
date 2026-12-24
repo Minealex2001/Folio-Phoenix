@@ -245,6 +245,22 @@ fn sign_message(header: &[u8], ciphertext: &[u8]) -> Vec<u8> {
     m
 }
 
+/// Make smaller what is sealed twice (what is sealed does not compress).
+pub fn pack(plain: &[u8]) -> Result<Vec<u8>, SealError> {
+    zstd::bulk::compress(plain, ZSTD_LEVEL).map_err(|e| SealError::Decompress(e.to_string()))
+}
+
+/// What [`pack`] packed, of up to `max` bytes.
+pub fn unpack(packed: &[u8], max: usize) -> Result<Vec<u8>, SealError> {
+    let dec = zstd::stream::read::Decoder::new(packed).map_err(|e| SealError::Decompress(e.to_string()))?;
+    let mut out = Vec::new();
+    dec.take(max as u64 + 1).read_to_end(&mut out).map_err(|e| SealError::Decompress(e.to_string()))?;
+    if out.len() > max {
+        return Err(SealError::TooLarge { limit: max });
+    }
+    Ok(out)
+}
+
 /// Seal `plaintext`: compress, pad, encrypt with the kind's key and sign as the device.
 pub fn seal(kind: Kind, keys: &NotebookKeys, signer: &dyn DeviceSigner, counter: u64, aux: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
     if aux.len() > u16::MAX as usize {
@@ -335,13 +351,7 @@ impl Parsed<'_> {
             }
             return Ok(data.to_vec());
         }
-        let dec = zstd::stream::read::Decoder::new(data).map_err(|e| SealError::Decompress(e.to_string()))?;
-        let mut out = Vec::new();
-        dec.take(max_plain as u64 + 1).read_to_end(&mut out).map_err(|e| SealError::Decompress(e.to_string()))?;
-        if out.len() > max_plain {
-            return Err(SealError::TooLarge { limit: max_plain });
-        }
-        Ok(out)
+        unpack(data, max_plain)
     }
 
     /// Bytes of the whole sealed object.

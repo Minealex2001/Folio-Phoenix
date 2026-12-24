@@ -16,3 +16,5 @@ cloud-space-history-title = Empty the history in the cloud?
 cloud-space-history-sub = This computer keeps its own.
 cloud-space-see = See…
 cloud-space-copies-of = Backups of “{ $name }”
+cloud-space-kept = { $size } kept for syncing
+cloud-space-kept-sub = Backups never use the reserved space, so your notes never stop syncing.

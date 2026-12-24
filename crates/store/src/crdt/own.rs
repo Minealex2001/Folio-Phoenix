@@ -11,7 +11,7 @@
 //! - `q:<member>:<conversation>`: one conversation and its messages.
 //! - `q:<member>:c` and `q:<member>:v` (`own/things.rs`): calendar accounts (never their password or token) and subscriptions;
 //!   voices and the speakers of each meeting. A deleted one may come back («Deshacer», a meeting processed again): its
-//!   mark is then set to false.
+//!   mark is then set to false. What each calendar brought is a file on the server (`calendar/shared.rs`): the document says which.
 //!
 //! As in `rec.rs`, a document is a flat Loro map with an entry per field (kind, id and field joined by U+001F). A message is
 //! one field, written once its answer ends. **Deleting is final** here, unlike there: a conversation deleted on one
@@ -100,6 +100,16 @@ fn file_id(key: &Key, hash: &str) -> String {
 
 fn file_ad(id: &str) -> Vec<u8> {
     [b"folio-cloud/own-file/v1\0".as_slice(), id.as_bytes()].concat()
+}
+
+/// Can this handle read and write what the notebook keeps of its person?
+pub(crate) fn has_key(st: &CrdtState) -> bool {
+    st.own.is_some() && st.member != LOCAL_MEMBER
+}
+
+/// The id on the server of what a calendar brought (`calendar/shared.rs`).
+pub(crate) fn events_file(st: &CrdtState, digest: &str) -> Result<String> {
+    Ok(file_id(st.own.as_ref().context("no key")?, digest))
 }
 
 /// One of `me`'s documents, open.
@@ -345,6 +355,9 @@ pub(crate) fn flush(conn: &Connection, st: &mut CrdtState, done: &mut Vec<Loaded
                     Row::Gone => own.delete(kind, &eid, kind == "conversation")?,
                 }
             }
+            if id == doc_id(&me, Some(CALENDARS)) {
+                things::name_files(&own)?;
+            }
         }
         l.doc.commit();
         if l.new && l.doc.len_ops() == 0 {
@@ -528,6 +541,8 @@ pub(crate) fn unlink(conn: &Connection) -> Result<()> {
     for id in ids {
         io::drop_doc(conn, &id)?;
     }
+    // Which files there were: they were of that notebook on the server.
+    conn.execute("DELETE FROM cal_shared", [])?;
     Ok(())
 }
 
@@ -617,6 +632,8 @@ impl Store {
             }
         }
         let writes = matches!(crate::members::role_of(&tx, &me)?, Some(Role::Owner | Role::Editor));
+        // With another key, the files of the calendars have other names.
+        tx.execute("UPDATE cal_shared SET sent = NULL", [])?;
         if writes {
             tx.execute_batch(
                 "INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT id, 'conversation', id FROM quill_conversations WHERE true ON CONFLICT DO NOTHING;
@@ -625,6 +642,7 @@ impl Store {
                  INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT '', 'learnt', source_kind || '/' || source_id FROM quill_learnt WHERE true ON CONFLICT DO NOTHING;
                  INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT 'c', 'account', id FROM cal_accounts WHERE true ON CONFLICT DO NOTHING;
                  INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT 'c', 'source', id FROM cal_sources WHERE true ON CONFLICT DO NOTHING;
+                 INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT 'c', 'events', source_id FROM cal_shared WHERE digest IS NOT NULL ON CONFLICT DO NOTHING;
                  INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT 'v', 'voice', uid FROM voices WHERE true ON CONFLICT DO NOTHING;
                  INSERT INTO crdt_dirty_own(conversation, kind, id) SELECT 'v', 'speaker', meeting || '/' || speaker FROM voice_meeting WHERE true ON CONFLICT DO NOTHING;",
             )?;

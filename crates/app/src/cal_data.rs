@@ -125,7 +125,7 @@ pub fn load_store(store: &folio_store::Store, from: i64, to: i64, clock: &Clock,
     let src_color: HashMap<&str, &str> = sources.iter().map(|s| (s.id.as_str(), s.color.as_str())).collect();
     for (sid, it) in store.cal_source_items_between(from, to)? {
         let Some(color) = src_color.get(sid.as_str()) else { continue };
-        items.extend(m::occurrence_items(Origin::External, &it.external_id, &sid, color, &it.data, it.kind, it.editable, &it.sync, from, to, offset));
+        items.extend(m::occurrence_items(Origin::External, &it.external_id, &sid, color, &it.data, it.kind, crate::cal_sync::may_edit(&it), &it.sync, from, to, offset));
     }
     // Tasks of the notebook with a due date: those in the window, and every open overdue one.
     let today_iso = clock.today_iso();

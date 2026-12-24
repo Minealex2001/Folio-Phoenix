@@ -323,7 +323,7 @@ Propuesto y **sin confirmar**; no lo publiques como definitivo:
 
 | Plan | Precio orientativo | Idea |
 |---|---|---|
-| Gratis | 0 € | Sincronización cifrada, 250-500 MiB |
+| Gratis | 0 € | Sincronización cifrada, 500 MB |
 | Personal | 6 €/mes anual, 8 €/mes mensual | Unos 10 GiB, copias en la nube, publicar y compartir |
 | Estudiante | 3 €/mes anual | Lo mismo que Personal, con correo universitario |
 | Teams | 8 € por editor/mes anual, 10 € mensual | Libretas de equipo, roles y espacio común |

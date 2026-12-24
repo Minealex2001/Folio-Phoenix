@@ -16,3 +16,5 @@ cloud-space-history-title = ¿Vaciar el historial de la nube?
 cloud-space-history-sub = El de este equipo se queda.
 cloud-space-see = Ver…
 cloud-space-copies-of = Copias de «{ $name }»
+cloud-space-kept = { $size } reservados para sincronizar
+cloud-space-kept-sub = Las copias no usan el espacio reservado: así tus notas nunca dejan de sincronizarse.

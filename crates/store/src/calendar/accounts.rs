@@ -217,6 +217,7 @@ fn local_change(tx: &Transaction, source_id: &str, mut op: WriteOp) -> Result<Op
 pub(crate) fn delete_account(conn: &rusqlite::Connection, id: &str) -> Result<()> {
     conn.execute("DELETE FROM cal_outbox WHERE source_id IN (SELECT id FROM cal_sources WHERE account_id = ?1)", [id])?;
     conn.execute("DELETE FROM cal_source_items WHERE source_id IN (SELECT id FROM cal_sources WHERE account_id = ?1)", [id])?;
+    conn.execute("DELETE FROM cal_shared WHERE source_id IN (SELECT id FROM cal_sources WHERE account_id = ?1)", [id])?;
     conn.execute("DELETE FROM cal_sources WHERE account_id = ?1", [id])?;
     conn.execute("DELETE FROM cal_accounts WHERE id = ?1", [id])?;
     Ok(())

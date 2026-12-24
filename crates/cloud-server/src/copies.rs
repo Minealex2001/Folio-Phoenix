@@ -17,6 +17,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse as _;
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::api::{BackupPolicy, BackupRow, Backups, StartBackup};
+use folio_cloud_proto::api::kept_for_sync;
 use folio_cloud_proto::backup::{ABOUT_LEN, MAX_PIECES, PIECE};
 use folio_cloud_proto::crypto::WRAP_OVERHEAD;
 use folio_cloud_proto::wire::{self, Reject};
@@ -30,9 +31,6 @@ use crate::http::{HttpErr, Res, cbor, octets, plain};
 
 /// A backup that did not finish coming keeps its place this long.
 const COMING_MS: i64 = DAY_MS;
-/// Of each account's space, the part backups leave free (one in five): notes must not stop syncing because of
-/// backups nobody can delete yet.
-const LEAVE_FREE: u64 = 5;
 /// Backups of an account coming at once.
 const MAX_COMING: i64 = 4;
 
@@ -185,7 +183,7 @@ pub async fn start(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) ->
             return Ok(Err(plain(StatusCode::CONFLICT, "too many backups are coming already")));
         }
         let (quota, used) = (db.quota_of(acc, default)?, db.used_bytes(acc)?);
-        if used.saturating_add(req.bytes) > quota - quota / LEAVE_FREE {
+        if used.saturating_add(req.bytes) > quota - kept_for_sync(quota) {
             return Ok(Err(Reject::QuotaExceeded { quota, used }.into()));
         }
         db.conn.execute(

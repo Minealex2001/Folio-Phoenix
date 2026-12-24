@@ -47,7 +47,7 @@ pub use crypto::{
     CryptoError, Dek, KdfParams, LockoutPolicy, LockoutState, LockoutStore, NotebookKind, RecoveryKey, SlotInfo, SlotKind,
 };
 pub use encrypted::{InjectedFailure, recover_conversion};
-pub use calendar::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
+pub use calendar::{DeltaApplied, EVENTS_MAX, OutboxEntry, SharedEvents, SourceLink, StoredAccount};
 pub use meetings::{MeetingRow, PickPage};
 pub use members::Member;
 pub use crdt::{ConflictKind, ConflictSide, ConflictValue, CrdtConflict, CrdtImportReport, ImportAuth, KEY_MEETING_AUDIO, OutboxBatch, OutboxPending, Resolution, RosterEntry, crdt_envelope_sender};

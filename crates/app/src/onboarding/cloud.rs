@@ -36,6 +36,17 @@ impl Onboarding {
         self.has_account = !self.cloud_sync && !matches!(self.cloud.read(cx).session(), Session::None);
     }
 
+    /// Who signed in on the welcome screen, or has an account in this browser (where a notebook kept only here is lost
+    /// with its data), finds the notebook being made ready to go there.
+    pub(super) fn use_account(&mut self, cx: &gpui::App) {
+        let signed = !matches!(self.cloud.read(cx).session(), Session::None);
+        if signed && (cfg!(target_arch = "wasm32") || !self.has_account) {
+            self.cloud_pick = CloudPick::SignIn;
+            self.cloud_sync = true;
+            self.has_account = false;
+        }
+    }
+
     fn pick_cloud(&mut self, p: CloudPick, cx: &mut Context<Self>) {
         if self.cloud_pick == p {
             return;

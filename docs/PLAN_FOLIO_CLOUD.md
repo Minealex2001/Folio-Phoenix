@@ -876,7 +876,8 @@ Dos modos, como pide la #60:
   copias del servidor deben ir a otro disco.
 - **7 últimas por libreta, 14 días protegidas (dueño, 2026-12-23)**; los dos números son de cada plan. Con una al día puede haber hasta 14:
   el tope de 7 solo cuenta para las que ya no están protegidas.
-- Una al día si hubo cambios, por libreta; apagado al principio. Dejan libre un 20 % del espacio de la cuenta, para que nunca paren las notas.
+- Una al día si hubo cambios, por libreta; apagado al principio. Dejan libre un 20 % del espacio de la cuenta, para que nunca paren las notas; la app lo
+  enseña como espacio reservado (**dueño**, 2026-12-23; `kept_for_sync` en `cloud-proto`).
 - Restaurar siempre como libreta nueva, como hoy.
 - **Simulacro en la CI:** crear libreta → copia → subir a un servidor de prueba → bajar → restaurar → comparar.
 
@@ -1115,7 +1116,7 @@ Los nombres los decidió el dueño el 2026-12-20. El contenido y los precios son
 | Plan | Precio orientativo | Qué incluye |
 |---|---|---|
 | **Folio** (sin cuenta) | Gratis | La app entera: Quill local o con claves propias, reuniones, copias a carpeta. Sincronización P2P en la red local cuando exista. Sin Folio Cloud |
-| **Gratis** (con cuenta) | Gratis | Sincronización de extremo a extremo; 250-500 MiB; historial de la nube corto (unos 7 días); recibir libretas compartidas. **Sin copias en la nube y sin publicar** (en la beta, 1 GB y con copias: **dueño**, 2026-12-23) |
+| **Gratis** (con cuenta) | Gratis | Sincronización de extremo a extremo; 500 MB (**dueño**, 2026-12-23); historial de la nube corto (unos 7 días); recibir libretas compartidas. **Sin copias en la nube y sin publicar** (en la beta, 1 GB y con copias: **dueño**, 2026-12-23) |
 | **Personal** | 6 €/mes pagando anual, 8 €/mes mensual | Unos 10 GiB contando adjuntos y copias; copias en Folio Cloud con retención inmutable; historial largo; publicar en la web; compartir libretas propias |
 | **Estudiante** | 3 €/mes pagando anual | Es Personal con descuento: mismas funciones y espacio. Correo universitario, verificado de nuevo cada año. Al dejar de serlo pasa a Personal sin migrar nada |
 | **Teams** (en la nube) | 8 € por editor/mes pagando anual, 10 € mensual | Libretas de equipo con un dueño (la organización), roles, rotación de claves al quitar a alguien, bolsa de espacio común que suma cada editor, quitar a alguien de todas las libretas a la vez y registro de actividad básico. Sin SSO ni auditoría completa |
@@ -1312,7 +1313,14 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   compila y se despliega: `docs/FOLIO_WEB.md`. Qué no está: `docs/INFORME_WEB.md`.
 - **Empezada la C5d (2026-12-23):** Quill con la clave del usuario, web instalable que abre sin conexión y «Descargar Folio» (`docs/FOLIO_WEB.md`).
   Probado en Chromium con un proveedor de imitación, sin claves de verdad.
-- C5d, pendiente: cuentas de calendario y passkeys en la web; entrar en la cuenta sin crear antes una libreta; Firefox, Safari y móvil.
+- **Decidido por el dueño (2026-12-23):** el escritorio comparte los eventos de las cuentas y direcciones de calendario, cifrados, y la web los
+  enseña; copias en la nube apagadas al principio; el servidor puede saber qué fichero es una grabación; varios administradores en el panel.
+- **Calendarios en la web (2026-12-23):** cada equipo que lee un calendario comparte lo que trajo, un fichero cifrado por calendario y para su
+  dueño (`crates/store/src/calendar/shared.rs`, migración 19); los demás lo enseñan hasta que lo lean ellos. En la web, solo lectura. Los calendarios
+  del sistema no salen de su equipo (`docs/CALENDARIO_SISTEMA.md`).
+- **Entrar en la web sin crear una libreta (2026-12-23):** «Ya tengo cuenta» en la bienvenida; con la sesión abierta, la libreta
+  que se crea sube al terminar.
+- C5d, pendiente: passkeys en la web; Firefox, Safari y móvil.
 - **Cloudflare solo (2026-12-23):** al escribir el nombre del servidor, el panel mira si está en Cloudflare y lo prepara con un token, con
   túnel o directo a casa (`cloud-server/src/home/{cloudflare,tunnel}.rs`, `docs/FOLIO_CLOUD_PROPIO.md`). Probado contra un Cloudflare de
   imitación, no con una cuenta de verdad.
@@ -1322,7 +1330,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - Avisos sin contenido, adjuntos solo con wifi o al abrirlos, elegir libretas, ver el plan sin poder pagar y borrar la cuenta.
 
 **C7, compartir y equipos**
-- Compartir libretas propias (Personal) y recibirlas (Gratis), con enlace o por correo; también las que tienen contraseña.
+- Compartir libretas propias (Personal) y recibirlas (Gratis), con enlace o por correo; una libreta compartida **no aparece hasta que se
+  acepta** (**dueño**, 2026-12-23); también las que tienen contraseña.
 - Roles, pasar la propiedad, quitar a alguien, huella para comprobar a una persona, presencia y cursores.
 - Teams: la organización como dueña, espacio común, quitar a alguien de todas las libretas a la vez y registro de actividad **(nuevo)**.
 - Si las suscripciones y cuentas de calendario de una persona se pueden enseñar a los demás miembros **(nuevo)**.

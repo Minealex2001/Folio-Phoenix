@@ -23,6 +23,7 @@ cal-view-items-age = { $count ->
    *[other] { $count } elementos · { $age }
     }
 cal-view-never-synced = Sin sincronizar
+cal-view-web-waits = Abre Folio en tu equipo
 cal-view-events-count = { $n ->
     [one] { $n } cita
    *[other] { $n } citas

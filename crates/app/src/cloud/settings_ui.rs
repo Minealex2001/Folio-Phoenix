@@ -522,8 +522,13 @@ impl CloudSettings {
                 let f = (i.used_bytes as f64 / i.quota_bytes as f64).min(1.) as f32;
                 full |= f >= 1.;
                 let tone = if full { Tone::Danger } else if f >= NEARLY_FULL { Tone::Warning } else { Tone::Accent };
+                let mut what = tr!("cloud-set-space-of", used = size(i.used_bytes).as_str(), total = size(i.quota_bytes).as_str());
+                let kept = super::space_dialog::kept(i.used_bytes, i.quota_bytes);
+                if kept > 0 {
+                    what = format!("{what} · {}", tr!("cloud-space-kept", size = size(kept).as_str()));
+                }
                 space
-                    .description(tr!("cloud-set-space-of", used = size(i.used_bytes).as_str(), total = size(i.quota_bytes).as_str()))
+                    .description(what)
                     .below(ProgressBar::new(f).tone(tone).animated("cset-space"))
             } else {
                 space.description(size(i.used_bytes))

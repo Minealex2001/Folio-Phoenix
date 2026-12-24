@@ -134,6 +134,7 @@ cloud-set-list-menu = En Folio Cloud…
 cloud-set-list-title = En Folio Cloud
 cloud-set-list-empty = Aún no hay libretas
 cloud-set-list-empty-sub = Activa «Sincronizar esta libreta» en Ajustes › Libreta y seguridad.
+cloud-set-list-empty-first = Pulsa «Empezar» y la primera quedará aquí.
 cloud-set-list-here = En este equipo
 cloud-set-list-shared = Compartida contigo
 cloud-set-list-unnamed = Libreta sin nombre

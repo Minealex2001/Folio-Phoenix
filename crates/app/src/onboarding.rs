@@ -820,6 +820,7 @@ impl Onboarding {
     /// «Empezar» or «Traer lo que ya tengo»: Quill introduces itself first.
     fn start(&mut self, import: bool, cx: &mut Context<Self>) {
         self.imported = import;
+        self.use_account(cx);
         self.go(Step::Hello, cx);
     }
 

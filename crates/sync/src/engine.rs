@@ -1018,6 +1018,9 @@ pub(crate) struct Nb {
     recordings: Option<bool>,
     /// Quill's index: when to look it over again, when to send again, and until when its indexer was told to wait.
     index_at: Option<Instant>,
+    /// When the calendars are looked at again ([`Nb::calendars`]), and those that failed: until when.
+    events_at: Option<Instant>,
+    events_failed: BTreeMap<String, Instant>,
     index_send_at: Option<Instant>,
     index_hold: Option<Instant>,
     dirty: bool,
@@ -1076,6 +1079,8 @@ impl Nb {
             fetch_due: false,
             recordings: None,
             index_at: None,
+            events_at: None,
+            events_failed: BTreeMap::new(),
             index_send_at: None,
             index_hold: None,
             dirty: false,
@@ -1282,6 +1287,7 @@ impl Nb {
         if let Some(ak) = &ctx.cfg.own {
             let key = ak.own_key(me, id);
             let rep = blocking(&self.store, move |s| s.sync_own(*key)).await?;
+            self.events_at = None;
             if rep.memory || rep.calendar || rep.voices || !rep.chats.is_empty() {
                 ctx.emit(SyncEvent::Applied { notebook: id, pages: BTreeSet::new(), tree: false, calendar: rep.calendar, settings: false, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
             }
@@ -1396,6 +1402,9 @@ impl Nb {
                     }
                     self.conflicts = rep.conflicts;
                     self.want_blobs = true;
+                    if rep.calendar {
+                        self.events_at = None;
+                    }
                     self.versions.hear();
                     if rep.tree || rep.calendar || rep.settings || rep.memory || rep.voices || !rep.chats.is_empty() || !rep.pages.is_empty() {
                         ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
@@ -1430,6 +1439,7 @@ impl Nb {
                 ctx.emit(SyncEvent::Applied { notebook: self.id, pages, tree: true, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
                 self.conflicts = rep.conflicts;
                 self.want_blobs = true;
+                self.events_at = None;
                 if upto > self.cursor {
                     self.cursor = upto;
                     self.seen.retain(|s| *s > upto);
@@ -1494,7 +1504,7 @@ impl Nb {
             _ => {}
         }
         self.upload_snapshot(ctx).await?;
-        // The pictures of the conversations keep their id whatever the key: they go before they are sent again.
+        // The pictures of the conversations and the calendars keep their id whatever the key: they go before they are sent again.
         let (own, index) = blocking(&self.store, move |s| {
             let mut own = Vec::new();
             for (h, id) in s.sync_own_pictures()? {
@@ -1502,6 +1512,9 @@ impl Nb {
                     own.push(id);
                 }
             }
+            let (events, files): (Vec<_>, Vec<_>) = s.sync_events_used()?.into_iter().unzip();
+            own.extend(files);
+            s.sync_events_gone(&events)?;
             let index = s.sync_index_used()?;
             for h in attachments(s)? {
                 s.kv_delete(&format!("{KV_BLOB_UP}{h}"))?;
@@ -1702,11 +1715,11 @@ impl Nb {
         let every = ctx.cfg.used_every;
         self.used_check = Some(Instant::now() + every.min(Duration::from_secs(600)));
         let now = std::mem::take(&mut self.used_now);
-        let (due, hashes, recordings, own, others, index) = blocking(&self.store, move |s| {
+        let (due, hashes, recordings, own, others, index, events) = blocking(&self.store, move |s| {
             let last = s.kv_get(KV_USED_AT)?.and_then(|v| String::from_utf8(v).ok()?.parse::<i64>().ok()).unwrap_or(0);
             // A clock put back does not leave it for later.
             let due = now || !(0..every.as_millis() as i64).contains(&(folio_log::now_ms() - last));
-            Ok(if due { (due, s.sync_attachments_used()?, s.sync_attachments_recordings()?, s.sync_own_pictures()?, s.sync_own_files()?, s.sync_index_used()?) } else { Default::default() })
+            Ok(if due { (due, s.sync_attachments_used()?, s.sync_attachments_recordings()?, s.sync_own_pictures()?, s.sync_own_files()?, s.sync_index_used()?, s.sync_events_used()?) } else { Default::default() })
         })
         .await?;
         if !due {
@@ -1719,7 +1732,7 @@ impl Nb {
         used.extend(own.into_iter().map(|(h, id)| (format!("{OWN}{h}"), vec![id])));
         let index: Vec<(folio_store::IndexPage, Vec<String>)> = index.into_iter().map(|p| (p.clone(), self.index_ids(&p))).collect();
         // Other members' too: this device cannot open them, but they are in use.
-        let ids: Vec<String> = used.iter().flat_map(|(_, ids)| ids.iter().cloned()).chain(index.iter().flat_map(|(_, ids)| ids.iter().cloned())).chain(others).collect();
+        let ids: Vec<String> = used.iter().flat_map(|(_, ids)| ids.iter().cloned()).chain(index.iter().flat_map(|(_, ids)| ids.iter().cloned())).chain(others).chain(events.iter().map(|e| e.1.clone())).collect();
         let n = used.len();
         let r = match ctx.t.put_used(self.id, UsedBlobs { cursor: self.cursor, ids, audio }).await {
             Ok(r) => r,
@@ -1737,9 +1750,11 @@ impl Nb {
         let missing: BTreeSet<String> = r.missing.into_iter().collect();
         let gone: Vec<String> = used.into_iter().filter(|(_, ids)| ids.iter().all(|i| missing.contains(i))).map(|(h, _)| h).collect();
         let index: Vec<_> = index.into_iter().filter(|(_, ids)| ids.iter().all(|i| missing.contains(i))).map(|(p, _)| p).collect();
+        let events: Vec<String> = events.into_iter().filter(|(_, id)| missing.contains(id)).map(|(s, _)| s).collect();
         let again = blocking(&self.store, move |s| {
             let mut again = 0;
             s.sync_index_gone(&index)?;
+            s.sync_events_gone(&events)?;
             for h in gone {
                 again += usize::from(s.kv_delete(&format!("{KV_BLOB_UP}{h}"))?);
             }
@@ -1752,6 +1767,84 @@ impl Nb {
         }
         folio_log::debug("sync: attachments in use told", &[("used", n.into()), ("again", again.into())]);
         Ok(())
+    }
+
+    /// What the calendars of this person's accounts and subscriptions brought (`calendar/shared.rs` in the store): show
+    /// what another device read, and send what was read here. `Err`: the connection.
+    async fn calendars<T: Transport>(&mut self, ctx: &Ctx<'_, T>, writes: bool) -> Result<()> {
+        if !self.caught_up || self.events_at.is_some_and(|t| Instant::now() < t) {
+            return Ok(());
+        }
+        let started = Instant::now();
+        self.events_at = Some(started + ctx.cfg.index_every);
+        self.events_failed.retain(|_, until| *until > started);
+        let mut skip: std::collections::HashSet<String> = self.events_failed.keys().cloned().collect();
+        let mut took = 0;
+        let r = loop {
+            if started.elapsed() >= BLOB_TURN {
+                self.events_at = None;
+                break Ok(());
+            }
+            let k = skip.clone();
+            let Some((e, have)) = blocking(&self.store, move |s| s.sync_events_want(&k)).await? else { break Ok(()) };
+            // Once each turn, whatever happens.
+            skip.insert(e.source.clone());
+            let source = e.source.clone();
+            let got = if have { Ok(None) } else { self.fetch_events(ctx, &e).await.map(Some) };
+            let done = match got {
+                Ok(content) => blocking(&self.store, move |s| s.sync_events_take(&e, content.as_deref())).await,
+                Err(e) => Err(e),
+            };
+            match done {
+                Ok(()) => took += 1,
+                Err(e) if of_connection(&e) => break Err(e),
+                Err(e) => {
+                    folio_log::warn("sync: the events of a calendar did not come", &[("source", folio_log::text(&source)), ("error", folio_log::err(&e))]);
+                    self.events_failed.insert(source, Instant::now() + ctx.cfg.retry_refused * 20);
+                }
+            }
+        };
+        if took > 0 {
+            folio_log::debug("sync: calendars read by another device", &[("calendars", took.into()), ("ms", folio_log::since(started))]);
+            ctx.emit(SyncEvent::Applied { notebook: self.id, pages: BTreeSet::new(), tree: false, calendar: true, settings: false, chats: BTreeSet::new(), memory: false, voices: false, accounts_gone: BTreeSet::new() });
+        }
+        r?;
+        while writes && started.elapsed() < BLOB_TURN {
+            let k = skip.clone();
+            let Some((e, content)) = blocking(&self.store, move |s| s.sync_events_send(&k)).await? else { return Ok(()) };
+            skip.insert(e.source.clone());
+            let (source, n) = (e.source.clone(), content.len());
+            match self.send_events(ctx, e, content).await {
+                Ok(()) => folio_log::debug("sync: events of a calendar sent", &[("source", folio_log::text(&source)), ("bytes", n.into())]),
+                Err(e) if of_connection(&e) => return Err(e),
+                Err(e) => {
+                    folio_log::warn("sync: the events of a calendar were not sent", &[("source", folio_log::text(&source)), ("error", folio_log::err(&e))]);
+                    self.events_failed.insert(source, Instant::now() + ctx.cfg.retry_refused * 20);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn fetch_events<T: Transport>(&mut self, ctx: &Ctx<'_, T>, e: &folio_store::SharedEvents) -> Result<Vec<u8>> {
+        let sealed = ctx.t.get_blob(self.id, &e.file).await?.context("the server does not have it")?;
+        let sealed = match self.check_and_open(ctx, &sealed, Kind::Attachment, None, MAX_BLOB_PLAIN).await? {
+            Ok(Opened::Plain { plain, .. }) => plain,
+            Ok(Opened::Own) => bail!("it cannot be opened yet"),
+            Err(reason) => bail!("refused: {reason}"),
+        };
+        let id = e.file.clone();
+        let packed = blocking(&self.store, move |s| s.sync_open_own(&id, &sealed)).await?.context("it does not open")?;
+        folio_cloud_proto::seal::unpack(&packed, folio_store::EVENTS_MAX).context("unpacking")
+    }
+
+    async fn send_events<T: Transport>(&mut self, ctx: &Ctx<'_, T>, e: folio_store::SharedEvents, content: Vec<u8>) -> Result<()> {
+        let keys = self.current_keys().context("no key")?;
+        let id = e.file.clone();
+        let sealed = blocking(&self.store, move |s| s.sync_seal_own(&id, &folio_cloud_proto::seal::pack(&content)?)).await?;
+        let sealed = ctx.seal(Kind::Attachment, keys, 0, e.file.as_bytes().to_vec(), sealed).await?;
+        ctx.t.put_blob(self.id, &e.file, sealed).await?;
+        blocking(&self.store, move |s| s.sync_events_sent(&e)).await
     }
 
     /// The ids a page's vectors may have on the server, the newest epoch first.
@@ -2115,6 +2208,7 @@ impl Nb {
                 folio_log::warn("sync: attachment download failed", &[("error", folio_log::err(&e))]);
             }
         }
+        self.calendars(ctx, writes).await?;
         self.quill_index(ctx, writes).await?;
         self.list_versions(ctx).await?;
         // A reader's device takes the attachments (above) and sends nothing.

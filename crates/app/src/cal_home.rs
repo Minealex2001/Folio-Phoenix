@@ -198,7 +198,7 @@ pub fn search_events(store: &Store, query: &str, clock: &Clock, offset: &dyn Fn(
         if !matches(query, &it.data.title, &it.data.location) {
             continue;
         }
-        pick(m::occurrence_items(Origin::External, &it.external_id, &sid, &s.color, &it.data, it.kind, it.editable, &it.sync, from, to, offset));
+        pick(m::occurrence_items(Origin::External, &it.external_id, &sid, &s.color, &it.data, it.kind, crate::cal_sync::may_edit(&it), &it.sync, from, to, offset));
     }
     found.sort_by(|a, b| {
         let (ua, ub) = (a.days().1 >= today, b.days().1 >= today);

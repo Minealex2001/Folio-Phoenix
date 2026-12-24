@@ -819,6 +819,27 @@ CREATE TRIGGER snapshots_gone AFTER DELETE ON snapshots WHEN OLD.sent = 1 AND OL
 BEGIN INSERT OR IGNORE INTO cloud_drops(uid) VALUES (OLD.uid); END;
 ";
 
+/// Version 19: what each calendar brought, between devices (`calendar/shared.rs`).
+const CAL_SHARED: &str = "
+CREATE TABLE cal_shared (
+  source_id TEXT PRIMARY KEY,
+  digest    TEXT,                            -- the file the person's document names
+  at        INTEGER,                         -- when that was read (unix ms)
+  sent      TEXT,                            -- the file the server has with what is here; NULL: to be sent; '': none
+  took      INTEGER,                         -- the source's last_ok_ms, when it came from another device
+  seen      INTEGER                          -- the last_ok_ms already looked at
+) WITHOUT ROWID;
+CREATE TRIGGER cal_shared_ai AFTER INSERT ON cal_shared WHEN new.digest IS NOT NULL BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'events', new.source_id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER cal_shared_au AFTER UPDATE OF digest, at ON cal_shared WHEN new.digest IS NOT NULL BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'events', new.source_id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER cal_shared_ad AFTER DELETE ON cal_shared WHEN old.digest IS NOT NULL BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'events', old.source_id) ON CONFLICT DO NOTHING;
+END;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -838,6 +859,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "own_records", sql: OWN_RECORDS },
     Migration { name: "quill_shared", sql: QUILL_SHARED },
     Migration { name: "cloud_versions", sql: CLOUD_VERSIONS },
+    Migration { name: "cal_shared", sql: CAL_SHARED },
 ];
 
 pub fn latest_version() -> i64 {

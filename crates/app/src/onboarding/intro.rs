@@ -45,11 +45,28 @@ impl Onboarding {
             .child(feature(IconName::FileText, folio_i18n::tr_static!("onb-feat-notes"), folio_i18n::tr_static!("onb-feat-notes-text")))
             .child(feature(IconName::SquareCheck, folio_i18n::tr_static!("onb-feat-tasks"), folio_i18n::tr_static!("onb-feat-tasks-text")))
             .child(feature(IconName::Mic, folio_i18n::tr_static!("onb-feat-meetings"), folio_i18n::tr_static!("onb-feat-meetings-text")));
+        // Who comes back with an account does not make a notebook first. On a computer it is in «Traer lo que ya tengo».
+        let web = cfg!(target_arch = "wasm32");
+        let cloud = self.cloud.read(cx);
+        let signed = !matches!(cloud.session(), crate::cloud::Session::None);
+        let email = cloud.email().filter(|_| signed);
+        let account = web.then(|| {
+            div()
+                .rounded(t.radius_lg)
+                .bg(t.surface.opacity(0.88))
+                .child(Button::new("onb-w-account", if signed { folio_i18n::tr_static!("cloud-acct-see-notebooks") } else { folio_i18n::tr_static!("onb-welcome-account") }).outline().size(ControlSize::Xl).on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::CloudNotebooks))))
+        });
+        let foot: SharedString = match email {
+            Some(e) => folio_i18n::tr!("onb-welcome-foot-in", email = e.as_str()).into(),
+            None if web => folio_i18n::tr_static!("onb-welcome-foot-web").into(),
+            None => folio_i18n::tr_static!("onb-welcome-foot").into(),
+        };
         let buttons = div()
             .flex()
             .justify_center()
             .gap(t.space_2)
             .child(Button::new("onb-w-new", folio_i18n::tr_static!("onb-welcome-start")).primary().size(ControlSize::Xl).trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.start(false, cx))))
+            .children(account)
             .child(div().rounded(t.radius_lg).bg(t.surface.opacity(0.88)).child(Button::new("onb-w-imp", folio_i18n::tr_static!("onb-welcome-import")).outline().size(ControlSize::Xl).on_click(cx.listener(|this, _, _, cx| this.start(true, cx)))));
         let gap = if self.short { t.space_4 } else { t.space_6 };
         div()
@@ -77,7 +94,7 @@ impl Onboarding {
             ))
             .child(rise(div().pt(gap).child(features), "onb-w-2", 2))
             .child(rise(div().pt(gap).child(buttons), "onb-w-3", 3))
-            .child(rise(div().pt(t.space_3).text_center().text_size(t.text_meta).text_color(t.text_muted).child(folio_i18n::tr_static!("onb-welcome-foot")), "onb-w-4", 4))
+            .child(rise(div().pt(t.space_3).text_center().text_size(t.text_meta).text_color(t.text_muted).child(foot), "onb-w-4", 4))
             .children(self.error_line(t))
             .into_any_element()
     }
@@ -214,7 +231,7 @@ impl Onboarding {
             .child(parts::title(t, folio_i18n::tr_static!("onb-imp-title")))
             .child(div().pb(t.space_2).child(parts::sub(t, folio_i18n::tr_static!("onb-imp-sub"))))
             .child(parts::option(t, "onb-imp-cloud", IconName::CloudCheck, folio_i18n::tr_static!("onb-title-cloud"), folio_i18n::tr_static!("onb-imp-cloud-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::CloudNotebooks))))
-            .child(old)
+            .children((!cfg!(target_arch = "wasm32")).then_some(old)) // (its notebooks are files of a computer)
             .child(parts::option(t, "onb-imp-backup", IconName::Upload, folio_i18n::tr_static!("onb-imp-backup"), folio_i18n::tr_static!("onb-imp-backup-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::RestoreBackup))))
             .child(parts::option(t, "onb-imp-md", IconName::FolderOpen, folio_i18n::tr_static!("onb-imp-md"), folio_i18n::tr_static!("onb-imp-md-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))
             .child(parts::option(t, "onb-imp-notion", IconName::FileText, folio_i18n::tr_static!("onb-imp-notion"), folio_i18n::tr_static!("onb-imp-notion-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))

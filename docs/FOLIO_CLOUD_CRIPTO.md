@@ -364,6 +364,8 @@ clave propia: HKDF-SHA256(AK, sal `folio-cloud/account-key/v1`, `notebook-own` �
 - Los demás miembros ven cuántas conversaciones, mensajes y recuerdos hay, cuándo cambian y su tamaño aproximado, y el
   identificador al azar de cada uno. De qué páginas aprendió Quill no se ve (va con un resumen con clave), ni de qué reunión es
   cada hablante. Lo mismo con cuántas cuentas, suscripciones y voces tiene cada uno.
+- Lo que trajo cada calendario es un fichero aparte: comprimido, sellado para su dueño (como las imágenes de los chats) y otra vez con la clave de
+  la libreta. Su id sale de la clave del dueño y de lo que dice. El servidor ve cuántos hay, su tamaño y cuándo cambian.
 - La contraseña o el token de una cuenta de calendario no va en ningún documento, ni siquiera cifrado, ni dónde lo guarda cada equipo.
 - Las fotos de los chats van al servidor como adjuntos aparte, cifradas antes con esa clave (datos asociados `folio-cloud/own-file/v1\0` ‖
   id). Su id = HKDF-SHA256(clave, sal `folio-cloud/own-file/v1`, SHA-256 del fichero en hexadecimal). Los ids van sin cifrar en el

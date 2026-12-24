@@ -122,6 +122,11 @@ fn label(kind: usize) -> String {
     }
 }
 
+/// The part of the account's space that backups never take, as far as it is still free.
+pub(super) fn kept(used: u64, quota: u64) -> u64 {
+    folio_cloud_proto::api::kept_for_sync(quota).min(quota.saturating_sub(used))
+}
+
 fn color(kind: usize, t: &Tokens) -> Hsla {
     [t.accent, t.info, t.warning, t.text_faint, t.violet][kind]
 }
@@ -301,7 +306,7 @@ impl SpaceDialog {
     }
 
     /// The bar, its parts sliding to what they are, and what each colour is.
-    fn bar(&self, key: &'static str, parts: [u64; 5], whole: u64, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn bar(&self, key: &'static str, parts: [u64; 5], kept: u64, whole: u64, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mut bar = div().w_full().h(px(10.)).flex().gap(px(1.)).rounded(t.radius_full).bg(t.border).overflow_hidden();
         let mut leg = div().flex().flex_wrap().gap_x(t.space_4).gap_y(t.space_1);
         for (i, bytes) in parts.into_iter().enumerate() {
@@ -321,6 +326,20 @@ impl SpaceDialog {
                         .child(format!("{} {}", label(i), space_label(bytes))),
                 );
             }
+        }
+        if kept > 0 {
+            // At the end of the bar, apart from what is used.
+            bar = bar.child(div().flex_1()).child(div().h_full().flex_none().w(relative((kept as f64 / whole.max(1) as f64) as f32)).bg(t.text_faint.opacity(0.45)));
+            leg = leg.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1_5)
+                    .text_size(t.text_xs)
+                    .text_color(t.text_muted)
+                    .child(div().size(px(8.)).flex_none().rounded(t.radius_full).bg(t.text_faint.opacity(0.45)))
+                    .child(tr!("cloud-space-kept", size = space_label(kept).as_str())),
+            );
         }
         div().flex().flex_col().gap(t.space_2_5).child(bar).child(leg).into_any_element()
     }
@@ -380,7 +399,10 @@ impl SpaceDialog {
                     );
                 }
                 let mut d = Dialog::new(tr!("cloud-set-space")).icon(IconName::Cloud, false).subtitle(sub);
-                d = d.child(self.bar("space-bar", sum, if s.quota_bytes > 0 { s.quota_bytes.max(s.used_bytes) } else { s.used_bytes }, t, window, cx));
+                d = d.child(self.bar("space-bar", sum, kept(s.used_bytes, s.quota_bytes), if s.quota_bytes > 0 { s.quota_bytes.max(s.used_bytes) } else { s.used_bytes }, t, window, cx));
+                if s.quota_bytes > 0 {
+                    d = d.child(parts::note(tr!("cloud-space-kept-sub"), cx));
+                }
                 if !s.notebooks.is_empty() {
                     d = d.child(scrolled(g));
                 }
@@ -427,7 +449,7 @@ impl SpaceDialog {
                 Dialog::new(Self::name(r, id).0)
                     .icon(IconName::BookOpen, false)
                     .subtitle(space_label(all))
-                    .child(self.bar("space-nb-bar", kinds(&n), all, t, window, cx))
+                    .child(self.bar("space-nb-bar", kinds(&n), 0, all, t, window, cx))
                     .children((all > 0).then(|| scrolled(g)))
                     .children(self.error.clone().map(|e| parts::error(e, cx)))
                     .action(back)

@@ -752,3 +752,103 @@ async fn a_big_attachment_goes_on_after_a_restart() {
     wait_until(T, "the attachment on B", || b.read(|s| s.attachment_info(&hash).unwrap().is_some())).await;
     assert_eq!(b.read(|s| s.read_attachment(&hash).unwrap()), content);
 }
+
+/// What one computer reads of a calendar, the others of its person show, though they cannot read it; nobody else does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_calendar_read_on_one_device_is_seen_on_the_others() {
+    use folio_core::calendar::{ExternalItem, ItemData, ItemKind, Source, SyncStatus, When};
+    const HOUR: i64 = 3_600_000;
+    let srv = Server::start(&["--unused-secs", "2", "--compact-every-secs", "1"]);
+    let mut a = Client::signup(&srv, "a@example.test", "a").await;
+    let mut b = Client::signup(&srv, "b@example.test", "b").await;
+    a.create_local();
+    let source = |id: &str, provider: &str| Source {
+        id: id.into(),
+        provider: provider.into(),
+        name: id.into(),
+        config: serde_json::json!({}),
+        color: "info".into(),
+        visible: true,
+        interval_min: 15,
+        last_attempt_ms: None,
+        last_ok_ms: None,
+        last_error: None,
+        sort: 0,
+    };
+    let read = |c: &Client, id: &str, titles: &[&str], at: i64| {
+        let items: Vec<_> = titles
+            .iter()
+            .map(|t| {
+                let data = ItemData::new(*t, When::Date(20_000), None);
+                ExternalItem { external_id: format!("uid-{t}"), kind: ItemKind::Event, data, editable: false, sync: SyncStatus::Synced }
+            })
+            .collect();
+        c.edit(|s| {
+            s.cal_replace_items(id, &items).unwrap();
+            s.cal_set_source_status(id, at, Some(at), None).unwrap();
+        })
+    };
+    let shows = |c: &Client, id: &str| {
+        c.read(|s| {
+            let mut v: Vec<_> = s.cal_source_items_all().unwrap().into_iter().filter(|(s, _)| s == id).map(|(_, i)| i.data.title).collect();
+            v.sort();
+            (v, s.cal_sources().unwrap().into_iter().find(|s| s.id == id).and_then(|s| s.last_ok_ms))
+        })
+    };
+    let is = |c: &Client, titles: &[&str], at: i64| shows(c, "work") == (titles.iter().map(|t| t.to_string()).collect(), Some(at));
+    a.edit(|s| {
+        s.cal_put_source(&source("work", "ics")).unwrap();
+        s.cal_put_source(&source("mac", "system")).unwrap();
+    });
+    read(&a, "work", &["dentist", "gym"], 10 * HOUR);
+    read(&a, "mac", &["of this computer"], 10 * HOUR);
+    let nb = a.publish().await;
+    a.add_member(nb, &b, Role::Editor).await;
+    b.join(nb).await;
+    let mut a2 = Client::another_device(&srv, &a, "a2").await;
+    a2.join(nb).await;
+    // Their server clears what nobody uses all the time, as told by every device.
+    for c in [&mut a, &mut b, &mut a2] {
+        c.cfg.used_every = Duration::from_millis(200);
+        c.start(nb).await;
+    }
+    wait_until(T, "the events", || is(&a2, &["dentist", "gym"], 10 * HOUR)).await;
+    assert_eq!(shows(&b, "work"), (vec![], None));
+    assert_eq!(shows(&a2, "mac"), (vec![], None));
+    let file = |c: &Client| c.read(|s| s.sync_events_used().unwrap()).into_iter().map(|e| e.1).next();
+    let first = file(&a).unwrap();
+    assert_eq!(file(&a2), Some(first.clone()));
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(srv.db().has_blob(nb, &first).unwrap(), "still in use");
+
+    // Something changed, minutes later: it goes on, the app there is told, and the old file goes away.
+    let mut events = a2.engine().events();
+    read(&a, "work", &["dentist", "lunch"], 10 * HOUR + 60_000);
+    wait_until(T, "the change", || is(&a2, &["dentist", "lunch"], 10 * HOUR + 60_000)).await;
+    tokio::time::timeout(T, async { while !matches!(events.recv().await.unwrap(), SyncEvent::Applied { calendar: true, .. }) {} }).await.expect("told");
+    wait_until(T, "the first file to go", || !srv.db().has_blob(nb, &first).unwrap()).await;
+    // Read again with nothing new: only the time, once an hour.
+    let second = file(&a);
+    read(&a, "work", &["dentist", "lunch"], 10 * HOUR + 120_000);
+    read(&a, "work", &["dentist", "lunch"], 12 * HOUR);
+    wait_until(T, "the time", || is(&a2, &["dentist", "lunch"], 12 * HOUR)).await;
+    assert_eq!(file(&a2), second);
+
+    // The other computer can read it now: its own counts, and reaches the first when that one is long behind.
+    read(&a2, "work", &["dentist"], 12 * HOUR + 60_000);
+    wait_until(T, "a2's in the document", || file(&a2) != second).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(is(&a, &["dentist", "lunch"], 12 * HOUR), "what was read here just now stays");
+    read(&a2, "work", &["dentist"], 14 * HOUR);
+    wait_until(T, "the later one", || is(&a, &["dentist"], 14 * HOUR)).await;
+
+    a.edit(|s| s.cal_delete_source("work").unwrap());
+    wait_until(T, "deleted", || shows(&a2, "work") == (vec![], None)).await;
+    converge(&[&a, &b, &a2], nb, T).await;
+    for c in [&a, &b, &a2] {
+        assert_eq!(c.read(|s| s.check_crdt_consistency().unwrap()), Vec::<String>::new());
+    }
+    for c in [a, b, a2] {
+        c.engine.unwrap().stop().await;
+    }
+}
