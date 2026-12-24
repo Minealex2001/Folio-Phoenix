@@ -391,12 +391,13 @@ impl Render for TrashView {
         let visible = self.visible(cx);
         let total = self.open_count();
         let query_empty = self.search.read(cx).text().trim().is_empty();
+        let phone = t.phone.is_some();
         let header = div()
             .flex()
-            .items_center()
+            .map(|d| if phone { d.flex_col().items_start() } else { d.items_center() })
             .gap(t.space_3)
             .child(
-                div().flex_1().min_w_0().flex().flex_col().gap(t.space_1)
+                div().when(!phone, |d| d.flex_1()).min_w_0().flex().flex_col().gap(t.space_1)
                     .child(
                         div()
                             .font_family(t.title_family())

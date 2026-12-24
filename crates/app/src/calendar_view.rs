@@ -1223,7 +1223,8 @@ impl CalendarScreen {
                 })
             })
             .when_some(time, |d, tm| d.child(div().flex_none().text_color(t.text_muted).child(tm)))
-            .child(div().min_w_0().overflow_hidden().child(it.title.clone()))
+            // (a week in a phone has room for three letters: the dots would take two of them)
+            .child(div().min_w_0().map(|d| if self.narrow { d.overflow_hidden() } else { d.truncate() }).child(it.title.clone()))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 this.press(item.clone(), DragKind::Move, ev, cx);
@@ -1804,6 +1805,7 @@ impl CalendarScreen {
         let gutter = px(52.);
 
         // day heads
+        let stacked = self.narrow && n > 3;
         let mut heads = div().flex().flex_none().pl(gutter).border_b_1().border_color(t.border_subtle);
         for i in 0..n {
             let day = from + i as i64;
@@ -1813,11 +1815,11 @@ impl CalendarScreen {
                 div()
                     .flex_1()
                     .flex()
+                    .min_w_0()
+                    // (a week in a phone: the day over its number, side by side they ran into each other)
+                    .map(|d| if stacked { d.flex_col().h(px(46.)).gap(px(1.)).text_size(t.text_2xs) } else { d.gap(t.space_2).h(t.control_lg).text_size(t.text_sm) })
                     .items_center()
                     .justify_center()
-                    .gap(t.space_2)
-                    .h(t.control_lg)
-                    .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .child(m::weekdays_short()[folio_core::calendar::date::weekday(day) as usize].to_uppercase())
                     .child(
@@ -2067,9 +2069,9 @@ impl CalendarScreen {
                                     div().flex_none().size(px(10.)).rounded(t.radius_full).border_1().border_color(col).into_any_element()
                                 })
                             })
-                            .child(div().min_w_0().overflow_hidden().child(it.title.clone())),
+                            .child(div().min_w_0().map(|d| if self.narrow { d.overflow_hidden() } else { d.truncate() }).child(it.title.clone())),
                     )
-                    .when(tall, |d| {
+                    .when(tall && !(self.narrow && self.view == View::Week), |d| {
                         let when = if it.is_task() { tr!("cal-view-due-at", time = hm(it.start.min)) } else { format!("{} – {}", hm(it.start.min), hm(it.end.min)) };
                         d.child(div().text_color(t.text_muted).child(when))
                     });
@@ -2267,14 +2269,14 @@ impl CalendarScreen {
             .rounded(t.radius_md)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .child(div().flex_none().w(px(104.)).text_size(t.text_sm).text_color(t.text_muted).child(when))
+            .child(div().flex_none().w(if t.phone.is_some() { px(88.) } else { px(104.) }).text_size(t.text_sm).text_color(t.text_muted).child(when))
             .child(div().flex_none().w(px(3.)).h(px(22.)).rounded(t.radius_full).bg(col))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_md).text_color(if it.done { t.text_faint } else { t.text_strong }).when(it.done, |d| d.line_through()).child(it.title.clone()))
-                    .when(!sub.is_empty(), |d| d.child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_xs).text_color(t.text_faint).child(sub))),
+                    .child(div().truncate().text_size(t.text_md).text_color(if it.done { t.text_faint } else { t.text_strong }).when(it.done, |d| d.line_through()).child(it.title.clone()))
+                    .when(!sub.is_empty(), |d| d.child(div().truncate().text_size(t.text_xs).text_color(t.text_faint).child(sub))),
             )
             .children(tag.map(|s| StatusChip::new(s).tone(if s == folio_i18n::tr_static!("cal-view-tag-now") { Tone::Accent } else { Tone::Neutral })))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.open_detail(item.clone(), ev.position(), cx)))

@@ -509,7 +509,7 @@ fn code_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<An
     };
     let mut scroller = div().id(("code-scroll", uid as usize)).w_full().flex();
     if !wrap {
-        scroller = scroller.overflow_x_scroll();
+        scroller = scroller.map(folio_ui::touch::sideways);
         if let Some(h) = &rc.scroll {
             scroller = scroller.track_scroll(h);
         }
@@ -642,7 +642,7 @@ fn table_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, mut editor: Opti
         }
         grid = grid.child(row);
     }
-    let mut scroller = div().id(("tbls", uid as usize)).w_full().overflow_x_scroll();
+    let mut scroller = div().id(("tbls", uid as usize)).w_full().map(folio_ui::touch::sideways);
     if let Some(h) = &rc.scroll {
         scroller = scroller.track_scroll(h);
     }

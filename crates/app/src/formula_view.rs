@@ -764,8 +764,8 @@ fn header_button(id: (&'static str, usize), icon: IconName, tip: &'static str, t
         .text_size(theme.small_size)
         .text_color(theme.text_muted)
         .hover(|s| s.bg(theme.divider).text_color(theme.text))
-        .child(Icon::new(icon).size(theme.icon_size * 0.85).color(theme.text_faint))
-        .child(tip)
+        .child(Icon::new(icon).size(theme.icon_size * if theme.phone { 1. } else { 0.85 }).color(theme.text_faint))
+        .children((!theme.phone).then_some(tip))
 }
 
 fn mermaid_header(v: &View<'_>, editing: bool) -> gpui::Div {
@@ -783,7 +783,7 @@ fn mermaid_header(v: &View<'_>, editing: bool) -> gpui::Div {
         .border_b_1()
         .border_color(t.border)
         .child(Icon::new(IconName::GitBranch).size(t.icon_size * 0.85).color(t.accent))
-        .child(div().flex_1().text_size(t.small_size).text_color(t.text_muted).child(v.kind.label()));
+        .child(div().flex_1().min_w_0().truncate().text_size(t.small_size).text_color(t.text_muted).child(v.kind.label()));
     if v.pending && editing {
         row = row.child(div().text_size(t.small_size).text_color(t.text_faint).child(tr!("editor-formula-updating")));
     }
@@ -1483,7 +1483,7 @@ pub fn inline_view(uid: u64, src: &str, d: &InlineDraw, theme: &Theme, still: bo
             div().text_size(t.small_size).text_color(t.text_faint).child(tr!("editor-formula-equation-empty")).into_any_element()
         }
         (_, Some(p)) => problem_block(FKind::Equation, src, t, p, true),
-        (Some(dr), None) => fade_in(div().id(("inline-eq-scroll", uid as usize)).w_full().flex().overflow_x_scroll().child(div().flex_none().mx_auto().child(picture(dr, None))), dr, uid, still, motion),
+        (Some(dr), None) => fade_in(div().id(("inline-eq-scroll", uid as usize)).w_full().flex().map(folio_ui::touch::sideways).child(div().flex_none().mx_auto().child(picture(dr, None))), dr, uid, still, motion),
         (None, None) => div().h(px(em_for(t) * 1.6)).text_size(t.small_size).text_color(t.text_faint).child(if d.pending { "Dibujando…" } else { "" }).into_any_element(),
     }
 }
@@ -1495,7 +1495,7 @@ pub fn inline_preview(uid: u64, src: &str, d: &InlineDraw, theme: &Theme, still:
     let mut p = div().w_full().px(px(10.)).py(px(8.)).flex().flex_col().items_center().gap(px(6.)).border_t_1().border_color(t.border).bg(t.bg);
     if let Some(dr) = &d.drawn {
         let stale = d.problem.is_some();
-        let pic = fade_in(div().id(("inline-eq-prev", uid as usize)).max_w_full().flex().overflow_x_scroll().child(div().flex_none().child(picture(dr, None))), dr, uid, still, motion);
+        let pic = fade_in(div().id(("inline-eq-prev", uid as usize)).max_w_full().flex().map(folio_ui::touch::sideways).child(div().flex_none().child(picture(dr, None))), dr, uid, still, motion);
         p = p.child(div().when(stale, |e| e.opacity(0.35)).child(pic));
     }
     match &d.problem {

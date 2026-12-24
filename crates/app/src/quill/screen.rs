@@ -128,7 +128,7 @@ impl QuillHub {
         };
         let id = replay_id(if mem { "quill-m-mem-in" } else if list { "quill-m-list-in" } else { "quill-m-conv-in" }, self.chat.epoch);
         let body = fade_in(div().flex_1().min_h_0().w_full().flex().flex_col().child(body), id, t);
-        div().size_full().relative().flex().flex_col().bg(t.bg_content).child(bar).child(body).children(if mem { self.render_import(cx) } else { None }).into_any_element()
+        div().size_full().relative().flex().flex_col().bg(t.bg_content).child(bar).child(body).children(if mem { self.render_mem_options(cx) } else { None }).children(if mem { self.render_import(cx) } else { None }).into_any_element()
     }
 }
 

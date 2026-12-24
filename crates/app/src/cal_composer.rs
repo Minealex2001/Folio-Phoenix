@@ -78,7 +78,7 @@ impl Focusable for Composer {
 impl Composer {
     /// A card for `day` (and the clicked time slot, if any). `calendars`: where an event may go.
     pub fn new(day: i64, slot_min: Option<u32>, calendars: Vec<Calendar>, mode: Mode, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextArea::new("cal-composer", "", cx).max_chars(240));
+        let field = cx.new(|cx| TextArea::new("cal-composer", &folio_i18n::tr!("cal-composer-placeholder"), cx).max_chars(240));
         let sub = cx.subscribe(&field, |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Changed => this.reparse(cx),
             FieldEvent::Submit => this.submit(cx),

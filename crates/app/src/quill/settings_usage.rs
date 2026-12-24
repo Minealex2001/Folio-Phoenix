@@ -538,7 +538,12 @@ impl QuillHub {
         };
         let action = div().flex_none().flex().justify_end().child(action);
 
-        let mut row = div().flex().flex_col().gap(t.space_2).py(t.space_3).px(t.space_2).child(div().flex().items_start().gap(t.space_4).child(name).child(body).child(action));
+        let mut row = div().flex().flex_col().gap(t.space_2).py(t.space_3).px(t.space_2).child(if t.phone.is_some() {
+            // (three columns do not fit in a phone)
+            div().flex().flex_col().gap(t.space_1_5).child(div().flex().items_start().justify_between().gap(t.space_3).child(name).child(action)).child(body)
+        } else {
+            div().flex().items_start().gap(t.space_4).child(name).child(body).child(action)
+        });
 
         // -- the soft limit (connections with a key)
         if with_key {
@@ -550,9 +555,10 @@ impl QuillHub {
             row = row.child(
                 div()
                     .flex()
+                    .when(t.phone.is_some(), |d| d.flex_wrap())
                     .items_center()
                     .gap(t.space_2)
-                    .pl(NAME_W + t.space_4)
+                    .when(t.phone.is_none(), |d| d.pl(NAME_W + t.space_4))
                     .text_size(t.text_sm)
                     .text_color(t.text_secondary)
                     .child(Switch::new(SharedString::from(format!("quill-usage-limit-on-{}", c.id)), on).on_change(move |on, _, cx| hub.update(cx, |this, cx| this.set_usage_limit(&id, on, cx))))

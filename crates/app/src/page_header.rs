@@ -1035,8 +1035,9 @@ impl PageView {
                         .text_color(tk.text_faint)
                         .cursor_pointer()
                         .hover(|s| s.bg(tk.surface_hover).text_color(tk.text_secondary))
-                        .child(Icon::new(icon).size(tk.icon_sm).color(tk.text_faint))
-                        .child(label),
+                        .child(Icon::new(icon).size(if tk.phone.is_some() { tk.icon_lg } else { tk.icon_sm }).color(tk.text_faint))
+                        // (the four with their words do not fit in a phone)
+                        .children(tk.phone.is_none().then_some(label)),
                 )
                 .on_click(move |e, window, cx| {
                     let at = point(e.position().x, e.position().y + px(14.));

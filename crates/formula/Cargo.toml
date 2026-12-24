@@ -22,3 +22,6 @@ ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 # SVG to pixels: the same resvg 0.49 GPUI already uses. Apache-2.0 OR MIT (tiny-skia: BSD-3-Clause).
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "0.3", features = ["Window", "Storage"] }

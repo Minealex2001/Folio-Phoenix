@@ -1175,7 +1175,7 @@ fn read_only_table(block: &DocBlock, theme: &Theme, struck: bool) -> AnyElement 
     div()
         .w_full()
         .mt(px(4.))
-        .child(div().id(("prev-table", block.uid as usize)).w_full().overflow_x_scroll().child(grid))
+        .child(div().id(("prev-table", block.uid as usize)).w_full().map(folio_ui::touch::sideways).child(grid))
         .into_any_element()
 }
 

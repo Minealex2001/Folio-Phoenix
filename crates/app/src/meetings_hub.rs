@@ -481,6 +481,7 @@ impl MeetingsHub {
             .id("hub-live")
             .w_full()
             .flex()
+            .when(t.phone.is_some(), |d| d.flex_wrap())
             .items_center()
             .gap(t.space_4)
             .p(t.space_4)
@@ -569,7 +570,18 @@ impl MeetingsHub {
         let line = m.summary_line();
         let hits = if q.is_empty() { Vec::new() } else { search_transcript(&m.segments, &q) };
         let pid = page_id.clone();
+        let phone = t.phone.is_some();
         let mut col = div().flex().flex_col().gap(t.space_1_5).flex_1().min_w_0();
+        if phone {
+            // Day, hour and length in a line over the title: a column of their own took a third of the screen.
+            let mut line: Vec<String> = Vec::new();
+            if let Some((d, h, has_time)) = &when {
+                line.push(d.clone());
+                line.extend(has_time.then(|| h.clone()));
+            }
+            line.extend(m.duration_ms.map(length_label));
+            col = col.child(div().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(line.join(" · "))));
+        }
         col = col.child(div().font_family(t.serif.clone()).text_size(t.text_xl).font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).truncate().child(SharedString::from(e.title())));
         // People
         if !speakers.is_empty() || !m.tags.is_empty() {
@@ -640,7 +652,7 @@ impl MeetingsHub {
         if !fp.iter().all(|b| b.is_none()) {
             right = right.child(fingerprint_row(t, &fp, &colors, px(26.)));
         }
-        let mut badges = div().flex().items_center().gap(t.space_1_5);
+        let mut badges = div().flex().flex_wrap().items_center().gap(t.space_1_5);
         if open_n > 0 {
             badges = badges.child(
                 div()
@@ -688,7 +700,7 @@ impl MeetingsHub {
         let menu_open = self.menu.is_open() && self.menu_kind == "row" && self.menu_row.as_ref().is_some_and(|(p, _)| *p == page_id);
         let more = div()
             .flex_none()
-            .opacity(if menu_open { 1. } else { 0. })
+            .opacity(if menu_open || phone { 1. } else { 0. })
             .group_hover("meeting-row", |s| s.opacity(1.))
             .child(
                 folio_ui::tap(SharedString::from(format!("meeting-more-{i}")))
@@ -732,14 +744,14 @@ impl MeetingsHub {
             .w_full()
             .flex()
             .items_start()
-            .gap(t.space_4)
-            .px(t.space_3)
+            .gap(if phone { t.space_2 } else { t.space_4 })
+            .when(!phone, |d| d.px(t.space_3))
             .py(t.space_3)
             .rounded(t.radius_lg)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(HubEvent::Open { page_id: page_id.clone(), segment: None })))
-            .child(left)
+            .children((!phone).then_some(left))
             .child(col)
             .children(right)
             .child(more)
@@ -798,7 +810,7 @@ impl Render for MeetingsHub {
                 v.rebuild();
                 cx.notify();
             }))
-            .child(div().w(px(1.)).h(px(18.)).bg(t.border))
+            .children(t.phone.is_none().then(|| div().w(px(1.)).h(px(18.)).bg(t.border)))
             .child(self.menu_pill("person", f.person.clone().unwrap_or_else(|| folio_i18n::tr!("meet-hub-person")), IconName::Users, f.person.is_some(), cx))
             .child(self.menu_pill("tag", f.tag.clone().map(|g| format!("#{g}")).unwrap_or_else(|| folio_i18n::tr!("meet-hub-tag")), IconName::Hash, f.tag.is_some(), cx));
         // The open menu is a floating layer (above the rows, blocks the mouse behind it, closes on a
@@ -817,18 +829,17 @@ impl Render for MeetingsHub {
         };
 
         let engine_ready = self.engine_ready;
+        let phone = t.phone.is_some();
+        let new_button = Button::new("meetings-new", folio_i18n::tr!("meet-hub-new")).primary().icon(IconName::Plus).on_click(cx.listener(|_, _, _, cx| cx.emit(HubEvent::New)));
         let header = div()
             .flex()
+            .when(phone, |d| d.flex_col())
             .items_start()
             .justify_between()
             .gap(t.space_4)
             // min_w_0: the subtitle wraps inside the space the button leaves instead of pushing it out
-            .child(div().flex_1().min_w_0().child(PageHeader::new(folio_i18n::tr!("meet-hub-title")).subtitle(subtitle)))
-            .child(
-                div().flex_none().pt(t.space_2).child(
-                    Button::new("meetings-new", folio_i18n::tr!("meet-hub-new")).primary().icon(IconName::Plus).on_click(cx.listener(|_, _, _, cx| cx.emit(HubEvent::New))),
-                ),
-            );
+            .child(div().map(|d| if phone { d.w_full() } else { d.flex_1() }).min_w_0().child(PageHeader::new(folio_i18n::tr!("meet-hub-title")).subtitle(subtitle)))
+            .child(div().flex_none().when(!phone, |d| d.pt(t.space_2)).child(new_button));
 
         let mut list = div().flex().flex_col().gap(t.space_0_5).w_full();
         let mut shown = 0usize;
@@ -922,8 +933,8 @@ impl Render for MeetingsHub {
                     .flex()
                     .flex_col()
                     .gap(t.space_3)
-                    .px(t.space_6)
-                    .pt(t.space_8)
+                    .px(if phone { t.space_4 } else { t.space_6 })
+                    .pt(if phone { t.space_4 } else { t.space_8 })
                     .pb(t.space_8)
                     .child(header)
                     .child(self.search.clone())

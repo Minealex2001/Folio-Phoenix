@@ -59,3 +59,5 @@ taffy = { opt-level = 3 }
 # Colour emoji on Linux: see vendor/cosmic-text/FOLIO.md.
 [patch.crates-io]
 cosmic-text = { path = "vendor/cosmic-text" }
+# Mermaid on the web: see vendor/mermaid-rs-renderer/FOLIO.md.
+mermaid-rs-renderer = { path = "vendor/mermaid-rs-renderer" }

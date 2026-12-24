@@ -449,8 +449,8 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
 
     }
 
-    // Shortcuts
-    if page == MeetingsPage::Recording {
+    // Shortcuts and the floating window: a phone has neither.
+    if page == MeetingsPage::Recording && t.phone.is_none() {
     col = col.child(
         SettingsSection::new(folio_i18n::tr!("meet-settings-section-shortcuts")).child(
             SettingsGroup::new()

@@ -2104,7 +2104,7 @@ impl FolioApp {
                         .flex()
                         .flex_col()
                         .gap(t.space_1)
-                        .child(div().flex().items_center().gap(t.space_2).child(Chip::new(tag)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(title))))
+                        .child(div().flex().flex_wrap().items_center().gap(t.space_2).child(Chip::new(tag)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(title))))
                         .child(div().w_full().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(st.hardware.clone().unwrap_or_default())))
                         .child(div().w_full().text_size(t.text_sm).text_color(if tone_ok { t.accent_text } else { t.text_muted }).child(SharedString::from(line)))
                         .children(st.model.as_ref().filter(|m| !m.ready).and_then(|m| folio_meeting::models::CATALOG.iter().find(|s| s.name == m.name)).map(|spec| model_download_row(&t, spec, cx))),
@@ -2258,6 +2258,7 @@ impl FolioApp {
             .child(
                 div()
                     .flex()
+                    .when(t.phone.is_some(), |d| d.flex_col())
                     .gap(t.space_3)
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr!("meet-glue-sheet-page"))).child(page_field))
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr!("meet-glue-sheet-language"))).child(lang_field)),
@@ -2281,7 +2282,8 @@ impl FolioApp {
         let footer = 
                 div()
                     .flex()
-                    .items_center()
+                    .when(t.phone.is_some(), |d| d.flex_col().items_start().gap(t.space_3))
+                    .when(t.phone.is_none(), |d| d.items_center())
                     .justify_between()
                     .child(
                         Checkbox::new("sheet-live", sheet.live).label(folio_i18n::tr!("meet-glue-sheet-live")).on_change({
@@ -2299,6 +2301,7 @@ impl FolioApp {
                     .child(
                         div()
                             .flex()
+                            .when(t.phone.is_some(), |d| d.w_full().justify_end())
                             .gap(t.space_2)
                             .child(Button::new("sheet-cancel", folio_i18n::tr!("common-cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.meet_close_sheet(cx))))
                             .child(Button::new("sheet-go", folio_i18n::tr!("meet-glue-sheet-start")).primary().icon(IconName::Circle).disabled(!start_enabled(installed, st.model.as_ref().is_none_or(|m| m.ready), sheet.mic, sheet.system)).on_click(cx.listener(|this, _, _, cx| this.meet_start(cx)))),

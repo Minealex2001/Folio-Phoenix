@@ -43,6 +43,7 @@ impl QuillHub {
         let hub = cx.entity();
         let p = self.prefs.clone();
         let fake = super::service::fake_mode();
+        let phone = tokens(cx).phone.is_some();
         SettingsGroup::new()
             .row(
                 SettingsRow::new(tr!("quillset-set-enable"))
@@ -50,13 +51,16 @@ impl QuillHub {
                     .control(Switch::new("quill-set-on", p.enabled).disabled(fake).on_change(move |on, _, cx| hub.update(cx, |this, cx| this.change_prefs(|p| p.enabled = on, cx)))),
             )
             // «Quill en la esquina» (corner.rs): «Ocultar siempre» and «Ocultar en esta página» are undone here
-            .row({
+            // (a phone has Quill in its bar, not in a corner)
+            .when(!phone, |g| {
                 let h = cx.entity();
-                SettingsRow::new(tr!("quillset-set-corner"))
-                    .description(tr!("quillset-set-corner-desc"))
-                    .control(Switch::new("quill-set-corner", p.corner.shown).on_change(move |on, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.shown = on, cx))))
+                g.row(
+                    SettingsRow::new(tr!("quillset-set-corner"))
+                        .description(tr!("quillset-set-corner-desc"))
+                        .control(Switch::new("quill-set-corner", p.corner.shown).on_change(move |on, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.shown = on, cx)))),
+                )
             })
-            .when(p.corner.shown, |g| {
+            .when(!phone && p.corner.shown, |g| {
                 let h = cx.entity();
                 g.row(
                     SettingsRow::new(tr!("quillset-set-corner-where"))
@@ -66,7 +70,7 @@ impl QuillHub {
                         })),
                 )
             })
-            .when(!p.corner.hidden_pages.is_empty(), |g| {
+            .when(!phone && !p.corner.hidden_pages.is_empty(), |g| {
                 let h = cx.entity();
                 let n = p.corner.hidden_pages.len();
                 g.row(

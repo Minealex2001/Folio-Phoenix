@@ -903,6 +903,9 @@ impl Render for SettingsView {
         let mut list = div().flex().flex_col().gap(t.space_0_5);
         for &i in &hits {
             let (c, icon) = CATS[i];
+            if phone && c == Cat::Shortcuts {
+                continue; // (no keys to press)
+            }
             let label = c.label();
             let on = c == self.cat;
             list = list.child(
@@ -982,7 +985,7 @@ impl Render for SettingsView {
                             this.in_page = false;
                             cx.notify();
                         })))
-                        .child(div().flex_1())
+                        .child(div().flex_1().min_w_0().truncate().px(t.space_2).font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(self.cat.label()))
                     })
                     .child(
                     IconButton::new("set-close", IconName::X).tooltip(folio_i18n::tr_static!("shell-settings-close")).on_click(cx.listener(|this, _, _, cx| this.close(cx))),

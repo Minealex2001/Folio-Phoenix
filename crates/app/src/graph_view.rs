@@ -351,6 +351,9 @@ impl GraphScreen {
     }
 
     fn legend(&self, m: &GraphModel, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if t.phone.is_some() {
+            return self.legend_strip(m, t, cx);
+        }
         let mut col = div()
             .occlude()
             .absolute()
@@ -440,6 +443,41 @@ impl GraphScreen {
         col.into_any_element()
     }
 
+    /// The sections on a phone: a line at the bottom that slides, as the card covered half of the graph.
+    fn legend_strip(&self, m: &GraphModel, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let mut row = div().id("gl-strip").occlude().absolute().left_0().right_0().bottom_0().flex().items_center().gap(t.space_1_5).px(t.space_4).py(t.space_2).map(folio_ui::touch::sideways);
+        for (si, s) in m.sections.iter().enumerate() {
+            let off = self.section_off.get(si).copied().unwrap_or(false);
+            row = row.child(
+                folio_ui::tap(("gl-sec", si))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1_5)
+                    .h(t.control_md)
+                    .px(t.space_3)
+                    .rounded(t.radius_full)
+                    .bg(t.surface_raised)
+                    .border_1()
+                    .border_color(t.border)
+                    .when(off, |d| d.opacity(0.5))
+                    .text_size(t.text_meta)
+                    .text_color(t.text_secondary)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(v) = this.section_off.get_mut(si) {
+                            *v = !*v;
+                        }
+                        this.apply_filter(cx);
+                    }))
+                    .child(div().flex_none().size(t.space_2).rounded(t.radius_full).bg(section_colour(t, s.colour)))
+                    .child(div().max_w(px(180.)).truncate().child(SharedString::from(s.name.clone())))
+                    .child(div().text_size(t.text_caption).text_color(t.text_faint).child(s.count.to_string())),
+            );
+        }
+        row.into_any_element()
+    }
+
     fn zoom_buttons(&self, t: &folio_ui::Tokens, right: gpui::Pixels) -> AnyElement {
         let c1 = self.canvas.clone();
         let c2 = self.canvas.clone();
@@ -448,7 +486,7 @@ impl GraphScreen {
             .occlude()
             .absolute()
             .right(right)
-            .bottom(t.space_4)
+            .bottom(if t.phone.is_some() { px(60.) } else { t.space_4 })
             .flex()
             .flex_col()
             .rounded(t.radius_lg)
@@ -578,6 +616,9 @@ impl Render for GraphScreen {
             self.preview = None;
             self.preview_sub = None;
         }
+        let phone = t.phone.is_some();
+        // What covers the graph: the search on top and the sections, beside it or under it.
+        self.canvas.update(cx, |c, _| c.set_inset(if phone { [150., 24., 60., 24.] } else { [64., 40., 40., 250.] }));
         let (pages, links) = self.visible_counts();
         let (ready, settled, hovered_pinned) = {
             let canvas = self.canvas.read(cx);
@@ -603,23 +644,24 @@ impl Render for GraphScreen {
             .px(t.space_4)
             .border_b_1()
             .border_color(t.border_subtle)
-            .child(
+            // (a phone already has the title and the way back over it)
+            .children((!phone).then(|| {
                 div()
                     .font_family(t.title_family())
                     .text_size(t.text_xl + px(1.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_strong)
-                    .child(folio_i18n::tr_static!("views-graph-title")),
-            )
+                    .child(folio_i18n::tr_static!("views-graph-title"))
+            }))
             .when(matches!(self.load, Load::Ready), |d| d.child(counts))
             .child(div().flex_1())
-            .child(
+            .children((!phone).then(|| {
                 Button::new("graph-close", folio_i18n::tr_static!("views-graph-close"))
                     .ghost()
                     .sm()
                     .icon(IconName::X)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(GraphEvent::Close))),
-            );
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(GraphEvent::Close)))
+            }));
 
         let mut stage = div().flex_1().min_h_0().w_full().relative().bg(t.bg_content).overflow_hidden();
         stage = stage.child(div().absolute().size_full().child(self.canvas.clone()));
@@ -680,7 +722,7 @@ impl Render for GraphScreen {
                     let field = div()
                         .occlude()
                         .relative()
-                        .w(t.sidebar_width + t.space_1 * 1.)
+                        .map(|d| if phone { d.w_full() } else { d.w(t.sidebar_width + t.space_1 * 1.) })
                         .child(self.search.clone())
                         .children(count_label.map(|c| {
                             div()
@@ -700,10 +742,11 @@ impl Render for GraphScreen {
                         .left(t.space_4)
                         .right(right)
                         .flex()
+                        .when(t.phone.is_some(), |d| d.flex_wrap())
                         .items_center()
                         .gap(t.space_2)
                         .child(field)
-                        .child(div().flex_1())
+                        .when(t.phone.is_none(), |d| d.child(div().flex_1()))
                         .child(self.chip("gc-orph", folio_i18n::tr_static!("views-graph-include-orphans"), self.orphans_on, &t, cx, |this, cx| {
                             this.orphans_on = !this.orphans_on;
                             this.apply_filter(cx);
@@ -739,7 +782,7 @@ impl Render for GraphScreen {
         if let Some(p) = &self.preview
             && let Some(el) = present(
                 &self.preview_presence,
-                div().absolute().top_0().bottom_0().right_0().w(pw).child(p.clone()),
+                div().absolute().top_0().bottom_0().right_0().map(|d| if phone { d.left_0() } else { d.w(pw) }).child(p.clone()),
                 "graph-preview-slide",
                 &t,
                 Edge::Left,

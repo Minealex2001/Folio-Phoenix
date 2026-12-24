@@ -600,7 +600,7 @@ impl DatabaseView {
         let db = self.db();
         let active = db.active_view().id.clone();
         let locked = self.locked();
-        let mut tabs = div().id("db-tabs").flex().items_center().gap(t.space_0_5).min_w_0().overflow_x_scroll().track_scroll(&self.tabs_scroll);
+        let mut tabs = div().id("db-tabs").flex().items_center().gap(t.space_0_5).min_w_0().map(folio_ui::touch::sideways).track_scroll(&self.tabs_scroll);
         if self.tab_to_show.replace(false)
             && let Some(ix) = db.views.iter().position(|v| v.id == active)
         {
@@ -656,7 +656,7 @@ impl DatabaseView {
                 div().size(t.control_snug).flex_none().flex().items_center().justify_center().rounded(t.radius_sm).bg(t.accent_soft).child(Icon::new(IconName::Table).size(t.icon_md).color(t.accent)),
             )
             .child(div().flex_1().min_w_0().flex().items_center().gap(t.space_0_5).child(tabs.flex_initial()).children(add))
-            .child(ui::tool(t, "db-full", icon, Some(label.into()), false).on_click(cx.listener(move |_, _, _, cx| cx.emit(DbEvent::Fullscreen(!full)))))
+            .child(ui::tool(t, "db-full", icon, t.phone.is_none().then(|| label.into()), false).on_click(cx.listener(move |_, _, _, cx| cx.emit(DbEvent::Fullscreen(!full)))))
             .into_any_element()
     }
 
@@ -667,8 +667,10 @@ impl DatabaseView {
         let n_filter = view.filter.as_ref().map(|f| f.count()).unwrap_or(0);
         let n_sort = view.sorts.len();
         let hidden = db.properties.len() - db.visible_properties(view).len();
+        // A phone has room for the icons only; the words stay where they say something (a filter that is on).
+        let phone = t.phone.is_some();
         let pop_btn = |id: &'static str, icon: IconName, text: String, active: bool, pop: Pop| {
-            ui::tool(t, id, icon, Some(text), active).when(!locked, |d| {
+            ui::tool(t, id, icon, (!phone).then_some(text), active).when(!locked, |d| {
                 d.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.open_pop(pop.clone(), ev.position + gpui::point(px(-8.), px(16.)), window, cx);
@@ -685,7 +687,7 @@ impl DatabaseView {
             .items_center()
             .gap(t.space_1)
             .pb(t.space_2)
-            .child(div().w(px(200.)).flex_none().text_size(t.text_sm).child(self.search.clone()))
+            .child(div().map(|d| if phone { d.w_full().pb(t.space_1) } else { d.w(px(200.)).flex_none() }).text_size(t.text_sm).child(self.search.clone()))
             .child(pop_btn("db-filter", IconName::Filter, if n_filter > 0 { tr!("editor-db-ui-filter-n", n = n_filter as i64) } else { tr!("editor-db-ui-filter").into() }, n_filter > 0, Pop::Filter))
             .child(pop_btn("db-sort", IconName::ArrowDown, if n_sort > 0 { tr!("editor-db-ui-sort-n", n = n_sort as i64) } else { tr!("editor-db-ui-sort").into() }, n_sort > 0, Pop::Sort))
             .child(pop_btn("db-visible", IconName::Eye, if hidden > 0 { tr!("editor-db-ui-props-hidden", n = hidden as i64) } else { tr!("editor-db-ui-properties").into() }, hidden > 0, Pop::Visible))
@@ -693,7 +695,7 @@ impl DatabaseView {
             .child(div().flex_1())
             .child(div().text_size(t.text_xs).text_color(t.text_faint).pr(t.space_1).child(SharedString::from(count)))
             .child(
-                ui::tool(t, "db-lock", if locked { IconName::Lock } else { IconName::Pencil }, Some(if locked { tr!("editor-db-ui-locked") } else { tr!("editor-db-ui-editable") }.into()), locked).on_click(cx.listener(|this, _, _, cx| {
+                ui::tool(t, "db-lock", if locked { IconName::Lock } else { IconName::Pencil }, (!phone).then(|| if locked { tr!("editor-db-ui-locked") } else { tr!("editor-db-ui-editable") }.into()), locked).on_click(cx.listener(|this, _, _, cx| {
                     this.commit_edit(cx);
                     this.close_pop(cx);
                     this.change(cx, |db| {

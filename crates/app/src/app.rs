@@ -1528,7 +1528,7 @@ impl FolioApp {
 
 impl FolioApp {
     /// Where back and forward would come back to now (a version preview or a meeting are not places).
-    fn nav_here(&self) -> Option<crate::nav_history::Place> {
+    pub(crate) fn nav_here(&self) -> Option<crate::nav_history::Place> {
         use crate::nav_history::Place;
         use crate::screens::MainView;
         match self.screens.main {
@@ -1571,7 +1571,10 @@ impl FolioApp {
         if self.menu.is_open() || self.search.is_some() || self.trash_target.is_some() || folio_ui::overlays::modal_shown(window, cx) {
             return;
         }
-        let Some(place) = self.nav.step(delta).cloned() else { return };
+        // From a meeting or a preview, which are not places, back is where it was opened from.
+        let over = delta < 0 && self.nav_here().is_none();
+        let place = if over { self.nav.current() } else { self.nav.step(delta) };
+        let Some(place) = place.cloned() else { return };
         crate::diag::debug("nav: step", &[("delta", (delta as i64).into())]);
         match place {
             // (its tab, if it has one, remembers its scroll)

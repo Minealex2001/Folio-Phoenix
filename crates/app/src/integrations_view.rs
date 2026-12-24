@@ -852,8 +852,11 @@ impl Render for IntegrationsView {
             // The two read-only kinds share the last row.
             let pairs: [(&'static str, Option<&'static str>); 3] = [("icloud", Some("caldav")), ("microsoft", Some("google")), (crate::syscal::PROVIDER, Some("ics"))];
             for (i, (a, b)) in pairs.into_iter().enumerate() {
-                let mut row = div().flex().items_stretch().gap(t.space_3).child(self.card(&t, a, i * 2, cx));
+                // (a phone has no room for two)
+                let one = t.phone.is_some();
+                let mut row = div().flex().when(one, |d| d.flex_col()).items_stretch().gap(t.space_3).child(self.card(&t, a, i * 2, cx));
                 row = match b {
+                    None if one => row,
                     Some(b) => row.child(self.card(&t, b, i * 2 + 1, cx)),
                     None => row.child(div().flex_1()),
                 };

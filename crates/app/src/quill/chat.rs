@@ -45,7 +45,7 @@ impl QuillHub {
                 .child(tr!("quillui-chat-temp-banner"));
             content = content.child(fade_in(line, replay_id("quill-temp-banner", self.chat.epoch), &t));
         }
-        if full && self.chat.from_panel && !self.chat.page_off {
+        if full && t.phone.is_none() && self.chat.from_panel && !self.chat.page_off {
             if let Some(p) = &self.chat.pinned_page {
                 let row = div()
                     .flex()

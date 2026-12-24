@@ -144,7 +144,9 @@ impl FolioApp {
             }
         } else if self.phone.tree.is_open() || self.phone.tabs.is_open() || self.phone.plus.is_open() || self.panel.is_open() {
             self.phone_put_away(cx);
-        } else if self.nav.can_back() {
+        } else if self.screens.main == MainView::Quill && self.quill.hub.read(cx).memory_shown() {
+            self.quill.hub.update(cx, |h, cx| h.memory_close(cx));
+        } else if self.nav.can_back() || (self.nav_here().is_none() && self.nav.current().is_some()) {
             self.nav_step(-1, window, cx);
         } else if self.screens.main != MainView::Home {
             self.show_main(MainView::Home, cx);
@@ -404,11 +406,7 @@ impl FolioApp {
         };
         let page = self.page_chrome();
         bar.child(tool("phone-back", IconName::ArrowLeft, folio_i18n::tr_static!("shell-phone-back"), false, t).w(px(44.)).on_click(cx.listener(|this, _, window, cx| {
-            if this.screens.main == MainView::Quill {
-                this.quill_toggle(cx);
-            } else {
-                this.phone_back(window, cx);
-            }
+            this.phone_back(window, cx);
         })))
         .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).font_weight(FontWeight::MEDIUM).child(title))
         .when(page, |d| {
@@ -509,7 +507,7 @@ impl FolioApp {
     /// While whole blocks are selected: what can be done with them.
     fn render_phone_selection(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let page = self.page.clone();
-        let mut row = div().id("phone-selection-row").flex_1().min_w_0().h_full().flex().items_center().overflow_x_scroll();
+        let mut row = div().id("phone-selection-row").flex_1().min_w_0().h_full().flex().items_center().map(folio_ui::touch::sideways);
         for (id, icon, tip, run) in crate::page_float::BLOCK_TOOLS {
             let page = page.clone();
             row = row.child(tool(id, icon, tip(), false, t).flex_none().w(px(44.)).on_click(move |ev, window, cx| page.update(cx, |p, cx| run(p, ev, window, cx))));
@@ -557,7 +555,7 @@ impl FolioApp {
             .h_full()
             .flex()
             .items_center()
-            .overflow_x_scroll()
+            .map(folio_ui::touch::sideways)
             .child(button("pe-undo", IconName::Undo2, folio_i18n::tr_static!("common-undo"), false, undo).on_click(cx.listener(|this, _, window, cx| this.page.update(cx, |p, cx| p.run_undo(window, cx)))))
             .child(button("pe-redo", IconName::Redo2, folio_i18n::tr_static!("common-redo"), false, redo).on_click(cx.listener(|this, _, window, cx| this.page.update(cx, |p, cx| p.run_redo(window, cx)))));
         if text {

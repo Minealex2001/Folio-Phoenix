@@ -1465,7 +1465,15 @@ impl RenderOnce for Dialog {
             let card = pop_in(card, replay_id("dialog-card-in", self.epoch), &t);
             fade_in(backdrop.child(card), replay_id("dialog-in", self.epoch), &t).into_any_element()
         };
-        if self.layer { deferred(el).with_priority(2).into_any_element() } else { el }
+        match (self.layer, t.phone) {
+            // A phone's sheet goes over the whole screen, also when a part of it shows it (the bars stay under).
+            (true, Some(_)) => {
+                let all = div().relative().w(window.viewport_size().width).h(window.viewport_size().height).child(el);
+                deferred(gpui::anchored().position(gpui::point(px(0.), px(0.))).child(all)).with_priority(2).into_any_element()
+            }
+            (true, None) => deferred(el).with_priority(2).into_any_element(),
+            _ => el,
+        }
     }
 }
 

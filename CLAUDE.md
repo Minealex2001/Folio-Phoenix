@@ -201,7 +201,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Teléfono (2026-12-24, `phone.rs`): menos de 600 px, el marco de la maqueta móvil elegida; se pregunta con `tokens(cx).phone` y se ve en escritorio con
   `FOLIO_TEST_WINDOW=390x760` (debug). Todo ancho fijo de más de 340 px necesita ahí su límite. Emulado en Chromium; sin un teléfono de verdad.
   En el teléfono el primer uso y los `Dialog` son hojas pegadas abajo (`onb_scene.rs`, `overlays.rs`) y el teclado se mide con `touch::keyboard_height`, nunca
-  con `insets().ime`. Dos columnas en una pantalla nueva: una en el teléfono (la memoria de Quill usa dos pestañas).
+  con `insets().ime`. Dos columnas en una pantalla nueva: una en el teléfono (en la memoria de Quill, las opciones van en una hoja).
+  Repaso de todas las pantallas a 412 px (2026-12-24): botones de una cabecera, sin palabras si no caben (`theme.phone` en los bloques); filas de una lista,
+  dos líneas en vez de columnas; `SettingsRow`, `Segmented` y `Dialog` ya se adaptan solos. Lo que se desliza de lado, `touch::sideways`, nunca
+  `overflow_x_scroll` a secas: con el dedo se movía también al bajar. En `.ftl`, un espacio inicial se escribe `{ " " }` (Fluent lo quita).
   Al abrir o cambiar de libreta se ve siempre Inicio (dueño, 2026-12-24).
   Dedo y lápiz (dueño, 2026-12-24: también en portátiles táctiles): capa común en `crates/ui/src/touch.rs`; lo que solo sale al pasar el ratón,
   `touch::hidden` / `touch::faint`; lo que sigue al dedo sin esperar, `touch::direct()`. GPUI no lee los dedos en Windows ni en Linux: los lee

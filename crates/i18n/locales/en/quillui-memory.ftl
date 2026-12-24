@@ -104,5 +104,4 @@ quillui-memory-src-off-cloud = off: it would go to { $provider }
 quillui-memory-warn = To learn from { $what }, Quill will send its text to { $provider }. It leaves your computer and is handled by that provider. With a model on this computer, nothing leaves.
 quillui-memory-warn-send = Send to { $provider }
 quillui-memory-deleted = Memory deleted. Quill no longer uses it.
-quillui-memory-tab-list = Memories
-quillui-memory-tab-options = Options
+quillui-memory-options = Memory options

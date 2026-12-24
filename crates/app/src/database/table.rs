@@ -264,6 +264,6 @@ impl DatabaseView {
 
         let inner = div().flex_none().w(px(total)).min_w_full().h_full().flex().flex_col().child(head).child(body);
         let _ = Icon::new(IconName::Plus);
-        div().id("db-table-x").size_full().flex().flex_col().overflow_x_scroll().track_scroll(&self.scroll_x).child(inner).into_any_element()
+        div().id("db-table-x").size_full().flex().flex_col().map(folio_ui::touch::sideways).track_scroll(&self.scroll_x).child(inner).into_any_element()
     }
 }

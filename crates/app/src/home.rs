@@ -526,6 +526,7 @@ impl HomeView {
                 view.update(cx, |v, cx| v.toggle_task(item.clone(), cx));
             }
         });
+        let phone = t.phone.is_some();
         let (source, plain, faint) = (item.text.clone(), t.text, t.text_faint);
         let text = tween_bool(
             div().relative().min_w_0().max_w_full().overflow_hidden(),
@@ -536,7 +537,9 @@ impl HomeView {
             0.,
             move |d, v| {
                 let v = v.clamp(0., 1.);
-                d.child(rich(&source).color(blend(plain, faint, v)).truncate())
+                // (a phone gives it a second line; one line again for the stroke of a finished task)
+                let one = !phone || v > 0.01;
+                d.child(rich(&source).color(blend(plain, faint, v)).map(|r| if one { r.truncate() } else { r }))
                     .when(v > 0.01, |d| d.child(div().absolute().left_0().top(relative(0.54)).h_px().w(relative(v)).bg(faint)))
             },
         );

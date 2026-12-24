@@ -30,6 +30,8 @@ pub fn window_title() -> &'static str {
 
 #[derive(Clone)]
 pub struct Theme {
+    /// The window is a phone: buttons over a block are icons, without their words.
+    pub phone: bool,
     // Surfaces
     pub bg: Hsla,
     pub surface: Hsla,
@@ -167,6 +169,7 @@ impl Theme {
             mono: t.mono.clone(),
 
             content_max_width: t.content_max_width,
+            phone: t.phone.is_some(),
             content_pad_x: if t.phone.is_some() { t.space_5 } else { t.space_10 },
             indent_per_depth: t.space_6,
             radius: t.radius_lg,

@@ -684,6 +684,22 @@ impl Segmented {
     }
 }
 
+/// Where the options go when they do not fit in `room` at their usual width: the same air around every one,
+/// and whether the words have to be smaller (`smaller` times as wide). `None` when they fit.
+fn squeezed(contents: &[f32], usual: f32, room: f32, smaller: f32) -> Option<(Vec<(f32, f32)>, bool)> {
+    let n = contents.len() as f32;
+    if usual <= room || contents.is_empty() {
+        return None;
+    }
+    let words: f32 = contents.iter().sum();
+    let small = (room - words) / n < 10.;
+    let k = if small { smaller } else { 1. };
+    let air = ((room - words * k) / n).max(0.);
+    let mut x = 0.;
+    let places = contents.iter().map(|c| { let w = c * k + air; let p = (x, w); x += w; p }).collect();
+    Some((places, small))
+}
+
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
@@ -694,13 +710,18 @@ impl RenderOnce for Segmented {
             .iter()
             .map(|(label, icon)| text_width(label, t.text_sm, FontWeight::MEDIUM, &t, window) + icon.map_or(0., |_| f32::from(t.icon_sm + t.space_1_5)))
             .collect();
+        // On a phone a row with more words than room shares what is left, instead of cutting every option by the same.
+        let usual = segments(&contents, f32::from(t.space_3), f32::from(t.control_lg + t.space_5));
+        let tight = t.phone.filter(|_| self.width.is_none()).and_then(|w| squeezed(&contents, usual.iter().map(|p| p.1).sum(), f32::from(w) - 72., f32::from(t.text_xs) / f32::from(t.text_sm)));
+        let size = if tight.as_ref().is_some_and(|x| x.1) { t.text_xs } else { t.text_sm };
         let mut places: Vec<(f32, f32)> = match self.width {
+            _ if tight.is_some() => tight.map(|x| x.0).unwrap_or_default(),
             Some(w) => {
                 // (its own border and padding are outside)
                 let each = (f32::from(w - t.space_0_5 * 2.) - 2.) / n as f32;
                 (0..n).map(|i| (i as f32 * each, each)).collect()
             }
-            None => segments(&contents, f32::from(t.space_3), f32::from(t.control_lg + t.space_5)),
+            None => usual,
         };
         let total: f32 = places.iter().map(|p| p.1).sum();
         // On a phone it gives up room around its words before it goes out of the screen.
@@ -732,7 +753,7 @@ impl RenderOnce for Segmented {
                 .gap(t.space_1_5)
                 .h_full()
                 .rounded(t.radius_sm)
-                .text_size(t.text_sm)
+                .text_size(size)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if on { t.text_strong } else { t.text_muted });
             let click = self.on_select.clone().map(|f| handler(move |_, w, cx| f(i, w, cx)));
@@ -858,8 +879,9 @@ impl RenderOnce for SettingsRow {
         let t = tokens(cx).clone();
         let title = div()
             .flex()
+            .when(t.phone.is_some(), |d| d.flex_wrap().gap_y(t.space_1))
             .items_center()
-            .gap(t.space_2)
+            .gap_x(t.space_2)
             .text_size(t.text_md)
             .font_weight(FontWeight::MEDIUM)
             .text_color(if self.danger { t.danger_text } else { t.text_strong })
@@ -881,7 +903,7 @@ impl RenderOnce for SettingsRow {
             .gap(t.space_5)
             // On a phone what does not fit beside the text goes under it.
             .when(t.phone.is_some(), |d| d.flex_wrap().gap_x(t.space_3).gap_y(t.space_2))
-            .child(texts.when(t.phone.is_some(), |d| d.min_w(px(150.))))
+            .child(texts.when(t.phone.is_some(), |d| d.min_w(px(200.))))
             .children(self.control.map(|c| div().flex().flex_none().items_center().gap(t.space_2).child(c)));
         div()
             .flex()

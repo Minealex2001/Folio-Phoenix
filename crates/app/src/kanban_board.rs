@@ -824,7 +824,8 @@ impl BoardView {
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.9))
                     .child(Icon::new(IconName::Plus).size(t.icon_sm).color(t.on_accent))
-                    .child(folio_i18n::tr_static!("views-kanban-add-task"))
+                    // (on a phone the word would send it to a line of its own)
+                    .children(t.phone.is_none().then(|| folio_i18n::tr_static!("views-kanban-add-task")))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(BoardEvent::AddTask))),
             ));
         bar.into_any_element()
@@ -884,7 +885,7 @@ impl BoardView {
                     .cursor_pointer()
                     .hover(|s| s.bg(t.surface_hover).text_color(t.text_strong))
                     .child(Icon::new(icon).size(t.icon_sm).color(t.text_faint))
-                    .child(label)
+                    .children(t.phone.is_none().then_some(label))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(BoardEvent::Fullscreen(!full)))),
             );
         }
@@ -1434,13 +1435,18 @@ impl BoardView {
         let rec = key.clone();
         let scroller = div()
             .id(SharedString::from(format!("kb-body-{key}")))
-            .size_full()
+            // (not `size_full`: in a lane as high as it can be, the cards then went on under «Añadir tarjeta»)
+            .w_full()
+            .flex_initial()
+            .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&handle)
             .child(body);
         el = el.child(
             div()
                 .relative()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h(px(56.))
                 .child(
@@ -1549,7 +1555,7 @@ impl Render for BoardView {
             .gap(t.space_3)
             .h(px(max_h + 12.))
             .pb(t.space_3)
-            .overflow_x_scroll()
+            .map(folio_ui::touch::sideways)
             .track_scroll(&self.scroll);
         for (i, l) in self.lanes.iter().enumerate() {
             lanes = lanes.child(self.render_lane(&t, theme, i, l, narrow, root_w - 40., max_h, view_cx));

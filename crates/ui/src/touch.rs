@@ -99,6 +99,13 @@ pub fn hidden<E: Styled>(e: E) -> E {
     if active() { e } else { e.invisible() }
 }
 
+/// Something wider than its place, that slides sideways. GPUI also slides it when what moves is up or down; under a
+/// finger that is the page going down, and the two moved at once.
+pub fn sideways<E: gpui::StatefulInteractiveElement>(e: E) -> E {
+    let e = e.overflow_x_scroll();
+    if active() { e.restrict_scroll_to_axis() } else { e }
+}
+
 /// The same for what is transparent until then.
 pub fn faint() -> f32 {
     if active() { 1. } else { 0. }

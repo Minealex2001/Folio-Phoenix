@@ -1602,7 +1602,8 @@ impl EventSheet {
             .gap(t.space_2)
             .children(delete)
             .child(div().flex_1())
-            .child(
+            // (no keyboard on a phone, and no room)
+            .children(t.phone.is_none().then(|| {
                 div()
                     .flex()
                     .items_center()
@@ -1611,8 +1612,8 @@ impl EventSheet {
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
                     .child(Kbd::new(crate::wording::shortcut("Mod+Intro")))
-                    .child(tr!("cal-sheet-saves-hint")),
-            )
+                    .child(tr!("cal-sheet-saves-hint"))
+            }))
             .child(Button::new("fs-cancel", tr!("common-cancel")).outline().on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.try_close(cx))))
             .child(Button::new("fs-save", tr!("common-save")).primary().on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.save(window, cx))))
             .into_any_element()

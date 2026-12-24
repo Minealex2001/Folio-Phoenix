@@ -276,7 +276,7 @@ impl DatabaseView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(div().flex_none().flex().child(names).child(div().id("db-tl-x").flex_1().min_w_0().overflow_x_scroll().child(track))),
+                .child(div().flex_none().flex().child(names).child(div().id("db-tl-x").flex_1().min_w_0().map(folio_ui::touch::sideways).child(track))),
         )
         .into_any_element()
     }

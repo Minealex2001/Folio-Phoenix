@@ -1238,7 +1238,7 @@ impl DriveView {
             .when(primary, |d| d.bg(t.accent).text_color(t.on_accent).font_weight(FontWeight::MEDIUM).hover(|s| s.opacity(0.9)))
             .when(!primary, move |d| d.border_1().border_color(t.border).text_color(t.text_secondary).hover(move |s| s.bg(hover).text_color(t.text_strong)))
             .child(Icon::new(icon).size(t.icon_sm).color(if primary { t.on_accent } else { t.text_faint }))
-            .child(SharedString::from(label.to_string()))
+            .when(!label.is_empty(), |d| d.child(SharedString::from(label.to_string())))
     }
 
     fn render_header(&self, t: &Tokens, files: usize, folders: usize, cx: &Context<Self>) -> AnyElement {
@@ -1301,7 +1301,7 @@ impl DriveView {
             .child(self.pill(t, "dv-import", IconName::Link, folio_i18n::tr_static!("views-drive-from-notebook"), false).on_click(cx.listener(|this, _, window, cx| this.open_import(window, cx))))
             .child(self.pill(t, "dv-add", IconName::Plus, &folio_i18n::tr!("views-drive-add-files"), true).on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx))));
         let (label, icon) = if full { (folio_i18n::tr_static!("views-canvas-back-to-page"), IconName::ArrowLeft) } else { (folio_i18n::tr_static!("views-canvas-fullscreen"), IconName::Maximize2) };
-        head = head.child(self.pill(t, "dv-full", icon, label, false).on_click(cx.listener(move |_, _, _, cx| cx.emit(DriveEvent::Fullscreen(!full)))));
+        head = head.child(self.pill(t, "dv-full", icon, if t.phone.is_some() { "" } else { label }, false).on_click(cx.listener(move |_, _, _, cx| cx.emit(DriveEvent::Fullscreen(!full)))));
         head.into_any_element()
     }
 

@@ -1017,7 +1017,7 @@ impl BoardView {
         // Repetición: the four presets and the custom rule.
         let mut rep = div().flex().flex_wrap().gap(t.space_1);
         let cur_rep = d.recurrence.as_deref();
-        for (i, (stored, text)) in [("", "views-kanban-rec-none"), ("daily", "views-tasks-rec-daily"), ("weekly", "views-tasks-rec-weekly"), ("monthly", "views-tasks-rec-monthly"), ("yearly", "views-tasks-rec-yearly")].into_iter().enumerate() {
+        for (i, (stored, text)) in [("", "views-kanban-rec-none"), ("daily", "views-tasks-rec-daily"), ("weekly", "views-tasks-rec-weekly"), ("monthly", "views-tasks-rec-monthly"), ("yearly", "views-tasks-rec-yearly")].map(|(k, l)| (k, folio_i18n::tr_static(l))).into_iter().enumerate() {
             let on = if stored.is_empty() { cur_rep.is_none() } else { cur_rep == Some(stored) };
             let v: Option<&'static str> = match stored {
                 "daily" => Some("daily"),

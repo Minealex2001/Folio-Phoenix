@@ -2506,7 +2506,7 @@ impl MeetingPage {
             .size_full()
             .flex()
             .flex_col()
-            .child(div().flex_none().w_full().flex().justify_center().px(t.space_4).pt(t.space_3).child(div().w_full().max_w(px(360.)).child(switch)))
+            .child(div().flex_none().w_full().flex().justify_center().px(t.space_4).pt(t.space_3).child(div().w_full().max_w(px(360.)).flex().justify_center().child(switch)))
             .child(div().flex_1().min_h_0().w_full().flex().child(shown))
             .into_any_element()
     }
@@ -2597,9 +2597,9 @@ impl MeetingPage {
             .flex_none()
             .flex()
             .items_center()
-            .gap(t.space_4)
-            .pl(t.space_6)
-            .pr(t.space_6.max(px(if quill > 0. { quill + 14. } else { 0. })))
+            .gap(if t.phone.is_some() { t.space_1_5 } else { t.space_4 })
+            .pl(if t.phone.is_some() { t.space_3 } else { t.space_6 })
+            .pr(if t.phone.is_some() { t.space_3 } else { t.space_6 }.max(px(if quill > 0. { quill + 14. } else { 0. })))
             .py(t.space_2_5)
             .border_t_1()
             .border_color(t.border_subtle)
@@ -2646,7 +2646,8 @@ impl MeetingPage {
                         .with_animation("skip-note", gpui::Animation::new(t.motion_base).with_easing(gpui::ease_out_quint()), move |d, v| if still { d } else { d.opacity(v) })
                 }))
             })
-            .child(volume);
+            // (a phone has its own keys for it)
+            .children(t.phone.is_none().then_some(volume));
         let Some((a, b)) = self.trim.filter(|_| ready) else { return bar.into_any_element() };
         let keep = b - a;
         let whole = a <= 0 && b >= dur;
