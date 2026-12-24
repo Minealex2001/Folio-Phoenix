@@ -50,6 +50,11 @@ impl AccountKey {
         crypto::hkdf32(&self.0[..], AK_SALT, &[b"notebook-names", account.as_bytes()])
     }
 
+    /// Seals the secrets of the invitations the account has made (`invite.rs`).
+    pub(crate) fn invites_key(&self) -> Zeroizing<[u8; 32]> {
+        crypto::hkdf32(&self.0[..], AK_SALT, &[b"invites"])
+    }
+
     /// Seals what a notebook keeps of this person only, Quill's conversations and memory (`folio-store`'s `crdt/own.rs`).
     pub fn own_key(&self, account: Uuid, notebook: Uuid) -> Zeroizing<[u8; 32]> {
         crypto::hkdf32(&self.0[..], AK_SALT, &[b"notebook-own", account.as_bytes(), notebook.as_bytes()])

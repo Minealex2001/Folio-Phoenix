@@ -152,6 +152,9 @@ pub struct RosterMember {
     pub member_key: Option<[u8; 32]>,
     /// Ordered by `from_epoch`.
     pub roles: Vec<RoleSpan>,
+    /// The invitations it came in with (`invite.rs`): each one works once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invites: Vec<Uuid>,
 }
 
 impl RosterMember {
@@ -235,7 +238,7 @@ impl Roster {
             owner,
             own_password: member_key.is_some(),
             epochs: vec![EpochInfo { epoch: 1, from_seq: 0, key_check: nk.check(notebook, 1) }],
-            members: vec![RosterMember { account: owner, identity, member_key, roles: vec![RoleSpan { from_epoch: 1, role: Some(Role::Owner) }] }],
+            members: vec![RosterMember { account: owner, identity, member_key, roles: vec![RoleSpan { from_epoch: 1, role: Some(Role::Owner) }], invites: Vec::new() }],
         }
     }
 
@@ -291,7 +294,15 @@ impl Roster {
                     m.member_key = member_key;
                 }
             }
-            None => self.members.push(RosterMember { account, identity, member_key, roles: vec![RoleSpan { from_epoch: e, role }] }),
+            None => self.members.push(RosterMember { account, identity, member_key, roles: vec![RoleSpan { from_epoch: e, role }], invites: Vec::new() }),
+        }
+    }
+
+    /// Bring in who accepted an invitation ([`crate::invite::Acceptance::verify`]), from the current epoch on.
+    pub fn admit(&mut self, a: &crate::invite::Acceptance, role: Role) {
+        self.set_role(a.account, a.identity, a.member_key, Some(role));
+        if let Some(m) = self.members.iter_mut().find(|m| m.account == a.account) {
+            m.invites.push(a.invite);
         }
     }
 
@@ -559,7 +570,7 @@ mod tests {
         // The same version by anyone else, or one the old owner signs later: refused.
         let ix = Identity::generate();
         let mut forged = r3.clone();
-        forged.members.push(RosterMember { account: Uuid::from_bytes([9; 16]), identity: ix.public(), member_key: None, roles: vec![RoleSpan { from_epoch: 1, role: Some(Role::Editor) }] });
+        forged.members.push(RosterMember { account: Uuid::from_bytes([9; 16]), identity: ix.public(), member_key: None, roles: vec![RoleSpan { from_epoch: 1, role: Some(Role::Editor) }], invites: Vec::new() });
         assert_eq!(Roster::verify(&forged.sign(Uuid::from_bytes([9; 16]), &ix.ed25519), nb(), Some(&pin3), &[]).unwrap_err(), RosterError::BadSigner);
         assert_eq!(Roster::verify(&r3.next().sign(a, &ia.ed25519), nb(), Some(&pin3), &[]).unwrap_err(), RosterError::BadSigner);
         // And back to a, signed by b.

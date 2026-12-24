@@ -19,6 +19,7 @@
 //! - [`prf`]: the account-key slot a passkey opens (WebAuthn PRF), and the PRF output sealed by the
 //!   server's page for the app.
 //! - [`link`]: the account key from a signed-in device to a new one with a short code (SPAKE2).
+//! - [`invite`]: inviting someone to a notebook, and accepting.
 //! - [`roster`]: notebook keys per epoch, envelopes, member keys, signed roster.
 //! - [`backup`]: a notebook's backup, sealed in pieces with the account key.
 //! - [`versions`]: a page's versions (its history), sealed with the notebook keys.
@@ -34,6 +35,7 @@ pub mod account;
 pub mod api;
 pub mod backup;
 pub mod crypto;
+pub mod invite;
 pub mod keys;
 pub mod link;
 pub mod names;
