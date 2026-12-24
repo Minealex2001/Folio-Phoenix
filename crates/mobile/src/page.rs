@@ -32,7 +32,45 @@ pub struct BlockRow {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct TaskLook {
     pub due: Option<String>,
+    /// Minutes since midnight, if it is due at a time.
+    pub minute: Option<u32>,
     pub priority: Option<String>,
+}
+
+/// When to tell the person about a task.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Reminder {
+    pub page: String,
+    pub block: String,
+    /// Empty in a notebook with a password: the phone shows it to whoever has it in their hand.
+    pub text: String,
+    /// `YYYY-MM-DD` and minutes since midnight, wherever the phone is.
+    pub day: String,
+    pub minute: u32,
+}
+
+/// A task due on a day, with «Recordarme», is told at nine, as on the desktop.
+const ALL_DAY_AT: u32 = 9 * 60;
+
+fn raw(t: &folio_store::queries::TaskItem) -> Option<Value> {
+    serde_json::from_str(t.raw.as_deref()?).ok()
+}
+
+/// The time in a stored `dueDate` (`2026-12-10T09:30`), as minutes.
+fn minute(raw: Option<&Value>) -> Option<u32> {
+    let t = raw?.get("dueDate")?.as_str()?.trim().get(10..)?.strip_prefix('T')?;
+    let (h, m) = (t.get(0..2)?.parse::<u32>().ok()?, t.get(3..5)?.parse::<u32>().ok()?);
+    (t.as_bytes()[2] == b':' && h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+impl Reminder {
+    pub fn of(t: &folio_store::queries::TaskItem, secret: bool) -> Option<Reminder> {
+        let day = t.due.clone()?;
+        let raw = raw(t);
+        let asked = raw.as_ref().and_then(|v| v.get("reminderEnabled")).and_then(Value::as_bool) == Some(true);
+        let minute = minute(raw.as_ref()).or(asked.then_some(ALL_DAY_AT))?;
+        Some(Reminder { page: t.page_id.clone(), block: t.block_id.clone(), text: if secret { String::new() } else { plain(&t.text) }, day: day.get(..10)?.into(), minute })
+    }
 }
 
 /// A run of text with one look.
@@ -310,6 +348,7 @@ pub struct Task {
 impl Task {
     pub fn of(t: folio_store::queries::TaskItem) -> Task {
         Task {
+            minute: minute(raw(&t).as_ref()),
             page: t.page_id,
             page_title: t.page_title,
             block: t.block_id,

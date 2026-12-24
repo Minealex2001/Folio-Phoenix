@@ -23,10 +23,19 @@ Android primero (C6 de `PLAN_FOLIO_CLOUD.md`); iOS después, con el mismo núcle
 
 Entrar o crear la cuenta (con clave de recuperación y servidor propio), usarla sin cuenta, traer y abrir libretas (también con contraseña),
 Inicio, Tareas, árbol, búsqueda, y leer y escribir páginas: texto, títulos, listas, casillas, tareas, citas, avisos, desplegables y código.
-Las imágenes se ven. Lo demás (tablas, bases de datos, tableros, lienzos…) se enseña con su nombre y no se puede cambiar.
+Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Las imágenes se ven. Lo demás (tablas, bases de datos, tableros, lienzos…) se enseña con su nombre y no se puede cambiar.
 
-**Sin hacer:** Calendario, Reuniones, Quill, adjuntar y hacer fotos, sincronizar con la app cerrada y avisos, passkeys, desbloqueo con huella,
+**Sin hacer:** Calendario, Reuniones, Quill, adjuntar y hacer fotos, avisos de eventos, passkeys, desbloqueo con huella,
 compartir hacia Folio, pestañas, elegir la barra de abajo, historial, borrar la cuenta. iOS entero.
+
+## Avisos y segundo plano
+
+- **Avisos** (`Reminders.kt`): los pone el teléfono, sin servidor. Cada vez que se leen las tareas se apunta qué hay que avisar
+  (`Notebook::reminders`, con la misma regla que el escritorio) y Android despierta la app para el siguiente. Reiniciar, cambiar de
+  hora o de país y actualizar la app los vuelven a poner. El permiso se pide la primera vez que hay algo que avisar.
+- De una libreta con contraseña, el aviso solo dice «Tienes una tarea»: fuera de la libreta cifrada no se escribe nada de ella.
+- **Con la app cerrada** (`Meanwhile.kt`): cada 30 minutos más o menos, con conexión y batería, trae la última libreta abierta. Cuándo
+  exactamente lo decide Android. Una con contraseña se queda cerrada.
 
 ## Compilar
 

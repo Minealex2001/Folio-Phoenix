@@ -135,6 +135,7 @@ dependencies {
     implementation(libs.activity)
     implementation(libs.lifecycle)
     implementation(libs.coroutines)
+    implementation(libs.work)
     // How UniFFI calls the core.
     implementation(variantOf(libs.jna) { artifactType("aar") })
     androidTestImplementation(libs.test.runner)

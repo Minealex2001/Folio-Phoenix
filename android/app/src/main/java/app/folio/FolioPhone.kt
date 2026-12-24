@@ -13,6 +13,7 @@ import app.folio.core.Folio
 import app.folio.core.Listener
 import app.folio.core.SyncNow
 import app.folio.core.Vault
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -38,6 +39,17 @@ sealed interface Said {
 
 class FolioPhone : Application() {
     val said = MutableSharedFlow<Said>(extraBufferCapacity = 256)
+    /** Every call to the core, one after another and away from the interface. */
+    val calls = Dispatchers.IO.limitedParallelism(1)
+    /** The screens are there: the notebook that is open is theirs. */
+    @Volatile var watched = false
+    val reminders by lazy { Reminders(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        Meanwhile.often(this)
+    }
+
     /** Opened by whoever asks first, away from the interface's thread. */
     val folio: Folio by lazy {
         Folio(filesDir.path, Locale.getDefault().toLanguageTag(), deviceName(), Keystore(File(noBackupFilesDir, "vault")), Trust(), Ears(said)).also(::watchNetwork)

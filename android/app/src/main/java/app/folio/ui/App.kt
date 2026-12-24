@@ -1,7 +1,11 @@
 package app.folio.ui
 
+import android.Manifest
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
@@ -76,8 +80,16 @@ fun App(phone: Phone) {
                 Place.Settings -> SettingsScreen(phone)
             }
         }
+        AskNotices(phone)
         Notice(phone, Modifier.align(Alignment.BottomCenter))
     }
+}
+
+/** Android's own question, the first time there is a task to tell of. */
+@Composable
+private fun AskNotices(phone: Phone) {
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { phone.noticesAsked() }
+    LaunchedEffect(phone.askNotices) { if (phone.askNotices && Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
 }
 
 @Composable

@@ -39,11 +39,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
+import androidx.compose.material3.TimeInput
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,14 +75,14 @@ import app.folio.core.PageRow
 import app.folio.core.SyncLook
 import app.folio.core.Task
 import app.folio.core.tr
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(phone: Phone) {
@@ -248,7 +251,7 @@ private fun TaskItem(phone: Phone, t: Task) {
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
             Text(rich(t.text), color = fade, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(textDecoration = if (t.done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null))
             Row {
-                t.due?.let { Text(dayText(it) + "  ·  ", color = if (!t.done && it.take(10) < LocalDate.now().toString()) colors.danger else colors.faint, style = MaterialTheme.typography.bodySmall) }
+                t.due?.let { Text(dayText(it) + (t.minute?.toInt()?.let { m -> " %d:%02d".format(m / 60, m % 60) } ?: "") + "  ·  ", color = if (!t.done && it.take(10) < LocalDate.now().toString()) colors.danger else colors.faint, style = MaterialTheme.typography.bodySmall) }
                 Text(t.pageTitle.ifBlank { tr("mobile-untitled") }, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -280,19 +283,28 @@ private fun Tasks(phone: Phone) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NewTask(phone: Phone, onClose: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var day by remember { mutableStateOf(0) }
+    var timed by remember { mutableStateOf(false) }
+    val at = rememberTimePickerState(initialHour = (LocalTime.now().hour + 1) % 24, initialMinute = 0, is24Hour = true)
     fun add() {
         if (text.isBlank()) return
-        phone.newTask(text, when (day) { 0 -> LocalDate.now(); 1 -> LocalDate.now().plusDays(1); else -> null })
+        phone.newTask(text, when (day) { 0 -> LocalDate.now(); 1 -> LocalDate.now().plusDays(1); else -> null }, if (timed && day != 2) LocalTime.of(at.hour, at.minute) else null)
         onClose()
     }
     Sheet(onClose) {
         Field(text, tr("mobile-new-task"), hint = tr("mobile-task-hint"), focus = true, onDone = ::add) { text = it }
         Spacer(Modifier.height(14.dp))
         Choose(listOf(tr("mobile-task-today"), tr("mobile-task-tomorrow"), tr("mobile-task-no-date")), day) { day = it }
+        AnimatedVisibility(day != 2) {
+            Column {
+                Item(tr("mobile-task-at"), onClick = { timed = !timed }, lead = { Lead("bell") }) { Tick(timed, tr("mobile-task-time")) { timed = !timed } }
+                AnimatedVisibility(timed) { TimeInput(at, Modifier.fillMaxWidth().padding(top = 8.dp)) }
+            }
+        }
         Spacer(Modifier.height(18.dp))
         Btn(tr("mobile-add"), Modifier.fillMaxWidth(), enabled = text.isNotBlank()) { add() }
     }

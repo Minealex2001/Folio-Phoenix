@@ -11,6 +11,7 @@ compose-material3 = { module = "androidx.compose.material3:material3" }
 activity = { module = "androidx.activity:activity-compose", version = "1.13.1" }
 lifecycle = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version = "2.11.1" }
 coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version = "1.11.0" }
+work = { module = "androidx.work:work-runtime", version = "2.11.2" }
 jna = { module = "net.java.dev.jna:jna", version = "5.19.1" }
 test-runner = { module = "androidx.test:runner", version = "1.7.0" }
 test-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version = "2.4.1" }

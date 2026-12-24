@@ -2,6 +2,7 @@ package app.folio
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -10,12 +11,16 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import app.folio.core.tr
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.net.Socket
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.UUID
 
 /**
@@ -139,5 +144,32 @@ class WholeTest {
         tap("Compra")
         find(By.text("peras"))
         snap("9-again")
+    }
+
+    /** A task at a time, told by the phone with the app out of the way; touching it opens its page. */
+    @Test
+    fun a_task_is_told_at_its_time() {
+        if (Build.VERSION.SDK_INT >= 33) inst.uiAutomation.grantRuntimePermission(app.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        val folio = app.applicationContext as FolioPhone
+        open()
+        val text = "Regar ${UUID.randomUUID().toString().take(6)}"
+        val nb = runBlocking {
+            withContext(folio.calls) {
+                val n = folio.folio.openLast() ?: folio.folio.createNotebook("Avisos")
+                val at = LocalDateTime.now().plusMinutes(1).withSecond(0)
+                val page = n.createPage(null, "Plantas")
+                n.add(page, null, "task", text, "%sT%02d:%02d".format(at.toLocalDate(), at.hour, at.minute), UUID.randomUUID().toString())
+                folio.reminders.plan(n)
+                n
+            }
+        }
+        assertTrue(nb.reminders(LocalDate.now().toString()).any { it.text == text })
+        phone.pressHome()
+        phone.openNotification()
+        find(By.text(text), 90_000)
+        snap("10-notice")
+        tap(text)
+        find(By.text("Plantas"))
+        snap("11-from-notice")
     }
 }

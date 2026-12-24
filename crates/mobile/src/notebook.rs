@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
-use crate::page::{self, BlockRow, Spot, Task};
+use crate::page::{self, BlockRow, Reminder, Spot, Task};
 use crate::{Inner, Problem, Result, lock};
 
 pub(crate) fn opts(actor: &str) -> StoreOptions {
@@ -280,6 +280,12 @@ impl Notebook {
     pub fn tasks(&self, done: bool, today: String) -> Result<Vec<Task>> {
         use folio_store::queries::TaskFilter;
         self.read(|s| Ok(s.tasks(if done { TaskFilter::Done } else { TaskFilter::Open }, &today, Some(500))?.into_iter().map(Task::of).collect()))
+    }
+
+    /// The tasks still to do that are to be told, from `today` on.
+    pub fn reminders(&self, today: String) -> Result<Vec<Reminder>> {
+        use folio_store::queries::TaskFilter;
+        self.read(|s| Ok(s.tasks(TaskFilter::Open, &today, None)?.iter().filter_map(|t| Reminder::of(t, self.key.is_some())).filter(|r| r.day >= today).collect()))
     }
 
     pub fn search(&self, text: String) -> Result<Vec<Found>> {

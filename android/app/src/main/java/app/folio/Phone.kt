@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.LocalTime
 import java.util.UUID
 
 /** Where the person is. */
@@ -47,7 +48,7 @@ val Problem.said: String
 /** Everything the screens show. Calls to the core are made one after another in [calls], away from the interface. */
 class Phone(app: Application) : AndroidViewModel(app) {
     private val phone = app as FolioPhone
-    val calls = Dispatchers.IO.limitedParallelism(1)
+    val calls = phone.calls
 
     var place: Place by mutableStateOf(Place.Opening)
         private set
@@ -80,9 +81,19 @@ class Phone(app: Application) : AndroidViewModel(app) {
     var files by mutableIntStateOf(0)
         private set
 
+    /** Ask whether the person wants to be told of their tasks. */
+    var askNotices by mutableStateOf(false)
+        private set
+    /** Grows when they may have changed their mind in Android's settings. */
+    var noticesLooked by mutableIntStateOf(0)
+        private set
+    /** A page asked for from outside, and its notebook's id. */
+    private var wanted: Pair<String, String>? = null
+
     private var looking: Job? = null
 
     init {
+        phone.watched = true
         viewModelScope.launch {
             phone.said.collect {
                 when (it) {
@@ -112,6 +123,31 @@ class Phone(app: Application) : AndroidViewModel(app) {
                 show(if (notebooks.isEmpty() && email == null) Place.Welcome else Place.Notebooks)
             }
         }
+    }
+
+    override fun onCleared() {
+        phone.watched = false
+    }
+
+    val noticesAllowed get() = phone.reminders.allowed()
+
+    fun noticesAsked() {
+        askNotices = false
+        noticesLooked++
+        phone.reminders.asked()
+    }
+
+    /** From a notice: the page of its task. */
+    fun goTo(notebook: String, page: String) {
+        wanted = notebook to page
+        arrive()
+    }
+
+    private fun arrive() {
+        val (nb, page) = wanted ?: return
+        if (notebook?.id() != nb) return
+        wanted = null
+        go(Place.Page(page))
     }
 
     // -- moving about
@@ -154,6 +190,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     /** The app is in front again. */
     fun back() {
+        noticesLooked++
         if (notebook != null) {
             viewModelScope.launch(Dispatchers.IO) { phone.folio.online(true) }
             look()
@@ -189,6 +226,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         notebook = n
         tree = emptyList()
         show(Place.Home)
+        arrive()
         look()
     }
 
@@ -206,6 +244,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
                 done = it.done
                 sync = it.sync
             }
+            askNotices = withContext(calls) { runCatching { phone.reminders.plan(n) }; phone.reminders.unasked }
         }
     }
 
@@ -243,12 +282,12 @@ class Phone(app: Application) : AndroidViewModel(app) {
     }
 
     /** On the page called «Tareas» (made if there is none), at the end. */
-    fun newTask(text: String, due: LocalDate?) {
+    fun newTask(text: String, due: LocalDate?, at: LocalTime?) {
         val n = notebook ?: return
         val name = tr("mobile-tasks")
         call(f = {
             val page = n.tree().firstOrNull { it.title == name && !it.section }?.id ?: n.createPage(null, name)
-            n.add(page, null, "task", text.trim(), due?.toString(), UUID.randomUUID().toString())
+            n.add(page, null, "task", text.trim(), due?.let { d -> if (at == null) "$d" else "%sT%02d:%02d".format(d, at.hour, at.minute) }, UUID.randomUUID().toString())
         }, then = { look() })
     }
 }

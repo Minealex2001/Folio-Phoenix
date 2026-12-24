@@ -190,6 +190,19 @@ fn an_account_a_notebook_and_another_phone() {
     wait("together again", || texts(&there, &page) == ["2 leche entera", "Pan"]);
     assert_eq!(there.search("entera".into()).unwrap()[0].page, page);
 
+    // What the phone tells of: a task at a time, not one with only its day, nor one of yesterday.
+    for (text, due) in [("Regar", "2026-12-24T18:30"), ("Barrer", "2026-12-24"), ("Tarde", "2026-12-23T10:00")] {
+        nb.add(page.clone(), None, "task".into(), text.into(), Some(due.into()), id()).unwrap();
+    }
+    wait("the tasks come", || there.reminders("2026-12-24".into()).unwrap().len() == 1);
+    let told = there.reminders("2026-12-24".into()).unwrap().remove(0);
+    assert_eq!((told.text.as_str(), told.day.as_str(), told.minute), ("Regar", "2026-12-24", 18 * 60 + 30));
+    assert!(there.tasks(false, "2026-12-24".into()).unwrap().iter().any(|t| t.text == "Regar" && t.minute == Some(1110)));
+    for t in there.tasks(false, "2026-12-24".into()).unwrap() {
+        there.delete_block(page.clone(), t.block).unwrap();
+    }
+    wait("and go", || nb.reminders("2026-12-24".into()).unwrap().is_empty());
+
     // Closed and opened with no server: everything is there, and goes up when it is back.
     let at = base.strip_prefix("http://").unwrap().to_string();
     drop(srv);

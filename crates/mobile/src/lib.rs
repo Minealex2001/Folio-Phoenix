@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 
 pub use error::Problem;
 pub use notebook::Notebook;
-pub use page::{BlockRow, Merged, Piece, Spot, Task, TaskLook};
+pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};
 
 uniffi::setup_scaffolding!("folio");
 
@@ -211,6 +211,9 @@ impl Folio {
     /// The account of this phone, with no connection too. Its address, or `None`.
     pub fn resume(&self) -> Result<Option<String>> {
         let me = &self.0;
+        if let Some(e) = self.email() {
+            return Ok(Some(e));
+        }
         match me.rt.block_on(Account::resume_local(&me.place))? {
             Some(a) => Ok(Some(me.start(a))),
             None => Ok(None),

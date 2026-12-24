@@ -2,7 +2,9 @@ package app.folio.ui
 
 import android.content.ClipData
 import android.content.ClipDescription
+import android.content.Intent
 import android.os.PersistableBundle
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
@@ -40,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.folio.BuildConfig
 import app.folio.Phone
@@ -334,6 +337,14 @@ fun SettingsScreen(phone: Phone) {
         }
         Heading(tr("mobile-notebooks"))
         Card { Item(phone.notebook?.name() ?: tr("mobile-notebooks"), onClick = { phone.go(Place.Notebooks) }, lead = { Lead("book-open") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
+        Heading(tr("mobile-notices"))
+        Card {
+            val app = LocalContext.current
+            val on = remember(phone.noticesLooked) { phone.noticesAllowed }
+            Item(tr(if (on) "mobile-notices-on" else "mobile-notices-off"), onClick = {
+                app.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName))
+            }, lead = { Lead("bell") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
+        }
         Text(trWith("mobile-version", "version", BuildConfig.VERSION_NAME), Modifier.fillMaxWidth().padding(top = 26.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
     }
 }
