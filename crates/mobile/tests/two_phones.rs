@@ -233,3 +233,84 @@ fn a_server_that_is_not_there() {
         assert!(p.folio.find_server(a.into()).is_err(), "{a}");
     }
 }
+
+#[test]
+fn what_a_page_has_and_undoing() {
+    let one = Phone::new("Uno");
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Viaje".into()).unwrap();
+    let first = nb.page(page.clone()).unwrap().rows[0].id.clone();
+    let today = || "2026-12-24".to_string();
+
+    // Typed without stopping is one step.
+    nb.write_text(page.clone(), first.clone(), String::new(), "ho".into()).unwrap();
+    nb.write_text(page.clone(), first.clone(), "ho".into(), "hola".into()).unwrap();
+    nb.add(page.clone(), None, "h1".into(), "Día 1".into(), None, id()).unwrap();
+    let list = id();
+    nb.add(page.clone(), None, "bullet".into(), "tren".into(), None, list.clone()).unwrap();
+    assert_eq!(texts(&nb, &page), ["hola", "Día 1", "tren"]);
+    nb.place(page.clone(), list.clone(), None).unwrap();
+    assert_eq!(texts(&nb, &page), ["tren", "hola", "Día 1"]);
+    nb.duplicate(page.clone(), vec![first.clone()]).unwrap();
+    nb.delete_blocks(page.clone(), vec![list.clone(), first.clone()]).unwrap();
+    assert_eq!(texts(&nb, &page), ["hola", "Día 1"]);
+    for want in [vec!["tren", "hola", "hola", "Día 1"], vec!["tren", "hola", "Día 1"], vec!["hola", "Día 1", "tren"], vec!["hola", "Día 1"], vec!["hola"], vec![""]] {
+        assert!(nb.undo(page.clone()).unwrap());
+        assert_eq!(texts(&nb, &page), want);
+    }
+    assert!(!nb.undo(page.clone()).unwrap());
+    for _ in 0..6 {
+        assert!(nb.redo(page.clone()).unwrap());
+    }
+    assert_eq!(texts(&nb, &page), ["hola", "Día 1"]);
+
+    // Undone after somebody else wrote: theirs stays.
+    let b = nb.page(page.clone()).unwrap().rows[0].id.clone();
+    nb.write_text(page.clone(), b.clone(), "hola".into(), "hola Ana".into()).unwrap();
+    nb.set_kind(page.clone(), b.clone(), "h2".into()).unwrap();
+    assert!(nb.undo(page.clone()).unwrap());
+    let v = nb.page(page.clone()).unwrap();
+    assert_eq!((v.rows[0].kind.as_str(), v.rows[0].text.as_str()), ("paragraph", "hola Ana"));
+
+    nb.set_cover(page.clone(), Some("aurora".into())).unwrap();
+    nb.set_icon(page.clone(), Some("🧭".into())).unwrap();
+    nb.set_tags(page.clone(), vec!["Viajes".into()]).unwrap();
+    nb.set_favorite(page.clone(), true).unwrap();
+    let v = nb.page(page.clone()).unwrap();
+    assert_eq!((v.cover.unwrap().color.as_deref(), v.icon.as_deref(), v.tags, v.favorite), (Some("aurora"), Some("🧭"), vec!["Viajes".to_string()], true));
+    assert_eq!(nb.favorites().unwrap()[0].id, page);
+
+    // A picture, small and as it is stored.
+    let png = b"\x89PNG\r\n\x1a\nno more than its start".to_vec();
+    nb.add_picture(page.clone(), Some(b.clone()), png.clone(), "Foto 1.PNG".into(), id()).unwrap();
+    let rows = nb.page(page.clone()).unwrap().rows;
+    assert_eq!(nb.picture(rows[1].picture.clone().unwrap()).unwrap(), Some(png));
+
+    // Other pages name it, and blocks go there.
+    let other = nb.create_page(None, "Ideas".into()).unwrap();
+    nb.move_blocks(page.clone(), vec![b.clone()], other.clone()).unwrap();
+    assert!(texts(&nb, &other).contains(&"hola Ana".to_string()) && !texts(&nb, &page).contains(&"hola Ana".to_string()));
+    nb.add(other.clone(), None, "paragraph".into(), format!("[Viaje](folio://open/{page})"), None, id()).unwrap();
+    assert_eq!(nb.links(page.clone()).unwrap()[0].page, other);
+    assert!(nb.glance(other.clone()).unwrap().unwrap().lines.contains(&"Viaje".to_string()));
+
+    // Caught in a line, always in the same page.
+    nb.catch_task("Llamar al dentista mañana a las 10".into(), today(), None).unwrap();
+    nb.catch_note("Una idea".into()).unwrap();
+    let inbox = nb.inbox_page().unwrap();
+    assert_eq!(texts(&nb, &inbox), ["Llamar al dentista", "Una idea"]);
+    let t = nb.tasks(false, today()).unwrap().remove(0);
+    assert_eq!((t.due.as_deref(), t.minute, t.status.as_str(), t.real), (Some("2026-12-25"), Some(600), "todo", true));
+    nb.plan_task(inbox.clone(), t.block.clone(), Some("2026-12-26".into())).unwrap();
+    nb.set_priority(inbox.clone(), t.block.clone(), Some("high".into())).unwrap();
+    nb.set_status(inbox.clone(), t.block.clone(), "in_progress".into()).unwrap();
+    let t = nb.tasks(false, today()).unwrap().remove(0);
+    assert_eq!((t.due.as_deref(), t.minute, t.priority.as_deref(), t.status.as_str()), (Some("2026-12-26"), None, Some("high"), "in_progress"));
+
+    // The trash.
+    nb.trash_page(page.clone()).unwrap();
+    assert!(nb.favorites().unwrap().is_empty() && nb.glance(page.clone()).unwrap().is_none());
+    assert_eq!(nb.trash().unwrap()[0].page, page);
+    nb.untrash(page.clone()).unwrap();
+    assert!(nb.trash().unwrap().is_empty());
+}

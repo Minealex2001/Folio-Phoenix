@@ -70,6 +70,12 @@ pub struct PageView {
     pub icon: Option<String>,
     /// It can be written in: it is not locked, and this person may.
     pub writable: bool,
+    pub cover: Option<crate::more::Cover>,
+    pub tags: Vec<String>,
+    /// Its properties with a value, in words.
+    pub properties: Vec<String>,
+    pub edited_ms: Option<i64>,
+    pub favorite: bool,
     pub rows: Vec<BlockRow>,
 }
 
@@ -90,6 +96,7 @@ pub struct Notebook {
     cloud: Mutex<Option<Uuid>>,
     trouble: Mutex<Option<Problem>>,
     going: Mutex<Option<Going>>,
+    pub(crate) steps: Mutex<crate::undo::Steps>,
 }
 
 impl Notebook {
@@ -110,6 +117,7 @@ impl Notebook {
             cloud: Mutex::new(cloud),
             trouble: Mutex::new(None),
             going: Mutex::new(None),
+            steps: Mutex::default(),
         }))
     }
 
@@ -221,11 +229,11 @@ impl Notebook {
         engine.set_open(None);
     }
 
-    fn read<T>(&self, f: impl FnOnce(&Store) -> Res<T>) -> Result<T> {
+    pub(crate) fn read<T>(&self, f: impl FnOnce(&Store) -> Res<T>) -> Result<T> {
         Ok(f(&lock(&self.store))?)
     }
 
-    fn write<T>(&self, f: impl FnOnce(&mut Store) -> Res<T>) -> Result<T> {
+    pub(crate) fn write<T>(&self, f: impl FnOnce(&mut Store) -> Res<T>) -> Result<T> {
         let r = f(&mut lock(&self.store))?;
         if let Some(folio) = self.folio.upgrade()
             && let Some(s) = &*lock(&folio.signed)
@@ -268,7 +276,8 @@ impl Notebook {
         self.read(|s| {
             let m = s.page_tree()?.into_iter().find(|p| p.meta.id == id).context("the page is gone")?.meta;
             let writable = s.may(folio_store::roles::Action::Edit) && m.extra.get("locked").and_then(serde_json::Value::as_bool) != Some(true);
-            Ok(PageView { title: m.title, icon: m.emoji.filter(|i| !i.is_empty()), writable, rows: page::rows(&s.load_blocks(&id)?, writable) })
+            let favorite = crate::more::favorites(s)?.contains(&id);
+            Ok(PageView { cover: crate::more::cover(&m.extra), tags: crate::more::tags(&m.extra), properties: crate::more::properties(&m.extra), edited_ms: s.page_last_edit_ms(&id)?, favorite, title: m.title, icon: m.emoji.filter(|i| !i.is_empty()), writable, rows: page::rows(&s.load_blocks(&id)?, writable) })
         })
     }
 
@@ -331,41 +340,41 @@ impl Notebook {
 
     /// Save what was written in a block from `base`: what others changed in it meanwhile stays.
     pub fn write_text(&self, page: String, block: String, base: String, text: String) -> Result<()> {
-        self.write(|s| page::write(s, &page, &block, &base, &text))
+        self.change(&page, Some(&block), |s| page::write(s, &page, &block, &base, &text))
     }
 
     /// Enter in a block. `id`: what the new one is called (a UUID made by the app, which shows it already).
     pub fn split(&self, page: String, block: String, base: String, before: String, rest: String, id: String) -> Result<()> {
-        self.write(|s| page::split(s, &page, &block, &base, &before, &rest, &id))
+        self.change(&page, None, |s| page::split(s, &page, &block, &base, &before, &rest, &id))
     }
 
     /// Backspace at the start of a block, whose text is saved already. Where the cursor goes.
     pub fn back(&self, page: String, block: String, text: String) -> Result<Spot> {
-        self.write(|s| page::back(s, &page, &block, &text))
+        self.change(&page, None, |s| page::back(s, &page, &block, &text))
     }
 
     pub fn set_done(&self, page: String, block: String, done: bool) -> Result<()> {
-        self.write(|s| page::set_done(s, &page, &block, done))
+        self.change(&page, None, |s| page::set_done(s, &page, &block, done))
     }
 
     pub fn set_kind(&self, page: String, block: String, kind: String) -> Result<()> {
-        self.write(|s| page::set_kind(s, &page, &block, &kind))
+        self.change(&page, None, |s| page::set_kind(s, &page, &block, &kind))
     }
 
     pub fn indent(&self, page: String, block: String, by: i32) -> Result<()> {
-        self.write(|s| page::indent(s, &page, &block, by))
+        self.change(&page, None, |s| page::indent(s, &page, &block, by))
     }
 
     pub fn shift(&self, page: String, block: String, by: i32) -> Result<()> {
-        self.write(|s| page::shift(s, &page, &block, by))
+        self.change(&page, None, |s| page::shift(s, &page, &block, by))
     }
 
     pub fn delete_block(&self, page: String, block: String) -> Result<()> {
-        self.write(|s| s.delete_block(&page, &block).map(|_| ()))
+        self.change(&page, None, |s| s.delete_block(&page, &block).map(|_| ()))
     }
 
     /// A block called `id` after `after`, or at the end.
     pub fn add(&self, page: String, after: Option<String>, kind: String, text: String, due: Option<String>, id: String) -> Result<()> {
-        self.write(|s| page::add(s, &page, after.as_deref(), &kind, &text, due.as_deref(), &id))
+        self.change(&page, None, |s| page::add(s, &page, after.as_deref(), &kind, &text, due.as_deref(), &id))
     }
 }

@@ -6,8 +6,10 @@
 //! theirs already.
 
 mod error;
+mod more;
 mod notebook;
 mod page;
+mod undo;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -160,6 +162,12 @@ pub fn tr(id: String) -> String {
     folio_i18n::tr(&id)
 }
 
+/// Another language, once the app is open.
+#[uniffi::export]
+pub fn set_language(lang: String) {
+    folio_i18n::set_lang(folio_i18n::Lang::from_code(&lang).unwrap_or(folio_i18n::Lang::En));
+}
+
 /// The same with one number or word in it.
 #[uniffi::export]
 pub fn tr_with(id: String, name: String, value: String) -> String {
@@ -167,6 +175,19 @@ pub fn tr_with(id: String, name: String, value: String) -> String {
     match value.parse::<i64>() {
         Ok(n) => a.set(name, n),
         Err(_) => a.set(name, value),
+    }
+    folio_i18n::tr_args(&id, &a)
+}
+
+/// The same with several.
+#[uniffi::export]
+pub fn tr_of(id: String, values: std::collections::HashMap<String, String>) -> String {
+    let mut a = folio_i18n::__FluentArgs::new();
+    for (name, value) in values {
+        match value.parse::<i64>() {
+            Ok(n) => a.set(name, n),
+            Err(_) => a.set(name, value),
+        }
     }
     folio_i18n::tr_args(&id, &a)
 }

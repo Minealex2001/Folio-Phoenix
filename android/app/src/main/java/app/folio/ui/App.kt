@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -51,18 +52,21 @@ fun still(): Boolean {
     return remember { Settings.Global.getFloat(c.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
 }
 
+/** How one screen gives way to another. */
+fun step(forward: Boolean, still: Boolean): ContentTransform {
+    val way = if (forward) 1 else -1
+    return if (still) fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+    else (slideInHorizontally(tween(300, easing = Ease)) { it / 4 * way } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(300, easing = Ease)) { -it / 8 * way } + fadeOut(tween(120)))
+}
+
 @Composable
 fun App(phone: Phone) {
     BackHandler(phone.canGoBack) { phone.goBack() }
     val still = still()
     Box(Modifier.fillMaxSize().background(colors.content)) {
         AnimatedContent(
-            phone.place,
-            transitionSpec = {
-                val way = if (phone.forward) 1 else -1
-                if (still) fadeIn(tween(1)) togetherWith fadeOut(tween(1))
-                else (slideInHorizontally(tween(300, easing = Ease)) { it / 4 * way } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(300, easing = Ease)) { -it / 8 * way } + fadeOut(tween(120)))
-            },
+            if (phone.place.framed) Place.Home else phone.place,
+            transitionSpec = { step(phone.forward, still) },
             label = "place",
         ) { p ->
             when (p) {
@@ -70,14 +74,10 @@ fun App(phone: Phone) {
                 Place.Welcome -> Welcome(phone)
                 Place.SignIn -> SignIn(phone)
                 Place.Notebooks -> Notebooks(phone)
-                Place.Home -> HomeScreen(phone)
-                is Place.Page -> {
-                    // The page that leaves keeps its own while it goes.
-                    val state = remember { phone.page }
-                    if (state != null) PageScreen(phone, state)
-                }
-                Place.Search -> Search(phone)
                 Place.Settings -> SettingsScreen(phone)
+                Place.Bars -> BarsScreen(phone)
+                Place.Trash -> TrashScreen(phone)
+                else -> Frame(phone)
             }
         }
         AskNotices(phone)

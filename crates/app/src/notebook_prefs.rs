@@ -38,6 +38,8 @@ pub struct NotebookPrefs {
     pub memory: MemoryPrefs,
     /// Ids of the other apps' MCP servers Quill uses here.
     pub ext_enabled: Vec<String>,
+    /// The person's favourite pages: chosen on the phone for now, kept here as they are.
+    pub favorites: Vec<String>,
 }
 
 impl NotebookPrefs {
@@ -52,6 +54,7 @@ impl NotebookPrefs {
             "consent": self.consent,
             "memory": self.memory.to_json(),
             "extEnabled": self.ext_enabled,
+            "favorites": self.favorites,
         })
     }
 
@@ -72,6 +75,7 @@ impl NotebookPrefs {
             consent: list("consent", &d.consent),
             memory: v.get("memory").map(|m| MemoryPrefs::from_json(Some(m))).unwrap_or_else(|| d.memory.clone()),
             ext_enabled: list("extEnabled", &d.ext_enabled),
+            favorites: list("favorites", &d.favorites),
         }
     }
 }
@@ -316,6 +320,7 @@ mod tests {
             consent: vec!["openai".into()],
             memory: MemoryPrefs { pages: false, ..MemoryPrefs::default() },
             ext_enabled: vec!["jira".into()],
+            favorites: vec!["p1".into()],
         };
         assert_eq!(NotebookPrefs::from_json(&np.to_json(), &NotebookPrefs::default()), np);
         let never = NotebookPrefs { auto_lock_minutes: None, ..np.clone() };

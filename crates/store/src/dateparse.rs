@@ -12,11 +12,15 @@
 
 use std::ops::Range;
 
-use folio_store::TaskPriority;
-use folio_store::queries::{civil_from_days, days_from_civil, iso_date};
+use crate::TaskPriority;
+use crate::queries::{civil_from_days, days_from_civil, iso_date};
 use serde_json::{Map, Value, json};
 
-use crate::clock::weekday;
+
+/// 0 = Monday.
+fn weekday(day: i64) -> usize {
+    (day + 3).rem_euclid(7) as usize
+}
 
 /// What a recognised piece of the line means.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -519,6 +523,15 @@ fn time_at(t: &[Tok], i: usize, date_found: bool) -> Option<(usize, u32, u32)> {
     {
         return Some((lead + n, h, m));
     }
+    // «mañana a las 10»: the hour alone, when the line says a day too.
+    if lead > 0
+        && date_found
+        && c(0) != Some("@")
+        && let Some(h) = c(lead).filter(|s| s.len() <= 2).and_then(num)
+        && h < 24
+    {
+        return Some((lead + 1, h, 0));
+    }
     let (n, h, m) = time_core(t, i, true)?;
     // Without a date or a lead word, `2h` is a duration: only `13h` and later are clearly a clock hour.
     if !date_found && t[i].core.contains('h') && !t[i].core.contains(':') && h < 13 {
@@ -974,7 +987,9 @@ mod tests {
         assert_eq!(t("x mañana 13pm"), None);
         assert_eq!(t("x mañana 25:00"), None);
         assert_eq!(t("x mañana 9:75"), None);
-        assert_eq!(t("x mañana a las 14"), None);
+        assert_eq!(t("x mañana a las 14"), Some((14, 0)));
+        assert_eq!(p("Llamar mañana a las 10").title, "Llamar");
+        assert_eq!(t("dar a las 3 niñas un libro"), None, "with no day it may be anything");
     }
 
     #[test]
@@ -1104,7 +1119,7 @@ mod tests {
         let raw = r.task_json(&r.title);
         let v: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(v["priority"], "highest");
-        assert_eq!(folio_store::queries::normalize_due(v["dueDate"].as_str().unwrap()).as_deref(), Some("2026-12-11"));
+        assert_eq!(crate::queries::normalize_due(v["dueDate"].as_str().unwrap()).as_deref(), Some("2026-12-11"));
         assert_eq!(TaskPriority::parse(v["priority"].as_str().unwrap()), Some(TaskPriority::Highest));
     }
 

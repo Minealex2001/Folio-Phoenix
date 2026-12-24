@@ -1,36 +1,44 @@
 package app.folio.ui
 
-import android.graphics.BitmapFactory
+import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -38,323 +46,313 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
-import app.folio.START
-import app.folio.core.pieces
 import app.folio.core.tr
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
-/** What can be written here, with the names the desktop gives them. */
-private val KINDS = listOf(
-    Triple("paragraph", "type", "shell-ext-block-paragraph-label"),
-    Triple("h1", "heading-1", "shell-ext-block-h1-label"),
-    Triple("h2", "heading-2", "shell-ext-block-h2-label"),
-    Triple("h3", "heading-3", "shell-ext-block-h3-label"),
-    Triple("bullet", "list", "shell-ext-block-bullet-label"),
-    Triple("numbered", "list-ordered", "shell-ext-block-numbered-label"),
-    Triple("todo", "square-check", "shell-ext-block-todo-label"),
-    Triple("quote", "quote", "shell-ext-block-quote-label"),
-    Triple("callout", "info", "shell-ext-block-callout-label"),
-    Triple("toggle", "chevron-right", "shell-ext-block-toggle-label"),
-    Triple("code", "code", "shell-ext-block-code-label"),
-)
+/** What is over a page. */
+private enum class Over { Menu, Insert, Kind, KindAll, MoveAll, Mention }
+
+/** The block a finger took, and how far from its place it is. */
+class Dragged {
+    var id by mutableStateOf<String?>(null)
+    var by by mutableFloatStateOf(0f)
+    /** Where the finger is on the list, for its ends. */
+    var y = 0f
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PageScreen(phone: Phone, page: PageState) {
-    var menu by remember { mutableStateOf(false) }
-    var adding by remember { mutableStateOf(false) }
+    var over by remember { mutableStateOf<Over?>(null) }
+    var asked by remember { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
-    val keyboard = androidx.compose.foundation.layout.WindowInsets.isImeVisible
+    val scope = rememberCoroutineScope()
+    val keyboard = WindowInsets.isImeVisible
+    val spot = remember { phone.spots[page.id] ?: (0 to 0) }
+    val list = remember { LazyListState(spot.first, spot.second) }
+    DisposableEffect(Unit) { onDispose { phone.spots[page.id] = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset } }
     var seen by remember { mutableStateOf(false) }
+    val rest = { focus.clearFocus(); page.focus = null }
     // The keyboard was put away: nothing is being written.
     LaunchedEffect(keyboard) {
-        if (!keyboard && seen) { focus.clearFocus(); page.focus = null }
+        if (!keyboard && seen && over == null) rest()
         seen = keyboard
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().height(50.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconBtn("chevron-left", tr("mobile-back"), onClick = phone::goBack)
-            val up = phone.tree.firstOrNull { it.id == page.id }?.parent?.let { id -> phone.tree.firstOrNull { it.id == id } }
-            Text(up?.title.orEmpty(), Modifier.weight(1f).padding(horizontal = 4.dp).then(if (up != null && !up.section) Modifier.clickable { phone.go(Place.Page(up.id)) } else Modifier), colors.faint, maxLines = 1, style = MaterialTheme.typography.labelMedium)
-            if (!page.gone) IconBtn("ellipsis", tr("mobile-new")) { menu = true }
-        }
-        if (page.gone) return@Column Box(Modifier.fillMaxSize(), Alignment.Center) { Text(tr("mobile-page-gone"), color = colors.faint) }
-        val title = page.title ?: return@Column
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 40.dp)) {
-            item("title") {
-                page.icon?.takeIf { i -> i.none { it in 'a'..'z' } }?.let { Text(it, fontSize = 42.sp, lineHeight = 50.sp) }
-                Head(page, title)
-            }
-            items(page.lines, { it.id }) { l -> Box(Modifier.animateItem(fadeInSpec = null)) { Block(phone, page, l) } }
-            // Where a page of the tree ends, those that hang from it.
-            val below = phone.tree.filter { it.parent == page.id }
-            if (below.isNotEmpty()) item("below") {
-                Column(Modifier.padding(top = 18.dp)) { Card { below.forEachIndexed { i, p -> if (i > 0) Divide(); Item(p.title.ifBlank { tr("mobile-untitled") }, onClick = { phone.go(Place.Page(p.id)) }, lead = { PageIcon(p.icon); Spacer(Modifier.width(10.dp)) }) } } }
-            }
-            item("tail") { Box(Modifier.fillMaxWidth().height(220.dp).semantics { contentDescription = tr("mobile-block-add"); onClick { page.tail(); true } }.pointerInput(page) { detectTapGestures { page.tail() } }) }
-        }
-        AnimatedVisibility(keyboard && page.current != null, enter = expandVertically(), exit = shrinkVertically()) { page.current?.let { Tools(page, it, { adding = true }) { focus.clearFocus(); page.focus = null } } }
-    }
-    if (menu) Sheet({ menu = false }) {
-        Item(tr("mobile-new-page"), onClick = { menu = false; phone.newPage(page.id) }, lead = { Lead("plus") })
-        if (page.writable) Item(tr("mobile-delete-page"), onClick = { menu = false; phone.trashPage(page.id) }, danger = true, lead = { Lead("trash-2") })
-    }
-    if (adding) Kinds(tr("mobile-block-kind"), page.current?.row?.kind, { adding = false }) { k -> page.current?.let { page.kind(it, k) } }
-}
-
-@Composable
-private fun Kinds(title: String, now: String?, onClose: () -> Unit, onPick: (String) -> Unit) = Sheet(onClose) {
-    Text(title, Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
-    LazyColumn {
-        items(KINDS) { (kind, icon, name) -> Item(tr(name), onClick = { onClose(); onPick(kind) }, lead = { Lead(icon) }) { if (kind == now) Glyph("check", null, size = 18.dp, tint = colors.accent) } }
-    }
-}
-
-@Composable
-private fun Tools(page: PageState, l: Line, onKind: () -> Unit, onHide: () -> Unit) {
-    Column(Modifier.background(colors.raised)) {
-        androidx.compose.material3.HorizontalDivider(color = colors.lineStrong)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                if (l.row.task == null) IconBtn(KINDS.firstOrNull { it.first == l.row.kind }?.second ?: "type", tr("mobile-block-kind"), on = true, onClick = onKind)
-                if (l.row.kind != "code") {
-                    IconBtn("bold", tr("mobile-block-bold")) { page.wrap(l, "**") }
-                    IconBtn("italic", tr("mobile-block-italic")) { page.wrap(l, "*") }
+    BackHandler(page.chosen.isNotEmpty()) { page.chosen = emptySet() }
+    BackHandler(page.panel) { page.panel = false }
+    val choosing = page.chosen.isNotEmpty()
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+            Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (choosing) {
+                    TextBtn(tr("mobile-done")) { page.chosen = emptySet() }
+                    Text(trOf("mobile-blocks-count", "n" to page.chosen.size), Modifier.weight(1f), colors.strong, textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+                    TextBtn(tr("mobile-choose-all")) { page.chosen = page.lines.map { it.id }.toSet() }
+                } else {
+                    IconBtn("arrow-left", tr("mobile-back")) { if (phone.canGoBack) phone.goBack() else phone.home() }
+                    Trail(phone, page, Modifier.weight(1f))
+                    if (page.focus != null) IconBtn("check", tr("mobile-keyboard-hide"), on = true) { rest() }
+                    else if (!page.gone) {
+                        IconBtn("panel-right", tr("mobile-panel")) { page.panel = true }
+                        IconBtn("ellipsis", tr("mobile-more")) { over = Over.Menu }
+                    }
                 }
-                IconBtn("indent-decrease", tr("mobile-block-out"), enabled = l.row.depth > 0u) { page.indent(l, -1) }
-                IconBtn("indent-increase", tr("mobile-block-in")) { page.indent(l, 1) }
-                IconBtn("arrow-up", tr("mobile-block-up")) { page.shift(l, -1) }
-                IconBtn("arrow-down", tr("mobile-block-down")) { page.shift(l, 1) }
-                IconBtn("plus", tr("mobile-block-add")) { page.add("paragraph") }
-                IconBtn("trash-2", tr("mobile-block-delete")) { page.delete(l) }
             }
-            IconBtn("chevron-down", tr("mobile-keyboard-hide"), onClick = onHide)
+            if (page.gone) return@Column Box(Modifier.fillMaxSize(), Alignment.Center) { Text(tr("mobile-page-gone"), color = colors.faint) }
+            val title = page.title ?: return@Column
+            val drag = remember { Dragged() }
+            LaunchedEffect(drag.id) {
+                // Near the top or the bottom, the page goes on.
+                while (drag.id != null) {
+                    val h = list.layoutInfo.viewportSize.height
+                    val by = if (drag.y < h * .12f) -9f else if (drag.y > h * .88f) 9f else 0f
+                    if (by != 0f) { drag.by += list.scrollBy(by); carry(page, drag, list) }
+                    delay(16)
+                }
+            }
+            LazyColumn(Modifier.weight(1f), list, PaddingValues(bottom = 40.dp)) {
+                item("title") { Top(phone, page, title) }
+                items(page.lines, { it.id }) { l ->
+                    val held = drag.id == l.id
+                    Box((if (held) Modifier.zIndex(2f).graphicsLayer { translationY = drag.by } else Modifier.animateItem(fadeInSpec = null))) {
+                        Handled(phone, page, l, drag, list, { asked = l.id }) { Block(phone, page, l) }
+                        if (asked == l.id) BlockMenu(phone, page, l) { asked = null }
+                    }
+                }
+                // Where a page of the tree ends, those that hang from it.
+                val below = phone.tree.filter { it.parent == page.id }
+                if (below.isNotEmpty()) item("below") {
+                    Column(Modifier.padding(20.dp, 18.dp, 20.dp, 0.dp)) { Card { below.forEachIndexed { i, p -> if (i > 0) Divide(); Item(p.title.ifBlank { tr("mobile-untitled") }, onClick = { phone.go(Place.Page(p.id)) }, lead = { PageIcon(p.icon); Spacer(Modifier.width(10.dp)) }) } } }
+                }
+                item("tail") { Box(Modifier.fillMaxWidth().height(220.dp).semantics { contentDescription = tr("mobile-block-add"); onClick { page.tail(); true } }.pointerInput(page) { detectTapGestures { if (page.chosen.isEmpty()) page.tail() } }) }
+            }
+            AnimatedVisibility(choosing, enter = expandVertically(), exit = shrinkVertically()) { Chosen(page, { over = Over.MoveAll }) { over = Over.KindAll } }
+            AnimatedVisibility(page.current != null, enter = expandVertically(), exit = shrinkVertically()) {
+                page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }) { over = Over.Mention } }
+            }
+        }
+        Panel(phone, page, page.panel, { page.panel = false }) { i -> page.panel = false; scope.launch { list.animateScrollToItem(i + 1) } }
+    }
+    val close = { over = null }
+    when (over) {
+        Over.Menu -> PageMenu(phone, page, close)
+        Over.Insert -> InsertSheet(phone, page, close)
+        Over.Kind -> Kinds(page.current?.row?.kind, close) { k -> page.current?.let { page.kind(it, k) } }
+        Over.KindAll -> Kinds(null, close) { page.kindAll(page.chosen, it) }
+        Over.MoveAll -> PagePick(phone, tr("mobile-move-to"), page.id, close) { page.moveTo(page.chosen, it.id) }
+        Over.Mention -> PagePick(phone, tr("mobile-mention"), page.id, close) { p -> page.current?.let { page.insert(it, "[@${p.title.ifBlank { tr("mobile-untitled") }.replace("[", "").replace("]", "")}](folio://open/${p.id}) ") } }
+        else -> {}
+    }
+}
+
+/** The notebook, the pages above, and this one. */
+@Composable
+private fun Trail(phone: Phone, page: PageState, modifier: Modifier) {
+    val by = phone.tree.associateBy { it.id }
+    val above = generateSequence(by[page.id]?.parent?.let(by::get)) { it.parent?.let(by::get) }.take(20).toList().reversed()
+    val scroll = rememberScrollState()
+    LaunchedEffect(above.size, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    Row(modifier.horizontalScroll(scroll).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        @Composable fun step(text: String, last: Boolean, go: (() -> Unit)?) {
+            Text(text, Modifier.clip(RoundedCornerShape(6.dp)).then(if (go != null) Modifier.clickable(onClick = go) else Modifier).padding(horizontal = 4.dp, vertical = 8.dp), if (last) colors.strong else colors.faint, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+            if (!last) Glyph("chevron-right", null, size = 12.dp, tint = colors.faint)
+        }
+        step(remember(phone.notebook) { phone.notebook?.name().orEmpty() }, false) { phone.home() }
+        for (p in above) step(p.title.ifBlank { tr("mobile-untitled") }, false, if (p.section) null else ({ phone.go(Place.Page(p.id)) }))
+        step(page.title.orEmpty().ifBlank { tr("mobile-untitled") }, true, null)
+    }
+}
+
+/** The cover, the icon, the title and what is known of the page. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Top(phone: Phone, page: PageState, title: String) {
+    val icon = page.icon?.takeIf { i -> i.none { it in 'a'..'z' } }
+    Column {
+        page.cover?.let { CoverBand(phone, it, 118.dp) }
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            if (icon != null) Text(icon, Modifier.offset(y = if (page.cover != null) (-26).dp else 0.dp).height(if (page.cover != null) 30.dp else 56.dp), fontSize = 44.sp, lineHeight = 54.sp, softWrap = false, overflow = TextOverflow.Visible)
+            Head(page, title)
+            val edited = page.edited?.let { trOf("mobile-edited", "when" to ago(it)) }
+            if (page.tags.isNotEmpty() || page.properties.isNotEmpty() || edited != null) FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
+                for (t in page.tags) Chip(t, on = true)
+                for (p in page.properties) Chip(p)
+                edited?.let { Chip(it) }
+            }
         }
     }
 }
 
 @Composable
 private fun Head(page: PageState, title: String) {
-    val style = MaterialTheme.typography.headlineMedium.copy(color = colors.strong, fontFamily = serif, fontSize = 30.sp, lineHeight = 36.sp)
+    val style = MaterialTheme.typography.headlineMedium.copy(color = colors.strong, fontFamily = serif, fontSize = 29.sp, lineHeight = 35.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
     val r = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         if (page.fresh) { page.fresh = false; r.requestFocus() }
     }
+    val say = tr("mobile-title-hint")
     BasicTextField(
         title, { v -> if ('\n' in v) { page.rename(v.replace("\n", "")); page.tail() } else page.rename(v) },
-        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 16.dp).focusRequester(r).semantics { contentDescription = tr("mobile-title-hint") },
-        enabled = page.writable, textStyle = style, cursorBrush = SolidColor(colors.accent),
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp).focusRequester(r).semantics { contentDescription = say },
+        enabled = page.writable && page.chosen.isEmpty(), textStyle = style, cursorBrush = SolidColor(colors.accent),
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Next), keyboardActions = KeyboardActions(onNext = { page.tail() }),
     ) { inner -> Box { if (title.isEmpty()) Text(tr("mobile-untitled"), style = style.copy(color = colors.faint)); inner() } }
 }
 
+/** The dragged one takes the place of whoever it is over. */
+private fun carry(page: PageState, drag: Dragged, list: LazyListState) {
+    val id = drag.id ?: return
+    val seen = list.layoutInfo.visibleItemsInfo
+    val me = seen.firstOrNull { it.key == id } ?: return
+    val middle = me.offset + drag.by + me.size / 2f
+    val to = seen.firstOrNull { it.key != id && middle >= it.offset && middle < it.offset + it.size && page.lines.any { l -> l.id == it.key } } ?: return
+    val (from, at) = page.lines.indexOfFirst { it.id == id } to page.lines.indexOfFirst { it.id == to.key }
+    // Only past its middle, or two of different heights would dance.
+    val past = if (at > from) middle > to.offset + to.size - me.size / 2f || middle > to.offset + to.size / 2f else middle < to.offset + to.size / 2f
+    if (!past) return
+    page.lines.add(at, page.lines.removeAt(from))
+    drag.by += if (at > from) (me.offset - (to.offset + to.size - me.size)).toFloat() else (me.offset - to.offset).toFloat()
+}
+
+/**
+ * A block with its gestures: slid, it is chosen, or goes in and out while it is written; held, its menu; held and moved, it
+ * goes with the finger.
+ */
 @Composable
-private fun Block(phone: Phone, page: PageState, l: Line) {
-    val r = l.row
-    val left by animateDpAsState((r.depth.toInt().coerceAtMost(8) * 22).dp, label = "depth")
-    Row(Modifier.fillMaxWidth().padding(start = left)) {
-        when (r.kind) {
-            "divider" -> androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 14.dp), color = colors.lineStrong)
-            "image" -> Picture(phone, r.picture, r.label)
-            "bullet" -> { Mark { Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(colors.second)) }; Words(phone, page, l) }
-            "numbered" -> { Mark { Text("${r.number}.", color = colors.second, style = MaterialTheme.typography.bodyMedium) }; Words(phone, page, l) }
-            "toggle" -> { Mark { Glyph("chevron-down", null, size = 16.dp, tint = colors.faint) }; Words(phone, page, l) }
-            "todo", "task" -> {
-                Tick(r.done, l.text, Modifier.padding(end = 2.dp), r.kind == "task", page.writable) { page.tick(l) }
-                Column(Modifier.weight(1f).padding(top = 5.dp)) {
-                    Words(phone, page, l)
-                    r.task?.due?.let { Text(dayText(it), color = colors.faint, style = MaterialTheme.typography.bodySmall) }
+private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list: LazyListState, onAsk: () -> Unit, content: @Composable () -> Unit) {
+    val view = LocalView.current
+    val choosing = page.chosen.isNotEmpty()
+    val on = l.id in page.chosen
+    val held = drag.id == l.id
+    var slid by remember { mutableFloatStateOf(0f) }
+    val x by animateFloatAsState(slid, label = "slid")
+    val writing by rememberUpdatedState(page.focus == l.id)
+    val back by animateColorAsState(if (held) colors.raised else if (on || page.focus == l.id && l.row.kind in setOf("todo", "bullet", "numbered", "toggle")) colors.accentSoft else colors.accentSoft.copy(alpha = 0f), label = "on")
+    val (choose, menu, up, down) = listOf(tr("mobile-choose"), tr("mobile-block-menu"), tr("mobile-block-up"), tr("mobile-block-down"))
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp).then(if (held) Modifier.shadow(12.dp, RoundedCornerShape(10.dp)) else Modifier).clip(RoundedCornerShape(10.dp)).background(back)
+            .then(
+                if (!page.writable) Modifier else Modifier.semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction(choose) { page.choose(l.id); true }, CustomAccessibilityAction(menu) { onAsk(); true },
+                        CustomAccessibilityAction(up) { page.shift(l, -1); true }, CustomAccessibilityAction(down) { page.shift(l, 1); true },
+                    )
+                }.pointerInput(l.id) {
+                    awaitEachGesture {
+                        val start = awaitFirstDown(false, PointerEventPass.Initial)
+                        // A pen on what is being written writes: Android turns it into text.
+                        if (writing && start.type == PointerType.Stylus) return@awaitEachGesture
+                        var move = androidx.compose.ui.geometry.Offset.Zero
+                        // Before anything: does it move, is it held, or is it only touched?
+                        val still = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) {
+                                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == start.id } ?: return@withTimeoutOrNull false
+                                if (!c.pressed) return@withTimeoutOrNull false
+                                move += c.positionChange()
+                                if (move.getDistance() > viewConfiguration.touchSlop) return@withTimeoutOrNull true
+                            }
+                            @Suppress("UNREACHABLE_CODE") false
+                        }
+                        if (still == false) return@awaitEachGesture
+                        if (still == true) {
+                            if (abs(move.x) < abs(move.y) * 1.4f || !phone.likes.slideBlock) return@awaitEachGesture
+                            while (true) {
+                                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == start.id } ?: break
+                                move += c.positionChange()
+                                c.consume()
+                                slid = (move.x * .5f).coerceIn(-46.dp.toPx(), 46.dp.toPx())
+                                if (!c.pressed) break
+                            }
+                            slid = 0f
+                            if (abs(move.x) > 44.dp.toPx()) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                if (writing) page.indent(l, if (move.x > 0) 1 else -1) else page.choose(l.id)
+                            }
+                            return@awaitEachGesture
+                        }
+                        // Held. In what is being written, the system chooses words.
+                        if (writing) return@awaitEachGesture
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        var far = 0f
+                        val top = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == l.id }?.offset ?: 0
+                        drag.y = top + start.position.y
+                        while (true) {
+                            val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == start.id } ?: break
+                            val by = c.positionChange().y
+                            c.consume()
+                            if (!c.pressed) break
+                            far += by
+                            if (drag.id == null && abs(far) > 10.dp.toPx()) { page.focus = null; drag.by = 0f; drag.id = l.id }
+                            if (drag.id != null) {
+                                drag.by += by
+                                drag.y += by
+                                carry(page, drag, list)
+                            }
+                        }
+                        if (drag.id != null) { drag.id = null; page.placed(l) } else onAsk()
+                    }
+                },
+            )
+            .then(if (choosing) Modifier.pointerInput(l.id) {
+                // Touching it anywhere chooses it, its text and its box too.
+                awaitEachGesture {
+                    val d = awaitFirstDown(false, PointerEventPass.Initial)
+                    var move = 0f
+                    while (true) {
+                        val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == d.id } ?: break
+                        move += c.positionChange().getDistance()
+                        if (c.isConsumed) break
+                        if (!c.pressed) { if (move < viewConfiguration.touchSlop) { c.consume(); page.choose(l.id) }; break }
+                    }
                 }
-            }
-            "quote" -> { val c = colors.accent; Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).drawBehind { drawRoundRect(c, Offset.Zero, androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())) }.padding(start = 14.dp)) { Words(phone, page, l) } }
-            "callout" -> Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.accentSoft).padding(14.dp, 8.dp)) {
-                Box(Modifier.width(28.dp).padding(top = 5.dp)) { r.icon?.takeIf { i -> i.none { it in 'a'..'z' } }?.let { Text(it) } ?: Glyph("info", null, size = 18.dp, tint = colors.accent) }
-                Words(phone, page, l)
-            }
-            "code" -> Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp, 8.dp)) { Words(phone, page, l) }
-            else -> if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Row(
-                Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Glyph("layers", null, size = 18.dp, tint = colors.faint)
-                Text(r.label, Modifier.padding(start = 10.dp), colors.second, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
-            }
+            } else Modifier)
+            .graphicsLayer { translationX = x }.padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        AnimatedVisibility(choosing) {
+            val ring by animateColorAsState(if (on) colors.accent else colors.faint, label = "ring")
+            Box(Modifier.padding(top = 9.dp, end = 12.dp).size(20.dp).border(if (on) 6.dp else 1.5.dp, ring, CircleShape))
         }
+        Box(Modifier.weight(1f)) { content() }
     }
-}
-
-@Composable
-private fun Mark(content: @Composable () -> Unit) = Box(Modifier.width(26.dp).height(34.dp), Alignment.CenterStart) { content() }
-
-@Composable
-private fun style(l: Line): TextStyle {
-    val t = MaterialTheme.typography
-    val base = when (l.row.kind) {
-        "h1" -> t.headlineMedium.copy(fontSize = 25.sp, lineHeight = 32.sp, color = colors.strong)
-        "h2" -> t.titleLarge.copy(fontSize = 21.sp, lineHeight = 28.sp, color = colors.strong)
-        "h3" -> t.titleLarge.copy(fontSize = 18.sp, lineHeight = 25.sp, color = colors.strong)
-        "code" -> t.bodyMedium.copy(fontFamily = mono, fontSize = 13.5.sp, color = colors.text)
-        else -> t.bodyLarge.copy(color = colors.text)
-    }
-    return if (l.row.done) base.copy(color = colors.faint, textDecoration = TextDecoration.LineThrough) else base
-}
-
-/** Hides [START], and keeps the cursor after it. */
-private val Hidden = VisualTransformation { t ->
-    TransformedText(t.subSequence(minOf(START.length, t.length), t.length), object : OffsetMapping {
-        override fun originalToTransformed(offset: Int) = (offset - START.length).coerceAtLeast(0)
-        override fun transformedToOriginal(offset: Int) = (offset + START.length).coerceAtMost(t.length)
-    })
-}
-
-/** The text of a block: as it looks, or as it is written once it is touched. */
-@Composable
-private fun Words(phone: Phone, page: PageState, l: Line) {
-    val style = style(l)
-    val top = when (l.row.kind) { "h1" -> 20.dp; "h2" -> 16.dp; "h3" -> 12.dp; else -> 5.dp }
-    val around = Modifier.fillMaxWidth().padding(top = top, bottom = 5.dp).heightIn(min = 24.dp)
-    if (page.focus != l.id || !l.row.writable) {
-        val code = l.row.kind == "code"
-        val shown = if (code) AnnotatedString(l.text) else rich(l.text) { link -> open(phone, link) }
-        val laid = remember { arrayOfNulls<TextLayoutResult>(1) }
-        val write = { at: Offset? ->
-            if (l.row.writable) {
-                val n = at?.let { laid[0]?.getOffsetForPosition(it) } ?: shown.length
-                val raw = START.length + rawOffset(l.text, shown.text, n)
-                l.field = l.field.copy(selection = TextRange(raw.coerceAtMost(l.field.text.length)))
-                page.focus = l.id
-            }
-        }
-        Text(
-            shown, around.pointerInput(l, l.row.writable) { detectTapGestures { write(it - Offset(0f, top.toPx())) } }.semantics { if (l.row.writable) onClick { write(null); true } },
-            style = style, onTextLayout = { laid[0] = it },
-        )
-        return
-    }
-    val r = remember { FocusRequester() }
-    LaunchedEffect(Unit) { r.requestFocus() }
-    BasicTextField(
-        l.field, { page.typed(l, it) },
-        around.focusRequester(r).onFocusChanged { if (!it.isFocused) page.flush() }.semantics { contentDescription = tr("mobile-write-hint") },
-        textStyle = style, cursorBrush = SolidColor(colors.accent), visualTransformation = Hidden,
-        keyboardOptions = KeyboardOptions(if (l.row.kind == "code") KeyboardCapitalization.None else KeyboardCapitalization.Sentences, autoCorrectEnabled = l.row.kind != "code"),
-    ) { inner -> Box { if (l.text.isEmpty()) Text(tr("mobile-write-hint"), style = style.copy(color = colors.faint, textDecoration = null)); inner() } }
-}
-
-/** Where the [n]th letter of [shown] is in [raw], which has the marks too. */
-internal fun rawOffset(raw: String, shown: String, n: Int): Int {
-    if (n >= shown.length) return raw.length
-    var i = 0
-    for (k in 0 until n) {
-        val at = raw.indexOf(shown[k], i)
-        if (at < 0) return raw.length
-        i = at + 1
-    }
-    return i
-}
-
-private fun open(phone: Phone, link: String) {
-    val page = link.removePrefix("folio://open/")
-    if (page != link) return phone.go(Place.Page(page.substringBefore('#')))
-    // Only what a browser or the mail opens: a link in a note cannot start any other app.
-    if (link.startsWith("https://") || link.startsWith("http://") || link.startsWith("mailto:")) runCatching {
-        phone.getApplication<android.app.Application>().startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-}
-
-private val MARKER = mapOf("green" to Color(0xFF7DBE6E), "blue" to Color(0xFF6FA8DC), "pink" to Color(0xFFE08BB0), "purple" to Color(0xFFA98BE0), "orange" to Color(0xFFE5A05C))
-
-/** Folio's inline Markdown, as it looks. */
-@Composable
-fun rich(text: String, onLink: ((String) -> Unit)? = null): AnnotatedString {
-    val c = colors
-    val mono = mono
-    return remember(text, c) {
-        buildAnnotatedString {
-            for (p in pieces(text)) {
-                val lines = listOfNotNull(if (p.strike) TextDecoration.LineThrough else null, if (p.underline) TextDecoration.Underline else null)
-                val s = SpanStyle(
-                    fontWeight = if (p.bold) FontWeight.Bold else null,
-                    fontStyle = if (p.italic) FontStyle.Italic else null,
-                    fontFamily = if (p.code) mono else null,
-                    background = if (p.code) c.chip else p.highlight?.let { (MARKER[it] ?: Color(0xFFE8C84A)).copy(alpha = .32f) } ?: Color.Unspecified,
-                    color = if (p.link != null) c.accent else Color.Unspecified,
-                    textDecoration = if (lines.isEmpty()) null else TextDecoration.combine(lines),
-                )
-                val link = p.link
-                if (link != null && onLink != null) withLink(LinkAnnotation.Clickable(link, TextLinkStyles(s)) { onLink(link) }) { append(p.text) }
-                else withStyle(s) { append(p.text) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Picture(phone: Phone, hash: String?, label: String) {
-    val nb = phone.notebook
-    val bitmap by produceState<ImageBitmap?>(null, hash, phone.files) {
-        if (value == null && hash != null && nb != null) value = withContext(phone.calls) { runCatching { nb.picture(hash) }.getOrNull()?.let(::decode) }
-    }
-    val b = bitmap
-    if (b != null) Image(b, label, Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth)
-    else Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Glyph("image", null, tint = colors.faint)
-        Text(tr("mobile-picture-coming"), Modifier.padding(top = 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-/** Not larger than a screen needs: a photograph whole would fill the memory. */
-private fun decode(bytes: ByteArray): ImageBitmap? {
-    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-    var by = 1
-    while (maxOf(o.outWidth, o.outHeight) / (by * 2) >= 1400) by *= 2
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = by })?.asImageBitmap()
 }

@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.key
 import app.folio.ui.App
 import app.folio.ui.FolioTheme
 
@@ -16,7 +17,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) follow(intent)
-        setContent { FolioTheme { App(phone) } }
+        setContent { FolioTheme(phone.likes) { key(phone.spoken) { App(phone) } } }
     }
 
     override fun onNewIntent(intent: Intent) {

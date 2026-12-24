@@ -32,6 +32,8 @@ pub struct BlockRow {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct TaskLook {
     pub due: Option<String>,
+    /// `todo`, `in_progress` or `done`.
+    pub status: String,
     pub priority: Option<String>,
 }
 
@@ -113,6 +115,10 @@ fn str_of(m: &Map<String, Value>, k: &str) -> Option<String> {
     m.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
+fn status_of(m: &Map<String, Value>) -> String {
+    str_of(m, "status").filter(|s| matches!(s.as_str(), "in_progress" | "done")).unwrap_or_else(|| "todo".into())
+}
+
 /// The words of a block that is only shown.
 fn label(b: &Block) -> String {
     let id = format!("mobile-kind-{}", b.kind.to_lowercase());
@@ -158,7 +164,7 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
                 writable: writes && known,
                 number,
                 icon: (b.kind == "callout").then(|| str_of(&b.extra, "icon")).flatten(),
-                task: task.as_ref().map(|m| TaskLook { due: str_of(m, "dueDate"), priority: str_of(m, "priority") }),
+                task: task.as_ref().map(|m| TaskLook { due: str_of(m, "dueDate"), status: status_of(m), priority: str_of(m, "priority") }),
                 picture: (b.kind == "image").then(|| str_of(&b.extra, "src").or_else(|| Some(b.text.clone())).and_then(|s| folio_store::attachments::attachment_hash_from_path(&s))).flatten(),
                 label: if known || b.kind == "divider" { String::new() } else { label(b) },
             }
@@ -211,15 +217,65 @@ pub fn merged(base: &str, shown: &str, now: &str, cursor: u32) -> Merged {
 pub fn set_done(s: &mut Store, page: &str, block: &str, done: bool) -> Result<()> {
     let b = find(s, page, block)?;
     if b.kind == "task" {
-        return edit_task(s, page, &b, |m| {
-            m.insert("status".into(), if done { "done" } else { "todo" }.into());
-            // The columns of a board follow, when they are the usual ones.
-            if m.get("columnId").and_then(Value::as_str).is_some_and(|c| matches!(c, "col_todo" | "col_doing" | "col_done")) {
-                m.insert("columnId".into(), if done { "col_done" } else { "col_todo" }.into());
-            }
-        });
+        return set_status(s, page, block, if done { "done" } else { "todo" });
     }
     s.update_block_fields(page, block, &BlockPatch { checked: Some(Some(done)), ..Default::default() })?;
+    Ok(())
+}
+
+pub fn set_status(s: &mut Store, page: &str, block: &str, status: &str) -> Result<()> {
+    ensure!(matches!(status, "todo" | "in_progress" | "done"), "not a status");
+    let b = find(s, page, block)?;
+    edit_task(s, page, &b, |m| {
+        m.insert("status".into(), status.into());
+        // The columns of a board follow, when they are the usual ones.
+        if m.get("columnId").and_then(Value::as_str).is_some_and(|c| matches!(c, "col_todo" | "col_doing" | "col_done")) {
+            m.insert("columnId".into(), match status { "done" => "col_done", "in_progress" => "col_doing", _ => "col_todo" }.into());
+        }
+    })
+}
+
+/// One field of a task; `None` takes it away. A to-do that is given one becomes a task.
+pub fn task_field(s: &mut Store, page: &str, block: &str, key: &str, value: Option<&str>) -> Result<()> {
+    let b = find(s, page, block)?;
+    ensure!(b.kind == "task", "not a task");
+    edit_task(s, page, &b, |m| {
+        match value {
+            Some(v) => m.insert(key.into(), v.into()),
+            None => m.remove(key),
+        };
+    })
+}
+
+/// A block at the end. In a page with nothing written yet, instead of its empty paragraph.
+pub fn append(s: &mut Store, page: &str, kind: &str, text: &str) -> Result<()> {
+    let all = s.load_blocks(page)?;
+    let empty = match all.as_slice() {
+        [b] if b.kind == "paragraph" && b.text.is_empty() => Some(b.id.clone()),
+        _ => None,
+    };
+    put(s, page, all.last().map(|b| b.id.as_str()), kind, text, &folio_cloud_proto::Uuid::new_v4().to_string())?;
+    if let Some(b) = empty {
+        s.delete_block(page, &b)?;
+    }
+    Ok(())
+}
+
+/// A block as it is stored, after `after` or at the end.
+pub fn put(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &str, id: &str) -> Result<()> {
+    let b = new_block(id, kind, text, 0);
+    let last = s.load_blocks(page)?.last().map(|b| b.id.clone());
+    s.insert_block_between(page, after.or(last.as_deref()), None, &b)?;
+    refer(s, page, &b)
+}
+
+/// The file a block shows is used by it.
+pub fn refer(s: &mut Store, page: &str, b: &Block) -> Result<()> {
+    if b.kind == "image"
+        && let Some(h) = folio_store::attachments::attachment_hash_from_path(&b.text)
+    {
+        s.add_attachment_ref(&h, page, &b.id)?;
+    }
     Ok(())
 }
 
@@ -339,6 +395,10 @@ pub struct Task {
     pub block: String,
     pub text: String,
     pub done: bool,
+    /// `todo`, `in_progress` or `done`. A to-do of a page has no other.
+    pub status: String,
+    /// A `task`, which can be given a date; not a to-do.
+    pub real: bool,
     pub due: Option<String>,
     /// Minutes since midnight, if it is due at a time.
     pub minute: Option<u32>,
@@ -349,6 +409,8 @@ impl Task {
     pub fn of(t: folio_store::queries::TaskItem) -> Task {
         Task {
             minute: minute(raw(&t).as_ref()),
+            status: raw(&t).as_ref().and_then(|v| v.as_object()).map(status_of).unwrap_or_else(|| if t.done { "done" } else { "todo" }.into()),
+            real: t.raw.is_some(),
             page: t.page_id,
             page_title: t.page_title,
             block: t.block_id,

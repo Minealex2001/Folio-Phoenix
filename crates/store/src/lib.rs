@@ -9,6 +9,7 @@ mod bulk;
 mod calendar;
 mod crdt;
 pub mod crypto;
+pub mod dateparse;
 pub mod fs;
 pub mod history;
 pub mod hlc;

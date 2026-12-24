@@ -226,9 +226,14 @@ fn every_id_used_in_the_code_exists() {
         }
         let Ok(src) = std::fs::read_to_string(&f) else { continue };
         // In the phone's app the function is called `tr`.
-        let src = if f.extension().is_some_and(|e| e == "kt") { src.replace("tr(\"", "tr!(\"") } else { src };
+        let src = if f.extension().is_some_and(|e| e == "kt") { src.replace("tr(\"", "tr!(\"").replace("trOf(\"", " tr!(\"").replace("trWith(\"", " tr!(\"") } else { src };
         for (line, id) in used_ids(&src) {
-            if !es.contains_key(&id) {
+            // `"mobile-theme-$id"`: at least one has to start so.
+            let there = match id.split_once('$') {
+                Some((start, _)) => es.keys().any(|k| k.starts_with(start)),
+                None => es.contains_key(&id),
+            };
+            if !there {
                 missing.push(format!("{}:{line}: «{id}»", f.display()));
             }
         }

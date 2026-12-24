@@ -229,14 +229,14 @@ private fun Title(text: String, sub: String? = null) {
 }
 
 @Composable
-fun Choose(options: List<String>, at: Int, onPick: (Int) -> Unit) {
+fun Choose(options: List<String>, at: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
     val shape = RoundedCornerShape(22.dp)
-    Row(Modifier.fillMaxWidth().clip(shape).border(1.dp, colors.lineStrong, shape)) {
+    Row(modifier.fillMaxWidth().clip(shape).border(1.dp, colors.lineStrong, shape)) {
         options.forEachIndexed { i, o ->
             val on = i == at
             val bg by androidx.compose.animation.animateColorAsState(if (on) colors.accentSoft else colors.accentSoft.copy(alpha = 0f), label = "on")
             Box(Modifier.weight(1f).background(bg).selectable(on) { onPick(i) }.height(44.dp), Alignment.Center) {
-                Text(o, color = if (on) colors.accentText else colors.second, style = MaterialTheme.typography.labelMedium)
+                Text(o, color = if (on) colors.accentText else colors.second, maxLines = 1, style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -319,32 +319,5 @@ private fun NewNotebook(phone: Phone, onClose: () -> Unit) {
         Failed(failed)
         Spacer(Modifier.height(18.dp))
         Btn(tr("mobile-welcome-new"), Modifier.fillMaxWidth(), busy = busy, enabled = name.isNotBlank()) { make() }
-    }
-}
-
-@Composable
-fun SettingsScreen(phone: Phone) {
-    Screen(tr("mobile-settings"), phone::goBack) {
-        Heading(tr("mobile-account"))
-        Card {
-            val who = phone.email
-            if (who == null) Item(tr("mobile-welcome-in"), onClick = { phone.go(Place.SignIn) }, lead = { Lead("log-in") })
-            else {
-                Item(who, phone.sync.text.ifEmpty { null }, lead = { Lead("user") })
-                Divide()
-                Item(tr("mobile-sign-out"), tr("mobile-sign-out-sub"), { phone.signOut() }, lead = { Lead("log-out") })
-            }
-        }
-        Heading(tr("mobile-notebooks"))
-        Card { Item(phone.notebook?.name() ?: tr("mobile-notebooks"), onClick = { phone.go(Place.Notebooks) }, lead = { Lead("book-open") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
-        Heading(tr("mobile-notices"))
-        Card {
-            val app = LocalContext.current
-            val on = remember(phone.noticesLooked) { phone.noticesAllowed }
-            Item(tr(if (on) "mobile-notices-on" else "mobile-notices-off"), onClick = {
-                app.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName))
-            }, lead = { Lead("bell") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
-        }
-        Text(trWith("mobile-version", "version", BuildConfig.VERSION_NAME), Modifier.fillMaxWidth().padding(top = 26.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
     }
 }

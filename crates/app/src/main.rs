@@ -100,7 +100,7 @@ mod cal_home;
 mod calendar_view;
 mod cal_model;
 mod cal_sheet;
-mod dateparse;
+use folio_store::dateparse;
 #[cfg(test)]
 mod demo_seed;
 mod attach;

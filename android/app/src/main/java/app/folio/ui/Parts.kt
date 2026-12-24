@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -235,3 +236,33 @@ fun Sheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+/** A small one: what is known of something, or a choice. */
+@Composable
+fun Chip(text: String, icon: String? = null, on: Boolean = false, onClick: (() -> Unit)? = null) {
+    val bg by animateColorAsState(if (on) colors.accentSoft else colors.chip, label = "chip")
+    val fg by animateColorAsState(if (on) colors.accentText else colors.second, label = "words")
+    Row(Modifier.clip(RoundedCornerShape(14.dp)).background(bg).then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = 34.dp) else Modifier.heightIn(min = 26.dp)).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        icon?.let { Glyph(it, null, size = 14.dp, tint = fg); Spacer(Modifier.width(6.dp)) }
+        Text(text, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+/** What goes over some choices in a sheet. */
+@Composable
+fun Label(text: String) = Text(text, Modifier.padding(top = 18.dp, bottom = 7.dp, start = 2.dp), colors.muted, style = MaterialTheme.typography.labelSmall)
+
+@Composable
+fun Toggle(on: Boolean, label: String, onChange: (Boolean) -> Unit) = androidx.compose.material3.Switch(
+    on, onChange, Modifier.semantics { contentDescription = label },
+    colors = androidx.compose.material3.SwitchDefaults.colors(
+        checkedTrackColor = colors.accent, checkedThumbColor = androidx.compose.ui.graphics.Color.White, checkedBorderColor = colors.accent,
+        uncheckedTrackColor = colors.chip, uncheckedThumbColor = colors.muted, uncheckedBorderColor = colors.lineStrong,
+    ),
+)
+
+/** As wide as the screen, inside something with [by] at each side. */
+fun Modifier.bleed(by: androidx.compose.ui.unit.Dp) = layout { m, c ->
+    val more = by.roundToPx()
+    val p = m.measure(c.copy(minWidth = c.minWidth + if (c.minWidth > 0) more * 2 else 0, maxWidth = c.maxWidth + more * 2))
+    layout((p.width - more * 2).coerceAtLeast(0), p.height) { p.place(-more, 0) }
+}

@@ -1,5 +1,6 @@
 package app.folio.ui
 
+import android.app.Activity
 import android.content.res.AssetManager
 import android.util.Xml
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -13,6 +14,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -24,6 +26,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -34,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import app.folio.Likes
 import org.xmlpull.v1.XmlPullParser
 import java.util.concurrent.ConcurrentHashMap
 
@@ -46,6 +51,19 @@ class Colors(
     val accent: Color, val onAccent: Color, val accentText: Color, val danger: Color, val warning: Color, val info: Color,
 ) {
     val accentSoft = accent.copy(alpha = .16f)
+
+    fun with(name: String, dark: Boolean): Colors {
+        val a = accents(dark)[name] ?: return this
+        return if (a == accent) this else Colors(
+            chrome, content, sunken, surface, raised, chip, line, lineStrong, strong, text, second, muted, faint,
+            a, onAccent, lerp(if (dark) Color.White else Color.Black, a, if (dark) .45f else .86f), danger, warning, info,
+        )
+    }
+
+    companion object {
+        /** The four of the desktop (`Accent` in `crates/app/src/prefs.rs`). */
+        fun accents(dark: Boolean): Map<String, Color> = (if (dark) Dark else Light).let { mapOf("green" to it.accent, "amber" to it.warning, "blue" to it.info, "violet" to if (dark) Color(0xFFB9A5E6) else Color(0xFF6B53B5)) }
+    }
 }
 
 private val Moss = Color(0xFFA9C06A)
@@ -80,14 +98,17 @@ private fun family(a: AssetManager, upright: String, slanted: String?): FontFami
 }
 
 @Composable
-fun FolioTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val c = if (dark) Dark else Light
+fun FolioTheme(likes: Likes, content: @Composable () -> Unit) {
+    val dark = when (likes.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    val c = remember(dark, likes.accent) { (if (dark) Dark else Light).with(likes.accent, dark) }
+    // The clock and the battery, dark or light with the page.
+    val view = LocalView.current
+    LaunchedEffect(dark) { (view.context as? Activity)?.window?.let { w -> WindowCompat.getInsetsController(w, view).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } } }
     val assets = LocalContext.current.assets
     val sans = remember { family(assets, "InterVariable", "InterVariable-Italic") }
     val serif = remember { family(assets, "SourceSerif4Variable-Roman", "SourceSerif4Variable-Italic") }
     val mono = remember { FontFamily(Font("fonts/JetBrainsMono-Regular.ttf", assets)) }
-    CompositionLocalProvider(LocalColors provides c, LocalSerif provides serif, LocalMono provides mono) {
+    CompositionLocalProvider(LocalColors provides c, LocalSerif provides (if (likes.serif) serif else sans), LocalMono provides mono) {
         MaterialTheme(colorScheme = scheme(c, dark), typography = type(sans)) {
             CompositionLocalProvider(LocalContentColor provides c.text, content = content)
         }

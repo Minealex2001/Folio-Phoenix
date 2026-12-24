@@ -1,0 +1,68 @@
+package app.folio
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/** What can be in the bar at the bottom. */
+enum class Tool(val icon: String, val label: String) {
+    Tree("panel-left", "mobile-pages"),
+    Search("search", "mobile-search"),
+    New("plus", "mobile-new"),
+    Tabs("square", "mobile-tabs"),
+    Back("chevron-left", "mobile-back-next"),
+    Inbox("inbox", "mobile-inbox"),
+}
+
+/** How this phone is liked: it stays on it. */
+class Likes(c: Context) {
+    private val kept = c.getSharedPreferences("likes", Context.MODE_PRIVATE)
+
+    /** `auto`, `light` or `dark`. */
+    var theme by mutableStateOf(kept.getString("theme", "auto")!!)
+        private set
+    /** `green`, `amber`, `blue` or `violet`. */
+    var accent by mutableStateOf(kept.getString("accent", "green")!!)
+        private set
+    var serif by mutableStateOf(kept.getBoolean("serif", true))
+        private set
+    /** `es`, `en`, or empty: that of the phone. */
+    var language by mutableStateOf(kept.getString("language", "")!!)
+        private set
+    /** In their order, and whether they are there. */
+    var tools by mutableStateOf(read())
+        private set
+    var pull by mutableStateOf(kept.getBoolean("pull", true))
+        private set
+    var slideBar by mutableStateOf(kept.getBoolean("slide-bar", true))
+        private set
+    var slideBlock by mutableStateOf(kept.getBoolean("slide-block", true))
+        private set
+    /** The kinds of block put last, the newest first. */
+    var kinds by mutableStateOf(kept.getString("kinds", "")!!.split(' ').filter { it.isNotEmpty() })
+        private set
+
+    private fun read(): List<Pair<Tool, Boolean>> {
+        val said = kept.getString("tools", null)?.split(' ')?.mapNotNull { t -> Tool.entries.firstOrNull { it.name == t.drop(1) }?.let { it to t.startsWith('+') } }.orEmpty()
+        // Those of a newer Folio go after.
+        return said + Tool.entries.filter { t -> said.none { it.first == t } }.map { it to (it != Tool.Back && it != Tool.Inbox) }
+    }
+
+    private fun keep(k: String, v: String) = kept.edit().putString(k, v).apply()
+    private fun keep(k: String, v: Boolean) = kept.edit().putBoolean(k, v).apply()
+
+    fun theme(v: String) { theme = v; keep("theme", v) }
+    fun accent(v: String) { accent = v; keep("accent", v) }
+    fun serif(v: Boolean) { serif = v; keep("serif", v) }
+    fun language(v: String) { language = v; keep("language", v) }
+    fun pull(v: Boolean) { pull = v; keep("pull", v) }
+    fun slideBar(v: Boolean) { slideBar = v; keep("slide-bar", v) }
+    fun slideBlock(v: Boolean) { slideBlock = v; keep("slide-block", v) }
+    fun tools(v: List<Pair<Tool, Boolean>>) { tools = v; keep("tools", v.joinToString(" ") { (t, on) -> (if (on) "+" else "-") + t.name }) }
+    fun used(kind: String) { kinds = (listOf(kind) + (kinds - kind)).take(4); keep("kinds", kinds.joinToString(" ")) }
+
+    /** The pages open in a notebook. */
+    fun tabs(notebook: String): List<String> = kept.getString("tabs $notebook", "")!!.split(' ').filter { it.isNotEmpty() }
+    fun tabs(notebook: String, v: List<String>) = keep("tabs $notebook", v.joinToString(" "))
+}

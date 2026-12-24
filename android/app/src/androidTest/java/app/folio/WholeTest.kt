@@ -141,26 +141,49 @@ class WholeTest {
 
         press(tr("mobile-new"))
         tap(tr("mobile-new-task"))
-        type(tr("mobile-new-task"), "Llamar")
-        tap(tr("mobile-add"))
+        type(tr("mobile-new-task"), "Llamar hoy a las 23:58")
+        // What it understood is seen before keeping it.
+        find(By.textContains("23:58").clazz("android.widget.TextView"))
+        snap("5-catch")
+        tap(tr("mobile-keep-task"))
         find(By.text("Llamar"))
         snap("5-home")
         tap(tr("mobile-tasks"))
-        find(By.text(tr("mobile-done-tasks")))
+        find(By.text(tr("mobile-tasks-board")))
         snap("6-tasks")
         press("Llamar")
-        assertTrue("a done task leaves", phone.wait(Until.gone(By.text("Llamar")), 10_000))
-        find(By.desc(tr("mobile-sync-done")), 40_000)
+        find(By.desc("Llamar").checked(true))
 
+        // Up to date with the server, as the settings say.
+        press(tr("mobile-settings"))
+        find(By.text(tr("mobile-sync-done")), 40_000)
+        snap("6-settings")
+        press(tr("mobile-back"))
+
+        // Pulled down from above, or from its button.
         press(tr("mobile-search"))
         type(tr("mobile-search"), "manzanas")
         find(By.textContains("manzanas").clazz("android.widget.TextView"))
         snap("7-search")
-        press(tr("mobile-back"))
+        phone.pressBack()
+        phone.waitForIdle(1000)
+        if (phone.hasObject(By.desc(tr("mobile-clear")))) phone.pressBack()
 
         press(tr("mobile-pages"))
         find(By.text("Compra"))
         snap("8-pages")
+        tap("Compra")
+        find(By.text("peras"))
+
+        // A block slid is chosen; held, it has its menu.
+        val line = find(By.text("peras")).visibleBounds
+        phone.swipe(line.left + 40, line.centerY(), line.left + 420, line.centerY(), 12)
+        find(By.text(tr("mobile-choose-all")))
+        snap("8-chosen")
+        tap(tr("mobile-done"))
+        find(By.text("peras")).longClick()
+        find(By.text(tr("mobile-copy-link")))
+        snap("8-menu")
         phone.pressBack()
 
         open()

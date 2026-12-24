@@ -1,0 +1,205 @@
+package app.folio.ui
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import app.folio.BuildConfig
+import app.folio.Phone
+import app.folio.Place
+import app.folio.Tool
+import app.folio.core.Trashed
+import app.folio.core.tr
+import app.folio.core.trWith
+
+@Composable
+fun SettingsScreen(phone: Phone) {
+    val likes = phone.likes
+    val more: @Composable () -> Unit = { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
+    Screen(tr("mobile-settings"), phone::goBack) {
+        Heading(tr("mobile-account"))
+        Card {
+            val who = phone.email
+            if (who == null) Item(tr("mobile-welcome-in"), onClick = { phone.go(Place.SignIn) }, lead = { Lead("log-in") })
+            else {
+                Item(who, phone.sync.text.ifEmpty { null }, lead = { Lead("user") })
+                Divide()
+                Item(tr("mobile-sign-out"), tr("mobile-sign-out-sub"), { phone.signOut() }, lead = { Lead("log-out") })
+            }
+        }
+        Heading(tr("mobile-look"))
+        Card {
+            Column(Modifier.padding(14.dp, 0.dp, 14.dp, 16.dp)) {
+                val themes = listOf("auto", "light", "dark")
+                Label(tr("mobile-theme"))
+                Choose(themes.map { tr("mobile-theme-$it") }, themes.indexOf(likes.theme)) { likes.theme(themes[it]) }
+                Label(tr("mobile-accent"))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for ((id, c) in Colors.accents(colors.content.red < .5f)) {
+                        val say = tr("data-prefs-accent-$id")
+                        Box(Modifier.size(40.dp).clip(CircleShape).border(2.dp, if (likes.accent == id) c else c.copy(alpha = 0f), CircleShape).clickable(role = Role.RadioButton) { likes.accent(id) }.semantics { contentDescription = say }, Alignment.Center) { Box(Modifier.size(28.dp).clip(CircleShape).background(c)) }
+                    }
+                }
+                Label(tr("mobile-titles"))
+                Choose(listOf(tr("mobile-titles-serif"), tr("mobile-titles-sans")), if (likes.serif) 0 else 1) { likes.serif(it == 0) }
+                val tongues = listOf("", "es", "en")
+                Label(tr("mobile-language"))
+                Choose(listOf(tr("mobile-language-phone"), "Español", "English"), tongues.indexOf(likes.language)) { phone.language(tongues[it]) }
+            }
+        }
+        Heading(tr("mobile-use"))
+        Card {
+            Item(tr("mobile-bars"), onClick = { phone.go(Place.Bars) }, lead = { Lead("sliders-horizontal") }) { more() }
+            Divide()
+            val app = LocalContext.current
+            val on = remember(phone.noticesLooked) { phone.noticesAllowed }
+            Item(tr("mobile-notices"), tr(if (on) "mobile-notices-on" else "mobile-notices-off"), {
+                app.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName))
+            }, lead = { Lead("bell") }) { more() }
+        }
+        Heading(tr("mobile-notebook"))
+        Card {
+            Item(phone.notebook?.name() ?: tr("mobile-notebooks"), onClick = { phone.go(Place.Notebooks) }, lead = { Lead("book-open") }) { more() }
+            if (phone.notebook != null) { Divide(); Item(tr("mobile-trash"), onClick = { phone.go(Place.Trash) }, lead = { Lead("trash-2") }) { more() } }
+        }
+        Text(trWith("mobile-version", "version", BuildConfig.VERSION_NAME), Modifier.fillMaxWidth().padding(top = 26.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** What the bar has, in which order, and what sliding does. */
+@Composable
+fun BarsScreen(phone: Phone) {
+    val likes = phone.likes
+    val feel = LocalHapticFeedback.current
+    Screen(tr("mobile-bars"), phone::goBack) {
+        Heading(tr("mobile-bars-look"))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).border(1.dp, colors.lineStrong, RoundedCornerShape(18.dp))) { Bar(phone, false, true) {} }
+        Heading(tr("mobile-bars-below"))
+        Card {
+            val tools by rememberUpdatedState(likes.tools)
+            var held by remember { mutableStateOf<Tool?>(null) }
+            var by by remember { mutableFloatStateOf(0f) }
+            fun move(t: Tool, d: Int): Boolean {
+                val i = tools.indexOfFirst { it.first == t }
+                if (i + d !in tools.indices) return false
+                likes.tools(tools.toMutableList().also { it.add(i + d, it.removeAt(i)) })
+                return true
+            }
+            for ((t, on) in tools) key(t) {
+                val name = tr(t.label)
+                val (up, down) = tr("mobile-block-up") to tr("mobile-block-down")
+                Row(
+                    Modifier.zIndex(if (held == t) 1f else 0f).graphicsLayer { translationY = if (held == t) by else 0f }.fillMaxWidth().height(54.dp).background(if (held == t) colors.raised else colors.surface).padding(end = 14.dp)
+                        .semantics { customActions = listOf(CustomAccessibilityAction(up) { move(t, -1) }, CustomAccessibilityAction(down) { move(t, 1) }) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(42.dp, 54.dp).pointerInput(t) {
+                        val row = 54.dp.toPx()
+                        detectVerticalDragGestures({ held = t; by = 0f; feel.performHapticFeedback(HapticFeedbackType.LongPress) }, { held = null }, { held = null }) { c, y ->
+                            c.consume()
+                            by += y
+                            if (by > row / 2 && move(t, 1)) by -= row else if (by < -row / 2 && move(t, -1)) by += row
+                        }
+                    }, Alignment.Center) { Glyph("grip-vertical", null, size = 18.dp, tint = colors.faint) }
+                    Glyph(t.icon, null, size = 19.dp, tint = colors.second)
+                    Text(name, Modifier.weight(1f).padding(start = 13.dp), colors.text, style = MaterialTheme.typography.bodyMedium)
+                    Toggle(on, name) { v -> likes.tools(tools.map { if (it.first == t) t to v else it }) }
+                }
+            }
+        }
+        Heading(tr("mobile-gestures"))
+        Card {
+            Gesture("arrow-down", "mobile-gesture-pull", "mobile-gesture-pull-sub", likes.pull, likes::pull)
+            Divide()
+            Gesture("square-stack", "mobile-gesture-bar", "mobile-gesture-bar-sub", likes.slideBar, likes::slideBar)
+            Divide()
+            Gesture("move", "mobile-gesture-block", "mobile-gesture-block-sub", likes.slideBlock, likes::slideBlock)
+        }
+        Spacer(Modifier.height(30.dp))
+    }
+}
+
+@Composable
+private fun Gesture(icon: String, name: String, sub: String, on: Boolean, onChange: (Boolean) -> Unit) =
+    Item(tr(name), tr(sub), { onChange(!on) }, lead = { Lead(icon) }) { Toggle(on, tr(name), onChange) }
+
+@Composable
+fun TrashScreen(phone: Phone) {
+    var list by remember { mutableStateOf<List<Trashed>?>(null) }
+    var asked by remember { mutableStateOf<Trashed?>(null) }
+    var all by remember { mutableStateOf(false) }
+    val nb = phone.notebook
+    fun read() { if (nb != null) phone.call(f = { nb.trash() }, then = { list = it }) }
+    fun act(f: () -> Unit) { phone.call(f = { f() }, then = { read(); phone.look() }) }
+    LaunchedEffect(Unit) { read() }
+    Screen(tr("mobile-trash"), phone::goBack) {
+        val l = list ?: return@Screen
+        Spacer(Modifier.height(12.dp))
+        if (l.isEmpty()) Text(tr("mobile-trash-none"), Modifier.padding(top = 20.dp), colors.faint)
+        else {
+            Card {
+                l.forEachIndexed { i, t ->
+                    if (i > 0) Divide()
+                    Item(t.title.ifBlank { tr("mobile-untitled") }, t.atMs?.let(::ago), { asked = t }, lead = { PageIcon(t.icon); Spacer(Modifier.width(10.dp)) }) { IconBtn("undo-2", tr("mobile-trash-back")) { act { nb!!.untrash(t.page) } } }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            TextBtn(tr("mobile-trash-empty")) { all = true }
+        }
+    }
+    asked?.let { t ->
+        Sheet({ asked = null }) {
+            Text(t.title.ifBlank { tr("mobile-untitled") }, Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
+            Item(tr("mobile-trash-back"), onClick = { asked = null; act { nb!!.untrash(t.page) } }, lead = { Lead("undo-2") })
+            Item(tr("mobile-trash-purge"), tr("mobile-trash-purge-sub"), { asked = null; act { nb!!.purge(t.page) } }, true, { Lead("trash-2") })
+        }
+    }
+    if (all) Sheet({ all = false }) {
+        Text(tr("mobile-trash-empty-ask"), Modifier.padding(bottom = 4.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
+        Text(tr("mobile-trash-purge-sub"), Modifier.padding(bottom = 18.dp), colors.muted, style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Btn(tr("mobile-cancel"), Modifier.weight(1f), primary = false) { all = false }
+            Btn(tr("mobile-trash-empty"), Modifier.weight(1f)) { all = false; act { nb!!.emptyTrash() } }
+        }
+    }
+}

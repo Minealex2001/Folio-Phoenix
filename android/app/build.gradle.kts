@@ -116,6 +116,21 @@ android {
     }
     // The icons and the letters are those of the desktop.
     sourceSets.getByName("main").assets.directories.add(folio.dir("crates/ui/assets").asFile.path)
+    // The screens on this computer, without a phone (docs/FOLIO_MOVIL.md, «Ver las pantallas sin teléfono»).
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all { t ->
+            t.maxHeapSize = "3g"
+            t.jvmArgs("--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED")
+            t.systemProperty("jna.library.path", providers.gradleProperty("folio.host").getOrElse(""))
+            t.systemProperty("robolectric.graphicsMode", "NATIVE")
+            t.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            t.systemProperty("folio.pictures", providers.gradleProperty("folio.pictures").getOrElse(layout.buildDirectory.dir("pictures").get().asFile.path))
+            t.systemProperty("user.language", "es")
+            t.outputs.upToDateWhen { false }
+            t.testLogging.showStandardStreams = true
+        }
+    }
     androidResources.ignoreAssetsPattern = "!search-engines:!brand-*:!JetBrainsMono-Bold*"
 }
 
@@ -138,6 +153,11 @@ dependencies {
     implementation(libs.work)
     // How UniFFI calls the core.
     implementation(variantOf(libs.jna) { artifactType("aar") })
+    testImplementation(libs.jna)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.test)
+    debugImplementation(libs.compose.test.manifest)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
     androidTestImplementation(libs.test.uiautomator)

@@ -21,12 +21,35 @@ Android primero (C6 de `PLAN_FOLIO_CLOUD.md`); iOS después, con el mismo núcle
 
 ## Qué hace hoy
 
-Entrar o crear la cuenta (con clave de recuperación y servidor propio), usarla sin cuenta, traer y abrir libretas (también con contraseña),
-Inicio, Tareas, árbol, búsqueda, y leer y escribir páginas: texto, títulos, listas, casillas, tareas, citas, avisos, desplegables y código.
-Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Las imágenes se ven. Lo demás (tablas, bases de datos, tableros, lienzos…) se enseña con su nombre y no se puede cambiar.
+Entrar o crear la cuenta (con clave de recuperación y servidor propio), usarla sin cuenta, traer y abrir libretas (también con contraseña).
+El marco es el de la maqueta: secciones arriba que se deslizan (Inicio y Tareas), árbol y panel de página como cajones, barra de abajo
+configurable, «+» que se abre en Nota, Tarea y Página, paleta al tirar hacia abajo y pestañas.
 
-**Sin hacer:** Calendario, Reuniones, Quill, adjuntar y hacer fotos, avisos de eventos, passkeys, desbloqueo con huella,
-compartir hacia Folio, pestañas, elegir la barra de abajo, historial, borrar la cuenta. iOS entero.
+- **Inicio y Tareas:** paisaje, tareas de hoy, recientes; Hoy, Próximas, Todas y Tablero. Una tarea se desliza (Mañana, Hecha), se arrastra en el
+  tablero y se toca para cambiar día, hora, prioridad y estado. La captura entiende la línea («Llamar mañana a las 10») con el mismo código que el
+  escritorio (`folio_store::dateparse`).
+- **Páginas:** icono, portada, etiquetas, ruta, esquema, historial con restaurar, enlaces, favoritas (viajan con la libreta) y papelera. Se escriben
+  texto, títulos, listas, casillas, tareas, citas, avisos, desplegables, código, separadores e imágenes del teléfono, con deshacer y rehacer.
+- **Gestos sobre un bloque:** deslizar lo selecciona (con el cursor dentro, lo sangra); mantener pulsado abre su menú y, si se mueve, lo arrastra.
+- **Ajustes** (de este teléfono): tema, acento, títulos, idioma, barra y gestos. Se guardan en `Likes.kt`.
+
+Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo demás (tablas, bases de datos,
+tableros, lienzos…) se enseña con su nombre y no se puede cambiar.
+
+**Sin hacer:** Calendario, Reuniones, Quill, hacer fotos con la cámara, adjuntar otros archivos, avisos de eventos, passkeys, desbloqueo con huella,
+compartir hacia Folio, widgets, grafo del panel, borrar la cuenta. iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
+los del resaltado: Folio no tiene color de bloque.
+
+## Ver las pantallas sin teléfono
+
+`Pictures.kt` (Robolectric) abre la app con el núcleo compilado para el PC, llena una libreta y guarda cada pantalla en oscuro y en claro, para
+ponerlas junto a la maqueta. Sin `folio.host` se salta. No prueba el teclado, ni los gestos de verdad, ni los emojis nuevos: eso, el emulador.
+
+```
+cargo build --lib -p folio-mobile
+cd android
+./gradlew :app:testDebugUnitTest -Pfolio.host=$PWD/../target/debug -Pfolio.pictures=/tmp/pantallas
+```
 
 ## Avisos y segundo plano
 
