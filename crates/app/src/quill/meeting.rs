@@ -661,7 +661,7 @@ mod tests {
         assert_eq!(m.summary.decisions[0].text, "Seguir");
         assert_eq!(m.summary.actions[0].assignee.as_deref(), Some("Luis"));
         assert_eq!(m.summary_by.as_ref().unwrap().label, "Proveedor de prueba");
-        assert_eq!(m.live_hints(), vec![SpeakerHint { label: "Hablante 1".into(), name: "Luis".into(), why: "Se presenta".into() }]);
+        assert_eq!(m.live_hints(), vec![folio_core::meeting::SpeakerHint { label: "Hablante 1".into(), name: "Luis".into(), why: "Se presenta".into() }]);
         // the transcript is untouched until the user accepts
         assert_eq!(m.speakers(), vec!["Hablante 1".to_string(), "Hablante 2".to_string(), "Tú".to_string()]);
     }
