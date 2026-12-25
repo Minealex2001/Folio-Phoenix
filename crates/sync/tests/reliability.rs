@@ -447,6 +447,8 @@ async fn a_mailbox_cut_off_or_lost_loses_nothing() {
     let head = p.w.hub.head(p.nb);
     p.w.hub.set_online(false);
     assert!(p.round().await.is_err(), "it cannot send them");
+    // It must know it is alone first, or «connected» would be what it said before.
+    until("cut off", || p.eb.status().borrow().state != SyncState::UpToDate).await;
     p.w.hub.set_online(true);
     until("connected", || p.eb.status().borrow().state == SyncState::UpToDate).await;
     assert_eq!(p.round().await.unwrap().unwrap().to_send, 0);

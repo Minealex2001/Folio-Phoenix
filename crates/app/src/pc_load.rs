@@ -227,11 +227,13 @@ impl Probe {
             }
         }
         let mib = |b: u64| b / (1024 * 1024);
+        let total = self.sys.total_memory();
         Reading {
             gpu: self.os.gpu(&ours, ours_working),
             cpu_others: (cpu_others / self.cores).min(100.0),
-            mem_total_mib: mib(self.sys.total_memory()),
-            mem_free_without_us_mib: mib(self.sys.available_memory().saturating_add(ours_mem)),
+            mem_total_mib: mib(total),
+            // Files Folio has mapped count both as its own and as available: never more than there is.
+            mem_free_without_us_mib: mib(self.sys.available_memory().saturating_add(ours_mem).min(total)),
             fullscreen: self.os.fullscreen_other(&ours),
         }
     }
