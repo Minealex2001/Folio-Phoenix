@@ -1185,6 +1185,9 @@ El plan es de la cuenta: `folio-cloud` lo sabe y cada app lo pregunta allí.
 
 ### 9.5 IA en la nube («tinta») aparte
 
+**Empezado el 2026-12-25** (dueño): varios proveedores y modelos, balanceador, y también en los servidores propios. El diseño, que sustituye a lo de abajo
+donde no coincida, está en `docs/QUILL_CLOUD.md`.
+
 - Quill Cloud (cuando llegue) es el único sitio donde el texto sale del cifrado, porque se lo envía el usuario a un modelo.
 - Va en **otro servicio** (otro binario o una función aparte), con su propia política de retención (cero, como Notion
   Enterprise, si los proveedores lo permiten).
