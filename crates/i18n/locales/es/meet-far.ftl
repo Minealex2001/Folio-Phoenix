@@ -24,6 +24,7 @@ meet-far-no-ink-until = Sin tinta hasta el { $date }
 meet-far-finish-here = Terminar en este equipo
 meet-far-go-on = Seguir en Quill Cloud
 meet-far-kept = Grabada, sin transcribir del todo
+meet-far-kept-of = «{ $title }». El audio está en este equipo.
 meet-far-again-go = Transcribir
 meet-far-again-names = Los nombres que pusiste a los hablantes se conservan.
 meet-far-consent = Folio no lo hace por ti. Al terminar, el audio se envía a Quill Cloud.

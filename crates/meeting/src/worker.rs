@@ -97,6 +97,16 @@ impl Drop for Monitor {
     }
 }
 
+/// Who hears that it ended may ask for another at once: by then nothing is going on.
+fn free_at_end(emit: Emit, busy: Arc<AtomicBool>) -> Emit {
+    Arc::new(move |e| {
+        if matches!(e, Event::Recorded { .. } | Event::Finished { .. }) {
+            busy.store(false, Ordering::SeqCst);
+        }
+        emit(e)
+    })
+}
+
 /// Serve commands until `shutdown` or the end of `input`. On the end of input a recording is finished
 /// cleanly (its audio and journal complete) before returning.
 pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
@@ -162,9 +172,10 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                 };
                 let loader = (backend.loader)(a.model.clone(), a.gpu);
                 let (tx, rx) = std::sync::mpsc::channel();
-                let busy = run.busy.clone();
-                busy.store(true, Ordering::SeqCst);
-                let e = emit.clone();
+                // its own: the one before cannot say that this one ended
+                let busy = Arc::new(AtomicBool::new(true));
+                run.busy = busy.clone();
+                let e = free_at_end(emit.clone(), busy.clone());
                 let t = std::thread::Builder::new()
                     .name("folio-session".into())
                     .spawn(move || {
@@ -182,9 +193,10 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                 }
                 let loader = (backend.loader)(a.model.clone(), a.gpu);
                 let speakers = diar(&backend, a.speakers.clone());
-                let busy = run.busy.clone();
-                busy.store(true, Ordering::SeqCst);
-                let e = emit.clone();
+                // its own: the one before cannot say that this one ended
+                let busy = Arc::new(AtomicBool::new(true));
+                run.busy = busy.clone();
+                let e = free_at_end(emit.clone(), busy.clone());
                 run.ctl = None;
                 run.thread = Some(std::thread::spawn(move || {
                     session::recover(&a.dir, loader, a.language.clone(), a.model_name.clone(), speakers, e);

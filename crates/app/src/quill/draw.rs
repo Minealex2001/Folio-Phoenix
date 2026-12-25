@@ -223,7 +223,7 @@ impl QuillHub {
         let (what, shape, stop) = (d.what.clone(), d.shape, d.stop.clone());
         crate::diag::info("quill: picture", &[("provider", by.kind().id().into()), ("chars", what.chars().count().into()), ("shape", pictures::shape_word(shape).into())]);
         let begun = web_time::Instant::now();
-        let mine = stop.clone();
+        let (mine, stopped) = (stop.clone(), stop.clone());
         let far = by.kind() == ProviderKind::Cloud;
         cx.spawn(async move |this, cx| {
             let got = by.draw(what, shape, stop).await;
@@ -238,6 +238,13 @@ impl QuillHub {
                 this.drew(turn, key, got, crate::diag::since(begun), cx);
             })
             .ok();
+            if far && stopped.is_cancelled() {
+                // the server lets go of what it had put aside a little later
+                for secs in [3, 12, 30] {
+                    cx.background_executor().timer(std::time::Duration::from_secs(secs)).await;
+                    this.update(cx, |this, cx| this.cloud_fresh(true, cx)).ok();
+                }
+            }
         })
         .detach();
         self.scroll_to_end();
@@ -422,7 +429,7 @@ impl QuillHub {
                     .gap(t.space_2)
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
-                    .child(tr!("quillui-draw-drawing"))
+                    .child(div().min_w_0().child(tr!("quillui-draw-drawing")))
                     .child(Button::new(("quill-draw-stop", n), tr_static!("quillui-draw-stop")).ghost().sm().on_click(cx.listener(move |this, _, _, cx| this.draw_stop(id, key, cx))));
                 fade_in(div().flex().flex_col().gap(t.space_2).child(blank(d.shape, SharedString::from(format!("quill-draw-blank-{key}")), t)).child(line), shown("doing", 0), t).into_any_element()
             }

@@ -910,21 +910,17 @@ pub fn keep_names(old: &[Segment], new: &mut [Segment]) -> Vec<(String, String)>
             names.push((n, o));
         }
     }
-    // Somebody new must not be called as one of those who have their name back.
-    let mut free = 1;
+    if names.is_empty() {
+        return names;
+    }
+    // Somebody new must not be called as one of those who have their name back: the first number nobody has.
     let mut fresh: Vec<(String, String)> = Vec::new();
     for s in new.iter_mut().filter(|s| !s.speaker.is_empty()) {
         if let Some(x) = names.iter().chain(&fresh).find(|x| x.0 == s.speaker) {
             s.speaker = x.1.clone();
-        } else if names.iter().any(|x| x.1 == s.speaker) {
+        } else if s.speaker.ends_with(|c: char| c.is_ascii_digit()) || names.iter().any(|x| x.1 == s.speaker) {
             let word = s.speaker.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_string();
-            let name = loop {
-                let n = format!("{word} {free}");
-                free += 1;
-                if !names.iter().any(|x| x.1 == n) && !now.iter().any(|x| x.0 == n) {
-                    break n;
-                }
-            };
+            let name = (1..).map(|n| format!("{word} {n}")).find(|n| !names.iter().chain(&fresh).any(|x| x.1 == *n)).unwrap_or_default();
             fresh.push((s.speaker.clone(), name.clone()));
             s.speaker = name;
         }
@@ -1144,13 +1140,13 @@ mod tests {
         let old = [seg(0, Some(5_000), "Marta"), seg(5_000, None, "Tú"), seg(9_000, Some(20_000), "Hablante 1")];
         let mut new = [seg(100, Some(4_000), "Hablante 1"), seg(5_100, Some(8_000), "Hablante 2"), seg(9_500, Some(19_000), "Hablante 3"), seg(30_000, Some(31_000), "Hablante 4"), seg(4_100, Some(4_900), "Hablante 1")];
         keep_names(&old, &mut new);
-        assert_eq!(new.each_ref().map(|s| s.speaker.as_str()), ["Marta", "Tú", "Hablante 1", "Hablante 4", "Marta"]);
+        assert_eq!(new.each_ref().map(|s| s.speaker.as_str()), ["Marta", "Tú", "Hablante 1", "Hablante 2", "Marta"]);
         // Nobody before: as they come. And a new one is not taken for whom has that name.
         let mut new = [seg(0, Some(5_000), "Hablante 2"), seg(40_000, Some(50_000), "Hablante 1")];
         keep_names(&[], &mut new);
         assert_eq!(new[0].speaker, "Hablante 2");
         keep_names(&[seg(0, Some(5_000), "Hablante 1")], &mut new);
-        assert_eq!(new.map(|s| s.speaker), ["Hablante 1", "Hablante 3"]);
+        assert_eq!(new.map(|s| s.speaker), ["Hablante 1", "Hablante 2"]);
     }
 
     #[test]

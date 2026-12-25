@@ -395,9 +395,15 @@ mod tests {
         let mut b = crate::meeting::new_block("b".into(), "R", None);
         crate::meeting::store_recording(&mut b, &segs, 0, 2, "");
         let x = [a("Hablante 1", Verdict::Known { voice_id: 1, name: "Ana Ruiz".into() }), a("Hablante 2", Verdict::Proposal { voice_id: 2, name: "Marta".into() })];
-        assert_eq!(apply_known(&mut b, &x), 1);
+        let mut again = b.clone();
+        assert_eq!(apply_known(&mut b, &x, &[]), 1);
         let m = Meeting::from_block(&b).unwrap();
         assert_eq!(m.speakers(), vec!["Ana Ruiz".to_string(), "Hablante 2".to_string()]);
+        // Transcribed again: the first voice is «Hablante 2» in the meeting now.
+        let names = [("Hablante 1".to_string(), "Hablante 2".to_string()), ("Hablante 2".to_string(), "Hablante 1".to_string())];
+        assert_eq!(apply_known(&mut again, &x, &names), 1);
+        let m = Meeting::from_block(&again).unwrap();
+        assert_eq!(m.speakers(), vec!["Hablante 1".to_string(), "Ana Ruiz".to_string()]);
     }
 
     #[test]

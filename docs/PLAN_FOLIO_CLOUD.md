@@ -1421,7 +1421,7 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   asistente y la página Licencia. Falta la clave pública del servidor de Folio (la da el dueño), y decidir si ampliar cuesta solo la diferencia.
 - La app sigue entendiéndose con las versiones del servidor que aún tienen soporte.
 
-**Quill Cloud (tinta):** en marcha desde el 2026-12-25, `docs/QUILL_CLOUD.md`; el servidor y Folio (escritorio, web y Android), hechos. Sin probar con un proveedor de verdad.
+**Quill Cloud (tinta):** en marcha desde el 2026-12-25, `docs/QUILL_CLOUD.md`; el servidor y Folio (escritorio, web y Android), hechos. Sin probar con un proveedor de verdad. Voz e imágenes, también en Folio.
 
 **Después, sin fecha:** plan Familiar; sincronizar por la red local sin nube; Empresa (SSO y auditoría);
 comentarios; passkey nativa en macOS (necesita la app firmada).

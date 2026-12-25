@@ -249,7 +249,7 @@ mod tests {
         assert!(labels("titulo").starts_with(&["Título 1", "Título 2", "Título 3"]));
         assert_eq!(labels("TÍTULO 2"), vec!["Título 2"]);
         assert!(labels("img").is_empty() || labels("img").contains(&"Imagen"));
-        assert_eq!(labels("image"), vec!["Imagen"]);
+        assert_eq!(labels("image"), vec!["Imagen", "Crear una imagen con Quill"]);
         assert!(labels("zzzz").is_empty());
     }
 

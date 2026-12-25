@@ -24,6 +24,7 @@ meet-far-no-ink-until = No ink until { $date }
 meet-far-finish-here = Finish on this computer
 meet-far-go-on = Go on in Quill Cloud
 meet-far-kept = Recorded, not fully transcribed
+meet-far-kept-of = “{ $title }”. The audio is on this computer.
 meet-far-again-go = Transcribe
 meet-far-again-names = The names you gave the speakers are kept.
 meet-far-consent = Folio does not do it for you. When it ends, the audio is sent to Quill Cloud.

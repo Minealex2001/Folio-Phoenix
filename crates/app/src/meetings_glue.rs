@@ -797,7 +797,10 @@ impl FolioApp {
                     let url = m.and_then(|m| m.audio).ok_or_else(|| anyhow::anyhow!(folio_i18n::tr!("meet-glue-err-no-audio")))?;
                     let src = crate::image::classify(&url);
                     let reader = crate::attach::on_writer(&writer, move |s| s.open_attachment_seekable(&crate::attach::resolve_hash(s, &src)?))?;
-                    let meta = serde_json::json!({ "pageId": p2, "blockId": b.id, "title": t2, "startedMs": started });
+                    let mut meta = serde_json::json!({ "pageId": p2, "blockId": b.id, "title": t2, "startedMs": started });
+                    if far {
+                        meta[crate::engine_worker::META_FAR] = true.into();
+                    }
                     let kept_ms = folio_meeting::journal::stage(&dir, reader, language, meta).inspect_err(|_| {
                         let _ = folio_store::fs::remove_dir_all(&dir);
                     })?;
@@ -2508,7 +2511,7 @@ impl FolioApp {
                             .text_size(t.text_sm)
                             .text_color(t.text_secondary)
                             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(if r.far { folio_i18n::tr!("meet-far-kept") } else { folio_i18n::tr!("meet-glue-kept-until", time = meeting::clock(r.kept_ms)) })))
-                            .child(SharedString::from(folio_i18n::tr!("meet-glue-recover-msg", title = r.title.as_str()))),
+                            .child(SharedString::from(if r.far { folio_i18n::tr!("meet-far-kept-of", title = r.title.as_str()) } else { folio_i18n::tr!("meet-glue-recover-msg", title = r.title.as_str()) })),
                     )
                     .child(
                         div()

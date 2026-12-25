@@ -76,6 +76,7 @@ demostrado su contraseña. La misma pregunta enviada dos veces no se contesta do
 
 - Al proveedor solo le llega un identificador de conversación, distinto para cada proveedor, para que use su caché.
 - Si quien pregunta para la respuesta, paga lo que se llegó a escribir. Si queda poca tinta, se pide una respuesta más corta.
+- Una imagen o una parte de una grabación que se para no gasta tinta, aunque el proveedor pueda cobrarla. Tampoco cuenta para el tope de imágenes al día. Pendiente de que lo decida el dueño.
 - Pruebas: `crates/cloud-server/tests/ink.rs`; una busca lo preguntado y lo contestado en todos los ficheros del servidor.
 
 ### Voz e imágenes
@@ -102,6 +103,13 @@ hablaron) o lo que hay que dibujar (`Draw`), y vuelve `Piece::Heard` o `Piece::P
   Europea» viajan con los ajustes. Quién contestó se guarda en `via`, como ya se hacía con las direcciones propias.
 - Sin tinta, la pregunta se queda y se puede hacer con otro modelo. El saldo solo sale junto al chat cuando queda poco.
 - Android: `quill.rs` y `ui/Quill.kt`. Sin precio, botón ni enlace de compra.
+- **Transcribir** (escritorio, web no graba): en la hoja de nueva reunión y en «Transcribir otra vez» se elige «En este equipo» o Quill Cloud. Con Quill Cloud el
+  trabajador graba sin transcribir (protocolo 9: `./x.ps1 worker`) y al terminar `crates/quill/src/hearing.rs` manda los trozos. Si se para, falla o no queda
+  tinta, la grabación se queda como «Grabada, sin transcribir del todo», y se sigue desde ahí en un sitio o en el otro. Los nombres puestos se conservan.
+- **Imágenes:** `crates/quill/src/pictures.rs` (quién dibuja, la herramienta `create_image`, lo que se guarda); `quill/draw.rs` en el chat y `page_draw.rs` en la
+  página (`/imagen`). Quill Cloud, o la clave de OpenAI de cada uno. Siempre se dice antes lo que gasta y se pulsa «Crear»; el modelo solo propone. A una página
+  no llega ninguna sin un botón, y va marcada (`aiGenerated`), con el pie «Generado por IA» si no tiene otro.
+- En Android, `crates/mobile/src/meeting.rs` y `quill/pictures.rs`; prueba con el servidor de verdad en `crates/mobile/tests/cloud_quill.rs`.
 - La memoria nunca usa Quill Cloud; resumir una reunión, solo con el botón.
 
 ## Pasos
@@ -112,5 +120,5 @@ hablaron) o lo que hay que dibujar (`Draw`), y vuelve `Piece::Heard` o `Piece::P
 3. **Q3, Folio (hecho el 2026-12-25; probado contra el servidor real con un proveedor de mentira):** la conexión en escritorio, web y Android; permiso, saldo,
    sin tinta, consumo.
 4. **Q4, servidor de voz e imágenes (hecho el 2026-12-25; probado con proveedores de mentira):** y el núcleo que parte y comprime la grabación.
-5. **Q5, Folio:** transcribir y crear imágenes en escritorio, web y Android. Maqueta en `crates/ui/mockup/quill-voz/`, aprobada el 2026-12-25. Todavía no
-   se ve nada de esto en Folio.
+5. **Q5, Folio:** transcribir y crear imágenes en escritorio, web y Android. Maqueta en `crates/ui/mockup/quill-voz/`, aprobada el 2026-12-25. Hecho ese mismo
+   día y probado contra el servidor real con un proveedor de mentira; la web solo se ha compilado, y el teléfono, sin un aparato.
