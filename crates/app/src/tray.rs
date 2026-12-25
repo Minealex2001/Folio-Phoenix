@@ -328,7 +328,10 @@ mod win {
                         // SAFETY: cbData bytes at lpData, copied before returning.
                         let w = unsafe { std::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2) };
                         let path = std::path::PathBuf::from(String::from_utf16_lossy(w));
-                        if crate::file_assoc::backup_arg(&path.to_string_lossy()).is_some() {
+                        if crate::deep_link::is_link(&path.to_string_lossy()) {
+                            crate::deep_link::queue(&path.to_string_lossy());
+                            send(Cmd::Show);
+                        } else if crate::file_assoc::backup_arg(&path.to_string_lossy()).is_some() {
                             crate::file_assoc::queue_open(path);
                             send(Cmd::Show);
                         }

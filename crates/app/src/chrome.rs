@@ -1010,7 +1010,7 @@ impl FolioApp {
                             this.new_folder(Some(b.clone()), cx);
                         })));
                 } else {
-                    let (a, b, c) = (id(), id(), id());
+                    let (a, b, c, l) = (id(), id(), id(), id());
                     menu = menu
                         .entry(MenuItem::new(folio_i18n::tr_static!("common-open")).icon(IconName::FileText).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
@@ -1019,6 +1019,10 @@ impl FolioApp {
                         .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-open-in-new-tab")).icon(IconName::ExternalLink).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
                             this.go_to(&b, Dest::NewTab, None, false, cx);
+                        })))
+                        .entry(MenuItem::new(folio_i18n::tr_static!("common-copy-link")).icon(IconName::Link).on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.copy_page_link(&l, cx);
                         })))
                         .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-subpage")).icon(IconName::Plus).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);

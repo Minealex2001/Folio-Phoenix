@@ -19,6 +19,7 @@ mod drive;
 mod formula;
 mod frontmatter;
 mod html;
+mod htmlin;
 pub mod import;
 pub mod jsoncanvas;
 mod inline;
@@ -34,6 +35,7 @@ pub mod task_block;
 pub mod names;
 mod pdf;
 mod table;
+mod txt;
 pub mod web;
 mod zipx;
 

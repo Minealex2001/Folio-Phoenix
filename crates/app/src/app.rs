@@ -670,6 +670,7 @@ impl FolioApp {
         self.security_tick(cx);
         self.links_tick(cx);
         self.backup_tick(cx);
+        self.deep_link_tick(cx);
         self.update_tick(cx);
         self.crash_tick(cx);
         self.quill_tick(cx);
@@ -768,6 +769,7 @@ impl FolioApp {
                 crate::diag::info("notebook: open timings", &[("pages", n.tree.len().into()), ("tree_ms", n.tree_elapsed.into()), ("total_ms", n.elapsed.into()), ("since_start_ms", crate::since_start()), ("db", n.info.db.as_path().into())]);
                 self.notebook_name = n.info.name.clone().into();
                 self.notebook_id = Some(n.info.id.clone());
+                crate::deep_link::set_notebook(self.notebook_id.clone());
                 if self.settings_dir.is_none() {
                     self.settings_dir = Some(n.data_dir.clone());
                 }

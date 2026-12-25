@@ -9,6 +9,7 @@ mod app_menu;
 mod ask;
 mod app_menu_ui;
 mod crash;
+mod deep_link;
 mod crash_ui;
 mod desktop_only;
 mod formula_view;
@@ -239,6 +240,7 @@ const USAGE: &str = "usage: folio [--notebook ID_OR_NAME] [--open-largest] [--da
   folio --stress N                       in-memory synthetic page, nothing is stored
   folio --open-largest                   also open the page with the most blocks
   folio BACKUP.foliobackup               open Folio on the restore flow for that backup
+  folio folio://open/PAGE                open Folio on that page
   folio --autostart on|off|status        start Folio with the session or not (as in Ajustes), print the
                                          state and quit (exit code 1 if it is not what was asked)
   folio --bench-open [N]                 in-memory synthetic page of N blocks (default 10000): print load and
@@ -303,6 +305,8 @@ fn parse_args() -> Result<(Startup, Option<PathBuf>), String> {
             "--data-dir" => data_dir = Some(PathBuf::from(args.next().ok_or("--data-dir needs a directory")?)),
             "-h" | "--help" => return Err(USAGE.into()),
             // A backup file (double-clicked in the file manager, or given by hand): the restore flow opens.
+            // An address of ours from another program: like a backup, it goes to the running Folio if there is one.
+            s if deep_link::is_link(s) => open_backup = Some(PathBuf::from(s)),
             s if file_assoc::backup_arg(s).is_some() => open_backup = file_assoc::backup_arg(s),
             s => return Err(format!("unknown argument: {s}
 {USAGE}")),
@@ -511,7 +515,10 @@ fn main() {
     // A notebook opened by a newer Folio's format change is backed up first (folio_store calls this).
     folio_store::set_migration_backup_hook(backups::backup_before_migration);
     if let Some(p) = open_backup {
-        file_assoc::queue_open(p);
+        match p.to_str().filter(|s| deep_link::is_link(s)) {
+            Some(link) => deep_link::queue(link),
+            None => file_assoc::queue_open(p),
+        }
     }
     // Double-clicking a backup in Explorer opens Folio on it (Windows; see file_assoc.rs for the others).
     // Never during cargo test: this is the real program only.

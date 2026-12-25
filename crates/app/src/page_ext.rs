@@ -1111,7 +1111,7 @@ impl PageView {
         cx.emit(if new_tab { PageEvent::OpenPageInNewTab { page_id } } else { PageEvent::OpenPage { page_id } });
     }
 
-    /// «Copiar enlace al bloque»: `folio://open/<page>#<block>` goes to the clipboard; pasted in Folio it becomes
+    /// «Copiar enlace al bloque»: `folio://open/<page>#<block>` goes to the clipboard, with the notebook (`deep_link`); pasted in Folio it becomes
     /// a link labelled «Página › start of the block…» ([`LastBlockLink`]).
     pub(crate) fn copy_block_link(&mut self, uid: u64, cx: &mut Context<Self>) {
         let (Some(page), Some(ix)) = (self.page_id().map(str::to_string), self.doc.index_of(uid)) else { return };
@@ -1119,7 +1119,7 @@ impl PageView {
         if b.id.is_empty() {
             return;
         }
-        let uri = mention::block_uri(&page, &b.id);
+        let uri = crate::deep_link::outside(&page, Some(&b.id));
         let text = if b.kind.is_text() { b.display().to_string() } else { String::new() };
         let label = mention::block_label(&self.title, &text);
         cx.set_global(LastBlockLink { uri: uri.clone(), label });

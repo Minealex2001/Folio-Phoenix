@@ -329,13 +329,14 @@ pub fn remember_remote(data: &Path, on: bool) {
     let _ = folio_store::fs::remove_dir_all(data.join("cache").join("remote-images"));
 }
 
-/// The files of the cache: path, size and when it was last seen. (Only plain files: a link is not followed.)
-fn cached_files(dir: &Path) -> Vec<(std::path::PathBuf, u64, web_time::SystemTime)> {
+/// The files of the cache: path, size and when it was last seen, since 1970 (the web's files have std's dates, and its
+/// clock another type). (Only plain files: a link is not followed.)
+fn cached_files(dir: &Path) -> Vec<(std::path::PathBuf, u64, Duration)> {
     let Ok(rd) = folio_store::fs::read_dir(dir) else { return Vec::new() };
     rd.flatten()
         .filter_map(|e| {
             let m = folio_store::fs::symlink_metadata(e.path()).ok().filter(|m| m.is_file())?;
-            Some((e.path(), m.len(), m.modified().ok()?))
+            Some((e.path(), m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?))
         })
         .collect()
 }
@@ -353,9 +354,10 @@ pub fn empty_cache(dir: &Path) {
 fn trim_cache(dir: &Path, max: u64, age: Duration) {
     let mut files = cached_files(dir);
     files.sort_by_key(|f| std::cmp::Reverse(f.2));
+    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap_or_default();
     let mut kept = 0u64;
     for (p, len, seen) in files {
-        let old = seen.elapsed().is_ok_and(|e| e >= age);
+        let old = now.checked_sub(seen).is_some_and(|e| e >= age);
         if old || kept + len > max {
             // (another window or Folio may have been first)
             let _ = folio_store::fs::remove_file(&p);

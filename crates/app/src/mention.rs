@@ -141,7 +141,7 @@ pub fn trigger(text: &str, caret: usize) -> Option<(usize, String)> {
 }
 
 /// `Uri.encodeComponent` of Dart: everything but `A-Z a-z 0-9 - _ . ! ~ * ' ( )` is escaped.
-fn encode_component(s: &str) -> String {
+pub(crate) fn encode_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
@@ -153,7 +153,7 @@ fn encode_component(s: &str) -> String {
     out
 }
 
-fn decode_component(s: &str) -> Option<String> {
+pub(crate) fn decode_component(s: &str) -> Option<String> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

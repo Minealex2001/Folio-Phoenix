@@ -160,7 +160,7 @@ Ya está hecho aunque no era requisito del acceso anticipado. En `master`, salvo
 - **Solo en la rama del PR #78:** Folio Cloud (cuenta, sincronización, copias, historial y panel de administración; fases C0 a C4), Folio
   en el navegador y la app de Android, estas dos a medias.
 
-Encargados y sin empezar (PR abiertos que solo llevan el encargo, comprobado el 2026-12-24): plantillas de página (#14), enlaces `folio://` y atajos globales (#15), visor de PDF (#16), imágenes
+Encargados y sin empezar (PR abiertos que solo llevan el encargo, comprobado el 2026-12-24): plantillas de página (#14), atajos globales (#15; los enlaces `folio://` ya están), visor de PDF (#16), imágenes
 remotas (#9).
 
 Quill está en `master` y en Nightly, pero no es requisito del acceso anticipado: es lo más vistoso, pero nadie puede adoptar una
@@ -205,9 +205,9 @@ El inventario tiene **607 funciones**. Quitando las 45 que no se migran y las 13
 
 | Estado | Funciones | % |
 |---|---|---|
-| Hecho | 384 (302) | 70 % (56 %) |
+| Hecho | 386 (302) | 70 % (56 %) |
 | A medias | 46 (57) | 8 % (10 %) |
-| Falta | 119 (184) | 22 % (34 %) |
+| Falta | 117 (184) | 21 % (34 %) |
 
 El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un atajo de teclado o toda la sincronización entre dispositivos. Sirve para ver la tendencia, no como medida de trabajo pendiente.
 
@@ -233,7 +233,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §24.1 Copias en NAS o servidor | 13 | 6 | 0 | 6 | 0 | 1 |
 | §25 Folio Cloud | 41 | 18 | 7 | 9 | 3 | 4 |
 | §26 y §56 Seguridad y almacenamiento | 22 | 20 | 2 | 0 | 0 | 0 |
-| §27, §28 y §40 Importar y exportar | 9 | 5 | 0 | 4 | 0 | 0 |
+| §27, §28 y §40 Importar y exportar | 9 | 7 | 0 | 2 | 0 | 0 |
 | §29 Integraciones | 19 | 1 | 0 | 18 | 0 | 0 |
 | §30 y §31 Búsqueda y captura rápida | 11 | 11 | 0 | 0 | 0 | 0 |
 | §32 y §33 Temas e iconos | 18 | 12 | 0 | 6 | 0 | 0 |
@@ -245,7 +245,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §46 y §47 Personalización avanzada | 23 | 3 | 0 | 0 | 0 | 20 |
 | §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 7 | 2 | 5 | 0 | 9 |
 | Funciones que FEATURES.md menciona de paso | 14 | 6 | 2 | 6 | 0 | 0 |
-| **Total** | **607** | **384** | **46** | **119** | **13** | **45** |
+| **Total** | **607** | **386** | **46** | **117** | **13** | **45** |
 
 ### §1 Plataformas
 
@@ -709,11 +709,11 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
 | 27 | Importar Notion (ZIP) | Hecho | Con teamspaces como secciones o libretas aparte, y propiedades. Corregido con una exportación real; solo por ZIP, sin conectar la cuenta | |
-| 27 | Importar HTML | Falta | | Beta |
+| 27 | Importar HTML | Hecho | Ficheros `.html` sueltos o una carpeta de páginas, con enlaces entre ellas e imágenes | |
 | 27 | Importar Markdown | Hecho | Ficheros, carpetas y Obsidian; también pegado | |
 | 28 | Exportar Markdown | Hecho | Página, subárbol o libreta | |
 | 28 | Exportar HTML | Hecho | | |
-| 28 | Exportar texto plano | Falta | | Beta |
+| 28 | Exportar texto plano | Hecho | Página, subárbol o libreta; de imágenes y archivos, solo el nombre | |
 | 28 | Exportar PDF | Hecho | Sin enlaces entre páginas | |
 | 40 | Importar PDF: solo anotaciones | Falta | | 1.0 |
 | 40 | Importar PDF: texto completo | Falta | | 1.0 |

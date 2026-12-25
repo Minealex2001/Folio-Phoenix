@@ -186,8 +186,8 @@ fn importers(lang: Lang) -> Vec<ImporterDesc> {
             ids::IMPORT_MARKDOWN,
             &msg(lang, "shell-ext-import-markdown-label"),
             &msg(lang, "shell-ext-import-markdown-desc"),
-            &["md", "markdown", "txt", "canvas"],
-            &["text/markdown", "text/plain"],
+            &["md", "markdown", "txt", "html", "htm", "canvas"],
+            &["text/markdown", "text/plain", "text/html"],
             false,
         ),
         imp(
@@ -243,6 +243,7 @@ fn exporters(lang: Lang) -> Vec<ExporterDesc> {
         ),
         exp(ids::EXPORT_HTML, &msg(lang, "shell-ext-export-html-label"), &msg(lang, "shell-ext-export-html-desc"), "html", "text/html"),
         exp(ids::EXPORT_PDF, &msg(lang, "shell-ext-export-pdf-label"), &msg(lang, "shell-ext-export-pdf-desc"), "pdf", "application/pdf"),
+        exp(ids::EXPORT_TEXT, &msg(lang, "shell-ext-export-text-label"), &msg(lang, "shell-ext-export-text-desc"), "txt", "text/plain"),
     ]
 }
 

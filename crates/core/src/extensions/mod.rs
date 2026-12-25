@@ -490,6 +490,7 @@ pub mod ids {
     pub const EXPORT_MARKDOWN: &str = "folio.export.markdown";
     pub const EXPORT_HTML: &str = "folio.export.html";
     pub const EXPORT_PDF: &str = "folio.export.pdf";
+    pub const EXPORT_TEXT: &str = "folio.export.text";
     pub const IMPORT_MARKDOWN: &str = "folio.import.markdown";
     pub const IMPORT_FOLDER: &str = "folio.import.folder";
     pub const IMPORT_NOTION: &str = "folio.import.notion";

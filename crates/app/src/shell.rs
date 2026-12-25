@@ -39,12 +39,14 @@ pub fn hwnd_of(window: &Window) -> isize {
 
 /// Application-level events: on macOS, clicking the Dock icon or opening Folio again while it runs
 /// (`reopen`) shows the window that «close to tray» hid; a file opened with Folio from Finder arrives as
-/// a `file://` URL and goes to the restore queue (`instance::push_open_request`).
+/// a `file://` URL and goes to the restore queue (`instance::push_open_request`); a `folio://` address, to `deep_link`.
 pub fn hooks(app: gpui::Application) -> gpui::Application {
     app.on_reopen(show_main);
     app.on_open_urls(|urls| {
         for u in urls {
-            if let Some(p) = file_url_path(&u) {
+            if crate::deep_link::is_link(&u) {
+                crate::instance::push_open_request(u.into());
+            } else if let Some(p) = file_url_path(&u) {
                 crate::instance::push_open_request(p);
             }
         }

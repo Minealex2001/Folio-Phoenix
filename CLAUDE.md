@@ -454,6 +454,8 @@ acento), tienda de extensiones e iOS, estos dos de momento. **Dentro:** el chat 
 las integraciones completas «como estaba ya antes», no solo por MCP. Hechos los bloques 1 (editor y tareas) y 2 (solidez). Un dato nuevo que se
 lea en pantalla y no sea el texto del bloque tiene que entrar en `block_extras!` / `page_extras!` (`schema.rs`), con una migración que rehaga el
 índice, o la búsqueda no lo encuentra. Una libreta dañada se rescata con `folio_store::rescue`.
+Bloque 3 en marcha (2026-12-25): maqueta de los bloques 3 a 5 en `crates/ui/mockup/terminar/`, **sin validar**. Hechos importar HTML (`interop/src/htmlin.rs`),
+exportar texto (`txt.rs`) y los enlaces `folio://` desde fuera (`deep_link.rs`: solo navegan, nunca hacen nada más; lo que se copia fuera, con `deep_link::outside`).
 
 ## Primer uso y acceso anticipado (decidido por el dueño el 2026-12-10)
 

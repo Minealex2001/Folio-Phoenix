@@ -367,10 +367,14 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let a = d.path().join("a.db");
         notebook(&a, 40, None);
-        let size = fs::read(&a).unwrap().len();
-        // Three holes in different places, away from the first pages (the list of tables).
-        for at in [size / 3, size / 2, size * 4 / 5] {
-            trash_bytes(&a, at / 4096 * 4096, 3 * 4096);
+        // Everywhere the blocks of one page are written, wherever this file has them (ids are random, and so is
+        // where things end up: holes at fixed places may only touch indexes, and then nothing is lost).
+        let bytes = fs::read(&a).unwrap();
+        let mark = "número 20-".as_bytes();
+        let holes: Vec<usize> = (0..bytes.len() / 4096).filter(|n| bytes[n * 4096..(n + 1) * 4096].windows(mark.len()).any(|w| w == mark)).collect();
+        assert!(!holes.is_empty() && !holes.contains(&0));
+        for n in holes {
+            trash_bytes(&a, n * 4096, 4096);
         }
         let b = d.path().join("b.db");
         // Folio notices, whether it opens or not.

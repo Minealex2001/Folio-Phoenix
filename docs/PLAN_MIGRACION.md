@@ -1945,3 +1945,18 @@ estaba ya antes», no solo por MCP.
   de abajo.
 - Para probarlo: `FOLIO_TEST_HEALTH=1` (debug) comprueba el archivo al segundo de abrir. Recorrido en Linux bajo Xvfb; Windows y macOS,
   solo en CI.
+
+### Bloque 3: notas (en marcha)
+
+- **Maqueta** de los bloques 3, 4 y 5 (2026-12-25), pendiente de que la valide el dueño: `crates/ui/mockup/terminar/`.
+- **Importar HTML**: `crates/interop/src/htmlin.rs` (htmd, que ya usaba `folio-web`) lo pasa a Markdown y sigue el importador de
+  siempre. Título de la página, enlaces entre páginas, imágenes de al lado y de dentro del fichero, casillas y páginas antiguas que
+  no están en UTF-8. En una carpeta con notas, una página web es un archivo al que enlazan, no una nota.
+- **Exportar texto**: `txt.rs`, a partir del Markdown que ya se exporta. De imágenes y archivos, solo el nombre.
+- **Enlaces `folio://` desde fuera** (`crates/app/src/deep_link.rs`): entran como una copia de seguridad (argumento, segunda
+  instancia o aviso del sistema). Solo llevan a una página o a un bloque: nunca hacen nada más. «Copiar enlace», en el menú de una
+  página, añade la libreta (`?n=`), que se abre si está en el equipo; al pegarlo dentro de Folio se quita. El esquema se registra
+  en Windows (registro, y el desinstalador lo borra), macOS (`Info.plist`) y Linux (`.desktop`); si hay varias ediciones, con la
+  misma regla que las copias.
+- Probado en Linux bajo Xvfb (enlace desde fuera, página que no existe, importar y exportar). El registro en Windows y macOS, sin probar.
+- Falta: plantillas, bloques sincronizados y atajos (remapear y globales).

@@ -8,7 +8,7 @@
 //! - macOS: nothing to do at run time. The bundle's `Info.plist` must declare the type
 //!   (`CFBundleDocumentTypes` + an exported UTI for `foliobackup`); the OS then delivers the file as an
 //!   "open URLs" event, which `main.rs` already forwards (`Application::on_open_urls`).
-//! - Linux: a desktop entry (`Exec="<exe>" %f`, `MimeType=application/x-foliobackup;`) in
+//! - Linux: a desktop entry (`Exec="<exe>" %u`, `MimeType=application/x-foliobackup;x-scheme-handler/folio;`) in
 //!   `$XDG_DATA_HOME/applications` and a shared-mime-info package mapping `*.foliobackup` to that type in
 //!   `$XDG_DATA_HOME/mime/packages`, then `update-mime-database` and `update-desktop-database` when
 //!   installed (freedesktop Desktop Entry Specification 1.5, «The Exec key»; Shared MIME-info Database
@@ -64,7 +64,9 @@ fn app_name_of(prog_id: &str) -> &'static str {
 
 /// Whether a command-line argument is a backup to open (by extension: the real one or the test one).
 pub fn backup_arg(arg: &str) -> Option<PathBuf> {
-    let p = Path::new(arg);
+    // (a file manager may hand over the file as an address)
+    let from_url = arg.get(..7).filter(|p| p.eq_ignore_ascii_case("file://")).and_then(|_| crate::shell::file_url_path(arg));
+    let p = from_url.as_deref().unwrap_or(Path::new(arg));
     let ext = p.extension()?.to_str()?.to_ascii_lowercase();
     let ok = ext == folio_store::backup::BACKUP_EXT || extension().trim_start_matches('.').eq_ignore_ascii_case(&ext);
     (ok && !arg.starts_with('-')).then(|| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()))
@@ -88,7 +90,7 @@ pub fn has_pending() -> bool {
     !PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
 }
 
-/// The command the file manager runs: `"<exe>" "%1"` for Explorer, `"<exe>" %f` in a desktop entry.
+/// The command the file manager runs: `"<exe>" "%1"` for Explorer, `"<exe>" %u` in a desktop entry.
 pub fn open_command(exe: &Path) -> String {
     if cfg!(any(windows, target_os = "macos")) { explorer_command(exe) } else { linux::exec(exe) }
 }
@@ -111,6 +113,26 @@ pub fn registry_values(ext: &str, prog_id: &str, exe: &Path) -> Vec<(String, Str
         (format!("{prog_id}\\DefaultIcon"), String::new(), format!("{},0", exe.display())),
     ]
 }
+
+/// The scheme of the addresses that open Folio on a page (`deep_link.rs`).
+#[cfg(windows)]
+pub fn scheme() -> &'static str {
+    if std::env::var_os("FOLIO_TEST_ASSOC_EXT").is_some() { "foliotest" } else { "folio" }
+}
+
+/// The scheme in the registry, as Microsoft's «Registering an Application to a URI Scheme» asks: the key has a
+/// `URL Protocol` value. `ProgId` is ours: who wrote it (see [`decide`]).
+pub fn scheme_values(scheme: &str, prog_id: &str, exe: &Path) -> Vec<(String, String, String)> {
+    vec![
+        (scheme.to_string(), String::new(), format!("URL:{}", app_name_of(prog_id))),
+        (scheme.to_string(), "URL Protocol".into(), String::new()),
+        (scheme.to_string(), SCHEME_OWNER.into(), prog_id.to_string()),
+        (format!("{scheme}\\shell\\open\\command"), String::new(), explorer_command(exe)),
+        (format!("{scheme}\\DefaultIcon"), String::new(), format!("{},0", exe.display())),
+    ]
+}
+
+const SCHEME_OWNER: &str = "ProgId";
 
 /// The executable named in a `shell\open\command` value.
 pub fn exe_of_command(cmd: &str) -> Option<PathBuf> {
@@ -155,6 +177,17 @@ pub fn decide(cur: &Current, ours: &str, our_cmd: &str, exists: impl Fn(&Path) -
 pub fn ensure_registered() {
     let Some(exe) = program_path() else { return };
     let (ext, pid) = (extension(), prog_id());
+    // (on Linux the launcher declares both, and on macOS the bundle)
+    #[cfg(windows)]
+    {
+        let values = scheme_values(scheme(), &pid, &exe);
+        if decide(&sys::read_scheme(scheme()), &pid, &values[3].2, |p| p.is_file()) {
+            match sys::write(&values) {
+                Ok(()) => crate::diag::info("system: folio:// links open Folio", &[("program", exe.as_path().into())]),
+                Err(e) => crate::diag::warn("system: could not register folio:// links", &[("error", crate::diag::err(&e))]),
+            }
+        }
+    }
     let cur = sys::read(&ext);
     let values = registry_values(&ext, &pid, &exe);
     if !decide(&cur, &pid, &values[3].2, |p| p.is_file()) {
@@ -178,11 +211,17 @@ mod sys {
     }
 
     fn read_default(sub: &str) -> Option<String> {
+        read_value(sub, "")
+    }
+
+    fn read_value(sub: &str, name: &str) -> Option<String> {
         let key = classes(sub);
+        let name_w = wide(name);
+        let name_ptr = if name.is_empty() { std::ptr::null() } else { name_w.as_ptr() };
         let mut buf = vec![0u16; 2048];
         let mut bytes = (buf.len() * 2) as u32;
-        // SAFETY: null-terminated key name, no value name (the default value), a buffer of `bytes` bytes.
-        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), std::ptr::null(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut bytes) };
+        // SAFETY: null-terminated key and value names (none: the default value), a buffer of `bytes` bytes.
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name_ptr, RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut bytes) };
         if r != 0 {
             return None;
         }
@@ -194,6 +233,10 @@ mod sys {
         let prog_id = read_default(ext);
         let command = prog_id.as_deref().and_then(|p| read_default(&format!("{p}\\shell\\open\\command")));
         Current { prog_id, command }
+    }
+
+    pub fn read_scheme(scheme: &str) -> Current {
+        Current { prog_id: read_value(scheme, super::SCHEME_OWNER), command: read_default(&format!("{scheme}\\shell\\open\\command")) }
     }
 
     pub fn write(values: &[(String, String, String)]) -> Result<(), String> {
@@ -265,7 +308,7 @@ mod sys {
         let id = linux::desktop_id(&super::prog_id());
         let Some(path) = data_home().map(|d| d.join("applications").join(&id)) else { return Current { prog_id: None, command: None } };
         match std::fs::read_to_string(&path) {
-            Ok(text) if linux::handles(&text, &linux::mime_type(ext)) => Current { prog_id: Some(super::prog_id()), command: linux::exec_of(&text) },
+            Ok(text) if linux::handles(&text, &linux::mime_type(ext)) && linux::handles(&text, &linux::scheme_type(&linux::mime_type(ext))) => Current { prog_id: Some(super::prog_id()), command: linux::exec_of(&text) },
             _ => Current { prog_id: None, command: None },
         }
     }
@@ -335,18 +378,27 @@ pub mod linux {
         format!("application/x-{}", ext.trim_start_matches('.').to_ascii_lowercase())
     }
 
-    /// The Exec value: the program quoted (spaces in the AppImage's folder), `%f` for one file.
+    /// The type of the `folio://` addresses («x-scheme-handler», Shared MIME-info Database 0.21).
+    /// It goes with the file type, so that a test's entry never offers to open the real addresses.
+    pub fn scheme_type(mime: &str) -> String {
+        let test = mime.strip_prefix("application/x-") != Some(folio_store::backup::BACKUP_EXT);
+        format!("x-scheme-handler/{}", if test { "foliotest" } else { "folio" })
+    }
+
+    /// The Exec value: the program quoted (spaces in the AppImage's folder), `%u` for one file or address (with
+    /// `%f` the desktop does not hand over addresses).
     pub fn exec(exe: &std::path::Path) -> String {
         let p = exe.to_string_lossy();
         let q: String = p.chars().flat_map(|c| if matches!(c, '"' | '`' | '$' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
-        format!("\"{q}\" %f")
+        format!("\"{q}\" %u")
     }
 
     /// The launcher (the same as `tools/linux/folio.desktop`, with this program in `Exec`).
     pub fn desktop_entry(app_name: &str, exec: &str, mime: &str) -> String {
         let comment = folio_i18n::tr!("data-notebooks-assoc-comment");
         format!(
-            "[Desktop Entry]\nType=Application\nName={app_name}\nComment={comment}\nExec={exec}\nIcon=folio\nTerminal=false\nCategories=Office;\nMimeType={mime};\nStartupWMClass=folio\n"
+            "[Desktop Entry]\nType=Application\nName={app_name}\nComment={comment}\nExec={exec}\nIcon=folio\nTerminal=false\nCategories=Office;\nMimeType={mime};{};\nStartupWMClass=folio\n",
+            scheme_type(mime)
         )
     }
 
@@ -356,7 +408,7 @@ pub mod linux {
         )
     }
 
-    /// The Exec line of an entry, as written (`"<exe>" %f` or `<exe> %f`).
+    /// The Exec line of an entry, as written (`"<exe>" %u` or `<exe> %u`).
     pub fn exec_of(entry: &str) -> Option<String> {
         entry.lines().find_map(|l| l.strip_prefix("Exec=")).map(|s| s.trim().to_string())
     }
@@ -401,16 +453,17 @@ pub mod tests {
         assert_eq!(linux::mime_type(".foliobackup"), "application/x-foliobackup");
         let exe = PathBuf::from("/home/ana/Descargas/Folio x86_64.AppImage");
         let exec = linux::exec(&exe);
-        assert_eq!(exec, r#""/home/ana/Descargas/Folio x86_64.AppImage" %f"#);
-        assert_eq!(linux::exec(Path::new("/tmp/a$b")), r#""/tmp/a\$b" %f"#);
+        assert_eq!(exec, r#""/home/ana/Descargas/Folio x86_64.AppImage" %u"#);
+        assert_eq!(linux::exec(Path::new("/tmp/a$b")), r#""/tmp/a\$b" %u"#);
         let entry = linux::desktop_entry("Folio", &exec, "application/x-foliobackup");
-        assert!(linux::handles(&entry, "application/x-foliobackup"));
+        assert!(linux::handles(&entry, "application/x-foliobackup") && linux::handles(&entry, "x-scheme-handler/folio"));
         assert!(!linux::handles(&entry, "application/zip"));
         assert_eq!(linux::exec_of(&entry).as_deref(), Some(exec.as_str()));
         assert_eq!(exe_of_command(&exec), Some(exe.clone()));
         // the file installed by the package reads the same way
         let shipped = include_str!("../../../tools/linux/folio.desktop");
-        assert!(linux::handles(shipped, "application/x-foliobackup"));
+        assert!(linux::handles(shipped, "application/x-foliobackup") && linux::handles(shipped, "x-scheme-handler/folio"));
+        assert!(linux::exec_of(shipped).unwrap().ends_with(" %u"));
         assert_eq!(exe_of_command(&linux::exec_of(shipped).unwrap()), Some(PathBuf::from("folio")));
         let xml = linux::mime_xml(".foliobackup", "application/x-foliobackup", "Copia de seguridad de Folio");
         assert!(xml.contains(r#"<mime-type type="application/x-foliobackup">"#) && xml.contains(r#"<glob pattern="*.foliobackup"/>"#));
@@ -454,6 +507,17 @@ pub mod tests {
 
     /// Serialises the tests that change process environment variables.
     pub static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn the_scheme_opens_with_this_executable() {
+        let exe = PathBuf::from(r"C:\Program Files\Folio\folio.exe");
+        let v = scheme_values("folio", "Folio.Backup.Nightly", &exe);
+        assert_eq!(v[0].2, "URL:Folio Nightly");
+        assert!(v.iter().any(|(k, n, d)| k == "folio" && n == "URL Protocol" && d.is_empty()));
+        assert_eq!(v[3], (r"folio\shell\open\command".into(), String::new(), explorer_command(&exe)));
+        // the old app's registration has no owner: this Folio takes its place
+        assert!(decide(&Current { prog_id: None, command: Some(r#""C:\alive\folio.exe" "%1""#.into()) }, "Folio.Backup", &v[3].2, |_| true));
+    }
 
     #[test]
     fn who_gets_the_association() {

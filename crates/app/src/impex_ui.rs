@@ -45,6 +45,7 @@ fn exporter_icon(id: &str) -> IconName {
         ids::EXPORT_MARKDOWN => IconName::FileText,
         ids::EXPORT_HTML => IconName::Link,
         ids::EXPORT_PDF => IconName::File,
+        ids::EXPORT_TEXT => IconName::Type,
         _ => IconName::Puzzle,
     }
 }
@@ -110,7 +111,7 @@ enum Phase {
 
 /// A file that enters an open notebook as a page (anything else is a notebook of its own).
 fn loose_page(p: &std::path::Path) -> bool {
-    folio_store::fs::is_file(&p) && p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["md", "markdown", "txt", "csv", "canvas"].contains(&e.to_ascii_lowercase().as_str()))
+    folio_store::fs::is_file(&p) && p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["md", "markdown", "txt", "html", "htm", "csv", "canvas"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// A running old-notebook migration, shared with its worker thread.
@@ -1523,9 +1524,9 @@ mod tests {
     #[test]
     fn the_dialog_lists_the_registered_formats() {
         let labels: Vec<&str> = exporters().iter().map(|(e, _)| e.label.as_str()).collect();
-        assert_eq!(labels, ["Markdown", "HTML", "PDF"]);
+        assert_eq!(labels, ["Markdown", "HTML", "PDF", "Texto"]);
         assert_eq!(exporters()[0].1, ExportFormat::Markdown);
-        assert_eq!(spoken_list(labels.into_iter()), "Markdown, HTML o PDF");
+        assert_eq!(spoken_list(labels.into_iter()), "Markdown, HTML, PDF o Texto");
         assert_eq!(spoken_list(["A"].into_iter()), "A");
         assert_eq!(spoken_list(["A", "B"].into_iter()), "A o B");
         assert_eq!(registry().importers().count(), 5);

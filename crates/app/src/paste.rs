@@ -100,7 +100,7 @@ pub fn block_link_markdown(clip: &str, last: Option<(&str, &str)>) -> Option<Str
         return None;
     }
     let label = last.filter(|(u, _)| *u == t).map_or_else(|| tr!("editor-blocks-link-to-block"), |(_, l)| l.to_string());
-    Some(link_markdown(&label, t))
+    Some(link_markdown(&label, &crate::deep_link::inside(t)))
 }
 
 /// How `Ctrl+V` of `clip` behaves: `content` is the edited text, `sel` the selection in it.
