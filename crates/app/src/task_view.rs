@@ -350,6 +350,7 @@ impl PageView {
         }
         let Some(ix) = self.doc.index_of(uid) else { return false };
         let Some(new) = task_block::apply(&self.doc.blocks[ix].source, &edit) else { return false };
+        let new = self.next_date_of(ix, new, cx);
         let now = self.now_ms();
         self.doc.history.seal();
         if !self.doc.edit_text(ix, &new, 0..0, 0..0, false, now) {
@@ -361,6 +362,14 @@ impl PageView {
         self.remeasure_block(ix);
         self.content_changed(cx);
         true
+    }
+
+    /// `new`, the text about to be written to task `ix`; when it completes a repeating task, the task on its next
+    /// date (and the window says which).
+    pub(crate) fn next_date_of(&self, ix: usize, new: String, cx: &mut Context<Self>) -> String {
+        let Some(next) = task_block::rolled(&self.doc.blocks[ix].source, &new, crate::clock::Clock::now().today()) else { return new };
+        cx.emit(PageEvent::Notice { message: crate::clock::next_date_text(next.day), error: false, open: None });
+        next.text
     }
 
     /// The checkbox of a task block.
@@ -560,8 +569,21 @@ impl PageView {
             prios = prios.child(option(("task-p", n), label.into(), selected, Edit::Priority(Some(stored)), cx));
         }
         let mut states = div().flex().flex_wrap().gap(tk.space_1);
-        for (n, s) in [Status::Todo, Status::InProgress, Status::Done].into_iter().enumerate() {
-            states = states.child(option(("task-s", n), s.label().into(), t.status == s, Edit::Status(s), cx));
+        // On a page with a board, its columns; anywhere else, the three states.
+        let board = self.doc.blocks.iter().find(|b| crate::kanban_view::is_board(b)).map(|b| crate::kanban::parse_config(&b.source));
+        match board {
+            Some(cfg) => {
+                let cur = crate::kanban::column_index(t.column.as_deref(), t.status, &cfg.columns);
+                for (n, c) in cfg.columns.iter().enumerate() {
+                    let edit = Edit::Column { id: c.id.clone(), status: task_block::column_status(&c.id) };
+                    states = states.child(option(("task-s", n), c.label().into(), n == cur, edit, cx));
+                }
+            }
+            None => {
+                for (n, s) in [Status::Todo, Status::InProgress, Status::Done].into_iter().enumerate() {
+                    states = states.child(option(("task-s", n), s.label().into(), t.status == s, Edit::Status(s), cx));
+                }
+            }
         }
         let pop = Popover::new()
             .child(SectionLabel::new(folio_i18n::tr_static!("views-kanban-group-due")))

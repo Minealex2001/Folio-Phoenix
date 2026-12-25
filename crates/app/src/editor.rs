@@ -182,6 +182,8 @@ pub enum EditorEvent {
     PasteUrl { url: String },
     /// Ctrl+V of multi-line Markdown: the page inserts it as blocks.
     PasteMarkdown { text: String },
+    /// Ctrl+V of several cells while in one of a table.
+    PasteCells { grid: Vec<Vec<String>> },
     /// Ctrl+A with the whole text of the block already selected: select every block.
     SelectAllBlocks,
     /// Shift+Up / Shift+Down at the first / last line with the text selected up to the edge:
@@ -362,6 +364,10 @@ pub struct TextEditor {
     code: Option<CodeMode>,
     /// Ctrl+V rewrites URLs (links, the paste menu): off for the page title.
     smart_paste: bool,
+    /// Enter breaks the line and Shift+Enter is what makes a block (Ajustes › Editor).
+    enter_breaks: bool,
+    /// It is the cell of a table: several cells pasted go each to its own.
+    in_cell: bool,
     /// Faint text shown while the editor is empty (fields such as quick capture or a filter).
     placeholder: Option<SharedString>,
     /// The page's hint for the empty block being edited («…o espacio para Quill»); reset by `load`.
@@ -443,6 +449,8 @@ impl TextEditor {
             menu_open: false,
             code: None,
             smart_paste: true,
+            enter_breaks: false,
+            in_cell: false,
             placeholder: None,
             hint: None,
             quill_space: false,
@@ -479,8 +487,18 @@ impl TextEditor {
         self.read_only = on;
     }
 
+    pub fn set_in_cell(&mut self) {
+        self.in_cell = true;
+    }
+
+    pub fn set_enter_breaks(&mut self, on: bool) {
+        self.enter_breaks = on;
+    }
+
     pub fn set_smart_paste(&mut self, on: bool) {
         self.smart_paste = on;
+        self.enter_breaks = false;
+        self.in_cell = false;
     }
 
     pub fn set_code(&mut self, mode: Option<(String, bool, Option<ScrollHandle>)>) {
@@ -1055,6 +1073,10 @@ impl TextEditor {
             cx.emit(EditorEvent::MenuKey(MenuKey::Accept));
             return;
         }
+        if self.enter_breaks {
+            self.replace_text_in_range(None, "\n", window, cx);
+            return;
+        }
         cx.emit(EditorEvent::Enter);
     }
 
@@ -1065,6 +1087,10 @@ impl TextEditor {
         }
         if self.code.is_some() {
             self.code_newline(window, cx);
+            return;
+        }
+        if self.enter_breaks {
+            cx.emit(EditorEvent::Enter);
             return;
         }
         self.replace_text_in_range(None, "\n", window, cx);
@@ -1266,6 +1292,10 @@ impl TextEditor {
         }
         if let Some(text) = item.text() {
             let text = text.replace("\r\n", "\n");
+            if self.in_cell && let Some(grid) = folio_core::table::grid_of(&text) {
+                cx.emit(EditorEvent::PasteCells { grid });
+                return;
+            }
             // Blocks copied inside Folio come back as blocks, not as their Markdown text.
             if self.smart_paste && self.code.is_none() && crate::selection::is_block_clip(cx, &text) {
                 cx.emit(EditorEvent::PasteBlocks);

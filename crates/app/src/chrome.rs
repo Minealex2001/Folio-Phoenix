@@ -1070,6 +1070,10 @@ impl FolioApp {
                     this.close_menu(cx);
                     this.new_page(None, Dest::NewTab, cx);
                 })))
+                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-task")).icon(IconName::CircleCheck).shortcut(crate::wording::shortcut("Mod+Shift+T")).on_click(cx.listener(|this, _, window, cx| {
+                    this.close_menu(cx);
+                    this.quick_task_action(window, cx);
+                })))
                 .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-folder")).icon(IconName::Folder).on_click(cx.listener(|this, _, _, cx| {
                     this.close_menu(cx);
                     this.new_folder(None, cx);

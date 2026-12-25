@@ -127,6 +127,8 @@ pub enum PageEvent {
     OpenBlock { page_id: String, block: String, new_tab: bool },
     /// A page was created from the `@` menu: the tree has to be read again.
     PageCreated,
+    /// A page was created under this one from the `/` menu: read the tree again and open it to be named.
+    ChildCreated { page_id: String },
     /// The page's icon or one of its header fields (description, cover, properties, tags) was
     /// stored: tree rows and tabs show the new icon.
     MetaChanged { page_id: String },
@@ -134,6 +136,8 @@ pub enum PageEvent {
     Notice { message: String, error: bool, open: Option<String> },
     /// The cursor moved, came or went (who shares the notebook sees where it is).
     Caret,
+    /// «Mover a otra página» of a task block.
+    MoveTask { block: String, title: String },
     /// The mark of a published page was clicked.
     Published,
     /// Something that would change a locked page was tried: the window offers to unlock it.
@@ -1301,9 +1305,13 @@ impl PageView {
         let editor = self.ensure_editor(window, cx);
         let source = self.doc.blocks[ix].source.clone();
         let code = self.code_mode_of(ix);
+        // «Enter crea un bloque nuevo» off: only where text has lines (a list goes on with its next item).
+        let breaks = matches!(self.doc.blocks[ix].kind, Kind::Paragraph | Kind::Quote | Kind::Callout { .. })
+            && !cx.try_global::<crate::prefs::PrefsGlobal>().is_none_or(|g| g.0.enter_new_block);
         editor.update(cx, |e, cx| {
             e.set_code(code);
             e.set_smart_paste(true);
+            e.set_enter_breaks(breaks);
             e.load(source, sel, window, cx);
             if drag {
                 e.begin_drag();
@@ -1512,6 +1520,14 @@ impl PageView {
             self.locked_notice(cx);
             return;
         }
+        // Late news: the editor went out of sight with the page before and is in use again in this one (a new page
+        // made while writing, whose title is edited at once). Ending that would leave the keys with nobody.
+        if matches!(ev, EditorEvent::Blurred)
+            && window.is_window_active()
+            && self.editor.as_ref().is_some_and(|(e, _)| gpui::Focusable::focus_handle(e.read(cx), cx).is_focused(window))
+        {
+            return;
+        }
         if matches!(ev, EditorEvent::Moved | EditorEvent::Edited { .. } | EditorEvent::Nav(_) | EditorEvent::Enter | EditorEvent::Escape | EditorEvent::Blurred) {
             // Once what it does is done.
             let me = cx.entity().downgrade();
@@ -1561,6 +1577,8 @@ impl PageView {
                 self.insert_blocks(folio_interop::markdown_to_blocks(text), window, cx);
             }
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
+            // (only the cells of a table ask for it: `on_cell_event`)
+            EditorEvent::PasteCells { .. } => {}
             EditorEvent::QuillSpace => {
                 if let Some(uid) = self.editing {
                     self.quill_open_bar(uid, window, cx);
@@ -1628,6 +1646,18 @@ impl PageView {
         let Some(prefix) = text[..cursor].strip_suffix(' ') else {
             return;
         };
+        if matches!(self.doc.blocks[ix].kind, Kind::Paragraph) {
+            if prefix.len() + 1 == text.len()
+                && let Some(lang) = shortcuts::fence(prefix)
+            {
+                self.structural(window, cx, |doc, now| doc.fence_to_code(ix, lang, now));
+                return;
+            }
+            if let Some((line, sc)) = shortcuts::detect_line(prefix) {
+                self.structural(window, cx, |doc, now| doc.apply_line_shortcut(ix, line, sc, cursor, now));
+                return;
+            }
+        }
         let Some(shortcut) = shortcuts::detect(prefix) else {
             return;
         };
@@ -1672,9 +1702,28 @@ impl PageView {
     }
 
     pub(crate) fn on_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(ix), Some((_, sel))) = (self.editing_ix(), self.editor_state(cx)) else {
+        let (Some(ix), Some((text, sel))) = (self.editing_ix(), self.editor_state(cx)) else {
             return;
         };
+        // ```` ```rust ```` and Enter: a block of code.
+        if sel.is_empty()
+            && sel.end == text.len()
+            && matches!(self.doc.blocks[ix].kind, Kind::Paragraph)
+            && let Some(lang) = shortcuts::fence(&text)
+        {
+            self.structural(window, cx, |doc, now| doc.fence_to_code(ix, lang, now));
+            return;
+        }
+        // The address of a picture alone in its paragraph: the picture.
+        if sel.is_empty() && sel.end == text.len() && matches!(self.doc.blocks[ix].kind, Kind::Paragraph) && crate::attach::is_http_url(text.trim()) && crate::paste::looks_like_image(text.trim()) {
+            let url = text.trim().to_string();
+            self.structural(window, cx, move |doc, now| {
+                doc.history.seal();
+                doc.convert_to(ix, Kind::Image, url, now)?;
+                Some(crate::kinds::trailing_paragraph(doc, ix, now))
+            });
+            return;
+        }
         self.structural(window, cx, |doc, now| doc.enter(ix, sel, now));
     }
 
@@ -2443,7 +2492,10 @@ impl Render for PageView {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_text_drag(cx)),
+                cx.listener(|this, _, window, cx| {
+                    this.end_text_drag(cx);
+                    this.background_let_go(window, cx);
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,

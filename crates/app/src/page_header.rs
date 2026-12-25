@@ -55,6 +55,8 @@ pub(crate) enum CoverImg {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum HeaderPop {
     Icon,
+    /// The icon of the callout with this uid.
+    Callout(u64),
     Cover,
     /// Edit the value of the property with this id.
     Value(String),

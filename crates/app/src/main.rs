@@ -141,6 +141,8 @@ mod canvas_preview;
 mod canvas_cards;
 use folio_interop::task_block;
 mod task_view;
+mod task_move;
+mod task_repeat;
 mod task_when;
 mod code;
 mod mention;

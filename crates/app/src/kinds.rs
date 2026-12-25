@@ -445,6 +445,8 @@ impl PageView {
             SlashAction::Audio => KindSpec { name: "audio", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Video => KindSpec { name: "video", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Embed => KindSpec { name: "embed", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Toc => KindSpec { name: "toc", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Breadcrumb => KindSpec { name: "breadcrumb", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::PageEmbed => KindSpec { name: crate::page_embed_data::KIND, text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Drive => KindSpec { name: "drive", text: crate::drive_data::DriveData::default().encode(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Columns => KindSpec { name: "column_list", text: crate::composite_view::new_columns_text(), extra: Vec::new(), pick: false, edit_title: false },
@@ -635,6 +637,7 @@ impl PageView {
 
     /// The "Apariencia" popover: colour swatches, background swatches, size steps and reset.
     pub(crate) fn render_appearance_menu(&self, uid: u64, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // It stays open while colours are tried: the block itself is the preview.
         let ix = self.doc.index_of(uid)?;
         let cur = appearance::of(&self.doc.blocks[ix]);
         let tk = tokens(cx).clone();
@@ -661,7 +664,6 @@ impl PageView {
             let cur = cur.clone();
             move |this, _, _, cx| {
                 this.set_appearance(uid, &cur.clone().with_text(None), cx);
-                this.close_block_menu(cx);
             }
         }));
         texts = texts.child(no_color);
@@ -675,7 +677,6 @@ impl PageView {
                     .font_weight(gpui::FontWeight::BOLD)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_appearance(uid, &cur.clone().with_text(Some(role)), cx);
-                        this.close_block_menu(cx);
                     })),
             );
         }
@@ -684,7 +685,6 @@ impl PageView {
             let cur = cur.clone();
             move |this, _, _, cx| {
                 this.set_appearance(uid, &cur.clone().with_bg(None), cx);
-                this.close_block_menu(cx);
             }
         }));
         bgs = bgs.child(none);
@@ -694,7 +694,6 @@ impl PageView {
             let cur = cur.clone();
             bgs = bgs.child(swatch(("ap-b", n), fill, border, selected, label, None).on_click(cx.listener(move |this, _, _, cx| {
                 this.set_appearance(uid, &cur.clone().with_bg(Some(role)), cx);
-                this.close_block_menu(cx);
             })));
         }
         let mut sizes = div().flex().gap(tk.space_1);
@@ -717,14 +716,12 @@ impl PageView {
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_appearance(uid, &cur.clone().with_scale(f), cx);
-                        this.close_block_menu(cx);
                     })),
             );
         }
         let reset = MenuItem::new(tr!("editor-blocks-reset")).id(("ap-reset", 0usize)).icon(IconName::Undo2).disabled(cur.is_default()).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.set_appearance(uid, &Appearance::default(), cx);
-                this.close_block_menu(cx);
             },
         ));
         let pop = Popover::new()

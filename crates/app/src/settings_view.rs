@@ -662,9 +662,14 @@ impl SettingsView {
         let calendar = SettingsSection::new(folio_i18n::tr_static!("shell-menu-calendar")).child(SettingsGroup::new().row(
             SettingsRow::new(folio_i18n::tr_static!("shell-settings-week-start")).description(folio_i18n::tr_static!("shell-settings-week-start-detail")).control(week),
         ));
+        let alerts = Switch::new("set-task-alerts", s.task_alerts).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.task_alerts = v, cx)));
+        let tasks = SettingsSection::new(folio_i18n::tr_static!("shell-menu-tasks")).child(SettingsGroup::new().row(crate::cloud::prefs_sync::only_here(
+            SettingsRow::new(folio_i18n::tr_static!("shell-settings-task-alerts")).description(folio_i18n::tr_static!("shell-settings-task-alerts-detail")).control(alerts),
+            cx,
+        )));
         let desktop = cfg!(not(target_arch = "wasm32"));
         let browser = crate::settings_browser_search::section(s.browser_search_server.clone(), cx);
-        div().flex().flex_col().gap(t.space_6).when(desktop, |d| d.child(bg)).child(calendar).when(desktop, |d| d.child(browser).child(self.crash_section(t, cx))).child(welcome).into_any_element()
+        div().flex().flex_col().gap(t.space_6).when(desktop, |d| d.child(bg)).child(calendar).when(desktop, |d| d.child(tasks).child(browser).child(self.crash_section(t, cx))).child(welcome).into_any_element()
     }
 
     fn editor_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -684,6 +689,7 @@ impl SettingsView {
         }));
         let embeds = Segmented::new("set-page-embeds", vec![(folio_i18n::tr_static!("shell-settings-embed-inside").into(), None), (folio_i18n::tr_static!("shell-settings-embed-link").into(), None)], usize::from(self.settings.page_embeds_as_link))
             .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.page_embeds_as_link = i == 1, cx)));
+        let enter = Switch::new("set-enter", self.settings.enter_new_block).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.enter_new_block = v, cx)));
         let drive = crate::drive_dialogs::delete_originals_section(self.settings.drive_delete_originals, Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.drive_delete_originals = v, cx)));
         div()
             .flex()
@@ -696,6 +702,11 @@ impl SettingsView {
                         SettingsRow::new(folio_i18n::tr_static!("shell-settings-format-bar"))
                             .description(folio_i18n::tr_static!("shell-settings-format-bar-detail"))
                             .control(bar),
+                    )
+                    .row(
+                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-enter"))
+                            .description(folio_i18n::tr_static!("shell-settings-enter-detail"))
+                            .control(enter),
                     )
                     .row(
                         SettingsRow::new(folio_i18n::tr_static!("shell-settings-embeds"))

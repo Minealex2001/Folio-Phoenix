@@ -132,6 +132,12 @@ pub(crate) fn offset_at(_: i64) -> i64 {
     0
 }
 
+/// The local day, counted from 1970-01-01.
+pub(crate) fn today() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    (now + offset_at(now)).div_euclid(86_400_000)
+}
+
 fn uuid() -> String {
     folio_cloud_proto::Uuid::new_v4().to_string()
 }

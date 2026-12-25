@@ -542,7 +542,7 @@ impl FolioApp {
             });
         }
         let title = self.rows[ix].display_title();
-        let view = cx.new(|cx| MoveDialog::new(title, all, window, cx));
+        let view = cx.new(|cx| MoveDialog::new(title, all, cx));
         let moving = id.to_string();
         let sub = cx.subscribe(&view, move |this, _, ev: &MoveEvent, cx| match ev {
             MoveEvent::Pick(parent) => {

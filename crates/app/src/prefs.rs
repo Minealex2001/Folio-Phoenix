@@ -161,6 +161,12 @@ pub fn nav_layout_label(layout: NavLayout) -> &'static str {
 /// The sizes of the interface, as offered in Ajustes and as the file names them.
 pub const DENSITIES: [(Density, &str); 3] = [(Density::Compact, "compact"), (Density::Normal, "normal"), (Density::Large, "large")];
 
+/// The next size up (`1`) or down (`-1`), staying at the ends.
+pub fn density_step(from: Density, by: i32) -> Density {
+    let at = DENSITIES.iter().position(|(d, _)| *d == from).unwrap_or(1) as i32;
+    DENSITIES[(at + by).clamp(0, DENSITIES.len() as i32 - 1) as usize].0
+}
+
 pub fn density_label(density: Density) -> &'static str {
     match density {
         Density::Compact => folio_i18n::tr_static!("data-prefs-density-compact"),
@@ -259,6 +265,10 @@ pub struct Settings {
     pub drive_delete_originals: bool,
     /// Where the editor's format bar goes: at the top, floating over the selection, or both.
     pub format_bar: FormatBar,
+    /// Enter starts a new block (default); off: it breaks the line and Shift+Enter starts the block.
+    pub enter_new_block: bool,
+    /// Notify the tasks that are due.
+    pub task_alerts: bool,
     /// «Páginas incrustadas» (Ajustes › Editor): shown as a link card instead of the page inside
     /// (default: the page inside, like Obsidian). Each block can override it.
     pub page_embeds_as_link: bool,
@@ -369,6 +379,8 @@ impl Default for Settings {
             crash_reports: false,
             drive_delete_originals: false,
             format_bar: FormatBar::Float,
+            enter_new_block: true,
+            task_alerts: true,
             page_embeds_as_link: false,
             // Who opens Folio in a browser may not know it: names, not only icons.
             nav: if cfg!(target_arch = "wasm32") { NavLayout::List } else { NavLayout::Row },
@@ -414,6 +426,8 @@ impl Settings {
             "driveDeleteOriginalsOnUpload": self.drive_delete_originals,
             // (a new name: every file from before has the old default «both» in `formatBar`, chosen or not)
             "textBar": self.format_bar.key(),
+            "enterNewBlock": self.enter_new_block,
+            "taskAlerts": self.task_alerts,
             "pageEmbeds": if self.page_embeds_as_link { "link" } else { "inside" },
             "phoneBar": self.phone_bar.iter().map(|t| t.key()).collect::<Vec<_>>(),
             "phonePull": PhonePull::ALL.iter().find(|(p, _)| *p == self.phone_pull).map(|(_, k)| *k),
@@ -453,7 +467,7 @@ impl Settings {
         if let Some(b) = v.get("lockOnMinimize").and_then(Value::as_bool) {
             s.lock_on_minimize = b;
         }
-        for (key, field) in [("cloudCopies", &mut s.cloud_copies), ("linksOpen", &mut s.links_open), ("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown), ("crashReports", &mut s.crash_reports), ("driveDeleteOriginalsOnUpload", &mut s.drive_delete_originals)] {
+        for (key, field) in [("enterNewBlock", &mut s.enter_new_block), ("taskAlerts", &mut s.task_alerts), ("cloudCopies", &mut s.cloud_copies), ("linksOpen", &mut s.links_open), ("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown), ("crashReports", &mut s.crash_reports), ("driveDeleteOriginalsOnUpload", &mut s.drive_delete_originals)] {
             if let Some(b) = v.get(key).and_then(Value::as_bool) {
                 *field = b;
             }
@@ -562,9 +576,51 @@ impl Settings {
         t.set_phone(cx.try_global::<Tokens>().and_then(|t| t.phone));
         let accent = self.accent.color(&t);
         t.set_accent(accent);
+        show(t, cx);
+    }
+}
+
+/// The change of theme on its way (a new one takes its place).
+#[derive(Default)]
+struct Arriving(Option<gpui::Task<()>>);
+impl gpui::Global for Arriving {}
+
+/// Put the tokens in force. Other colours (theme, accent) arrive little by little, but for the first ones and with
+/// «Reducir movimiento».
+fn show(t: Tokens, cx: &mut App) {
+    let first = !cx.has_global::<Arriving>();
+    let from = cx.try_global::<Tokens>().cloned().filter(|f| !first && !t.reduce_motion && (f.bg_content != t.bg_content || f.accent != t.accent));
+    // What was on its way stops: this is newer.
+    cx.set_global(Arriving(None));
+    let Some(from) = from else {
         cx.set_global(t);
         cx.refresh_windows();
-    }
+        return;
+    };
+    cx.set_global(t.arriving(&from, 0.));
+    let task = cx.spawn(async move |cx| {
+        let (start, long) = (web_time::Instant::now(), t.motion_slow.as_secs_f32());
+        loop {
+            cx.background_executor().timer(web_time::Duration::from_millis(16)).await;
+            let k = (start.elapsed().as_secs_f32() / long).min(1.);
+            // Slows down as it gets there.
+            let now = if k < 1. { t.arriving(&from, 1. - (1. - k) * (1. - k)) } else { t.clone() };
+            cx.update(|cx| {
+                // What changed meanwhile and is not a colour (the phone's width) stays.
+                let phone = cx.global::<Tokens>().phone;
+                let mut now = now;
+                if now.phone != phone {
+                    now.set_phone(phone);
+                }
+                cx.set_global(now);
+                cx.refresh_windows();
+            });
+            if k >= 1. {
+                return;
+            }
+        }
+    });
+    cx.set_global(Arriving(Some(task)));
 }
 
 /// Dark or light, from the window appearance the platform reports.
@@ -690,6 +746,10 @@ mod tests {
             let s = Settings { density, rail_names: true, sidebar_width: Some(310), panel_width: Some(420), ..Settings::default() };
             assert_eq!(Settings::from_json(&s.to_json()), s);
         }
+        assert_eq!((density_step(Density::Normal, 1), density_step(Density::Large, 1), density_step(Density::Compact, -1)), (Density::Large, Density::Large, Density::Compact));
+        let s = Settings { enter_new_block: false, task_alerts: false, ..Settings::default() };
+        assert_eq!(Settings::from_json(&s.to_json()), s);
+        assert!(Settings::from_json(&json!({})).enter_new_block);
         let odd = Settings::from_json(&json!({"density": "huge", "sidebarWidth": 5, "panelWidth": "wide"}));
         assert_eq!((odd.density, odd.sidebar_width, odd.panel_width), (Density::Normal, Some(200), None));
     }

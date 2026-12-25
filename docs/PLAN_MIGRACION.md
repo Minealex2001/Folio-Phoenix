@@ -1888,3 +1888,42 @@ De una crítica de fuera sobre la web: densidad alta, títulos cortados e iconos
   barra lateral y panel derecho que se ensanchan por el borde (doble clic: el ancho de Folio).
 - Menú con nombres y nombres bajo los iconos del panel derecho: opcionales; de serie solo en la web, para quien empieza.
 - Probado en Linux bajo Xvfb a 1280, 1100 y 412 px. Sin probar en Windows ni macOS.
+
+## Terminar la migración (dueño, 2026-12-25)
+
+El dueño pidió «terminar de migrar Folio Flutter a Folio Rust, al 100%» y aprobó este plan. El inventario fila a fila es la
+parte 3 de `docs/ROADMAP.md`.
+
+**Fuera:** el editor visual, los 11 paquetes de temas (en su lugar, más colores de acento), la tienda de extensiones (de
+momento) y iOS (de momento). La sincronización por red local se dejó fuera como propuesta: el dueño no la comentó.
+**Dentro:** el chat, para hablar mientras se comparte una libreta, «como Google Drive», y las integraciones completas, «como
+estaba ya antes», no solo por MCP.
+
+| Bloque | Qué | Estado |
+|---|---|---|
+| 1 | Editor y tareas | Hecho (2026-12-25) |
+| 2 | Solidez: búsqueda completa, libreta grande, integridad al abrir, pantalla de recuperación, imágenes remotas | |
+| 3 | Notas: plantillas, bloques sincronizados, importar HTML, exportar TXT, enlaces `folio://`, atajos globales y a medida | Maqueta antes |
+| 4 | Medios: visor de PDF, vídeo y audio en la página, marcadores con título e icono | Maqueta antes |
+| 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Maqueta antes |
+| 6 | Copias: WebDAV, carpeta de red, incrementales | |
+| 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | |
+| 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord, Spotify, control de medios | |
+| 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Maqueta antes |
+
+### Bloque 1: editor y tareas (hecho)
+
+- **Tareas que se repiten**: al completarlas pasan a la fecha siguiente (`folio_interop::task_block::rolled`), en el escritorio, en
+  Android y con Quill. El selector es el del calendario (`task_repeat.rs`); ya no se escribe una RRULE a mano.
+- **Mover una tarea a otra página** (`task_move.rs`), desde el menú del bloque y desde su hoja, con «Deshacer».
+- El estado de una tarea, en una página con tablero, son las columnas del tablero. Las tarjetas bloqueadas no se mueven.
+- **Menú `/`**: Subpágina, Índice, Migas, Mencionar página y Convertir en. **Al escribir**: ` ``` ` con lenguaje, `- ` en una línea
+  nueva, y Enter tras la dirección de una imagen. Icono del aviso y, en cualquier icono, una o dos letras.
+- **Barra flotante**: enlazar con una página, fecha de hoy y apariencia. **Tablas**: pegar varias celdas (`folio_core::table::grid_of`).
+- **Ajustes**: «Enter crea un bloque nuevo» y «Avisar de las tareas que vencen». Ctrl +, Ctrl − y Ctrl 0 cambian el tamaño. El tema
+  cambia con un fundido (`Tokens::arriving`), salvo con «Reducir movimiento».
+- Un clic debajo del último bloque deja un párrafo donde seguir escribiendo.
+- **Fallos encontrados al recorrerlo**: sin páginas abiertas, el primer clic en el árbol abría la pestaña pero seguía en Inicio;
+  con el cursor en un bloque, Ctrl+N creaba la página sin dejar escribir el título y las teclas dejaban de responder.
+- Probado en Linux bajo Xvfb con `tools/ui-test/drive.sh` (nuevo: también prueba los atajos con Ctrl). Windows y macOS, solo en CI.
+  En Android, solo las pruebas del núcleo.

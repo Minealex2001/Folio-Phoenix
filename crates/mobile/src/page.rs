@@ -191,7 +191,9 @@ fn find(s: &Store, page: &str, block: &str) -> Result<Block> {
 fn edit_task(s: &mut Store, page: &str, b: &Block, f: impl FnOnce(&mut Map<String, Value>)) -> Result<()> {
     let mut m = json(&b.text).context("the task cannot be read")?;
     f(&mut m);
-    s.edit_block_text(page, &b.id, &b.text, &serde_json::to_string(&m)?)?;
+    // A repeating task that is completed moves on to its next date.
+    let text = folio_interop::task_block::or_rolled(&b.text, serde_json::to_string(&m)?, crate::calendar::today());
+    s.edit_block_text(page, &b.id, &b.text, &text)?;
     Ok(())
 }
 

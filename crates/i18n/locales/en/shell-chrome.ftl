@@ -40,6 +40,7 @@ shell-chrome-notebooks = Notebooks
 shell-chrome-new-notebook = New notebook
 shell-chrome-view-the-last-summary = View the last summary
 shell-chrome-new-folder = New folder
+shell-chrome-new-task = New task
 shell-chrome-open-in-new-tab = Open in new tab
 shell-chrome-change-icon = Change icon…
 shell-chrome-move-to = Move to…

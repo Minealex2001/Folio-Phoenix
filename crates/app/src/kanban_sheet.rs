@@ -25,6 +25,7 @@ use crate::textarea::TextArea;
 use crate::kanban::{self, Card, ConfigEdit, Group, Sort, Preset};
 use crate::kanban_board::{BoardEvent, BoardView, Host, MenuState, to_argb, tint_color};
 use crate::task_block::{self, Edit, Status, Subtask, TaskData};
+use crate::task_repeat;
 use crate::task_when::{self, WhenAct};
 use crate::theme::Theme;
 
@@ -35,7 +36,6 @@ pub enum FieldKind {
     Spent,
     Estimate,
     Points,
-    Rule,
     SubTime,
 }
 
@@ -67,7 +67,6 @@ fn field_text(kind: FieldKind, d: &TaskData, sub: Option<&Subtask>) -> String {
         FieldKind::Spent => d.time_spent.map(task_block::fmt_minutes).unwrap_or_default(),
         FieldKind::Estimate => d.estimate.map(task_block::fmt_minutes).unwrap_or_default(),
         FieldKind::Points => d.story_points.map(pts).unwrap_or_default(),
-        FieldKind::Rule => d.recurring_rule.clone().unwrap_or_default(),
         FieldKind::SubTime => sub.and_then(|s| s.time_spent).map(task_block::fmt_minutes).unwrap_or_default(),
     }
 }
@@ -86,7 +85,6 @@ fn field_edit(kind: FieldKind, text: &str, sub: usize) -> Result<Edit, ()> {
         } else {
             Some(t.replace(',', ".").parse::<f64>().ok().filter(|p| p.is_finite() && *p >= 0.).ok_or(())?)
         }),
-        FieldKind::Rule => Edit::RecurringRule(Some(t.to_string()).filter(|r| !r.is_empty())),
         FieldKind::SubTime => Edit::SubTime(sub, mins()?),
     })
 }
@@ -134,6 +132,9 @@ pub struct Sheet {
     /// The date picker: what it is open on, its presence, the typed date and the time list's scroll.
     pub when: Option<WhenPop>,
     pub when_presence: Presence,
+    /// The repetition popover: where, and what it shows.
+    pub repeat: Option<(Point<Pixels>, task_repeat::View)>,
+    pub repeat_presence: Presence,
     pub when_field: Entity<TextField>,
     pub when_scroll: ScrollHandle,
     pub assignee: Entity<TextField>,
@@ -296,7 +297,6 @@ impl BoardView {
             (FieldKind::Spent, "kb-sheet-spent", folio_i18n::tr!("views-kanban-spent-ph"), 12),
             (FieldKind::Estimate, "kb-sheet-est", folio_i18n::tr!("views-kanban-est-ph"), 12),
             (FieldKind::Points, "kb-sheet-pts", folio_i18n::tr!("views-kanban-pts-ph"), 6),
-            (FieldKind::Rule, "kb-sheet-rule", folio_i18n::tr!("views-kanban-rule-ph"), 120),
         ] {
             let shown = field_text(kind, &data, None);
             let entity = self.make_field(id, &hint, max, &shown, kind, &mut subs, cx);
@@ -330,6 +330,8 @@ impl BoardView {
             title: editor,
             when: None,
             when_presence: Presence::new(false),
+            repeat: None,
+            repeat_presence: Presence::new(false),
             when_field,
             when_scroll: ScrollHandle::new(),
             assignee: assignee_field,
@@ -457,6 +459,7 @@ impl BoardView {
         let hold = folio_ui::tokens(cx).motion_base;
         if let Some(s) = self.sheet.as_mut() {
             s.when_presence.set(false, hold, cx);
+            s.repeat_presence.set(false, hold, cx);
         }
         window.focus(&self.focus, cx);
         cx.notify();
@@ -520,6 +523,70 @@ impl BoardView {
             w.at,
             body,
             &s.when_presence,
+            move |window, cx| {
+                me.update(cx, |b, cx| b.close_when(window, cx)).ok();
+            },
+            cx,
+        )
+    }
+
+    fn open_repeat(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let hold = folio_ui::tokens(cx).motion_base;
+        let today = self.data.clock.today();
+        self.menu = None;
+        let Some(view) = self.sheet.as_ref().and_then(|s| self.card(&s.key)).map(|c| task_repeat::View::of(&c.data, today)) else { return };
+        let Some(s) = self.sheet.as_mut() else { return };
+        s.repeat = Some((at, view));
+        s.repeat_presence.set(true, hold, cx);
+        cx.notify();
+    }
+
+    fn on_repeat(&mut self, act: task_repeat::Act, window: &mut Window, cx: &mut Context<Self>) {
+        let today = self.data.clock.today();
+        let Some(key) = self.sheet.as_ref().map(|s| s.key.clone()) else { return };
+        let Some(d) = self.card(&key).map(|c| c.data.clone()) else { return };
+        match act {
+            task_repeat::Act::Pick(rule) => {
+                self.edit_card(&key, task_repeat::edits(&d, rule, today), cx);
+                self.close_when(window, cx);
+            }
+            task_repeat::Act::Change(r) => {
+                self.edit_card(&key, task_repeat::custom_edits(&d, &r, today), cx);
+                if let Some((_, v)) = self.sheet.as_mut().and_then(|s| s.repeat.as_mut()) {
+                    v.custom = true;
+                    if let folio_core::calendar::repeat::Ends::Until(u) = r.ends {
+                        let (y, m, _) = folio_store::queries::civil_from_days(u);
+                        v.month = (y, m);
+                    }
+                }
+            }
+            task_repeat::Act::Month(by) => {
+                if let Some((_, v)) = self.sheet.as_mut().and_then(|s| s.repeat.as_mut()) {
+                    v.month = task_when::shift_month(v.month, by);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The repetition popover, over the sheet.
+    pub(crate) fn render_repeat(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let s = self.sheet.as_ref()?;
+        let (at, view) = s.repeat?;
+        let d = &self.card(&s.key)?.data;
+        let me = cx.entity().downgrade();
+        let on = {
+            let me = me.clone();
+            std::rc::Rc::new(move |a: task_repeat::Act, window: &mut Window, cx: &mut gpui::App| {
+                me.update(cx, |b, cx| b.on_repeat(a, window, cx)).ok();
+            })
+        };
+        let body = task_repeat::panel("kb-rep", d, view, self.data.clock.today(), on, cx);
+        let body = div().capture_any_mouse_down(|_, window, _| window.prevent_default()).child(Popover::new().child(body));
+        floating_presence(
+            at,
+            body,
+            &s.repeat_presence,
             move |window, cx| {
                 me.update(cx, |b, cx| b.close_when(window, cx)).ok();
             },
@@ -1014,21 +1081,26 @@ impl BoardView {
             );
         }
         tags = tags.child(div().w(px(110.)).child(sheet.tag.clone()));
-        // Repetición: the four presets and the custom rule.
-        let mut rep = div().flex().flex_wrap().gap(t.space_1);
-        let cur_rep = d.recurrence.as_deref();
-        for (i, (stored, text)) in [("", "views-kanban-rec-none"), ("daily", "views-tasks-rec-daily"), ("weekly", "views-tasks-rec-weekly"), ("monthly", "views-tasks-rec-monthly"), ("yearly", "views-tasks-rec-yearly")].map(|(k, l)| (k, folio_i18n::tr_static(l))).into_iter().enumerate() {
-            let on = if stored.is_empty() { cur_rep.is_none() } else { cur_rep == Some(stored) };
-            let v: Option<&'static str> = match stored {
-                "daily" => Some("daily"),
-                "weekly" => Some("weekly"),
-                "monthly" => Some("monthly"),
-                "yearly" => Some("yearly"),
-                _ => None,
-            };
-            rep = rep.child(qd(format!("kb-sr-{i}").into(), text, on).on_click(edit(&key, vec![Edit::Recurrence(v)])));
-        }
-        let rep = div().flex().flex_col().gap(t.space_1_5).child(rep).child(caption(folio_i18n::tr_static!("views-kanban-rrule"))).child(field(FieldKind::Rule));
+        // Repetición: in words; the button opens the choices.
+        let repeats = d.repeat_rule().is_some();
+        let rep = folio_ui::tap("kb-sheet-repeat")
+            .min_h(px(30.))
+            .max_w_full()
+            .px(t.space_2_5)
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .rounded(t.radius_sm)
+            .border_1()
+            .border_color(t.border)
+            .text_size(t.text_sm)
+            .text_color(if repeats { t.text } else { t.text_faint })
+            .cursor_pointer()
+            .hover(|s| s.bg(t.surface_raised_hover))
+            .child(Icon::new(IconName::RefreshCw).size(t.icon_sm).color(t.text_faint))
+            .child(div().min_w_0().child(SharedString::from(task_repeat::label(d, self.data.clock.today()))))
+            .child(Icon::new(IconName::ChevronDown).size(t.icon_sm).color(t.text_faint))
+            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| this.open_repeat(ev.position(), cx)));
         let toggle = |id: &'static str, on: bool, text: &'static str, mk: fn(bool) -> Edit| {
             let (w, k) = (weak.clone(), key.clone());
             Switch::new(id, on).label(text).on_change(move |v, _, cx| {
@@ -1090,7 +1162,7 @@ impl BoardView {
                     .child(self.render_subtasks(t, sheet, d, &key, cx)),
             );
         let foot = {
-            let (w1, w2, k1, k2) = (weak.clone(), weak.clone(), key.clone(), key.clone());
+            let (w1, w2, w3, k1, k2, k3) = (weak.clone(), weak.clone(), weak.clone(), key.clone(), key.clone(), key.clone());
             let btn = |id: &'static str, icon: IconName, text: &'static str, danger: bool| {
                 let (fg, bd) = if danger { (t.danger_text, t.danger_border) } else { (t.text, t.border) };
                 folio_ui::tap(id)
@@ -1124,6 +1196,9 @@ impl BoardView {
                         w1.update(cx, |_, cx| cx.emit(BoardEvent::OpenPage { key: k1.clone() })).ok();
                     }))
                 })
+                .child(btn("kb-sheet-move", IconName::ArrowRight, folio_i18n::tr_static!("views-tasks-move"), false).on_click(move |_, _, cx| {
+                    w3.update(cx, |_, cx| cx.emit(BoardEvent::Move { key: k3.clone() })).ok();
+                }))
                 .child(div().flex_1())
                 .when(self.host == Host::Page, |d| {
                     d.child(btn("kb-sheet-del", IconName::Trash2, folio_i18n::tr_static!("views-kanban-delete-task"), true).on_click(move |_, _, cx| {

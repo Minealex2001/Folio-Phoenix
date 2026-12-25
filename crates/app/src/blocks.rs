@@ -323,15 +323,30 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             .bg(theme.callout_bg)
             .border_1()
             .border_color(theme.callout_border)
-            .child(div().flex_shrink_0().child(match icon.clone() {
-                Some(emoji) => div().child(SharedString::from(emoji)).into_any_element(),
-                None => div()
+            .child({
+                let (page, uid) = (rc.page.clone(), block.uid);
+                let hover = theme.divider;
+                div()
+                    .id(("callout-icon", ix))
+                    .flex_shrink_0()
+                    .min_w(theme.icon_size + px(8.))
                     .h(line_h)
                     .flex()
                     .items_center()
-                    .child(Icon::new(IconName::Info).size(theme.icon_size).color(theme.accent))
-                    .into_any_element(),
-            }))
+                    .justify_center()
+                    .rounded(theme.radius_small)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(match icon.clone() {
+                        Some(emoji) => div().child(SharedString::from(emoji)).into_any_element(),
+                        None => Icon::new(IconName::Info).size(theme.icon_size).color(theme.accent).into_any_element(),
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |ev, window, cx| {
+                        let at = ev.position();
+                        page.update(cx, |p, cx| p.open_header_pop(crate::page_header::HeaderPop::Callout(uid), at, window, cx)).ok();
+                    })
+            })
             .child(text_el(false))
             .into_any_element(),
         Kind::Divider => div()

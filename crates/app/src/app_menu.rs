@@ -41,6 +41,9 @@ actions!(
         ThemeLight,
         ThemeDark,
         ToggleFullScreen,
+        SizeUp,
+        SizeDown,
+        SizeReset,
         GoHome,
         GoTasks,
         GoCalendar,
@@ -88,8 +91,17 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
         ]);
     } else {
-        cx.bind_keys([KeyBinding::new("f10", ToggleAppMenu, Some(ROOT_CONTEXT))]);
+        cx.bind_keys([KeyBinding::new("f10", ToggleAppMenu, Some(ROOT_CONTEXT)), KeyBinding::new("shift-f11", ToggleFullScreen, Some(ROOT_CONTEXT))]);
     }
+    // The size of the interface, with the keys of a browser («=» is the key of «+» where it needs Shift). The first
+    // of each is the one the menu shows.
+    cx.bind_keys([
+        KeyBinding::new(crate::keys::cmd!("+"), SizeUp, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("="), SizeUp, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("shift-+"), SizeUp, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("-"), SizeDown, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("0"), SizeReset, Some(ROOT_CONTEXT)),
+    ]);
 }
 
 // -- the definition -------------------------------------------------------------------------------
@@ -248,9 +260,13 @@ pub fn menus(s: &State) -> Vec<Top> {
         Entry::Sep,
         it(folio_i18n::tr_static!("shell-menu-zen-mode"), crate::app::ToggleZen).checked(s.zen).off(!s.page && !s.zen),
     ];
-    if s.mac {
-        view.push(it(folio_i18n::tr_static!("shell-menu-full-screen"), ToggleFullScreen));
-    }
+    view.extend([
+        it(folio_i18n::tr_static!("shell-menu-full-screen"), ToggleFullScreen),
+        Entry::Sep,
+        it(folio_i18n::tr_static!("shell-menu-size-up"), SizeUp),
+        it(folio_i18n::tr_static!("shell-menu-size-down"), SizeDown),
+        it(folio_i18n::tr_static!("shell-menu-size-reset"), SizeReset),
+    ]);
     let meeting = match &s.meeting {
         Some(m) => vec![
             if m.paused { it(folio_i18n::tr_static!("shell-menu-resume-recording"), ResumeMeeting) } else { it(folio_i18n::tr_static!("shell-menu-pause-recording"), PauseMeeting) },
@@ -626,6 +642,10 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         }
     };
     let theme = |app: &mut FolioApp, p: AppearancePref, window: &mut Window, cx: &mut Context<FolioApp>| app.update_settings(window, |s| s.appearance = p, cx);
+    // Compacto, Normal, Grande: one step, or back to the usual one.
+    let size = |app: &mut FolioApp, by: Option<i32>, window: &mut Window, cx: &mut Context<FolioApp>| {
+        app.update_settings(window, |s| s.density = by.map_or_else(Default::default, |by| crate::prefs::density_step(s.density, by)), cx)
+    };
     if let Some(s) = any.downcast_ref::<SwitchNotebook>() {
         if app.notebook_id.as_deref() != Some(s.id.as_str()) {
             app.switch_notebook(&s.id, cx);
@@ -656,6 +676,12 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         theme(app, AppearancePref::Dark, window, cx);
     } else if on!(ToggleFullScreen) {
         window.toggle_fullscreen();
+    } else if on!(SizeUp) {
+        size(app, Some(1), window, cx);
+    } else if on!(SizeDown) {
+        size(app, Some(-1), window, cx);
+    } else if on!(SizeReset) {
+        size(app, None, window, cx);
     } else if on!(GoHome) {
         go(app, MainView::Home, window, cx);
     } else if on!(GoTasks) {
@@ -748,7 +774,7 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
 macro_rules! window_actions {
     ($m:ident) => {
         $m!(SwitchNotebook, NewNotebook, ImportPages, ImportNotebook, RestoreBackup, ExportPage, BackupNow, PanelOutline,
-            PanelHistory, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, GoHome, GoTasks,
+            PanelHistory, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, SizeUp, SizeDown, SizeReset, GoHome, GoTasks,
             GoCalendar, GoMeetings, RecordMeeting, PauseMeeting, ResumeMeeting, ToggleMicMute, ShowMeetingPopup,
             OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, InstallWeb, CheckUpdates, Minimize,
             Zoom, ToggleAppMenu)

@@ -36,7 +36,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
     escribe «bandeja», «Windows», «Explorador» o «Ctrl» a mano), GPU Metal en el worker, asociación de
     `.foliobackup` registrada al arrancar en Linux (AppImage) y `tools/ci/smoke.sh` (segunda instancia,
     autoarranque, copia hasta el flujo de restaurar y, en X11, ventana oculta y vuelta a mostrar). Sin hacer
-    fuera de Windows: guiones de `tools/ui-test`. Firma y notarización: preparadas, sin certificados
+    en macOS: guiones de `tools/ui-test`. Firma y notarización: preparadas, sin certificados
     (`docs/FIRMA.md`). PR #2 (`cloud/distribucion`): los tres instaladores se instalan y arrancan en CI
     (`release.yml`), el de Windows con el trabajador de reuniones; icono provisional de una sola fuente
     (`assets/icon/folio.svg`, `tools/folio-icons`); versión del `Cargo.toml` del espacio de trabajo en
@@ -446,6 +446,13 @@ Decidido por el dueño (2026-12-10):
   - Folio acepta `--quit-running` y `--wait-pid`. El actualizador reconoce el instalador nuevo y el de Inno. Las versiones se publican en GitHub Releases de
   este repositorio (es público).
 - Durante el acceso anticipado el canal de la gente es Beta; Estable se estrena con la beta abierta.
+## Terminar la migración (dueño, 2026-12-25)
+
+«Terminar de migrar Folio Flutter a Folio Rust, al 100%»: plan por bloques aprobado, en `docs/PLAN_MIGRACION.md` («Terminar la
+migración»); el inventario, en `docs/ROADMAP.md`, parte 3. **Fuera:** editor visual, los 11 temas (en su lugar, más colores de
+acento), tienda de extensiones e iOS, estos dos de momento. **Dentro:** el chat al compartir una libreta («como Google Drive») y
+las integraciones completas «como estaba ya antes», no solo por MCP. Hecho el bloque 1 (editor y tareas).
+
 ## Primer uso y acceso anticipado (decidido por el dueño el 2026-12-10)
 
 - Mockup aprobado como base: `crates/ui/mockup/onboarding/` (leer `NOTAS.md`). Hay dos momentos: el
@@ -535,7 +542,8 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
     `enter`, `esc`, `wait:ms`, `snap:nombre`, `size:w,h`, `min`, `restore`.
   - `drive4.ps1`: lo mismo más segunda ventana (flotante de reuniones): `inactive` / `active` (simula
     perder o recuperar el foco), `snappop:nombre`, `pophold:x,y`.
-- Las teclas modificadoras no se pueden simular: los atajos con Ctrl/Alt/Shift los prueba el dueño a mano.
+- En Linux, `tools/ui-test/drive.sh` (pantalla propia con Xvfb): los mismos verbos y además los atajos con Ctrl, Alt y Mayús.
+- En Windows, las teclas modificadoras no se pueden simular: los atajos con Ctrl/Alt/Shift los prueba el dueño a mano.
 - `PrintWindow` no recoge lo que dibuja Windows (esquinas redondeadas, sombra).
 - Variables de entorno de prueba: `FOLIO_AUTO_NOTEBOOK=1`, `FOLIO_START_VIEW=tasks|graph|calendar|meetings`,
   `FOLIO_TEST_ONB_SCENE=<parte>[:pestaña]` (la escena del primer uso suelta; teclas en `onb_scene/preview.rs`),

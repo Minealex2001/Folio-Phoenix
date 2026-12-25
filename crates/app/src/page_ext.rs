@@ -359,6 +359,7 @@ impl PageView {
         editor.update(cx, |e, cx| {
             e.set_code(None);
             e.set_smart_paste(false);
+            e.set_in_cell();
             e.load(cell, off..off, window, cx);
             if drag {
                 e.begin_drag();
@@ -393,6 +394,19 @@ impl PageView {
         let (rows, cols) = (t.row_count(), t.cols);
         match ev {
             EditorEvent::Edited { before, command, .. } => self.cell_edited(before.clone(), *command, cx),
+            EditorEvent::PasteCells { grid } => {
+                let mut t: Table = (*t).clone();
+                if t.paste(r, c, grid) {
+                    let (uid, now) = (self.doc.blocks[ix].uid, self.now_ms());
+                    self.doc.history.seal();
+                    self.doc.set_table(ix, &t, 0..0, 0..0, false, now);
+                    self.doc.history.seal();
+                    self.remeasure_block(ix);
+                    self.note_table_changed(ix);
+                    self.content_changed(cx);
+                    self.start_cell_editing(uid, r, c, None, false, window, cx);
+                }
+            }
             EditorEvent::Enter => {
                 if r + 1 < rows {
                     self.cell_to(r + 1, c, true, window, cx);
@@ -610,6 +624,16 @@ impl PageView {
                         move |this, _, _, cx| {
                             this.close_block_menu(cx);
                             this.copy_block_link(uid, cx);
+                        },
+                    )));
+                }
+                if n == 1 && crate::task_view::is_task(&self.doc.blocks[ix].kind) {
+                    menu = menu.entry(folio_ui::overlays::MenuItem::new(tr!("views-tasks-move")).icon(IconName::ArrowRight).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.close_block_menu(cx);
+                            if let Some(id) = this.doc.index_of(uid).map(|ix| this.doc.blocks[ix].id.clone()) {
+                                this.ask_move_task(&id, cx);
+                            }
                         },
                     )));
                 }
@@ -1489,6 +1513,38 @@ impl PageView {
         });
     }
 
+    /// `/subpágina`: a new page under this one, its link where the command was typed, and the page opened to name it.
+    fn create_child_page(&mut self, uid: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(writer), Some(parent)) = (self.writer.clone(), self.page_id.clone()) else { return };
+        let rx = writer.create_page(Some(&parent), "");
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
+            this.update_in(cx, |p, window, cx| {
+                let meta = match reply {
+                    Ok(Ok(m)) => m,
+                    Ok(Err(e)) => return cx.emit(PageEvent::Notice { message: tr!("shell-app-page-create-failed", error = e.to_string()), error: true, open: None }),
+                    Err(_) => return cx.emit(PageEvent::Notice { message: tr!("shell-app-page-create-timeout"), error: true, open: None }),
+                };
+                // The user may have gone to another page meanwhile: the new one is in the tree all the same.
+                if p.page_id.as_deref() == Some(parent.as_str()) {
+                    let id = meta.id.clone();
+                    p.structural(window, cx, move |doc, now| {
+                        let ix = doc.index_of(uid)?;
+                        let j = if text::is_blank(&doc.blocks[ix].source) {
+                            crate::kinds::replace_with(doc, ix, "child_page", id, &|_| {}, now)?
+                        } else {
+                            crate::kinds::insert_kind(doc, Some(ix), "child_page", id, &|_| {}, now)?
+                        };
+                        Some(trailing_paragraph(doc, j, now))
+                    });
+                }
+                cx.emit(PageEvent::ChildCreated { page_id: meta.id });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// "Crear página «x»": make the page (top level), then write the mention where the `@x` was.
     fn create_mention_page(&mut self, title: String, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(writer), Some(s)) = (self.writer.clone(), self.ext.slash.as_ref()) else {
@@ -1564,6 +1620,34 @@ impl PageView {
             SlashAction::Toggle => Some(Kind::Toggle),
             _ => None,
         };
+        match action {
+            SlashAction::MentionPage => {
+                // The `/query` becomes an `@`, and that opens its menu.
+                let new = format!("{}@{}", &text[..start], &text[end..]);
+                let pos = start + 1;
+                self.structural(window, cx, move |doc, now| {
+                    doc.edit_text(ix, &new, sel, pos..pos, false, now);
+                    Some(Edited { caret: Caret { uid, sel: pos..pos } })
+                });
+                self.refresh_slash(cx);
+                return;
+            }
+            SlashAction::Convert | SlashAction::ChildPage => {
+                let new = rest.clone();
+                self.structural(window, cx, move |doc, now| {
+                    doc.edit_text(ix, &new, sel, start..start, false, now);
+                    Some(Edited { caret: at0 })
+                });
+                if action == SlashAction::Convert {
+                    let at = self.ext.slash_anchor;
+                    self.open_block_menu(uid, MenuKind::Convert, at, cx);
+                } else {
+                    self.create_child_page(uid, window, cx);
+                }
+                return;
+            }
+            _ => {}
+        }
         let now_text = rest.clone();
         self.structural(window, cx, move |doc, now| match action {
             _ if text_kind.is_some() => doc.convert(ix, text_kind.unwrap(), false, Some(now_text), caret_start, at0, now),

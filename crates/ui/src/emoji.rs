@@ -730,6 +730,7 @@ pub struct EmojiPicker {
     on_tab: Option<IndexHandler>,
     on_hover: Option<IndexHandler>,
     on_remove: Option<crate::interact::Handler>,
+    as_text: Option<(SharedString, crate::interact::Handler)>,
 }
 
 impl EmojiPicker {
@@ -748,11 +749,17 @@ impl EmojiPicker {
             on_tab: None,
             on_hover: None,
             on_remove: None,
+            as_text: None,
         }
     }
     /// The search field (owned by the caller).
     pub fn search(mut self, field: impl IntoElement) -> Self {
         self.search = Some(field.into_any_element());
+        self
+    }
+    /// Offer `text`, as typed, as the icon itself.
+    pub fn as_text(mut self, text: impl Into<SharedString>, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.as_text = Some((text.into(), crate::interact::handler(f)));
         self
     }
     /// A query is typed: the tabs are dimmed (results come from every group).
@@ -897,6 +904,13 @@ impl RenderOnce for EmojiPicker {
                     .text_size(t.text_sm)
                     .text_color(t.text_faint)
                     .child(folio_i18n::tr!("ui-emoji-try-another")),
+            );
+        }
+        if let Some((text, h)) = self.as_text {
+            grid = grid.child(
+                div().flex_none().pt(t.space_1).child(
+                    crate::primitives::Button::new("emoji-as-text", folio_i18n::tr!("ui-emoji-as-text", text = text.as_ref())).sm().outline().on_click(move |e, w, cx| h(e, w, cx)),
+                ),
             );
         }
         let current = self.selected.and_then(|i| self.cells.get(i)).cloned();

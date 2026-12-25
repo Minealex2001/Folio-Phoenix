@@ -425,6 +425,14 @@ impl FolioApp {
                 this.go_to(page_id, if *new_tab { Dest::NewTab } else { Dest::Current }, Some(block.clone()), false, cx)
             }
             PageEvent::PageCreated => this.reload_tree(None, cx),
+            PageEvent::MoveTask { block, title } => {
+                if let Some(page) = this.page.read(cx).page_id.clone() {
+                    this.open_move_task(page, block.clone(), title.clone(), cx);
+                }
+            }
+            PageEvent::ChildCreated { page_id } => {
+                this.reload_tree(Some(OpenAfter { id: page_id.clone(), dest: Dest::Current, block: None, edit_title: true }), cx);
+            }
             // the icon or a header field was stored: tree rows and tabs pick up the new icon
             PageEvent::MetaChanged { .. } => this.reload_tree(None, cx),
             PageEvent::Notice { message, error, open } => {
@@ -1070,6 +1078,8 @@ impl FolioApp {
             Dest::Current => self.tabs.open_current(id, &title),
             Dest::NewTab => self.tabs.open_new(id, &title),
         };
+        // With no tab until now, `show_page_view` had no page to go to and Home stayed.
+        self.show_page_view(cx);
         let scroll = if block.is_some() { None } else { self.tabs.get(tab).and_then(|t| t.scroll) };
         self.open_row(ix, block, edit_title, scroll, cx);
     }
@@ -1092,6 +1102,7 @@ impl FolioApp {
         }
         self.remember_scroll(cx);
         self.tabs.activate(i);
+        self.show_page_view(cx);
         self.show_active_tab(cx);
     }
 

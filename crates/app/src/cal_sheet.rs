@@ -1097,7 +1097,7 @@ fn form_row(label: String, t: &Tokens, content: impl IntoElement) -> impl IntoEl
 }
 
 /// A − N + stepper.
-fn stepper(id: &'static str, value: u32, t: &Tokens, on: impl Fn(i32, &mut Window, &mut gpui::App) + 'static) -> impl IntoElement {
+pub fn stepper(id: &'static str, value: u32, t: &Tokens, on: impl Fn(i32, &mut Window, &mut gpui::App) + 'static) -> impl IntoElement {
     let on = Rc::new(on);
     let (dec, inc) = (on.clone(), on);
     div()
@@ -1117,7 +1117,7 @@ fn stepper(id: &'static str, value: u32, t: &Tokens, on: impl Fn(i32, &mut Windo
 }
 
 /// Two or more choices as joined pills (used where the labels are too long for `Segmented`).
-fn choice_pill(id: impl Into<gpui::ElementId>, label: String, on: bool, t: &Tokens) -> folio_ui::Tap {
+pub fn choice_pill(id: impl Into<gpui::ElementId>, label: String, on: bool, t: &Tokens) -> folio_ui::Tap {
     let hover = t.surface_hover;
     folio_ui::tap(id)
         .flex()

@@ -884,6 +884,62 @@ impl Doc {
             now_ms,
         )
     }
+
+    /// The same shortcut typed on a later line of a paragraph, which starts at `line`: what is before stays, and the
+    /// line becomes a block of its own under it. One undo step.
+    pub fn apply_line_shortcut(&mut self, ix: usize, line: usize, shortcut: Shortcut, cursor: usize, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
+        let b = self.blocks.get(ix)?.clone();
+        if !matches!(b.kind, Kind::Paragraph) || line == 0 || line > cursor || !b.source.is_char_boundary(line) || !b.source.is_char_boundary(cursor) {
+            return None;
+        }
+        let mut nb = self.new_block(shortcut.kind(), b.depth, b.source[cursor..].to_string());
+        nb.checked = shortcut.checked();
+        let caret = Caret { uid: nb.uid, sel: 0..0 };
+        let mut head = b.clone();
+        head.source = b.source[..line - 1].to_string();
+        head.refresh();
+        self.history.seal();
+        self.splice(ix, 1, vec![head, nb], Caret { uid: b.uid, sel: cursor..cursor }, caret.clone(), Class::Discrete, now_ms);
+        Some(Edited { caret })
+    }
+
+    /// A paragraph that only says ```` ```lang ```` becomes an empty block of code in that language.
+    pub fn fence_to_code(&mut self, ix: usize, lang: &str, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
+        let b = self.blocks.get(ix)?;
+        let (uid, end) = (b.uid, b.source.len());
+        let mut nb = b.clone();
+        nb.set_kind(Kind::Code { language: Some(lang.into()) });
+        nb.source = String::new();
+        nb.extra.insert("codeLanguage".into(), serde_json::Value::from(lang));
+        nb.refresh();
+        let caret = Caret { uid, sel: 0..0 };
+        self.history.seal();
+        self.splice(ix, 1, vec![nb], Caret { uid, sel: end..end }, caret.clone(), Class::Discrete, now_ms);
+        Some(Edited { caret })
+    }
+
+    /// Give a callout its icon (`None`: the usual one).
+    pub fn set_callout_icon(&mut self, ix: usize, icon: Option<&str>, now_ms: u64) -> bool {
+        if !matches!(self.blocks.get(ix).map(|b| &b.kind), Some(Kind::Callout { .. })) || self.locked {
+            return false;
+        }
+        let mut nb = self.blocks[ix].clone();
+        nb.set_kind(Kind::Callout { icon: icon.map(Into::into) });
+        match icon {
+            Some(i) => nb.extra.insert("icon".into(), serde_json::Value::from(i)),
+            None => nb.extra.remove("icon"),
+        };
+        nb.refresh();
+        let caret = Caret { uid: nb.uid, sel: 0..0 };
+        self.splice(ix, 1, vec![nb], caret.clone(), caret, Class::Discrete, now_ms);
+        true
+    }
 }
 
 #[cfg(test)]
@@ -1112,6 +1168,31 @@ mod tests {
         assert_eq!(a.caret.sel, 0..0);
         assert!(!d.history.can_undo());
         assert!(!d.edit_text(0, "", 0..0, 0..0, true, 200)); // no change
+    }
+
+    #[test]
+    fn a_marker_on_a_later_line_splits_the_paragraph() {
+        let mut d = doc(&[("paragraph", "uno\n- dos"), ("paragraph", "tres")]);
+        let e = d.apply_line_shortcut(0, 4, Shortcut::Bullet, 6, 0).unwrap();
+        assert_eq!(d.blocks.iter().map(|b| b.source.as_str()).collect::<Vec<_>>(), ["uno", "dos", "tres"]);
+        assert_eq!((&d.blocks[1].kind, e.caret.uid), (&Kind::Bullet, d.blocks[1].uid));
+        d.undo().unwrap();
+        assert_eq!((d.blocks.len(), d.blocks[0].source.as_str()), (2, "uno\n- dos"));
+        assert!(doc(&[("bullet", "uno\n- dos")]).apply_line_shortcut(0, 4, Shortcut::Todo { checked: false }, 6, 0).is_none());
+    }
+
+    #[test]
+    fn a_fence_becomes_code_and_a_callout_changes_its_icon() {
+        let mut d = doc(&[("paragraph", "```rust"), ("callout", "ojo")]);
+        d.fence_to_code(0, "rust", 0).unwrap();
+        assert_eq!((d.blocks[0].code_language(), d.blocks[0].source.as_str()), ("rust", ""));
+        d.undo().unwrap();
+        assert_eq!((&d.blocks[0].kind, d.blocks[0].source.as_str()), (&Kind::Paragraph, "```rust"));
+        assert!(d.set_callout_icon(1, Some("🔥"), 1));
+        assert_eq!(d.blocks_snapshot()[1].extra.get("icon").and_then(|v| v.as_str()), Some("🔥"));
+        assert!(d.set_callout_icon(1, None, 2));
+        assert_eq!((&d.blocks[1].kind, d.blocks_snapshot()[1].extra.get("icon")), (&Kind::Callout { icon: None }, None));
+        assert!(!d.set_callout_icon(0, Some("🔥"), 3));
     }
 
     #[test]

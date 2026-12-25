@@ -279,7 +279,36 @@ pub fn mix(a: Hsla, base: Hsla, t: f32) -> Hsla {
     Rgba { r: l(a.r, b.r), g: l(a.g, b.g), b: l(a.b, b.b), a: 1. }.into()
 }
 
+/// `t` of the way from `a` to `b`, the alpha included.
+fn blend(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let (a, b): (Rgba, Rgba) = (a.into(), b.into());
+    let l = |x: f32, y: f32| x + (y - x) * t;
+    Rgba { r: l(a.r, b.r), g: l(a.g, b.g), b: l(a.b, b.b), a: l(a.a, b.a) }.into()
+}
+
 impl Tokens {
+    /// These tokens with their colours `t` of the way (0 to 1) from those of `from`: a change of theme or accent on
+    /// its way. All else (sizes, fonts) is already the new.
+    pub fn arriving(&self, from: &Tokens, t: f32) -> Tokens {
+        let mut n = self.clone();
+        macro_rules! colours {
+            ($($f:ident),*) => { $( n.$f = blend(from.$f, self.$f, t); )* };
+        }
+        colours!(
+            bg_window, bg_chrome, bg_content, surface_sunken, surface, surface_raised,
+            surface_hover, surface_raised_hover, chip, border_subtle, border, border_strong,
+            backdrop, text_strong, text, text_secondary, text_muted, text_faint,
+            accent, on_accent, accent_soft, accent_faint, accent_border, accent_highlight,
+            selection, accent_text, danger, danger_soft, danger_border, danger_text,
+            warning, warning_soft, warning_border, info, info_soft, info_border,
+            success, violet, focus_ring
+        );
+        for (n, (a, b)) in n.highlighters.iter_mut().zip(from.highlighters.iter().zip(&self.highlighters)) {
+            *n = blend(*a, *b, t);
+        }
+        n
+    }
+
     /// The sizes of what has a width of its own, for a phone `w` wide (`None`: those of a computer).
     pub fn set_phone(&mut self, w: Option<Pixels>) {
         self.phone = w;

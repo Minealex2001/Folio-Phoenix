@@ -131,11 +131,19 @@ impl PageView {
     pub(crate) fn board_edit(&mut self, key: &str, edits: &[Edit], cx: &mut Context<Self>) -> bool {
         let Some(ix) = self.task_ix(key) else { return false };
         let Some(new) = apply_edits(&self.doc.blocks[ix].source, edits) else { return false };
+        let new = self.next_date_of(ix, new, cx);
         self.write_block_source(ix, &new, cx)
     }
 
     /// A drop: the task's changes and its new place in the page, as ONE undo step.
     pub(crate) fn board_drop(&mut self, plan: &DropPlan, cx: &mut Context<Self>) -> bool {
+        // A repeating card dropped on «done» is open again on its next date: it has no place among the done ones.
+        if let Some(ix) = self.task_ix(&plan.key) {
+            let src = &self.doc.blocks[ix].source;
+            if apply_edits(src, &plan.edits).is_some_and(|new| task_block::rolled(src, &new, Clock::now().today()).is_some()) {
+                return self.board_edit(&plan.key, &plan.edits, cx);
+            }
+        }
         let old = self.visible_uids();
         let now = self.now_ms();
         if !drop_on_doc(&mut self.doc, plan, now) {
@@ -164,6 +172,13 @@ impl PageView {
         let id = self.doc.blocks[j].id.clone();
         self.content_changed(cx);
         Some(id)
+    }
+
+    /// Ask the window where task `key` goes.
+    pub(crate) fn ask_move_task(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(ix) = self.task_ix(key) else { return };
+        let title = task_block::parse(&self.doc.blocks[ix].source).map(|t| t.title).unwrap_or_default();
+        cx.emit(crate::page::PageEvent::MoveTask { block: key.to_string(), title });
     }
 
     fn board_delete(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -211,6 +226,7 @@ impl PageView {
                     }
                 }
             }
+            BoardEvent::Move { key } => self.ask_move_task(key, cx),
             BoardEvent::Delete { key } => self.board_delete(key, cx),
             BoardEvent::OpenPage { key } => {
                 if let Some((b, _)) = self.ext.k.boards.get(&uid) {

@@ -40,6 +40,7 @@ shell-chrome-notebooks = Libretas
 shell-chrome-new-notebook = Nueva libreta
 shell-chrome-view-the-last-summary = Ver el último resumen
 shell-chrome-new-folder = Nueva carpeta
+shell-chrome-new-task = Nueva tarea
 shell-chrome-open-in-new-tab = Abrir en pestaña nueva
 shell-chrome-change-icon = Cambiar icono…
 shell-chrome-move-to = Mover a…

@@ -716,7 +716,10 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                             }
                         }
                     }
-                    after.text = Value::Object(t).to_string();
+                    // A repeating task that is completed moves on to its next date.
+                    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+                    let today = (now + local_offset(now)).div_euclid(86_400_000);
+                    after.text = folio_interop::task_block::or_rolled(&f.block.text, Value::Object(t).to_string(), today);
                 }
                 "todo" | "checkbox" => {
                     match (estado, hecha) {

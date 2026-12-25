@@ -208,6 +208,10 @@ fn put(s: &mut Store, page: &str, all: &[Block], plan: &DropPlan) -> Res<()> {
     let of = |k: &str| all.iter().position(|b| b.id == k && b.kind == "task");
     let from = of(&plan.key).context("the card is gone")?;
     edit(s, page, &all[from], &plan.edits)?;
+    // A repeating card dropped on «done» is open again on its next date: it has no place among the done ones.
+    if plan.edits.iter().try_fold(all[from].text.clone(), |t, e| tb::apply(&t, e)).is_some_and(|t| tb::rolled(&all[from].text, &t, crate::calendar::today()).is_some()) {
+        return Ok(());
+    }
     let Some(place) = &plan.place else { return Ok(()) };
     let (near, before) = match place {
         Place::Before(k) => (k, true),
@@ -231,6 +235,7 @@ fn edit(s: &mut Store, page: &str, b: &Block, edits: &[Edit]) -> Res<()> {
     for e in edits {
         text = tb::apply(&text, e).context("the task cannot be read")?;
     }
+    let text = tb::or_rolled(&b.text, text, crate::calendar::today());
     if text != b.text {
         s.edit_block_text(page, &b.id, &b.text, &text)?;
     }

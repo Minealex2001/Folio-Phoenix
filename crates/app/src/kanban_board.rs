@@ -69,6 +69,8 @@ pub enum BoardEvent {
     /// folio_i18n::tr_static!("views-kanban-add-task"): a new empty task in the first lane; the host opens its sheet.
     AddTask,
     Delete { key: String },
+    /// To another page.
+    Move { key: String },
     OpenPage { key: String },
     /// folio_i18n::tr_static!("views-canvas-fullscreen") (`true`) or folio_i18n::tr_static!("views-canvas-back-to-page") (`false`).
     Fullscreen(bool),
@@ -352,6 +354,10 @@ impl BoardView {
             let moved = ((ev.position.x - p.origin.x).abs()).max((ev.position.y - p.origin.y).abs());
             if moved >= px(DRAG_SLOP) {
                 let p = self.press.take().unwrap();
+                // A blocked task stays where it is until it is unblocked (its red mark says why).
+                if self.card(&p.key).is_some_and(|c| c.data.blocked) {
+                    return;
+                }
                 self.begin_drag(p, ev.position, cx);
             }
         }
@@ -584,6 +590,10 @@ impl BoardView {
 
     /// Alt + arrow on a card: move it to the next lane or one place up or down.
     pub fn key_move(&mut self, key: &str, dir: Dir, cx: &mut Context<Self>) -> bool {
+        // A blocked card stays where it is, as with the mouse.
+        if self.card(key).is_some_and(|c| c.data.blocked) {
+            return false;
+        }
         let day = self.data.clock.today();
         let today = self.data.clock.today_iso();
         let week_end = folio_store::queries::iso_date(day + (6 - crate::clock::weekday(day) as i64));
@@ -1666,6 +1676,7 @@ impl Render for BoardView {
             .children(self.render_sheet(&t, theme, narrow, window, view_cx))
             .children(self.render_menu(&t, view_cx))
             .children(self.render_when(view_cx))
+            .children(self.render_repeat(view_cx))
             .children(ghost);
         crate::trace!("board render: {} cards, {} lanes, dragging {}: {:.2} ms", self.data.cards.len(), self.lanes.len(), self.drag.is_some(), started.elapsed().as_secs_f64() * 1000.);
         root

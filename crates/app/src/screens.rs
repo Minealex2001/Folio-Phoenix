@@ -519,7 +519,8 @@ impl FolioApp {
     fn on_calendar_event(&mut self, ev: &CalEvent, cx: &mut Context<Self>) {
         match ev {
             CalEvent::OpenPage { page_id, block_id } => self.go_to(page_id, Dest::Current, Some(block_id.clone()), false, cx),
-            CalEvent::ToggleTask(item) => self.toggle_task(item, cx),
+            // The calendar says so itself, with its «Deshacer».
+            CalEvent::ToggleTask(item) => _ = self.toggle_task(item, cx),
             CalEvent::TaskTexts(list) => self.write_task_texts(list.clone(), cx),
             CalEvent::CreateTask(t) => self.quick_add_task(t.clone(), cx),
             CalEvent::DesktopOnly => self.desktop_only(crate::desktop_only::DesktopOnly::Calendars, cx),
@@ -564,7 +565,9 @@ impl FolioApp {
     pub(crate) fn undo_calendar(&mut self, undo: CalUndo, cx: &mut Context<Self>) {
         match undo.clone() {
             CalUndo::Tasks(list) => self.write_task_texts(list, cx),
-            CalUndo::Toggle(item) => self.toggle_task(&item, cx),
+            // As it was, with its date: completing a repeating task moved it on.
+            CalUndo::Toggle(TaskItem { kind: TaskKind::Task, raw: Some(raw), page_id, block_id, .. }) => self.write_task_texts(vec![(page_id, block_id, raw)], cx),
+            CalUndo::Toggle(item) => _ = self.toggle_task(&item, cx),
             CalUndo::Account { source, ops } => {
                 let Some(writer) = self.writer.clone() else { return };
                 let src = source.clone();
@@ -621,7 +624,10 @@ impl FolioApp {
                 self.go_to(page_id, if *new_tab { Dest::NewTab } else { Dest::Current }, block.clone(), false, cx)
             }
             HomeEvent::NewNote => self.new_page(None, Dest::NewTab, cx),
-            HomeEvent::ToggleTask(item) => self.toggle_task(item, cx),
+            HomeEvent::ToggleTask(item) => {
+                let moved = self.toggle_task(item, cx);
+                self.say_next_date(item, moved, cx);
+            }
             HomeEvent::AddTask(task) => self.quick_add_task(task.clone(), cx),
             HomeEvent::Refresh => self.refresh_screens(Duration::ZERO, cx),
             HomeEvent::Header(h) => self.save_home_header(h.clone(), cx),
@@ -636,7 +642,11 @@ impl FolioApp {
 
     fn on_tasks_event(&mut self, ev: &TasksEvent, cx: &mut Context<Self>) {
         match ev {
-            TasksEvent::Toggle(item) => self.toggle_task(item, cx),
+            TasksEvent::Toggle(item) => {
+                let moved = self.toggle_task(item, cx);
+                self.say_next_date(item, moved, cx);
+            }
+            TasksEvent::Move(item) => self.open_move_task(item.page_id.clone(), item.block_id.clone(), item.text.clone(), cx),
             TasksEvent::Edit { item, edits } => self.edit_task_item(item, edits, cx),
             TasksEvent::BoardConfig(raw) => self.save_tasks_board(raw.clone(), cx),
             TasksEvent::Open { page_id, block_id } => self.go_to(page_id, Dest::Current, Some(block_id.clone()), false, cx),
@@ -645,26 +655,48 @@ impl FolioApp {
     }
 
     /// Write the new state of a task (`item.done` is the state to store) through the
-    /// writer, then reload once it is durable.
-    fn toggle_task(&mut self, item: &TaskItem, cx: &mut Context<Self>) {
-        let Some(writer) = self.writer.clone() else { return };
+    /// writer, then reload once it is durable. The new day, when it was a repeating task that moved on.
+    fn toggle_task(&mut self, item: &TaskItem, cx: &mut Context<Self>) -> Option<i64> {
+        let writer = self.writer.clone()?;
+        let mut moved = None;
         let op = match item.kind {
             TaskKind::Todo => {
                 BlockOp::Fields { id: item.block_id.clone(), patch: BlockPatch { checked: Some(Some(item.done)), ..Default::default() }, base: None }
             }
             TaskKind::Task => {
-                let Some(text) = item.raw.as_deref().and_then(|r| task_json_with_status(r, item.done)) else { return };
+                let raw = item.raw.as_deref()?;
+                let mut text = task_json_with_status(raw, item.done)?;
+                if let Some(next) = crate::task_block::rolled(raw, &text, Clock::now().today()) {
+                    moved = Some(next.day);
+                    text = next.text;
+                }
                 BlockOp::Text { id: item.block_id.clone(), text, base: item.raw.clone() }
             }
         };
         self.send_task_op(writer, &item.page_id, op, cx);
+        moved
+    }
+
+    /// «La próxima, el …», with «Deshacer»: a repeating task was completed and `day` is its new date.
+    fn say_next_date(&mut self, item: &TaskItem, day: Option<i64>, cx: &mut Context<Self>) {
+        let (Some(day), Some(raw)) = (day, item.raw.clone()) else { return };
+        let old = (item.page_id.clone(), item.block_id.clone(), raw);
+        let undo: crate::toasts::ToastFn = std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.write_task_texts(vec![old.clone()], cx));
+        self.toast(crate::clock::next_date_text(day), folio_ui::overlays::ToastTone::Neutral, Some((folio_i18n::tr_static!("common-undo"), undo)), cx);
     }
 
     /// The Tasks board changed `edits` of a task block (a drop, a quick complete, the sheet).
     fn edit_task_item(&mut self, item: &TaskItem, edits: &[crate::task_block::Edit], cx: &mut Context<Self>) {
         let Some(writer) = self.writer.clone() else { return };
-        let Some(text) = item.raw.as_deref().and_then(|r| crate::kanban_view::apply_edits(r, edits)) else { return };
+        let Some(raw) = item.raw.as_deref() else { return };
+        let Some(mut text) = crate::kanban_view::apply_edits(raw, edits) else { return };
+        let next = crate::task_block::rolled(raw, &text, Clock::now().today());
+        let day = next.as_ref().map(|n| n.day);
+        if let Some(n) = next {
+            text = n.text;
+        }
         self.send_task_op(writer, &item.page_id, BlockOp::Text { id: item.block_id.clone(), text, base: item.raw.clone() }, cx);
+        self.say_next_date(item, day, cx);
     }
 
     /// The Tasks board's settings, remembered per notebook (off the UI thread).
@@ -711,7 +743,7 @@ impl FolioApp {
         let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
         self.screens.local_gen += 1;
         self.screens.refresh = Some(cx.spawn(async move |this, cx| {
-            let result: Result<(String, bool), String> = cx
+            let result: Result<(String, bool, String), String> = cx
                 .background_spawn(async move {
                     let found = match page {
                         Some(p) => Some(p),
@@ -737,6 +769,7 @@ impl FolioApp {
                             (meta.id, Some(b0))
                         }
                     };
+                    let fresh = crate::ids::new_block_id(&page);
                     let ops = match &first_block {
                         // A new page starts with one empty paragraph: it becomes the to-do.
                         Some(b0) => vec![
@@ -751,7 +784,7 @@ impl FolioApp {
                             prev: None,
                             next: None,
                             block: Block {
-                                id: format!("{page}_{}", crate::ids::uuid_v4()),
+                                id: fresh.clone(),
                                 kind: kind.into(),
                                 text,
                                 depth: 0,
@@ -762,16 +795,22 @@ impl FolioApp {
                     };
                     writer.send_ops(&page, ops);
                     writer.flush(Duration::from_secs(10));
-                    Ok((page, first_block.is_some()))
+                    Ok((page, first_block.is_some(), first_block.unwrap_or(fresh)))
                 })
                 .await;
             this.update(cx, |this, cx| match result {
-                Ok((page, created)) => {
+                Ok((page, created, block)) => {
                     if created {
                         this.reload_tree(None, cx);
                     }
                     this.reread_page(&page, cx);
                     this.refresh_screens(Duration::ZERO, cx);
+                    // In Tareas it is already in sight.
+                    if this.screens.main != MainView::Tasks {
+                        let name = this.rows.iter().find(|r| r.id == page).map(|r| r.display_title().to_string()).unwrap_or_else(inbox_title);
+                        let open: crate::toasts::ToastFn = std::rc::Rc::new(move |this: &mut FolioApp, cx: &mut Context<FolioApp>| this.go_to(&page, Dest::Current, Some(block.clone()), false, cx));
+                        this.toast(folio_i18n::tr!("views-tasks-added", page = name.as_str()), folio_ui::overlays::ToastTone::Neutral, Some((folio_i18n::tr_static!("common-open"), open)), cx);
+                    }
                 }
                 Err(e) => this.sidebar_message = Some((folio_i18n::tr!("shell-misc-task-add-failed", error = e.to_string()).into(), true)),
             })

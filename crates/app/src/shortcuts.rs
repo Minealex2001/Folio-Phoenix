@@ -51,6 +51,43 @@ pub fn detect(prefix: &str) -> Option<Shortcut> {
     })
 }
 
+/// Where the line the caret is on starts, and the shortcut typed there: `- ` on a new line of a paragraph
+/// (Shift+Enter) starts a block of its own. `prefix` is the text before the typed space.
+pub fn detect_line(prefix: &str) -> Option<(usize, Shortcut)> {
+    let start = prefix.rfind('\n')? + 1;
+    Some((start, detect(&prefix[start..])?))
+}
+
+/// The language of a code fence that is all the text there is: ```` ``` ````, ```` ```rust ```` or the same with `~~~`.
+/// `None`: not a fence, or one that `formula_view` turns into something else. A name Folio has no colours for gives
+/// plain text.
+pub fn fence(text: &str) -> Option<&'static str> {
+    let t = text.trim_end();
+    let word = t.strip_prefix("```").or_else(|| t.strip_prefix("~~~"))?;
+    if word.chars().any(|c| c.is_whitespace() || c == '`' || c == '~') || matches!(word, "mermaid" | "math") {
+        return None;
+    }
+    let w = word.to_ascii_lowercase();
+    let id = match w.as_str() {
+        "" | "text" | "txt" => "plaintext",
+        "js" | "jsx" => "javascript",
+        "ts" | "tsx" => "typescript",
+        "py" => "python",
+        "rs" => "rust",
+        "sh" | "shell" | "zsh" => "bash",
+        "yml" => "yaml",
+        "kt" => "kotlin",
+        "c" | "c++" => "cpp",
+        "html" => "xml",
+        "c#" | "cs" => "csharp",
+        "md" => "markdown",
+        "rb" => "ruby",
+        "golang" => "go",
+        w => w,
+    };
+    Some(crate::code::LANGUAGES.iter().find(|(l, _)| *l == id).map_or("plaintext", |(l, _)| l))
+}
+
 /// Whether typing a space after `prefix` in a block of `kind` converts it.
 /// Code-like and non-text blocks never convert, nor does a block that already
 /// has the target kind (the characters then stay literal).
@@ -93,6 +130,30 @@ mod tests {
         assert!(!applies(&Kind::Bullet, Shortcut::Bullet));
         assert!(!applies(&Kind::Code { language: None }, Shortcut::Bullet));
         assert!(!applies(&Kind::Divider, Shortcut::Quote));
+    }
+
+    #[test]
+    fn a_marker_on_a_new_line_is_found_with_its_place() {
+        assert_eq!(detect_line("uno\n-"), Some((4, Shortcut::Bullet)));
+        assert_eq!(detect_line("ñ\ndos\n1."), Some((7, Shortcut::Numbered)));
+        assert_eq!(detect_line("-"), None, "the start of the block is `detect`'s");
+        assert_eq!(detect_line("uno\ndos -"), None);
+    }
+
+    #[test]
+    fn fences_name_a_language() {
+        assert_eq!(fence("```"), Some("plaintext"));
+        assert_eq!(fence("```rust "), Some("rust"));
+        assert_eq!(fence("~~~JS"), Some("javascript"));
+        assert_eq!(fence("```py"), Some("python"));
+        assert_eq!(fence("```nosé"), Some("plaintext"));
+        for t in ["``", "```mermaid", "```math", "```rust\nfn", "a ```", "````", "```let x"] {
+            assert_eq!(fence(t), None, "{t:?}");
+        }
+        // Every short name leads to a language there is.
+        for w in ["js", "ts", "py", "rs", "sh", "yml", "kt", "c++", "cs", "md", "rb", "golang"] {
+            assert_ne!(fence(&format!("```{w}")), Some("plaintext"), "{w}");
+        }
     }
 
     #[test]

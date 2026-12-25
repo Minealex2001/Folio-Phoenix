@@ -159,6 +159,30 @@ impl Table {
         true
     }
 
+    /// Put `grid` with its first cell at (`row`, `col`), over what there was, adding the rows and columns it needs.
+    /// Returns whether anything changed.
+    pub fn paste(&mut self, row: usize, col: usize, grid: &[Vec<String>]) -> bool {
+        let width = grid.iter().map(Vec::len).max().unwrap_or(0);
+        if width == 0 {
+            return false;
+        }
+        let mut changed = false;
+        while self.rows.len() < row + grid.len() {
+            self.insert_row(self.rows.len());
+            changed = true;
+        }
+        while self.cols < col + width {
+            self.insert_col(self.cols);
+            changed = true;
+        }
+        for (r, line) in grid.iter().enumerate() {
+            for (c, text) in line.iter().enumerate() {
+                changed |= self.set_cell(row + r, col + c, text);
+            }
+        }
+        changed
+    }
+
     /// The block text for this table, in the encoding it was read in.
     pub fn encode(&self) -> String {
         match &self.style {
@@ -412,6 +436,37 @@ impl CellMetrics {
     pub fn for_body(body: f32, line_h: f32) -> Self {
         CellMetrics { char_w: body * 0.52, pad_x: 10., pad_y: 6., line_h, min_w: 96., max_w: 320. }
     }
+}
+
+/// The cells in copied text: what a spreadsheet copies (tabs between cells, a cell with line breaks in quotes) or a
+/// Markdown table. `None`: ordinary text.
+pub fn grid_of(text: &str) -> Option<Vec<Vec<String>>> {
+    let t = text.trim_matches(['\r', '\n']);
+    if t.trim_start().starts_with('|') && t.lines().count() >= 2 && t.lines().nth(1).is_some_and(|l| l.contains("---")) {
+        return Some(Table::parse(t).rows);
+    }
+    if !t.contains('\t') {
+        return None;
+    }
+    let mut rows = vec![vec![String::new()]];
+    let mut chars = t.chars().peekable();
+    let mut quoted = false;
+    while let Some(c) = chars.next() {
+        let cell = rows.last_mut().and_then(|r| r.last_mut()).expect("there is always a cell");
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                cell.push('"');
+            }
+            '"' if quoted => quoted = false,
+            '"' if cell.is_empty() => quoted = true,
+            '\t' if !quoted => rows.last_mut().expect("one row").push(String::new()),
+            '\n' if !quoted => rows.push(vec![String::new()]),
+            '\r' => {}
+            c => cell.push(c),
+        }
+    }
+    Some(rows)
 }
 
 /// Width of `s` in character cells: wide (CJK, emoji) characters count double.
@@ -748,5 +803,21 @@ mod tests {
         ] {
             assert_eq!(quick_row_count(src), Table::parse(src).row_count(), "{src}");
         }
+    }
+
+    #[test]
+    fn a_pasted_grid_fills_cells_and_grows_the_table() {
+        let mut t = Table::empty(2, 2);
+        t.set_cell(0, 0, "a");
+        let grid = grid_of("b\tc\n\"d\ne\"\tf\n").unwrap();
+        assert_eq!(grid, [["b", "c"], ["d\ne", "f"]]);
+        assert!(t.paste(1, 1, &grid));
+        assert_eq!((t.row_count(), t.cols), (3, 3));
+        assert_eq!((t.cell(0, 0), t.cell(1, 1), t.cell(2, 1), t.cell(2, 2)), ("a", "b", "d\ne", "f"));
+        assert!(!t.paste(1, 1, &grid), "the same again changes nothing");
+        // Text with no cells is typed as it is.
+        assert_eq!(grid_of("una frase"), None);
+        assert_eq!(grid_of("dos\nlíneas"), None);
+        assert_eq!(grid_of("| x | y |\n|---|---|\n| 1 | 2 |").unwrap(), [["x", "y"], ["1", "2"]]);
     }
 }

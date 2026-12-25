@@ -201,31 +201,31 @@ fase de `docs/PLAN_FOLIO_CLOUD.md`.
 
 ### Avance de la migración
 
-El inventario tiene **607 funciones**. Quitando las 15 que no se migran y las 38 que están por decidir, quedan **554 por traer** (entre paréntesis, el recuento anterior):
+El inventario tiene **607 funciones**. Quitando las 45 que no se migran y las 13 que están por decidir, quedan **549 por traer** (entre paréntesis, el recuento anterior):
 
 | Estado | Funciones | % |
 |---|---|---|
-| Hecho | 350 (302) | 63 % (56 %) |
-| A medias | 68 (57) | 12 % (10 %) |
-| Falta | 136 (184) | 25 % (34 %) |
+| Hecho | 381 (302) | 69 % (56 %) |
+| A medias | 48 (57) | 9 % (10 %) |
+| Falta | 120 (184) | 22 % (34 %) |
 
 El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un atajo de teclado o toda la sincronización entre dispositivos. Sirve para ver la tendencia, no como medida de trabajo pendiente.
 
 | Área | Total | Hecho | A medias | Falta | Por decidir | No se migra |
 |---|---|---|---|---|---|---|
-| §1 Plataformas | 7 | 4 | 2 | 1 | 0 | 0 |
-| §2 Editor de bloques | 10 | 6 | 2 | 2 | 0 | 0 |
-| §3 Tipos de bloque | 54 | 38 | 12 | 4 | 0 | 0 |
+| §1 Plataformas | 7 | 4 | 2 | 0 | 0 | 1 |
+| §2 Editor de bloques | 10 | 9 | 0 | 1 | 0 | 0 |
+| §3 Tipos de bloque | 54 | 46 | 5 | 2 | 0 | 1 |
 | §4 Texto enriquecido | 8 | 7 | 0 | 0 | 0 | 1 |
-| §5 Barra de formato flotante | 9 | 4 | 2 | 3 | 0 | 0 |
-| §6 Menú `/` | 8 | 6 | 2 | 0 | 0 | 0 |
+| §5 Barra de formato flotante | 9 | 6 | 0 | 2 | 0 | 1 |
+| §6 Menú `/` | 8 | 8 | 0 | 0 | 0 | 0 |
 | §7 Menciones `@` | 4 | 4 | 0 | 0 | 0 | 0 |
-| §8 Atajos del editor | 11 | 10 | 0 | 1 | 0 | 0 |
-| §9 Atajos Markdown al escribir | 8 | 5 | 1 | 1 | 1 | 0 |
+| §8 Atajos del editor | 11 | 11 | 0 | 0 | 0 | 0 |
+| §9 Atajos Markdown al escribir | 8 | 7 | 0 | 0 | 1 | 0 |
 | §10 Atajos de la app e historial de navegación | 12 | 11 | 0 | 1 | 0 | 0 |
-| §11 a §14 Selección, arrastre, duplicado y apariencia | 15 | 14 | 1 | 0 | 0 | 0 |
-| §15 y §16 Historial y deshacer | 11 | 9 | 2 | 0 | 0 | 0 |
-| §17 a §19 Medios y pegado | 15 | 8 | 5 | 2 | 0 | 0 |
+| §11 a §14 Selección, arrastre, duplicado y apariencia | 15 | 15 | 0 | 0 | 0 | 0 |
+| §15 y §16 Historial y deshacer | 11 | 10 | 1 | 0 | 0 | 0 |
+| §17 a §19 Medios y pegado | 15 | 9 | 4 | 2 | 0 | 0 |
 | §20 y §50 Reuniones | 30 | 23 | 2 | 5 | 0 | 0 |
 | §21 Colaboración en tiempo real | 7 | 0 | 2 | 5 | 0 | 0 |
 | §22 Sincronización P2P entre dispositivos | 12 | 6 | 1 | 4 | 1 | 0 |
@@ -234,18 +234,18 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §25 Folio Cloud | 41 | 18 | 7 | 9 | 3 | 4 |
 | §26 y §56 Seguridad y almacenamiento | 22 | 18 | 3 | 1 | 0 | 0 |
 | §27, §28 y §40 Importar y exportar | 9 | 5 | 0 | 4 | 0 | 0 |
-| §29 Integraciones | 19 | 1 | 0 | 16 | 2 | 0 |
-| §30 y §31 Búsqueda y captura rápida | 11 | 6 | 1 | 4 | 0 | 0 |
-| §32 y §33 Temas e iconos | 18 | 10 | 0 | 8 | 0 | 0 |
-| §34 a §36 Primer uso, actualizaciones y diagnóstico | 26 | 17 | 4 | 2 | 1 | 2 |
-| §37 a §41 Zen, bloques sincronizados, grafo, lienzo | 25 | 18 | 2 | 5 | 0 | 0 |
-| §42, §43 y §48 Inicio, tareas y widgets | 65 | 25 | 3 | 30 | 6 | 1 |
+| §29 Integraciones | 19 | 1 | 0 | 18 | 0 | 0 |
+| §30 y §31 Búsqueda y captura rápida | 11 | 11 | 0 | 0 | 0 | 0 |
+| §32 y §33 Temas e iconos | 18 | 12 | 0 | 6 | 0 | 0 |
+| §34 a §36 Primer uso, actualizaciones y diagnóstico | 26 | 17 | 3 | 1 | 1 | 4 |
+| §37 a §41 Zen, bloques sincronizados, grafo, lienzo | 25 | 19 | 1 | 4 | 0 | 1 |
+| §42, §43 y §48 Inicio, tareas y widgets | 65 | 26 | 3 | 28 | 6 | 2 |
 | §44 Papelera de páginas | 12 | 10 | 0 | 1 | 1 | 0 |
 | §45 Servidor MCP local | 16 | 14 | 1 | 1 | 0 | 0 |
-| §46 y §47 Personalización avanzada | 23 | 2 | 0 | 1 | 20 | 0 |
-| §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 7 | 2 | 5 | 3 | 6 |
+| §46 y §47 Personalización avanzada | 23 | 3 | 0 | 0 | 0 | 20 |
+| §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 7 | 2 | 5 | 0 | 9 |
 | Funciones que FEATURES.md menciona de paso | 14 | 6 | 2 | 6 | 0 | 0 |
-| **Total** | **607** | **350** | **68** | **136** | **38** | **15** |
+| **Total** | **607** | **381** | **48** | **120** | **13** | **45** |
 
 ### §1 Plataformas
 
@@ -255,7 +255,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 1 | macOS | Hecho | «Probado en CI»; sin ver en un Mac | |
 | 1 | Linux | Hecho | «Probado en CI» y a mano bajo Xvfb | |
 | 1 | Android | A medias | App nativa (Kotlin y Compose) con el núcleo de Folio: cuenta, libretas, Inicio, Tareas, Calendario, árbol, búsqueda, páginas de texto con fotos y lienzo completo con lápiz o dedo y Quill (con clave propia o con Gemini Nano en el teléfono). Sin Reuniones; tablas y tableros solo se nombran. `docs/FOLIO_MOVIL.md` | 1.0 (C6) |
-| 1 | iOS | Falta | Después de Android, con el mismo núcleo | 1.0 (C6) |
+| 1 | iOS | No se migra | Fuera de momento (dueño, 2026-12-25) | |
 | 1 | Web | A medias | La misma app en el navegador (C5). No graba reuniones ni conecta calendarios; Quill solo con clave propia. `docs/FOLIO_WEB.md` | 1.0 (C5) |
 | 1 | Local primero: los datos en disco, la nube opcional | Hecho | | |
 
@@ -264,13 +264,13 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
 | 2 | Editor de bloques propio | Hecho | | |
-| 2 | Párrafo vacío fijo al final de la página | A medias | Se añade tras un separador, imagen, tabla o ecuación; no se mantiene siempre al final | AA |
+| 2 | Párrafo vacío fijo al final de la página | Hecho | Un clic debajo del último bloque deja un párrafo donde seguir | |
 | 2 | Texto enriquecido en párrafo, encabezados, cita, callout, listas, todo y toggle | Hecho | | |
 | 2 | Modo solo lectura | Hecho | «Bloquear página», página por página | |
 | 2 | Saltar a un bloque desde el esquema lateral | Hecho | | |
 | 2 | Numeración correlativa de listas, con anidación | Hecho | | |
-| 2 | Barra de acciones debajo de bloques grandes (base de datos, columnas) | Falta | Las acciones están en el menú del asa del bloque | AA |
-| 2 | Botones `+` de fila y columna en las tablas, y menú de pegar y eliminar | A medias | Botones «Fila» y «Columna» y menú para insertar y eliminar; sin pegar | AA |
+| 2 | Barra de acciones debajo de bloques grandes (base de datos, columnas) | Hecho | De otra forma: las acciones están en el asa y en el menú del bloque, y los bloques grandes llevan las suyas en su cabecera | |
+| 2 | Botones `+` de fila y columna en las tablas, y menú de pegar y eliminar | Hecho | Pegar en una celda reparte lo copiado de una hoja de cálculo o de una tabla Markdown | |
 | 2 | Asa para redimensionar imagen | Hecho | | |
 | 2 | Asa para redimensionar vídeo, embed, archivo y Spotify | Falta | Son tarjetas | Beta |
 
@@ -279,13 +279,13 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
 | 3 | `paragraph` Párrafo | Hecho | | |
-| 3 | `child_page` Enlace a subpágina | A medias | Se dibuja y abre la página; no se crea desde el menú `/` | AA |
+| 3 | `child_page` Enlace a subpágina | Hecho | «Subpágina» en el menú `/` | |
 | 3 | `h1` Encabezado 1 | Hecho | | |
 | 3 | `h2` Encabezado 2 | Hecho | | |
 | 3 | `h3` Encabezado 3 | Hecho | | |
 | 3 | `quote` Cita | Hecho | | |
 | 3 | `divider` Separador | Hecho | | |
-| 3 | `callout` Callout con icono | A medias | El icono se muestra pero no se puede cambiar | AA |
+| 3 | `callout` Callout con icono | Hecho | | |
 | 3 | `bullet` Viñetas, anidable | Hecho | | |
 | 3 | `numbered` Lista numerada, anidable | Hecho | | |
 | 3 | `todo` Casilla, anidable | Hecho | | |
@@ -303,8 +303,8 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | `drive` Carpeta de archivos | Hecho | | |
 | 3 | `equation` Ecuación LaTeX | Hecho | | |
 | 3 | `mermaid` Diagrama | Hecho | | |
-| 3 | `toc` Tabla de contenidos | A medias | Se dibuja; no se crea desde el menú `/` | AA |
-| 3 | `breadcrumb` Migas | A medias | Se dibuja; no se crea desde el menú `/` | AA |
+| 3 | `toc` Tabla de contenidos | Hecho | | |
+| 3 | `breadcrumb` Migas | Hecho | | |
 | 3 | `template_button` Botón de plantilla | Hecho | | |
 | 3 | `column_list` Columnas | Hecho | | |
 | 3 | `canvas` Lienzo | Hecho | | |
@@ -316,21 +316,21 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | Kanban: crear tarea abre el mismo panel de detalle | Hecho | Hoja de tarea | |
 | 3 | Tarea: fechas de inicio y vencimiento | Hecho | Sin probar en la app | |
 | 3 | Tarea: bloqueo y motivo | Hecho | Interruptor «Bloqueada» y motivo en la hoja de tarea | |
-| 3 | Tarea: recurrencia (diaria, semanal, mensual, anual o RRULE) | A medias | La personalizada es RRULE en crudo; falta el selector amable | AA |
+| 3 | Tarea: recurrencia (diaria, semanal, mensual, anual o RRULE) | Hecho | El mismo selector que los eventos del calendario | |
 | 3 | Tarea: recordatorio | Hecho | Sin probar en la app | |
 | 3 | Tarea: tiempo invertido | Hecho | Campo «Dedicado» en la hoja de tarea | |
 | 3 | Tarea: prioridad | Hecho | | |
 | 3 | Tarea: descripción | Hecho | | |
 | 3 | Tarea: subtareas | Hecho | Reordenar y borrar, sin probar en la app | |
 | 3 | Tarea: Jira en la tarea | Falta | Va con §29 | 1.0 |
-| 3 | Selector de estado según las columnas del primer tablero de la página | A medias | En la hoja del tablero sí; en el bloque de la página solo hay tres estados fijos | AA |
-| 3 | Tarjetas bloqueadas en rojo y tachadas, sin arrastre | A medias | Rojo, tachado y con etiqueta; no se impide arrastrarlas | AA |
-| 3 | Aviso si hay varios tableros en la página | Falta | | AA |
+| 3 | Selector de estado según las columnas del primer tablero de la página | Hecho | | |
+| 3 | Tarjetas bloqueadas en rojo y tachadas, sin arrastre | Hecho | | |
+| 3 | Aviso si hay varios tableros en la página | No se migra | En la nueva todos funcionan: cada tablero tiene sus columnas y enseña las tareas de la página | |
 | 3 | Tarea: etiquetas y persona asignada | Hecho | Se guardan y se buscan | |
 | 3 | Tarea: estimación, puntos de historia, propiedades propias, «bloqueada por» | A medias | Estimación y puntos se editan; las propiedades propias solo se conservan; «bloqueada por» no está | Beta |
 | 3 | Tarea: metadatos de IA (generada, confianza, fecha sugerida) | Falta | Va con Quill | Beta |
 | 3 | Tarea en el editor: casilla, barra rápida y vista ampliada | Hecho | | |
-| 3 | Mover un bloque de tarea a otra página | Falta | | AA |
+| 3 | Mover un bloque de tarea a otra página | Hecho | Desde el menú del bloque y desde la hoja de la tarea, con «Deshacer» | |
 | 3 | Selector de tipo de bloque («Convertir en») | Hecho | Texto, código, tabla, ecuación, Mermaid, aviso y desplegable (PR #42) | |
 
 ### §4 Texto enriquecido
@@ -351,11 +351,11 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
 | 5 | Barra que aparece sobre el texto seleccionado | Hecho | Flota sobre la selección, con Quill; Ajustes › Editor: arriba, flotante o las dos (PR #37) | |
-| 5 | Scroll horizontal de la barra con flechas | Falta | Va con la barra flotante | AA |
-| 5 | Botón de apariencia del bloque | A medias | Sin botón en la barra; la apariencia está en el menú del asa del bloque | AA |
+| 5 | Scroll horizontal de la barra con flechas | No se migra | La barra cabe entera | |
+| 5 | Botón de apariencia del bloque | Hecho | | |
 | 5 | Botones de negrita, cursiva, subrayado, código y tachado | Hecho | En la barra fija | |
 | 5 | Botón de enlace con diálogo de URL y etiqueta | Hecho | | |
-| 5 | Botón de mencionar página | A medias | Sin botón en la barra; la mención se hace escribiendo `@` | AA |
+| 5 | Botón de mencionar página | Hecho | Y otro para la fecha de hoy | |
 | 5 | Mención de usuario | Falta | Va con la colaboración | Después |
 | 5 | Insertar fecha | Falta | Sin botón en la barra; está en el menú `/` | Beta |
 | 5 | Matemáticas en línea | Hecho | Botón ∑ y «Ecuación en línea» en el menú `/` | |
@@ -369,9 +369,9 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 6 | Flechas, Enter y Esc | Hecho | | |
 | 6 | El elemento elegido se mantiene a la vista | Hecho | | |
 | 6 | Comando: insertar la fecha de hoy | Hecho | «Fecha de hoy» | |
-| 6 | Comando: mencionar página | A medias | No está en el menú `/`; la mención se hace escribiendo `@` | AA |
+| 6 | Comando: mencionar página | Hecho | | |
 | 6 | Comando: duplicar el bloque anterior | Hecho | | |
-| 6 | Comando: convertir en | A medias | No hay entrada «Convertir en» en el menú `/`; está en el menú del asa | AA |
+| 6 | Comando: convertir en | Hecho | | |
 
 ### §7 Menciones `@`
 
@@ -393,7 +393,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 8 | Tab sangrar | Hecho | | |
 | 8 | Shift+Tab quitar sangría | Hecho | | |
 | 8 | Enter crea un bloque nuevo | Hecho | | |
-| 8 | Ajuste «Enter crea un bloque nuevo» | Falta | Enter siempre crea un bloque; Shift+Enter, salto de línea | AA |
+| 8 | Ajuste «Enter crea un bloque nuevo» | Hecho | Ajustes › Editor | |
 | 8 | Shift+Enter salto de línea | Hecho | | |
 | 8 | Retroceso al inicio de un bloque vacío lo borra | Hecho | | |
 | 8 | Retroceso al inicio con texto lo fusiona con el anterior | Hecho | | |
@@ -404,12 +404,12 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 |---|---|---|---|---|
 | 9 | `- ` o `* ` → viñeta | Hecho | | |
 | 9 | `[] ` → casilla | Hecho | | |
-| 9 | ` ``` ` → bloque de código, con lenguaje | A medias | Solo ` ```mermaid ` y ` ```math `; el bloque de código se crea desde el menú | AA |
+| 9 | ` ``` ` → bloque de código, con lenguaje | Hecho | | |
 | 9 | `# ` → encabezado 1 | Hecho | | |
 | 9 | `## ` → encabezado 2 | Hecho | | |
 | 9 | `### ` → encabezado 3 | Hecho | | |
 | 9 | `# ` sin texto no convierte | Por decidir | La nueva sí convierte `# ` sin texto en encabezado; decidir si se quiere la regla antigua | |
-| 9 | Escribir `- ` en una línea nueva parte el párrafo | Falta | El atajo solo se reconoce al principio del bloque | AA |
+| 9 | Escribir `- ` en una línea nueva parte el párrafo | Hecho | | |
 
 ### §10 Atajos de la app e historial de navegación
 
@@ -446,7 +446,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 14 | Color de texto (6 opciones) | Hecho | | |
 | 14 | Color de fondo (6 opciones) | Hecho | | |
 | 14 | Tamaño S, M, L, XL | Hecho | | |
-| 14 | Vista previa en vivo y «Restablecer» | A medias | «Restablecer» sí; sin vista previa: se aplica al pulsar | AA |
+| 14 | Vista previa en vivo y «Restablecer» | Hecho | El menú sigue abierto mientras se prueban colores: el bloque es la vista previa | |
 
 ### §15 y §16 Historial y deshacer
 
@@ -456,7 +456,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 15 | Una versión por cambio real, tras una pausa | Hecho | Solo si hay cambios, en un momento de calma y como poco cada 10 minutos | |
 | 15 | Diferencias con la versión anterior | Hecho | | |
 | 15 | Restaurar una versión sin tocar otras páginas | Hecho | Conserva el emoji | |
-| 15 | Ocultar o borrar una versión | A medias | Borrar sí, con confirmación; ocultar no | AA |
+| 15 | Ocultar o borrar una versión | Hecho | Borrar una versión no toca las demás páginas, que era para lo que servía ocultarla | |
 | 15 | Migración del formato v0 (`vault.bin`) | Hecho | Como importación del Folio anterior (PR #4) | |
 | 15 | Una línea rota en los datos detiene la carga en vez de perder bloques | Hecho | Al importar el Folio anterior, una página dañada entra sin bloques y se cuenta | |
 | 15 | Pantalla de recuperación: `.bak`, copia previa a la migración, ZIP, exportación de emergencia | A medias | Solo ofrece restaurar una copia | AA |
@@ -470,7 +470,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 |---|---|---|---|---|
 | 17 | Imagen desde el disco | Hecho | También pegando y arrastrando | |
 | 17 | Imagen desde una URL | Hecho | Con «Cargar imagen» | |
-| 17 | Un párrafo con una URL de imagen pasa a ser imagen | A medias | Solo se ofrece al pegar la dirección en un bloque vacío | AA |
+| 17 | Un párrafo con una URL de imagen pasa a ser imagen | Hecho | Al pulsar Enter | |
 | 17 | Vídeo desde el disco | A medias | Queda como tarjeta | Beta |
 | 17 | Vídeo desde una URL | A medias | Queda como tarjeta | Beta |
 | 17 | Audio desde el disco | A medias | Queda como tarjeta | Beta |
@@ -729,11 +729,11 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 29 | GitLab: proyectos, incidencias, merge requests | Falta | | 1.0 |
 | 29 | Trello: tableros, listas y tarjetas como tareas | Falta | | 1.0 |
 | 29 | YouTrack: sincronizar tareas | Falta | | 1.0 |
-| 29 | Discord: avisos | Por decidir | | |
+| 29 | Discord: avisos | Falta | Dentro: integraciones como en la anterior (dueño, 2026-12-25) | |
 | 29 | Slack: avisos y comandos `/folio` | Falta | | 1.0 |
 | 29 | Microsoft Teams: avisos con tarjetas | Falta | | 1.0 |
 | 29 | Spotify: reproductor, buscador y listas | Falta | | 1.0 |
-| 29 | YouTube Music | Por decidir | | |
+| 29 | YouTube Music | Falta | Dentro: integraciones como en la anterior (dueño, 2026-12-25) | |
 | 29 | Controles multimedia del sistema | Falta | | 1.0 |
 | 29 | Puente HTTP local | Falta | | 1.0 |
 | 29 | Comandos entrantes desde servicios conectados | Falta | | 1.0 |
@@ -749,14 +749,14 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 30 | Búsqueda global en títulos y contenido | Hecho | Falta comprobar que lo cubre todo (PR #10) | AA |
 | 30 | Resultados con teclado | Hecho | | |
 | 31 | Captura rápida con Ctrl+Shift+T | Hecho | | |
-| 31 | Captura rápida desde la barra lateral | A medias | Tarjeta «Captura rápida» en Inicio y atajo; sin botón en la barra lateral | AA |
-| 31 | Abre el mismo detalle que una tarjeta | Falta | La captura solo escribe la tarea | AA |
+| 31 | Captura rápida desde la barra lateral | Hecho | «Nueva tarea» en el «+» de Notas | |
+| 31 | Abre el mismo detalle que una tarjeta | Hecho | El aviso lleva a la tarea | |
 | 31 | Elegir la página destino si hay varios tableros | Hecho | En Android y en el escritorio se elige la página y se recuerda; «Bandeja de entrada» es solo el sitio por defecto | AA |
 | 31 | Fechas, prioridad y etiquetas en lenguaje natural | Hecho | La anterior lo tenía escrito pero sin usar | |
 | 31 | Recordatorios de tareas vencidas o de hoy | Hecho | | |
 | 31 | Avisos nativos en Windows, macOS y Linux | Hecho | Sin ver el aviso en pantalla | |
-| 31 | Ajuste para apagar los avisos | Falta | Solo hay el interruptor de cada tarea | AA |
-| 31 | Pasar una tarea recurrente a la fecha siguiente | Falta | La recurrencia se guarda y se muestra, pero completar la tarea no avanza la fecha | AA |
+| 31 | Ajuste para apagar los avisos | Hecho | Ajustes › General | |
+| 31 | Pasar una tarea recurrente a la fecha siguiente | Hecho | En el escritorio, Android y Quill | |
 
 ### §32 y §33 Temas e iconos
 
@@ -771,12 +771,12 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 32 | Acento: color personalizado | Falta | | Beta |
 | 32 | Fuente propia | Hecho | Títulos con serifa o sin ella, a elegir | |
 | 32 | Escala de la interfaz en Ajustes | Hecho | Tres tamaños: Compacto, Normal y Grande | |
-| 32 | `Ctrl +`, `Ctrl -`, `Ctrl 0` | Falta | | AA |
+| 32 | `Ctrl +`, `Ctrl -`, `Ctrl 0` | Hecho | Cambian el tamaño de la interfaz | |
 | 32 | Tokens de diseño | Hecho | Sistema de diseño propio | |
 | 33 | Selector de icono: emojis rápidos | Hecho | Recientes en el selector de la cabecera y del árbol (PR #40) | |
 | 33 | Selector de icono: todos los emojis | Hecho | Búsqueda en español e inglés, categorías y teclado (PR #40) | |
 | 33 | Selector de icono: importados | Falta | | Después |
-| 33 | Icono de texto libre | Falta | | AA |
+| 33 | Icono de texto libre | Hecho | Una o dos letras, desde el selector de emoji | |
 | 33 | Quitar el icono | Hecho | PR #40 | |
 | 33 | Importar iconos SVG y PNG | Falta | | Después |
 | 33 | Explorador de Iconify | Falta | | Después |
@@ -787,13 +787,13 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 |---|---|---|---|---|
 | 34 | Primer uso guiado | Hecho | Con Quill de guía | |
 | 34 | Flujo corto para una libreta más | Hecho | | |
-| 34 | Perfil de uso (hasta 3 usos) | Falta | | AA |
+| 34 | Perfil de uso (hasta 3 usos) | No se migra | La maqueta del primer uso con Quill (2026-12-15) no lo lleva | |
 | 34 | Personalización: apariencia y bloqueo | Hecho | «Hazlo tuyo» | |
 | 34 | Fiabilidad: copias y arranque | Hecho | «En tu equipo» | |
 | 34 | Privacidad y confianza | Hecho | Sin estadísticas; informes de fallo apagados | |
 | 34 | Presentación de Folio Cloud con compra | A medias | Paso «Folio Cloud» en el primer uso, sin compra | 1.0 (C9) |
 | 34 | Presentación de Quill | Hecho | «Hola, soy Quill» y su propio paso | |
-| 34 | Páginas iniciales según el perfil (4 a 6) | A medias | Una página «Empieza aquí» | AA |
+| 34 | Páginas iniciales según el perfil (4 a 6) | No se migra | Lo mismo: una página «Empieza aquí» | |
 | 34 | Importar una copia desde un archivo | Hecho | | |
 | 34 | Importar una copia desde Folio Cloud | Hecho | Primera opción de «¿Qué quieres traer?» | |
 | 34 | Importar desde Notion | Hecho | | |
@@ -819,7 +819,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 37 | Modo zen con F11 o botón | Hecho | F11 o el menú de la página | |
 | 37 | Oculta barra, paneles y barra lateral | Hecho | | |
 | 37 | Ancho fijo de 740 px centrado | Hecho | | |
-| 37 | Pantalla completa del sistema, independiente del zen | A medias | El zen entra y sale con ella; por separado, solo en macOS (⌃⌘F) | AA |
+| 37 | Pantalla completa del sistema, independiente del zen | Hecho | Mayús+F11 | |
 | 38 | Bloque sincronizado: crear grupo | Falta | | Beta |
 | 38 | Bloque sincronizado: insertar en otra página | Falta | | Beta |
 | 38 | Bloque sincronizado: desvincular | Falta | | Beta |
@@ -840,14 +840,14 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 41 | Lienzo: conectores | Hecho | | |
 | 41 | Lienzo: dibujo a mano | Hecho | | |
 | 41 | Lienzo: vista dedicada al abrir la página | Hecho | Con «Ocupar toda la página» en el bloque | |
-| 41 | Lienzo: aviso si hay varios en la página | Falta | | AA |
+| 41 | Lienzo: aviso si hay varios en la página | No se migra | Cada lienzo guarda lo suyo | |
 
 ### §42, §43 y §48 Inicio, tareas y widgets
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
 | 42 | Inicio cuando no hay página abierta | Hecho | | |
-| 42 | Ajuste «Abrir en Inicio» tras desbloquear | Falta | Siempre se abre en Inicio; no hay ajuste para cambiarlo | AA |
+| 42 | Ajuste «Abrir en Inicio» tras desbloquear | No se migra | Siempre se abre en Inicio (dueño, 2026-12-24) | |
 | 42 | Saludo según la hora | Hecho | | |
 | 42 | Fecha y hora destacadas | A medias | Fecha y saludo; sin hora | Beta |
 | 42 | Reloj: 12 o 24 horas, segundos, zona horaria | Falta | | Beta |
@@ -879,7 +879,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 43 | Incluir o no las casillas simples | Hecho | | |
 | 43 | Orden por vencimiento; subtareas fuera de la lista | Hecho | | |
 | 43 | Abrir la página y el bloque de la tarea | Hecho | Se desplaza hasta el bloque | |
-| 43 | Mover la tarea a otra página | Falta | | AA |
+| 43 | Mover la tarea a otra página | Hecho | | |
 | 48 | Catálogo de widgets con permisos | Por decidir | Va con §46 | |
 | 48 | Rejilla que se reordena arrastrando | Por decidir | | |
 | 48 | Editar, borrar y redimensionar cada widget | Por decidir | | |
@@ -954,29 +954,29 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 46 | Editor visual: activar desde la barra | Por decidir | | |
-| 46 | Editor visual: seleccionar elementos de la pantalla | Por decidir | | |
-| 46 | Inspector: tamaño y posición | Por decidir | | |
-| 46 | Inspector: radio de esquinas | Por decidir | | |
-| 46 | Inspector: color y opacidad | Por decidir | | |
+| 46 | Editor visual: activar desde la barra | No se migra | Fuera (dueño, 2026-12-25) | |
+| 46 | Editor visual: seleccionar elementos de la pantalla | No se migra | Fuera (dueño, 2026-12-25) | |
+| 46 | Inspector: tamaño y posición | No se migra | Fuera (dueño, 2026-12-25) | |
+| 46 | Inspector: radio de esquinas | No se migra | Fuera (dueño, 2026-12-25) | |
+| 46 | Inspector: color y opacidad | No se migra | Fuera (dueño, 2026-12-25) | |
 | 46 | Ancho de la barra lateral ajustable | Hecho | Barra lateral y panel derecho; doble clic, el ancho de Folio | |
 | 46 | Paneles que se adaptan al tamaño de la ventana | Hecho | Plegado por ancho | |
-| 46 | Cambio de tema con animación | Falta | El cambio es inmediato | AA |
-| 46 | Editor de temas en Ajustes | Por decidir | | |
-| 47 | Paquete Cozy | Por decidir | | |
-| 47 | Paquete Cyberpunk | Por decidir | | |
-| 47 | Paquete Glass | Por decidir | | |
-| 47 | Paquete macOS | Por decidir | | |
-| 47 | Paquete Material 3 | Por decidir | | |
-| 47 | Paquete MineAlex Games | Por decidir | | |
-| 47 | Paquete Minimal | Por decidir | | |
-| 47 | Paquete Notion | Por decidir | | |
-| 47 | Paquete Obsidian | Por decidir | | |
-| 47 | Paquete Paper | Por decidir | | |
-| 47 | Paquete Retro | Por decidir | | |
-| 47 | Instalar un paquete `.foliopack` | Por decidir | | |
-| 47 | Exportar el tema propio como paquete | Por decidir | | |
-| 47 | Selector de paquetes con vista previa | Por decidir | | |
+| 46 | Cambio de tema con animación | Hecho | | |
+| 46 | Editor de temas en Ajustes | No se migra | Fuera (dueño, 2026-12-25) | |
+| 47 | Paquete Cozy | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Paquete Cyberpunk | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Paquete Glass | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Paquete macOS | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Paquete Material 3 | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Paquete MineAlex Games | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Paquete Minimal | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Paquete Notion | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Paquete Obsidian | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Paquete Paper | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Paquete Retro | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Instalar un paquete `.foliopack` | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Exportar el tema propio como paquete | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
+| 47 | Selector de paquetes con vista previa | No se migra | Fuera (dueño, 2026-12-25); en su lugar, más colores de acento | |
 
 ### §51 a §55 Licencias, Staff, organizaciones y tienda
 
@@ -1001,9 +1001,9 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 53 | Verificación de dominios | Falta | | Después |
 | 53 | Roles y miembros | A medias | Papeles por libreta, hechos por dentro; sin organización ni pantallas | Después (C7) |
 | 53 | Políticas y cuotas compartidas | Falta | | Después |
-| 54 | Tienda de extensiones `.folioapp` | Por decidir | En la anterior no había código detrás | |
-| 54 | Instalar, actualizar y desinstalar extensiones | Por decidir | | |
-| 54 | Firma y permisos de las extensiones | Por decidir | | |
+| 54 | Tienda de extensiones `.folioapp` | No se migra | Fuera (dueño, 2026-12-25); de momento | |
+| 54 | Instalar, actualizar y desinstalar extensiones | No se migra | Fuera (dueño, 2026-12-25); de momento | |
+| 54 | Firma y permisos de las extensiones | No se migra | Fuera (dueño, 2026-12-25); de momento | |
 | 55 | Panel de telemetría de Staff | No se migra | | |
 
 ### Funciones que FEATURES.md menciona de paso

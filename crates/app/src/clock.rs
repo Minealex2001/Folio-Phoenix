@@ -165,6 +165,11 @@ pub fn short_date(day: i64, this_year: i64) -> String {
     }
 }
 
+/// «Hecha. La próxima, el 14 de enero»: a repeating task was completed and moved on to `day`.
+pub fn next_date_text(day: i64) -> String {
+    tr!("views-tasks-next-date", date = short_date(day, civil_from_days(Clock::now().today()).0))
+}
+
 /// "14 ene" (with the year when it is not `this_year`): short enough for a card title.
 pub fn compact_date(day: i64, this_year: i64) -> String {
     let (y, m, d) = civil_from_days(day);

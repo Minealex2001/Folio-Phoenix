@@ -112,6 +112,34 @@ impl PageView {
         )
     }
 
+    /// The words selected become a link to a page: an `@` before them opens the menu, already looking for them.
+    fn mention_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(ix), Some((text, sel))) = (self.editing_ix(), self.editor_state(cx)) else { return };
+        // The menu only opens after a space or at the start.
+        let gap = text[..sel.start].chars().next_back().is_some_and(|c| !c.is_whitespace());
+        let at = if gap { " @" } else { "@" };
+        let new = format!("{}{at}{}", &text[..sel.start], &text[sel.start..]);
+        let (uid, pos) = (self.doc.blocks[ix].uid, sel.end + at.len());
+        self.structural(window, cx, move |doc, now| {
+            doc.edit_text(ix, &new, sel, pos..pos, false, now);
+            Some(crate::doc::Edited { caret: crate::history::Caret { uid, sel: pos..pos } })
+        });
+        self.refresh_slash(cx);
+    }
+
+    /// Today's date after the words selected.
+    fn date_after_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(ix), Some((text, sel))) = (self.editing_ix(), self.editor_state(cx)) else { return };
+        let secs = (crate::clock::Clock::now().now_ms / 1000).max(0);
+        let date = format!(" {}", crate::slash::date_text(secs));
+        let new = format!("{}{date}{}", &text[..sel.end], &text[sel.end..]);
+        let (uid, pos) = (self.doc.blocks[ix].uid, sel.end + date.len());
+        self.structural(window, cx, move |doc, now| {
+            doc.edit_text(ix, &new, sel, pos..pos, false, now);
+            Some(crate::doc::Edited { caret: crate::history::Caret { uid, sel: pos..pos } })
+        });
+    }
+
     pub(crate) fn render_format_float(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::prefs::FormatBar::current(cx).floating() {
             return None;
@@ -173,7 +201,14 @@ impl PageView {
             ))
             .child(ToolbarButton::new("ff-link", IconName::Link).tooltip(tr!("editor-blocks-link")).on_click(fmt(Format::Link)))
             .child(ToolbarButton::new("ff-math", IconName::Sigma).tooltip(tr!("editor-blocks-inline-equation")).on_click(fmt(Format::Math)))
+            .child(ToolbarButton::new("ff-mention", IconName::FileText).tooltip(tr!("editor-blocks-link-page")).on_click(cx.listener(|this, _, window, cx| this.mention_selection(window, cx))))
+            .child(ToolbarButton::new("ff-date", IconName::Calendar).tooltip(tr!("editor-blocks-insert-date")).on_click(cx.listener(|this, _, window, cx| this.date_after_selection(window, cx))))
             .child(ToolbarSeparator)
+            .child(ToolbarButton::new("ff-look", IconName::Droplet).tooltip(tr!("editor-blocks-menu-appearance")).on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                if let Some((uid, _)) = this.editing_block() {
+                    this.open_appearance_menu(uid, ev.position(), cx);
+                }
+            })))
             .child(ToolbarButton::new("ff-kind", IconName::Type).tooltip(tr!("editor-blocks-convert-to")).on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
                 if let Some((uid, _)) = this.editing_block() {
                     this.open_block_menu(uid, crate::page_ext::MenuKind::Convert, ev.position(), cx);

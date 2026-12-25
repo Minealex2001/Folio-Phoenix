@@ -83,6 +83,8 @@ impl EmojiPop {
                 let c = cells(&self.query, self.tab, &recent_emojis(cx));
                 if let Some(g) = self.sel.and_then(|i| c.get(i)).cloned() {
                     self.pick(g.to_string(), cx);
+                } else if let Some(text) = as_icon(&self.query) {
+                    cx.emit(EmojiPopEvent::Pick(text));
                 }
             }
         }
@@ -120,6 +122,13 @@ impl EmojiPop {
     }
 }
 
+/// What is typed, when it is short enough to be the icon itself: a letter or two, a number, a symbol.
+pub(crate) fn as_icon(query: &str) -> Option<String> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let q = query.trim();
+    (!q.is_empty() && q.graphemes(true).count() <= 2).then(|| q.to_string())
+}
+
 /// The tab a picker opens on: «Recientes» once something was picked, otherwise the first group.
 pub(crate) fn first_tab(recent: &[String]) -> usize {
     if recent.is_empty() { 1 } else { 0 }
@@ -152,6 +161,9 @@ impl Render for EmojiPop {
                     cx.notify();
                 }
             }));
+        if let Some(text) = as_icon(&self.query) {
+            picker = picker.as_text(text.clone(), cx.listener(move |_, _, _, cx| cx.emit(EmojiPopEvent::Pick(text.clone()))));
+        }
         if self.has_icon {
             picker = picker.on_remove(cx.listener(|_, _, _, cx| cx.emit(EmojiPopEvent::Remove)));
         }
@@ -207,6 +219,13 @@ mod tests {
     fn opens_on_recents_only_when_there_are_some() {
         assert_eq!(first_tab(&[]), 1);
         assert_eq!(first_tab(&["🚀".to_string()]), 0);
+    }
+
+    #[test]
+    fn a_short_text_is_an_icon() {
+        assert_eq!(as_icon(" AB ").as_deref(), Some("AB"));
+        assert_eq!(as_icon("👩‍💻").as_deref(), Some("👩‍💻"));
+        assert_eq!((as_icon(""), as_icon("abc")), (None, None));
     }
 
     #[test]
