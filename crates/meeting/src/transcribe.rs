@@ -84,11 +84,29 @@ pub struct Queue {
 
 impl Queue {
     pub fn start(loader: Loader, out: Sender<Out>) -> Self {
+        Self::open(loader, out, false)
+    }
+
+    /// The model is not loaded until there is something for it.
+    pub fn lazy(loader: Loader, out: Sender<Out>) -> Self {
+        Self::open(loader, out, true)
+    }
+
+    fn open(loader: Loader, out: Sender<Out>, lazy: bool) -> Self {
         let sh = Arc::new(Shared { q: Mutex::new(Q::default()), cv: Condvar::new(), abort: AtomicBool::new(false) });
         let s2 = sh.clone();
         let thread = std::thread::Builder::new()
             .name("folio-transcribe".into())
             .spawn(move || {
+                if lazy {
+                    let mut q = s2.q.lock().unwrap();
+                    while q.finals.is_empty() && q.partial.is_none() {
+                        if q.shutdown {
+                            return;
+                        }
+                        q = s2.cv.wait(q).unwrap();
+                    }
+                }
                 let mut model = match loader() {
                     Ok((m, r)) => {
                         let _ = out.send(Out::Ready(Ok(r)));

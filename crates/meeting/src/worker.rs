@@ -129,7 +129,7 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                     emit(Event::Failed { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-already-recording") });
                     continue;
                 }
-                if !a.model.is_file() {
+                if !a.far && !a.model.is_file() {
                     emit(Event::Failed { kind: ProblemKind::ModelMissing, message: folio_i18n::tr!("meet-lib-model-missing", path = a.model.display().to_string()) });
                     continue;
                 }
@@ -158,6 +158,7 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                     system: system && names.1.is_some(),
                     speakers: diar(&backend, a.speakers.clone()),
                     patient: false,
+                    far: a.far,
                 };
                 let loader = (backend.loader)(a.model.clone(), a.gpu);
                 let (tx, rx) = std::sync::mpsc::channel();

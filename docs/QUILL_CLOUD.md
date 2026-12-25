@@ -112,5 +112,5 @@ hablaron) o lo que hay que dibujar (`Draw`), y vuelve `Piece::Heard` o `Piece::P
 3. **Q3, Folio (hecho el 2026-12-25; probado contra el servidor real con un proveedor de mentira):** la conexión en escritorio, web y Android; permiso, saldo,
    sin tinta, consumo.
 4. **Q4, servidor de voz e imágenes (hecho el 2026-12-25; probado con proveedores de mentira):** y el núcleo que parte y comprime la grabación.
-5. **Q5, Folio:** transcribir y crear imágenes en escritorio, web y Android. Maqueta en `crates/ui/mockup/quill-voz/`, pendiente del visto bueno. Todavía no
+5. **Q5, Folio:** transcribir y crear imágenes en escritorio, web y Android. Maqueta en `crates/ui/mockup/quill-voz/`, aprobada el 2026-12-25. Todavía no
    se ve nada de esto en Folio.

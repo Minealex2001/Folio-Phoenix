@@ -1,6 +1,6 @@
 # Voz e imágenes en Quill Cloud
 
-Pedido por el dueño el 2026-12-25 («haz todo lo que falta»). Maqueta sobre capturas de la app y del panel. **Pendiente de su visto bueno.**
+Pedido por el dueño el 2026-12-25 («haz todo lo que falta»). Maqueta sobre capturas de la app y del panel. **Aprobada por el dueño el 2026-12-25.**
 
 - **Qué hacía la antigua:** motor «Local (Whisper)» o «Quill Cloud» por reunión, a 1 tinta cada 5 minutos y por partes, con vuelta a Whisper si faltaba
   tinta; imágenes desde el chat, primero ahí y luego «Insertar en la página».

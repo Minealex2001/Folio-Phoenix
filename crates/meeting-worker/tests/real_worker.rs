@@ -83,6 +83,7 @@ fn start(dir: &Path, audio: &Path, model: &Path, speed: f32, gpu: bool) -> Cmd {
         live: true,
         meta: serde_json::json!({"title": "TTS"}),
         speakers: None,
+        far: false,
     })
 }
 
@@ -386,7 +387,7 @@ fn speakers_on_synthetic_calls() {
     if let Some(real) = std::env::var_os("FOLIO_TEST_DIAR_REAL") {
         let tmp = tempfile::tempdir().unwrap();
         let mut w = Worker::spawn();
-        w.send(&Cmd::Start(StartArgs { dir: tmp.path().join("s"), resume: false, source: Source::Files { mic: None, system: Some(PathBuf::from(real)), speed: 0.0 }, model: model.clone(), model_name: "base".into(), gpu: true, language: None, live: false, meta: serde_json::json!({}), speakers: Some(speakers.clone()) }));
+        w.send(&Cmd::Start(StartArgs { dir: tmp.path().join("s"), resume: false, source: Source::Files { mic: None, system: Some(PathBuf::from(real)), speed: 0.0 }, model: model.clone(), model_name: "base".into(), gpu: true, language: None, live: false, meta: serde_json::json!({}), speakers: Some(speakers.clone()), far: false }));
         let fin = w.until(3_600, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. }));
         let peak = peak_mb(&w.child);
         let Event::Finished { lines, .. } = fin else { panic!("{fin:?}") };
@@ -424,6 +425,7 @@ fn speakers_on_synthetic_calls() {
             live: false,
             meta: serde_json::json!({}),
             speakers: Some(speakers.clone()),
+            far: false,
         }));
         let fin = w.until(3_600, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. }));
         let peak = peak_mb(&w.child);

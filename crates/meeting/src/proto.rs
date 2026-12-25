@@ -25,7 +25,9 @@ use serde_json::Value;
 /// 8: `community1` in `speakers` (the folder of the pyannote community-1 models): the worker separates
 /// with them and keeps segmentation 3.0 + CAM++ as the fallback. Optional: an older worker ignores it and
 /// separates as before; an older app does not send it.
-pub const PROTOCOL: u32 = 8;
+/// 9: `far` in `start` (somebody else will hear it: only record) and `recorded` when it stops; `recover` finishes with what
+/// they heard and only needs a model for what they did not. An older worker transcribes as always.
+pub const PROTOCOL: u32 = 9;
 
 /// Key of `meta` (in `start`, or sent later with `meta`) with how many people should be heard on the
 /// system track: the calendar event's attendees minus the owner, who is on the microphone. A soft hint
@@ -128,6 +130,9 @@ pub struct StartArgs {
     /// Separate the voices of the system track when the recording stops (`None`: all "Otros").
     #[serde(default)]
     pub speakers: Option<SpeakerModels>,
+    /// Only record: what is said is heard elsewhere afterwards ([`crate::far`]), then [`Command::Recover`]. No model is used.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub far: bool,
 }
 
 /// The model files of speaker separation: pyannote segmentation 3.0 and CAM++ (the block engine, always
@@ -310,6 +315,8 @@ pub enum Event {
     Problem { kind: ProblemKind, message: String, #[serde(default)] free_mb: Option<u64> },
     /// After speaker separation, just before `finished`: one print per «Hablante N» of the system track.
     Voices { voices: Vec<VoicePrint> },
+    /// A recording with `far` stopped: all of it is in its folder.
+    Recorded { duration_ms: i64 },
     Finished { lines: Vec<Line>, audio: Option<PathBuf>, duration_ms: i64, model: String },
     Failed { kind: ProblemKind, message: String },
     Pong,
@@ -351,6 +358,7 @@ mod tests {
             live: true,
             meta: serde_json::json!({"page": "p1"}),
             speakers: Some(SpeakerModels { segmentation: "s.onnx".into(), embedding: "e.onnx".into(), community1: Some("c1".into()) }),
+            far: false,
         });
         let s = serde_json::to_string(&c).unwrap();
         assert!(!s.contains('\n') && s.contains(r#""cmd":"start""#), "{s}");

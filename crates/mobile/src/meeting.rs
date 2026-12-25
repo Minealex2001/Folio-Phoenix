@@ -600,7 +600,7 @@ impl Notebook {
         let language = me.language();
         let meta = meta(&now, started_ms);
         std::thread::Builder::new().name("folio-meeting".into()).spawn(move || match source {
-            Some(s) => session::record(Config { dir, resume: false, language, live: false, model_name: model, meta, mic: true, system: false, speakers: None, patient }, s, loader, rx, emit),
+            Some(s) => session::record(Config { dir, resume: false, language, live: false, model_name: model, meta, mic: true, system: false, speakers: None, patient, far: false }, s, loader, rx, emit),
             None => session::recover(&dir, loader, language, model, None, emit),
         })?;
         *live = Some(r.clone());
